@@ -853,20 +853,6 @@ export function skippedConnectorsPromptLine(
 }
 
 /**
- * Fold each effective connector's Capabilities into the session, mutating the
- * SAME `baseAllowSet` / `baseCreds` / `slotOwners` the skill union built (deduped
- * by construction — hosts are a Set, slots are namespaced per-connector). Returns
- * the connector installed-entries + slot env-names + registry-need flags for the
- * orchestrator to thread into the sandbox call.
- *
- * Dedup against skill caps: hosts land in the shared `baseAllowSet` (idempotent).
- * Credential slot env-NAMES are keyed `connector:<id>:<slot>` so they never
- * collide with a skill's `skill:<id>:<slot>` or a trusted bare name; the bare-env
- * projection's trusted-name-wins + first-writer-wins rules (connectors appended
- * AFTER skills) keep skill precedence on a shared bare name. The credential REF
- * is the `account:<service>` vault key (matching @ax/connectors' connect flow).
- */
-/**
  * TASK-1243 — the line that ends a services connector's SKILL.md: which dev
  * services it has and, when this sandbox runs them, where they listen (the
  * restart note's own words). Not running: names only, and no address that
@@ -883,6 +869,20 @@ function connectorServicesLine(declared: readonly ServiceDescriptorParsed[], run
     : `Its dev services (${safe.map((s) => s.name).join(', ')}) are not running in this sandbox.`;
 }
 
+/**
+ * Fold each effective connector's Capabilities into the session, mutating the
+ * SAME `baseAllowSet` / `baseCreds` / `slotOwners` the skill union built (deduped
+ * by construction — hosts are a Set, slots are namespaced per-connector). Returns
+ * the connector installed-entries + slot env-names + registry-need flags for the
+ * orchestrator to thread into the sandbox call.
+ *
+ * Dedup against skill caps: hosts land in the shared `baseAllowSet` (idempotent).
+ * Credential slot env-NAMES are keyed `connector:<id>:<slot>` so they never
+ * collide with a skill's `skill:<id>:<slot>` or a trusted bare name; the bare-env
+ * projection's trusted-name-wins + first-writer-wins rules (connectors appended
+ * AFTER skills) keep skill precedence on a shared bare name. The credential REF
+ * is the `account:<service>` vault key (matching @ax/connectors' connect flow).
+ */
 export function foldConnectorCaps(
   connectors: ResolvedConnectorForOrch[],
   baseAllowSet: Set<string>,
