@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **Status: blocked on item 1.** See "Item 1 is blocked". Tasks 1–3 cover items 2 and 3, and they're ready to build whichever way item 1 goes.
+> **Status: items 2 and 3 shipped in this card (Tasks 1–3). Item 1 moved to its own follow-up card**, which auto-ship files from TASK-1243's handoff with the appendix below and the closed-title question. See "Item 1 is blocked" for why.
 
-**Goal:** An agent can read in its connector's SKILL.md which dev services the connector has and where they listen, so it no longer has to explore. The agent form also stops offering the two dev-services tools, which AX turns on and off by itself. Item 1, a refused restart that should read as refused, waits on Vinay.
+**Goal:** An agent can read in its connector's SKILL.md which dev services the connector has and where they listen, so it no longer has to explore. The agent form also stops offering the two dev-services tools, which AX turns on and off by itself. Item 1, a refused restart that should read as refused, is the follow-up card's: it needs Vinay's call.
 
 **Architecture:** Three changes.
 - The restart note's address formatter moves into a small leaf module. `connector-union.ts` uses it to end each services connector's SKILL.md with one host-written line: where the services listen when they run in this sandbox, or that they don't run here.
