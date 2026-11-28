@@ -3375,8 +3375,14 @@ export function createOrchestrator(
   // routed path's finally. In-memory, like the waiter maps.
   interface MovableWait {
     message: AgentMessage;
+    /** Off the old sandbox: its waiter, session watchers, rotation and turn timer stop, and its turn clock stands still. */
     detach(): void;
-    /** False (and a no-op) when the wait settled meanwhile, e.g. its own turn timer fired while detached. */
+    /**
+     * Onto the new sandbox: all of that starts again there, the timer with
+     * what is left of the limit. False (and a no-op) when the wait settled
+     * meanwhile. Since TASK-1245 nothing but the swap itself settles a
+     * detached wait (its timer is off too), so that is only a guard.
+     */
     attach(sessionId: string): boolean;
     settle(): void;
     end(reason: string): void;
@@ -3754,8 +3760,8 @@ export function createOrchestrator(
       moved = true;
       let lastMoved: string | undefined;
       for (const { reqId, wait } of movedWaits) {
-        // N1 — a wait that settled while detached (its own turn timer fired:
-        // its caller was told it timed out) is neither re-attached nor re-queued.
+        // N1 — a wait that settled while detached is neither re-attached nor
+        // re-queued. A guard since TASK-1245: its turn timer is off until here.
         if (!wait.attach(sessionId)) continue;
         try {
           await bus.call<SessionQueueWorkInput, SessionQueueWorkOutput>('session:queue-work', restartCtx, {
@@ -4722,16 +4728,25 @@ export function createOrchestrator(
         return onRoutedSessionEnd(sid, () => endOnSessionGone('sandbox-terminated'));
       };
       let stopWatchingSessionEnd = watchSession(sessionId);
-      // The turn limit counts the whole request: a restarted sandbox gets
-      // what is left of it (turnTimeLeftMs).
-      const timeoutHandle = setTimeout(() => {
-        deferred.reject(new ChatTimeoutError(limits.turnMs));
-      }, turnTimeLeftMs(ctx.reqId, limits.turnMs));
-      timeoutHandle.unref?.();
+      // The turn limit counts the request's time in every sandbox it runs in
+      // (turnTimeLeftMs). While a service restart moves this wait (`detach`,
+      // then `attach`), its timer is off and its clock stands still
+      // (TASK-1245); `attach` arms it again with what is left.
+      let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+      const armTurnTimer = (): void => {
+        const handle = setTimeout(() => {
+          deferred.reject(new ChatTimeoutError(limits.turnMs));
+        }, turnTimeLeftMs(ctx.reqId, limits.turnMs));
+        handle.unref?.();
+        timeoutHandle = handle;
+      };
+      armTurnTimer();
       let stopMidTurnRotation = startMidTurnRotation(ctx, sessionId);
       movableWaits.set(ctx.reqId, {
         message: input.message,
         detach: () => {
+          clearTimeout(timeoutHandle);
+          pauseTurnClock(ctx.reqId);
           stopWatchingSessionEnd();
           stopMidTurnRotation();
           unregisterWaiter(waitSessionId, ctx.reqId);
@@ -4743,6 +4758,7 @@ export function createOrchestrator(
           registerWaiter(newSessionId, ctx.reqId, deferred);
           stopWatchingSessionEnd = watchSession(newSessionId);
           stopMidTurnRotation = startMidTurnRotation(ctx, newSessionId);
+          armTurnTimer();
           return true;
         },
         settle: () => {
