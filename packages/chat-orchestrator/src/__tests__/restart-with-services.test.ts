@@ -372,10 +372,28 @@ async function setup(opts: {
       { message: { role: 'user', content: 'run the e2e tests' } },
     );
   }
+  /**
+   * Mirrors @ax/decisions `deliverResolution`: before it queues a resolved
+   * decision's `decision-resolved` entry, it fires `chat:resume` under a ctx it
+   * builds from the decision row (`replayContext`: its agent, owner and
+   * conversation), carrying the continuation's own reqId.
+   */
+  async function resume(conversationId: string, reqId: string, agentId: string = AGENT.id) {
+    const payload = { decisionId: 'dec-1', outcome: 'approved' };
+    const fired = await h.bus.fire(
+      'chat:resume',
+      makeAgentContext({
+        sessionId: 'decision-replay-dec-1', agentId, userId: AGENT.ownerId, conversationId, reqId, source: 'routine',
+      }),
+      payload,
+    );
+    // The orchestrator only listens: it never refuses or rewrites a resume.
+    expect(fired).toEqual({ rejected: false, payload });
+  }
   const notes = () => queued.filter((q) => q.entry.type === 'host-note');
   return {
     h, rows, row, opens, handles, queued, terminated, setServiceSetCalls, turnEnds, segmentEnds, turnErrors,
-    activeReqClears, logs, emitTurnEnd, endSegment, tool, invoke, notes, registeredTools, binds,
+    activeReqClears, logs, emitTurnEnd, endSegment, tool, invoke, resume, notes, registeredTools, binds,
     proxyCloses, terminatedAtQueue,
   };
 }
@@ -1518,12 +1536,18 @@ describe('restart_with_services (dev services on demand)', () => {
   // of its own (a decision continuation: a stream, no waiter) is named only on
   // the continuation's turn-end (TASK-1224). A continuation that fails sends
   // none, so the swap's finally gives it the restarting request's turn-error.
+  // The folded ids are the runner's, and a turn-error's callers end a request
+  // by its reqId alone, so only a continuation the host itself resumed
+  // (`chat:resume`, @ax/decisions) in this conversation, for this agent, is
+  // told. A continuation is resumed before the runner folds it in, as
+  // @ax/decisions resumes one before it queues it.
   describe('TASK-1257: a folded request with no agent:invoke ends with a failed continuation', () => {
     it('a failed restart open: a folded decision continuation gets the same turn-error, without the detail', async () => {
       const t = await setup({ openSessionThrowsOn: 2 });
       const p1 = t.invoke('s-1', 'conv-1', 'req-1');
       await waitFor(() => t.queued.length === 1, 'turn 1');
       expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
       await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-1']);
       expect(await p1).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
       await flush();
@@ -1548,6 +1572,7 @@ describe('restart_with_services (dev services on demand)', () => {
       expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' }, 'external')).ok).toBe(true);
       const p2 = t.invoke('placeholder', 'conv-1', 'req-2', 'external');
       await waitFor(() => t.queued.length === 2, 'message 2 queued on s-1');
+      await t.resume('conv-1', 'cont-1');
       await t.endSegment('s-1', 'conv-1', 'req-1', ['req-2', 'cont-1']);
       await waitFor(() => t.notes().length === 1, 'the note');
       const fresh = t.opens[1]!.sessionId;
@@ -1576,6 +1601,7 @@ describe('restart_with_services (dev services on demand)', () => {
       await waitFor(() => t.queued.length === 1, 'turn 1');
       expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
       const thrown = p1.then(() => null, (err: unknown) => err);
+      await t.resume('conv-1', 'cont-1');
       await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-1']);
       expect(await thrown).toBeInstanceOf(Error);
       await flush();
@@ -1588,6 +1614,7 @@ describe('restart_with_services (dev services on demand)', () => {
       const p1 = t.invoke('s-1', 'conv-1', 'req-1');
       await waitFor(() => t.queued.length === 1, 'turn 1');
       expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
       await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-1']);
       await waitFor(() => t.notes().length === 1, 'the note');
       const fresh = t.opens[1]!.sessionId;
@@ -1606,6 +1633,84 @@ describe('restart_with_services (dev services on demand)', () => {
       await flush();
       expect(t.turnEnds).toEqual([{ reqId: 'req-1', sessionId: fresh, foldedReqIds: ['cont-1'] }]);
       expect(t.turnErrors).toEqual([]);
+    });
+
+    /** req-1 restarts on s-1, the runner folds `folded` into its held segment, and the new sandbox fails to open. */
+    async function failedRestartFolding(t: Awaited<ReturnType<typeof setup>>, folded: string[]) {
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.endSegment('s-1', 'conv-1', 'req-1', folded);
+      expect(await p1).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
+      await flush();
+    }
+
+    it("a folded id the host resumed in another conversation gets no turn-error (that conversation's stream stays open)", async () => {
+      const t = await setup({ openSessionThrowsOn: 2 });
+      await t.resume('conv-2', 'cont-2');
+      await failedRestartFolding(t, ['cont-2']);
+      expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
+    });
+
+    it('a folded id the host never resumed gets no turn-error', async () => {
+      const t = await setup({ openSessionThrowsOn: 2 });
+      await failedRestartFolding(t, ['req-forged']);
+      expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
+    });
+
+    it('a folded id resumed in this conversation for another agent gets no turn-error', async () => {
+      const t = await setup({ openSessionThrowsOn: 2 });
+      await t.resume('conv-1', 'cont-3', 'agent-2');
+      await failedRestartFolding(t, ['cont-3']);
+      expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
+    });
+
+    it('(guard) a folded agent:invoke is told once, by its own path, even when its id was resumed too', async () => {
+      const t = await setup({ openSessionThrowsOn: 2 });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      const p2 = t.invoke('placeholder', 'conv-1', 'req-2');
+      await waitFor(() => t.queued.length === 2, 'message 2 queued on s-1');
+      await t.resume('conv-1', 'req-2');
+      await t.endSegment('s-1', 'conv-1', 'req-1', ['req-2']);
+      expect(await p1).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
+      expect(await p2).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
+      await flush();
+      expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toHaveLength(1);
+    });
+
+    it('a continuation a turn-end of its conversation already ended is not told again', async () => {
+      const t = await setup({ openSessionThrowsOn: 2 });
+      // Earlier, in the conversation's previous sandbox: cont-1's own turn
+      // ended, and cont-2 was folded into a turn that ended. Their callers
+      // have their answers.
+      await t.resume('conv-1', 'cont-1');
+      await t.resume('conv-1', 'cont-2');
+      await t.emitTurnEnd('s-0', 'conv-1', 'cont-1', 'assistant');
+      await t.emitTurnEnd('s-0', 'conv-1', 'req-0', 'assistant', ['cont-2']);
+      // The runner names them as folded all the same.
+      await failedRestartFolding(t, ['cont-1', 'cont-2']);
+      expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
+    });
+
+    it("(guard) a turn-end of another conversation naming a continuation doesn't stop it being told", async () => {
+      const t = await setup({ openSessionThrowsOn: 2 });
+      await t.resume('conv-1', 'cont-1');
+      // Another conversation's runner names it, as its own turn's and as folded.
+      await t.emitTurnEnd('s-9', 'conv-2', 'cont-1', 'assistant', ['cont-1']);
+      await failedRestartFolding(t, ['cont-1']);
+      expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1', 'cont-1']);
+    });
+
+    it('remembers the newest 256 resumed continuations: the oldest is forgotten first', async () => {
+      const t = await setup({ openSessionThrowsOn: 2 });
+      await t.resume('conv-1', 'cont-oldest');
+      for (let i = 1; i <= 255; i++) await t.resume('conv-1', `cont-${i}`);
+      // The 257th: past the cap, so the oldest goes.
+      await t.resume('conv-1', 'cont-newest');
+      await failedRestartFolding(t, ['cont-oldest', 'cont-1', 'cont-newest']);
+      expect(t.turnErrors.map((e) => e.reqId).sort()).toEqual(['cont-1', 'cont-newest', 'req-1']);
     });
   });
 
@@ -1804,6 +1909,7 @@ describe('restart_with_services: a message during the restart open (C1)', () => 
     const p1 = t.invoke('s-1', 'conv-1', 'req-1');
     await waitFor(() => t.queued.some((q) => q.entry.type === 'user-message'), 'the first message');
     expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+    await t.resume('conv-1', 'cont-1');
     await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-1']);
     await waitFor(() => t.opens.length === 2, 'the restart open started');
     const thrown = p1.then(() => null, (err: unknown) => err);
