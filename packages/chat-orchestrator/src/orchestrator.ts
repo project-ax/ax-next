@@ -2230,10 +2230,13 @@ export function createOrchestrator(
   // a terminated turn fires chat:end (audit) but no turn-end, so the stream
   // hangs forever (the 25 s SSE keepalive keeps it open). The subscriber is
   // @ax/channel-web's per-connection SSE handler, which matches by reqId — so
-  // `reqId` must be the originating agent:invoke reqId. Every fire site honors
-  // that: the chokepoints / session:terminate / early-spawn returns hold the
-  // original ctx.reqId, and the F2b onChatEnd path passes the original reqId
-  // that resolveWaiterFor recovered (ctx.reqId there is IPC-restamped).
+  // `reqId` is the request the error ends. At every fire site that is the
+  // originating agent:invoke reqId: the chokepoints / session:terminate /
+  // early-spawn returns hold the original ctx.reqId, and the F2b onChatEnd
+  // path passes the original reqId that resolveWaiterFor recovered (ctx.reqId
+  // there is IPC-restamped). The one exception is the services restart's
+  // finally, which also names each folded request with no agent:invoke (a
+  // decision continuation's own reqId, TASK-1257).
   // Observation-only broadcast; a no-op when no SSE is attached.
   async function fireTurnError(
     ctx: AgentContext,
@@ -2272,6 +2275,9 @@ export function createOrchestrator(
     const shownReason = outsider ? outsiderReason(reason) : reason;
     ctx.logger.info('chat_turn_error', {
       reqId,
+      // `reqId` is a reserved log field, so the line carries the logger's own
+      // id; a turn-error for another request names that request here.
+      ...(reqId !== ctx.reqId ? { turnReqId: reqId } : {}),
       reason,
       ...(shownReason !== reason ? { shownReason } : {}),
       ...(detail !== undefined ? { detail } : {}),
@@ -3352,14 +3358,20 @@ export function createOrchestrator(
   //      detached requests follow (R30): one folded into the held segment
   //      settles with this request, and that turn-end names it in
   //      `foldedReqIds` (the hold's answer, TASK-1224), so its caller ends
-  //      too; any other is re-attached to the new sandbox and its message
-  //      queued behind the note.
+  //      too (if the continuation fails, it ends with that failure: below);
+  //      any other is re-attached to the new sandbox and its message queued
+  //      behind the note.
   //
   // A restart that doesn't reach step 3 (a Stop, stop_services, a turn that
   // failed, or a segment end that wasn't held) is called off: its slot is
   // released and the conversation's set cleared. A restart whose new sandbox
   // fails to open ends the turn with that failure (TASK-160's diagnosis on
   // chat:turn-error) and clears the set too, so the next turn isn't stuck.
+  // If the continuation fails (its sandbox fails to open, its runner fails,
+  // or it throws), the requests folded into the held segment end with the
+  // same failure. A waiting one ends through its own path; one with no
+  // agent:invoke (a decision continuation) gets the turn-error from the
+  // swap's finally (TASK-1257).
   //
   // In-memory, like the warm-session map: the host is single-replica.
   // -------------------------------------------------------------------------
@@ -3765,6 +3777,14 @@ export function createOrchestrator(
     // residual: the TASK-1224 decisions shard, TASK-1225 rows). A waiter with
     // no movable wait yet (its message still being queued) is left as is.
     const folded = new Set(pending.foldedReqIds);
+    // TASK-1257 — the folded requests no agent:invoke of this host runs for
+    // (a decision continuation: a stream, no wait). An agent:invoke always
+    // ends through its own path: a folded wait ends in the finally, and one
+    // still being queued ends with the old session's terminate. Read here,
+    // before the continuation runs: a folded invoke that ends during it (its
+    // own turn limit, say) leaves invokeConversationByReqId, and must not be
+    // told twice.
+    const foldedWithoutInvoke = [...folded].filter((reqId) => !invokeConversationByReqId.has(reqId));
     const foldedWaits: MovableWait[] = [];
     const movedWaits: Array<{ reqId: string; wait: MovableWait }> = [];
     for (const reqId of [...(reqIdsBySession.get(pending.sessionId) ?? [])]) {
@@ -3878,8 +3898,10 @@ export function createOrchestrator(
       // TASK-1224 — every request folded into the held segment, a waiting one
       // or a decision continuation with only a stream, is named on this
       // request's turn-ends from the new sandbox (onTurnEndHold), so its caller
-      // ends with this turn. Set here, next to the finally that drops it: the
-      // new sandbox opens only below, so no turn-end of it can come earlier.
+      // ends with this turn. That needs a turn-end, and a continuation that
+      // fails sends none: the finally tells them itself then (TASK-1257). Set
+      // here, next to the finally that drops it: the new sandbox opens only
+      // below, so no turn-end of it can come earlier.
       if (pending.foldedReqIds.length > 0) {
         continuationFoldsBySession.set(restartCtx.sessionId, {
           reqId: ctx.reqId,
@@ -3912,12 +3934,26 @@ export function createOrchestrator(
       // re-attaching them): they end as the old sandbox's close would have
       // ended them.
       for (const { reqId, wait } of movedWaits) if (!attachedReqIds.has(reqId)) wait.end('sandbox-terminated');
-      // Folded into the held segment: the continuing turn answered them, and
-      // its turn-end named them to their callers (TASK-1224), so their waits
-      // settle with it (or end with its reason, if it failed).
+      // Folded into the held segment: the continuing turn answered them. On
+      // success its turn-end names them (TASK-1224) and their waits settle.
+      // On a failure no turn-end comes: a waiting one ends with the failure,
+      // and its own path tells its caller. One with no agent:invoke is told
+      // below (TASK-1257).
       for (const wait of foldedWaits) {
         if (failed === null) wait.settle();
         else wait.end(failed);
+      }
+      // TASK-1257 — on a failure no turn-end will name them, so each folded
+      // request with no agent:invoke gets the restarting request's failure:
+      // its reason, without its detail (the diagnosis is on that request's
+      // own frame). `restartCtx` is that request's own ctx, so an outsider's
+      // frame carries a host code only. The fires run concurrently and cannot
+      // reject: the set clear and openingDone() below must always run, or a
+      // turn waiting on the opening waits forever.
+      if (failed !== null) {
+        await Promise.all(
+          foldedWithoutInvoke.map((reqId) => fireTurnError(restartCtx, reqId, failed).catch(() => undefined)),
+        );
       }
       if (failed !== null && conversationId !== undefined) {
         await setConversationServiceSet(ctx, conversationId, ctx.userId, null, 'restart-failed');

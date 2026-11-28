@@ -1514,6 +1514,101 @@ describe('restart_with_services (dev services on demand)', () => {
     });
   });
 
+  // TASK-1257 — a request folded into the held segment that has no agent:invoke
+  // of its own (a decision continuation: a stream, no waiter) is named only on
+  // the continuation's turn-end (TASK-1224). A continuation that fails sends
+  // none, so the swap's finally gives it the restarting request's turn-error.
+  describe('TASK-1257: a folded request with no agent:invoke ends with a failed continuation', () => {
+    it('a failed restart open: a folded decision continuation gets the same turn-error, without the detail', async () => {
+      const t = await setup({ openSessionThrowsOn: 2 });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-1']);
+      expect(await p1).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
+      await flush();
+      expect(t.turnErrors).toEqual([
+        { reqId: 'req-1', reason: 'dev-service-failed', detail: expect.stringContaining('mongo') },
+        { reqId: 'cont-1', reason: 'dev-service-failed' },
+      ]);
+      expect(t.turnEnds).toEqual([]);
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      // `reqId` is a reserved log field (the logger's own), so the line names the ended request apart.
+      const logged = t.logs
+        .map((l) => JSON.parse(l) as Record<string, unknown>)
+        .find((l) => l.msg === 'chat_turn_error' && l.turnReqId === 'cont-1');
+      expect(logged).toMatchObject({ reqId: 'req-1', reason: 'dev-service-failed' });
+    });
+
+    it("an outsider's continuation the runner reports failed: a folded wait is told once by its own path, a decision continuation once from here, a host code only", async () => {
+      const RAW = "Error: mcpServers entry 'gmail' has invalid transport";
+      const t = await setup();
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1', 'external');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' }, 'external')).ok).toBe(true);
+      const p2 = t.invoke('placeholder', 'conv-1', 'req-2', 'external');
+      await waitFor(() => t.queued.length === 2, 'message 2 queued on s-1');
+      await t.endSegment('s-1', 'conv-1', 'req-1', ['req-2', 'cont-1']);
+      await waitFor(() => t.notes().length === 1, 'the note');
+      const fresh = t.opens[1]!.sessionId;
+      // The new runner reports the turn failed in its own words (ipc-core's runner-reported chat:end).
+      await t.h.bus.fire(
+        'chat:end',
+        makeAgentContext({
+          sessionId: fresh, agentId: AGENT.id, userId: AGENT.ownerId, conversationId: 'conv-1',
+          reqId: 'ipc-fresh', source: 'external',
+        }),
+        { outcome: { kind: 'terminated', reason: RAW } },
+      );
+      expect(await p1).toEqual({ kind: 'terminated', reason: 'runner-error' });
+      expect(await p2).toEqual({ kind: 'terminated', reason: 'runner-error' });
+      await flush();
+      expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toEqual([{ reqId: 'req-2', reason: 'runner-error' }]);
+      expect(t.turnErrors.filter((e) => e.reqId === 'cont-1')).toEqual([{ reqId: 'cont-1', reason: 'runner-error' }]);
+      expect(JSON.stringify(t.turnErrors)).not.toMatch(/gmail|transport/i);
+    });
+
+    it('a restart that throws: a folded decision continuation gets chat-run-error', async () => {
+      // As in 'a restart that throws still ends every detached request exactly
+      // once': the open fails and logging that failure throws.
+      const t = await setup({ openSessionThrowsOn: 2, throwOnLog: 'dev-service-failed' });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      const thrown = p1.then(() => null, (err: unknown) => err);
+      await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-1']);
+      expect(await thrown).toBeInstanceOf(Error);
+      await flush();
+      expect(t.turnErrors.filter((e) => e.reqId === 'cont-1')).toEqual([{ reqId: 'cont-1', reason: 'chat-run-error' }]);
+      expect(t.row('conv-1').serviceSet).toBeNull();
+    });
+
+    it('(guard) a Stop of the continuation ends a folded decision continuation by its turn-end, with no turn-error', async () => {
+      const t = await setup();
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-1']);
+      await waitFor(() => t.notes().length === 1, 'the note');
+      const fresh = t.opens[1]!.sessionId;
+      const stop = await t.h.bus.call<unknown, { interrupted: boolean }>(
+        'agent:interrupt', makeAgentContext({ sessionId: 'x', agentId: AGENT.id, userId: AGENT.ownerId }),
+        { conversationId: 'conv-1', userId: AGENT.ownerId },
+      );
+      expect(stop.interrupted).toBe(true);
+      await waitFor(
+        () => t.queued.some((q) => q.sessionId === fresh && q.entry.type === 'interrupt'),
+        'the interrupt on the new sandbox',
+      );
+      // A stopped turn ends with ordinary turn-ends and no chat:end (run-runner's closeTurn).
+      await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+      expect(await p1).toEqual({ kind: 'complete', messages: [] });
+      await flush();
+      expect(t.turnEnds).toEqual([{ reqId: 'req-1', sessionId: fresh, foldedReqIds: ['cont-1'] }]);
+      expect(t.turnErrors).toEqual([]);
+    });
+  });
+
   // TASK-1225 — the old session's terminate is what cuts the old runner off:
   // its token stops authenticating and its inbox serves nothing more. A slow
   // proxy close (up to proxyCloseTimeoutMs) must not hold that up, and no
@@ -1699,6 +1794,30 @@ describe('restart_with_services: a message during the restart open (C1)', () => 
     expect(await p2).toEqual({ kind: 'complete', messages: [] });
     expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
     expect(t.row('conv-1').serviceSet).toBeNull();
+  });
+
+  it('(guard) TASK-1257: a failed restart whose folded turn-error cannot be logged still releases the waiting message', async () => {
+    let release!: () => void;
+    const until = new Promise<void>((r) => { release = r; });
+    // Every chat_turn_error log line throws, so every turn-error fire rejects.
+    const t = await setup({ openGate: { on: 2, until }, openSessionThrowsOn: 2, throwOnLog: 'chat_turn_error' });
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.some((q) => q.entry.type === 'user-message'), 'the first message');
+    expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+    await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-1']);
+    await waitFor(() => t.opens.length === 2, 'the restart open started');
+    const thrown = p1.then(() => null, (err: unknown) => err);
+    const p2 = postMessage(t, 'req-2');
+    await settle();
+    release();
+    expect(await thrown).toBeInstanceOf(Error);
+    // The opening was released and the set cleared: req-2 opens a fresh sandbox without it.
+    await waitFor(() => t.opens.length === 3, 'req-2 spawns fresh');
+    expect(t.opens[2]!.services).toBeUndefined();
+    expect(t.row('conv-1').serviceSet).toBeNull();
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    await t.emitTurnEnd(t.opens[2]!.sessionId, 'conv-1', 'req-2', 'assistant');
+    expect(await p2).toEqual({ kind: 'complete', messages: [] });
   });
 });
 
