@@ -1,5 +1,16 @@
 import { SERVICE_DIAGNOSIS_REASONS } from '@ax/sandbox-protocol';
 import { connectorLabel, type ResolvedConnectorForOrch } from './connector-union.js';
+import {
+  SAFE_NAME_RE,
+  serviceAddressList,
+  toServiceSetService,
+  type ServiceSetService,
+} from './service-addresses.js';
+
+// The names and ports below are re-checked in service-addresses.ts, a leaf the
+// connector SKILL.md's services line shares. Re-exported so importers stay put.
+export { SAFE_NAME_RE };
+export type { ServiceSetService };
 
 // ---------------------------------------------------------------------------
 // Dev services on demand (spec §3): service sets, the note a restarted runner
@@ -14,20 +25,10 @@ import { connectorLabel, type ResolvedConnectorForOrch } from './connector-union
 //
 // The note (`buildServicesNote`) speaks with AX's voice, and quoting doesn't
 // lower that authority, so it is built ONLY from host constants, set ids and
-// service names re-checked against SAFE_NAME_RE here, and numeric ports. It
+// service names re-checked against SAFE_NAME_RE (service-addresses.ts), and numeric ports. It
 // never carries a connector's name or description, env values, commands or
 // images (spec §8).
 // ---------------------------------------------------------------------------
-
-/** Set ids and service names that may reach the agent: letters, digits, `.`, `_`, `-`. */
-export const SAFE_NAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
-
-/** What a set's service offers the sandbox: its name and ports. Nothing else. */
-export interface ServiceSetService {
-  name: string;
-  ports: number[];
-  publishedPorts: Array<{ published: number; target: number }>;
-}
 
 export interface ServiceSet {
   /** The set's id (the on-demand connector's id). What the tool takes. */
@@ -35,10 +36,6 @@ export interface ServiceSet {
   /** The connector's display name, one sanitized line (`connectorLabel`). Prompt list only; never in the note. */
   label: string;
   services: ServiceSetService[];
-}
-
-function isPort(n: unknown): n is number {
-  return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 65535;
 }
 
 /**
@@ -55,13 +52,9 @@ export function listServiceSets(connectors: readonly ResolvedConnectorForOrch[])
     if (c.capabilities.servicesMode !== 'on-demand') continue;
     if (!SAFE_NAME_RE.test(c.id) || seen.has(c.id)) continue;
     const services: ServiceSetService[] = [];
-    for (const s of c.capabilities.services ?? []) {
-      if (typeof s.name !== 'string' || !SAFE_NAME_RE.test(s.name)) continue;
-      services.push({
-        name: s.name,
-        ports: (s.ports ?? []).filter(isPort),
-        publishedPorts: (s.publishedPorts ?? []).filter((p) => isPort(p.published) && isPort(p.target)),
-      });
+    for (const d of c.capabilities.services ?? []) {
+      const svc = toServiceSetService(d);
+      if (svc !== null) services.push(svc);
     }
     if (services.length === 0) continue;
     seen.add(c.id);
@@ -78,21 +71,6 @@ export function selectServiceSet(sets: readonly ServiceSet[], requested: string 
 
 /** The host-note wire limit (@ax/ipc-protocol `HOST_NOTE_MAX`, mirrored: no import, I2). */
 const HOST_NOTE_MAX = 4000;
-/** Kept well under the limit, for the closing sentence. */
-const NOTE_LIST_BUDGET = 3_400;
-
-/** One service's addresses: `name:port` for each port, plus `localhost:N` where one is published. */
-function serviceAddresses(s: ServiceSetService): string | null {
-  if (!SAFE_NAME_RE.test(s.name)) return null;
-  const inPod = s.ports.filter(isPort).map((p) => `${s.name}:${p}`);
-  const local = s.publishedPorts
-    .filter((p) => isPort(p.published) && isPort(p.target))
-    .map((p) => `localhost:${p.published}`);
-  if (inPod.length === 0 && local.length === 0) return `${s.name}`;
-  const at = inPod.length > 0 ? inPod.join(', ') : local.join(', ');
-  const also = inPod.length > 0 && local.length > 0 ? ` (also ${local.join(', ')})` : '';
-  return `${s.name} at ${at}${also}`;
-}
 
 /**
  * The host-written note a restarted runner opens its turn with (spec §3.2
@@ -101,20 +79,7 @@ function serviceAddresses(s: ServiceSetService): string | null {
  */
 export function buildServicesNote(set: Pick<ServiceSet, 'set' | 'services'>): string {
   const setName = SAFE_NAME_RE.test(set.set) ? set.set : 'requested';
-  const parts: string[] = [];
-  let used = 0;
-  let omitted = 0;
-  for (const s of set.services) {
-    const line = serviceAddresses(s);
-    if (line === null) continue;
-    if (used + line.length + 2 > NOTE_LIST_BUDGET) {
-      omitted += 1;
-      continue;
-    }
-    parts.push(line);
-    used += line.length + 2;
-  }
-  const list = parts.join('; ') + (omitted > 0 ? `; and ${omitted} more` : '');
+  const list = serviceAddressList(set.services);
   const note =
     `You're now running with the ${setName} services, in a new sandbox: ${list}. ` +
     'Files you did not save before the restart are gone; the conversation is all here. ' +
