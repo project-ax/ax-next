@@ -112,8 +112,15 @@ What happens, all inside the one `agent:invoke`:
 
 **Why inside one turn.** Starting a *new* turn would need every caller (web,
 Slack, routines) to learn about it and to show its output. Keeping it one
-turn changes none of them. The turn limit (§6) counts the whole thing,
-restart included. *Our call.*
+turn changes none of them. The turn limit (§6) counts the turn's time in
+both sandboxes, not the swap between them. The clock stops while the old
+sandbox closes and the new one opens, for this request and for any request
+moved across with it (R30), just as a fresh sandbox's open is never on the
+clock. What the first segment used stays used, so a restart can't refill the
+limit, and a slow services open can't use it up. A turn restarts at most
+once, so it runs past its limit by one swap at most. *Our call* (TASK-1245;
+until then the swap counted, and an open that outlasted the time left ended
+the turn as soon as it succeeded).
 
 **The opening note reuses a mechanism that exists.** A resolved decision already
 wakes a runner with a host-authored note (`decision-resolved`,
@@ -329,7 +336,7 @@ call, and one long tool call (a 10-minute e2e run, `npm install`).
 
 | Clock | Default | Where | Long think | Long tool call | Fix / coding setting |
 |---|---|---|---|---|---|
-| Turn limit | 10 min, wall clock from turn start | `orchestrator.ts:1232`, armed `:5043-5044` | **fires** | **fires** | per-agent `turnLimitMinutes`; coding agent **120** (§6.2) |
+| Turn limit | 10 min, wall clock from when the turn's message is queued in a running sandbox; a services restart's swap doesn't count (§3.2) | `orchestrator.ts:1232`, armed `:5043-5044` | **fires** | **fires** | per-agent `turnLimitMinutes`; coding agent **120** (§6.2) |
 | Bash timeout, aisdk runner | 2 min default, 10 min max | `agent-aisdk-runner/src/tools/builtins.ts:50-52` | no | **fires** past 10 min | max follows the agent's turn limit (§6.3) |
 | Bash timeout, claude-sdk runner | the SDK's own (documented 2 min default, 10 min max); AX sets no `BASH_*` env | `agent-claude-sdk-runner/src` sets none | no | **fires** past 10 min | runner sets `BASH_MAX_TIMEOUT_MS` from the turn limit (§6.3) |
 | One model request, claude-sdk | the SDK's documented `API_TIMEOUT_MS` (10 min); AX doesn't set it | not set in the runner | **may fire** on a very long single response | no | runner sets it to 30 min; the walk confirms |
@@ -359,7 +366,8 @@ model isn't silent.
 
 **What still bites, plainly:**
 
-- **The turn limit, by design.** 120 minutes is the ceiling for any one turn.
+- **The turn limit, by design.** 120 minutes is the ceiling on any one turn's
+  working time; a sandbox's open, a restart's included, doesn't count (§3.2).
 - **Slack's cap, now 30 minutes.** A coding turn started from Slack is cut at
   30 minutes (§6.5).
 - **The claude-sdk model-request timeout** until the runner sets it; worth
