@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CHAT_TURN_END_HOLD_HOOK,
   CHAT_TURN_SEGMENT_END_HOOK,
@@ -71,7 +71,9 @@ async function waitFor(cond: () => boolean, what: string): Promise<void> {
     if (cond()) return;
     await flush();
   }
-  // Then by the clock, for steps that wait on a timer (a turn limit).
+  // Then by the clock, for steps that wait on a timer (a turn limit). A fake
+  // clock never moves on its own, so under one that would hang: fail here.
+  if (vi.isFakeTimers()) throw new Error(`timed out waiting for ${what} (the clock is fake: advance it first)`);
   for (let i = 0; i < 400; i++) {
     if (cond()) return;
     await new Promise((r) => setTimeout(r, 5));
@@ -943,6 +945,81 @@ describe('restart_with_services (dev services on demand)', () => {
     // Let req-1 end too (its own path watches the handle).
     await t.handles.get(fresh)!.handle.kill();
     await p1;
+  });
+
+  // TASK-1245 — the turn limit counts a request's time in each sandbox it
+  // runs in, not a services restart's swap between them (§3.2). Each test
+  // holds the restart's open (the 2nd sandbox:open-session) past the whole
+  // 1 s limit, as a big services stack can. The clock is fake, `performance`
+  // included: the turn clock reads performance.now(), which the real clock
+  // would barely move. Every waitFor here must be reachable by flushes alone
+  // (under a fake clock it fails rather than wait on the timers), so a state
+  // that waits on a timer is reached by advancing the clock first.
+  describe('TASK-1245: a services restart\'s swap is not on the turn clock', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** A 1 s turn limit, with the restart's open (the 2nd open) held until `openNew()`. */
+    async function setupHeldOpen(extra: Parameters<typeof setup>[0] = {}) {
+      let openNew!: () => void;
+      const until = new Promise<void>((r) => { openNew = r; });
+      const t = await setup({ chatTimeoutMs: 1_000, ...extra, openGate: { on: 2, until } });
+      return { t, openNew };
+    }
+
+    it('(harness) the fake clock moves performance.now(), which the turn clock reads', async () => {
+      const t0 = performance.now();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(performance.now() - t0).toBe(250);
+    });
+
+    it('T1: a restart open longer than the whole turn limit: the turn continues and ends normally', async () => {
+      const { t, openNew } = await setupHeldOpen();
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      const out1 = track(p1);
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      await flush();
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.opens.length === 2, 'the restart opening'); // held at the gate
+      await vi.advanceTimersByTimeAsync(1_100); // the open outlasts the whole 1 s limit
+      openNew();
+      await waitFor(() => t.notes().length === 1, 'the note');
+      await flush();
+      await vi.advanceTimersByTimeAsync(500); // inside what the first segment left
+      expect(out1).toEqual([]);
+      expect(t.turnErrors).toEqual([]);
+      await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+      expect(await p1).toEqual({ kind: 'complete', messages: [] });
+      expect(t.turnErrors).toEqual([]);
+      expect(t.turnEnds.filter((e) => e.reqId === 'req-1')).toHaveLength(1);
+    });
+
+    it('T2: the first segment\'s time still counts: the continuation gets exactly what it left, not a fresh limit', async () => {
+      const { t, openNew } = await setupHeldOpen();
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      const out1 = track(p1);
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      await flush();
+      await vi.advanceTimersByTimeAsync(400); // the first segment uses 400 of its 1_000
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.opens.length === 2, 'the restart opening');
+      await vi.advanceTimersByTimeAsync(1_100);
+      openNew();
+      await waitFor(() => t.notes().length === 1, 'the note');
+      await flush();
+      await vi.advanceTimersByTimeAsync(590); // 10 ms short of the 600 left
+      expect(out1).toEqual([]);
+      await vi.advanceTimersByTimeAsync(20);
+      await waitFor(() => out1.length === 1, 'the continuation timed out');
+      expect(out1).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'chat-run-timeout' })]);
+      expect(t.turnErrors.map((e) => [e.reqId, e.reason])).toEqual([['req-1', 'chat-run-timeout']]);
+    });
   });
 
   // TASK-1226 — the swap binds the row twice, late: R19 (the restarting
