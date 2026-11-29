@@ -572,6 +572,14 @@ services:
       expect(result.ok, ex.label).toBe(true);
       if (!result.ok) continue;
       expect(result.added, ex.label).toEqual([]);
+
+      // And the other way round: with no folders declared, the importer adds
+      // exactly the starter's, so a starter can't quietly gain a folder the
+      // importer would leave out.
+      const bare = applyComposeToForm(emptyConnectorForm(), `services:\n  s:\n    image: "${ex.service.image}"\n`);
+      expect(bare.ok, ex.label).toBe(true);
+      if (!bare.ok) continue;
+      expect(new Set(bare.form.services[0]!.writablePaths), ex.label).toEqual(new Set(ex.service.writablePaths));
     }
   });
 

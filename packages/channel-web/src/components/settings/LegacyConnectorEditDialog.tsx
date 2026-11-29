@@ -197,7 +197,8 @@ const NO_PROFILE = '__none__';
  * brings alongside the sandbox (a database, a cache, …). Paste a
  * docker-compose.yml to translate (curated: host mounts / privileged / cap_add /
  * network_mode:host / socket mounts are DROPPED and reported, un-pinned images
- * flagged, and the folders well-known images write are ADDED and reported) or add/edit services by hand. Composes shadcn `Card` / `Alert` /
+ * flagged, and the folders well-known images write are ADDED and reported) or
+ * add/edit services by hand. Composes shadcn `Card` / `Alert` /
  * `Button` / `Input` / `Label` / `Textarea` + semantic tokens (invariant #6).
  */
 function ServicesSection({

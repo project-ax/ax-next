@@ -132,7 +132,15 @@ When in doubt: a native/rootless build beats a JVM image here. The JVM's "write 
 
 ### What the Compose paste adds for you
 
-The Compose paste knows four images: `postgres`, `redis`, `mongo` and `apache/kafka-native`. For each one it adds the folders that image writes, sets Postgres's `PGDATA` to a subfolder, and lists what it added so the admin can read it and edit it before saving. The table is `KNOWN_SERVICE_IMAGES` in `packages/skills-parser/src/known-service-images.ts`. It's a convenience, not an allowlist: other images still import, and the approval wall still decides which ones run.
+The Compose paste knows four images: `postgres`, `redis`, `mongo` and `apache/kafka-native`. For each one it adds the folders that image writes, sets Postgres's `PGDATA` to a subfolder, and lists what it added so the admin can read it and edit it before saving.
+
+It only steps in when it's sure:
+
+- **Docker Hub's official builds only.** `postgres:17` counts. `ghcr.io/acme/postgres`, a mirror, or a derivative like `pgvector/pgvector` doesn't, and gets nothing added.
+- **Only when the service runs the image's own server.** That means no job, no `entrypoint` override, and a `command` that is absent, only flags, or the server binary itself (`postgres`, `redis-server`, `mongod`). A `psql` job or a `mongos` router gets nothing.
+- **All or nothing, under the caps.** If the additions wouldn't fit in 16 writable paths (`/tmp` included) or 32 env entries, nothing is added, and the service imports as written.
+
+If it adds nothing, the "declare every writable path" recipe above still applies. The table is `KNOWN_SERVICE_IMAGES` in `packages/skills-parser/src/known-service-images.ts`. It's a convenience, not an allowlist: other images still import, and the approval wall still decides which ones run.
 
 ### Proven starter examples (NOT an exhaustive list)
 
