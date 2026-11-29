@@ -85,6 +85,7 @@ import {
 import {
   SAFE_NAME_RE,
   SERVICE_SET_UNAVAILABLE_NOTE,
+  markServiceSetKept,
   ServiceRestartBook,
   ServiceSandboxCounter,
   buildServicesNote,
@@ -3387,6 +3388,9 @@ export function createOrchestrator(
   // sandbox opens. Recorded in the open's catch, delivered with the spawn's
   // system prompt (runAgentInvokeTurn). Capped (recordServiceSetFailure).
   const serviceSetFailureByConversation = new Map<string, ServiceSetFailure>();
+  // TASK-1234 — conversations whose set was kept over a failed connector read,
+  // so a second failed read in a row clears it (markServiceSetKept caps it).
+  const serviceSetKeptByConversation = new Set<string>();
   // The sets each sandbox this host opened was offered (its kept connectors'
   // on-demand sets, at spawn), and the set it folded (null: none).
   const serviceSetsBySession = new Map<string, ServiceSet[]>();
@@ -5721,19 +5725,31 @@ export function createOrchestrator(
     // this turn) is cleared on the conversation and the sandbox opens without
     // it (Review Focus 3). Not when the connectors couldn't be read
     // (`connectors:list-effective` threw, TASK-1234): then nobody knows the set
-    // is gone, so it stays on and this sandbox opens without it. At the next
-    // turn this sandbox is retired for the mismatch (it would be anyway: it
-    // folded no connectors), and the fresh spawn folds the set. A set past the
-    // agent's cap is cleared the same way (a restart already holds its slot).
+    // is gone, so it stays on and this sandbox opens without it. That keep
+    // holds for ONE failed read in a row: a second one clears the set
+    // ('connectors-read-failed-again'). A read that fails every time comes from
+    // stored data (a corrupt connector row, say), and keeping the set would
+    // retire the sandbox and cold-start another on every turn, with no way
+    // out. A good read in between resets the count. After a single failure,
+    // the next turn retires this sandbox for the mismatch (it would be anyway:
+    // it folded no connectors), and the fresh spawn folds the set once the read
+    // works again. A set past the agent's cap is cleared the same way (a
+    // restart already holds its slot).
     // `offeredServiceSets` is what the tools offer from this sandbox.
     const offeredServiceSets = onDemandServicesEnabled ? listServiceSets(connectorSignIn.kept) : [];
     let serviceSet = selectServiceSet(offeredServiceSets, conversationServiceSet);
+    const readFailedAgain =
+      connectorRead.failed &&
+      ctx.conversationId !== undefined &&
+      serviceSetKeptByConversation.has(ctx.conversationId);
     const serviceSetDropped =
       conversationServiceSet === null
         ? null
         : serviceSet === null
           ? connectorRead.failed
-            ? 'connectors-read-failed'
+            ? readFailedAgain
+              ? 'connectors-read-failed-again'
+              : 'connectors-read-failed'
             : 'set-unavailable'
           : !serviceRestarts.reserveForSpawn(ctx.reqId, ctx.agentId, maxServiceSandboxesPerAgent)
             ? 'at-cap'
@@ -5742,9 +5758,17 @@ export function createOrchestrator(
       ctx.logger.warn('service_set_dropped', { reason: serviceSetDropped, restart: restart !== undefined });
       serviceSet = null;
       serviceRestarts.releaseRequestSlot(ctx.reqId);
-      if (ctx.conversationId !== undefined && serviceSetDropped !== 'connectors-read-failed') {
-        await setConversationServiceSet(ctx, ctx.conversationId, ctx.userId, null, serviceSetDropped);
+      if (ctx.conversationId !== undefined) {
+        if (serviceSetDropped === 'connectors-read-failed') {
+          markServiceSetKept(serviceSetKeptByConversation, ctx.conversationId);
+        } else {
+          serviceSetKeptByConversation.delete(ctx.conversationId);
+          await setConversationServiceSet(ctx, ctx.conversationId, ctx.userId, null, serviceSetDropped);
+        }
       }
+    } else if (!connectorRead.failed && ctx.conversationId !== undefined) {
+      // A good read resets the count.
+      serviceSetKeptByConversation.delete(ctx.conversationId);
     }
     let connectorFold: FoldConnectorResult;
     let foldedServices: ServiceDescriptorParsed[];

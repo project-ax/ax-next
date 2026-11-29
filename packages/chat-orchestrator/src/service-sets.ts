@@ -212,6 +212,21 @@ export function recordServiceSetFailure(
 }
 
 /**
+ * TASK-1234 — remember that a conversation's set was kept over a failed connector
+ * read. Same cap and eviction as `recordServiceSetFailure`: past it the oldest
+ * mark is dropped, so that conversation's next failed read is kept once more.
+ */
+export function markServiceSetKept(kept: Set<string>, conversationId: string): void {
+  kept.delete(conversationId);
+  kept.add(conversationId);
+  while (kept.size > SERVICE_SET_FAILURES_MAX) {
+    const oldest = kept.values().next();
+    if (oldest.done === true) break;
+    kept.delete(oldest.value);
+  }
+}
+
+/**
  * Live sandboxes with services plus pending restarts, per agent (spec §3.4).
  * In-memory and exact because the host is single-replica (the chart refuses
  * more: `ax-next.validateHostReplicas`). `tryReserve` checks and counts in one
