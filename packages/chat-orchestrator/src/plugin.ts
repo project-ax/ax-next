@@ -257,6 +257,11 @@ export function createChatOrchestratorPlugin(
         // instead. See @ax/core `turn-segment.ts`.
         CHAT_TURN_END_HOLD_HOOK,
         CHAT_TURN_SEGMENT_END_HOOK,
+        // TASK-1257 — fired by @ax/decisions before a resolved decision wakes
+        // the agent. Observation only (it never vetoes): the orchestrator
+        // remembers which continuations the host itself resumed, per
+        // conversation and agent, so a failed services restart names only those.
+        'chat:resume',
       ],
     },
     async init({ bus }) {
@@ -465,6 +470,20 @@ export function createChatOrchestratorPlugin(
         PLUGIN_NAME,
         async (ctx, payload) => {
           orch.onTurnSegmentEnd(ctx, payload);
+          return undefined;
+        },
+      );
+
+      // TASK-1257 — `chat:resume`'s ctx is built by @ax/decisions from the
+      // decision row and carries the continuation's own reqId. A failed
+      // services restart tells a folded continuation it won't be answered only
+      // when it was resumed here for that conversation and agent (the folded
+      // ids are the runner's). Observation only: never vetoes, never rewrites.
+      bus.subscribe<unknown>(
+        'chat:resume',
+        PLUGIN_NAME,
+        async (ctx) => {
+          orch.onChatResume(ctx);
           return undefined;
         },
       );

@@ -550,11 +550,15 @@ export function createSseHandler(deps: SseHandlerDeps) {
     // `chat:turn-end`. Without this the stream would never get a terminal frame
     // and the client's "Thinking…" spinner hangs forever (the keepalive
     // heartbeat keeps the connection open). Match by reqId — the precise
-    // per-turn key. Every orchestrator fire site carries the ORIGINAL
-    // agent:invoke reqId (the F2b onChatEnd path passes the reqId
-    // resolveWaiterFor recovered, since the IPC server restamps ctx.reqId), so
-    // a turn-error never closes a co-resident turn's stream on the same
-    // conversation. Emit an `error` frame, evict, and close.
+    // per-turn key. Every orchestrator fire site carries the reqId of the
+    // request the error ends. That is the ORIGINAL agent:invoke reqId (the F2b
+    // onChatEnd path passes the reqId resolveWaiterFor recovered, since the
+    // IPC server restamps ctx.reqId), or, for a decision continuation folded
+    // into a services restart that failed, that continuation's own reqId,
+    // which the orchestrator names only when it saw that continuation resumed
+    // (chat:resume) in the same conversation (TASK-1257). So a turn-error
+    // never closes a co-resident turn's stream on the same conversation. Emit
+    // an `error` frame, evict, and close.
     deps.bus.subscribe<{ reqId?: string; reason?: string; detail?: string }>(
       'chat:turn-error',
       turnErrorSubKey,

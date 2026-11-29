@@ -108,7 +108,8 @@ What happens, all inside the one `agent:invoke`:
    the web chat keeps one stream, Slack keeps one reply, a check-in is one
    fire. A message sent while the first segment ran, which the runner folded
    into it, ends with the turn too: the final turn-end names it, so its own
-   spinner stops then (TASK-1224).
+   spinner stops then (TASK-1224). If the turn fails instead, that message
+   fails with it, and its caller gets the same error (TASK-1257).
 
 **Why inside one turn.** Starting a *new* turn would need every caller (web,
 Slack, routines) to learn about it and to show its output. Keeping it one
