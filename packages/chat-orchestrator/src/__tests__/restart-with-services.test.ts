@@ -1712,6 +1712,17 @@ describe('restart_with_services (dev services on demand)', () => {
       await failedRestartFolding(t, ['cont-oldest', 'cont-1', 'cont-newest']);
       expect(t.turnErrors.map((e) => e.reqId).sort()).toEqual(['cont-1', 'cont-newest', 'req-1']);
     });
+
+    it('a repeat resume is made newest, so it outlasts older ones past the cap', async () => {
+      const t = await setup({ openSessionThrowsOn: 2 });
+      await t.resume('conv-1', 'cont-A');
+      for (let i = 1; i <= 255; i++) await t.resume('conv-1', `cont-${i}`);
+      // cont-A resumed again: now the newest, so cont-1 is the oldest.
+      await t.resume('conv-1', 'cont-A');
+      await t.resume('conv-1', 'cont-newest');
+      await failedRestartFolding(t, ['cont-A', 'cont-1']);
+      expect(t.turnErrors.map((e) => e.reqId).sort()).toEqual(['cont-A', 'req-1']);
+    });
   });
 
   // TASK-1225 — the old session's terminate is what cuts the old runner off:
