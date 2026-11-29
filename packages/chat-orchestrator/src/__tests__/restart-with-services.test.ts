@@ -1313,10 +1313,10 @@ describe('restart_with_services (dev services on demand)', () => {
     // A failed R19 that never wrote leaves the row on the old session, and the
     // old session's terminate then clears it. Its retry after that terminate
     // (TASK-1258) fails too here, so N2 is the only bind left, and binds the
-    // way R19 would have (over the old session, or an unbound row), not strictly over the new
-    // session R19 never wrote: left unbound, the moved request runs off the
-    // row, so the idle reaper (it reads only the row) can reap it mid-turn,
-    // and Stop and a stream reconnect can't find it.
+    // way R19 would have (over the old session, or an unbound row), not
+    // strictly over the new session R19 never wrote: left unbound, the moved
+    // request runs off the row, so the idle reaper (it reads only the row)
+    // can reap it mid-turn, and Stop and a stream reconnect can't find it.
     it('the moved-request bind after a failed rebind binds as the rebind would have', async () => {
       const t = await setup({ onBind: failRebind({ times: 2 }) });
       const { p1, p2, out1, out2 } = await restartWithQueued(t);
@@ -1543,6 +1543,7 @@ describe('restart_with_services (dev services on demand)', () => {
 
         expect(rebindFailureWarned(t)).toBe(true);
         expect(t.row('conv-1')).toMatchObject({ activeSessionId: fresh, activeReqId: 'req-P' });
+        expect(keptNewer(t, 'restart-rebind')).toBe(true); // the retry ran, and kept it
         await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
         expect(await p1).toEqual({ kind: 'complete', messages: [] });
       });
