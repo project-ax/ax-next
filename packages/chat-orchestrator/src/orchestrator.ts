@@ -5723,9 +5723,9 @@ export function createOrchestrator(
     // (`connectors:list-effective` threw, TASK-1234): then nobody knows the set
     // is gone, so it stays on and this sandbox opens without it. At the next
     // turn this sandbox is retired for the mismatch (it would be anyway: it
-    // folded no connectors), and the fresh spawn folds the set. A set past the agent's cap is cleared the same way
-    // (a restart already holds its slot). `offeredServiceSets` is what the
-    // tools offer from this sandbox.
+    // folded no connectors), and the fresh spawn folds the set. A set past the
+    // agent's cap is cleared the same way (a restart already holds its slot).
+    // `offeredServiceSets` is what the tools offer from this sandbox.
     const offeredServiceSets = onDemandServicesEnabled ? listServiceSets(connectorSignIn.kept) : [];
     let serviceSet = selectServiceSet(offeredServiceSets, conversationServiceSet);
     const serviceSetDropped =
@@ -5784,7 +5784,7 @@ export function createOrchestrator(
       // unexpected throw is the same pure fold over the same connectors. A
       // thrown `services:validate` call is a bug in a pure, in-memory
       // validator, which answers `invalid` instead of throwing and settles
-      // before the bus arms its timeout. So the set goes off, like a failed
+      // before the bus's timeout can fire. So the set goes off, like a failed
       // open (R32): otherwise every later turn fails the same way, with no
       // sandbox to call stop_services from. The next turn opens without it;
       // the agent can ask again. The hiccup case, a failed connector read,
