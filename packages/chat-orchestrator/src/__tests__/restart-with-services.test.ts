@@ -14,6 +14,7 @@ import {
 import { createTestHarness } from '@ax/test-harness';
 import { createChatOrchestratorPlugin } from '../index.js';
 import { RESTART_WITH_SERVICES, STOP_SERVICES, type ServiceToolResult } from '../service-tools.js';
+import { SERVICE_SET_READ_FAILED_NOTE } from '../service-sets.js';
 
 // ---------------------------------------------------------------------------
 // Dev services on demand (spec §3.2, R27) — restart_with_services swaps the
@@ -126,7 +127,7 @@ async function setup(opts: {
    * TASK-1234: which connectors:list-effective calls (counting every call since
    * setup, routing's included) throw: the Nth, each of a list of Ns, or 'always'.
    */
-  listEffectiveThrowsOn?: number | number[] | 'always';
+  listEffectiveThrowsOn?: number | readonly number[] | 'always';
 } = {}) {
   const rows: Record<string, Row> = {};
   for (const [id, r] of Object.entries(opts.rows ?? {})) {
@@ -2196,15 +2197,48 @@ describe('TASK-1234: a hiccup keeps the set; a failure that would repeat clears 
     await t.endSegment('s-1', 'conv-1', 'req-1');
     await waitFor(() => t.notes().length === 1, 'the host note');
     expect(t.opens[1]!.services).toBeUndefined();
-    // The set is kept, not gone: the note says the connectors couldn't be read.
+    // The set is kept, not gone: the note says the connectors couldn't be read,
+    // and only promises the next sandbox TRIES the services again.
     const note = t.notes()[0]!.entry.note as string;
     expect(note).toContain("couldn't be read");
-    expect(note).toContain('keeps the set');
+    expect(note).toContain('without them and without services');
+    expect(note).toContain('tries to start the services again');
+    expect(note).toContain('they are turned off');
+    expect(note).not.toContain('keeps the set');
     expect(note).not.toContain('no longer available');
     await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
     expect(await p1).toEqual({ kind: 'complete', messages: [] });
     expect(t.setServiceSetCalls.map((c) => c.serviceSet)).toEqual(['e2e']);
     expect(t.row('conv-1').serviceSet).toBe('e2e');
+    expect(t.turnErrors).toEqual([]);
+  });
+
+  it("a restart's sandbox and the next message's sandbox both fail to read: the first keeps the set, the second turns it off", async () => {
+    const t = await setup({ listEffectiveThrowsOn: [2, 3] });
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.length === 1, 'the first message');
+    expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+    await t.endSegment('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.notes().length === 1, 'the host note');
+    // The restart's sandbox: one failed read, so the hedged read-failed note and the set stays.
+    expect(t.notes()[0]!.entry.note).toBe(SERVICE_SET_READ_FAILED_NOTE);
+    expect(t.opens[1]!.services).toBeUndefined();
+    expect(t.row('conv-1').serviceSet).toBe('e2e');
+    expect(t.logs.some((l) => l.includes('connectors-read-failed') && !l.includes('-again'))).toBe(true);
+    await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+    expect(await p1).toEqual({ kind: 'complete', messages: [] });
+    expect(t.setServiceSetCalls.map((c) => c.serviceSet)).toEqual(['e2e']);
+
+    // The next message: the plain sandbox is retired for the set mismatch and the fresh spawn's read fails again.
+    const p2 = t.invoke('placeholder', 'conv-1', 'req-2');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    expect(t.opens).toHaveLength(3);
+    expect(t.opens[2]!.services).toBeUndefined();
+    expect(t.setServiceSetCalls.map((c) => c.serviceSet)).toEqual(['e2e', null]);
+    expect(t.row('conv-1').serviceSet).toBeNull();
+    expect(t.logs.some((l) => l.includes('service_set_dropped') && l.includes('connectors-read-failed-again'))).toBe(true);
+    await t.emitTurnEnd(t.opens[2]!.sessionId, 'conv-1', 'req-2', 'assistant');
+    expect(await p2).toEqual({ kind: 'complete', messages: [] });
     expect(t.turnErrors).toEqual([]);
   });
 });
