@@ -3843,13 +3843,13 @@ export function createOrchestrator(
     // ends through its own path: a folded wait ends in the finally, and one
     // still being queued ends with the old session's terminate, or, if its
     // queue landed first, waits on a dead session until its turn timer (see
-    // closeSandboxForServiceRestart). The ids are
-    // the runner's, so one is kept only if the host itself resumed it as a
-    // continuation of this conversation, for this agent (resumedContinuations):
-    // a made-up id, or another conversation's, gets nothing. Read here,
-    // before the continuation runs: a folded invoke that ends during it (its
-    // own turn limit, say) leaves invokeConversationByReqId, and must not be
-    // told twice.
+    // closeSandboxForServiceRestart). The ids are the runner's, so one is
+    // kept only if the host itself resumed it as a continuation of this
+    // conversation, for this agent (resumedContinuations): a made-up id, or
+    // another conversation's, gets nothing. Read here, before the
+    // continuation runs: a folded invoke that ends during it (its own turn
+    // limit, say) leaves invokeConversationByReqId, and must not be told
+    // twice.
     const foldedWithoutInvoke = [...folded].filter((reqId) => {
       if (invokeConversationByReqId.has(reqId)) return false;
       const resumed = resumedContinuations.get(reqId);
