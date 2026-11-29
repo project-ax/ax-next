@@ -84,7 +84,9 @@ import {
 } from './agent-limits.js';
 import {
   SAFE_NAME_RE,
+  SERVICE_SET_READ_FAILED_NOTE,
   SERVICE_SET_UNAVAILABLE_NOTE,
+  markServiceSetKept,
   ServiceRestartBook,
   ServiceSandboxCounter,
   buildServicesNote,
@@ -2039,6 +2041,7 @@ export function createOrchestrator(
   onConnectorDeleted(ctx: AgentContext, payload: unknown): void;
   onTurnEndHold(ctx: AgentContext, payload: ChatTurnEndHoldPayload): ChatTurnEndHoldPayload | undefined;
   onTurnSegmentEnd(ctx: AgentContext, payload: unknown): void;
+  onChatResume(ctx: AgentContext): void;
   restartWithServices(ctx: AgentContext, call: ToolCall): Promise<ServiceToolResult>;
   stopServices(ctx: AgentContext, call: ToolCall): Promise<ServiceToolResult>;
 } {
@@ -2230,10 +2233,17 @@ export function createOrchestrator(
   // a terminated turn fires chat:end (audit) but no turn-end, so the stream
   // hangs forever (the 25 s SSE keepalive keeps it open). The subscriber is
   // @ax/channel-web's per-connection SSE handler, which matches by reqId — so
-  // `reqId` must be the originating agent:invoke reqId. Every fire site honors
-  // that: the chokepoints / session:terminate / early-spawn returns hold the
-  // original ctx.reqId, and the F2b onChatEnd path passes the original reqId
-  // that resolveWaiterFor recovered (ctx.reqId there is IPC-restamped).
+  // `reqId` is the request the error ends. At every fire site that is the
+  // originating agent:invoke reqId: the chokepoints / session:terminate /
+  // early-spawn returns hold the original ctx.reqId, and the F2b onChatEnd
+  // path passes the original reqId that resolveWaiterFor recovered (ctx.reqId
+  // there is IPC-restamped). The one exception is the services restart's
+  // finally, which also names each folded request with no agent:invoke (a
+  // decision continuation's own reqId, TASK-1257). Those ids are
+  // runner-written (the held segment's `foldedReqIds`), and every subscriber
+  // takes `reqId` as the host's, so it names only a continuation the host
+  // itself resumed (chat:resume) in the restarting request's conversation,
+  // for its agent (resumedContinuations).
   // Observation-only broadcast; a no-op when no SSE is attached.
   async function fireTurnError(
     ctx: AgentContext,
@@ -2272,6 +2282,9 @@ export function createOrchestrator(
     const shownReason = outsider ? outsiderReason(reason) : reason;
     ctx.logger.info('chat_turn_error', {
       reqId,
+      // `reqId` is a reserved log field, so the line carries the logger's own
+      // id; a turn-error for another request names that request here.
+      ...(reqId !== ctx.reqId ? { turnReqId: reqId } : {}),
       reason,
       ...(shownReason !== reason ? { shownReason } : {}),
       ...(detail !== undefined ? { detail } : {}),
@@ -3352,14 +3365,20 @@ export function createOrchestrator(
   //      detached requests follow (R30): one folded into the held segment
   //      settles with this request, and that turn-end names it in
   //      `foldedReqIds` (the hold's answer, TASK-1224), so its caller ends
-  //      too; any other is re-attached to the new sandbox and its message
-  //      queued behind the note.
+  //      too (if the continuation fails, it ends with that failure: below);
+  //      any other is re-attached to the new sandbox and its message queued
+  //      behind the note.
   //
   // A restart that doesn't reach step 3 (a Stop, stop_services, a turn that
   // failed, or a segment end that wasn't held) is called off: its slot is
   // released and the conversation's set cleared. A restart whose new sandbox
   // fails to open ends the turn with that failure (TASK-160's diagnosis on
   // chat:turn-error) and clears the set too, so the next turn isn't stuck.
+  // If the continuation fails (its sandbox fails to open, its runner fails,
+  // or it throws), the requests folded into the held segment end with the
+  // same failure. A waiting one ends through its own path; one with no
+  // agent:invoke (a decision continuation the host resumed for this
+  // conversation) gets the turn-error from the swap's finally (TASK-1257).
   //
   // In-memory, like the warm-session map: the host is single-replica.
   // -------------------------------------------------------------------------
@@ -3370,6 +3389,9 @@ export function createOrchestrator(
   // sandbox opens. Recorded in the open's catch, delivered with the spawn's
   // system prompt (runAgentInvokeTurn). Capped (recordServiceSetFailure).
   const serviceSetFailureByConversation = new Map<string, ServiceSetFailure>();
+  // TASK-1234 — conversations whose set was kept over a failed connector read,
+  // so a second failed read in a row clears it (markServiceSetKept caps it).
+  const serviceSetKeptByConversation = new Set<string>();
   // The sets each sandbox this host opened was offered (its kept connectors'
   // on-demand sets, at spawn), and the set it folded (null: none).
   const serviceSetsBySession = new Map<string, ServiceSet[]>();
@@ -3426,6 +3448,63 @@ export function createOrchestrator(
   // turn-ends (ipc-core appends them to the broadcast's `foldedReqIds`). Set
   // just before the swap opens the new sandbox; gone when the invoke ends.
   const continuationFoldsBySession = new Map<string, { reqId: string; foldedReqIds: string[] }>();
+  // TASK-1257 — the decision continuations the host itself resumed, by
+  // reqId, with the conversation and agent each one continues. @ax/decisions
+  // fires `chat:resume` before it queues a `decision-resolved` entry, under a
+  // ctx it builds from the decision row (its agent, owner and conversation)
+  // carrying the continuation's own reqId (onChatResume), so no runner can add
+  // to it. A services restart's swap claims a folded request with no
+  // agent:invoke only if it is here, for the restarting request's
+  // conversation and agent, and if the continuation fails its finally tells
+  // only what it claimed: the folded ids are the runner's, and a
+  // turn-error's callers end a request by its reqId alone, in any
+  // conversation. An entry goes once a turn-end of its conversation names it
+  // (forgetEndedContinuations): that request has ended; or once a swap claims
+  // it, so two restarts whose runners both name it never both tell it.
+  //
+  // "Resumed" is all this records: chat:resume is fired before any gate
+  // (usage-limits) can refuse, so a resume can be recorded that never ran.
+  // What it proves is that the host built a ctx for this reqId, for this
+  // conversation and agent.
+  //
+  // At most 256, the oldest dropped first. An entry matters only from its
+  // resume until its continuation's turn ends, each one is a person's answer
+  // to a decision (or the sweep delivering one), and the host is
+  // single-replica: 256 is far more than are ever live at once. An entry
+  // whose turn never ends here (a resume a gate refused after this one saw
+  // it, a delivery that ran dark or failed) waits to be pushed out. Pushing
+  // out a live one costs only this frame: its caller waits, as it did before
+  // TASK-1257.
+  const RESUMED_CONTINUATIONS_MAX = 256;
+  const resumedContinuations = new Map<string, { conversationId: string; agentId: string }>();
+  // `chat:resume`: observation only (usage-limits is the gate), so it never vetoes.
+  function onChatResume(ctx: AgentContext): void {
+    const { reqId, conversationId, agentId } = ctx;
+    if (typeof reqId !== 'string' || reqId.length === 0) return;
+    if (typeof conversationId !== 'string' || conversationId.length === 0) return;
+    resumedContinuations.delete(reqId);
+    resumedContinuations.set(reqId, { conversationId, agentId });
+    while (resumedContinuations.size > RESUMED_CONTINUATIONS_MAX) {
+      const oldest = resumedContinuations.keys().next();
+      if (oldest.done === true) break;
+      resumedContinuations.delete(oldest.value);
+    }
+  }
+  // A chat:turn-end ends its own request and every one it names as folded.
+  // Both lists are the runner's, so only an entry of the turn's own
+  // conversation (host-stamped on its ctx) goes.
+  function forgetEndedContinuations(ctx: AgentContext, payload?: { reqId?: string; foldedReqIds?: unknown }): void {
+    if (resumedContinuations.size === 0 || ctx.conversationId === undefined) return;
+    const folded = payload?.foldedReqIds;
+    const ended = [payload?.reqId, ...(Array.isArray(folded) ? folded : [])].filter(
+      (id): id is string => typeof id === 'string',
+    );
+    for (const reqId of ended) {
+      if (resumedContinuations.get(reqId)?.conversationId === ctx.conversationId) {
+        resumedContinuations.delete(reqId);
+      }
+    }
+  }
 
   // TASK-1245 — stop a request's turn clock: what comes next (a services
   // restart's swap) isn't counted. A no-op with no clock, or one already
@@ -3765,6 +3844,31 @@ export function createOrchestrator(
     // residual: the TASK-1224 decisions shard, TASK-1225 rows). A waiter with
     // no movable wait yet (its message still being queued) is left as is.
     const folded = new Set(pending.foldedReqIds);
+    // TASK-1257 — the folded requests no agent:invoke of this host runs for
+    // (a decision continuation: a stream, no wait). An agent:invoke always
+    // ends through its own path: a folded wait ends in the finally, and one
+    // still being queued ends with the old session's terminate, or, if its
+    // queue landed first, waits on a dead session until its turn timer (see
+    // closeSandboxForServiceRestart). The ids are the runner's, so one is
+    // kept only if the host itself resumed it as a continuation of this
+    // conversation, for this agent (resumedContinuations): a made-up id, or
+    // another conversation's, gets nothing. Each one kept is claimed: taken
+    // out of resumedContinuations here, so it is this restart's to tell if
+    // the continuation fails, and another restart whose runner names it too
+    // gets nothing. Read here, before the continuation runs: a folded invoke
+    // that ends during it (its own turn limit, say) leaves
+    // invokeConversationByReqId, and must not be told twice. And before the
+    // try: a swap that throws anywhere in it (R19 included) still tells the
+    // ones it claimed.
+    const foldedWithoutInvoke = [...folded].filter((reqId) => {
+      if (invokeConversationByReqId.has(reqId)) return false;
+      const resumed = resumedContinuations.get(reqId);
+      if (resumed === undefined || resumed.conversationId !== conversationId || resumed.agentId !== ctx.agentId) {
+        return false;
+      }
+      resumedContinuations.delete(reqId);
+      return true;
+    });
     const foldedWaits: MovableWait[] = [];
     const movedWaits: Array<{ reqId: string; wait: MovableWait }> = [];
     for (const reqId of [...(reqIdsBySession.get(pending.sessionId) ?? [])]) {
@@ -3878,8 +3982,10 @@ export function createOrchestrator(
       // TASK-1224 — every request folded into the held segment, a waiting one
       // or a decision continuation with only a stream, is named on this
       // request's turn-ends from the new sandbox (onTurnEndHold), so its caller
-      // ends with this turn. Set here, next to the finally that drops it: the
-      // new sandbox opens only below, so no turn-end of it can come earlier.
+      // ends with this turn. That needs a turn-end, and a continuation that
+      // fails sends none: the finally tells them itself then (TASK-1257). Set
+      // here, next to the finally that drops it: the new sandbox opens only
+      // below, so no turn-end of it can come earlier.
       if (pending.foldedReqIds.length > 0) {
         continuationFoldsBySession.set(restartCtx.sessionId, {
           reqId: ctx.reqId,
@@ -3912,12 +4018,31 @@ export function createOrchestrator(
       // re-attaching them): they end as the old sandbox's close would have
       // ended them.
       for (const { reqId, wait } of movedWaits) if (!attachedReqIds.has(reqId)) wait.end('sandbox-terminated');
-      // Folded into the held segment: the continuing turn answered them, and
-      // its turn-end named them to their callers (TASK-1224), so their waits
-      // settle with it (or end with its reason, if it failed).
+      // Folded into the held segment: the continuing turn answered them. On
+      // success its turn-end names them (TASK-1224) and their waits settle.
+      // On a failure no turn-end comes: a waiting one ends with the failure,
+      // and its own path tells its caller. One with no agent:invoke is told
+      // below (TASK-1257).
       for (const wait of foldedWaits) {
         if (failed === null) wait.settle();
         else wait.end(failed);
+      }
+      // TASK-1257 — on a failure no turn-end will name them, so each folded
+      // request with no agent:invoke gets the restarting request's failure:
+      // its reason, without its detail (the diagnosis is on that request's
+      // own frame). These ids are runner-written (the held segment's
+      // `foldedReqIds`), and the list the swap claimed names only the
+      // continuations the host itself resumed (chat:resume) in this
+      // conversation, for this agent. Claimed (taken out of
+      // resumedContinuations at the swap), they are told by no later restart,
+      // whether or not a fire here succeeds. `restartCtx` is that request's
+      // own ctx, so an outsider's frame carries a host code only. The fires
+      // run concurrently and cannot reject: the set clear and openingDone()
+      // below must always run, or a turn waiting on the opening waits forever.
+      if (failed !== null) {
+        await Promise.all(
+          foldedWithoutInvoke.map((reqId) => fireTurnError(restartCtx, reqId, failed).catch(() => undefined)),
+        );
       }
       if (failed !== null && conversationId !== undefined) {
         await setConversationServiceSet(ctx, conversationId, ctx.userId, null, 'restart-failed');
@@ -5468,11 +5593,14 @@ export function createOrchestrator(
     // additive reach). TASK-107 — the per-agent attachment ids (the agent row's
     // `connector_attachments` store, replacing TASK-98's `mcpConfigIds` stopgap)
     // and exclusions are forwarded; an agent row predating a column reads [].
+    // TASK-1234 — a holder object, not a `let`, so the closure's write isn't narrowed away.
+    const connectorRead = { failed: false };
     const effectiveConnectors = await resolveEffectiveConnectors(
       bus,
       ctx,
       agent.connectorAttachments ?? [],
       agent.connectorExclusions ?? [],
+      () => { connectorRead.failed = true; },
     );
 
     // TASK-111 — the skill→connector cap-resolution bridge. A skill declares the
@@ -5597,15 +5725,35 @@ export function createOrchestrator(
     // it. One that doesn't any more (deleted, switched to always-on, skipped
     // this turn) is cleared on the conversation and the sandbox opens without
     // it (Review Focus 3). A set past the agent's cap is cleared the same way
-    // (a restart already holds its slot). `offeredServiceSets` is what the
-    // tools offer from this sandbox.
+    // (a restart already holds its slot). Not when the connectors couldn't be
+    // read (`connectors:list-effective` threw, TASK-1234): then nobody knows
+    // the set is gone, so it stays on and this sandbox opens without it. That
+    // keep holds for ONE failed read in a row: a second one clears the set
+    // ('connectors-read-failed-again'). A read that fails every time usually
+    // comes from stored data (a corrupt connector row, say), and keeping the
+    // set would retire the sandbox and cold-start another on every turn, with
+    // no way out. A good read in between resets the count. After a single
+    // failure, the next turn retires this sandbox for the mismatch. It would be
+    // retired anyway once the read works at that routing, since it folded no
+    // connectors; with a persistent failure that retire is the one extra cold
+    // start the bound accepts. The fresh spawn folds the set once the read
+    // works again.
+    // `offeredServiceSets` is what the tools offer from this sandbox.
     const offeredServiceSets = onDemandServicesEnabled ? listServiceSets(connectorSignIn.kept) : [];
     let serviceSet = selectServiceSet(offeredServiceSets, conversationServiceSet);
+    const readFailedAgain =
+      connectorRead.failed &&
+      ctx.conversationId !== undefined &&
+      serviceSetKeptByConversation.has(ctx.conversationId);
     const serviceSetDropped =
       conversationServiceSet === null
         ? null
         : serviceSet === null
-          ? 'set-unavailable'
+          ? connectorRead.failed
+            ? readFailedAgain
+              ? 'connectors-read-failed-again'
+              : 'connectors-read-failed'
+            : 'set-unavailable'
           : !serviceRestarts.reserveForSpawn(ctx.reqId, ctx.agentId, maxServiceSandboxesPerAgent)
             ? 'at-cap'
             : null;
@@ -5614,8 +5762,17 @@ export function createOrchestrator(
       serviceSet = null;
       serviceRestarts.releaseRequestSlot(ctx.reqId);
       if (ctx.conversationId !== undefined) {
-        await setConversationServiceSet(ctx, ctx.conversationId, ctx.userId, null, serviceSetDropped);
+        if (serviceSetDropped === 'connectors-read-failed') {
+          markServiceSetKept(serviceSetKeptByConversation, ctx.conversationId);
+        } else if (await setConversationServiceSet(ctx, ctx.conversationId, ctx.userId, null, serviceSetDropped)) {
+          // Unmark only once the row is cleared: after a failed write the set
+          // is still on it, so the next failed read retries the clear.
+          serviceSetKeptByConversation.delete(ctx.conversationId);
+        }
       }
+    } else if (!connectorRead.failed && ctx.conversationId !== undefined) {
+      // A good read resets the count.
+      serviceSetKeptByConversation.delete(ctx.conversationId);
     }
     let connectorFold: FoldConnectorResult;
     let foldedServices: ServiceDescriptorParsed[];
@@ -5650,11 +5807,27 @@ export function createOrchestrator(
         reason,
         error: err instanceof Error ? err.message : String(err),
       });
-      // C2 — the conversation's set is part of what failed to fold (a name
-      // clash with an always-on service, a port clash, too many services
-      // together). It goes off, like a failed open (R32): otherwise every
-      // later turn fails the same way, with no sandbox to call stop_services
-      // from. The next turn opens without it; the agent can ask again.
+      // C2 — a failure that reaches this catch is expected to come back on the
+      // next spawn. A collision or an `invalid` verdict is configuration. An
+      // unexpected throw is the same pure fold over the same connectors. A
+      // thrown `services:validate` call is a bug in a pure, in-memory
+      // validator, which answers `invalid` instead of throwing and settles
+      // before the bus's timeout can fire. So the set goes off, like a failed
+      // open (R32): otherwise every later turn fails the same way, with no
+      // sandbox to call stop_services from. The next turn opens without it;
+      // the agent can ask again. The hiccup case, a failed connector read,
+      // never clears the set here (`serviceSet` was nulled above): it keeps the
+      // set ('connectors-read-failed', above; TASK-1234). Two narrow exceptions
+      // are accepted, both of the same kind: a connector that isn't signed in
+      // is kept for one spawn over a transient fault, so its services can
+      // collide with the set's and this clears the set over that fault.
+      // (1) `refAbsent` (connector-union.ts) treats a `credentials:has` fault
+      // as "not absent". (2) On unattended turns,
+      // `skipConnectorsNeedingReconnect` (connector-union.ts) keeps a
+      // needs-reconnect connector when its status batch faults or hits its 2 s
+      // timeout. It takes a hidden misconfiguration to get there. If a
+      // `services:validate` that does I/O is ever registered, a thrown call
+      // says nothing about the set, and this must stop clearing on it.
       if (serviceSet !== null && ctx.conversationId !== undefined) {
         await setConversationServiceSet(ctx, ctx.conversationId, ctx.userId, null, 'fold-failed');
       }
@@ -6293,7 +6466,12 @@ export function createOrchestrator(
             restart !== undefined
               ? {
                   type: 'host-note',
-                  note: serviceSet !== null ? buildServicesNote(serviceSet) : SERVICE_SET_UNAVAILABLE_NOTE,
+                  note:
+                    serviceSet !== null
+                      ? buildServicesNote(serviceSet)
+                      : serviceSetDropped === 'connectors-read-failed'
+                        ? SERVICE_SET_READ_FAILED_NOTE
+                        : SERVICE_SET_UNAVAILABLE_NOTE,
                   reqId: ctx.reqId,
                 }
               : {
@@ -6530,6 +6708,8 @@ export function createOrchestrator(
     // sign-in as `connector-needs-reconnect` naming the connector, rather than
     // the turn failing later at the provider with a bare 401.
     rotateSessionCredentials(ctx, ctx.sessionId);
+    // TASK-1257 — a continuation this turn-end ends needs no turn-error later.
+    forgetEndedContinuations(ctx, payload);
 
     if (keepAlive) {
       // Keepalive: the turn is complete. The real reply already streamed via
@@ -6981,6 +7161,7 @@ export function createOrchestrator(
     onConnectorDeleted,
     onTurnEndHold,
     onTurnSegmentEnd,
+    onChatResume,
     restartWithServices,
     stopServices,
   };
