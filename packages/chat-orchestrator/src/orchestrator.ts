@@ -3346,7 +3346,9 @@ export function createOrchestrator(
   //      saved user message, no routing; a fresh spawn that folds the set and
   //      queues a host-note (built only from host constants, set ids, service
   //      names and ports) under the same reqId, with what is left of the turn
-  //      limit. Its turn-end is the one `chat:turn-end` callers see. The
+  //      limit (the swap itself isn't counted, TASK-1245: the request's turn
+  //      clock stops at step 3 and runs again when this sandbox's timer is
+  //      armed). Its turn-end is the one `chat:turn-end` callers see. The
   //      detached requests follow (R30): one folded into the held segment
   //      settles with this request, and that turn-end names it in
   //      `foldedReqIds` (the hold's answer, TASK-1224), so its caller ends
@@ -3372,10 +3374,20 @@ export function createOrchestrator(
   // on-demand sets, at spawn), and the set it folded (null: none).
   const serviceSetsBySession = new Map<string, ServiceSet[]>();
   const foldedServiceSetBySession = new Map<string, string | null>();
-  // When each request's turn timer first started (performance.now()), so a
-  // restarted sandbox gets only what is left of the turn limit (§3.2: the
-  // limit counts the whole turn, restart included).
-  const turnClockStartByReqId = new Map<string, number>();
+  // Each request's turn clock (performance.now()). The turn limit counts the
+  // request's time in every sandbox it runs in, not a services restart's swap
+  // between them (§3.2, TASK-1245). The clock starts with the request's first
+  // turn timer, stops over the swap (pauseTurnClock), and runs again when the
+  // next timer is armed (turnTimeLeftMs). The time already used stays used,
+  // so a restarted sandbox gets only what is left. Dropped when the invoke
+  // ends (runAgentInvoke).
+  interface TurnClock {
+    /** When the clock started, moved later by each time it stood still. */
+    startedAt: number;
+    /** When it stopped; null while it runs. */
+    pausedAt: number | null;
+  }
+  const turnClockByReqId = new Map<string, TurnClock>();
   // R30 — every routed turn waiting on a sandbox, by reqId, so a service
   // restart of ANOTHER request in that sandbox can carry it across instead of
   // ending it `sandbox-terminated`: detach it before the old sandbox closes,
@@ -3385,8 +3397,15 @@ export function createOrchestrator(
   // routed path's finally. In-memory, like the waiter maps.
   interface MovableWait {
     message: AgentMessage;
+    /** Off the old sandbox: its waiter, session watchers, rotation and turn timer stop, and its turn clock stands still. */
     detach(): void;
-    /** False (and a no-op) when the wait settled meanwhile, e.g. its own turn timer fired while detached. */
+    /**
+     * Onto the new sandbox: all of that starts again there, the timer with
+     * what is left of the limit. False (and a no-op) when the wait settled
+     * meanwhile. Since TASK-1245 nothing but the swap itself settles a
+     * detached wait (its timer is off too), so that is only a defensive
+     * guard, and no test pins it.
+     */
     attach(sessionId: string): boolean;
     settle(): void;
     end(reason: string): void;
@@ -3408,14 +3427,32 @@ export function createOrchestrator(
   // just before the swap opens the new sandbox; gone when the invoke ends.
   const continuationFoldsBySession = new Map<string, { reqId: string; foldedReqIds: string[] }>();
 
+  // TASK-1245 — stop a request's turn clock: what comes next (a services
+  // restart's swap) isn't counted. A no-op with no clock, or one already
+  // stopped.
+  function pauseTurnClock(reqId: string): void {
+    const clock = turnClockByReqId.get(reqId);
+    if (clock === undefined || clock.pausedAt !== null) return;
+    clock.pausedAt = performance.now();
+  }
+
+  // What is left of a request's turn limit, for the timer about to be armed.
+  // The first call starts the clock and returns the whole limit. A stopped
+  // clock starts again first, leaving out the time it stood still. Arming a
+  // timer is the only thing that starts a stopped clock, so no timer is ever
+  // armed on one.
   function turnTimeLeftMs(reqId: string, turnMs: number): number {
     const now = performance.now();
-    const start = turnClockStartByReqId.get(reqId);
-    if (start === undefined) {
-      turnClockStartByReqId.set(reqId, now);
+    const clock = turnClockByReqId.get(reqId);
+    if (clock === undefined) {
+      turnClockByReqId.set(reqId, { startedAt: now, pausedAt: null });
       return turnMs;
     }
-    return Math.max(1, turnMs - (now - start));
+    if (clock.pausedAt !== null) {
+      clock.startedAt += now - clock.pausedAt;
+      clock.pausedAt = null;
+    }
+    return Math.max(1, turnMs - (now - clock.startedAt));
   }
 
   /** A sandbox is gone: its cap slot and its service bookkeeping go with it. Idempotent. */
@@ -3705,6 +3742,10 @@ export function createOrchestrator(
       return outcome;
     }
     serviceRestarts.take(ctx.reqId);
+    // TASK-1245 — the swap isn't on this request's turn clock. It stops here
+    // and runs again when the new sandbox's timer is armed (turnTimeLeftMs);
+    // the waits detached below stop theirs in `detach`.
+    pauseTurnClock(ctx.reqId);
     const restartCtx: AgentContext = { ...ctx, sessionId: makeReqId() };
     ctx.logger.info('service_restart_swap', {
       fromSessionId: pending.sessionId, toSessionId: restartCtx.sessionId, set: pending.set,
@@ -3734,17 +3775,19 @@ export function createOrchestrator(
       if (folded.has(reqId)) foldedWaits.push(wait);
       else movedWaits.push({ reqId, wait });
     }
-    let moved = false;
+    // The moved waits re-attached to the new sandbox. The finally ends every
+    // other one, however the swap exits.
+    const attachedReqIds = new Set<string>();
     // What R19 (below) did, for N2. Undefined when R19 didn't run (no
     // conversation, or no bind-session), and then N2 doesn't either.
     let rebound: CompareAndBindOutcome | undefined;
     const moveWaits = async (sessionId: string): Promise<void> => {
-      moved = true;
       let lastMoved: string | undefined;
       for (const { reqId, wait } of movedWaits) {
-        // N1 — a wait that settled while detached (its own turn timer fired:
-        // its caller was told it timed out) is neither re-attached nor re-queued.
+        // N1 — a wait that settled while detached is neither re-attached nor
+        // re-queued. A guard since TASK-1245: its turn timer is off until here.
         if (!wait.attach(sessionId)) continue;
+        attachedReqIds.add(reqId);
         try {
           await bus.call<SessionQueueWorkInput, SessionQueueWorkOutput>('session:queue-work', restartCtx, {
             sessionId,
@@ -3752,8 +3795,10 @@ export function createOrchestrator(
           });
           lastMoved = reqId;
         } catch (err) {
-          ctx.logger.warn('service_restart_move_failed', { movedReqId: reqId, ...errorLogFields(err) });
+          // Ended first: it is attached, so the finally leaves it alone, and
+          // the log line below can throw.
           wait.end('queue-work-failed');
+          ctx.logger.warn('service_restart_move_failed', { movedReqId: reqId, ...errorLogFields(err) });
         }
       }
       // N2 — the row binds the LAST request in the sandbox's queue, as a
@@ -3807,37 +3852,40 @@ export function createOrchestrator(
     };
     // A Stop clicked during the swap waits behind the note (afterUserMessageQueued).
     pendingMessageReqIds.add(ctx.reqId);
-    // R19 — rebind FIRST: closing the old sandbox makes @ax/conversations
-    // clear a row still bound to it, which would end the caller's stream.
-    // TASK-1226 — only over the old session, or over a row left unbound (the
-    // old sandbox died and its terminate cleared it). A newer request that
-    // bound its own sandbox meanwhile keeps the row; this request still
-    // finishes in the new sandbox. If this bind fails outright (its write may
-    // still land), N2 binds in its place when a request moves (moveWaits).
-    if (conversationId !== undefined && bus.hasService('conversations:bind-session')) {
-      rebound = await compareAndBind(
-        ctx,
-        { conversationId, sessionId: restartCtx.sessionId, reqId: ctx.reqId },
-        {
-          expected: [pending.sessionId, null],
-          site: 'restart-rebind',
-          failLog: 'conversation_bind_failed_restart',
-        },
-      );
-    }
-    // TASK-1224 — every request folded into the held segment, a waiting one
-    // or a decision continuation with only a stream, is named on this
-    // request's turn-ends from the new sandbox (onTurnEndHold), so its caller
-    // ends with this turn. Set here, next to the finally that drops it: the
-    // new sandbox opens only below, so no turn-end of it can come earlier.
-    if (pending.foldedReqIds.length > 0) {
-      continuationFoldsBySession.set(restartCtx.sessionId, {
-        reqId: ctx.reqId,
-        foldedReqIds: [...pending.foldedReqIds],
-      });
-    }
+    // The try starts before R19: since `detach` cleared their turn timers
+    // (TASK-1245), only the finally ends the detached waits, so no exit may
+    // skip it.
     let restarted: AgentOutcome | undefined;
     try {
+      // R19 — rebind FIRST: closing the old sandbox makes @ax/conversations
+      // clear a row still bound to it, which would end the caller's stream.
+      // TASK-1226 — only over the old session, or over a row left unbound (the
+      // old sandbox died and its terminate cleared it). A newer request that
+      // bound its own sandbox meanwhile keeps the row; this request still
+      // finishes in the new sandbox. If this bind fails outright (its write may
+      // still land), N2 binds in its place when a request moves (moveWaits).
+      if (conversationId !== undefined && bus.hasService('conversations:bind-session')) {
+        rebound = await compareAndBind(
+          ctx,
+          { conversationId, sessionId: restartCtx.sessionId, reqId: ctx.reqId },
+          {
+            expected: [pending.sessionId, null],
+            site: 'restart-rebind',
+            failLog: 'conversation_bind_failed_restart',
+          },
+        );
+      }
+      // TASK-1224 — every request folded into the held segment, a waiting one
+      // or a decision continuation with only a stream, is named on this
+      // request's turn-ends from the new sandbox (onTurnEndHold), so its caller
+      // ends with this turn. Set here, next to the finally that drops it: the
+      // new sandbox opens only below, so no turn-end of it can come earlier.
+      if (pending.foldedReqIds.length > 0) {
+        continuationFoldsBySession.set(restartCtx.sessionId, {
+          reqId: ctx.reqId,
+          foldedReqIds: [...pending.foldedReqIds],
+        });
+      }
       await closeSandboxForServiceRestart(ctx, pending.sessionId);
       restarted = await runAgentInvokeTurn(restartCtx, input, {
         serviceSet: pending.set,
@@ -3855,12 +3903,15 @@ export function createOrchestrator(
       if (continuationFoldsBySession.get(restartCtx.sessionId)?.reqId === ctx.reqId) {
         continuationFoldsBySession.delete(restartCtx.sessionId);
       }
-      // Every detached wait ends or settles exactly once, even if the line
-      // above threw (end/settle are no-ops on a settled wait). A moved wait
-      // that was re-attached lives on in the new sandbox like any routed wait.
+      // Every detached wait ends or settles exactly once, even if anything
+      // above threw, R19 included (end/settle are no-ops on a settled wait).
+      // A moved wait that was re-attached lives on in the new sandbox like
+      // any routed wait.
       const failed = restarted === undefined ? 'chat-run-error' : restarted.kind === 'complete' ? null : restarted.reason;
-      // No new sandbox took them: their sandbox is gone, so they end as it did.
-      if (!moved) for (const { wait } of movedWaits) wait.end('sandbox-terminated');
+      // No new sandbox took them (it never opened, or the swap threw before
+      // re-attaching them): they end as the old sandbox's close would have
+      // ended them.
+      for (const { reqId, wait } of movedWaits) if (!attachedReqIds.has(reqId)) wait.end('sandbox-terminated');
       // Folded into the held segment: the continuing turn answered them, and
       // its turn-end named them to their callers (TASK-1224), so their waits
       // settle with it (or end with its reason, if it failed).
@@ -3931,7 +3982,7 @@ export function createOrchestrator(
       // A cap slot no sandbox took (a refused or failed spawn, a restart
       // called off) goes back now, however the request ended.
       serviceRestarts.endInvoke(ctx.reqId);
-      turnClockStartByReqId.delete(ctx.reqId);
+      turnClockByReqId.delete(ctx.reqId);
     }
   }
 
@@ -4710,16 +4761,25 @@ export function createOrchestrator(
         return onRoutedSessionEnd(sid, () => endOnSessionGone('sandbox-terminated'));
       };
       let stopWatchingSessionEnd = watchSession(sessionId);
-      // The turn limit counts the whole request: a restarted sandbox gets
-      // what is left of it (turnTimeLeftMs).
-      const timeoutHandle = setTimeout(() => {
-        deferred.reject(new ChatTimeoutError(limits.turnMs));
-      }, turnTimeLeftMs(ctx.reqId, limits.turnMs));
-      timeoutHandle.unref?.();
+      // The turn limit counts the request's time in every sandbox it runs in
+      // (turnTimeLeftMs). While a service restart moves this wait (`detach`,
+      // then `attach`), its timer is off and its clock stands still
+      // (TASK-1245); `attach` arms it again with what is left.
+      let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+      const armTurnTimer = (): void => {
+        const handle = setTimeout(() => {
+          deferred.reject(new ChatTimeoutError(limits.turnMs));
+        }, turnTimeLeftMs(ctx.reqId, limits.turnMs));
+        handle.unref?.();
+        timeoutHandle = handle;
+      };
+      armTurnTimer();
       let stopMidTurnRotation = startMidTurnRotation(ctx, sessionId);
       movableWaits.set(ctx.reqId, {
         message: input.message,
         detach: () => {
+          clearTimeout(timeoutHandle);
+          pauseTurnClock(ctx.reqId);
           stopWatchingSessionEnd();
           stopMidTurnRotation();
           unregisterWaiter(waitSessionId, ctx.reqId);
@@ -4731,6 +4791,7 @@ export function createOrchestrator(
           registerWaiter(newSessionId, ctx.reqId, deferred);
           stopWatchingSessionEnd = watchSession(newSessionId);
           stopMidTurnRotation = startMidTurnRotation(ctx, newSessionId);
+          armTurnTimer();
           return true;
         },
         settle: () => {
@@ -6284,8 +6345,10 @@ export function createOrchestrator(
     //         was NEVER fired — we must fire it ourselves.
     //      c. timeout. chat:end was NEVER fired — we must fire it ourselves.
     let resolvedByChatEndSubscriber = true; // set to false in the non-(a) paths
-    // The turn limit counts the whole request: a restarted sandbox gets what
-    // is left of it (turnTimeLeftMs).
+    // The turn limit counts the request's time in every sandbox it runs in,
+    // not a services restart's swap between them (TASK-1245). A restarted
+    // sandbox gets what is left of it, and arming this timer starts the clock
+    // the swap stopped (turnTimeLeftMs).
     const timeoutHandle = setTimeout(() => {
       deferred.reject(new ChatTimeoutError(limits.turnMs));
     }, turnTimeLeftMs(ctx.reqId, limits.turnMs));

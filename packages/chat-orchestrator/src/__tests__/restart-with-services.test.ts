@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CHAT_TURN_END_HOLD_HOOK,
   CHAT_TURN_SEGMENT_END_HOOK,
@@ -71,7 +71,9 @@ async function waitFor(cond: () => boolean, what: string): Promise<void> {
     if (cond()) return;
     await flush();
   }
-  // Then by the clock, for steps that wait on a timer (a turn limit).
+  // Then by the clock, for steps that wait on a timer (a turn limit). A fake
+  // clock never moves on its own, so under one that would hang: fail here.
+  if (vi.isFakeTimers()) throw new Error(`timed out waiting for ${what} (the clock is fake: advance it first)`);
   for (let i = 0; i < 400; i++) {
     if (cond()) return;
     await new Promise((r) => setTimeout(r, 5));
@@ -100,6 +102,8 @@ async function setup(opts: {
   aliveWhileOpening?: boolean;
   /** Hold the host-note's session:queue-work until this resolves (it lands in the inbox after). */
   noteGate?: Promise<void>;
+  /** Runs at the start of every session:queue-work, before it lands in the inbox: a throw is the call's error. */
+  onQueueWork?: (q: { sessionId: string; entry: { type: string; reqId?: string } }) => void;
   /** Also attach an always-on connector carrying this service (a fold collision with the set). */
   alwaysOnCollision?: boolean;
   /** Replaces the whole onDemandServices config (undefined key: omitted). */
@@ -170,6 +174,7 @@ async function setup(opts: {
     }),
     'session:queue-work': async (_c, input: unknown) => {
       const q = input as (typeof queued)[number];
+      opts.onQueueWork?.(q);
       const terminatedSoFar = [...terminated];
       if (q.entry.type === 'host-note' && opts.noteGate !== undefined) await opts.noteGate;
       queued.push(q);
@@ -863,42 +868,6 @@ describe('restart_with_services (dev services on demand)', () => {
     expect(t.turnErrors).toEqual([]);
   });
 
-  it('N1: a moved request whose own turn timer fires during the swap is not re-attached or re-queued', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
-    try {
-      let openNew!: () => void;
-      const t = await setup({
-        chatTimeoutMs: 1_000,
-        openGate: { on: 2, until: new Promise<void>((r) => { openNew = r; }) },
-      });
-      const { p1, p2, out2 } = await restartWithQueued(t);
-      await t.endSegment('s-1', 'conv-1', 'req-1');
-      await waitFor(() => t.opens.length === 2, 'the restart opening'); // held at the gate
-      await vi.advanceTimersByTimeAsync(1_100); // req-2's own limit runs out while it is detached
-      await waitFor(() => out2.length === 1, 'req-2 timed out');
-      expect(out2).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'chat-run-timeout' })]);
-
-      openNew();
-      await waitFor(() => t.notes().length === 1, 'the note');
-      const fresh = t.opens[1]!.sessionId;
-      await flush();
-      // Only the note on the new sandbox: req-2 is not queued again, and the row stays on req-1.
-      expect(t.queued.filter((q) => q.sessionId === fresh).map((q) => q.entry.type)).toEqual(['host-note']);
-      expect(t.row('conv-1').activeReqId).toBe('req-1');
-      expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toHaveLength(1);
-
-      await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
-      await p1;
-      await p2;
-      expect(out2).toHaveLength(1);
-      // No leaked mid-turn rotation interval for req-2: the one timer left is
-      // the idle reaper req-1's turn end armed for the warm sandbox.
-      expect(vi.getTimerCount()).toBe(1);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('a restart that throws still ends every detached request exactly once', async () => {
     // The restart's own open fails, and logging that failure throws, so the
     // continuation throws instead of returning an outcome.
@@ -943,6 +912,225 @@ describe('restart_with_services (dev services on demand)', () => {
     // Let req-1 end too (its own path watches the handle).
     await t.handles.get(fresh)!.handle.kill();
     await p1;
+  });
+
+  // TASK-1245 — the turn limit counts a request's time in each sandbox it
+  // runs in, not a services restart's swap between them (§3.2). Each test
+  // holds the restart's open (the 2nd sandbox:open-session) past the whole
+  // 1 s limit, as a big services stack can. The clock is fake, `performance`
+  // included: the turn clock reads performance.now(), which the real clock
+  // would barely move. Every waitFor here must be reachable by flushes alone
+  // (under a fake clock it fails rather than wait on the timers), so a state
+  // that waits on a timer is reached by advancing the clock first.
+  describe('TASK-1245: a services restart\'s swap is not on the turn clock', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** A 1 s turn limit, with the restart's open (the 2nd open) held until `openNew()`. */
+    async function setupHeldOpen(extra: Parameters<typeof setup>[0] = {}) {
+      let openNew!: () => void;
+      const until = new Promise<void>((r) => { openNew = r; });
+      const t = await setup({ chatTimeoutMs: 1_000, ...extra, openGate: { on: 2, until } });
+      return { t, openNew };
+    }
+
+    it('(harness) the fake clock moves performance.now(), which the turn clock reads', async () => {
+      const t0 = performance.now();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(performance.now() - t0).toBe(250);
+    });
+
+    it('T1: a restart open longer than the whole turn limit: the turn continues and ends normally', async () => {
+      const { t, openNew } = await setupHeldOpen();
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      const out1 = track(p1);
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      await flush();
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.opens.length === 2, 'the restart opening'); // held at the gate
+      await vi.advanceTimersByTimeAsync(1_100); // the open outlasts the whole 1 s limit
+      openNew();
+      await waitFor(() => t.notes().length === 1, 'the note');
+      await flush();
+      await vi.advanceTimersByTimeAsync(500); // inside what the first segment left
+      expect(out1).toEqual([]);
+      expect(t.turnErrors).toEqual([]);
+      await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+      expect(await p1).toEqual({ kind: 'complete', messages: [] });
+      expect(t.turnErrors).toEqual([]);
+      expect(t.turnEnds.filter((e) => e.reqId === 'req-1')).toHaveLength(1);
+    });
+
+    it('T2: the first segment\'s time still counts: the continuation gets exactly what it left, not a fresh limit', async () => {
+      const { t, openNew } = await setupHeldOpen();
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      const out1 = track(p1);
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      await flush();
+      await vi.advanceTimersByTimeAsync(400); // the first segment uses 400 of its 1_000
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.opens.length === 2, 'the restart opening');
+      await vi.advanceTimersByTimeAsync(1_100);
+      openNew();
+      await waitFor(() => t.notes().length === 1, 'the note');
+      await flush();
+      await vi.advanceTimersByTimeAsync(590); // 10 ms short of the 600 left
+      expect(out1).toEqual([]);
+      await vi.advanceTimersByTimeAsync(20);
+      await waitFor(() => out1.length === 1, 'the continuation timed out');
+      expect(out1).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'chat-run-timeout' })]);
+      expect(t.turnErrors.map((e) => [e.reqId, e.reason])).toEqual([['req-1', 'chat-run-timeout']]);
+    });
+
+    /**
+     * req-1 on s-1 asks for a restart; `req2AfterMs` later, req-2 is routed
+     * into the busy s-1 behind it. p1 isn't tracked: when a test's swap
+     * throws, the test handles p1's rejection itself.
+     */
+    async function restartWithQueuedAfter(t: Awaited<ReturnType<typeof setup>>, req2AfterMs = 0) {
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      await flush();
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      if (req2AfterMs > 0) await vi.advanceTimersByTimeAsync(req2AfterMs);
+      const p2 = t.invoke('placeholder', 'conv-1', 'req-2');
+      const out2 = track(p2);
+      await waitFor(() => t.queued.length === 2, 'message 2 queued on s-1');
+      await flush();
+      expect(t.queued[1]).toMatchObject({ sessionId: 's-1', entry: { type: 'user-message', reqId: 'req-2' } });
+      return { p1, p2, out2 };
+    }
+
+    // Replaces N1 (a moved request whose own timer fired while it was
+    // detached): that can't happen now, so this pins what happens instead.
+    it('T3 (N1): a moved request\'s clock stands still while the swap moves it, then runs on with what it had left', async () => {
+      const { t, openNew } = await setupHeldOpen();
+      const { p1, out2 } = await restartWithQueuedAfter(t, 200); // req-1 has used 200 when req-2 starts
+      await vi.advanceTimersByTimeAsync(300); // req-2 has used 300 of its 1_000
+      await t.endSegment('s-1', 'conv-1', 'req-1'); // not folded: req-2 moves
+      await waitFor(() => t.opens.length === 2, 'the restart opening'); // held at the gate
+      await vi.advanceTimersByTimeAsync(1_100); // past req-2's whole limit while it is detached
+      expect(out2).toEqual([]);
+      expect(t.turnErrors).toEqual([]);
+      openNew();
+      await waitFor(() => t.queued.length === 4, 'the note and the moved message');
+      await flush();
+      const fresh = t.opens[1]!.sessionId;
+      expect(t.queued.slice(2).map((q) => [q.sessionId, q.entry.type, q.entry.reqId])).toEqual([
+        [fresh, 'host-note', 'req-1'], [fresh, 'user-message', 'req-2'],
+      ]);
+      await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+      expect(await p1).toEqual({ kind: 'complete', messages: [] });
+      await vi.advanceTimersByTimeAsync(690); // 10 ms short of the 700 req-2 had left
+      expect(out2).toEqual([]);
+      await vi.advanceTimersByTimeAsync(20);
+      await waitFor(() => out2.length === 1, 'req-2 timed out');
+      expect(out2).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'chat-run-timeout' })]);
+      expect(t.turnErrors.map((e) => [e.reqId, e.reason])).toEqual([['req-2', 'chat-run-timeout']]);
+      // No turn timer or mid-turn rotation interval left for req-2 (the old
+      // N1's leak check): the one timer left is the idle reaper req-1's turn
+      // end armed for the warm sandbox.
+      expect(vi.getTimerCount()).toBe(1);
+    });
+
+    it('T4: a request folded into the held segment is not timed out by a long open: it ends with the continuation', async () => {
+      const { t, openNew } = await setupHeldOpen();
+      const { p1, p2, out2 } = await restartWithQueuedAfter(t);
+      await t.endSegment('s-1', 'conv-1', 'req-1', ['req-2']); // the runner answered req-2 in this segment
+      await waitFor(() => t.opens.length === 2, 'the restart opening');
+      await vi.advanceTimersByTimeAsync(1_100); // past req-2's whole limit
+      expect(out2).toEqual([]);
+      expect(t.turnErrors).toEqual([]);
+      openNew();
+      await waitFor(() => t.notes().length === 1, 'the note');
+      await flush();
+      await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+      expect(await p1).toEqual({ kind: 'complete', messages: [] });
+      expect(await p2).toEqual({ kind: 'complete', messages: [] });
+      expect(t.turnErrors).toEqual([]);
+    });
+
+    it('G1: a restart open that fails after outliving the limit reports the failure; the moved request ends at once; nothing times out later', async () => {
+      const { t, openNew } = await setupHeldOpen({ openSessionThrowsOn: 2 });
+      const { p1, p2 } = await restartWithQueuedAfter(t);
+      await t.endSegment('s-1', 'conv-1', 'req-1'); // not folded: req-2 moves
+      await waitFor(() => t.opens.length === 2, 'the restart opening');
+      await vi.advanceTimersByTimeAsync(1_100); // past both requests' whole limits
+      openNew(); // ...and then the open fails
+      expect(await p1).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
+      expect(await p2).toMatchObject({ kind: 'terminated', reason: 'sandbox-terminated' });
+      await vi.advanceTimersByTimeAsync(5_000); // well past every limit
+      expect(t.turnErrors.filter((e) => e.reason === 'chat-run-timeout')).toEqual([]);
+      expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toHaveLength(1);
+      // One turn-error for the restarting request too, never a second.
+      expect(t.turnErrors.filter((e) => e.reqId === 'req-1')).toHaveLength(1);
+      expect(t.row('conv-1').serviceSet).toBeNull();
+    });
+
+    // A detached wait has no turn timer now, so only the swap can end it: a
+    // swap that throws part-way must still end every wait it didn't move,
+    // at once and once. Each throw is a failure whose log line throws too
+    // (`throwOnLog`), as in "a restart that throws still ends every detached
+    // request exactly once".
+    it('S1: a swap whose rebind throws still ends the request it was moving, at once and once', async () => {
+      let acted = false;
+      const t = await setup({
+        chatTimeoutMs: 1_000,
+        throwOnLog: 'conversation_bind_failed_restart',
+        // R19 (req-1 onto the new sandbox) fails, so its failure is logged.
+        onBind: (i) => {
+          if (acted || i.reqId !== 'req-1' || i.sessionId === 's-1') return;
+          acted = true;
+          throw new Error('connection reset');
+        },
+      });
+      const { p1, out2 } = await restartWithQueuedAfter(t);
+      const thrown = p1.then(() => null, (err: unknown) => err);
+      await t.endSegment('s-1', 'conv-1', 'req-1'); // not folded: req-2 is detached, to move
+      expect(await thrown).toBeInstanceOf(Error);
+      // At once: the clock hasn't moved, so no limit ended it.
+      await waitFor(() => out2.length === 1, 'req-2 ended');
+      expect(out2).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'sandbox-terminated' })]);
+      await vi.advanceTimersByTimeAsync(10_000); // well past every limit
+      expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toEqual([{ reqId: 'req-2', reason: 'sandbox-terminated' }]);
+      expect(t.turnErrors.filter((e) => e.reason === 'chat-run-timeout')).toEqual([]);
+      expect(t.row('conv-1').serviceSet).toBeNull();
+    });
+
+    it('S2: a swap that throws while moving requests still ends each one at once, and once', async () => {
+      const t = await setup({
+        chatTimeoutMs: 1_000,
+        throwOnLog: 'service_restart_move_failed',
+        // req-2's message can't be queued on the new sandbox, so that is logged.
+        onQueueWork: (q) => {
+          if (q.entry.type === 'user-message' && q.entry.reqId === 'req-2' && q.sessionId !== 's-1') {
+            throw new Error('inbox write failed');
+          }
+        },
+      });
+      const { p1, out2 } = await restartWithQueuedAfter(t);
+      const out3 = track(t.invoke('placeholder', 'conv-1', 'req-3'));
+      await waitFor(() => t.queued.length === 3, 'message 3 queued on s-1');
+      await flush();
+      const thrown = p1.then(() => null, (err: unknown) => err);
+      await t.endSegment('s-1', 'conv-1', 'req-1'); // neither folded: both move, req-2 first
+      expect(await thrown).toBeInstanceOf(Error);
+      // At once: req-3, never re-attached, as its old sandbox's close would
+      // have ended it; req-2 by its failed queueing, not later by its timer.
+      await waitFor(() => out2.length === 1 && out3.length === 1, 'both moved requests ended');
+      expect(out2).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'queue-work-failed' })]);
+      expect(out3).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'sandbox-terminated' })]);
+      await vi.advanceTimersByTimeAsync(10_000); // well past every limit
+      expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toEqual([{ reqId: 'req-2', reason: 'queue-work-failed' }]);
+      expect(t.turnErrors.filter((e) => e.reqId === 'req-3')).toEqual([{ reqId: 'req-3', reason: 'sandbox-terminated' }]);
+      expect(t.turnErrors.filter((e) => e.reason === 'chat-run-timeout')).toEqual([]);
+    });
   });
 
   // TASK-1226 — the swap binds the row twice, late: R19 (the restarting
