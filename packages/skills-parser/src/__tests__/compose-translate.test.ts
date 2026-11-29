@@ -613,6 +613,43 @@ ${dep === 'db_main' ? `  db_main:
     expect(r.invalid.map((i) => i.name)).toEqual(['cache']);
     expect(r.invalid[0]!.draft).toBeDefined();
   });
+
+  it('a second name for one service (b: *x) is reported, and a dependent says why it can\'t be imported', () => {
+    const file = (extra = '', profiles = '') => `
+services:
+  a: &x
+    image: ${PINNED}${profiles}
+  b: *x
+${extra}`;
+    const reason = 'a YAML alias of "a"; give it its own entry to import it';
+    const alone = translateComposeToServices(file());
+    if (!alone.ok) throw new Error(alone.error);
+    expect(alone.services.map((s) => s.name)).toEqual(['a']);
+    expect(alone.invalid).toEqual([{ name: 'b', reason }]);
+
+    const dep = translateComposeToServices(file(`  c:\n    image: ${PINNED_REDIS}\n    depends_on: [b]\n`));
+    expect(dep).toEqual({ ok: false, error: `Refused: c depends_on b, which can't be imported (${reason})` });
+
+    // Outside the chosen profile, an alias is left out like its first name, not reported.
+    const off = translateComposeToServices(file('', '\n    profiles: [dev]'));
+    if (!off.ok) throw new Error(off.error);
+    expect(off.services).toEqual([]);
+    expect(off.invalid).toEqual([]);
+  });
+
+  it('reads a service mapping once, however many names alias it', () => {
+    // Measured 2026-11-29 on this exact shape: 14-44 ms when the mapping is read
+    // once, 8 s when every alias re-reads it (106 s at 208 KB).
+    const n = 5000;
+    let yaml = `services:\n  s0: &x\n    image: ${PINNED}\n    volumes: [${Array(n).fill('a:/b').join(', ')}]\n`;
+    for (let i = 1; i <= n; i++) yaml += `  s${i}: *x\n`;
+    const t0 = performance.now();
+    const r = translateComposeToServices(yaml);
+    expect(performance.now() - t0).toBeLessThan(3000);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.services.map((s) => s.name)).toEqual(['s0']);
+    expect(r.invalid).toHaveLength(n);
+  });
 });
 
 describe('translateComposeToServices: which service is the person\'s own app (A3)', () => {

@@ -39,8 +39,11 @@ import { checkServiceSetClashes } from './service-set-checks.js';
 //     like `./pgdata` doesn't).
 //   - `js-yaml`'s default `load()` uses the safe schema (no `!!js/function`
 //     code-exec — that needs the separate `js-yaml-js-types` extension, which we
-//     do not install). We still wrap it in try/catch and guard cyclic
-//     alias/anchor graphs with a WeakSet (same as `parseSkillManifest`).
+//     do not install). We still wrap it in try/catch. Nothing here recurses
+//     (fields are read one level deep, and `echoValue` is budgeted), so an
+//     alias cycle can't hang us. What aliases CAN do is multiply the work, so
+//     each service mapping is read once, under its first name (a WeakMap),
+//     and a second name for the same mapping is reported, not imported.
 // ---------------------------------------------------------------------------
 
 /** One field we removed from a service because it can't cross into the sandbox.
@@ -522,20 +525,32 @@ export function translateComposeToServices(
   /** Translated services, in declaration order, before start-order sorting. */
   const entries: Array<{ desc: ServiceDescriptor; unpinned: boolean; deps: string[] }> = [];
 
-  // WeakSet guards a cyclic alias/anchor graph: a service object that aliases
-  // itself would otherwise recurse forever when we read its fields. We only read
-  // top-level service fields (no deep recursion), so tracking the per-service
-  // objects we've already mapped is enough to stop a self-referential service
-  // from being processed twice.
-  const seen = new WeakSet<object>();
+  // Each service mapping is read once, under the first name that holds it. A
+  // YAML alias (`b: *x`) hands the SAME object to a second name, and reading
+  // it again per alias is what multiplies the work: 5000 aliases of one large
+  // service took 8 s re-read against 14-44 ms read once (106 s at 208 KB,
+  // measured 2026-11-29). This is an amplification guard, not a cycle guard:
+  // nothing here recurses (fields are read one level deep, and `echoValue` is
+  // budgeted). A second name in the chosen profile is reported, not imported.
+  const firstRead = new WeakMap<object, { name: string; selected: boolean }>();
 
   for (const [name, svcRaw] of Object.entries(servicesRaw as Record<string, unknown>)) {
     if (svcRaw === null || typeof svcRaw !== 'object' || Array.isArray(svcRaw)) {
       invalid.push({ name, reason: 'service entry is not a mapping' });
       continue;
     }
-    if (seen.has(svcRaw)) continue;
-    seen.add(svcRaw);
+    // Checked before ANY field of the mapping is read (the timing test pins why).
+    const first = firstRead.get(svcRaw);
+    if (first !== undefined) {
+      if (first.selected) {
+        selectedNames.add(name);
+        invalid.push({
+          name,
+          reason: `a YAML alias of "${echoValue(first.name)}"; give it its own entry to import it`,
+        });
+      }
+      continue;
+    }
     const svc = svcRaw as Record<string, unknown>;
 
     // Compose wants a list (docker compose refuses a bare string); we read a
@@ -546,9 +561,10 @@ export function translateComposeToServices(
       ? rawProfiles.filter((p): p is string => typeof p === 'string' && p !== '')
       : [];
     for (const p of svcProfiles) profiles.add(p);
-    if (svcProfiles.length > 0 && (opts.profile === undefined || !svcProfiles.includes(opts.profile))) {
-      continue;
-    }
+    const selected =
+      svcProfiles.length === 0 || (opts.profile !== undefined && svcProfiles.includes(opts.profile));
+    firstRead.set(svcRaw, { name, selected });
+    if (!selected) continue;
 
     selectedNames.add(name);
 
