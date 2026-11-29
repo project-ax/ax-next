@@ -101,11 +101,11 @@ export const SERVICE_SET_UNAVAILABLE_NOTE =
  * can too.
  */
 export const SERVICE_SET_READ_FAILED_NOTE =
-  "You're in a new sandbox, but its connectors couldn't be read just now, so it runs without " +
-  'them and without services this time. Files you did not save before the restart are gone; the ' +
-  "conversation is all here. The next message's sandbox tries to start the services again; if the " +
-  'connectors still can\'t be read then, they are turned off. Tell the person the services could ' +
-  'not be started this time, then continue where you left off.';
+  "You're in a new sandbox, but the agent's connectors couldn't be read just now, so it may be " +
+  'missing some of them, and it runs without services this time. Files you did not save before the ' +
+  "restart are gone; the conversation is all here. The next message's sandbox tries to start the " +
+  "services again; if the connectors still can't be read then, the services are turned off. Tell the " +
+  'person the services could not be started this time, then continue where you left off.';
 
 /**
  * The system-prompt line telling the agent which sets it can start (spec §3.2:

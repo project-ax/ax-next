@@ -2271,9 +2271,9 @@ describe('TASK-1234: a hiccup keeps the set; a failure that would repeat clears 
     // and only promises the next sandbox TRIES the services again.
     const note = t.notes()[0]!.entry.note as string;
     expect(note).toContain("couldn't be read");
-    expect(note).toContain('without them and without services');
+    expect(note).toContain('runs without services this time');
     expect(note).toContain('tries to start the services again');
-    expect(note).toContain('they are turned off');
+    expect(note).toContain('the services are turned off');
     expect(note).not.toContain('keeps the set');
     expect(note).not.toContain('no longer available');
     await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
