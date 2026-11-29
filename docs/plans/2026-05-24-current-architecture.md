@@ -485,6 +485,10 @@ and consumer. Treat their *shape* as a contract; changing it is a boundary revie
     is not woken, and the deferred-delivery sweep treats it like any delivery
     nobody received, so the host replay still makes the call the person approved
     (the gate stops model turns, not a human-approved call).
+    `@ax/chat-orchestrator` also subscribes, observe-only (TASK-1257): it records
+    each resumed continuation's `(reqId, conversationId, agentId)` from the ctx,
+    so a failed services restart can end only folded continuations the host
+    itself woke in that conversation. The ctx must therefore stay host-built.
   - `llm:usage` (subscriber): fired by `@ax/llm-anthropic` / `@ax/llm-openrouter`
     after a successful host-side call; payload `{ model, usage }`. Fire-and-forget.
   - `event.turn-end`'s optional `usage` (`{ model, inputTokens, outputTokens,
