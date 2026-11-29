@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { translateComposeToServices, sortByDependsOn, unescapeComposeDollars } from '../index.js';
+import { WritablePathSchema } from '../service-descriptor.js';
 
 // A digest-pinned image we reuse — postgres pinned to an (illustrative) sha256.
 const PINNED = 'docker.io/library/postgres@sha256:' + 'a'.repeat(64);
@@ -256,7 +257,7 @@ describe('translateComposeToServices: sharded stack', () => {
     expect(devNames).toEqual(['redis']);
   });
 
-  it('a string profiles value is a one-item list, and an empty name is ignored', () => {
+  it('a string profiles value is a one-item list, and an empty name means "no profile chosen"', () => {
     const yaml = `
 services:
   emu:
@@ -270,14 +271,19 @@ services:
   blank-list:
     image: ${PINNED}
     profiles: [""]
+  blank-or-e2e:
+    image: ${PINNED}
+    profiles: ["", e2e]
 `;
+    // Matches `docker compose config` (v5.5.0): "" is enabled only when no
+    // profile is chosen, and never shows up as a pickable profile.
     const none = translateComposeToServices(yaml);
     if (!none.ok) throw new Error(none.error);
     expect(none.profiles).toEqual(['e2e']);
-    expect(none.services.map((s) => s.name)).toEqual(['db', 'blank', 'blank-list']);
+    expect(none.services.map((s) => s.name)).toEqual(['db', 'blank', 'blank-list', 'blank-or-e2e']);
     const e2e = translateComposeToServices(yaml, { profile: 'e2e' });
     if (!e2e.ok) throw new Error(e2e.error);
-    expect(e2e.services.map((s) => s.name)).toEqual(['emu', 'db', 'blank', 'blank-list']);
+    expect(e2e.services.map((s) => s.name)).toEqual(['emu', 'db', 'blank-or-e2e']);
   });
 
   it('keeps command and entrypoint and unescapes $$', () => {
@@ -637,9 +643,56 @@ ${extra}`;
     expect(off.invalid).toEqual([]);
   });
 
+  it('a second name takes its first name\'s outcome: the app stays the app, a refusal keeps its reason', () => {
+    const r = translateComposeToServices(`
+services:
+  web: &w
+    image: ${PINNED}
+    build: .
+  web2: *w
+  bad: &b
+    image: ${PINNED}
+    environment: { NESTED: [1] }
+  bad2: *b
+  db:
+    image: ${PINNED_REDIS}
+    depends_on: [web2]
+`);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.appServices).toEqual([
+      { service: 'web', reason: 'builds-image' },
+      { service: 'web2', reason: 'builds-image' },
+    ]);
+    // A dependency on the app's second name is dropped and reported, like one on the app.
+    expect(r.services.map((s) => s.name)).toEqual(['db']);
+    expect(r.drops).toContainEqual({ service: 'db', field: 'depends_on', value: 'web2' });
+    const bad2 = r.invalid.find((i) => i.name === 'bad2');
+    expect(bad2?.reason).toMatch(/^a YAML alias of "bad", which can't be imported either \(environment values/);
+  });
+
+  it('checks each distinct writable path once, however many services share the list', () => {
+    // One list aliased into many services repeats the same strings. A schema
+    // parse per entry made a 2000-path list in 1200 services (~59 KB) take
+    // 3.2 s; parsing each distinct path once took ~0.4 s. Counted, not timed.
+    const k = 100;
+    const n = 50;
+    let yaml = `x-a: &a [${Array.from({ length: k }, (_, i) => `/proc/${i}`).join(', ')}, /run]\nservices:\n`;
+    for (let i = 0; i < n; i++) yaml += `  s${i}: {image: "x@sha256:${'a'.repeat(64)}", tmpfs: *a}\n`;
+    const parse = vi.spyOn(WritablePathSchema, 'safeParse');
+    try {
+      const r = translateComposeToServices(yaml);
+      if (!r.ok) throw new Error(r.error);
+      expect(r.services).toHaveLength(n);
+      expect(r.services[0]!.writablePaths).toEqual(['/run', '/tmp']);
+      expect(parse).toHaveBeenCalledTimes(k + 1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
   it('reads a service mapping once, however many names alias it', () => {
-    // Measured 2026-11-29 on this exact shape: 14-44 ms when the mapping is read
-    // once, 8 s when every alias re-reads it (106 s at 208 KB).
+    // Measured 2026-11-29 on this exact shape: tens of ms when the mapping is
+    // read once, 40+ s when every alias re-reads it.
     const n = 5000;
     let yaml = `services:\n  s0: &x\n    image: ${PINNED}\n    volumes: [${Array(n).fill('a:/b').join(', ')}]\n`;
     for (let i = 1; i <= n; i++) yaml += `  s${i}: *x\n`;
@@ -712,6 +765,24 @@ services:
     expect(r.drops.filter((d) => d.field === 'volumes').map((d) => d.service)).toEqual(['db', 'cache', 'web']);
     // Still a host bind, so never a writable path (known data paths are TASK-1241).
     expect(r.services.map((s) => s.writablePaths)).toEqual([['/tmp'], ['/tmp'], ['/tmp']]);
+  });
+
+  it('the project root is your app even when it lands on a data path', () => {
+    const r = translateComposeToServices(`
+services:
+  docs:
+    image: ${PINNED}
+    volumes: [".:/data"]
+  tool:
+    image: ${PINNED}
+    volumes: ["../:/var/lib/app"]
+`);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.appServices).toEqual([
+      { service: 'docs', reason: 'mounts-source' },
+      { service: 'tool', reason: 'mounts-source' },
+    ]);
+    expect(r.services).toEqual([]);
   });
 
   it('a service with build: is the app even without a bind mount', () => {

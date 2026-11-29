@@ -340,8 +340,9 @@ function coerceArgv(raw: unknown): { argv?: string[]; bad?: true } {
 interface MountReading {
   /** Absolute container paths that become writable scratch (tmpfs / named volume). */
   writable: string[];
-  /** tmpfs / named-volume paths `WritablePathSchema` refuses (relative, `/`,
-   *  under /proc /sys /dev, a `.`/`..` segment, too long). Dropped and
+  /** tmpfs / named-volume target paths `WritablePathSchema` refuses (a
+   *  relative tmpfs path, `/`, under /proc /sys /dev, a `.`/`..` segment, too
+   *  long; a relative named-volume target is a bind, below). Dropped and
    *  reported (see {@link UNSAFE_PATHS_REPORTED_MAX}); the service imports. */
   unsafe: Array<{ field: 'tmpfs' | 'volumes'; path: string }>;
   /** Host bind mounts, echoed for the drop notice. Never imported. */
@@ -359,12 +360,15 @@ const DATA_TARGET_RE = /^\/(?:var\/lib|data)(?:\/|$)/;
  * (`src`, `app`, or anything with a trailing `/`). Not source, so the bind is
  * dropped and reported while the service still imports: a single file
  * (`init.sql`, `nginx.conf`), a hidden name (`.env`, `.config`), or a bind
- * into a data path (`./pgdata` on `/var/lib/postgresql/data`).
+ * into a data path (`./pgdata` on `/var/lib/postgresql/data`). `.` and `..`
+ * are source even on a data path (`.:/data` is how pandoc-style tools work).
+ * Known gap: a source folder bound under a data path (`./src:/data/src`) reads
+ * as data; its bind is still dropped and reported.
  */
 function looksLikeSource(source: string, target: string | undefined): boolean {
-  if (target !== undefined && DATA_TARGET_RE.test(target)) return false; // that service's data
   const last = source.split('/').filter((s) => s !== '').at(-1) ?? '.';
-  if (last === '.' || last === '..') return true; // the project itself
+  if (last === '.' || last === '..') return true; // the project itself, wherever it lands
+  if (target !== undefined && DATA_TARGET_RE.test(target)) return false; // that service's data
   if (last.startsWith('.')) return false; // hidden: config or state (.env, .config)
   return source.endsWith('/') || !last.includes('.'); // a folder, not one file
 }
@@ -379,13 +383,14 @@ const UNSAFE_PATHS_REPORTED_MAX = 16;
  *  interpolation is a host bind mount. */
 const NAMED_VOLUME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
-function readMounts(svc: Record<string, unknown>): MountReading {
+/** `isSafePath` is the descriptor's own element schema (`WritablePathSchema`),
+ *  memoised per translation, so the importer drops exactly the entries
+ *  `ServiceDescriptorSchema` would refuse, and nothing else. */
+function readMounts(svc: Record<string, unknown>, isSafePath: (p: string) => boolean): MountReading {
   const out: MountReading = { writable: [], unsafe: [], binds: [], mountsSource: false };
-  // The descriptor's own element schema decides, so the importer drops exactly
-  // the entries `ServiceDescriptorSchema` would refuse, and nothing else.
   const addWritable = (p: unknown, field: 'tmpfs' | 'volumes') => {
     if (typeof p !== 'string') return;
-    if (WritablePathSchema.safeParse(p).success) out.writable.push(p);
+    if (isSafePath(p)) out.writable.push(p);
     else out.unsafe.push({ field, path: p });
   };
   const tmpfs = svc.tmpfs;
@@ -528,11 +533,25 @@ export function translateComposeToServices(
   // Each service mapping is read once, under the first name that holds it. A
   // YAML alias (`b: *x`) hands the SAME object to a second name, and reading
   // it again per alias is what multiplies the work: 5000 aliases of one large
-  // service took 8 s re-read against 14-44 ms read once (106 s at 208 KB,
-  // measured 2026-11-29). This is an amplification guard, not a cycle guard:
-  // nothing here recurses (fields are read one level deep, and `echoValue` is
-  // budgeted). A second name in the chosen profile is reported, not imported.
+  // service took seconds to tens of seconds re-read against tens of ms read
+  // once (measured 2026-11-29). This is an amplification guard, not a cycle
+  // guard: nothing here recurses (fields are read one level deep, and
+  // `echoValue` is budgeted). A second name in the chosen profile is not
+  // imported; it is resolved against its first name's outcome after the loop.
   const firstRead = new WeakMap<object, { name: string; selected: boolean }>();
+  /** Second names for a mapping, in declaration order: `of` is the first name. */
+  const aliases: Array<{ name: string; of: string }> = [];
+  // One list aliased into many services repeats the same path strings, so the
+  // schema verdict is cached per distinct string for this translation.
+  const pathVerdicts = new Map<string, boolean>();
+  const isSafePath = (p: string): boolean => {
+    let ok = pathVerdicts.get(p);
+    if (ok === undefined) {
+      ok = WritablePathSchema.safeParse(p).success;
+      pathVerdicts.set(p, ok);
+    }
+    return ok;
+  };
 
   for (const [name, svcRaw] of Object.entries(servicesRaw as Record<string, unknown>)) {
     if (svcRaw === null || typeof svcRaw !== 'object' || Array.isArray(svcRaw)) {
@@ -544,25 +563,26 @@ export function translateComposeToServices(
     if (first !== undefined) {
       if (first.selected) {
         selectedNames.add(name);
-        invalid.push({
-          name,
-          reason: `a YAML alias of "${echoValue(first.name)}"; give it its own entry to import it`,
-        });
+        aliases.push({ name, of: first.name });
       }
       continue;
     }
     const svc = svcRaw as Record<string, unknown>;
 
     // Compose wants a list (docker compose refuses a bare string); we read a
-    // bare string as the one-item list it was meant to be. An empty name can't
-    // be chosen or shown in the picker, so it's ignored.
+    // bare string as the one-item list it was meant to be. An empty name is
+    // what compose enables when no profile is chosen (`docker compose config`
+    // v5.5.0: `[""]` only then, `["", dev]` then and under `dev`); it can't be
+    // chosen or shown in the picker, so it never joins `profiles`.
     const rawProfiles = typeof svc.profiles === 'string' ? [svc.profiles] : svc.profiles;
     const svcProfiles = Array.isArray(rawProfiles)
-      ? rawProfiles.filter((p): p is string => typeof p === 'string' && p !== '')
+      ? rawProfiles.filter((p): p is string => typeof p === 'string')
       : [];
-    for (const p of svcProfiles) profiles.add(p);
+    const namedProfiles = svcProfiles.filter((p) => p !== '');
+    for (const p of namedProfiles) profiles.add(p);
     const selected =
-      svcProfiles.length === 0 || (opts.profile !== undefined && svcProfiles.includes(opts.profile));
+      svcProfiles.length === 0 ||
+      (opts.profile === undefined ? svcProfiles.includes('') : namedProfiles.includes(opts.profile));
     firstRead.set(svcRaw, { name, selected });
     if (!selected) continue;
 
@@ -581,7 +601,7 @@ export function translateComposeToServices(
       }
     }
     // I10 — host bind mounts never cross; named volumes and tmpfs do.
-    const mounts = readMounts(svc);
+    const mounts = readMounts(svc, isSafePath);
     if (mounts.binds.length > 0) {
       drops.push({ service: name, field: 'volumes', value: echoValue(mounts.binds) as string });
     }
@@ -666,6 +686,22 @@ export function translateComposeToServices(
         reason: first ? `${first.path.join('.') || 'descriptor'}: ${first.message}` : 'invalid descriptor',
       });
     }
+  }
+
+  // A second name for a mapping takes its first name's outcome: the app stays
+  // the app (so a dependency on it is dropped, not refused), a refused service
+  // stays refused for the same reason, and an importable one is reported so
+  // the author can give it its own entry. Map lookups only: O(1) per alias.
+  const appReason = new Map(appServices.map((a) => [a.service, a.reason]));
+  const refusedReason = new Map(invalid.map((i) => [i.name, i.reason]));
+  for (const a of aliases) {
+    const of = `"${echoValue(a.of) ?? ''}"`;
+    const app = appReason.get(a.of);
+    const refused = refusedReason.get(a.of);
+    if (app !== undefined) appServices.push({ service: a.name, reason: app });
+    else if (refused !== undefined) {
+      invalid.push({ name: a.name, reason: `a YAML alias of ${of}, which can't be imported either (${refused})` });
+    } else invalid.push({ name: a.name, reason: `a YAML alias of ${of}; give it its own entry to import it` });
   }
 
   // A dependency must be defined in the chosen profile (compose refuses an
