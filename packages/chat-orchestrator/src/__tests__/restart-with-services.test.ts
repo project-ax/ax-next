@@ -1287,16 +1287,18 @@ describe('restart_with_services (dev services on demand)', () => {
     });
 
     /**
-     * The rebind (R19) fails for a reason other than a newer binding, once: a
-     * DB blip. `landed`: its write lands all the same, and only the call fails
-     * (the bus timed it out and the UPDATE committed later, or the connection
-     * reset after the commit).
+     * The rebind (R19) fails for a reason other than a newer binding: a DB
+     * blip. `times` (default 1) is how many of the restarting request's binds
+     * fail, so 2 fails R19 and its retry after the old session's terminate
+     * (TASK-1258), and N2 alone is left to bind. `landed`: each failed write
+     * lands all the same, and only the call fails (the bus timed it out and
+     * the UPDATE committed later, or the connection reset after the commit).
      */
-    const failRebindOnce = (opts: { landed?: boolean } = {}) => {
-      let acted = false;
+    const failRebind = (opts: { landed?: boolean; times?: number } = {}) => {
+      let failures = 0;
       return (i: BindInput, r: Row): void => {
-        if (acted || !isRestartRebind(i)) return;
-        acted = true;
+        if (failures >= (opts.times ?? 1) || !isRestartRebind(i)) return;
+        failures += 1;
         if (opts.landed === true) Object.assign(r, { activeSessionId: i.sessionId, activeReqId: i.reqId });
         throw new Error('connection reset');
       };
@@ -1309,13 +1311,14 @@ describe('restart_with_services (dev services on demand)', () => {
       });
 
     // A failed R19 that never wrote leaves the row on the old session, and the
-    // old session's terminate then clears it. N2 binds the way R19 would have
+    // old session's terminate then clears it. Its retry after that terminate
+    // (TASK-1258) fails too here, so N2 is the only bind left, and binds the way R19 would have
     // (over the old session, or an unbound row), not strictly over the new
     // session R19 never wrote: left unbound, the moved request runs off the
     // row, so the idle reaper (it reads only the row) can reap it mid-turn,
     // and Stop and a stream reconnect can't find it.
     it('the moved-request bind after a failed rebind binds as the rebind would have', async () => {
-      const t = await setup({ onBind: failRebindOnce() });
+      const t = await setup({ onBind: failRebind({ times: 2 }) });
       const { p1, p2, out1, out2 } = await restartWithQueued(t);
       await t.endSegment('s-1', 'conv-1', 'req-1');
       await waitFor(() => t.queued.length === 4, 'the note and the moved message');
@@ -1352,7 +1355,7 @@ describe('restart_with_services (dev services on demand)', () => {
     // req-2 still runs there, so Stop misses req-2 and the idle reaper can
     // reap it mid-turn.
     it('the moved-request bind after a failed rebind whose write landed still binds the moved request', async () => {
-      const t = await setup({ onBind: failRebindOnce({ landed: true }) });
+      const t = await setup({ onBind: failRebind({ landed: true, times: 2 }) });
       const { p1, p2, out1, out2 } = await restartWithQueued(t);
       await t.endSegment('s-1', 'conv-1', 'req-1');
       await waitFor(() => t.queued.length === 4, 'the note and the moved message');
@@ -1402,6 +1405,9 @@ describe('restart_with_services (dev services on demand)', () => {
               lateWrite = { activeSessionId: i.sessionId, activeReqId: i.reqId };
               throw new Error('timed out with the write still in flight');
             }
+            // R19's retry after the terminate (TASK-1258) fails before
+            // writing, so the late write lands during N2, not during it.
+            if (r19Calls === 3) throw new Error('connection reset');
             return;
           }
           if (i.reqId === 'req-2' && i.sessionId !== 's-1' && i.expectedSessionId === null && lateWrite !== undefined) {
@@ -1428,7 +1434,7 @@ describe('restart_with_services (dev services on demand)', () => {
     it('(guard) after a failed rebind, the moved-request bind still keeps a newer binding', async () => {
       let release!: () => void;
       const t = await setup({
-        onBind: failRebindOnce(),
+        onBind: failRebind({ times: 2 }),
         openGate: { on: 2, until: new Promise<void>((r) => { release = r; }) },
       });
       const { p1, p2, out1, out2 } = await restartWithQueued(t);
@@ -1452,6 +1458,146 @@ describe('restart_with_services (dev services on demand)', () => {
       expect(out1).toEqual([{ kind: 'complete', messages: [] }]);
       expect(out2).toEqual([{ kind: 'complete', messages: [] }]);
       expect(t.turnErrors).toEqual([]);
+    });
+
+    // TASK-1258 — R19 fails without writing (a DB blip) and nothing moves, so
+    // N2 never runs. The row still names the old session, whose terminate
+    // clears it, and the restarting request's continuation runs in the new
+    // sandbox off the row: the idle reaper (it reads only the row) can reap
+    // it mid-turn, and Stop and a stream reconnect can't find it. R19 is
+    // tried once more after that terminate.
+    describe('TASK-1258: a failed rebind is tried again after the old session\'s terminate', () => {
+      const restartAlone = async (t: Awaited<ReturnType<typeof setup>>) => {
+        const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+        await waitFor(() => t.queued.length === 1, 'turn 1');
+        expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+        await t.endSegment('s-1', 'conv-1', 'req-1');
+        await waitFor(() => t.notes().length === 1, 'the host note');
+        await flush();
+        return { p1, fresh: t.opens[1]!.sessionId };
+      };
+      /** The restarting request's binds onto a new sandbox, in call order. */
+      const rebinds = (t: Awaited<ReturnType<typeof setup>>): BindInput[] => t.binds.filter(isRestartRebind);
+
+      it('with nothing moved, the restarting request still owns the row, so Stop reaches it', async () => {
+        const t = await setup({ onBind: failRebind() });
+        const { p1, fresh } = await restartAlone(t);
+
+        expect(rebindFailureWarned(t)).toBe(true);
+        expect(t.terminated).toContain('s-1');
+        expect(t.row('conv-1')).toMatchObject({ activeSessionId: fresh, activeReqId: 'req-1' });
+        const stop = await t.h.bus.call<unknown, { interrupted: boolean }>(
+          'agent:interrupt', makeAgentContext({ sessionId: 'x', agentId: AGENT.id, userId: AGENT.ownerId }),
+          { conversationId: 'conv-1', userId: AGENT.ownerId },
+        );
+        expect(stop.interrupted).toBe(true);
+        expect(t.queued.at(-1)).toEqual({ sessionId: fresh, entry: { type: 'interrupt' } });
+        await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+        expect(await p1).toEqual({ kind: 'complete', messages: [] });
+        expect(t.turnErrors).toEqual([]);
+      });
+
+      it('the retry runs after the old session\'s terminate, over the old session, then an unbound row', async () => {
+        const t = await setup({ onBind: failRebind() });
+        const { p1, fresh } = await restartAlone(t);
+
+        const [r19, ...retry] = rebinds(t);
+        expect(r19).toMatchObject({ sessionId: fresh, expectedSessionId: 's-1' });
+        // The terminate cleared the row, so the old-session try conflicts and
+        // the unbound-row try writes.
+        expect(retry.map((b) => b.expectedSessionId)).toEqual(['s-1', null]);
+        expect(retry.every((b) => b.sessionId === fresh && b.conversationId === 'conv-1')).toBe(true);
+        await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+        await p1;
+      });
+
+      it('a failed rebind whose write landed is taken by the retry, not kept as a newer binding', async () => {
+        const t = await setup({ onBind: failRebind({ landed: true }) });
+        const { p1, fresh } = await restartAlone(t);
+
+        expect(rebindFailureWarned(t)).toBe(true);
+        expect(t.row('conv-1')).toMatchObject({ activeSessionId: fresh, activeReqId: 'req-1' });
+        expect(keptNewer(t, 'restart-rebind')).toBe(false);
+        await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+        expect(await p1).toEqual({ kind: 'complete', messages: [] });
+      });
+
+      it('(guard) the retry keeps a newer binding', async () => {
+        // R19 fails, and a newer request binds its own sandbox before the
+        // old session's terminate (which then leaves its row alone).
+        let acted = false;
+        const t = await setup({
+          onBind: (i, r) => {
+            if (acted || !isRestartRebind(i)) return;
+            acted = true;
+            Object.assign(r, { activeSessionId: 's-newer', activeReqId: 'req-9' });
+            throw new Error('connection reset');
+          },
+        });
+        const { p1, fresh } = await restartAlone(t);
+
+        expect(rebindFailureWarned(t)).toBe(true);
+        expect(t.row('conv-1')).toMatchObject({ activeSessionId: 's-newer', activeReqId: 'req-9' });
+        expect(keptNewer(t, 'restart-rebind')).toBe(true);
+        // The restarting request still finishes in the new sandbox.
+        await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+        expect(await p1).toEqual({ kind: 'complete', messages: [] });
+        expect(t.turnErrors).toEqual([]);
+      });
+
+      it('a retry that fails too is logged, and the turn still finishes in the new sandbox', async () => {
+        const t = await setup({ onBind: failRebind({ times: 2 }) });
+        const { p1, fresh } = await restartAlone(t);
+
+        const warns = t.logs.filter((l) => {
+          const e = JSON.parse(l) as { level?: string; msg?: string };
+          return e.level === 'warn' && e.msg === 'conversation_bind_failed_restart';
+        });
+        expect(warns).toHaveLength(2);
+        expect(t.row('conv-1')).toMatchObject({ activeSessionId: null, activeReqId: null });
+        await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+        expect(await p1).toEqual({ kind: 'complete', messages: [] });
+        expect(t.turnErrors).toEqual([]);
+      });
+
+      // A retry that bound is R19 bound, late: N2 is strict over the new
+      // session again. A stale writer (a POST that read the old session) that
+      // binds the old session after the terminate is newer, and keeps the row.
+      it('(guard) a retry that bound makes the moved-request bind strict again', async () => {
+        let release!: () => void;
+        const t = await setup({
+          onBind: failRebind(),
+          openGate: { on: 2, until: new Promise<void>((r) => { release = r; }) },
+        });
+        const { p1, p2 } = await restartWithQueued(t);
+        await t.endSegment('s-1', 'conv-1', 'req-1');
+        await waitFor(() => t.opens.length === 2, 'the restart opening');
+        const fresh = t.opens[1]!.sessionId;
+        expect(t.row('conv-1')).toMatchObject({ activeSessionId: fresh, activeReqId: 'req-1' });
+        Object.assign(t.row('conv-1'), { activeSessionId: 's-1', activeReqId: 'req-9' });
+        release();
+        await waitFor(() => t.queued.length === 4, 'the note and the moved message');
+        await waitFor(() => t.binds.some((b) => b.reqId === 'req-2' && b.sessionId === fresh), 'the moved-request bind');
+        await flush();
+
+        expect(t.binds.filter((b) => b.reqId === 'req-2' && b.sessionId === fresh).map((b) => b.expectedSessionId))
+          .toEqual([fresh]);
+        expect(t.row('conv-1')).toMatchObject({ activeSessionId: 's-1', activeReqId: 'req-9' });
+        expect(keptNewer(t, 'restart-moved')).toBe(true);
+        await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+        await t.emitTurnEnd(fresh, 'conv-1', 'req-2', 'assistant');
+        await Promise.all([p1, p2]);
+      });
+
+      it('a rebind that worked is not tried again', async () => {
+        const t = await setup();
+        const { p1, fresh } = await restartAlone(t);
+
+        expect(rebinds(t)).toEqual([expect.objectContaining({ sessionId: fresh, expectedSessionId: 's-1' })]);
+        expect(t.row('conv-1')).toMatchObject({ activeSessionId: fresh, activeReqId: 'req-1' });
+        await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+        await p1;
+      });
     });
   });
 
