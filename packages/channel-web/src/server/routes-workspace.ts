@@ -6145,8 +6145,9 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
    * live reqId, so the open thread's `GET /api/chat/stream/<id>` resolves.
    *
    * Read-then-bind, both best-effort. The bind is a compare-and-set over the
-   * session just read (TASK-1256): a newer request that bound its own session
-   * in between keeps the row, logged at info, and this answers null. A
+   * session just read (TASK-1256): if the row names another session by then
+   * (a newer request bound its own, or the session ended), it stays as it
+   * is, logged at info, and this answers null. A
    * missing producer, a dead session
    * (`activeSessionId` null — the agent went away between delivery and this
    * read), or a failed bind answers null: the approval stands either way and
@@ -6198,11 +6199,14 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
         );
       } catch (err) {
         if (!(err instanceof PluginError && err.code === 'conflict')) throw err;
-        // A newer request bound its own session between the read and the
-        // bind: it keeps the row, and this id has nothing to stream under.
+        // The row no longer names the session just read: a newer request
+        // bound its own, or the session ended. The row stays as it is, and
+        // this id has nothing to stream under.
         initCtx.logger.info('conversation_bind_kept_newer', {
           site: 'workspace-continuation',
           sessionId: md.activeSessionId,
+          decisionId: stored.id,
+          conversationId: stored.conversationId,
         });
         return null;
       }

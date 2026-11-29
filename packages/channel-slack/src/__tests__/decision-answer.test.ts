@@ -764,11 +764,50 @@ describe("Allow binds the continuation it follows to the conversation, as the we
     );
   });
 
-  it('S6: a newer request bound the conversation between the read and the bind: its binding stays, logged at info, not as a failure (TASK-1256)', async () => {
+  /** A row the compare-and-set reads: a bind that expects any other session than `bound` conflicts, and writes nothing. */
+  const casRow = (bound: string | null) => {
+    const written: Array<Record<string, unknown>> = [];
+    return {
+      written,
+      bind: (input: Record<string, unknown>) => {
+        if ('expectedSessionId' in input && input['expectedSessionId'] !== bound) {
+          throw new PluginError({ code: 'conflict', plugin: 'fake-conversations', message: 'no longer bound' });
+        }
+        written.push(input);
+      },
+    };
+  };
+
+  it.each<[string, string | null]>([
+    ['a newer request bound its own session', 'sess_newer'],
+    ['the session ended', null],
+  ])(
+    'S6: the row names another session by the bind (%s): nothing is written over it, logged at info, not as a failure (TASK-1256)',
+    async (_name, bound) => {
+      const row = casRow(bound);
+      const f = fake({ conversations: { bind: row.bind } });
+
+      const answer = await f.click('allow');
+
+      expect(answer).toEqual({ line: COPY.decisionAllowed, settle: true });
+      expect(f.follows).toHaveLength(1);
+      await vi.waitFor(() =>
+        expect(f.logged('conversation_bind_kept_newer')).toEqual([
+          { site: 'slack-decision-continuation', installId: INSTALL_ID },
+        ]),
+      );
+      expect(f.binds).toHaveLength(1);
+      expect(row.written).toEqual([]);
+      expect(f.lines.filter((l) => l.level === 'warn')).toEqual([]);
+      expect(f.lines.find((l) => l.msg === 'conversation_bind_kept_newer')?.level).toBe('info');
+    },
+  );
+
+  it('S7: a conflict from the read is a failure, not a kept-newer row: logged by code, nothing bound (TASK-1256)', async () => {
     const f = fake({
       conversations: {
-        bind: () => {
-          throw new PluginError({ code: 'conflict', plugin: 'fake-conversations', message: 'no longer bound' });
+        get: () => {
+          throw new PluginError({ code: 'conflict', plugin: 'fake-conversations', message: 'read conflict' });
         },
       },
     });
@@ -776,15 +815,13 @@ describe("Allow binds the continuation it follows to the conversation, as the we
     const answer = await f.click('allow');
 
     expect(answer).toEqual({ line: COPY.decisionAllowed, settle: true });
-    expect(f.follows).toHaveLength(1);
     await vi.waitFor(() =>
-      expect(f.logged('conversation_bind_kept_newer')).toEqual([
-        { site: 'slack-decision-continuation', sessionId: 'sess_warm' },
+      expect(f.logged('slack_prompt_failed')).toEqual([
+        { installId: INSTALL_ID, kind: 'decision', stage: 'bind', code: 'conflict' },
       ]),
     );
-    expect(f.binds).toHaveLength(1);
-    expect(f.lines.filter((l) => l.level === 'warn')).toEqual([]);
-    expect(f.lines.find((l) => l.msg === 'conversation_bind_kept_newer')?.level).toBe('info');
+    expect(f.binds).toEqual([]);
+    expect(f.logged('conversation_bind_kept_newer')).toEqual([]);
   });
 
   it.each(['conversations:get', 'conversations:bind-session'])(

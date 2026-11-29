@@ -663,39 +663,82 @@ describe('the decision routes over a real socket', () => {
     expect(body.streamReqId).toBeNull();
   });
 
-  it('answers streamReqId null when a newer request bound the conversation first: its binding stays, logged at info (TASK-1256)', async () => {
+  /** A logger that keeps what it was told. */
+  function capturingInit() {
     const lines: Array<{ level: string; msg: string; fields: Record<string, unknown> }> = [];
     const at = (level: string) => (msg: string, fields?: Record<string, unknown>) => {
       lines.push({ level, msg, fields: { ...fields } });
     };
     const logger: Logger = { debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error'), child: () => logger };
+    return { lines, init: makeAgentContext({ sessionId: 'init', agentId: '@ax/channel-web', userId: 'system', logger }) };
+  }
+
+  const agentExecutes = (input: { continuationReqId: string }) => ({
+    decision: { ...STORED, status: 'executed', resolvedAt: '2026-08-21T11:00:00.000Z' },
+    executed: false,
+    path: 'agent-executes',
+    error: null,
+    pendingUntil: null,
+    streamReqId: input.continuationReqId,
+  });
+
+  it.each<[string, string | null]>([
+    ['a newer request bound its own session', 'sess-newer'],
+    ['the session ended', null],
+  ])(
+    'answers streamReqId null when the row names another session by the bind (%s): nothing is written over it, logged at info (TASK-1256)',
+    async (_name, bound) => {
+      const { lines, init } = capturingInit();
+      // The row as the compare-and-set sees it once the read is stale.
+      const written: unknown[] = [];
+      const booted = await boot({
+        init,
+        approve: agentExecutes,
+        metadata: () => ({ activeSessionId: 'sess-warm' }),
+        bind: (input) => {
+          if ('expectedSessionId' in input && input.expectedSessionId !== bound) {
+            throw new PluginError({ code: 'conflict', plugin: 'fake-conversations', message: 'no longer bound' });
+          }
+          written.push(input);
+        },
+      });
+      harness = booted.harness;
+
+      const body = await postApprove(booted.port);
+      expect(body.decision.id).toBe('d1');
+      // This id was never bound, so there is nothing of it to follow.
+      expect(body.streamReqId).toBeNull();
+      expect(booted.binds).toHaveLength(1);
+      expect(written).toEqual([]);
+      expect(lines.filter((l) => l.msg === 'conversation_bind_kept_newer')).toEqual([
+        {
+          level: 'info',
+          msg: 'conversation_bind_kept_newer',
+          fields: { site: 'workspace-continuation', sessionId: 'sess-warm', decisionId: 'd1', conversationId: 'c1' },
+        },
+      ]);
+      expect(lines.filter((l) => l.msg === 'workspace_continuation_bind_failed')).toEqual([]);
+    },
+  );
+
+  it('a conflict from the metadata read is a failure, not a kept-newer row: logged at warn, nothing bound (TASK-1256)', async () => {
+    const { lines, init } = capturingInit();
     const booted = await boot({
-      init: makeAgentContext({ sessionId: 'init', agentId: '@ax/channel-web', userId: 'system', logger }),
-      approve: (input) => ({
-        decision: { ...STORED, status: 'executed', resolvedAt: '2026-08-21T11:00:00.000Z' },
-        executed: false,
-        path: 'agent-executes',
-        error: null,
-        pendingUntil: null,
-        streamReqId: input.continuationReqId,
-      }),
-      metadata: () => ({ activeSessionId: 'sess-warm' }),
-      // The row names another session by the time the bind lands.
-      bind: () => {
-        throw new PluginError({ code: 'conflict', plugin: 'fake-conversations', message: 'no longer bound' });
+      init,
+      approve: agentExecutes,
+      metadata: () => {
+        throw new PluginError({ code: 'conflict', plugin: 'fake-conversations', message: 'read conflict' });
       },
+      bind: () => undefined,
     });
     harness = booted.harness;
 
     const body = await postApprove(booted.port);
     expect(body.decision.id).toBe('d1');
-    // This id was never bound, so there is nothing of it to follow.
     expect(body.streamReqId).toBeNull();
-    expect(booted.binds).toHaveLength(1);
-    expect(lines.filter((l) => l.msg === 'conversation_bind_kept_newer')).toEqual([
-      { level: 'info', msg: 'conversation_bind_kept_newer', fields: { site: 'workspace-continuation', sessionId: 'sess-warm' } },
-    ]);
-    expect(lines.filter((l) => l.msg === 'workspace_continuation_bind_failed')).toEqual([]);
+    expect(booted.binds).toEqual([]);
+    expect(lines.filter((l) => l.msg === 'workspace_continuation_bind_failed').map((l) => l.level)).toEqual(['warn']);
+    expect(lines.filter((l) => l.msg === 'conversation_bind_kept_newer')).toEqual([]);
   });
 
   it('answers streamReqId null with no conversations producer, and the approval still stands (TASK-278)', async () => {
