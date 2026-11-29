@@ -92,7 +92,9 @@ export function dockerHubRepo(image: string): string | undefined {
   const last = parts[parts.length - 1]!;
   const colon = last.indexOf(':');
   if (colon !== -1) parts[parts.length - 1] = last.slice(0, colon);
-  if (parts.length > 1 && parts[0] === 'library') parts.shift();
+  // `library/` is Docker Hub's namespace for official images, which are one
+  // name deep: `library/apache/kafka-native` is not an official image.
+  if (parts.length === 2 && parts[0] === 'library') parts.shift();
   const repo = parts.join('/');
   return repo === '' ? undefined : repo;
 }

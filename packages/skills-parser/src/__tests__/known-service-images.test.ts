@@ -46,6 +46,8 @@ describe('dockerHubRepo', () => {
     ]) {
       expect(dockerHubRepo(ref), ref).toBeUndefined();
     }
+    // Official images are one name deep under `library/`.
+    expect(dockerHubRepo('library/apache/kafka-native:3.9.0')).toBe('library/apache/kafka-native');
     // 255 characters is the longest ref we read; one more matches nothing.
     expect(dockerHubRepo('postgres:' + '1'.repeat(246))).toBe('postgres');
     expect(dockerHubRepo('postgres:' + '1'.repeat(247))).toBeUndefined();
@@ -145,6 +147,8 @@ describe('fitKnownImage', () => {
 
   it('mongo gets /data/db unless the file already keeps data under /data', () => {
     expect(fitKnownImage({ ...base, image: 'mongo:7' }).add).toEqual(['/data/db']);
+    // A sibling folder that merely shares the prefix is not under /data.
+    expect(fitKnownImage({ ...base, image: 'mongo:7', writablePaths: ['/database'] }).add).toEqual(['/data/db']);
     expect(
       fitKnownImage({
         ...base,
@@ -201,11 +205,23 @@ describe('fitKnownImage', () => {
     });
   });
 
+  it('a PGDATA next to a writable folder, sharing its prefix, is not inside it', () => {
+    expect(
+      fitKnownImage({
+        ...base,
+        image: 'postgres:17',
+        writablePaths: ['/var/lib/postgresql/data'],
+        env: { PGDATA: '/var/lib/postgresql/data2' },
+      }).env,
+    ).toStrictEqual(PG);
+  });
+
   it('leaves an over-long PGDATA alone', () => {
     expectNoFit({ ...base, image: 'postgres:17', env: { PGDATA: '/' + 'x'.repeat(2048) } });
     // 2048 characters is still read (and moved, since no writable folder holds it).
     expect(fitKnownImage({ ...base, image: 'postgres:17', env: { PGDATA: '/' + 'x'.repeat(2047) } }).env).toStrictEqual(PG);
-    // Bounded before any work: a backtracking trim would take minutes here.
+    // A regression guard, not a proof of the bound above (that's the 2048 case):
+    // the work is linear today, and a backtracking trim would take minutes here.
     const t0 = performance.now();
     fitKnownImage({ ...base, image: 'postgres:17', env: { PGDATA: '/'.repeat(1_000_000) } });
     expect(performance.now() - t0).toBeLessThan(2000);
