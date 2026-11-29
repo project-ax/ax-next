@@ -5779,11 +5779,19 @@ export function createOrchestrator(
         reason,
         error: err instanceof Error ? err.message : String(err),
       });
-      // C2 — the conversation's set is part of what failed to fold (a name
-      // clash with an always-on service, a port clash, too many services
-      // together). It goes off, like a failed open (R32): otherwise every
-      // later turn fails the same way, with no sandbox to call stop_services
-      // from. The next turn opens without it; the agent can ask again.
+      // C2 — every failure that reaches this catch comes back on the next
+      // spawn. A collision or an `invalid` verdict is configuration. An
+      // unexpected throw is the same pure fold over the same connectors. A
+      // thrown `services:validate` call is a bug in a pure, in-memory
+      // validator, which answers `invalid` instead of throwing and settles
+      // before the bus arms its timeout. So the set goes off, like a failed
+      // open (R32): otherwise every later turn fails the same way, with no
+      // sandbox to call stop_services from. The next turn opens without it;
+      // the agent can ask again. The hiccup case, a failed connector read,
+      // never reaches this catch: it keeps the set ('connectors-read-failed',
+      // above; TASK-1234). If a `services:validate` that does I/O is ever
+      // registered, a thrown call says nothing about the set, and this must
+      // stop clearing on it.
       if (serviceSet !== null && ctx.conversationId !== undefined) {
         await setConversationServiceSet(ctx, ctx.conversationId, ctx.userId, null, 'fold-failed');
       }

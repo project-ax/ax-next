@@ -2094,6 +2094,16 @@ describe('TASK-1234: a hiccup keeps the set; a failure that would repeat clears 
     expect(await p2).toEqual({ kind: 'complete', messages: [] });
   });
 
+  it('(guard) a services:validate call that throws still clears the set: it would throw again on every turn', async () => {
+    const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } } });
+    t.h.bus.registerService('services:validate', 'test-validator', async () => { throw new Error('validator bug'); });
+    const o1 = await t.invoke('s-1', 'conv-1', 'req-1');
+    expect(o1).toMatchObject({ kind: 'terminated', reason: 'connector-services-internal' });
+    expect(t.opens).toHaveLength(0);
+    expect(t.setServiceSetCalls).toEqual([{ conversationId: 'conv-1', userId: AGENT.ownerId, serviceSet: null }]);
+    expect(t.turnErrors.map((e) => e.reason)).toEqual(['connector-services-internal']);
+  });
+
   it("a restart whose new sandbox can't read the connectors continues without services and keeps the set", async () => {
     const t = await setup({ listEffectiveThrowsOn: 2 });
     const p1 = t.invoke('s-1', 'conv-1', 'req-1');
