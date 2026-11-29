@@ -36,11 +36,17 @@ const DIGEST_PINNED_IMAGE_RE = /.+@sha256:[0-9a-f]{64}$/;
 
 // Caps — bounded so an oversize descriptor can't become a resource/abuse vector
 // at any hop (the same posture as the MCP env caps in @ax/sandbox-protocol).
-const ENV_MAX = 32;
+/** Most `env` entries a descriptor may carry. Exported within the package (not
+ *  from `index.ts`) so the known-image fit stays inside it. */
+export const ENV_MAX = 32;
 const ENV_KEY_LEN_MAX = 256;
-const ENV_VAL_LEN_MAX = 2048;
+/** Longest `env` value. Exported within the package (not from `index.ts`) so the
+ *  known-image fit bounds a pasted `PGDATA` before reading it. */
+export const ENV_VAL_LEN_MAX = 2048;
 const PORTS_MAX = 16;
-const WRITABLE_PATHS_MAX = 16;
+/** Most `writablePaths` a descriptor may carry. Exported within the package (not
+ *  from `index.ts`) so the known-image fit stays inside it. */
+export const WRITABLE_PATHS_MAX = 16;
 const HEALTHCHECK_CMD_MAX = 16;
 const PATH_LEN_MAX = 256;
 const ARGV_MAX = 32;
