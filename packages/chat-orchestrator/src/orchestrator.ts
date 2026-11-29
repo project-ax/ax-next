@@ -5588,11 +5588,14 @@ export function createOrchestrator(
     // additive reach). TASK-107 — the per-agent attachment ids (the agent row's
     // `connector_attachments` store, replacing TASK-98's `mcpConfigIds` stopgap)
     // and exclusions are forwarded; an agent row predating a column reads [].
+    // TASK-1234 — a holder object, not a `let`, so the closure's write isn't narrowed away.
+    const connectorRead = { failed: false };
     const effectiveConnectors = await resolveEffectiveConnectors(
       bus,
       ctx,
       agent.connectorAttachments ?? [],
       agent.connectorExclusions ?? [],
+      () => { connectorRead.failed = true; },
     );
 
     // TASK-111 — the skill→connector cap-resolution bridge. A skill declares the
@@ -5716,7 +5719,11 @@ export function createOrchestrator(
     // folds: the conversation's, when one of the kept connectors still offers
     // it. One that doesn't any more (deleted, switched to always-on, skipped
     // this turn) is cleared on the conversation and the sandbox opens without
-    // it (Review Focus 3). A set past the agent's cap is cleared the same way
+    // it (Review Focus 3). Not when the connectors couldn't be read
+    // (`connectors:list-effective` threw, TASK-1234): then nobody knows the set
+    // is gone, so it stays on and this sandbox opens without it. At the next
+    // turn this sandbox is retired for the mismatch (it would be anyway: it
+    // folded no connectors), and the fresh spawn folds the set. A set past the agent's cap is cleared the same way
     // (a restart already holds its slot). `offeredServiceSets` is what the
     // tools offer from this sandbox.
     const offeredServiceSets = onDemandServicesEnabled ? listServiceSets(connectorSignIn.kept) : [];
@@ -5725,7 +5732,9 @@ export function createOrchestrator(
       conversationServiceSet === null
         ? null
         : serviceSet === null
-          ? 'set-unavailable'
+          ? connectorRead.failed
+            ? 'connectors-read-failed'
+            : 'set-unavailable'
           : !serviceRestarts.reserveForSpawn(ctx.reqId, ctx.agentId, maxServiceSandboxesPerAgent)
             ? 'at-cap'
             : null;
@@ -5733,7 +5742,7 @@ export function createOrchestrator(
       ctx.logger.warn('service_set_dropped', { reason: serviceSetDropped, restart: restart !== undefined });
       serviceSet = null;
       serviceRestarts.releaseRequestSlot(ctx.reqId);
-      if (ctx.conversationId !== undefined) {
+      if (ctx.conversationId !== undefined && serviceSetDropped !== 'connectors-read-failed') {
         await setConversationServiceSet(ctx, ctx.conversationId, ctx.userId, null, serviceSetDropped);
       }
     }

@@ -122,6 +122,8 @@ async function setup(opts: {
   terminateGate?: Promise<void>;
   /** session:terminate of this session throws, before it changes anything. */
   terminateFailsFor?: string;
+  /** TASK-1234: the Nth connectors:list-effective call (counting every call since setup) throws. */
+  listEffectiveThrowsOn?: number;
 } = {}) {
   const rows: Record<string, Row> = {};
   for (const [id, r] of Object.entries(opts.rows ?? {})) {
@@ -275,6 +277,16 @@ async function setup(opts: {
       return { ok: true };
     },
   };
+  // TASK-1234 — a connector-store hiccup: the Nth connectors:list-effective call throws.
+  if (opts.listEffectiveThrowsOn !== undefined) {
+    const listEffective = services['connectors:list-effective']!;
+    let calls = 0;
+    services['connectors:list-effective'] = async (c, i) => {
+      calls += 1;
+      if (calls === opts.listEffectiveThrowsOn) throw new Error('connector store unavailable');
+      return listEffective(c, i);
+    };
+  }
   const busRef: { bus: HookBus | null } = { bus: null };
   const h = await createTestHarness({
     services,
@@ -2055,6 +2067,47 @@ describe('restart_with_services: a set that no longer folds (C2)', () => {
     const o1 = await t.invoke('s-1', 'conv-1', 'req-1');
     expect(o1).toMatchObject({ kind: 'terminated', reason: 'connector-services-invalid' });
     expect(t.setServiceSetCalls).toEqual([]);
+  });
+});
+
+describe('TASK-1234: a hiccup keeps the set; a failure that would repeat clears it', () => {
+  it('a failed connector read opens this sandbox without the set and keeps it; the next sandbox starts it', async () => {
+    const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, listEffectiveThrowsOn: 1 });
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-1'), 'req-1 queued');
+    expect(t.opens).toHaveLength(1);
+    expect(t.opens[0]!.services).toBeUndefined();
+    expect(t.setServiceSetCalls).toEqual([]);
+    expect(t.row('conv-1').serviceSet).toBe('e2e');
+    expect(t.logs.some((l) => l.includes('service_set_dropped') && l.includes('connectors-read-failed'))).toBe(true);
+    await t.emitTurnEnd('s-1', 'conv-1', 'req-1', 'assistant');
+    expect(await p1).toEqual({ kind: 'complete', messages: [] });
+    expect(t.turnErrors).toEqual([]);
+
+    const p2 = t.invoke('placeholder', 'conv-1', 'req-2');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    expect(t.terminated).toEqual(['s-1']);
+    expect(t.logs.some((l) => l.includes('service-set-changed'))).toBe(true);
+    expect(t.opens[1]!.services?.map((s) => s.name)).toEqual(['mongo']);
+    expect(t.row('conv-1').serviceSet).toBe('e2e');
+    await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-2', 'assistant');
+    expect(await p2).toEqual({ kind: 'complete', messages: [] });
+  });
+
+  it("a restart whose new sandbox can't read the connectors continues without services and keeps the set", async () => {
+    const t = await setup({ listEffectiveThrowsOn: 2 });
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.length === 1, 'the first message');
+    expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+    await t.endSegment('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.notes().length === 1, 'the host note');
+    expect(t.opens[1]!.services).toBeUndefined();
+    expect(t.notes()[0]!.entry.note).toContain('no longer available');
+    await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+    expect(await p1).toEqual({ kind: 'complete', messages: [] });
+    expect(t.setServiceSetCalls.map((c) => c.serviceSet)).toEqual(['e2e']);
+    expect(t.row('conv-1').serviceSet).toBe('e2e');
+    expect(t.turnErrors).toEqual([]);
   });
 });
 
