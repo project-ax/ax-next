@@ -94,6 +94,20 @@ export const SERVICE_SET_UNAVAILABLE_NOTE =
   'here. Tell the person the services could not be started, then continue where you left off.';
 
 /**
+ * TASK-1234 — the note when the new sandbox has no set because the connectors
+ * couldn't be read just now. The conversation keeps the set for one failed
+ * read, so the next sandbox tries to start it again. It's a try, not a promise:
+ * a second failed read turns the set off, and a busy host or the agent's cap
+ * can too.
+ */
+export const SERVICE_SET_READ_FAILED_NOTE =
+  "You're in a new sandbox, but the agent's connectors couldn't be read just now, so it may be " +
+  'missing some of them, and it runs without services this time. Files you did not save before the ' +
+  "restart are gone; the conversation is all here. The next message's sandbox tries to start the " +
+  "services again; if the connectors still can't be read then, the services are turned off. Tell the " +
+  'person the services could not be started this time, then continue where you left off.';
+
+/**
  * The system-prompt line telling the agent which sets it can start (spec §3.2:
  * "its description lists the agent's service sets"). The tool's description is
  * the same for every agent, so the per-agent list rides the prompt instead.
@@ -208,6 +222,21 @@ export function recordServiceSetFailure(
     const oldest = failures.keys().next();
     if (oldest.done === true) break;
     failures.delete(oldest.value);
+  }
+}
+
+/**
+ * TASK-1234 — remember that a conversation's set was kept over a failed connector
+ * read. Same cap and eviction as `recordServiceSetFailure`: past it the oldest
+ * mark is dropped, so that conversation's next failed read is kept once more.
+ */
+export function markServiceSetKept(kept: Set<string>, conversationId: string): void {
+  kept.delete(conversationId);
+  kept.add(conversationId);
+  while (kept.size > SERVICE_SET_FAILURES_MAX) {
+    const oldest = kept.values().next();
+    if (oldest.done === true) break;
+    kept.delete(oldest.value);
   }
 }
 

@@ -84,7 +84,9 @@ import {
 } from './agent-limits.js';
 import {
   SAFE_NAME_RE,
+  SERVICE_SET_READ_FAILED_NOTE,
   SERVICE_SET_UNAVAILABLE_NOTE,
+  markServiceSetKept,
   ServiceRestartBook,
   ServiceSandboxCounter,
   buildServicesNote,
@@ -3387,6 +3389,9 @@ export function createOrchestrator(
   // sandbox opens. Recorded in the open's catch, delivered with the spawn's
   // system prompt (runAgentInvokeTurn). Capped (recordServiceSetFailure).
   const serviceSetFailureByConversation = new Map<string, ServiceSetFailure>();
+  // TASK-1234 — conversations whose set was kept over a failed connector read,
+  // so a second failed read in a row clears it (markServiceSetKept caps it).
+  const serviceSetKeptByConversation = new Set<string>();
   // The sets each sandbox this host opened was offered (its kept connectors'
   // on-demand sets, at spawn), and the set it folded (null: none).
   const serviceSetsBySession = new Map<string, ServiceSet[]>();
@@ -5588,11 +5593,14 @@ export function createOrchestrator(
     // additive reach). TASK-107 — the per-agent attachment ids (the agent row's
     // `connector_attachments` store, replacing TASK-98's `mcpConfigIds` stopgap)
     // and exclusions are forwarded; an agent row predating a column reads [].
+    // TASK-1234 — a holder object, not a `let`, so the closure's write isn't narrowed away.
+    const connectorRead = { failed: false };
     const effectiveConnectors = await resolveEffectiveConnectors(
       bus,
       ctx,
       agent.connectorAttachments ?? [],
       agent.connectorExclusions ?? [],
+      () => { connectorRead.failed = true; },
     );
 
     // TASK-111 — the skill→connector cap-resolution bridge. A skill declares the
@@ -5717,15 +5725,35 @@ export function createOrchestrator(
     // it. One that doesn't any more (deleted, switched to always-on, skipped
     // this turn) is cleared on the conversation and the sandbox opens without
     // it (Review Focus 3). A set past the agent's cap is cleared the same way
-    // (a restart already holds its slot). `offeredServiceSets` is what the
-    // tools offer from this sandbox.
+    // (a restart already holds its slot). Not when the connectors couldn't be
+    // read (`connectors:list-effective` threw, TASK-1234): then nobody knows
+    // the set is gone, so it stays on and this sandbox opens without it. That
+    // keep holds for ONE failed read in a row: a second one clears the set
+    // ('connectors-read-failed-again'). A read that fails every time usually
+    // comes from stored data (a corrupt connector row, say), and keeping the
+    // set would retire the sandbox and cold-start another on every turn, with
+    // no way out. A good read in between resets the count. After a single
+    // failure, the next turn retires this sandbox for the mismatch. It would be
+    // retired anyway once the read works at that routing, since it folded no
+    // connectors; with a persistent failure that retire is the one extra cold
+    // start the bound accepts. The fresh spawn folds the set once the read
+    // works again.
+    // `offeredServiceSets` is what the tools offer from this sandbox.
     const offeredServiceSets = onDemandServicesEnabled ? listServiceSets(connectorSignIn.kept) : [];
     let serviceSet = selectServiceSet(offeredServiceSets, conversationServiceSet);
+    const readFailedAgain =
+      connectorRead.failed &&
+      ctx.conversationId !== undefined &&
+      serviceSetKeptByConversation.has(ctx.conversationId);
     const serviceSetDropped =
       conversationServiceSet === null
         ? null
         : serviceSet === null
-          ? 'set-unavailable'
+          ? connectorRead.failed
+            ? readFailedAgain
+              ? 'connectors-read-failed-again'
+              : 'connectors-read-failed'
+            : 'set-unavailable'
           : !serviceRestarts.reserveForSpawn(ctx.reqId, ctx.agentId, maxServiceSandboxesPerAgent)
             ? 'at-cap'
             : null;
@@ -5734,8 +5762,17 @@ export function createOrchestrator(
       serviceSet = null;
       serviceRestarts.releaseRequestSlot(ctx.reqId);
       if (ctx.conversationId !== undefined) {
-        await setConversationServiceSet(ctx, ctx.conversationId, ctx.userId, null, serviceSetDropped);
+        if (serviceSetDropped === 'connectors-read-failed') {
+          markServiceSetKept(serviceSetKeptByConversation, ctx.conversationId);
+        } else if (await setConversationServiceSet(ctx, ctx.conversationId, ctx.userId, null, serviceSetDropped)) {
+          // Unmark only once the row is cleared: after a failed write the set
+          // is still on it, so the next failed read retries the clear.
+          serviceSetKeptByConversation.delete(ctx.conversationId);
+        }
       }
+    } else if (!connectorRead.failed && ctx.conversationId !== undefined) {
+      // A good read resets the count.
+      serviceSetKeptByConversation.delete(ctx.conversationId);
     }
     let connectorFold: FoldConnectorResult;
     let foldedServices: ServiceDescriptorParsed[];
@@ -5770,11 +5807,27 @@ export function createOrchestrator(
         reason,
         error: err instanceof Error ? err.message : String(err),
       });
-      // C2 — the conversation's set is part of what failed to fold (a name
-      // clash with an always-on service, a port clash, too many services
-      // together). It goes off, like a failed open (R32): otherwise every
-      // later turn fails the same way, with no sandbox to call stop_services
-      // from. The next turn opens without it; the agent can ask again.
+      // C2 — a failure that reaches this catch is expected to come back on the
+      // next spawn. A collision or an `invalid` verdict is configuration. An
+      // unexpected throw is the same pure fold over the same connectors. A
+      // thrown `services:validate` call is a bug in a pure, in-memory
+      // validator, which answers `invalid` instead of throwing and settles
+      // before the bus's timeout can fire. So the set goes off, like a failed
+      // open (R32): otherwise every later turn fails the same way, with no
+      // sandbox to call stop_services from. The next turn opens without it;
+      // the agent can ask again. The hiccup case, a failed connector read,
+      // never clears the set here (`serviceSet` was nulled above): it keeps the
+      // set ('connectors-read-failed', above; TASK-1234). Two narrow exceptions
+      // are accepted, both of the same kind: a connector that isn't signed in
+      // is kept for one spawn over a transient fault, so its services can
+      // collide with the set's and this clears the set over that fault.
+      // (1) `refAbsent` (connector-union.ts) treats a `credentials:has` fault
+      // as "not absent". (2) On unattended turns,
+      // `skipConnectorsNeedingReconnect` (connector-union.ts) keeps a
+      // needs-reconnect connector when its status batch faults or hits its 2 s
+      // timeout. It takes a hidden misconfiguration to get there. If a
+      // `services:validate` that does I/O is ever registered, a thrown call
+      // says nothing about the set, and this must stop clearing on it.
       if (serviceSet !== null && ctx.conversationId !== undefined) {
         await setConversationServiceSet(ctx, ctx.conversationId, ctx.userId, null, 'fold-failed');
       }
@@ -6413,7 +6466,12 @@ export function createOrchestrator(
             restart !== undefined
               ? {
                   type: 'host-note',
-                  note: serviceSet !== null ? buildServicesNote(serviceSet) : SERVICE_SET_UNAVAILABLE_NOTE,
+                  note:
+                    serviceSet !== null
+                      ? buildServicesNote(serviceSet)
+                      : serviceSetDropped === 'connectors-read-failed'
+                        ? SERVICE_SET_READ_FAILED_NOTE
+                        : SERVICE_SET_UNAVAILABLE_NOTE,
                   reqId: ctx.reqId,
                 }
               : {
