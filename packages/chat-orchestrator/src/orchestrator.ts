@@ -2240,7 +2240,7 @@ export function createOrchestrator(
   // decision continuation's own reqId, TASK-1257). Those ids are
   // runner-written (the held segment's `foldedReqIds`), and every subscriber
   // takes `reqId` as the host's, so it names only a continuation the host
-  // itself admitted (chat:resume) in the restarting request's conversation,
+  // itself resumed (chat:resume) in the restarting request's conversation,
   // for its agent (resumedContinuations).
   // Observation-only broadcast; a no-op when no SSE is attached.
   async function fireTurnError(
@@ -3375,7 +3375,7 @@ export function createOrchestrator(
   // If the continuation fails (its sandbox fails to open, its runner fails,
   // or it throws), the requests folded into the held segment end with the
   // same failure. A waiting one ends through its own path; one with no
-  // agent:invoke (a decision continuation the host admitted for this
+  // agent:invoke (a decision continuation the host resumed for this
   // conversation) gets the turn-error from the swap's finally (TASK-1257).
   //
   // In-memory, like the warm-session map: the host is single-replica.
@@ -3443,7 +3443,7 @@ export function createOrchestrator(
   // turn-ends (ipc-core appends them to the broadcast's `foldedReqIds`). Set
   // just before the swap opens the new sandbox; gone when the invoke ends.
   const continuationFoldsBySession = new Map<string, { reqId: string; foldedReqIds: string[] }>();
-  // TASK-1257 — the decision continuations the host itself admitted, by
+  // TASK-1257 — the decision continuations the host itself resumed, by
   // reqId, with the conversation and agent each one continues. @ax/decisions
   // fires `chat:resume` before it queues a `decision-resolved` entry, under a
   // ctx it builds from the decision row (its agent, owner and conversation)
@@ -3453,7 +3453,13 @@ export function createOrchestrator(
   // conversation and agent: the folded ids are the runner's, and a
   // turn-error's callers end a request by its reqId alone, in any
   // conversation. An entry goes once a turn-end of its conversation names it
-  // (forgetEndedContinuations): that request has ended.
+  // (forgetEndedContinuations): that request has ended; or once a failed
+  // restart has told it.
+  //
+  // "Resumed" is all this records: chat:resume is fired before any gate
+  // (usage-limits) can refuse, so a resume can be recorded that never ran.
+  // What it proves is that the host built a ctx for this reqId, for this
+  // conversation and agent.
   //
   // At most 256, the oldest dropped first. An entry matters only from its
   // resume until its continuation's turn ends, each one is a person's answer
@@ -3835,8 +3841,10 @@ export function createOrchestrator(
     // TASK-1257 — the folded requests no agent:invoke of this host runs for
     // (a decision continuation: a stream, no wait). An agent:invoke always
     // ends through its own path: a folded wait ends in the finally, and one
-    // still being queued ends with the old session's terminate. The ids are
-    // the runner's, so one is kept only if the host itself admitted it as a
+    // still being queued ends with the old session's terminate, or, if its
+    // queue landed first, waits on a dead session until its turn timer (see
+    // closeSandboxForServiceRestart). The ids are
+    // the runner's, so one is kept only if the host itself resumed it as a
     // continuation of this conversation, for this agent (resumedContinuations):
     // a made-up id, or another conversation's, gets nothing. Read here,
     // before the continuation runs: a folded invoke that ends during it (its
@@ -4010,7 +4018,7 @@ export function createOrchestrator(
       // its reason, without its detail (the diagnosis is on that request's
       // own frame). These ids are runner-written (the held segment's
       // `foldedReqIds`), and the list read at the swap names only the
-      // continuations the host itself admitted (chat:resume) in this
+      // continuations the host itself resumed (chat:resume) in this
       // conversation, for this agent. `restartCtx` is that request's own ctx,
       // so an outsider's frame carries a host code only. The fires run
       // concurrently and cannot reject: the set clear and openingDone() below

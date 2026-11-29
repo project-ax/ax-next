@@ -38,6 +38,11 @@ export const SESSION_QUEUE_HOOK = 'session:queue-work';
  * The veto fired before a resolution wakes a parked agent (TASK-692). A
  * subscriber hook, not a service: many may weigh in (usage limits today), any
  * one can refuse, and none is required to exist.
+ *
+ * Its ctx (reqId, conversationId, agentId, userId) must be host-built, from the
+ * decision row: @ax/chat-orchestrator trusts it to decide which folded
+ * continuations a failed services restart may end (TASK-1257), and
+ * usage-limits meters by it.
  */
 export const CHAT_RESUME_HOOK = 'chat:resume';
 

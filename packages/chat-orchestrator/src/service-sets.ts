@@ -253,7 +253,8 @@ export interface PendingServiceRestart {
    * settle with this request, never as a moved message (R30). The held
    * segment's turn-ends reach no caller, so the continuation's turn-end names
    * them instead, and their callers end with it (TASK-1224). If the
-   * continuation fails, they end with its failure instead (TASK-1257).
+   * continuation fails, the waits among them end with its failure instead, and
+   * so do the continuations the host resumed (TASK-1257).
    */
   foldedReqIds: string[];
 }

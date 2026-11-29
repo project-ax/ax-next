@@ -1650,20 +1650,20 @@ describe('restart_with_services (dev services on demand)', () => {
       await flush();
     }
 
-    it("a folded id the host resumed in another conversation gets no turn-error (that conversation's stream stays open)", async () => {
+    it("(guard) a folded id the host resumed in another conversation gets no turn-error (that conversation's stream stays open)", async () => {
       const t = await setup({ openSessionThrowsOn: 2 });
       await t.resume('conv-2', 'cont-2');
       await failedRestartFolding(t, ['cont-2']);
       expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
     });
 
-    it('a folded id the host never resumed gets no turn-error', async () => {
+    it('(guard) a folded id the host never resumed gets no turn-error', async () => {
       const t = await setup({ openSessionThrowsOn: 2 });
       await failedRestartFolding(t, ['req-forged']);
       expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
     });
 
-    it('a folded id resumed in this conversation for another agent gets no turn-error', async () => {
+    it('(guard) a folded id resumed in this conversation for another agent gets no turn-error', async () => {
       const t = await setup({ openSessionThrowsOn: 2 });
       await t.resume('conv-1', 'cont-3', 'agent-2');
       await failedRestartFolding(t, ['cont-3']);
@@ -1685,7 +1685,7 @@ describe('restart_with_services (dev services on demand)', () => {
       expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toHaveLength(1);
     });
 
-    it('a continuation a turn-end of its conversation already ended is not told again', async () => {
+    it('(guard) a continuation a turn-end of its conversation already ended is not told again', async () => {
       const t = await setup({ openSessionThrowsOn: 2 });
       // Earlier, in the conversation's previous sandbox: cont-1's own turn
       // ended, and cont-2 was folded into a turn that ended. Their callers

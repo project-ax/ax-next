@@ -555,7 +555,7 @@ export function createSseHandler(deps: SseHandlerDeps) {
     // onChatEnd path passes the reqId resolveWaiterFor recovered, since the
     // IPC server restamps ctx.reqId), or, for a decision continuation folded
     // into a services restart that failed, that continuation's own reqId,
-    // which the orchestrator names only when it admitted that continuation
+    // which the orchestrator names only when it saw that continuation resumed
     // (chat:resume) in the same conversation (TASK-1257). So a turn-error
     // never closes a co-resident turn's stream on the same conversation. Emit
     // an `error` frame, evict, and close.
