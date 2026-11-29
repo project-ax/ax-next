@@ -6,6 +6,7 @@ import {
   ServiceSandboxCounter,
   buildServicesNote,
   listServiceSets,
+  markServiceSetKept,
   recordServiceSetFailure,
   selectServiceSet,
   serviceSetFailureFrom,
@@ -233,6 +234,23 @@ describe('service set failure notice (TASK-1240)', () => {
     expect(failures.has('conv-1')).toBe(false); // the oldest went
     expect(failures.get('conv-0')).toBe(again); // re-recorded, so not the oldest
     expect(failures.has('conv-new')).toBe(true);
+  });
+});
+
+describe('markServiceSetKept', () => {
+  it('remembers 1000 conversations at most: re-marking one makes it the newest, the oldest goes', () => {
+    const kept = new Set<string>();
+    for (let i = 0; i < 1_000; i++) markServiceSetKept(kept, `conv-${i}`);
+    expect(kept.size).toBe(1_000);
+    markServiceSetKept(kept, 'conv-0');
+    expect(kept.size).toBe(1_000);
+    expect([...kept].at(-1)).toBe('conv-0');
+
+    markServiceSetKept(kept, 'conv-new');
+    expect(kept.size).toBe(1_000);
+    expect(kept.has('conv-1')).toBe(false); // the oldest went
+    expect(kept.has('conv-0')).toBe(true); // re-marked, so not the oldest
+    expect(kept.has('conv-new')).toBe(true);
   });
 });
 

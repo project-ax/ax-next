@@ -14,6 +14,7 @@ import {
 import { createTestHarness } from '@ax/test-harness';
 import { createChatOrchestratorPlugin } from '../index.js';
 import { RESTART_WITH_SERVICES, STOP_SERVICES, type ServiceToolResult } from '../service-tools.js';
+import { SERVICE_SET_READ_FAILED_NOTE } from '../service-sets.js';
 
 // ---------------------------------------------------------------------------
 // Dev services on demand (spec §3.2, R27) — restart_with_services swaps the
@@ -122,6 +123,13 @@ async function setup(opts: {
   terminateGate?: Promise<void>;
   /** session:terminate of this session throws, before it changes anything. */
   terminateFailsFor?: string;
+  /**
+   * TASK-1234: which connectors:list-effective calls (counting every call since
+   * setup, routing's included) throw: the Nth, each of a list of Ns, or 'always'.
+   */
+  listEffectiveThrowsOn?: number | readonly number[] | 'always';
+  /** TASK-1234: the Nth conversations:set-service-set call (counted, and recorded, before it throws) throws and writes nothing. */
+  setServiceSetThrowsOn?: number | readonly number[];
 } = {}) {
   const rows: Record<string, Row> = {};
   for (const [id, r] of Object.entries(opts.rows ?? {})) {
@@ -223,6 +231,11 @@ async function setup(opts: {
     'conversations:set-service-set': async (_c, input: unknown) => {
       const i = input as { conversationId: string; userId: string; serviceSet: string | null };
       setServiceSetCalls.push(i);
+      const throwsOn = opts.setServiceSetThrowsOn;
+      const n = setServiceSetCalls.length;
+      if (typeof throwsOn === 'number' ? throwsOn === n : (throwsOn ?? []).includes(n)) {
+        throw new Error('conversation store unavailable');
+      }
       row(i.conversationId).serviceSet = i.serviceSet;
       return { ok: true };
     },
@@ -275,6 +288,18 @@ async function setup(opts: {
       return { ok: true };
     },
   };
+  // TASK-1234 — a connector-store hiccup: the Nth connectors:list-effective call throws.
+  if (opts.listEffectiveThrowsOn !== undefined) {
+    const listEffective = services['connectors:list-effective']!;
+    let calls = 0;
+    services['connectors:list-effective'] = async (c, i) => {
+      calls += 1;
+      const on = opts.listEffectiveThrowsOn;
+      const throws = on === 'always' || (Array.isArray(on) ? on.includes(calls) : calls === on);
+      if (throws) throw new Error('connector store unavailable');
+      return listEffective(c, i);
+    };
+  }
   const busRef: { bus: HookBus | null } = { bus: null };
   const h = await createTestHarness({
     services,
@@ -2055,6 +2080,236 @@ describe('restart_with_services: a set that no longer folds (C2)', () => {
     const o1 = await t.invoke('s-1', 'conv-1', 'req-1');
     expect(o1).toMatchObject({ kind: 'terminated', reason: 'connector-services-invalid' });
     expect(t.setServiceSetCalls).toEqual([]);
+  });
+});
+
+describe('TASK-1234: a hiccup keeps the set; a failure that would repeat clears it', () => {
+  it('a failed connector read opens this sandbox without the set and keeps it; the next sandbox starts it', async () => {
+    const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, listEffectiveThrowsOn: 1 });
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-1'), 'req-1 queued');
+    expect(t.opens).toHaveLength(1);
+    expect(t.opens[0]!.services).toBeUndefined();
+    expect(t.setServiceSetCalls).toEqual([]);
+    expect(t.row('conv-1').serviceSet).toBe('e2e');
+    expect(t.logs.some((l) => l.includes('service_set_dropped') && l.includes('connectors-read-failed'))).toBe(true);
+    await t.emitTurnEnd('s-1', 'conv-1', 'req-1', 'assistant');
+    expect(await p1).toEqual({ kind: 'complete', messages: [] });
+    expect(t.turnErrors).toEqual([]);
+
+    const p2 = t.invoke('placeholder', 'conv-1', 'req-2');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    expect(t.terminated).toEqual(['s-1']);
+    expect(t.logs.some((l) => l.includes('service-set-changed'))).toBe(true);
+    expect(t.opens[1]!.services?.map((s) => s.name)).toEqual(['mongo']);
+    expect(t.row('conv-1').serviceSet).toBe('e2e');
+    await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-2', 'assistant');
+    expect(await p2).toEqual({ kind: 'complete', messages: [] });
+  });
+
+  it('a connector read that fails every time keeps the set for one turn, then clears it; the third turn reuses the sandbox', async () => {
+    const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, listEffectiveThrowsOn: 'always' });
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-1'), 'req-1 queued');
+    expect(t.opens).toHaveLength(1);
+    expect(t.setServiceSetCalls).toEqual([]);
+    expect(t.row('conv-1').serviceSet).toBe('e2e');
+    expect(t.logs.some((l) => l.includes('service_set_dropped') && l.includes('connectors-read-failed') && !l.includes('-again'))).toBe(true);
+    await t.emitTurnEnd('s-1', 'conv-1', 'req-1', 'assistant');
+    expect(await p1).toEqual({ kind: 'complete', messages: [] });
+
+    // Turn 2: the kept set retires the plain sandbox; the fresh spawn's read fails again, so the set goes off.
+    const p2 = t.invoke('placeholder', 'conv-1', 'req-2');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    expect(t.terminated).toEqual(['s-1']);
+    expect(t.opens).toHaveLength(2);
+    expect(t.opens[1]!.services).toBeUndefined();
+    expect(t.setServiceSetCalls).toEqual([{ conversationId: 'conv-1', userId: AGENT.ownerId, serviceSet: null }]);
+    expect(t.row('conv-1').serviceSet).toBeNull();
+    expect(t.logs.some((l) => l.includes('service_set_dropped') && l.includes('connectors-read-failed-again'))).toBe(true);
+    const second = t.opens[1]!.sessionId;
+    await t.emitTurnEnd(second, 'conv-1', 'req-2', 'assistant');
+    expect(await p2).toEqual({ kind: 'complete', messages: [] });
+
+    // Turn 3: nothing differs any more, so the sandbox is reused: no new open, no new terminate.
+    const p3 = t.invoke('placeholder', 'conv-1', 'req-3');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-3'), 'req-3 queued');
+    expect(t.opens).toHaveLength(2);
+    expect(t.terminated).toEqual(['s-1']);
+    expect(t.setServiceSetCalls).toHaveLength(1);
+    await t.emitTurnEnd(second, 'conv-1', 'req-3', 'assistant');
+    expect(await p3).toEqual({ kind: 'complete', messages: [] });
+  });
+
+  it('a good read in between resets the keep: fail, succeed, fail never clears the set', async () => {
+    // Every list-effective call counts. Turn 1's spawn is call 1 (fails). Turn
+    // 2 retires that sandbox for the set mismatch (no read at routing) and
+    // spawns a fresh one: call 2, which works. Then the sandbox exits and turn
+    // 3 spawns again: call 3, which fails (4 is spare).
+    const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, listEffectiveThrowsOn: [1, 3, 4] });
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-1'), 'req-1 queued');
+    expect(t.opens[0]!.services).toBeUndefined();
+    await t.emitTurnEnd('s-1', 'conv-1', 'req-1', 'assistant');
+    await p1;
+
+    const p2 = t.invoke('placeholder', 'conv-1', 'req-2');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    expect(t.opens).toHaveLength(2);
+    expect(t.opens[1]!.services?.map((s) => s.name)).toEqual(['mongo']);
+    const second = t.opens[1]!.sessionId;
+    await t.emitTurnEnd(second, 'conv-1', 'req-2', 'assistant');
+    await p2;
+
+    // The sandbox exits, so turn 3 spawns fresh, and its read fails: the set stays.
+    await t.handles.get(second)!.handle.kill();
+    await flush();
+    const p3 = t.invoke('placeholder', 'conv-1', 'req-3');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-3'), 'req-3 queued');
+    expect(t.opens).toHaveLength(3);
+    expect(t.opens[2]!.services).toBeUndefined();
+    expect(t.logs.filter((l) => l.includes('service_set_dropped') && l.includes('"connectors-read-failed"'))).toHaveLength(2);
+    expect(t.setServiceSetCalls).toEqual([]);
+    expect(t.row('conv-1').serviceSet).toBe('e2e');
+    expect(t.logs.some((l) => l.includes('connectors-read-failed-again'))).toBe(false);
+    await t.emitTurnEnd(t.opens[2]!.sessionId, 'conv-1', 'req-3', 'assistant');
+    await p3;
+  });
+
+  it('a clear for a vanished set resets the keep: fail (kept), set gone (cleared), set back, fail is kept, not cleared', async () => {
+    // Calls to connectors:list-effective: 1 (turn 1's spawn) fails, 2 works, 3 fails.
+    const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, listEffectiveThrowsOn: [1, 3] });
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-1'), 'req-1 queued');
+    expect(t.setServiceSetCalls).toEqual([]); // kept, and marked
+    await t.emitTurnEnd('s-1', 'conv-1', 'req-1', 'assistant');
+    await p1;
+
+    // The conversation now names a set no connector offers. The next spawn reads fine, so it is gone: cleared, unmarked.
+    t.row('conv-1').serviceSet = 'old-set';
+    const p2 = t.invoke('placeholder', 'conv-1', 'req-2');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    expect(t.opens).toHaveLength(2);
+    expect(t.setServiceSetCalls).toEqual([{ conversationId: 'conv-1', userId: AGENT.ownerId, serviceSet: null }]);
+    expect(t.row('conv-1').serviceSet).toBeNull();
+    await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-2', 'assistant');
+    await p2;
+
+    // The set comes back and the next spawn's read fails: that is the FIRST failed read since the clear, so it is kept.
+    t.row('conv-1').serviceSet = 'e2e';
+    const p3 = t.invoke('placeholder', 'conv-1', 'req-3');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-3'), 'req-3 queued');
+    expect(t.opens).toHaveLength(3);
+    expect(t.opens[2]!.services).toBeUndefined();
+    expect(t.setServiceSetCalls).toHaveLength(1); // no second write
+    expect(t.row('conv-1').serviceSet).toBe('e2e');
+    expect(t.logs.filter((l) => l.includes('service_set_dropped') && l.includes('"connectors-read-failed"'))).toHaveLength(2);
+    expect(t.logs.some((l) => l.includes('connectors-read-failed-again'))).toBe(false);
+    await t.emitTurnEnd(t.opens[2]!.sessionId, 'conv-1', 'req-3', 'assistant');
+    await p3;
+  });
+
+  it('a clear whose write fails keeps the mark: the next failed read retries the clear instead of keeping again', async () => {
+    // Every read fails. Turn 1 keeps the set. Turn 2's clear write (call 1) throws. Turn 3 must try the clear again.
+    const t = await setup({
+      rows: { 'conv-1': { serviceSet: 'e2e' } },
+      listEffectiveThrowsOn: 'always',
+      setServiceSetThrowsOn: 1,
+    });
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-1'), 'req-1 queued');
+    await t.emitTurnEnd('s-1', 'conv-1', 'req-1', 'assistant');
+    await p1;
+
+    const p2 = t.invoke('placeholder', 'conv-1', 'req-2');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    expect(t.setServiceSetCalls).toHaveLength(1);
+    expect(t.row('conv-1').serviceSet).toBe('e2e'); // the write failed: the row still names the set
+    await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-2', 'assistant');
+    await p2;
+
+    // The row still has the set, so the sandbox is retired again and the next read fails again: still marked, so cleared (this write works).
+    const p3 = t.invoke('placeholder', 'conv-1', 'req-3');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-3'), 'req-3 queued');
+    expect(t.setServiceSetCalls).toHaveLength(2);
+    expect(t.row('conv-1').serviceSet).toBeNull();
+    expect(t.logs.filter((l) => l.includes('service_set_dropped') && l.includes('"connectors-read-failed"'))).toHaveLength(1);
+    expect(t.logs.filter((l) => l.includes('service_set_dropped') && l.includes('connectors-read-failed-again'))).toHaveLength(2);
+    await t.emitTurnEnd(t.opens[2]!.sessionId, 'conv-1', 'req-3', 'assistant');
+    await p3;
+  });
+
+  it('(guard) a services:validate call that throws still clears the set: it would throw again on every turn', async () => {
+    const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } } });
+    t.h.bus.registerService('services:validate', 'test-validator', async () => { throw new Error('validator bug'); });
+    const o1 = await t.invoke('s-1', 'conv-1', 'req-1');
+    expect(o1).toMatchObject({ kind: 'terminated', reason: 'connector-services-internal' });
+    expect(t.opens).toHaveLength(0);
+    expect(t.setServiceSetCalls).toEqual([{ conversationId: 'conv-1', userId: AGENT.ownerId, serviceSet: null }]);
+    expect(t.turnErrors.map((e) => e.reason)).toEqual(['connector-services-internal']);
+
+    // Not stuck: the set is off, so the next turn folds no services, never calls
+    // the throwing validator (it is only called when something folded), and opens.
+    const p2 = t.invoke('s-2', 'conv-1', 'req-2');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    expect(t.opens).toHaveLength(1);
+    expect(t.opens[0]!.services).toBeUndefined();
+    expect(t.setServiceSetCalls).toHaveLength(1);
+    await t.emitTurnEnd('s-2', 'conv-1', 'req-2', 'assistant');
+    expect(await p2).toEqual({ kind: 'complete', messages: [] });
+  });
+
+  it("a restart whose new sandbox can't read the connectors continues without services and keeps the set", async () => {
+    const t = await setup({ listEffectiveThrowsOn: 2 });
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.length === 1, 'the first message');
+    expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+    await t.endSegment('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.notes().length === 1, 'the host note');
+    expect(t.opens[1]!.services).toBeUndefined();
+    // The set is kept, not gone: the note says the connectors couldn't be read,
+    // and only promises the next sandbox TRIES the services again.
+    const note = t.notes()[0]!.entry.note as string;
+    expect(note).toContain("couldn't be read");
+    expect(note).toContain('runs without services this time');
+    expect(note).toContain('tries to start the services again');
+    expect(note).toContain('the services are turned off');
+    expect(note).not.toContain('keeps the set');
+    expect(note).not.toContain('no longer available');
+    await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+    expect(await p1).toEqual({ kind: 'complete', messages: [] });
+    expect(t.setServiceSetCalls.map((c) => c.serviceSet)).toEqual(['e2e']);
+    expect(t.row('conv-1').serviceSet).toBe('e2e');
+    expect(t.turnErrors).toEqual([]);
+  });
+
+  it("a restart's sandbox and the next message's sandbox both fail to read: the first keeps the set, the second turns it off", async () => {
+    const t = await setup({ listEffectiveThrowsOn: [2, 3] });
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.length === 1, 'the first message');
+    expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+    await t.endSegment('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.notes().length === 1, 'the host note');
+    // The restart's sandbox: one failed read, so the hedged read-failed note and the set stays.
+    expect(t.notes()[0]!.entry.note).toBe(SERVICE_SET_READ_FAILED_NOTE);
+    expect(t.opens[1]!.services).toBeUndefined();
+    expect(t.row('conv-1').serviceSet).toBe('e2e');
+    expect(t.logs.some((l) => l.includes('connectors-read-failed') && !l.includes('-again'))).toBe(true);
+    await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+    expect(await p1).toEqual({ kind: 'complete', messages: [] });
+    expect(t.setServiceSetCalls.map((c) => c.serviceSet)).toEqual(['e2e']);
+
+    // The next message: the plain sandbox is retired for the set mismatch and the fresh spawn's read fails again.
+    const p2 = t.invoke('placeholder', 'conv-1', 'req-2');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    expect(t.opens).toHaveLength(3);
+    expect(t.opens[2]!.services).toBeUndefined();
+    expect(t.setServiceSetCalls.map((c) => c.serviceSet)).toEqual(['e2e', null]);
+    expect(t.row('conv-1').serviceSet).toBeNull();
+    expect(t.logs.some((l) => l.includes('service_set_dropped') && l.includes('connectors-read-failed-again'))).toBe(true);
+    await t.emitTurnEnd(t.opens[2]!.sessionId, 'conv-1', 'req-2', 'assistant');
+    expect(await p2).toEqual({ kind: 'complete', messages: [] });
+    expect(t.turnErrors).toEqual([]);
   });
 });
 

@@ -183,8 +183,12 @@ function toResolvedConnector(c: ConnectorsResolveOutput): ResolvedConnectorForOr
  * by id, minus `exclusions`). The union lives store-side;
  * this only forwards the agent row's lists and projects the result.
  *
- * hasService-gated and NON-FATAL — an absent hook or a throw logs + yields [],
- * never terminates the session.
+ * hasService-gated and NON-FATAL — an absent hook or a throw yields [] (a
+ * throw also logs), never terminates the session. The two [] mean different
+ * things: an absent hook means there are NO connectors, a throw means they are
+ * UNKNOWN. `onReadFailed` says which: it is called once, only when the read
+ * throws. The spawn's service-set drop must not read "unknown" as "the set is
+ * gone" (TASK-1234). The other caller, `foldedConnectorsChanged`, doesn't pass it.
  *
  * `attachmentIds` is the agent row's `connector_attachments` (TASK-107);
  * `exclusions` is its `connector_exclusions` (TASK-739) — ids the person removed
@@ -195,6 +199,7 @@ export async function resolveEffectiveConnectors(
   ctx: AgentContext,
   attachmentIds: readonly string[] = [],
   exclusions: readonly string[] = [],
+  onReadFailed?: () => void,
 ): Promise<ResolvedConnectorForOrch[]> {
   if (!bus.hasService('connectors:list-effective')) return [];
   try {
@@ -214,6 +219,7 @@ export async function resolveEffectiveConnectors(
       ...(c.toolNamespaces !== undefined ? { toolNamespaces: c.toolNamespaces } : {}),
     }));
   } catch (err) {
+    onReadFailed?.();
     // Same convention as skills_list_defaults_failed — non-fatal, additive reach.
     ctx.logger.warn('connectors_list_effective_failed', {
       error: err instanceof Error ? err.message : String(err),

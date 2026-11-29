@@ -233,6 +233,20 @@ describe('resolveEffectiveConnectors (TASK-739 — connectors:list-effective onl
   it('returns [] when connectors:list-effective is not registered (stripped preset)', async () => {
     expect(await resolveEffectiveConnectors(busWith({}), ctx(), ['att'], ['x'])).toEqual([]);
   });
+
+  it('TASK-1234: onReadFailed is told only when the read throws, so its [] means "unknown"', async () => {
+    let told = 0;
+    const onReadFailed = (): void => { told += 1; };
+    await resolveEffectiveConnectors(
+      busWith({ 'connectors:list-effective': async () => ({ connectors: [effective('x')] }) }), ctx(), [], [], onReadFailed,
+    );
+    // No hook: there are no connectors. "None", not a failure.
+    await resolveEffectiveConnectors(busWith({}), ctx(), [], [], onReadFailed);
+    expect(told).toBe(0);
+    const failing = busWith({ 'connectors:list-effective': async () => { throw new Error('boom'); } });
+    expect(await resolveEffectiveConnectors(failing, ctx(), ['att'], [], onReadFailed)).toEqual([]);
+    expect(told).toBe(1);
+  });
 });
 
 describe('resolveSkillReferencedConnectors (TASK-111)', () => {
