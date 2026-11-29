@@ -4019,6 +4019,9 @@ export function createOrchestrator(
         await Promise.all(
           foldedWithoutInvoke.map((reqId) => fireTurnError(restartCtx, reqId, failed).catch(() => undefined)),
         );
+        // Told: a later failed restart whose runner names them again must not
+        // end them a second time.
+        for (const reqId of foldedWithoutInvoke) resumedContinuations.delete(reqId);
       }
       if (failed !== null && conversationId !== undefined) {
         await setConversationServiceSet(ctx, conversationId, ctx.userId, null, 'restart-failed');

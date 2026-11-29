@@ -1636,11 +1636,16 @@ describe('restart_with_services (dev services on demand)', () => {
     });
 
     /** req-1 restarts on s-1, the runner folds `folded` into its held segment, and the new sandbox fails to open. */
-    async function failedRestartFolding(t: Awaited<ReturnType<typeof setup>>, folded: string[]) {
-      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
-      await waitFor(() => t.queued.length === 1, 'turn 1');
-      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
-      await t.endSegment('s-1', 'conv-1', 'req-1', folded);
+    async function failedRestartFolding(
+      t: Awaited<ReturnType<typeof setup>>,
+      folded: string[],
+      { sessionId = 's-1', reqId = 'req-1' } = {},
+    ) {
+      const before = t.queued.length;
+      const p1 = t.invoke(sessionId, 'conv-1', reqId);
+      await waitFor(() => t.queued.length === before + 1, `turn ${reqId}`);
+      expect((await t.tool(RESTART_WITH_SERVICES, sessionId, 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.endSegment(sessionId, 'conv-1', reqId, folded);
       expect(await p1).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
       await flush();
     }
@@ -1711,6 +1716,16 @@ describe('restart_with_services (dev services on demand)', () => {
       await t.resume('conv-1', 'cont-newest');
       await failedRestartFolding(t, ['cont-oldest', 'cont-1', 'cont-newest']);
       expect(t.turnErrors.map((e) => e.reqId).sort()).toEqual(['cont-1', 'cont-newest', 'req-1']);
+    });
+
+    it('a continuation a failed restart told is not told again by a later failed restart naming it', async () => {
+      // Opens 2 and 4 fail: the first restart, then the second turn's.
+      const t = await setup({ openSessionThrowsOn: [2, 4] });
+      await t.resume('conv-1', 'cont-1');
+      await failedRestartFolding(t, ['cont-1']);
+      expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1', 'cont-1']);
+      await failedRestartFolding(t, ['cont-1'], { sessionId: 's-2', reqId: 'req-2' });
+      expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1', 'cont-1', 'req-2']);
     });
 
     it('a repeat resume is made newest, so it outlasts older ones past the cap', async () => {
