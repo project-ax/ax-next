@@ -256,6 +256,30 @@ describe('translateComposeToServices: sharded stack', () => {
     expect(devNames).toEqual(['redis']);
   });
 
+  it('a string profiles value is a one-item list, and an empty name is ignored', () => {
+    const yaml = `
+services:
+  emu:
+    image: ${PINNED}
+    profiles: e2e
+  db:
+    image: ${PINNED_REDIS}
+  blank:
+    image: ${PINNED}
+    profiles: ""
+  blank-list:
+    image: ${PINNED}
+    profiles: [""]
+`;
+    const none = translateComposeToServices(yaml);
+    if (!none.ok) throw new Error(none.error);
+    expect(none.profiles).toEqual(['e2e']);
+    expect(none.services.map((s) => s.name)).toEqual(['db', 'blank', 'blank-list']);
+    const e2e = translateComposeToServices(yaml, { profile: 'e2e' });
+    if (!e2e.ok) throw new Error(e2e.error);
+    expect(e2e.services.map((s) => s.name)).toEqual(['emu', 'db', 'blank', 'blank-list']);
+  });
+
   it('keeps command and entrypoint and unescapes $$', () => {
     const init = byName('configsvr-init');
     expect(init.entrypoint).toEqual(['/bin/bash', '-c']);

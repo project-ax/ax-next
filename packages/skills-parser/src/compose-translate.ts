@@ -521,8 +521,12 @@ export function translateComposeToServices(
     seen.add(svcRaw);
     const svc = svcRaw as Record<string, unknown>;
 
-    const svcProfiles = Array.isArray(svc.profiles)
-      ? svc.profiles.filter((p): p is string => typeof p === 'string')
+    // Compose wants a list (docker compose refuses a bare string); we read a
+    // bare string as the one-item list it was meant to be. An empty name can't
+    // be chosen or shown in the picker, so it's ignored.
+    const rawProfiles = typeof svc.profiles === 'string' ? [svc.profiles] : svc.profiles;
+    const svcProfiles = Array.isArray(rawProfiles)
+      ? rawProfiles.filter((p): p is string => typeof p === 'string' && p !== '')
       : [];
     for (const p of svcProfiles) profiles.add(p);
     if (svcProfiles.length > 0 && (opts.profile === undefined || !svcProfiles.includes(opts.profile))) {
