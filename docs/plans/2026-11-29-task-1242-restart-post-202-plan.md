@@ -51,7 +51,7 @@ The POST answered at about 01:06:50.7. 73 s earlier is 01:05:37.7, just as the r
 2. **The bind keeps the opening sandbox's id on the row.** C1 finds the opening by `activeSessionId`. A placeholder there would make routing open a second sandbox beside the opening one. Task 1, test 1: the `binds` assertion.
 3. **Two sends while a turn waits (a second tab, and the API):** each is answered at once, with no serialization between them. Task 1, test 2.
 4. **The parked turn's later end:** no second answer, no second bind, no `chat:turn-error` for the sender. Task 1, test 1, after `release()`.
-5. **"…and the message is still answered in the new sandbox":** owned by the existing C1 tests (`restart-with-services.test.ts:1863-2034`, 6 tests, all pass at 971c09359). Task 1, Step 4 runs them. No new orchestrator test.
+5. **"…and the message is still answered in the new sandbox":** owned by the existing C1 tests (`restart-with-services.test.ts:1863-2032`, 6 tests, all pass at 971c09359). Task 1, Step 4 runs them. No new orchestrator test.
 
 ## Files
 

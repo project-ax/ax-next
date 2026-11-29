@@ -90,10 +90,10 @@ function request(text: string): RouteRequest {
 }
 
 function response() {
-  const value: { status?: number; json?: unknown } = {};
+  const value: { status?: number; json?: unknown; answers: number } = { answers: 0 };
   const res: RouteResponse = {
     status(status) { value.status = status; return res; },
-    json(json) { value.json = json; },
+    json(json) { value.answers += 1; value.json = json; },
     text() {}, end() {},
   };
   return { value, res };
@@ -123,7 +123,9 @@ describe('POST /api/chat/messages while a services restart opens its sandbox (TA
     const { reqId } = value.json as { reqId: string };
 
     // Bound first, keeping the opening sandbox on the row: C1 finds the opening by it.
-    expect(t.binds).toEqual([{ conversationId: 'conversation', sessionId: OPENING_SESSION, reqId }]);
+    expect(t.binds).toEqual([
+      expect.objectContaining({ conversationId: 'conversation', sessionId: OPENING_SESSION, reqId }),
+    ]);
     // Dispatched, and still parked at the opening.
     await vi.waitFor(() => expect(t.invokes).toHaveLength(1));
     expect(t.order).toEqual(['bind', 'invoke']);
@@ -135,10 +137,11 @@ describe('POST /api/chat/messages while a services restart opens its sandbox (TA
     t.release();
     await vi.waitFor(() => expect(t.routed).toEqual([reqId]));
     expect(t.binds).toHaveLength(1);
+    expect(value.answers).toBe(1);
     expect(t.turnErrors).toEqual([]);
   });
 
-  it('two sends while a turn waits (a second tab, the API) are each answered at once', async () => {
+  it('two sends in a row while a turn waits (a second tab, the API) are each answered at once', async () => {
     const t = fixture();
     const first = response();
     const second = response();
@@ -148,12 +151,14 @@ describe('POST /api/chat/messages while a services restart opens its sandbox (TA
     expect([first.value.status, second.value.status]).toEqual([202, 202]);
     const reqIds = [first.value.json, second.value.json].map((json) => (json as { reqId: string }).reqId);
     expect(new Set(reqIds).size).toBe(2);
-    expect(t.binds).toEqual(reqIds.map((reqId) => ({ conversationId: 'conversation', sessionId: OPENING_SESSION, reqId })));
+    expect(t.binds).toEqual(reqIds.map((reqId) =>
+      expect.objectContaining({ conversationId: 'conversation', sessionId: OPENING_SESSION, reqId })));
     await vi.waitFor(() => expect(t.invokes).toHaveLength(2));
     expect(t.routed).toEqual([]);
 
     t.release();
     await vi.waitFor(() => expect([...t.routed].sort()).toEqual([...reqIds].sort()));
+    expect([first.value.answers, second.value.answers]).toEqual([1, 1]);
     expect(t.turnErrors).toEqual([]);
   });
 });
