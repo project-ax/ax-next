@@ -3752,17 +3752,19 @@ export function createOrchestrator(
       if (folded.has(reqId)) foldedWaits.push(wait);
       else movedWaits.push({ reqId, wait });
     }
-    let moved = false;
+    // The moved waits re-attached to the new sandbox. The finally ends every
+    // other one, however the swap exits.
+    const attachedReqIds = new Set<string>();
     // What R19 (below) did, for N2. Undefined when R19 didn't run (no
     // conversation, or no bind-session), and then N2 doesn't either.
     let rebound: CompareAndBindOutcome | undefined;
     const moveWaits = async (sessionId: string): Promise<void> => {
-      moved = true;
       let lastMoved: string | undefined;
       for (const { reqId, wait } of movedWaits) {
         // N1 — a wait that settled while detached is neither re-attached nor
         // re-queued. A guard since TASK-1245: its turn timer is off until here.
         if (!wait.attach(sessionId)) continue;
+        attachedReqIds.add(reqId);
         try {
           await bus.call<SessionQueueWorkInput, SessionQueueWorkOutput>('session:queue-work', restartCtx, {
             sessionId,
@@ -3770,8 +3772,10 @@ export function createOrchestrator(
           });
           lastMoved = reqId;
         } catch (err) {
-          ctx.logger.warn('service_restart_move_failed', { movedReqId: reqId, ...errorLogFields(err) });
+          // Ended first: it is attached, so the finally leaves it alone, and
+          // the log line below can throw.
           wait.end('queue-work-failed');
+          ctx.logger.warn('service_restart_move_failed', { movedReqId: reqId, ...errorLogFields(err) });
         }
       }
       // N2 — the row binds the LAST request in the sandbox's queue, as a
@@ -3825,37 +3829,40 @@ export function createOrchestrator(
     };
     // A Stop clicked during the swap waits behind the note (afterUserMessageQueued).
     pendingMessageReqIds.add(ctx.reqId);
-    // R19 — rebind FIRST: closing the old sandbox makes @ax/conversations
-    // clear a row still bound to it, which would end the caller's stream.
-    // TASK-1226 — only over the old session, or over a row left unbound (the
-    // old sandbox died and its terminate cleared it). A newer request that
-    // bound its own sandbox meanwhile keeps the row; this request still
-    // finishes in the new sandbox. If this bind fails outright (its write may
-    // still land), N2 binds in its place when a request moves (moveWaits).
-    if (conversationId !== undefined && bus.hasService('conversations:bind-session')) {
-      rebound = await compareAndBind(
-        ctx,
-        { conversationId, sessionId: restartCtx.sessionId, reqId: ctx.reqId },
-        {
-          expected: [pending.sessionId, null],
-          site: 'restart-rebind',
-          failLog: 'conversation_bind_failed_restart',
-        },
-      );
-    }
-    // TASK-1224 — every request folded into the held segment, a waiting one
-    // or a decision continuation with only a stream, is named on this
-    // request's turn-ends from the new sandbox (onTurnEndHold), so its caller
-    // ends with this turn. Set here, next to the finally that drops it: the
-    // new sandbox opens only below, so no turn-end of it can come earlier.
-    if (pending.foldedReqIds.length > 0) {
-      continuationFoldsBySession.set(restartCtx.sessionId, {
-        reqId: ctx.reqId,
-        foldedReqIds: [...pending.foldedReqIds],
-      });
-    }
+    // The try starts before R19: since `detach` cleared their turn timers
+    // (TASK-1245), only the finally ends the detached waits, so no exit may
+    // skip it.
     let restarted: AgentOutcome | undefined;
     try {
+      // R19 — rebind FIRST: closing the old sandbox makes @ax/conversations
+      // clear a row still bound to it, which would end the caller's stream.
+      // TASK-1226 — only over the old session, or over a row left unbound (the
+      // old sandbox died and its terminate cleared it). A newer request that
+      // bound its own sandbox meanwhile keeps the row; this request still
+      // finishes in the new sandbox. If this bind fails outright (its write may
+      // still land), N2 binds in its place when a request moves (moveWaits).
+      if (conversationId !== undefined && bus.hasService('conversations:bind-session')) {
+        rebound = await compareAndBind(
+          ctx,
+          { conversationId, sessionId: restartCtx.sessionId, reqId: ctx.reqId },
+          {
+            expected: [pending.sessionId, null],
+            site: 'restart-rebind',
+            failLog: 'conversation_bind_failed_restart',
+          },
+        );
+      }
+      // TASK-1224 — every request folded into the held segment, a waiting one
+      // or a decision continuation with only a stream, is named on this
+      // request's turn-ends from the new sandbox (onTurnEndHold), so its caller
+      // ends with this turn. Set here, next to the finally that drops it: the
+      // new sandbox opens only below, so no turn-end of it can come earlier.
+      if (pending.foldedReqIds.length > 0) {
+        continuationFoldsBySession.set(restartCtx.sessionId, {
+          reqId: ctx.reqId,
+          foldedReqIds: [...pending.foldedReqIds],
+        });
+      }
       await closeSandboxForServiceRestart(ctx, pending.sessionId);
       restarted = await runAgentInvokeTurn(restartCtx, input, {
         serviceSet: pending.set,
@@ -3873,12 +3880,15 @@ export function createOrchestrator(
       if (continuationFoldsBySession.get(restartCtx.sessionId)?.reqId === ctx.reqId) {
         continuationFoldsBySession.delete(restartCtx.sessionId);
       }
-      // Every detached wait ends or settles exactly once, even if the line
-      // above threw (end/settle are no-ops on a settled wait). A moved wait
-      // that was re-attached lives on in the new sandbox like any routed wait.
+      // Every detached wait ends or settles exactly once, even if anything
+      // above threw, R19 included (end/settle are no-ops on a settled wait).
+      // A moved wait that was re-attached lives on in the new sandbox like
+      // any routed wait.
       const failed = restarted === undefined ? 'chat-run-error' : restarted.kind === 'complete' ? null : restarted.reason;
-      // No new sandbox took them: their sandbox is gone, so they end as it did.
-      if (!moved) for (const { wait } of movedWaits) wait.end('sandbox-terminated');
+      // No new sandbox took them (it never opened, or the swap threw before
+      // re-attaching them): they end as the old sandbox's close would have
+      // ended them.
+      for (const { reqId, wait } of movedWaits) if (!attachedReqIds.has(reqId)) wait.end('sandbox-terminated');
       // Folded into the held segment: the continuing turn answered them, and
       // its turn-end named them to their callers (TASK-1224), so their waits
       // settle with it (or end with its reason, if it failed).

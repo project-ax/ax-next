@@ -102,6 +102,8 @@ async function setup(opts: {
   aliveWhileOpening?: boolean;
   /** Hold the host-note's session:queue-work until this resolves (it lands in the inbox after). */
   noteGate?: Promise<void>;
+  /** Runs at the start of every session:queue-work, before it lands in the inbox: a throw is the call's error. */
+  onQueueWork?: (q: { sessionId: string; entry: { type: string; reqId?: string } }) => void;
   /** Also attach an always-on connector carrying this service (a fold collision with the set). */
   alwaysOnCollision?: boolean;
   /** Replaces the whole onDemandServices config (undefined key: omitted). */
@@ -172,6 +174,7 @@ async function setup(opts: {
     }),
     'session:queue-work': async (_c, input: unknown) => {
       const q = input as (typeof queued)[number];
+      opts.onQueueWork?.(q);
       const terminatedSoFar = [...terminated];
       if (q.entry.type === 'host-note' && opts.noteGate !== undefined) await opts.noteGate;
       queued.push(q);
@@ -985,10 +988,13 @@ describe('restart_with_services (dev services on demand)', () => {
       expect(t.turnErrors.map((e) => [e.reqId, e.reason])).toEqual([['req-1', 'chat-run-timeout']]);
     });
 
-    /** req-1 on s-1 asks for a restart; `req2AfterMs` later, req-2 is routed into the busy s-1 behind it. */
+    /**
+     * req-1 on s-1 asks for a restart; `req2AfterMs` later, req-2 is routed
+     * into the busy s-1 behind it. p1 isn't tracked: when a test's swap
+     * throws, the test handles p1's rejection itself.
+     */
     async function restartWithQueuedAfter(t: Awaited<ReturnType<typeof setup>>, req2AfterMs = 0) {
       const p1 = t.invoke('s-1', 'conv-1', 'req-1');
-      const out1 = track(p1);
       await waitFor(() => t.queued.length === 1, 'turn 1');
       await flush();
       expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
@@ -998,7 +1004,7 @@ describe('restart_with_services (dev services on demand)', () => {
       await waitFor(() => t.queued.length === 2, 'message 2 queued on s-1');
       await flush();
       expect(t.queued[1]).toMatchObject({ sessionId: 's-1', entry: { type: 'user-message', reqId: 'req-2' } });
-      return { p1, p2, out1, out2 };
+      return { p1, p2, out2 };
     }
 
     // Replaces N1 (a moved request whose own timer fired while it was
@@ -1063,6 +1069,65 @@ describe('restart_with_services (dev services on demand)', () => {
       expect(t.turnErrors.filter((e) => e.reason === 'chat-run-timeout')).toEqual([]);
       expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toHaveLength(1);
       expect(t.row('conv-1').serviceSet).toBeNull();
+    });
+
+    // A detached wait has no turn timer now, so only the swap can end it: a
+    // swap that throws part-way must still end every wait it didn't move,
+    // at once and once. Each throw is a failure whose log line throws too
+    // (`throwOnLog`), as in "a restart that throws still ends every detached
+    // request exactly once".
+    it('S1: a swap whose rebind throws still ends the request it was moving, at once and once', async () => {
+      let acted = false;
+      const t = await setup({
+        chatTimeoutMs: 1_000,
+        throwOnLog: 'conversation_bind_failed_restart',
+        // R19 (req-1 onto the new sandbox) fails, so its failure is logged.
+        onBind: (i) => {
+          if (acted || i.reqId !== 'req-1' || i.sessionId === 's-1') return;
+          acted = true;
+          throw new Error('connection reset');
+        },
+      });
+      const { p1, out2 } = await restartWithQueuedAfter(t);
+      const thrown = p1.then(() => null, (err: unknown) => err);
+      await t.endSegment('s-1', 'conv-1', 'req-1'); // not folded: req-2 is detached, to move
+      expect(await thrown).toBeInstanceOf(Error);
+      // At once: the clock hasn't moved, so no limit ended it.
+      await waitFor(() => out2.length === 1, 'req-2 ended');
+      expect(out2).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'sandbox-terminated' })]);
+      await vi.advanceTimersByTimeAsync(10_000); // well past every limit
+      expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toEqual([{ reqId: 'req-2', reason: 'sandbox-terminated' }]);
+      expect(t.turnErrors.filter((e) => e.reason === 'chat-run-timeout')).toEqual([]);
+      expect(t.row('conv-1').serviceSet).toBeNull();
+    });
+
+    it('S2: a swap that throws while moving requests still ends each one at once, and once', async () => {
+      const t = await setup({
+        chatTimeoutMs: 1_000,
+        throwOnLog: 'service_restart_move_failed',
+        // req-2's message can't be queued on the new sandbox, so that is logged.
+        onQueueWork: (q) => {
+          if (q.entry.type === 'user-message' && q.entry.reqId === 'req-2' && q.sessionId !== 's-1') {
+            throw new Error('inbox write failed');
+          }
+        },
+      });
+      const { p1, out2 } = await restartWithQueuedAfter(t);
+      const out3 = track(t.invoke('placeholder', 'conv-1', 'req-3'));
+      await waitFor(() => t.queued.length === 3, 'message 3 queued on s-1');
+      await flush();
+      const thrown = p1.then(() => null, (err: unknown) => err);
+      await t.endSegment('s-1', 'conv-1', 'req-1'); // neither folded: both move, req-2 first
+      expect(await thrown).toBeInstanceOf(Error);
+      // At once: req-3, never re-attached, as its old sandbox's close would
+      // have ended it; req-2 by its failed queueing, not later by its timer.
+      await waitFor(() => out2.length === 1 && out3.length === 1, 'both moved requests ended');
+      expect(out2).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'queue-work-failed' })]);
+      expect(out3).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'sandbox-terminated' })]);
+      await vi.advanceTimersByTimeAsync(10_000); // well past every limit
+      expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toEqual([{ reqId: 'req-2', reason: 'queue-work-failed' }]);
+      expect(t.turnErrors.filter((e) => e.reqId === 'req-3')).toEqual([{ reqId: 'req-3', reason: 'sandbox-terminated' }]);
+      expect(t.turnErrors.filter((e) => e.reason === 'chat-run-timeout')).toEqual([]);
     });
   });
 
