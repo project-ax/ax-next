@@ -1635,17 +1635,17 @@ describe('restart_with_services (dev services on demand)', () => {
       expect(t.turnErrors).toEqual([]);
     });
 
-    /** req-1 restarts on s-1, the runner folds `folded` into its held segment, and the new sandbox fails to open. */
+    /** req-1 restarts on s-1 in conv-1, the runner folds `folded` into its held segment, and the new sandbox fails to open. */
     async function failedRestartFolding(
       t: Awaited<ReturnType<typeof setup>>,
       folded: string[],
-      { sessionId = 's-1', reqId = 'req-1' } = {},
+      { sessionId = 's-1', reqId = 'req-1', conversationId = 'conv-1' } = {},
     ) {
       const before = t.queued.length;
-      const p1 = t.invoke(sessionId, 'conv-1', reqId);
+      const p1 = t.invoke(sessionId, conversationId, reqId);
       await waitFor(() => t.queued.length === before + 1, `turn ${reqId}`);
-      expect((await t.tool(RESTART_WITH_SERVICES, sessionId, 'conv-1', { set: 'e2e' })).ok).toBe(true);
-      await t.endSegment(sessionId, 'conv-1', reqId, folded);
+      expect((await t.tool(RESTART_WITH_SERVICES, sessionId, conversationId, { set: 'e2e' })).ok).toBe(true);
+      await t.endSegment(sessionId, conversationId, reqId, folded);
       expect(await p1).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
       await flush();
     }
@@ -1655,6 +1655,17 @@ describe('restart_with_services (dev services on demand)', () => {
       await t.resume('conv-2', 'cont-2');
       await failedRestartFolding(t, ['cont-2']);
       expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
+    });
+
+    it("(guard) a failed restart naming another conversation's continuation doesn't stop it being told there", async () => {
+      // Opens 2 and 4 fail: conv-1's restart, then conv-2's.
+      const t = await setup({ openSessionThrowsOn: [2, 4] });
+      await t.resume('conv-2', 'cont-2');
+      await failedRestartFolding(t, ['cont-2']);
+      expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
+      // conv-1's swap claimed nothing it doesn't own, so conv-2's restart still tells it.
+      await failedRestartFolding(t, ['cont-2'], { sessionId: 's-2', reqId: 'req-2', conversationId: 'conv-2' });
+      expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1', 'req-2', 'cont-2']);
     });
 
     it('(guard) a folded id the host never resumed gets no turn-error', async () => {
