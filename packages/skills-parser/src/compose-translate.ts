@@ -1,5 +1,5 @@
 import { load as yamlLoad, YAMLException } from 'js-yaml';
-import { ServiceDescriptorSchema, type ServiceDescriptor } from './service-descriptor.js';
+import { ServiceDescriptorSchema, WritablePathSchema, type ServiceDescriptor } from './service-descriptor.js';
 import { checkServiceSetClashes } from './service-set-checks.js';
 
 // ---------------------------------------------------------------------------
@@ -29,11 +29,14 @@ import { checkServiceSetClashes } from './service-set-checks.js';
 //   - Task 1.4 widens the allow-list: `command`/`entrypoint` (argv, never run
 //     through a shell here), `restart: "no"` (job), both sides of `ports`,
 //     `depends_on` (start order only), `profiles` (selection), and `tmpfs` /
-//     NAMED volumes (writable scratch paths). Host bind mounts are STILL
-//     dropped and reported; a relative, writable bind mount of a source
-//     DIRECTORY, or a `build:`, marks the service as the app (`appServices`)
-//     rather than infrastructure (A3: a single config-file bind, a hidden
-//     name like `.env`, or a bind into a data path like `./pgdata` doesn't).
+//     NAMED volumes (writable scratch paths). A tmpfs or named-volume path the
+//     descriptor would refuse (`/`, `/proc`, a relative path, …) is dropped
+//     and reported on its own; the rest of the service still imports. Host
+//     bind mounts are STILL dropped and reported; a relative, writable bind
+//     mount of a source DIRECTORY, or a `build:`, marks the service as the
+//     app (`appServices`) rather than infrastructure (A3: a single
+//     config-file bind, a hidden name like `.env`, or a bind into a data path
+//     like `./pgdata` doesn't).
 //   - `js-yaml`'s default `load()` uses the safe schema (no `!!js/function`
 //     code-exec — that needs the separate `js-yaml-js-types` extension, which we
 //     do not install). We still wrap it in try/catch and guard cyclic
@@ -334,6 +337,10 @@ function coerceArgv(raw: unknown): { argv?: string[]; bad?: true } {
 interface MountReading {
   /** Absolute container paths that become writable scratch (tmpfs / named volume). */
   writable: string[];
+  /** tmpfs / named-volume paths `WritablePathSchema` refuses (relative, `/`,
+   *  under /proc /sys /dev, a `.`/`..` segment, too long). Dropped and
+   *  reported (see {@link UNSAFE_PATHS_REPORTED_MAX}); the service imports. */
+  unsafe: Array<{ field: 'tmpfs' | 'volumes'; path: string }>;
   /** Host bind mounts, echoed for the drop notice. Never imported. */
   binds: string[];
   /** A writable bind mount of a relative path: the person's source tree. */
@@ -359,18 +366,28 @@ function looksLikeSource(source: string, target: string | undefined): boolean {
   return source.endsWith('/') || !last.includes('.'); // a folder, not one file
 }
 
+/** How many refused writable paths a service reports one by one (the most a
+ *  descriptor may carry). The rest share one budgeted echo per field, so a
+ *  list aliased into many services can't grow the report to services × list
+ *  length: 2.4M drops, 28 s and 559 MB measured on a 61 KB paste without it. */
+const UNSAFE_PATHS_REPORTED_MAX = 16;
+
 /** A named volume is a bare name; anything that looks like a path or an
  *  interpolation is a host bind mount. */
 const NAMED_VOLUME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
 function readMounts(svc: Record<string, unknown>): MountReading {
-  const out: MountReading = { writable: [], binds: [], mountsSource: false };
-  const addWritable = (p: unknown) => {
-    if (typeof p === 'string' && p.startsWith('/')) out.writable.push(p);
+  const out: MountReading = { writable: [], unsafe: [], binds: [], mountsSource: false };
+  // The descriptor's own element schema decides, so the importer drops exactly
+  // the entries `ServiceDescriptorSchema` would refuse, and nothing else.
+  const addWritable = (p: unknown, field: 'tmpfs' | 'volumes') => {
+    if (typeof p !== 'string') return;
+    if (WritablePathSchema.safeParse(p).success) out.writable.push(p);
+    else out.unsafe.push({ field, path: p });
   };
   const tmpfs = svc.tmpfs;
   for (const t of Array.isArray(tmpfs) ? tmpfs : tmpfs === undefined ? [] : [tmpfs]) {
-    if (typeof t === 'string') addWritable(t.split(':')[0]);
+    if (typeof t === 'string') addWritable(t.split(':')[0], 'tmpfs');
   }
   const volumes = Array.isArray(svc.volumes) ? svc.volumes : [];
   for (const v of volumes) {
@@ -398,14 +415,14 @@ function readMounts(svc: Record<string, unknown>): MountReading {
       continue;
     }
     if (kind === 'tmpfs') {
-      addWritable(target);
+      addWritable(target, 'volumes');
       continue;
     }
     const isNamed =
       kind === 'volume' ||
       (kind === undefined && source !== undefined && NAMED_VOLUME_RE.test(source));
     if (isNamed && target !== undefined && target.startsWith('/')) {
-      addWritable(target);
+      addWritable(target, 'volumes');
       continue;
     }
     out.binds.push(echoValue(v) ?? String(source));
@@ -551,6 +568,17 @@ export function translateComposeToServices(
     const mounts = readMounts(svc);
     if (mounts.binds.length > 0) {
       drops.push({ service: name, field: 'volumes', value: echoValue(mounts.binds) as string });
+    }
+    // A writable path the descriptor would refuse is dropped and reported on
+    // its own, so one bad entry doesn't take the whole service down with it.
+    // Past UNSAFE_PATHS_REPORTED_MAX, the rest are echoed together per field.
+    for (const u of mounts.unsafe.slice(0, UNSAFE_PATHS_REPORTED_MAX)) {
+      drops.push({ service: name, field: u.field, value: echoValue(u.path) as string });
+    }
+    const rest = mounts.unsafe.slice(UNSAFE_PATHS_REPORTED_MAX);
+    for (const field of ['tmpfs', 'volumes'] as const) {
+      const paths = rest.filter((u) => u.field === field).map((u) => u.path);
+      if (paths.length > 0) drops.push({ service: name, field, value: echoValue(paths) as string });
     }
     if (mounts.mountsSource) {
       appServices.push({ service: name, reason: 'mounts-source' });

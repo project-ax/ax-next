@@ -459,18 +459,52 @@ services:
     expect(r.invalid[0]!.name).toBe('s');
   });
 
-  it('refuses unsafe writable paths from untrusted mounts', () => {
+  it('drops and reports each unsafe writable path, and the service still imports', () => {
+    const long = '/' + 'x'.repeat(300);
     const r = translateComposeToServices(`
 services:
   a:
     image: x@sha256:${'a'.repeat(64)}
-    volumes: ["v:/", "w:/../etc"]
-    tmpfs: /proc
+    volumes: ["v:/", "w:/../etc", "data:/data"]
+    tmpfs: ["/proc", "/dev/shm:size=1g", "scratch", "${long}", "/run"]
+  b:
+    image: x@sha256:${'a'.repeat(64)}
+    depends_on: [a]
 `);
     if (!r.ok) throw new Error(r.error);
-    expect(r.services).toEqual([]);
-    expect(r.invalid[0]!.name).toBe('a');
-    expect(r.invalid[0]!.reason).toContain('writablePaths');
+    expect(r.invalid).toEqual([]);
+    expect(r.order).toEqual(['a', 'b']);
+    expect(r.services[0]!.writablePaths).toEqual(['/run', '/data', '/tmp']);
+    expect(r.drops.every((d) => d.service === 'a')).toBe(true);
+    // readMounts reads tmpfs before volumes, so the drops come out in this order.
+    expect(r.drops.map((d) => [d.field, d.value])).toEqual([
+      ['tmpfs', '/proc'],
+      ['tmpfs', '/dev/shm'],
+      ['tmpfs', 'scratch'],
+      ['tmpfs', expect.stringMatching(/^\/x+…$/)],
+      ['volumes', '/'],
+      ['volumes', '/../etc'],
+    ]);
+    expect(r.drops[3]!.value!.length).toBeLessThanOrEqual(200);
+  });
+
+  it('reports at most 16 unsafe paths one by one per service, then the rest together', () => {
+    // One list aliased into many services: one drop per path would grow with
+    // services × list length (2.4M drops, 28 s, 559 MB measured on a 61 KB
+    // paste), not with the paste.
+    const k = 100;
+    const n = 50;
+    let yaml = `x-a: &a [${Array.from({ length: k }, (_, i) => `/proc/${i}`).join(', ')}]\nservices:\n`;
+    for (let i = 0; i < n; i++) yaml += `  s${i}: {image: "x@sha256:${'a'.repeat(64)}", tmpfs: *a}\n`;
+    const r = translateComposeToServices(yaml);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.services).toHaveLength(n);
+    expect(r.drops).toHaveLength(n * 17);
+    const s0 = r.drops.filter((d) => d.service === 's0');
+    expect(s0.slice(0, 16).map((d) => d.value)).toEqual(Array.from({ length: 16 }, (_, i) => `/proc/${i}`));
+    // The rest: one bounded echo per field, never dropped silently.
+    expect(s0[16]).toEqual({ service: 's0', field: 'tmpfs', value: expect.stringMatching(/^\["\/proc\/16",.*…$/) });
+    expect(s0[16]!.value!.length).toBeLessThanOrEqual(200);
   });
 
   it('never imports host bind mounts as writable paths', () => {

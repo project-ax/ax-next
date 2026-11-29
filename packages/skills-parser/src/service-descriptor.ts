@@ -59,6 +59,17 @@ function isSafeWritablePath(p: string): boolean {
   return !['proc', 'sys', 'dev'].includes(real[0]!);
 }
 
+/** One `writablePaths` entry: length-bounded and checked with
+ *  {@link isSafeWritablePath}. Exported within the package (not from
+ *  `index.ts`) so the compose importer can drop just the entries it refuses. */
+export const WritablePathSchema = z
+  .string()
+  .max(PATH_LEN_MAX)
+  .refine(
+    isSafeWritablePath,
+    'writablePaths entries must be absolute, not / or under /proc /sys /dev, with no . or .. segments',
+  );
+
 const PortSchema = z.number().int().min(1).max(65535);
 
 /** argv override (command / entrypoint) — bounded so it can't be an abuse vector. */
@@ -112,10 +123,7 @@ export const ServiceDescriptorSchema = z
     healthcheck: HealthcheckSchema.optional(),
     // Scratch paths the service may write to (e.g. a data dir). Absolute only —
     // a relative path is meaningless to a backend and a `../` escape vector.
-    writablePaths: z
-      .array(z.string().max(PATH_LEN_MAX).refine(isSafeWritablePath, 'writablePaths entries must be absolute, not / or under /proc /sys /dev, with no . or .. segments'))
-      .max(WRITABLE_PATHS_MAX)
-      .default([]),
+    writablePaths: z.array(WritablePathSchema).max(WRITABLE_PATHS_MAX).default([]),
     // Optional overrides of the image's argv. Array order is argv order.
     command: ArgvSchema.optional(),
     entrypoint: ArgvSchema.optional(),
