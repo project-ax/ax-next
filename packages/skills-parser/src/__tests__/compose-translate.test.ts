@@ -592,6 +592,33 @@ services:
     }
   });
 
+  it('a data folder or a hidden-name bind is not your app: dropped and reported, and the service imports', () => {
+    const r = translateComposeToServices(`
+services:
+  db:
+    image: ${PINNED}
+    ports: ["5432"]
+    volumes: ["./pgdata:/var/lib/postgresql/data"]
+  cache:
+    image: ${PINNED_REDIS}
+    ports: ["6379"]
+    volumes:
+      - type: bind
+        source: ./data/redis
+        target: /data
+  web:
+    image: ${PINNED}
+    ports: ["8080"]
+    volumes: ["./.env:/app/.env", "./.config:/root/.config"]
+`);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.appServices).toEqual([]);
+    expect(r.services.map((s) => s.name)).toEqual(['db', 'cache', 'web']);
+    expect(r.drops.filter((d) => d.field === 'volumes').map((d) => d.service)).toEqual(['db', 'cache', 'web']);
+    // Still a host bind, so never a writable path (known data paths are TASK-1241).
+    expect(r.services.map((s) => s.writablePaths)).toEqual([['/tmp'], ['/tmp'], ['/tmp']]);
+  });
+
   it('a service with build: is the app even without a bind mount', () => {
     const r = translateComposeToServices(`
 services:

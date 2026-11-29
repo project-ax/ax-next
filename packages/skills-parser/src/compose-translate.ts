@@ -32,7 +32,8 @@ import { checkServiceSetClashes } from './service-set-checks.js';
 //     NAMED volumes (writable scratch paths). Host bind mounts are STILL
 //     dropped and reported; a relative, writable bind mount of a source
 //     DIRECTORY, or a `build:`, marks the service as the app (`appServices`)
-//     rather than infrastructure (A3: a single config-file bind doesn't).
+//     rather than infrastructure (A3: a single config-file bind, a hidden
+//     name like `.env`, or a bind into a data path like `./pgdata` doesn't).
 //   - `js-yaml`'s default `load()` uses the safe schema (no `!!js/function`
 //     code-exec — that needs the separate `js-yaml-js-types` extension, which we
 //     do not install). We still wrap it in try/catch and guard cyclic
@@ -68,7 +69,7 @@ export interface ComposeInvalid {
 
 /** A service the importer did not import because it looks like the person's own
  *  app: run it in the sandbox instead. `mounts-source`: it bind-mounts a source
- *  DIRECTORY writable (see {@link looksLikeDirectory}); `builds-image`: it has
+ *  DIRECTORY writable (see {@link looksLikeSource}); `builds-image`: it has
  *  a `build:` (its image is built from the person's code). */
 export interface ComposeAppService {
   service: string;
@@ -339,20 +340,23 @@ interface MountReading {
   mountsSource: boolean;
 }
 
+/** Where a service keeps its data: `/var/lib/...` (postgres, mysql, rabbitmq) or `/data...` (redis, mongo, minio). */
+const DATA_TARGET_RE = /^\/(?:var\/lib|data)(?:\/|$)/;
+
 /**
- * A3 — whether a relative bind source names a DIRECTORY (the person's source
- * tree) rather than one config file. A directory: `.` or `..`, a trailing
- * `/`, or a last path segment with no extension (no `.` after its first
- * character, so `src`, `.git` and `.config` are directories, `init.sql` and
- * `nginx.conf` are files). A file bind is a config mount for infrastructure
- * (postgres with ./init.sql, nginx with ./nginx.conf): dropped and reported,
- * and the service still imports.
+ * A3 — whether a relative bind names the person's SOURCE TREE rather than
+ * something a piece of infrastructure mounts. Source: `.`, `..`, or a folder
+ * (`src`, `app`, or anything with a trailing `/`). Not source, so the bind is
+ * dropped and reported while the service still imports: a single file
+ * (`init.sql`, `nginx.conf`), a hidden name (`.env`, `.config`), or a bind
+ * into a data path (`./pgdata` on `/var/lib/postgresql/data`).
  */
-function looksLikeDirectory(source: string): boolean {
-  if (source.endsWith('/')) return true;
-  const last = source.split('/').at(-1) ?? '';
-  if (last === '.' || last === '..' || last === '') return true;
-  return !last.slice(1).includes('.');
+function looksLikeSource(source: string, target: string | undefined): boolean {
+  if (target !== undefined && DATA_TARGET_RE.test(target)) return false; // that service's data
+  const last = source.split('/').filter((s) => s !== '').at(-1) ?? '.';
+  if (last === '.' || last === '..') return true; // the project itself
+  if (last.startsWith('.')) return false; // hidden: config or state (.env, .config)
+  return source.endsWith('/') || !last.includes('.'); // a folder, not one file
 }
 
 /** A named volume is a bare name; anything that looks like a path or an
@@ -405,7 +409,7 @@ function readMounts(svc: Record<string, unknown>): MountReading {
       continue;
     }
     out.binds.push(echoValue(v) ?? String(source));
-    if (source !== undefined && /^\.{1,2}(\/|$)/.test(source) && !readOnly && looksLikeDirectory(source)) {
+    if (source !== undefined && /^\.{1,2}(\/|$)/.test(source) && !readOnly && looksLikeSource(source, target)) {
       out.mountsSource = true;
     }
   }
