@@ -3753,8 +3753,9 @@ export function createOrchestrator(
   // R19 has rebound the conversation already (to the new session, or left it
   // to a newer request), so the terminate unbinds nothing unless that bind
   // failed before writing (then the caller tries R19 again over the cleared
-  // row, TASK-1258, and N2 binds a moved request). Not covered (a known gap, carded): a waiter registered there with
-  // no movable wait yet, a routed message still being queued at that instant.
+  // row, TASK-1258, and N2 binds a moved request). Not covered (a known gap,
+  // carded): a waiter registered there with no movable wait yet, a routed
+  // message still being queued at that instant.
   // It can be ended by the close (`sandbox-terminated`) and then get a second
   // turn-error from its own failed queue, or, if its queue landed first, wait
   // on a dead session until its turn timer.
@@ -4003,18 +4004,24 @@ export function createOrchestrator(
       // and this request's continuation would run in the new sandbox off the
       // row: the idle reaper (it reads only the row) could reap it mid-turn,
       // and Stop and a stream reconnect couldn't find it. So R19 is tried
-      // once more, the way N2 binds after a failed R19: over the old session
-      // (its terminate may have failed), an unbound row, or the new session
-      // (R19's write may have landed after all; tried last, so one that
-      // commits during this bind is still caught). A newer request's binding
-      // stays. Its outcome replaces R19's for N2, so a retry that bound
-      // makes N2 strict again; one that failed too leaves N2's fallback.
+      // once more, over the old session (its terminate may have failed) or
+      // an unbound row. Not over the new session, unlike N2's fallback: a
+      // row naming it is R19's own write that landed after all, or a newer
+      // request (a POST that read it bound itself there during the close),
+      // and the compare-and-set can't tell them apart by session, so the row
+      // stays (logged as kept-newer either way; a late R19 write lands the
+      // same row this would). A newer request that bound its own sandbox
+      // keeps the row too. Not one that bound the OLD session after the
+      // terminate (a stale writer): the old-session try takes the row from
+      // it, the residual N2's fallback accepts too. The outcome replaces
+      // R19's for N2, so a retry that bound or kept a newer binding makes N2
+      // strict again; one that failed too leaves N2's fallback.
       if (rebound === 'failed' && conversationId !== undefined) {
         rebound = await compareAndBind(
           ctx,
           { conversationId, sessionId: restartCtx.sessionId, reqId: ctx.reqId },
           {
-            expected: [pending.sessionId, null, restartCtx.sessionId],
+            expected: [pending.sessionId, null],
             site: 'restart-rebind',
             failLog: 'conversation_bind_failed_restart',
             failFields: { retry: true },
