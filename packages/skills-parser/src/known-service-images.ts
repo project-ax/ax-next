@@ -181,17 +181,20 @@ export function fitKnownImage(input: KnownImageInput): KnownImageFit {
     if (cur.length > ENV_VAL_LEN_MAX) return none;
     const at = normalizePath(cur);
     // The folders PGDATA may sit in: the file's own, plus the /tmp every
-    // service gets. A folder itself is a mount root, owned by root, which
-    // Postgres can't chmod, so PGDATA is kept only when it sits strictly
-    // inside one of them and is none of them.
+    // service gets. A mount root is owned by root, and so is a folder the
+    // runtime makes to hold a mount below it; Postgres can't chmod either.
+    // So PGDATA must have no writable folder at or under it (`free`), and
+    // sit strictly inside one (`inside`).
     const roots = [...own, '/tmp'];
-    const kept = at !== undefined && !roots.includes(at) && roots.some((o) => isAtOrUnder(at, o));
+    const free = (p: string) => !roots.some((r) => isAtOrUnder(r, p));
+    const inside = (p: string) => roots.some((o) => o !== p && isAtOrUnder(p, o));
+    const kept = at !== undefined && free(at) && inside(at);
     if (!kept) {
+      // Our usual PGDATA, one folder deeper for as long as the file mounts
+      // something there. Bounded: at most 17 roots of at most 256 characters.
       let target = known.pgdata.value;
-      // The file mounts a folder at our usual PGDATA: that's a mount root
-      // too, so use a subfolder of it (and its parent isn't needed).
-      if (own.includes(target)) target = `${target}/pgdata`;
-      else if (!declared(known.pgdata.dataPath)) add.push(known.pgdata.dataPath);
+      while (!free(target)) target = `${target}/pgdata`;
+      if (!inside(target)) add.push(known.pgdata.dataPath);
       if (cur !== target) pgdata = target;
     }
   }

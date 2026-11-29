@@ -256,12 +256,29 @@ describe('fitKnownImage', () => {
       { writablePaths: [], env: { PGDATA: '/srv/pg' } },
       { writablePaths: [], env: { PGDATA: '/tmp' } },
       { writablePaths: [], env: { PGDATA: 'relative/pg' } },
+      // A mount at, or under, the one-folder-deeper PGDATA too.
+      {
+        writablePaths: ['/var/lib/postgresql/data/pgdata', '/var/lib/postgresql/data/pgdata/pgdata'],
+        env: {},
+      },
+      {
+        writablePaths: ['/var/lib/postgresql/data/pgdata', '/var/lib/postgresql/data/pgdata/pgdata'],
+        env: { PGDATA: '/var/lib/postgresql/data/pgdata/pgdata' },
+      },
+      { writablePaths: ['/var/lib/postgresql/data/pgdata/pgdata'], env: {} },
+      // A PGDATA with a mount under it: the runtime makes that folder, as root.
+      { writablePaths: ['/data/postgres', '/data/postgres/db/wal'], env: { PGDATA: '/data/postgres/db' } },
     ];
     for (const c of cases) {
       const fit = fitKnownImage({ ...base, image: 'postgres:17', ...c });
       const folders = [...c.writablePaths, ...fit.add, '/tmp'];
       const pgdata = fit.env['PGDATA']!;
-      expect(folders, JSON.stringify(c)).not.toContain(pgdata);
+      // No writable folder is PGDATA or sits under it ...
+      expect(
+        folders.filter((f) => f === pgdata || f.startsWith(pgdata + '/')),
+        JSON.stringify(c),
+      ).toEqual([]);
+      // ... and PGDATA sits strictly inside one.
       expect(folders.some((f) => pgdata.startsWith(f + '/')), JSON.stringify(c)).toBe(true);
     }
   });
