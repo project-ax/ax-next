@@ -1992,6 +1992,43 @@ describe('restart_with_services: a message during the restart open (C1)', () => 
     await t.emitTurnEnd(t.opens[2]!.sessionId, 'conv-1', 'req-2', 'assistant');
     expect(await p2).toEqual({ kind: 'complete', messages: [] });
   });
+
+  it('TASK-1257: a swap whose rebind throws tells a folded decision continuation chat-run-error once, and releases the opening', async () => {
+    let acted = false;
+    const t = await setup({
+      throwOnLog: 'conversation_bind_failed_restart',
+      // R19 (req-1 onto the new sandbox): its write lands, then the call
+      // fails, and logging that failure throws, so R19 throws.
+      onBind: (i, r) => {
+        if (acted || i.reqId !== 'req-1' || i.sessionId === 's-1') return;
+        acted = true;
+        Object.assign(r, { activeSessionId: i.sessionId, activeReqId: i.reqId });
+        throw new Error('connection reset');
+      },
+    });
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.some((q) => q.entry.type === 'user-message'), 'the first message');
+    expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+    await t.resume('conv-1', 'cont-1');
+    const thrown = p1.then(() => null, (err: unknown) => err);
+    await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-1']);
+    expect(await thrown).toBeInstanceOf(Error);
+    await flush();
+    expect(t.turnErrors.filter((e) => e.reqId === 'cont-1')).toEqual([{ reqId: 'cont-1', reason: 'chat-run-error' }]);
+    // The new sandbox never opened, but the row names it (R19's write
+    // landed): a message reading the row waits for that opening, forever if
+    // the finally didn't release it.
+    expect(t.opens).toHaveLength(1);
+    expect(t.row('conv-1')).toMatchObject({ activeReqId: 'req-1', serviceSet: null });
+    expect(t.row('conv-1').activeSessionId).not.toBe('s-1');
+    const p2 = postMessage(t, 'req-2');
+    await waitFor(() => t.opens.length === 2, 'req-2 spawns fresh');
+    expect(t.opens[1]!.services).toBeUndefined();
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-2', 'assistant');
+    expect(await p2).toEqual({ kind: 'complete', messages: [] });
+    expect(t.turnErrors.filter((e) => e.reqId === 'cont-1')).toHaveLength(1);
+  });
 });
 
 // ---- Final review C2: a set whose fold fails is cleared, not stuck ----
