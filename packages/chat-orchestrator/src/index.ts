@@ -21,3 +21,7 @@ export { connectorCredentialSlots } from './connector-union.js';
 // @ax/routines' contract test can feed the producer's REAL output into its
 // consumer. A pure function over the skipped list; no bus, no state.
 export { connectorsSkippedPayload } from './connector-union.js';
+// TASK-1243 — the tools the orchestrator adds to a session by itself, exported
+// for channel-web's picker contract test (its AUTOMATIC_TOOLS is the mirror). A
+// frozen list; no bus, no state.
+export { ORCHESTRATOR_SCOPED_TOOLS } from './orchestrator.js';

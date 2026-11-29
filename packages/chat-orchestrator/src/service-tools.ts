@@ -134,6 +134,10 @@ export const STOP_RESULTS = {
  * catalog, the admin API refuses to make one (so it is the dev loop's), and
  * its frozen snapshot stays byte-identical. Visibility isn't a grant: the
  * executors refuse when there is nothing to start.
+ *
+ * Mirrored in packages/channel-web/src/lib/agent-tool-areas.ts AUTOMATIC_TOOLS
+ * (hidden from the agent form's picker because the orchestrator adds them);
+ * listed in orchestrator.ts ORCHESTRATOR_SCOPED_TOOLS.
  */
 export function serviceToolScope(
   agent: { allowedTools: readonly string[]; mcpConfigIds: readonly string[] },

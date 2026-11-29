@@ -49,6 +49,7 @@ import type { HookBus, AgentContext } from '@ax/core';
 // We forward each connector's parsed `services` verbatim onto the
 // `sandbox:open-session` payload; the sandbox backends re-validate at the wire.
 import type { ServiceDescriptorParsed } from '@ax/sandbox-protocol';
+import { serviceAddressList, toServiceSetService, type ServiceSetService } from './service-addresses.js';
 
 // Structural mirror of @ax/skills-parser's McpServerSpec (I2). The orchestrator
 // forwards it verbatim into the sandbox; the sandbox schemas re-validate.
@@ -852,6 +853,23 @@ export function skippedConnectorsPromptLine(
 }
 
 /**
+ * TASK-1243 — the line that ends a services connector's SKILL.md: which dev
+ * services it has and, when this sandbox runs them, where they listen (the
+ * restart note's own words). Not running: names only, and no address that
+ * would read as reachable. Built ONLY from SAFE_NAME_RE names and integer
+ * ports (service-addresses.ts), never the connector's name, description, env,
+ * commands or images — the model reads this file as a skill. '' when the
+ * connector declares no service that survives that check.
+ */
+function connectorServicesLine(declared: readonly ServiceDescriptorParsed[], running: boolean): string {
+  const safe = declared.map(toServiceSetService).filter((s): s is ServiceSetService => s !== null);
+  if (safe.length === 0) return '';
+  return running
+    ? `Its dev services run beside this sandbox: ${serviceAddressList(safe)}.`
+    : `Its dev services (${safe.map((s) => s.name).join(', ')}) are not running in this sandbox.`;
+}
+
+/**
  * Fold each effective connector's Capabilities into the session, mutating the
  * SAME `baseAllowSet` / `baseCreds` / `slotOwners` the skill union built (deduped
  * by construction — hosts are a Set, slots are namespaced per-connector). Returns
@@ -976,11 +994,15 @@ export function foldConnectorCaps(
     // usage note reaches the model as a SKILL.md — that's the connector's "how to
     // use me" blurb the design wants surfaced out of the box. The dir id is the
     // sandbox-safe derived id; the body is the usage note (admin/owner-authored,
-    // bounded text — NOT model output).
-    const body =
+    // bounded text — NOT model output), followed, for a connector with dev
+    // services, by a host-written line built only from SAFE_NAME_RE names and
+    // integer ports (service-addresses.ts, the restart note's own formatter).
+    const authored =
       c.usageNote !== undefined && c.usageNote.length > 0
         ? c.usageNote
         : `Connector "${c.id}" is available. Its access (network reach, credentials, MCP servers) is wired into this session.`;
+    const servicesLine = connectorServicesLine(c.capabilities.services ?? [], services.length > 0);
+    const body = servicesLine === '' ? authored : `${authored}\n\n${servicesLine}`;
     const synthManifest = `name: ${connectorSandboxDirId(c.id)}\ndescription: Connector ${c.id}`;
 
     // TASK-734 — key each server by its per-record TOOL NAMESPACE, not the

@@ -25,8 +25,13 @@ export interface ToolArea {
  * nothing. From packages/chat-orchestrator/src/orchestrator.ts:
  * `ALWAYS_ON_BROKER_TOOLS` (search_catalog, request_capability, skill_propose,
  * connector_propose), `identityToolScope` (update_identity, complete_bootstrap)
- * and `ROUTINE_RUN_TOOLS` (routine_report, routine_read_update). Never offered,
- * but they count as known, so they are never flagged or dropped.
+ * and `ROUTINE_RUN_TOOLS` (routine_report, routine_read_update), and
+ * `serviceToolScope` in packages/chat-orchestrator/src/service-tools.ts
+ * (restart_with_services, stop_services: offered when the agent has a service
+ * set, hidden when it has none). Never offered, but they count as known, so
+ * they are never flagged or dropped. A contract test
+ * (orchestrator-scoped-tools-contract) checks this list against the
+ * orchestrator's own.
  */
 export const AUTOMATIC_TOOLS: ReadonlySet<string> = new Set([
   'search_catalog',
@@ -37,6 +42,8 @@ export const AUTOMATIC_TOOLS: ReadonlySet<string> = new Set([
   'complete_bootstrap',
   'routine_report',
   'routine_read_update',
+  'restart_with_services',
+  'stop_services',
 ]);
 
 const AREAS: ReadonlyArray<{
