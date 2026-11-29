@@ -2169,6 +2169,39 @@ describe('TASK-1234: a hiccup keeps the set; a failure that would repeat clears 
     await p3;
   });
 
+  it('a clear for a vanished set resets the keep: fail (kept), set gone (cleared), set back, fail is kept, not cleared', async () => {
+    // Calls to connectors:list-effective: 1 (turn 1's spawn) fails, 2 works, 3 fails.
+    const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, listEffectiveThrowsOn: [1, 3] });
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-1'), 'req-1 queued');
+    expect(t.setServiceSetCalls).toEqual([]); // kept, and marked
+    await t.emitTurnEnd('s-1', 'conv-1', 'req-1', 'assistant');
+    await p1;
+
+    // The conversation now names a set no connector offers. The next spawn reads fine, so it is gone: cleared, unmarked.
+    t.row('conv-1').serviceSet = 'old-set';
+    const p2 = t.invoke('placeholder', 'conv-1', 'req-2');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    expect(t.opens).toHaveLength(2);
+    expect(t.setServiceSetCalls).toEqual([{ conversationId: 'conv-1', userId: AGENT.ownerId, serviceSet: null }]);
+    expect(t.row('conv-1').serviceSet).toBeNull();
+    await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-2', 'assistant');
+    await p2;
+
+    // The set comes back and the next spawn's read fails: that is the FIRST failed read since the clear, so it is kept.
+    t.row('conv-1').serviceSet = 'e2e';
+    const p3 = t.invoke('placeholder', 'conv-1', 'req-3');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-3'), 'req-3 queued');
+    expect(t.opens).toHaveLength(3);
+    expect(t.opens[2]!.services).toBeUndefined();
+    expect(t.setServiceSetCalls).toHaveLength(1); // no second write
+    expect(t.row('conv-1').serviceSet).toBe('e2e');
+    expect(t.logs.filter((l) => l.includes('service_set_dropped') && l.includes('"connectors-read-failed"'))).toHaveLength(2);
+    expect(t.logs.some((l) => l.includes('connectors-read-failed-again'))).toBe(false);
+    await t.emitTurnEnd(t.opens[2]!.sessionId, 'conv-1', 'req-3', 'assistant');
+    await p3;
+  });
+
   it('(guard) a services:validate call that throws still clears the set: it would throw again on every turn', async () => {
     const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } } });
     t.h.bus.registerService('services:validate', 'test-validator', async () => { throw new Error('validator bug'); });
