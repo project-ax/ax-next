@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { translateComposeToServices, sortByDependsOn, unescapeComposeDollars } from '../index.js';
+import { WritablePathSchema } from '../service-descriptor.js';
 
 // A digest-pinned image we reuse — postgres pinned to an (illustrative) sha256.
 const PINNED = 'docker.io/library/postgres@sha256:' + 'a'.repeat(64);
@@ -256,6 +257,35 @@ describe('translateComposeToServices: sharded stack', () => {
     expect(devNames).toEqual(['redis']);
   });
 
+  it('a string profiles value is a one-item list, and an empty name means "no profile chosen"', () => {
+    const yaml = `
+services:
+  emu:
+    image: ${PINNED}
+    profiles: e2e
+  db:
+    image: ${PINNED_REDIS}
+  blank:
+    image: ${PINNED}
+    profiles: ""
+  blank-list:
+    image: ${PINNED}
+    profiles: [""]
+  blank-or-e2e:
+    image: ${PINNED}
+    profiles: ["", e2e]
+`;
+    // Matches `docker compose config` (v5.5.0): "" is enabled only when no
+    // profile is chosen, and never shows up as a pickable profile.
+    const none = translateComposeToServices(yaml);
+    if (!none.ok) throw new Error(none.error);
+    expect(none.profiles).toEqual(['e2e']);
+    expect(none.services.map((s) => s.name)).toEqual(['db', 'blank', 'blank-list', 'blank-or-e2e']);
+    const e2e = translateComposeToServices(yaml, { profile: 'e2e' });
+    if (!e2e.ok) throw new Error(e2e.error);
+    expect(e2e.services.map((s) => s.name)).toEqual(['emu', 'db', 'blank-or-e2e']);
+  });
+
   it('keeps command and entrypoint and unescapes $$', () => {
     const init = byName('configsvr-init');
     expect(init.entrypoint).toEqual(['/bin/bash', '-c']);
@@ -435,18 +465,52 @@ services:
     expect(r.invalid[0]!.name).toBe('s');
   });
 
-  it('refuses unsafe writable paths from untrusted mounts', () => {
+  it('drops and reports each unsafe writable path, and the service still imports', () => {
+    const long = '/' + 'x'.repeat(300);
     const r = translateComposeToServices(`
 services:
   a:
     image: x@sha256:${'a'.repeat(64)}
-    volumes: ["v:/", "w:/../etc"]
-    tmpfs: /proc
+    volumes: ["v:/", "w:/../etc", "data:/data"]
+    tmpfs: ["/proc", "/dev/shm:size=1g", "scratch", "${long}", "/run"]
+  b:
+    image: x@sha256:${'a'.repeat(64)}
+    depends_on: [a]
 `);
     if (!r.ok) throw new Error(r.error);
-    expect(r.services).toEqual([]);
-    expect(r.invalid[0]!.name).toBe('a');
-    expect(r.invalid[0]!.reason).toContain('writablePaths');
+    expect(r.invalid).toEqual([]);
+    expect(r.order).toEqual(['a', 'b']);
+    expect(r.services[0]!.writablePaths).toEqual(['/run', '/data', '/tmp']);
+    expect(r.drops.every((d) => d.service === 'a')).toBe(true);
+    // readMounts reads tmpfs before volumes, so the drops come out in this order.
+    expect(r.drops.map((d) => [d.field, d.value])).toEqual([
+      ['tmpfs', '/proc'],
+      ['tmpfs', '/dev/shm'],
+      ['tmpfs', 'scratch'],
+      ['tmpfs', expect.stringMatching(/^\/x+…$/)],
+      ['volumes', '/'],
+      ['volumes', '/../etc'],
+    ]);
+    expect(r.drops[3]!.value!.length).toBeLessThanOrEqual(200);
+  });
+
+  it('reports at most 16 unsafe paths one by one per service, then the rest together', () => {
+    // One list aliased into many services: one drop per path would grow with
+    // services × list length (2.4M drops, 28 s, 559 MB measured on a 61 KB
+    // paste), not with the paste.
+    const k = 100;
+    const n = 50;
+    let yaml = `x-a: &a [${Array.from({ length: k }, (_, i) => `/proc/${i}`).join(', ')}]\nservices:\n`;
+    for (let i = 0; i < n; i++) yaml += `  s${i}: {image: "x@sha256:${'a'.repeat(64)}", tmpfs: *a}\n`;
+    const r = translateComposeToServices(yaml);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.services).toHaveLength(n);
+    expect(r.drops).toHaveLength(n * 17);
+    const s0 = r.drops.filter((d) => d.service === 's0');
+    expect(s0.slice(0, 16).map((d) => d.value)).toEqual(Array.from({ length: 16 }, (_, i) => `/proc/${i}`));
+    // The rest: one bounded echo per field, never dropped silently.
+    expect(s0[16]).toEqual({ service: 's0', field: 'tmpfs', value: expect.stringMatching(/^\["\/proc\/16",.*…$/) });
+    expect(s0[16]!.value!.length).toBeLessThanOrEqual(200);
   });
 
   it('never imports host bind mounts as writable paths', () => {
@@ -555,6 +619,118 @@ ${dep === 'db_main' ? `  db_main:
     expect(r.invalid.map((i) => i.name)).toEqual(['cache']);
     expect(r.invalid[0]!.draft).toBeDefined();
   });
+
+  it('a second name for one service (b: *x) is reported, and a dependent says why it can\'t be imported', () => {
+    const file = (extra = '', profiles = '') => `
+services:
+  a: &x
+    image: ${PINNED}${profiles}
+  b: *x
+${extra}`;
+    const reason = 'a YAML alias of "a"; give it its own entry to import it';
+    const alone = translateComposeToServices(file());
+    if (!alone.ok) throw new Error(alone.error);
+    expect(alone.services.map((s) => s.name)).toEqual(['a']);
+    expect(alone.invalid).toEqual([{ name: 'b', reason }]);
+
+    const dep = translateComposeToServices(file(`  c:\n    image: ${PINNED_REDIS}\n    depends_on: [b]\n`));
+    expect(dep).toEqual({ ok: false, error: `Refused: c depends_on b, which can't be imported (${reason})` });
+
+    // Outside the chosen profile, an alias is left out like its first name, not reported.
+    const off = translateComposeToServices(file('', '\n    profiles: [dev]'));
+    if (!off.ok) throw new Error(off.error);
+    expect(off.services).toEqual([]);
+    expect(off.invalid).toEqual([]);
+  });
+
+  it('a second name takes its first name\'s outcome: the app stays the app, a refusal keeps its reason', () => {
+    const r = translateComposeToServices(`
+services:
+  web: &w
+    image: ${PINNED}
+    build: .
+  web2: *w
+  bad: &b
+    image: ${PINNED}
+    environment: { NESTED: [1] }
+  bad2: *b
+  db:
+    image: ${PINNED_REDIS}
+    depends_on: [web2]
+`);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.appServices).toEqual([
+      { service: 'web', reason: 'builds-image' },
+      { service: 'web2', reason: 'builds-image' },
+    ]);
+    // A dependency on the app's second name is dropped and reported, like one on the app.
+    expect(r.services.map((s) => s.name)).toEqual(['db']);
+    expect(r.drops).toContainEqual({ service: 'db', field: 'depends_on', value: 'web2' });
+    const bad2 = r.invalid.find((i) => i.name === 'bad2');
+    expect(bad2?.reason).toMatch(/^a YAML alias of "bad", which can't be imported either \(environment values/);
+  });
+
+  it('an alias copies a refusal bounded, and never inherits a refusal of its first name\'s NAME', () => {
+    const longKey = 'K'.repeat(5000);
+    let yaml = `services:\n  a: &x\n    image: ${PINNED}\n    environment: { ${longKey}: v }\n`;
+    for (let i = 0; i < 50; i++) yaml += `  b${i}: *x\n`;
+    const r = translateComposeToServices(yaml);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.invalid).toHaveLength(51);
+    // Every reason is bounded, so 50 aliases don't copy a 5000-char key 50 times.
+    for (const i of r.invalid) expect(i.reason.length).toBeLessThan(400);
+    expect(r.invalid[1]!.reason).toMatch(/^a YAML alias of "a", which can't be imported either \(/);
+
+    // `Web` is refused for its name; `web` is a fine name for the same mapping.
+    const named = translateComposeToServices(`
+services:
+  Web: &x
+    image: ${PINNED}
+  web: *x
+`);
+    if (!named.ok) throw new Error(named.error);
+    expect(named.invalid.find((i) => i.name === 'web')?.reason).toBe(
+      'a YAML alias of "Web"; give it its own entry to import it',
+    );
+  });
+
+  it('checks each distinct writable path once, however many services share the list', () => {
+    // One list aliased into many services repeats the same strings. A schema
+    // parse per entry made a 2000-path list in 1200 services (~59 KB) take
+    // 3.2 s; parsing each distinct path once took ~0.4 s. Counted, not timed.
+    const k = 100;
+    const n = 50;
+    let yaml = `x-a: &a [${Array.from({ length: k }, (_, i) => `/proc/${i}`).join(', ')}, /run]\nservices:\n`;
+    for (let i = 0; i < n; i++) yaml += `  s${i}: {image: "x@sha256:${'a'.repeat(64)}", tmpfs: *a}\n`;
+    const parse = vi.spyOn(WritablePathSchema, 'safeParse');
+    try {
+      // Twice: the cache is per translation, so a cache shared across
+      // translations would undercount here, whatever ran before this test.
+      for (let round = 0; round < 2; round++) {
+        const r = translateComposeToServices(yaml);
+        if (!r.ok) throw new Error(r.error);
+        expect(r.services).toHaveLength(n);
+        expect(r.services[0]!.writablePaths).toEqual(['/run', '/tmp']);
+      }
+      expect(parse).toHaveBeenCalledTimes(2 * (k + 1));
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it('reads a service mapping once, however many names alias it', () => {
+    // Measured 2026-11-29 on this exact shape: tens of ms when the mapping is
+    // read once, 40+ s when every alias re-reads it.
+    const n = 5000;
+    let yaml = `services:\n  s0: &x\n    image: ${PINNED}\n    volumes: [${Array(n).fill('a:/b').join(', ')}]\n`;
+    for (let i = 1; i <= n; i++) yaml += `  s${i}: *x\n`;
+    const t0 = performance.now();
+    const r = translateComposeToServices(yaml);
+    expect(performance.now() - t0).toBeLessThan(3000);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.services.map((s) => s.name)).toEqual(['s0']);
+    expect(r.invalid).toHaveLength(n);
+  });
 });
 
 describe('translateComposeToServices: which service is the person\'s own app (A3)', () => {
@@ -590,6 +766,55 @@ services:
       if (!r.ok) throw new Error(r.error);
       expect(r.appServices).toEqual([{ service: 'app', reason: 'mounts-source' }]);
     }
+  });
+
+  it('a data folder or a hidden-name bind is not your app: dropped and reported, and the service imports', () => {
+    const r = translateComposeToServices(`
+services:
+  db:
+    image: ${PINNED}
+    ports: ["5432"]
+    volumes: ["./pgdata:/var/lib/postgresql/data"]
+  cache:
+    image: ${PINNED_REDIS}
+    ports: ["6379"]
+    volumes:
+      - type: bind
+        source: ./data/redis
+        target: /data
+  web:
+    image: ${PINNED}
+    ports: ["8080"]
+    volumes: ["./.env:/app/.env", "./.config:/root/.config"]
+`);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.appServices).toEqual([]);
+    expect(r.services.map((s) => s.name)).toEqual(['db', 'cache', 'web']);
+    expect(r.drops.filter((d) => d.field === 'volumes').map((d) => d.service)).toEqual(['db', 'cache', 'web']);
+    // Still a host bind, so never a writable path (known data paths are TASK-1241).
+    expect(r.services.map((s) => s.writablePaths)).toEqual([['/tmp'], ['/tmp'], ['/tmp']]);
+  });
+
+  it('the project root is your app even when it lands on a data path', () => {
+    const r = translateComposeToServices(`
+services:
+  docs:
+    image: ${PINNED}
+    volumes: [".:/data"]
+  tool:
+    image: ${PINNED}
+    volumes: ["../:/var/lib/app"]
+  pg:
+    image: ${PINNED}
+    volumes: ["./pgdata/.:/var/lib/postgresql/data"]
+`);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.appServices).toEqual([
+      { service: 'docs', reason: 'mounts-source' },
+      { service: 'tool', reason: 'mounts-source' },
+    ]);
+    // A trailing `/.` names the folder before it, not the project root.
+    expect(r.services.map((s) => s.name)).toEqual(['pg']);
   });
 
   it('a service with build: is the app even without a bind mount', () => {

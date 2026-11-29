@@ -1,5 +1,5 @@
 import { load as yamlLoad, YAMLException } from 'js-yaml';
-import { ServiceDescriptorSchema, type ServiceDescriptor } from './service-descriptor.js';
+import { ServiceDescriptorSchema, WritablePathSchema, type ServiceDescriptor } from './service-descriptor.js';
 import { checkServiceSetClashes } from './service-set-checks.js';
 
 // ---------------------------------------------------------------------------
@@ -29,14 +29,21 @@ import { checkServiceSetClashes } from './service-set-checks.js';
 //   - Task 1.4 widens the allow-list: `command`/`entrypoint` (argv, never run
 //     through a shell here), `restart: "no"` (job), both sides of `ports`,
 //     `depends_on` (start order only), `profiles` (selection), and `tmpfs` /
-//     NAMED volumes (writable scratch paths). Host bind mounts are STILL
-//     dropped and reported; a relative, writable bind mount of a source
-//     DIRECTORY, or a `build:`, marks the service as the app (`appServices`)
-//     rather than infrastructure (A3: a single config-file bind doesn't).
+//     NAMED volumes (writable scratch paths). A tmpfs or named-volume path the
+//     descriptor would refuse (`/`, `/proc`, a relative path, …) is dropped
+//     and reported on its own; the rest of the service still imports. Host
+//     bind mounts are STILL dropped and reported; a relative, writable bind
+//     mount of a source DIRECTORY, or a `build:`, marks the service as the
+//     app (`appServices`) rather than infrastructure (A3: a single
+//     config-file bind, a hidden name like `.env`, or a bind into a data path
+//     like `./pgdata` doesn't).
 //   - `js-yaml`'s default `load()` uses the safe schema (no `!!js/function`
 //     code-exec — that needs the separate `js-yaml-js-types` extension, which we
-//     do not install). We still wrap it in try/catch and guard cyclic
-//     alias/anchor graphs with a WeakSet (same as `parseSkillManifest`).
+//     do not install). We still wrap it in try/catch. Nothing here recurses
+//     (fields are read one level deep, and `echoValue` is budgeted), so an
+//     alias cycle can't hang us. What aliases CAN do is multiply the work, so
+//     each service mapping is read once, under its first name (a WeakMap),
+//     and a second name for the same mapping is reported, not imported.
 // ---------------------------------------------------------------------------
 
 /** One field we removed from a service because it can't cross into the sandbox.
@@ -68,7 +75,7 @@ export interface ComposeInvalid {
 
 /** A service the importer did not import because it looks like the person's own
  *  app: run it in the sandbox instead. `mounts-source`: it bind-mounts a source
- *  DIRECTORY writable (see {@link looksLikeDirectory}); `builds-image`: it has
+ *  DIRECTORY writable (see {@link looksLikeSource}); `builds-image`: it has
  *  a `build:` (its image is built from the person's code). */
 export interface ComposeAppService {
   service: string;
@@ -333,40 +340,62 @@ function coerceArgv(raw: unknown): { argv?: string[]; bad?: true } {
 interface MountReading {
   /** Absolute container paths that become writable scratch (tmpfs / named volume). */
   writable: string[];
+  /** tmpfs / named-volume target paths `WritablePathSchema` refuses (a
+   *  relative tmpfs path, `/`, under /proc /sys /dev, a `.`/`..` segment, too
+   *  long; a relative named-volume target is a bind, below). Dropped and
+   *  reported (see {@link UNSAFE_PATHS_REPORTED_MAX}); the service imports. */
+  unsafe: Array<{ field: 'tmpfs' | 'volumes'; path: string }>;
   /** Host bind mounts, echoed for the drop notice. Never imported. */
   binds: string[];
   /** A writable bind mount of a relative path: the person's source tree. */
   mountsSource: boolean;
 }
 
+/** Where a service keeps its data: `/var/lib/...` (postgres, mysql, rabbitmq) or `/data...` (redis, mongo, minio). */
+const DATA_TARGET_RE = /^\/(?:var\/lib|data)(?:\/|$)/;
+
 /**
- * A3 — whether a relative bind source names a DIRECTORY (the person's source
- * tree) rather than one config file. A directory: `.` or `..`, a trailing
- * `/`, or a last path segment with no extension (no `.` after its first
- * character, so `src`, `.git` and `.config` are directories, `init.sql` and
- * `nginx.conf` are files). A file bind is a config mount for infrastructure
- * (postgres with ./init.sql, nginx with ./nginx.conf): dropped and reported,
- * and the service still imports.
+ * A3 — whether a relative bind names the person's SOURCE TREE rather than
+ * something a piece of infrastructure mounts. Source: `.`, `..`, or a folder
+ * (`src`, `app`, or anything with a trailing `/`). Not source, so the bind is
+ * dropped and reported while the service still imports: a single file
+ * (`init.sql`, `nginx.conf`), a hidden name (`.env`, `.config`), or a bind
+ * into a data path (`./pgdata` on `/var/lib/postgresql/data`). `.` and `..`
+ * are source even on a data path (`.:/data` is how pandoc-style tools work).
+ * Known gap: a source folder bound under a data path (`./src:/data/src`) reads
+ * as data; its bind is still dropped and reported.
  */
-function looksLikeDirectory(source: string): boolean {
-  if (source.endsWith('/')) return true;
-  const last = source.split('/').at(-1) ?? '';
-  if (last === '.' || last === '..' || last === '') return true;
-  return !last.slice(1).includes('.');
+function looksLikeSource(source: string, target: string | undefined): boolean {
+  const last = source.split('/').filter((s) => s !== '' && s !== '.').at(-1) ?? '.';
+  if (last === '.' || last === '..') return true; // the project itself, wherever it lands
+  if (target !== undefined && DATA_TARGET_RE.test(target)) return false; // that service's data
+  if (last.startsWith('.')) return false; // hidden: config or state (.env, .config)
+  return source.endsWith('/') || !last.includes('.'); // a folder, not one file
 }
+
+/** How many refused writable paths a service reports one by one (the most a
+ *  descriptor may carry). The rest share one budgeted echo per field, so a
+ *  list aliased into many services can't grow the report to services × list
+ *  length: 2.4M drops, 28 s and 559 MB measured on a 61 KB paste without it. */
+const UNSAFE_PATHS_REPORTED_MAX = 16;
 
 /** A named volume is a bare name; anything that looks like a path or an
  *  interpolation is a host bind mount. */
 const NAMED_VOLUME_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
-function readMounts(svc: Record<string, unknown>): MountReading {
-  const out: MountReading = { writable: [], binds: [], mountsSource: false };
-  const addWritable = (p: unknown) => {
-    if (typeof p === 'string' && p.startsWith('/')) out.writable.push(p);
+/** `isSafePath` is the descriptor's own element schema (`WritablePathSchema`),
+ *  memoised per translation, so the importer drops exactly the entries
+ *  `ServiceDescriptorSchema` would refuse, and nothing else. */
+function readMounts(svc: Record<string, unknown>, isSafePath: (p: string) => boolean): MountReading {
+  const out: MountReading = { writable: [], unsafe: [], binds: [], mountsSource: false };
+  const addWritable = (p: unknown, field: 'tmpfs' | 'volumes') => {
+    if (typeof p !== 'string') return;
+    if (isSafePath(p)) out.writable.push(p);
+    else out.unsafe.push({ field, path: p });
   };
   const tmpfs = svc.tmpfs;
   for (const t of Array.isArray(tmpfs) ? tmpfs : tmpfs === undefined ? [] : [tmpfs]) {
-    if (typeof t === 'string') addWritable(t.split(':')[0]);
+    if (typeof t === 'string') addWritable(t.split(':')[0], 'tmpfs');
   }
   const volumes = Array.isArray(svc.volumes) ? svc.volumes : [];
   for (const v of volumes) {
@@ -394,18 +423,18 @@ function readMounts(svc: Record<string, unknown>): MountReading {
       continue;
     }
     if (kind === 'tmpfs') {
-      addWritable(target);
+      addWritable(target, 'volumes');
       continue;
     }
     const isNamed =
       kind === 'volume' ||
       (kind === undefined && source !== undefined && NAMED_VOLUME_RE.test(source));
     if (isNamed && target !== undefined && target.startsWith('/')) {
-      addWritable(target);
+      addWritable(target, 'volumes');
       continue;
     }
     out.binds.push(echoValue(v) ?? String(source));
-    if (source !== undefined && /^\.{1,2}(\/|$)/.test(source) && !readOnly && looksLikeDirectory(source)) {
+    if (source !== undefined && /^\.{1,2}(\/|$)/.test(source) && !readOnly && looksLikeSource(source, target)) {
       out.mountsSource = true;
     }
   }
@@ -501,29 +530,64 @@ export function translateComposeToServices(
   /** Translated services, in declaration order, before start-order sorting. */
   const entries: Array<{ desc: ServiceDescriptor; unpinned: boolean; deps: string[] }> = [];
 
-  // WeakSet guards a cyclic alias/anchor graph: a service object that aliases
-  // itself would otherwise recurse forever when we read its fields. We only read
-  // top-level service fields (no deep recursion), so tracking the per-service
-  // objects we've already mapped is enough to stop a self-referential service
-  // from being processed twice.
-  const seen = new WeakSet<object>();
+  // Each service mapping is read once, under the first name that holds it. A
+  // YAML alias (`b: *x`) hands the SAME object to a second name, and reading
+  // it again per alias is what multiplies the work: 5000 aliases of one large
+  // service took seconds to tens of seconds re-read against tens of ms read
+  // once (measured 2026-11-29). This is an amplification guard, not a cycle
+  // guard: nothing here recurses (fields are read one level deep, and
+  // `echoValue` is budgeted). A second name in the chosen profile is not
+  // imported; it is resolved against its first name's outcome after the loop.
+  const firstRead = new WeakMap<object, { name: string; selected: boolean }>();
+  /** Second names for a mapping, in declaration order: `of` is the first name. */
+  const aliases: Array<{ name: string; of: string }> = [];
+  /** Services the descriptor refused for their NAME (not their contents): a
+   *  second name for the same mapping must not inherit that refusal. */
+  const nameRefused = new Set<string>();
+  // One list aliased into many services repeats the same path strings, so the
+  // schema verdict is cached per distinct string for this translation.
+  const pathVerdicts = new Map<string, boolean>();
+  const isSafePath = (p: string): boolean => {
+    let ok = pathVerdicts.get(p);
+    if (ok === undefined) {
+      ok = WritablePathSchema.safeParse(p).success;
+      pathVerdicts.set(p, ok);
+    }
+    return ok;
+  };
 
   for (const [name, svcRaw] of Object.entries(servicesRaw as Record<string, unknown>)) {
     if (svcRaw === null || typeof svcRaw !== 'object' || Array.isArray(svcRaw)) {
       invalid.push({ name, reason: 'service entry is not a mapping' });
       continue;
     }
-    if (seen.has(svcRaw)) continue;
-    seen.add(svcRaw);
-    const svc = svcRaw as Record<string, unknown>;
-
-    const svcProfiles = Array.isArray(svc.profiles)
-      ? svc.profiles.filter((p): p is string => typeof p === 'string')
-      : [];
-    for (const p of svcProfiles) profiles.add(p);
-    if (svcProfiles.length > 0 && (opts.profile === undefined || !svcProfiles.includes(opts.profile))) {
+    // Checked before ANY field of the mapping is read (the timing test pins why).
+    const first = firstRead.get(svcRaw);
+    if (first !== undefined) {
+      if (first.selected) {
+        selectedNames.add(name);
+        aliases.push({ name, of: first.name });
+      }
       continue;
     }
+    const svc = svcRaw as Record<string, unknown>;
+
+    // Compose wants a list (docker compose refuses a bare string); we read a
+    // bare string as the one-item list it was meant to be. An empty name is
+    // what compose enables when no profile is chosen (`docker compose config`
+    // v5.5.0: `[""]` only then, `["", dev]` then and under `dev`); it can't be
+    // chosen or shown in the picker, so it never joins `profiles`.
+    const rawProfiles = typeof svc.profiles === 'string' ? [svc.profiles] : svc.profiles;
+    const svcProfiles = Array.isArray(rawProfiles)
+      ? rawProfiles.filter((p): p is string => typeof p === 'string')
+      : [];
+    const namedProfiles = svcProfiles.filter((p) => p !== '');
+    for (const p of namedProfiles) profiles.add(p);
+    const selected =
+      svcProfiles.length === 0 ||
+      (opts.profile === undefined ? svcProfiles.includes('') : namedProfiles.includes(opts.profile));
+    firstRead.set(svcRaw, { name, selected });
+    if (!selected) continue;
 
     selectedNames.add(name);
 
@@ -540,9 +604,20 @@ export function translateComposeToServices(
       }
     }
     // I10 — host bind mounts never cross; named volumes and tmpfs do.
-    const mounts = readMounts(svc);
+    const mounts = readMounts(svc, isSafePath);
     if (mounts.binds.length > 0) {
       drops.push({ service: name, field: 'volumes', value: echoValue(mounts.binds) as string });
+    }
+    // A writable path the descriptor would refuse is dropped and reported on
+    // its own, so one bad entry doesn't take the whole service down with it.
+    // Past UNSAFE_PATHS_REPORTED_MAX, the rest are echoed together per field.
+    for (const u of mounts.unsafe.slice(0, UNSAFE_PATHS_REPORTED_MAX)) {
+      drops.push({ service: name, field: u.field, value: echoValue(u.path) as string });
+    }
+    const rest = mounts.unsafe.slice(UNSAFE_PATHS_REPORTED_MAX);
+    for (const field of ['tmpfs', 'volumes'] as const) {
+      const paths = rest.filter((u) => u.field === field).map((u) => u.path);
+      if (paths.length > 0) drops.push({ service: name, field, value: echoValue(paths) as string });
     }
     if (mounts.mountsSource) {
       appServices.push({ service: name, reason: 'mounts-source' });
@@ -608,12 +683,35 @@ export function translateComposeToServices(
       });
     } else {
       const first = result.error.issues[0];
+      // A zod path can carry an untrusted key (an env name), so it is echoed bounded.
+      if (first?.path[0] === 'name') nameRefused.add(name);
       invalid.push({
         name,
         image,
-        reason: first ? `${first.path.join('.') || 'descriptor'}: ${first.message}` : 'invalid descriptor',
+        reason: first ? `${echoValue(first.path.join('.')) || 'descriptor'}: ${first.message}` : 'invalid descriptor',
       });
     }
+  }
+
+  // A second name for a mapping takes its first name's outcome: the app stays
+  // the app (so a dependency on it is dropped, not refused), a service refused
+  // for its contents stays refused for the same reason (echoed bounded, so N
+  // aliases can't copy a long reason N times), and an importable one, or one
+  // refused only for its name, is reported so the author can give it its own
+  // entry. Map lookups only: O(1) per alias.
+  const appReason = new Map(appServices.map((a) => [a.service, a.reason]));
+  const refusedReason = new Map(invalid.map((i) => [i.name, i.reason]));
+  for (const a of aliases) {
+    const of = `"${echoValue(a.of) ?? ''}"`;
+    const app = appReason.get(a.of);
+    const refused = nameRefused.has(a.of) ? undefined : refusedReason.get(a.of);
+    if (app !== undefined) appServices.push({ service: a.name, reason: app });
+    else if (refused !== undefined) {
+      invalid.push({
+        name: a.name,
+        reason: `a YAML alias of ${of}, which can't be imported either (${echoValue(refused) ?? ''})`,
+      });
+    } else invalid.push({ name: a.name, reason: `a YAML alias of ${of}; give it its own entry to import it` });
   }
 
   // A dependency must be defined in the chosen profile (compose refuses an
