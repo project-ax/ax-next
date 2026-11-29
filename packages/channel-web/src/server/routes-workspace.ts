@@ -6145,7 +6145,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
    * live reqId, so the open thread's `GET /api/chat/stream/<id>` resolves.
    *
    * Read-then-bind, both best-effort. The bind is a compare-and-set over the
-   * session just read (TASK-1256): if the row names another session by then
+   * session just read (TASK-1256): if the row no longer names it by then
    * (a newer request bound its own, or the session ended), it stays as it
    * is, logged at info, and this answers null. A
    * missing producer, a dead session

@@ -686,7 +686,7 @@ describe('the decision routes over a real socket', () => {
     ['a newer request bound its own session', 'sess-newer'],
     ['the session ended', null],
   ])(
-    'answers streamReqId null when the row names another session by the bind (%s): nothing is written over it, logged at info (TASK-1256)',
+    'answers streamReqId null when the row no longer names the session read by the bind (%s): nothing is written over it, logged at info (TASK-1256)',
     async (_name, bound) => {
       const { lines, init } = capturingInit();
       // The row as the compare-and-set sees it once the read is stale.
@@ -696,7 +696,8 @@ describe('the decision routes over a real socket', () => {
         approve: agentExecutes,
         metadata: () => ({ activeSessionId: 'sess-warm' }),
         bind: (input) => {
-          if ('expectedSessionId' in input && input.expectedSessionId !== bound) {
+          // As the real hook: an absent or undefined expectation is an unconditional bind.
+          if (input.expectedSessionId !== undefined && input.expectedSessionId !== bound) {
             throw new PluginError({ code: 'conflict', plugin: 'fake-conversations', message: 'no longer bound' });
           }
           written.push(input);

@@ -31,8 +31,8 @@ import type { ContinuationRequest } from './turn.js';
  *     during it marks the session instead of ending it, the idle reaper
  *     holds off, and the cap's stop reaches it. @ax/conversations clears it
  *     when the turn ends. The bind is a compare-and-set over the session it
- *     read (TASK-1256): if the row names another session by then (a newer
- *     request bound its own, or the session ended), the row stays as it is,
+ *     read (TASK-1256): if the row no longer names that session by then (a
+ *     newer request bound its own, or the session ended), the row stays as it is,
  *     logged at info (`conversation_bind_kept_newer`), and the turn runs
  *     unbound. Best-effort and never awaited: a failure is logged (stage
  *     `bind`), and the turn runs unbound, as before.
@@ -416,8 +416,8 @@ function startFollowing(
  * channel-web's approve route does (`bindContinuationTurn`): read the
  * prompt's own conversation back for its user (`conversations:get`), then
  * `conversations:bind-session` with the session it names, as a
- * compare-and-set over that session (TASK-1256): if the row names another
- * session by then (a newer request bound its own, or the session ended), it
+ * compare-and-set over that session (TASK-1256): if the row no longer names
+ * it by then (a newer request bound its own, or the session ended), it
  * stays as it is, logged at info. No live session
  * (the agent went away inside the undo window), or none this can read:
  * nothing is bound. Without either hook nothing is read or bound. Both calls

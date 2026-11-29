@@ -764,13 +764,13 @@ describe("Allow binds the continuation it follows to the conversation, as the we
     );
   });
 
-  /** A row the compare-and-set reads: a bind that expects any other session than `bound` conflicts, and writes nothing. */
+  /** A row the compare-and-set reads: a bind that expects any other session than `bound` conflicts and writes nothing; one with no expectation writes, as the real hook does. */
   const casRow = (bound: string | null) => {
     const written: Array<Record<string, unknown>> = [];
     return {
       written,
       bind: (input: Record<string, unknown>) => {
-        if ('expectedSessionId' in input && input['expectedSessionId'] !== bound) {
+        if (input['expectedSessionId'] !== undefined && input['expectedSessionId'] !== bound) {
           throw new PluginError({ code: 'conflict', plugin: 'fake-conversations', message: 'no longer bound' });
         }
         written.push(input);
@@ -782,7 +782,7 @@ describe("Allow binds the continuation it follows to the conversation, as the we
     ['a newer request bound its own session', 'sess_newer'],
     ['the session ended', null],
   ])(
-    'S6: the row names another session by the bind (%s): nothing is written over it, logged at info, not as a failure (TASK-1256)',
+    'S6: the row no longer names the session read by the bind (%s): nothing is written over it, logged at info, not as a failure (TASK-1256)',
     async (_name, bound) => {
       const row = casRow(bound);
       const f = fake({ conversations: { bind: row.bind } });
