@@ -5804,8 +5804,8 @@ export function createOrchestrator(
         reason,
         error: err instanceof Error ? err.message : String(err),
       });
-      // C2 — every failure that reaches this catch comes back on the next
-      // spawn. A collision or an `invalid` verdict is configuration. An
+      // C2 — a failure that reaches this catch is expected to come back on the
+      // next spawn. A collision or an `invalid` verdict is configuration. An
       // unexpected throw is the same pure fold over the same connectors. A
       // thrown `services:validate` call is a bug in a pure, in-memory
       // validator, which answers `invalid` instead of throwing and settles
@@ -5814,9 +5814,13 @@ export function createOrchestrator(
       // sandbox to call stop_services from. The next turn opens without it;
       // the agent can ask again. The hiccup case, a failed connector read,
       // never reaches this catch: it keeps the set ('connectors-read-failed',
-      // above; TASK-1234). If a `services:validate` that does I/O is ever
-      // registered, a thrown call says nothing about the set, and this must
-      // stop clearing on it.
+      // above; TASK-1234). One narrow exception is accepted: `refAbsent`
+      // (connector-union.ts) treats a `credentials:has` fault as "not absent",
+      // so a connector that isn't signed in can be kept for one spawn. If its
+      // services collide with the set's, this clears the set over what was a
+      // transient fault. It takes a hidden misconfiguration to get there. If a
+      // `services:validate` that does I/O is ever registered, a thrown call
+      // says nothing about the set, and this must stop clearing on it.
       if (serviceSet !== null && ctx.conversationId !== undefined) {
         await setConversationServiceSet(ctx, ctx.conversationId, ctx.userId, null, 'fold-failed');
       }

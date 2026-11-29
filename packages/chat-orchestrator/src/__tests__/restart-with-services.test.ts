@@ -2176,6 +2176,16 @@ describe('TASK-1234: a hiccup keeps the set; a failure that would repeat clears 
     expect(t.opens).toHaveLength(0);
     expect(t.setServiceSetCalls).toEqual([{ conversationId: 'conv-1', userId: AGENT.ownerId, serviceSet: null }]);
     expect(t.turnErrors.map((e) => e.reason)).toEqual(['connector-services-internal']);
+
+    // Not stuck: the set is off, so the next turn folds no services, never calls
+    // the throwing validator (it is only called when something folded), and opens.
+    const p2 = t.invoke('s-2', 'conv-1', 'req-2');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    expect(t.opens).toHaveLength(1);
+    expect(t.opens[0]!.services).toBeUndefined();
+    expect(t.setServiceSetCalls).toHaveLength(1);
+    await t.emitTurnEnd('s-2', 'conv-1', 'req-2', 'assistant');
+    expect(await p2).toEqual({ kind: 'complete', messages: [] });
   });
 
   it("a restart whose new sandbox can't read the connectors continues without services and keeps the set", async () => {
