@@ -3381,7 +3381,8 @@ export function createOrchestrator(
      * Onto the new sandbox: all of that starts again there, the timer with
      * what is left of the limit. False (and a no-op) when the wait settled
      * meanwhile. Since TASK-1245 nothing but the swap itself settles a
-     * detached wait (its timer is off too), so that is only a guard.
+     * detached wait (its timer is off too), so that is only a defensive
+     * guard, and no test pins it.
      */
     attach(sessionId: string): boolean;
     settle(): void;

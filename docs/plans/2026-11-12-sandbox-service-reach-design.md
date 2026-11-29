@@ -117,8 +117,10 @@ both sandboxes, not the swap between them. The clock stops while the old
 sandbox closes and the new one opens, for this request and for any request
 moved across with it (R30), just as a fresh sandbox's open is never on the
 clock. What the first segment used stays used, so a restart can't refill the
-limit, and a slow services open can't use it up. A turn restarts at most
-once, so it runs past its limit by one swap at most. *Our call* (TASK-1245;
+limit, and a slow services open can't use it up. A request's wall clock
+runs past its limit only by the swaps it is part of: its own restart (at most
+one) and each other request's restart that moves it. Each swap is bounded by
+the host. *Our call* (TASK-1245;
 until then the swap counted, and an open that outlasted the time left ended
 the turn as soon as it succeeded).
 
@@ -336,7 +338,7 @@ call, and one long tool call (a 10-minute e2e run, `npm install`).
 
 | Clock | Default | Where | Long think | Long tool call | Fix / coding setting |
 |---|---|---|---|---|---|
-| Turn limit | 10 min, wall clock from when the turn's message is queued in a running sandbox; a services restart's swap doesn't count (§3.2) | `orchestrator.ts:1232`, armed `:5043-5044` | **fires** | **fires** | per-agent `turnLimitMinutes`; coding agent **120** (§6.2) |
+| Turn limit | 10 min, wall clock from when the turn's message is queued in a running sandbox; a services restart's swap doesn't count (§3.2) | `orchestrator.ts` `DEFAULT_CHAT_TIMEOUT_MS`; armed with `turnTimeLeftMs` in the routed and fresh paths | **fires** | **fires** | per-agent `turnLimitMinutes`; coding agent **120** (§6.2) |
 | Bash timeout, aisdk runner | 2 min default, 10 min max | `agent-aisdk-runner/src/tools/builtins.ts:50-52` | no | **fires** past 10 min | max follows the agent's turn limit (§6.3) |
 | Bash timeout, claude-sdk runner | the SDK's own (documented 2 min default, 10 min max); AX sets no `BASH_*` env | `agent-claude-sdk-runner/src` sets none | no | **fires** past 10 min | runner sets `BASH_MAX_TIMEOUT_MS` from the turn limit (§6.3) |
 | One model request, claude-sdk | the SDK's documented `API_TIMEOUT_MS` (10 min); AX doesn't set it | not set in the runner | **may fire** on a very long single response | no | runner sets it to 30 min; the walk confirms |
