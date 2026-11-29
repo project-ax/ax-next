@@ -6,6 +6,8 @@
 - **Stack:** a synthetic compose file with two profiles. `e2e` has redis (published 16379), postgres (published 15432, `depends_on` redis) and a one-shot `seed` job (`restart: "no"`, `command` with a `$$HOSTNAME` escape, `depends_on` postgres). `dev` has redis and an nginx.
 - **Browser:** a headless Chromium driven by the repo's own Playwright, because the Playwright MCP profile was held by another session.
 
+> **Correction, 2026-11-29 (TASK-1242):** check 10 didn't test what it says, and its finding was wrong. The second message reached the host only after the restarting turn had ended, a minute after the new sandbox opened. So it never waited for the opening sandbox, and the host never held its POST. The rows below are left as the walk wrote them. See "Correction" at the end.
+
 ## Results
 
 | # | Check | Result |
@@ -34,3 +36,48 @@ Checked and not filed: every chat logs `transcript_display_divergence` (a tool r
 ## Cleanup
 
 Kind keeps the `walk-e2e` connector (attached to Walker), Walker and its conversations, and revision 34 with the cap at 2. To put the cap back: `helm --kube-context kind-ax-next-dev upgrade ax-next deploy/charts/ax-next -n ax-next -f deploy/charts/ax-next/kind-dev-values.yaml -f <saved values> --set chat.maxServiceSandboxesPerAgent=10`.
+
+## Correction (2026-11-29, TASK-1242)
+
+Check 10 and the TASK-1242 finding are withdrawn. The host's own records for
+that conversation (`cnv_VxpNlZsJoezsr7wyP1tgCQ`) show the second message never
+reached the host while the restart's sandbox was opening. We read them from
+kind's database on 2026-11-29. The times are UTC, on 2026-11-25.
+
+| Time | What happened | Where it's recorded |
+|---|---|---|
+| 01:05:37.354 | `restart_with_services` answered and the first segment ended | `conversations_v1_events` seq 4 |
+| 01:05:37.378 | The restart's new sandbox session was created and the open began | `session_postgres_v1_sessions` |
+| 01:05:50.366 | Its opening note was queued, so the open was over after about 13 s | `session_postgres_v1_inbox`, position 0 |
+| 01:06:50.551 | The continuation's reply ended, and with it the turn's chat stream | `conversations_v1_events` seq 12 |
+| 01:06:50.737 | The host started the second message's turn | `usage_limits_v1_turns.admitted_at` |
+| 01:06:50.901 | The second message was queued into the new sandbox, after the note | `session_postgres_v1_inbox`, position 1 |
+
+The POST handler starts the turn straight after its bind, then answers 202
+(at `971c09359`, `routes-chat.ts`: the bind at line 781, `void bus.call('agent:invoke')` at 842,
+the 202 at 909). The wait for an opening sandbox is inside that turn
+(`orchestrator.ts:4379-4387`), so it can't hold the POST. Nothing the host does
+between receiving a POST and starting its turn waits on another turn: the
+CSRF check, the body read, the sign-in check, the agent and conversation reads,
+and the bind. The timestamps only show when the turn started. Reading the code
+is what rules out a wait inside the host. So the 202 went out at about
+01:06:50.7, and the 73 s the walk timed were spent before the host saw the
+request. It was sent at about 01:05:37.7, just as the restart tool answered,
+and it went out when the restarting turn's stream closed.
+
+The likely cause is the browser, not the host. This part is inferred: the walk
+didn't record how it sent the POST, and a request sent with Playwright's own
+`page.request` wouldn't share the browser's connections. On kind the app is plain
+HTTP/1.1 through a port-forward, and Chromium opens at most 6 connections per
+host. Each open workspace tab holds the conversation's memory stream, plus a
+chat stream while a reply runs. This cap is in the walk's mistakes notes
+(`.claude/memory/mistakes/2026-11-24-TASK-1223.md`). A request sent from that
+browser would wait for a free connection.
+
+So check 10 never exercised the opening wait live. Its unit tests are in
+`packages/chat-orchestrator/src/__tests__/restart-with-services.test.ts`
+("a message during the restart open (C1)"). The test
+`packages/channel-web/src/__tests__/server/routes-chat-restart-opening.test.ts`
+pins that the POST answers 202 while a turn waits. A re-walk that sends the
+second message from outside the busy browser, after the swap's rebind and
+while the new sandbox is still opening, is a follow-up.
