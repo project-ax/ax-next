@@ -946,7 +946,10 @@ export function buildPodSpec(
   // `restartPolicy: 'Always'` (NEVER `containers[]`, I1 — see
   // `renderServiceSidecars`). When any service is present the pod also gains
   // `securityContext.fsGroup: 1000` so the per-service `emptyDir`s are
-  // group-writable by the non-root sidecar (I5).
+  // group-writable by the non-root sidecar (I5). `fsGroup` sets the GROUP
+  // only: each mount's root stays owned by root, so a service can't
+  // chmod/chown it. An image that insists on owning its data folder needs a
+  // subfolder instead (Postgres's PGDATA, TASK-1241).
   const services = input.services ?? [];
   // Published ports (compose `"47017:27017"`): the runner forwards
   // 127.0.0.1:<published> -> 127.0.0.1:<target>. Set only when non-empty, so a
@@ -994,10 +997,13 @@ export function buildPodSpec(
       ? { runtimeClassName: config.runtimeClassName }
       : {}),
     // TASK-151 (I5): pod-level fsGroup so the per-service `emptyDir` mounts are
-    // owned by gid 1000 and writable by the non-root sidecars (their rootfs
+    // group-owned by gid 1000 and writable by the non-root sidecars (their rootfs
     // stays read-only). Set ONLY when services are present — a service-less
     // runner pod keeps its existing (fsGroup-free) shape so this change is a
     // strict superset and nothing about the no-services path moves.
+    // Group only: the mount's root stays owned by root, so a service can't
+    // chmod/chown it. An image that insists on owning its data folder needs a
+    // subfolder (Postgres's PGDATA, TASK-1241).
     ...(services.length > 0 ? { securityContext: { fsGroup: 1000 } } : {}),
     // Services share the pod's network namespace; their names resolve to the
     // loopback so `kafka-e2e:9092` works unchanged. Only when services exist.

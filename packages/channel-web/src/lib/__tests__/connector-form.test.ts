@@ -551,11 +551,36 @@ services:
         name: 'db',
         image: PINNED,
         ports: [5432],
-        env: { POSTGRES_PASSWORD: 'secret' },
+        env: { POSTGRES_PASSWORD: 'secret', PGDATA: '/var/lib/postgresql/data/pgdata' },
+        writablePaths: ['/var/lib/postgresql/data', '/var/run/postgresql', '/tmp'],
       }),
+    ]);
+    expect(result.added).toEqual([
+      expect.objectContaining({ service: 'db', env: { PGDATA: '/var/lib/postgresql/data/pgdata' } }),
     ]);
     expect(result.drops).toEqual([]);
     expect(result.invalid).toEqual([]);
+  });
+
+  // The importer's table and the starter chips both know Mongo's and Kafka's
+  // folders (invariant 4): if they drift, the importer would add something a
+  // chip already declares, or the chip would miss something the importer knows.
+  it('every starter example already declares what the importer knows it needs', () => {
+    for (const ex of STARTER_SERVICE_EXAMPLES) {
+      const yaml = `services:\n  s:\n    image: "${ex.service.image}"\n    tmpfs: ${JSON.stringify(ex.service.writablePaths)}\n`;
+      const result = applyComposeToForm(emptyConnectorForm(), yaml);
+      expect(result.ok, ex.label).toBe(true);
+      if (!result.ok) continue;
+      expect(result.added, ex.label).toEqual([]);
+
+      // And the other way round: with no folders declared, the importer adds
+      // exactly the starter's, so a starter can't quietly gain a folder the
+      // importer would leave out.
+      const bare = applyComposeToForm(emptyConnectorForm(), `services:\n  s:\n    image: "${ex.service.image}"\n`);
+      expect(bare.ok, ex.label).toBe(true);
+      if (!bare.ok) continue;
+      expect(new Set(bare.form.services[0]!.writablePaths), ex.label).toEqual(new Set(ex.service.writablePaths));
+    }
   });
 
   it('applyComposeToForm surfaces dropped unsafe fields and un-pinned-image flags', () => {

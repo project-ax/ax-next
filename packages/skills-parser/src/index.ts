@@ -25,6 +25,7 @@ export {
   unescapeComposeDollars,
 } from './compose-translate.js';
 export type {
+  ComposeAddition,
   ComposeAppService,
   ComposeDrop,
   ComposeService,

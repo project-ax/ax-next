@@ -27,7 +27,7 @@ services:
     expect(svc.name).toBe('db');
     expect(svc.image).toBe(PINNED);
     expect(svc.ports).toEqual([5432]);
-    expect(svc.env).toEqual({ POSTGRES_PASSWORD: 'secret' });
+    expect(svc.env).toEqual({ POSTGRES_PASSWORD: 'secret', PGDATA: '/var/lib/postgresql/data/pgdata' });
     expect(r.drops).toEqual([]);
     expect(r.invalid).toEqual([]);
   });
@@ -125,7 +125,7 @@ services:
     const arr = translateComposeToServices(`
 services:
   a:
-    image: ${PINNED}
+    image: x@sha256:${'a'.repeat(64)}
     environment:
       - POSTGRES_PASSWORD=secret
       - POSTGRES_DB=app
@@ -133,7 +133,7 @@ services:
     const map = translateComposeToServices(`
 services:
   b:
-    image: ${PINNED}
+    image: x@sha256:${'a'.repeat(64)}
     environment:
       POSTGRES_PASSWORD: secret
       POSTGRES_DB: app
@@ -326,6 +326,13 @@ services:
     expect(byName('shard0').writablePaths).toEqual(['/data/db', '/tmp']);
     expect(byName('configsvr').writablePaths).toEqual(['/data/configdb', '/tmp']);
     expect(byName('emulator').writablePaths).toEqual(['/tmp']);
+  });
+
+  it("the design's stack imports exactly as before: nothing added", () => {
+    // A config server on /data/configdb, a shard on /data/db, a mongos router,
+    // client jobs and redis on /data: each already has what it writes, or isn't
+    // the image's own server.
+    expect(e2e().added).toEqual([]);
   });
 
   it('a service with no health check gets a TCP check on its first port', () => {
@@ -783,7 +790,7 @@ services:
         source: ./data/redis
         target: /data
   web:
-    image: ${PINNED}
+    image: x@sha256:${'a'.repeat(64)}
     ports: ["8080"]
     volumes: ["./.env:/app/.env", "./.config:/root/.config"]
 `);
@@ -791,8 +798,13 @@ services:
     expect(r.appServices).toEqual([]);
     expect(r.services.map((s) => s.name)).toEqual(['db', 'cache', 'web']);
     expect(r.drops.filter((d) => d.field === 'volumes').map((d) => d.service)).toEqual(['db', 'cache', 'web']);
-    // Still a host bind, so never a writable path (known data paths are TASK-1241).
-    expect(r.services.map((s) => s.writablePaths)).toEqual([['/tmp'], ['/tmp'], ['/tmp']]);
+    // The binds themselves never cross. The database's own data folder comes
+    // from the known-image list, and it starts empty.
+    expect(r.services.map((s) => s.writablePaths)).toEqual([
+      ['/var/lib/postgresql/data', '/var/run/postgresql', '/tmp'],
+      ['/data', '/tmp'],
+      ['/tmp'],
+    ]);
   });
 
   it('the project root is your app even when it lands on a data path', () => {
@@ -829,5 +841,125 @@ services:
     if (!r.ok) throw new Error(r.error);
     expect(r.appServices).toEqual([{ service: 'api', reason: 'builds-image' }]);
     expect(r.services.map((s) => s.name)).toEqual(['db']);
+  });
+});
+
+describe('translateComposeToServices: known service images (TASK-1241)', () => {
+  const PG = { PGDATA: '/var/lib/postgresql/data/pgdata' };
+
+  it('a plain postgres gets its folders and PGDATA, and says so', () => {
+    const r = translateComposeToServices(`
+services:
+  db:
+    image: ${PINNED}
+    environment:
+      POSTGRES_PASSWORD: secret
+`);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.services[0]!.writablePaths).toEqual(['/var/lib/postgresql/data', '/var/run/postgresql', '/tmp']);
+    expect(r.services[0]!.env).toEqual({ POSTGRES_PASSWORD: 'secret', ...PG });
+    expect(r.added).toStrictEqual([
+      {
+        service: 'db',
+        writablePaths: ['/var/lib/postgresql/data', '/var/run/postgresql'],
+        env: PG,
+        why: expect.any(String),
+      },
+    ]);
+  });
+
+  it('a postgres 18 tag with the old named volume gets an explicit PGDATA', () => {
+    // 18's entrypoint refuses to start on a writable 17-style data folder
+    // unless PGDATA is set explicitly.
+    const r = translateComposeToServices(`
+services:
+  db:
+    image: postgres:18
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+`);
+    if (!r.ok) throw new Error(r.error);
+    const draft = r.invalid[0]!.draft!;
+    expect(draft.writablePaths).toEqual(['/var/lib/postgresql/data', '/var/run/postgresql', '/tmp']);
+    expect(draft.env.PGDATA).toBe('/var/lib/postgresql/data/pgdata');
+    expect(r.added[0]!.writablePaths).toEqual(['/var/run/postgresql']);
+  });
+
+  it('a volume mounted at PGDATA itself gets PGDATA one folder deeper, never on the mount root', () => {
+    // The copy-pasted "PGDATA + a volume at PGDATA" shape. A mount root is
+    // owned by root, so initdb can't chmod it.
+    const r = translateComposeToServices(`
+services:
+  db:
+    image: ${PINNED}
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes: ["db-data:/var/lib/postgresql/data/pgdata"]
+`);
+    if (!r.ok) throw new Error(r.error);
+    const svc = r.services[0] ?? r.invalid[0]!.draft!;
+    expect(svc.writablePaths).toEqual(['/var/lib/postgresql/data/pgdata', '/var/run/postgresql', '/tmp']);
+    expect(svc.env.PGDATA).toBe('/var/lib/postgresql/data/pgdata/pgdata');
+    expect(r.added[0]!.env).toEqual({ PGDATA: '/var/lib/postgresql/data/pgdata/pgdata' });
+  });
+
+  it('additions are reported in start order, only for services that import', () => {
+    const r = translateComposeToServices(`
+services:
+  pg:
+    image: ${PINNED}
+    depends_on: [cache]
+  cache:
+    image: ${PINNED_REDIS}
+  Bad:
+    image: ${PINNED}
+`);
+    if (!r.ok) throw new Error(r.error);
+    // The descriptor refuses `Bad` for its name.
+    expect(r.invalid.map((i) => i.name)).toEqual(['Bad']);
+    expect(r.added.map((a) => a.service)).toEqual(['cache', 'pg']);
+    expect(r.added[0]).toStrictEqual({ service: 'cache', writablePaths: ['/data'], why: expect.any(String) });
+  });
+
+  it("a job, or a service with its own entrypoint, isn't the image's server: nothing added", () => {
+    const r = translateComposeToServices(`
+services:
+  migrate:
+    image: ${PINNED}
+    restart: "no"
+  wrapped:
+    image: ${PINNED_REDIS}
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["redis-server"]
+`);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.services.map((s) => [s.name, s.writablePaths])).toEqual([
+      ['migrate', ['/tmp']],
+      ['wrapped', ['/tmp']],
+    ]);
+    expect(r.added).toEqual([]);
+  });
+
+  it('an alias adds nothing of its own', () => {
+    const r = translateComposeToServices(`
+services:
+  a: &a { image: ${PINNED} }
+  b: *a
+`);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.added.map((x) => x.service)).toEqual(['a']);
+  });
+
+  it('a postgres at the path cap still imports, with nothing added', () => {
+    const full = Array.from({ length: 15 }, (_, i) => `/s${i}`);
+    const r = translateComposeToServices(`
+services:
+  db:
+    image: ${PINNED}
+    tmpfs: [${full.join(', ')}]
+`);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.services[0]!.writablePaths).toEqual([...full, '/tmp']);
+    expect(r.services[0]!.env).toStrictEqual({});
+    expect(r.added).toEqual([]);
   });
 });

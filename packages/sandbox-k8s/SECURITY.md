@@ -106,14 +106,14 @@ The catch: most off-the-shelf service images assume they own a normal, writable 
 
 **Declare a writable path for EVERY directory the image writes to. Miss one and the container dies at startup** — usually with an opaque `EROFS` (read-only file system) or `Permission denied` error that names a path you didn't expect.
 
-Each declared path becomes a small `emptyDir`-backed `tmpfs` mount on that sidecar (per-pod, ephemeral, gone when the pod terminates — same as the runner's writable mounts). It is NOT a host volume or a persistent claim; a dev service's data does not survive the session, and that's intentional (it's a dev dependency, not your production database).
+Each declared path becomes its own size-capped disk `emptyDir` on that sidecar (the service's `storageMiB`, or the chart default). It's per-pod and ephemeral: gone when the pod terminates, same as the runner's writable mounts. It is NOT a `tmpfs`, a host volume or a persistent claim; a dev service's data does not survive the session, and that's intentional (it's a dev dependency, not your production database).
 
 ### How to find the paths
 
-There's no shortcut today (TASK-160 will make this self-diagnosing — it surfaces the offending path straight from the sidecar's startup failure; once it lands, this gets a lot less manual):
+There's no shortcut, but it's less manual than it used to be. TASK-160 and TASK-1240 shipped: a sidecar that crashes on startup now names the service and the path in the turn's error.
 
 1. Declare the obvious data directory and run a session that brings the service up.
-2. If the sidecar crash-loops, read its logs. Look for `EROFS` / `Permission denied` / "read-only file system" and the path it was trying to write.
+2. If the sidecar crash-loops, read the error (or the sidecar's log). Look for `EROFS` / `Permission denied` / "read-only file system" and the path it was trying to write.
 3. Add that path to `writablePaths`. Repeat until the service starts clean.
 
 It's a little tedious the first time per image, but you do it once and the descriptor is reusable.
@@ -125,9 +125,22 @@ These are the writes people forget, in rough order of how often they bite:
 - **`/tmp`** — almost everything wants it, often for a unix socket or a lock file. Add it pre-emptively; it's the single most common miss.
 - **PID / lock files** — sometimes in `/var/run` or `/run`, sometimes next to the data dir.
 - **Cache directories** — package caches, JIT caches, compiled-template caches. They love to live somewhere unexpected like `/opt/<thing>/cache` or a dotdir under `$HOME`.
+- **A service that wants to own its data folder.** A writable folder's root belongs to root. The pod's `fsGroup: 1000` makes it group-owned and writable, but not owned by the service. The service can create anything inside it, but it can't `chmod` or `chown` the folder itself. Postgres's initdb is the classic case: `initdb: error: could not change permissions of directory "/var/lib/postgresql/data": Operation not permitted`. Adding the path again can't help, because it's already writable. Point the image at a subfolder it creates instead: `PGDATA=/var/lib/postgresql/data/pgdata`. Postgres also needs `/var/run/postgresql` for its socket.
 - **Install-dir writes** — the nastiest, because they mean the image writes into the directory it was installed in (`/opt/<thing>`, `/usr/local/<thing>`). The worst offender is a **JVM Class-Data-Sharing (CDS) archive**: a JVM image dumps a `.jsa` file into its install dir on first run, and a read-only rootfs flatly refuses. **The fix is usually a different image, not a longer `writablePaths` list** — prefer a rootless or GraalVM-native build that doesn't write into its install dir at all. (See the Kafka cautionary tale below.)
 
 When in doubt: a native/rootless build beats a JVM image here. The JVM's "write back into where I'm installed" habits fight the read-only rootfs at every turn, and chasing each write with a new writable path is how you end up granting the service most of its filesystem back — which defeats the point.
+
+### What the Compose paste adds for you
+
+The Compose paste knows four images: `postgres`, `redis`, `mongo` and `apache/kafka-native`. For each one it adds the folders that image writes, sets Postgres's `PGDATA` to a subfolder, and lists what it added so the admin can read it and edit it before saving.
+
+It only steps in when it's sure:
+
+- **Docker Hub's official builds only.** `postgres:17` counts. `ghcr.io/acme/postgres`, a mirror, or a derivative like `pgvector/pgvector` doesn't, and gets nothing added.
+- **Only when the service runs the image's own server.** That means no job, no `entrypoint` override, and a `command` that is absent, only flags, or the server binary itself (`postgres`, `redis-server`, `mongod`). For `apache/kafka-native`, `command` must be absent. A `psql` job or a `mongos` router gets nothing.
+- **All or nothing, under the caps.** If the additions wouldn't fit in 16 writable paths (`/tmp` included) or 32 env entries, nothing is added, and the service imports as written.
+
+If it adds nothing, the "declare every writable path" recipe above still applies. The table is `KNOWN_SERVICE_IMAGES` in `packages/skills-parser/src/known-service-images.ts`. It's a convenience, not an allowlist: other images still import, and the approval wall still decides which ones run.
 
 ### Proven starter examples (NOT an exhaustive list)
 

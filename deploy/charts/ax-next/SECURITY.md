@@ -303,7 +303,10 @@ level too: a service sidecar inherits the runner pod's locked posture —
 images assume a writable filesystem, so the descriptor's `writablePaths` field
 must name **every** directory the image writes to (its data dir, `/tmp` for
 sockets and lock files, any cache or install dir). Miss one and the sidecar dies
-at startup with an opaque `EROFS` / permission error. The common gotchas (`/tmp`,
+at startup with an opaque `EROFS` / permission error. An image that wants to
+own its data folder (Postgres) needs a subfolder instead; the Compose paste
+sets Postgres up that way and adds the folders of the few images it knows.
+The common gotchas (`/tmp`,
 PID/lock files, cache dirs, and the JVM Class-Data-Sharing write that makes the
 plain `apache/kafka` image fail where `apache/kafka-native` succeeds), the
 how-to-find-them recipe, and a couple of proven starter examples
