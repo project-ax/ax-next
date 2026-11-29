@@ -128,6 +128,8 @@ async function setup(opts: {
    * setup, routing's included) throw: the Nth, each of a list of Ns, or 'always'.
    */
   listEffectiveThrowsOn?: number | readonly number[] | 'always';
+  /** TASK-1234: the Nth conversations:set-service-set call (counted, and recorded, before it throws) throws and writes nothing. */
+  setServiceSetThrowsOn?: number | readonly number[];
 } = {}) {
   const rows: Record<string, Row> = {};
   for (const [id, r] of Object.entries(opts.rows ?? {})) {
@@ -229,6 +231,11 @@ async function setup(opts: {
     'conversations:set-service-set': async (_c, input: unknown) => {
       const i = input as { conversationId: string; userId: string; serviceSet: string | null };
       setServiceSetCalls.push(i);
+      const throwsOn = opts.setServiceSetThrowsOn;
+      const n = setServiceSetCalls.length;
+      if (typeof throwsOn === 'number' ? throwsOn === n : (throwsOn ?? []).includes(n)) {
+        throw new Error('conversation store unavailable');
+      }
       row(i.conversationId).serviceSet = i.serviceSet;
       return { ok: true };
     },
@@ -2198,6 +2205,36 @@ describe('TASK-1234: a hiccup keeps the set; a failure that would repeat clears 
     expect(t.row('conv-1').serviceSet).toBe('e2e');
     expect(t.logs.filter((l) => l.includes('service_set_dropped') && l.includes('"connectors-read-failed"'))).toHaveLength(2);
     expect(t.logs.some((l) => l.includes('connectors-read-failed-again'))).toBe(false);
+    await t.emitTurnEnd(t.opens[2]!.sessionId, 'conv-1', 'req-3', 'assistant');
+    await p3;
+  });
+
+  it('a clear whose write fails keeps the mark: the next failed read retries the clear instead of keeping again', async () => {
+    // Every read fails. Turn 1 keeps the set. Turn 2's clear write (call 1) throws. Turn 3 must try the clear again.
+    const t = await setup({
+      rows: { 'conv-1': { serviceSet: 'e2e' } },
+      listEffectiveThrowsOn: 'always',
+      setServiceSetThrowsOn: 1,
+    });
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-1'), 'req-1 queued');
+    await t.emitTurnEnd('s-1', 'conv-1', 'req-1', 'assistant');
+    await p1;
+
+    const p2 = t.invoke('placeholder', 'conv-1', 'req-2');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    expect(t.setServiceSetCalls).toHaveLength(1);
+    expect(t.row('conv-1').serviceSet).toBe('e2e'); // the write failed: the row still names the set
+    await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-2', 'assistant');
+    await p2;
+
+    // The row still has the set, so the sandbox is retired again and the next read fails again: still marked, so cleared (this write works).
+    const p3 = t.invoke('placeholder', 'conv-1', 'req-3');
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-3'), 'req-3 queued');
+    expect(t.setServiceSetCalls).toHaveLength(2);
+    expect(t.row('conv-1').serviceSet).toBeNull();
+    expect(t.logs.filter((l) => l.includes('service_set_dropped') && l.includes('"connectors-read-failed"'))).toHaveLength(1);
+    expect(t.logs.filter((l) => l.includes('service_set_dropped') && l.includes('connectors-read-failed-again'))).toHaveLength(2);
     await t.emitTurnEnd(t.opens[2]!.sessionId, 'conv-1', 'req-3', 'assistant');
     await p3;
   });

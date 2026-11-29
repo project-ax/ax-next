@@ -5762,9 +5762,10 @@ export function createOrchestrator(
       if (ctx.conversationId !== undefined) {
         if (serviceSetDropped === 'connectors-read-failed') {
           markServiceSetKept(serviceSetKeptByConversation, ctx.conversationId);
-        } else {
+        } else if (await setConversationServiceSet(ctx, ctx.conversationId, ctx.userId, null, serviceSetDropped)) {
+          // Unmark only once the row is cleared: after a failed write the set
+          // is still on it, so the next failed read retries the clear.
           serviceSetKeptByConversation.delete(ctx.conversationId);
-          await setConversationServiceSet(ctx, ctx.conversationId, ctx.userId, null, serviceSetDropped);
         }
       }
     } else if (!connectorRead.failed && ctx.conversationId !== undefined) {
