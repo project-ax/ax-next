@@ -5724,18 +5724,20 @@ export function createOrchestrator(
     // folds: the conversation's, when one of the kept connectors still offers
     // it. One that doesn't any more (deleted, switched to always-on, skipped
     // this turn) is cleared on the conversation and the sandbox opens without
-    // it (Review Focus 3). Not when the connectors couldn't be read
-    // (`connectors:list-effective` threw, TASK-1234): then nobody knows the set
-    // is gone, so it stays on and this sandbox opens without it. That keep
-    // holds for ONE failed read in a row: a second one clears the set
-    // ('connectors-read-failed-again'). A read that fails every time comes from
-    // stored data (a corrupt connector row, say), and keeping the set would
-    // retire the sandbox and cold-start another on every turn, with no way
-    // out. A good read in between resets the count. After a single failure,
-    // the next turn retires this sandbox for the mismatch (it would be anyway:
-    // it folded no connectors), and the fresh spawn folds the set once the read
-    // works again. A set past the agent's cap is cleared the same way (a
-    // restart already holds its slot).
+    // it (Review Focus 3). A set past the agent's cap is cleared the same way
+    // (a restart already holds its slot). Not when the connectors couldn't be
+    // read (`connectors:list-effective` threw, TASK-1234): then nobody knows
+    // the set is gone, so it stays on and this sandbox opens without it. That
+    // keep holds for ONE failed read in a row: a second one clears the set
+    // ('connectors-read-failed-again'). A read that fails every time usually
+    // comes from stored data (a corrupt connector row, say), and keeping the
+    // set would retire the sandbox and cold-start another on every turn, with
+    // no way out. A good read in between resets the count. After a single
+    // failure, the next turn retires this sandbox for the mismatch. It would be
+    // retired anyway once the read works at that routing, since it folded no
+    // connectors; with a persistent failure that retire is the one extra cold
+    // start the bound accepts. The fresh spawn folds the set once the read
+    // works again.
     // `offeredServiceSets` is what the tools offer from this sandbox.
     const offeredServiceSets = onDemandServicesEnabled ? listServiceSets(connectorSignIn.kept) : [];
     let serviceSet = selectServiceSet(offeredServiceSets, conversationServiceSet);
@@ -5814,12 +5816,16 @@ export function createOrchestrator(
       // open (R32): otherwise every later turn fails the same way, with no
       // sandbox to call stop_services from. The next turn opens without it;
       // the agent can ask again. The hiccup case, a failed connector read,
-      // never reaches this catch: it keeps the set ('connectors-read-failed',
-      // above; TASK-1234). One narrow exception is accepted: `refAbsent`
-      // (connector-union.ts) treats a `credentials:has` fault as "not absent",
-      // so a connector that isn't signed in can be kept for one spawn. If its
-      // services collide with the set's, this clears the set over what was a
-      // transient fault. It takes a hidden misconfiguration to get there. If a
+      // never clears the set here (`serviceSet` was nulled above): it keeps the
+      // set ('connectors-read-failed', above; TASK-1234). Two narrow exceptions
+      // are accepted, both of the same kind: a connector that isn't signed in
+      // is kept for one spawn over a transient fault, so its services can
+      // collide with the set's and this clears the set over that fault.
+      // (1) `refAbsent` (connector-union.ts) treats a `credentials:has` fault
+      // as "not absent". (2) On unattended turns,
+      // `skipConnectorsNeedingReconnect` (connector-union.ts) keeps a
+      // needs-reconnect connector when its status batch faults or hits its 2 s
+      // timeout. It takes a hidden misconfiguration to get there. If a
       // `services:validate` that does I/O is ever registered, a thrown call
       // says nothing about the set, and this must stop clearing on it.
       if (serviceSet !== null && ctx.conversationId !== undefined) {
