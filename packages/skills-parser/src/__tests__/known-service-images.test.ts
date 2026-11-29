@@ -198,11 +198,72 @@ describe('fitKnownImage', () => {
 
     const env = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`K${i}`, 'v']));
     expectNoFit({ ...base, image: 'postgres:17', writablePaths: PG_FOLDERS, env: env(32) });
+    // Moving a PGDATA the file already set adds no entry, so a full env still fits.
+    expect(
+      fitKnownImage({ ...base, image: 'postgres:17', env: { ...env(31), PGDATA: '/srv/pg' } }).env,
+    ).toStrictEqual({ ...env(31), ...PG });
     // PGDATA as the 32nd entry still fits.
     expect(fitKnownImage({ ...base, image: 'postgres:17', writablePaths: PG_FOLDERS, env: env(31) }).env).toStrictEqual({
       ...env(31),
       ...PG,
     });
+  });
+
+  it('never leaves PGDATA on a mount root: a folder mounted at our usual PGDATA goes one deeper', () => {
+    const DEEP = { PGDATA: '/var/lib/postgresql/data/pgdata/pgdata' };
+    // The "volume at PGDATA" copy-paste shape, with PGDATA set and unset.
+    for (const env of [{ PGDATA: '/var/lib/postgresql/data/pgdata' }, {}]) {
+      expect(
+        fitKnownImage({ ...base, image: 'postgres:17', writablePaths: ['/var/lib/postgresql/data/pgdata'], env }),
+      ).toStrictEqual({
+        add: ['/var/run/postgresql'],
+        env: DEEP,
+        addition: { writablePaths: ['/var/run/postgresql'], env: DEEP, why: expect.any(String) },
+      });
+    }
+    // Nested mounts: PGDATA is the inner mount root, so it isn't kept.
+    expect(
+      fitKnownImage({
+        ...base,
+        image: 'postgres:17',
+        writablePaths: ['/var/lib/postgresql/data', '/var/lib/postgresql/data/pgdata'],
+        env: { PGDATA: '/var/lib/postgresql/data/pgdata' },
+      }).env,
+    ).toStrictEqual(DEEP);
+  });
+
+  it('counts the /tmp every service gets as a folder PGDATA may sit in', () => {
+    const env = { PGDATA: '/tmp/pgdata' };
+    const fit = fitKnownImage({ ...base, image: 'postgres:17', env });
+    expect(fit.add).toEqual(['/var/run/postgresql']);
+    expect(fit.env).toBe(env);
+    // The same as writing /tmp out.
+    expect(fitKnownImage({ ...base, image: 'postgres:17', writablePaths: ['/tmp'], env }).env).toBe(env);
+    // /tmp itself is a mount root.
+    expect(fitKnownImage({ ...base, image: 'postgres:17', env: { PGDATA: '/tmp' } }).env).toStrictEqual(PG);
+  });
+
+  it('the PGDATA it ends with is strictly inside a writable folder and is none of them', () => {
+    const cases: Array<Pick<KnownImageInput, 'writablePaths' | 'env'>> = [
+      { writablePaths: [], env: {} },
+      { writablePaths: ['/var/lib/postgresql/data'], env: {} },
+      { writablePaths: ['/var/lib/postgresql'], env: {} },
+      { writablePaths: ['/var/lib/postgresql/data/pgdata'], env: {} },
+      { writablePaths: ['/var/lib/postgresql/data/pgdata'], env: { PGDATA: '/var/lib/postgresql/data/pgdata' } },
+      { writablePaths: ['/var/lib/postgresql/data', '/var/lib/postgresql/data/pgdata'], env: {} },
+      { writablePaths: ['/data/postgres'], env: { PGDATA: '/data/postgres' } },
+      { writablePaths: ['/data/postgres'], env: { PGDATA: '/data/postgres/db' } },
+      { writablePaths: [], env: { PGDATA: '/srv/pg' } },
+      { writablePaths: [], env: { PGDATA: '/tmp' } },
+      { writablePaths: [], env: { PGDATA: 'relative/pg' } },
+    ];
+    for (const c of cases) {
+      const fit = fitKnownImage({ ...base, image: 'postgres:17', ...c });
+      const folders = [...c.writablePaths, ...fit.add, '/tmp'];
+      const pgdata = fit.env['PGDATA']!;
+      expect(folders, JSON.stringify(c)).not.toContain(pgdata);
+      expect(folders.some((f) => pgdata.startsWith(f + '/')), JSON.stringify(c)).toBe(true);
+    }
   });
 
   it('a PGDATA next to a writable folder, sharing its prefix, is not inside it', () => {

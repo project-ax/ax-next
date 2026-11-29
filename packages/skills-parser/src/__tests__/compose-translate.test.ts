@@ -884,6 +884,24 @@ services:
     expect(r.added[0]!.writablePaths).toEqual(['/var/run/postgresql']);
   });
 
+  it('a volume mounted at PGDATA itself gets PGDATA one folder deeper, never on the mount root', () => {
+    // The copy-pasted "PGDATA + a volume at PGDATA" shape. A mount root is
+    // owned by root, so initdb can't chmod it.
+    const r = translateComposeToServices(`
+services:
+  db:
+    image: ${PINNED}
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes: ["db-data:/var/lib/postgresql/data/pgdata"]
+`);
+    if (!r.ok) throw new Error(r.error);
+    const svc = r.services[0] ?? r.invalid[0]!.draft!;
+    expect(svc.writablePaths).toEqual(['/var/lib/postgresql/data/pgdata', '/var/run/postgresql', '/tmp']);
+    expect(svc.env.PGDATA).toBe('/var/lib/postgresql/data/pgdata/pgdata');
+    expect(r.added[0]!.env).toEqual({ PGDATA: '/var/lib/postgresql/data/pgdata/pgdata' });
+  });
+
   it('additions are reported in start order, only for services that import', () => {
     const r = translateComposeToServices(`
 services:
