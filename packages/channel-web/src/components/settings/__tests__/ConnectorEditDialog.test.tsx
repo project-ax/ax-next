@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { LegacyConnectorEditDialog as ConnectorEditDialog } from '../LegacyConnectorEditDialog';
 import * as connectorsLib from '@/lib/connectors';
 import * as credentialsLib from '@/lib/credentials';
@@ -469,6 +469,39 @@ describe('ConnectorEditDialog', () => {
     expect(screen.getAllByText(/volumes/).length).toBeGreaterThan(0);
   });
 
+  it('pasting a postgres compose shows what we added', async () => {
+    render(
+      <ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />,
+    );
+    await screen.findByLabelText(/service name/i);
+    fireEvent.change(screen.getByLabelText(/paste a docker-compose/i), {
+      target: { value: `services:\n  db:\n    image: ${PINNED}\n    ports: ["5432:5432"]\n` },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /add services from this file/i }));
+    const title = await screen.findByText(/we added folders these services need/i);
+    // The service inputs echo the same paths, so look inside the notice only.
+    const notice = within(title.parentElement!);
+    expect(notice.getByText('/var/run/postgresql')).toBeInTheDocument();
+    expect(notice.getByText('PGDATA=/var/lib/postgresql/data/pgdata')).toBeInTheDocument();
+  });
+
+  it('a compose with no known image shows no added notice', async () => {
+    render(
+      <ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />,
+    );
+    await screen.findByLabelText(/service name/i);
+    fireEvent.change(screen.getByLabelText(/paste a docker-compose/i), {
+      target: {
+        value: `services:\n  x:\n    image: docker.io/library/unknown@sha256:${'d'.repeat(64)}\n`,
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /add services from this file/i }));
+    await waitFor(() =>
+      expect(screen.getAllByDisplayValue(/unknown@sha256:/).length).toBeGreaterThan(0),
+    );
+    expect(screen.queryByText(/we added folders/i)).toBeNull();
+  });
+
   it('an un-pinned image is pinned for you and shown as locked', async () => {
     const pin = vi.spyOn(connectorsLib, 'pinImages').mockResolvedValue([
       { image: 'redis:7', pinned: `redis@sha256:${'c'.repeat(64)}` },
@@ -692,7 +725,13 @@ describe('ConnectorEditDialog', () => {
     await waitFor(() => expect(connectorsLib.createConnector).toHaveBeenCalled());
     const body = vi.mocked(connectorsLib.createConnector).mock.calls[0]![0];
     expect(body.capabilities.services).toEqual([
-      expect.objectContaining({ name: 'db', image: PINNED, ports: [5432], env: {} }),
+      expect.objectContaining({
+        name: 'db',
+        image: PINNED,
+        ports: [5432],
+        env: { PGDATA: '/var/lib/postgresql/data/pgdata' },
+        writablePaths: ['/var/lib/postgresql/data', '/var/run/postgresql', '/tmp'],
+      }),
     ]);
   });
 

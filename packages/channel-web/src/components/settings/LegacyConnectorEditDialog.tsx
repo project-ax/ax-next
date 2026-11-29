@@ -36,7 +36,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { X, ChevronDown } from 'lucide-react';
-import type { ComposeDrop, ComposeInvalid } from '@ax/skills-parser';
+import type { ComposeAddition, ComposeDrop, ComposeInvalid } from '@ax/skills-parser';
 import {
   getConnector,
   createConnector,
@@ -197,7 +197,7 @@ const NO_PROFILE = '__none__';
  * brings alongside the sandbox (a database, a cache, …). Paste a
  * docker-compose.yml to translate (curated: host mounts / privileged / cap_add /
  * network_mode:host / socket mounts are DROPPED and reported, un-pinned images
- * flagged) or add/edit services by hand. Composes shadcn `Card` / `Alert` /
+ * flagged, and the folders well-known images write are ADDED and reported) or add/edit services by hand. Composes shadcn `Card` / `Alert` /
  * `Button` / `Input` / `Label` / `Textarea` + semantic tokens (invariant #6).
  */
 function ServicesSection({
@@ -219,6 +219,7 @@ function ServicesSection({
   const seq = useRef(0);
   const [compose, setCompose] = useState('');
   const [drops, setDrops] = useState<ComposeDrop[]>([]);
+  const [added, setAdded] = useState<ComposeAddition[]>([]);
   const [invalid, setInvalid] = useState<ComposeInvalid[]>([]);
   const [profiles, setProfiles] = useState<string[]>([]);
   const [composeError, setComposeError] = useState<string | null>(null);
@@ -264,6 +265,7 @@ function ServicesSection({
     if (!result.ok) {
       setComposeError(composeErrorMessage(result.error));
       setDrops([]);
+      setAdded([]);
       setInvalid([]);
       return;
     }
@@ -284,6 +286,7 @@ function ServicesSection({
       composePasted: true,
     }));
     setDrops(result.drops);
+    setAdded(result.added);
     // Tag-only images are handled by pinning; what's left here is a real problem.
     setInvalid(result.invalid.filter((iv) => iv.draft === undefined));
     setProfiles(result.profiles);
@@ -440,6 +443,35 @@ function ServicesSection({
             Skipped: {form.appServices.map((a) => a.service).join(', ')}. They use
             your own code, so we didn’t save them as services. The agent can run
             them inside its sandbox instead.
+          </Notice>
+        )}
+
+        {/* TASK-1241 — what we added because a known image writes there. */}
+        {added.length > 0 && (
+          <Notice tone="info" title="We added folders these services need">
+            <Stack gap="sm">
+              <Text role="meta">
+                Services run on a read-only disk here, so every folder a service
+                writes to has to be listed. We know what these images need, so we
+                added it. Each folder starts empty and goes away with the sandbox.
+              </Text>
+              {added.map((a) => (
+                <Stack key={a.service} gap="xs">
+                  <Text role="body-strong">{a.service}</Text>
+                  {a.writablePaths.map((path) => (
+                    <Text key={path} role="code">
+                      {path}
+                    </Text>
+                  ))}
+                  {Object.entries(a.env ?? {}).map(([k, v]) => (
+                    <Text key={k} role="code">
+                      {`${k}=${v}`}
+                    </Text>
+                  ))}
+                  <Text role="caption">{a.why}</Text>
+                </Stack>
+              ))}
+            </Stack>
           </Notice>
         )}
 

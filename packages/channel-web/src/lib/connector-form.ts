@@ -33,6 +33,7 @@
 import {
   findServiceSetClash,
   translateComposeToServices,
+  type ComposeAddition,
   type ComposeAppService,
   type ServiceSetClash,
   type ComposeDrop,
@@ -634,23 +635,23 @@ export const STARTER_SERVICE_EXAMPLES: readonly StarterServiceExample[] = [
   },
 ];
 
-// Postgres/Redis are obvious next candidates, but a real digest can't be derived
-// without pulling the registry, and a made-up sha256 would resolve to nothing — so
-// we ship only the two examples we actually proved (Mongo + Kafka-native) rather
-// than fabricate pins. Pasting your own docker-compose.yml (with real digests) is
-// the supported path for everything else; the approval wall is the curation point.
+// Postgres and Redis come in through the Compose paste, where the importer adds
+// the folders they write (TASK-1241). A starter chip for either still needs a
+// digest proven on a real cluster, and a made-up sha256 would resolve to nothing,
+// so we ship only the two examples we actually proved (Mongo + Kafka-native).
 
 /** The outcome of pasting a compose file into the form. `ok:false` carries a
  *  human-readable reason the paste was unusable (not YAML / a dependency cycle /
  *  an undefined dependency / no services). `ok:true` carries the new form
  *  (services REPLACED, not appended, so a re-paste is idempotent), what we
- *  removed (`drops`), what still needs a digest (`invalid`), and every profile
+ *  removed (`drops`), what we added (`added`), what still needs a digest (`invalid`), and every profile
  *  named in the file (`profiles`) for the picker. */
 export type ApplyComposeResult =
   | {
       ok: true;
       form: ConnectorFormState;
       drops: ComposeDrop[];
+      added: ComposeAddition[];
       invalid: ComposeInvalid[];
       profiles: string[];
     }
@@ -683,6 +684,7 @@ export function applyComposeToForm(
       composePasted: true,
     },
     drops: r.drops,
+    added: r.added,
     invalid: r.invalid,
     profiles: r.profiles,
   };
