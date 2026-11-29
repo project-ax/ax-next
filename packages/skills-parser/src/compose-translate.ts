@@ -366,7 +366,7 @@ const DATA_TARGET_RE = /^\/(?:var\/lib|data)(?:\/|$)/;
  * as data; its bind is still dropped and reported.
  */
 function looksLikeSource(source: string, target: string | undefined): boolean {
-  const last = source.split('/').filter((s) => s !== '').at(-1) ?? '.';
+  const last = source.split('/').filter((s) => s !== '' && s !== '.').at(-1) ?? '.';
   if (last === '.' || last === '..') return true; // the project itself, wherever it lands
   if (target !== undefined && DATA_TARGET_RE.test(target)) return false; // that service's data
   if (last.startsWith('.')) return false; // hidden: config or state (.env, .config)
@@ -541,6 +541,9 @@ export function translateComposeToServices(
   const firstRead = new WeakMap<object, { name: string; selected: boolean }>();
   /** Second names for a mapping, in declaration order: `of` is the first name. */
   const aliases: Array<{ name: string; of: string }> = [];
+  /** Services the descriptor refused for their NAME (not their contents): a
+   *  second name for the same mapping must not inherit that refusal. */
+  const nameRefused = new Set<string>();
   // One list aliased into many services repeats the same path strings, so the
   // schema verdict is cached per distinct string for this translation.
   const pathVerdicts = new Map<string, boolean>();
@@ -680,27 +683,34 @@ export function translateComposeToServices(
       });
     } else {
       const first = result.error.issues[0];
+      // A zod path can carry an untrusted key (an env name), so it is echoed bounded.
+      if (first?.path[0] === 'name') nameRefused.add(name);
       invalid.push({
         name,
         image,
-        reason: first ? `${first.path.join('.') || 'descriptor'}: ${first.message}` : 'invalid descriptor',
+        reason: first ? `${echoValue(first.path.join('.')) || 'descriptor'}: ${first.message}` : 'invalid descriptor',
       });
     }
   }
 
   // A second name for a mapping takes its first name's outcome: the app stays
-  // the app (so a dependency on it is dropped, not refused), a refused service
-  // stays refused for the same reason, and an importable one is reported so
-  // the author can give it its own entry. Map lookups only: O(1) per alias.
+  // the app (so a dependency on it is dropped, not refused), a service refused
+  // for its contents stays refused for the same reason (echoed bounded, so N
+  // aliases can't copy a long reason N times), and an importable one, or one
+  // refused only for its name, is reported so the author can give it its own
+  // entry. Map lookups only: O(1) per alias.
   const appReason = new Map(appServices.map((a) => [a.service, a.reason]));
   const refusedReason = new Map(invalid.map((i) => [i.name, i.reason]));
   for (const a of aliases) {
     const of = `"${echoValue(a.of) ?? ''}"`;
     const app = appReason.get(a.of);
-    const refused = refusedReason.get(a.of);
+    const refused = nameRefused.has(a.of) ? undefined : refusedReason.get(a.of);
     if (app !== undefined) appServices.push({ service: a.name, reason: app });
     else if (refused !== undefined) {
-      invalid.push({ name: a.name, reason: `a YAML alias of ${of}, which can't be imported either (${refused})` });
+      invalid.push({
+        name: a.name,
+        reason: `a YAML alias of ${of}, which can't be imported either (${echoValue(refused) ?? ''})`,
+      });
     } else invalid.push({ name: a.name, reason: `a YAML alias of ${of}; give it its own entry to import it` });
   }
 

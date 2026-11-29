@@ -670,6 +670,30 @@ services:
     expect(bad2?.reason).toMatch(/^a YAML alias of "bad", which can't be imported either \(environment values/);
   });
 
+  it('an alias copies a refusal bounded, and never inherits a refusal of its first name\'s NAME', () => {
+    const longKey = 'K'.repeat(5000);
+    let yaml = `services:\n  a: &x\n    image: ${PINNED}\n    environment: { ${longKey}: v }\n`;
+    for (let i = 0; i < 50; i++) yaml += `  b${i}: *x\n`;
+    const r = translateComposeToServices(yaml);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.invalid).toHaveLength(51);
+    // Every reason is bounded, so 50 aliases don't copy a 5000-char key 50 times.
+    for (const i of r.invalid) expect(i.reason.length).toBeLessThan(400);
+    expect(r.invalid[1]!.reason).toMatch(/^a YAML alias of "a", which can't be imported either \(/);
+
+    // `Web` is refused for its name; `web` is a fine name for the same mapping.
+    const named = translateComposeToServices(`
+services:
+  Web: &x
+    image: ${PINNED}
+  web: *x
+`);
+    if (!named.ok) throw new Error(named.error);
+    expect(named.invalid.find((i) => i.name === 'web')?.reason).toBe(
+      'a YAML alias of "Web"; give it its own entry to import it',
+    );
+  });
+
   it('checks each distinct writable path once, however many services share the list', () => {
     // One list aliased into many services repeats the same strings. A schema
     // parse per entry made a 2000-path list in 1200 services (~59 KB) take
@@ -680,11 +704,15 @@ services:
     for (let i = 0; i < n; i++) yaml += `  s${i}: {image: "x@sha256:${'a'.repeat(64)}", tmpfs: *a}\n`;
     const parse = vi.spyOn(WritablePathSchema, 'safeParse');
     try {
-      const r = translateComposeToServices(yaml);
-      if (!r.ok) throw new Error(r.error);
-      expect(r.services).toHaveLength(n);
-      expect(r.services[0]!.writablePaths).toEqual(['/run', '/tmp']);
-      expect(parse).toHaveBeenCalledTimes(k + 1);
+      // Twice: the cache is per translation, so a cache shared across
+      // translations would undercount here, whatever ran before this test.
+      for (let round = 0; round < 2; round++) {
+        const r = translateComposeToServices(yaml);
+        if (!r.ok) throw new Error(r.error);
+        expect(r.services).toHaveLength(n);
+        expect(r.services[0]!.writablePaths).toEqual(['/run', '/tmp']);
+      }
+      expect(parse).toHaveBeenCalledTimes(2 * (k + 1));
     } finally {
       parse.mockRestore();
     }
@@ -776,13 +804,17 @@ services:
   tool:
     image: ${PINNED}
     volumes: ["../:/var/lib/app"]
+  pg:
+    image: ${PINNED}
+    volumes: ["./pgdata/.:/var/lib/postgresql/data"]
 `);
     if (!r.ok) throw new Error(r.error);
     expect(r.appServices).toEqual([
       { service: 'docs', reason: 'mounts-source' },
       { service: 'tool', reason: 'mounts-source' },
     ]);
-    expect(r.services).toEqual([]);
+    // A trailing `/.` names the folder before it, not the project root.
+    expect(r.services.map((s) => s.name)).toEqual(['pg']);
   });
 
   it('a service with build: is the app even without a bind mount', () => {
