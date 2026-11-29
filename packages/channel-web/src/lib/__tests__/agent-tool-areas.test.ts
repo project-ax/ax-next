@@ -37,6 +37,14 @@ describe('groupAgentTools', () => {
     ]);
   });
 
+  it('hides the dev-services tools, which the orchestrator offers by itself (TASK-1243)', () => {
+    const catalog = {
+      ...PROD_TOOL_CATALOG,
+      tools: [...PROD_TOOL_CATALOG.tools, 'restart_with_services', 'stop_services'],
+    };
+    expect(groupAgentTools(catalog).map((a) => a.id)).toEqual(['basics', 'routines', 'memory', 'web', 'sharing']);
+  });
+
   it('omits empty areas', () => {
     const areas = groupAgentTools({ tools: ['routine_get'], builtins: ['Bash'] });
     expect(areas.map((a) => a.id)).toEqual(['basics', 'routines']);
@@ -48,6 +56,10 @@ describe('unknownTools', () => {
     expect(
       unknownTools(['Bash', 'routines', 'routine_create', 'search_catalog', 'bash', 'read_file', 'routines'], ok),
     ).toEqual(['routines', 'bash', 'read_file']);
+  });
+
+  it('a saved dev-services tool is known even where this boot has none (TASK-1243)', () => {
+    expect(unknownTools(['restart_with_services', 'stop_services'], ok)).toEqual([]);
   });
 
   it('proves nothing while loading or after a failed read', () => {

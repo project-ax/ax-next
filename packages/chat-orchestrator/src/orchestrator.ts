@@ -99,7 +99,9 @@ import {
 } from './service-sets.js';
 import {
   RESTART_REFUSALS,
+  RESTART_WITH_SERVICES,
   STOP_RESULTS,
+  STOP_SERVICES,
   alreadyOnRefusal,
   atCapRefusal,
   parseRestartInput,
@@ -1846,6 +1848,26 @@ export function withBrokerDefaults(
 // Mirrored in packages/channel-web/src/lib/agent-tool-areas.ts AUTOMATIC_TOOLS (hidden from the agent form's picker because the orchestrator adds them).
 const UPDATE_IDENTITY_TOOL = 'update_identity';
 const COMPLETE_BOOTSTRAP_TOOL = 'complete_bootstrap';
+
+/**
+ * The tools the orchestrator adds to a session by itself when they apply,
+ * whatever the agent's own tool list says: the broker tools and, on a routine
+ * run, the routine-run tools (withBrokerDefaults), the identity tools
+ * (identityToolScope) and the dev-services tools (service-tools.ts
+ * serviceToolScope). Ticking one in the agent form changes nothing, so
+ * @ax/channel-web's picker hides them (AUTOMATIC_TOOLS), and its
+ * orchestrator-scoped-tools contract test checks the two lists match. A new
+ * session-open rule that adds a tool lists it here. Not outsiderToolScope's:
+ * those are pickable and only hidden on an outsider's turn.
+ */
+export const ORCHESTRATOR_SCOPED_TOOLS: readonly string[] = Object.freeze([
+  ...ALWAYS_ON_BROKER_TOOLS,
+  ...ROUTINE_RUN_TOOLS,
+  UPDATE_IDENTITY_TOOL,
+  COMPLETE_BOOTSTRAP_TOOL,
+  RESTART_WITH_SERVICES,
+  STOP_SERVICES,
+]);
 
 /**
  * Which identity tools a session is offered, computed at session-open
