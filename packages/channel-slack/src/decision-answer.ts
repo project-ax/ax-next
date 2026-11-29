@@ -410,7 +410,9 @@ function startFollowing(
  * Bind the continuation's id to the conversation's live session, as
  * channel-web's approve route does (`bindContinuationTurn`): read the
  * prompt's own conversation back for its user (`conversations:get`), then
- * `conversations:bind-session` with the session it names. No live session
+ * `conversations:bind-session` with the session it names, as a
+ * compare-and-set over that session (TASK-1256): a newer request that bound
+ * its own session in between keeps the row, logged at info. No live session
  * (the agent went away inside the undo window), or none this can read:
  * nothing is bound. Without either hook nothing is read or bound. Both calls
  * run on `ctx`, the prompt's user, and bind-session writes only the row of
@@ -434,10 +436,20 @@ function startBinding(
     const conversation = isRecord(read) ? read['conversation'] : undefined;
     const sessionId = isRecord(conversation) ? conversation['activeSessionId'] : undefined;
     if (typeof sessionId !== 'string' || sessionId.length === 0) return;
-    await bus.call<{ conversationId: string; sessionId: string; reqId: string }, unknown>(BIND, ctx, {
-      conversationId: prompt.conversationId,
-      sessionId,
-      reqId,
-    });
+    try {
+      await bus.call<
+        { conversationId: string; sessionId: string; reqId: string; expectedSessionId: string },
+        unknown
+      >(BIND, ctx, {
+        conversationId: prompt.conversationId,
+        sessionId,
+        reqId,
+        expectedSessionId: sessionId,
+      });
+    } catch (err) {
+      if (!(err instanceof PluginError && err.code === 'conflict')) throw err;
+      // A newer request bound its own session between the read and the bind: it keeps the row.
+      ctx.logger.info('conversation_bind_kept_newer', { site: 'slack-decision-continuation', sessionId });
+    }
   })().catch((err: unknown) => failed('bind', logCode(err)));
 }

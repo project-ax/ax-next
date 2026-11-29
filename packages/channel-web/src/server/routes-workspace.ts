@@ -6144,7 +6144,10 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
    * TASK-278 — bind the scheduled continuation turn as the conversation's
    * live reqId, so the open thread's `GET /api/chat/stream/<id>` resolves.
    *
-   * Read-then-bind, both best-effort. A missing producer, a dead session
+   * Read-then-bind, both best-effort. The bind is a compare-and-set over the
+   * session just read (TASK-1256): a newer request that bound its own session
+   * in between keeps the row, logged at info, and this answers null. A
+   * missing producer, a dead session
    * (`activeSessionId` null — the agent went away between delivery and this
    * read), or a failed bind answers null: the approval stands either way and
    * the turn runs dark exactly as before. Single attempt, no retry budget —
@@ -6182,15 +6185,27 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
         userId,
       });
       if (md.activeSessionId === null) return null;
-      await bus.call(
-        'conversations:bind-session',
-        ownerCtx,
-        {
-          conversationId: stored.conversationId,
+      try {
+        await bus.call(
+          'conversations:bind-session',
+          ownerCtx,
+          {
+            conversationId: stored.conversationId,
+            sessionId: md.activeSessionId,
+            reqId: streamReqId,
+            expectedSessionId: md.activeSessionId,
+          },
+        );
+      } catch (err) {
+        if (!(err instanceof PluginError && err.code === 'conflict')) throw err;
+        // A newer request bound its own session between the read and the
+        // bind: it keeps the row, and this id has nothing to stream under.
+        initCtx.logger.info('conversation_bind_kept_newer', {
+          site: 'workspace-continuation',
           sessionId: md.activeSessionId,
-          reqId: streamReqId,
-        },
-      );
+        });
+        return null;
+      }
       return streamReqId;
     } catch (err) {
       initCtx.logger.warn('workspace_continuation_bind_failed', {

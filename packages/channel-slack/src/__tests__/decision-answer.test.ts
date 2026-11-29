@@ -687,7 +687,13 @@ describe("Allow binds the continuation it follows to the conversation, as the we
     const minted = f.approves[0]!.input['continuationReqId'];
     expect(f.convGets.map((c) => c.input)).toEqual([{ conversationId: 'conv_mel_support', userId: 'usr_mel' }]);
     expect(f.convGets[0]!.ctx.userId).toBe('usr_mel');
-    expect(f.binds[0]!.input).toEqual({ conversationId: 'conv_mel_support', sessionId: 'sess_warm', reqId: minted });
+    // TASK-1256: a compare-and-set over the session just read, so a newer request's own binding is never overwritten.
+    expect(f.binds[0]!.input).toEqual({
+      conversationId: 'conv_mel_support',
+      sessionId: 'sess_warm',
+      reqId: minted,
+      expectedSessionId: 'sess_warm',
+    });
     // bind-session scopes on ctx.userId: the prompt's user binds their own row, nobody else's.
     expect(f.binds[0]!.ctx.userId).toBe('usr_mel');
     // The thread was already following when the binding read the row.
@@ -756,6 +762,29 @@ describe("Allow binds the continuation it follows to the conversation, as the we
         { installId: INSTALL_ID, kind: 'decision', stage: 'bind', code: 'store-unavailable' },
       ]),
     );
+  });
+
+  it('S6: a newer request bound the conversation between the read and the bind: its binding stays, logged at info, not as a failure (TASK-1256)', async () => {
+    const f = fake({
+      conversations: {
+        bind: () => {
+          throw new PluginError({ code: 'conflict', plugin: 'fake-conversations', message: 'no longer bound' });
+        },
+      },
+    });
+
+    const answer = await f.click('allow');
+
+    expect(answer).toEqual({ line: COPY.decisionAllowed, settle: true });
+    expect(f.follows).toHaveLength(1);
+    await vi.waitFor(() =>
+      expect(f.logged('conversation_bind_kept_newer')).toEqual([
+        { site: 'slack-decision-continuation', sessionId: 'sess_warm' },
+      ]),
+    );
+    expect(f.binds).toHaveLength(1);
+    expect(f.lines.filter((l) => l.level === 'warn')).toEqual([]);
+    expect(f.lines.find((l) => l.msg === 'conversation_bind_kept_newer')?.level).toBe('info');
   });
 
   it.each(['conversations:get', 'conversations:bind-session'])(
