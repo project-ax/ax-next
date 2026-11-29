@@ -2186,7 +2186,11 @@ describe('TASK-1234: a hiccup keeps the set; a failure that would repeat clears 
     await t.endSegment('s-1', 'conv-1', 'req-1');
     await waitFor(() => t.notes().length === 1, 'the host note');
     expect(t.opens[1]!.services).toBeUndefined();
-    expect(t.notes()[0]!.entry.note).toContain('no longer available');
+    // The set is kept, not gone: the note says the connectors couldn't be read.
+    const note = t.notes()[0]!.entry.note as string;
+    expect(note).toContain("couldn't be read");
+    expect(note).toContain('keeps the set');
+    expect(note).not.toContain('no longer available');
     await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
     expect(await p1).toEqual({ kind: 'complete', messages: [] });
     expect(t.setServiceSetCalls.map((c) => c.serviceSet)).toEqual(['e2e']);

@@ -84,6 +84,7 @@ import {
 } from './agent-limits.js';
 import {
   SAFE_NAME_RE,
+  SERVICE_SET_READ_FAILED_NOTE,
   SERVICE_SET_UNAVAILABLE_NOTE,
   markServiceSetKept,
   ServiceRestartBook,
@@ -6454,7 +6455,12 @@ export function createOrchestrator(
             restart !== undefined
               ? {
                   type: 'host-note',
-                  note: serviceSet !== null ? buildServicesNote(serviceSet) : SERVICE_SET_UNAVAILABLE_NOTE,
+                  note:
+                    serviceSet !== null
+                      ? buildServicesNote(serviceSet)
+                      : serviceSetDropped === 'connectors-read-failed'
+                        ? SERVICE_SET_READ_FAILED_NOTE
+                        : SERVICE_SET_UNAVAILABLE_NOTE,
                   reqId: ctx.reqId,
                 }
               : {

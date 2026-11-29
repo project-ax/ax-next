@@ -94,6 +94,17 @@ export const SERVICE_SET_UNAVAILABLE_NOTE =
   'here. Tell the person the services could not be started, then continue where you left off.';
 
 /**
+ * TASK-1234 — the note when the new sandbox has no set because the connectors
+ * couldn't be read just now. The conversation keeps the set, so the next
+ * sandbox starts it again.
+ */
+export const SERVICE_SET_READ_FAILED_NOTE =
+  "You're in a new sandbox, but its connectors couldn't be read just now, so it runs without " +
+  'services this time. Files you did not save before the restart are gone; the conversation is all ' +
+  'here. The conversation keeps the set, and the next message\'s sandbox starts it again. Tell the ' +
+  'person the services could not be started this time, then continue where you left off.';
+
+/**
  * The system-prompt line telling the agent which sets it can start (spec §3.2:
  * "its description lists the agent's service sets"). The tool's description is
  * the same for every agent, so the per-agent list rides the prompt instead.
