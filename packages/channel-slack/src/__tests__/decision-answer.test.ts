@@ -687,7 +687,13 @@ describe("Allow binds the continuation it follows to the conversation, as the we
     const minted = f.approves[0]!.input['continuationReqId'];
     expect(f.convGets.map((c) => c.input)).toEqual([{ conversationId: 'conv_mel_support', userId: 'usr_mel' }]);
     expect(f.convGets[0]!.ctx.userId).toBe('usr_mel');
-    expect(f.binds[0]!.input).toEqual({ conversationId: 'conv_mel_support', sessionId: 'sess_warm', reqId: minted });
+    // TASK-1256: a compare-and-set over the session just read, so a newer request's own binding is never overwritten.
+    expect(f.binds[0]!.input).toEqual({
+      conversationId: 'conv_mel_support',
+      sessionId: 'sess_warm',
+      reqId: minted,
+      expectedSessionId: 'sess_warm',
+    });
     // bind-session scopes on ctx.userId: the prompt's user binds their own row, nobody else's.
     expect(f.binds[0]!.ctx.userId).toBe('usr_mel');
     // The thread was already following when the binding read the row.
@@ -756,6 +762,66 @@ describe("Allow binds the continuation it follows to the conversation, as the we
         { installId: INSTALL_ID, kind: 'decision', stage: 'bind', code: 'store-unavailable' },
       ]),
     );
+  });
+
+  /** A row the compare-and-set reads: a bind that expects any other session than `bound` conflicts and writes nothing; one with no expectation writes, as the real hook does. */
+  const casRow = (bound: string | null) => {
+    const written: Array<Record<string, unknown>> = [];
+    return {
+      written,
+      bind: (input: Record<string, unknown>) => {
+        if (input['expectedSessionId'] !== undefined && input['expectedSessionId'] !== bound) {
+          throw new PluginError({ code: 'conflict', plugin: 'fake-conversations', message: 'no longer bound' });
+        }
+        written.push(input);
+      },
+    };
+  };
+
+  it.each<[string, string | null]>([
+    ['a newer request bound its own session', 'sess_newer'],
+    ['the session ended', null],
+  ])(
+    'S6: the row no longer names the session read by the bind (%s): nothing is written over it, logged at info, not as a failure (TASK-1256)',
+    async (_name, bound) => {
+      const row = casRow(bound);
+      const f = fake({ conversations: { bind: row.bind } });
+
+      const answer = await f.click('allow');
+
+      expect(answer).toEqual({ line: COPY.decisionAllowed, settle: true });
+      expect(f.follows).toHaveLength(1);
+      await vi.waitFor(() =>
+        expect(f.logged('conversation_bind_kept_newer')).toEqual([
+          { site: 'slack-decision-continuation', installId: INSTALL_ID },
+        ]),
+      );
+      expect(f.binds).toHaveLength(1);
+      expect(row.written).toEqual([]);
+      expect(f.lines.filter((l) => l.level === 'warn')).toEqual([]);
+      expect(f.lines.find((l) => l.msg === 'conversation_bind_kept_newer')?.level).toBe('info');
+    },
+  );
+
+  it('S7: a conflict from the read is a failure, not a kept-newer row: logged by code, nothing bound (TASK-1256)', async () => {
+    const f = fake({
+      conversations: {
+        get: () => {
+          throw new PluginError({ code: 'conflict', plugin: 'fake-conversations', message: 'read conflict' });
+        },
+      },
+    });
+
+    const answer = await f.click('allow');
+
+    expect(answer).toEqual({ line: COPY.decisionAllowed, settle: true });
+    await vi.waitFor(() =>
+      expect(f.logged('slack_prompt_failed')).toEqual([
+        { installId: INSTALL_ID, kind: 'decision', stage: 'bind', code: 'conflict' },
+      ]),
+    );
+    expect(f.binds).toEqual([]);
+    expect(f.logged('conversation_bind_kept_newer')).toEqual([]);
   });
 
   it.each(['conversations:get', 'conversations:bind-session'])(

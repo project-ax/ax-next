@@ -30,8 +30,12 @@ import type { ContinuationRequest } from './turn.js';
  *     That binding is how the host sees the turn running: a skill Allow
  *     during it marks the session instead of ending it, the idle reaper
  *     holds off, and the cap's stop reaches it. @ax/conversations clears it
- *     when the turn ends. Best-effort and never awaited: a failure is logged
- *     (stage `bind`), and the turn runs unbound, as before.
+ *     when the turn ends. The bind is a compare-and-set over the session it
+ *     read (TASK-1256): if the row no longer names that session by then (a
+ *     newer request bound its own, or the session ended), the row stays as it is,
+ *     logged at info (`conversation_bind_kept_newer`), and the turn runs
+ *     unbound. Best-effort and never awaited: a failure is logged (stage
+ *     `bind`), and the turn runs unbound, as before.
  *   - Deny: `decisions:dismiss` for the prompt's user. decisions checks no
  *     ctx on it, so the gate is all that stands between a click and this
  *     call: the user id is the prompt's, never anything a click says.
@@ -64,7 +68,8 @@ import type { ContinuationRequest } from './turn.js';
  * prompt opens): nothing it started is still running by then.
  *
  * Logs (`slack_prompt_failed`) name the install, the kind, a stage and a
- * code: never an id, the subject, a reqId or an error's message.
+ * code: never an id, the subject, a reqId or an error's message. The one
+ * info line (`conversation_bind_kept_newer`) names only a site and the install.
  */
 
 export interface DecisionAnswerDeps {
@@ -410,7 +415,10 @@ function startFollowing(
  * Bind the continuation's id to the conversation's live session, as
  * channel-web's approve route does (`bindContinuationTurn`): read the
  * prompt's own conversation back for its user (`conversations:get`), then
- * `conversations:bind-session` with the session it names. No live session
+ * `conversations:bind-session` with the session it names, as a
+ * compare-and-set over that session (TASK-1256): if the row no longer names
+ * it by then (a newer request bound its own, or the session ended), it
+ * stays as it is, logged at info. No live session
  * (the agent went away inside the undo window), or none this can read:
  * nothing is bound. Without either hook nothing is read or bound. Both calls
  * run on `ctx`, the prompt's user, and bind-session writes only the row of
@@ -434,10 +442,24 @@ function startBinding(
     const conversation = isRecord(read) ? read['conversation'] : undefined;
     const sessionId = isRecord(conversation) ? conversation['activeSessionId'] : undefined;
     if (typeof sessionId !== 'string' || sessionId.length === 0) return;
-    await bus.call<{ conversationId: string; sessionId: string; reqId: string }, unknown>(BIND, ctx, {
-      conversationId: prompt.conversationId,
-      sessionId,
-      reqId,
-    });
+    try {
+      await bus.call<
+        { conversationId: string; sessionId: string; reqId: string; expectedSessionId: string },
+        unknown
+      >(BIND, ctx, {
+        conversationId: prompt.conversationId,
+        sessionId,
+        reqId,
+        expectedSessionId: sessionId,
+      });
+    } catch (err) {
+      if (!(err instanceof PluginError && err.code === 'conflict')) throw err;
+      // The row no longer names the session just read: a newer request bound its own, or the
+      // session ended. Either way the row stays as it is, and the turn runs unbound.
+      ctx.logger.info('conversation_bind_kept_newer', {
+        site: 'slack-decision-continuation',
+        installId: prompt.installId,
+      });
+    }
   })().catch((err: unknown) => failed('bind', logCode(err)));
 }

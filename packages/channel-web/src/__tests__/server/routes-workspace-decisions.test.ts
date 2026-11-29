@@ -22,7 +22,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { makeAgentContext, type AgentContext } from '@ax/core';
+import { PluginError, makeAgentContext, type AgentContext, type Logger } from '@ax/core';
 import { createHttpServerPlugin, type HttpServerPlugin } from '@ax/http-server';
 import { createTestHarness, type TestHarness } from '@ax/test-harness';
 import { registerWorkspaceRoutes } from '../../server/routes-workspace.js';
@@ -160,9 +160,11 @@ interface BootOpts {
   /** `conversations:get-metadata` mock. Absent = no producer (degraded). */
   metadata?: (input: { conversationId: string; userId: string }) => unknown;
   /** `conversations:bind-session` mock. Absent = no producer (degraded). */
-  bind?: (input: { conversationId: string; sessionId: string; reqId: string }) => unknown;
+  bind?: (input: { conversationId: string; sessionId: string; reqId: string; expectedSessionId?: string | null }) => unknown;
   /** Who `auth:require-user` says is asking. Default `u1`, whose row `STORED` is. */
   caller?: string;
+  /** The routes' init ctx. Default `initCtx` (its logger is the default one). */
+  init?: AgentContext;
   /** `agents:resolve`'s answer for `a1`. Default `{ id: 'a1', displayName: 'Inbox' }`. */
   agent?: Record<string, unknown>;
 }
@@ -182,7 +184,7 @@ interface Booted extends BootOpts {
   getInputs: Array<{ decisionId: string; userId: string }>;
   /** Every input `agents:resolve` was handed, in order. */
   resolveInputs: Array<{ agentId: string; userId: string }>;
-  binds: Array<{ conversationId: string; sessionId: string; reqId: string }>;
+  binds: Array<{ conversationId: string; sessionId: string; reqId: string; expectedSessionId?: string | null }>;
 }
 
 async function boot(opts: BootOpts = {}): Promise<Booted> {
@@ -254,7 +256,7 @@ async function boot(opts: BootOpts = {}): Promise<Booted> {
   }
   if (opts.bind !== undefined) {
     services['conversations:bind-session'] = async (_ctx: unknown, input: unknown) => {
-      const typed = input as { conversationId: string; sessionId: string; reqId: string };
+      const typed = input as { conversationId: string; sessionId: string; reqId: string; expectedSessionId?: string | null };
       binds.push(typed);
       return opts.bind!(typed);
     };
@@ -270,7 +272,7 @@ async function boot(opts: BootOpts = {}): Promise<Booted> {
     services['conversations:get'] = async () => ({conversation:opts.conversation ?? {userId:'u1',agentId:'a1'}});
   }
   const harness = await createTestHarness({ services, plugins: [http] });
-  await registerWorkspaceRoutes(harness.bus, initCtx);
+  await registerWorkspaceRoutes(harness.bus, opts.init ?? initCtx);
   return {
     harness,
     port: http.boundPort(),
@@ -593,8 +595,10 @@ describe('the decision routes over a real socket', () => {
     const minted = booted.approveInputs[0]!.continuationReqId;
     expect(minted).toMatch(/^req-/);
     expect(body.streamReqId).toBe(minted);
+    // TASK-1256: a compare-and-set over the session just read, so a newer
+    // request's own binding is never overwritten by this late bind.
     expect(booted.binds).toEqual([
-      { conversationId: 'c1', sessionId: 'sess-warm', reqId: minted },
+      { conversationId: 'c1', sessionId: 'sess-warm', reqId: minted, expectedSessionId: 'sess-warm' },
     ]);
   });
 
@@ -657,6 +661,85 @@ describe('the decision routes over a real socket', () => {
     const body = await postApprove(booted.port);
     expect(body.decision.id).toBe('d1');
     expect(body.streamReqId).toBeNull();
+  });
+
+  /** A logger that keeps what it was told. */
+  function capturingInit() {
+    const lines: Array<{ level: string; msg: string; fields: Record<string, unknown> }> = [];
+    const at = (level: string) => (msg: string, fields?: Record<string, unknown>) => {
+      lines.push({ level, msg, fields: { ...fields } });
+    };
+    const logger: Logger = { debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error'), child: () => logger };
+    return { lines, init: makeAgentContext({ sessionId: 'init', agentId: '@ax/channel-web', userId: 'system', logger }) };
+  }
+
+  const agentExecutes = (input: { continuationReqId: string }) => ({
+    decision: { ...STORED, status: 'executed', resolvedAt: '2026-08-21T11:00:00.000Z' },
+    executed: false,
+    path: 'agent-executes',
+    error: null,
+    pendingUntil: null,
+    streamReqId: input.continuationReqId,
+  });
+
+  it.each<[string, string | null]>([
+    ['a newer request bound its own session', 'sess-newer'],
+    ['the session ended', null],
+  ])(
+    'answers streamReqId null when the row no longer names the session read by the bind (%s): nothing is written over it, logged at info (TASK-1256)',
+    async (_name, bound) => {
+      const { lines, init } = capturingInit();
+      // The row as the compare-and-set sees it once the read is stale.
+      const written: unknown[] = [];
+      const booted = await boot({
+        init,
+        approve: agentExecutes,
+        metadata: () => ({ activeSessionId: 'sess-warm' }),
+        bind: (input) => {
+          // As the real hook: an absent or undefined expectation is an unconditional bind.
+          if (input.expectedSessionId !== undefined && input.expectedSessionId !== bound) {
+            throw new PluginError({ code: 'conflict', plugin: 'fake-conversations', message: 'no longer bound' });
+          }
+          written.push(input);
+        },
+      });
+      harness = booted.harness;
+
+      const body = await postApprove(booted.port);
+      expect(body.decision.id).toBe('d1');
+      // This id was never bound, so there is nothing of it to follow.
+      expect(body.streamReqId).toBeNull();
+      expect(booted.binds).toHaveLength(1);
+      expect(written).toEqual([]);
+      expect(lines.filter((l) => l.msg === 'conversation_bind_kept_newer')).toEqual([
+        {
+          level: 'info',
+          msg: 'conversation_bind_kept_newer',
+          fields: { site: 'workspace-continuation', sessionId: 'sess-warm', decisionId: 'd1', conversationId: 'c1' },
+        },
+      ]);
+      expect(lines.filter((l) => l.msg === 'workspace_continuation_bind_failed')).toEqual([]);
+    },
+  );
+
+  it('a conflict from the metadata read is a failure, not a kept-newer row: logged at warn, nothing bound (TASK-1256)', async () => {
+    const { lines, init } = capturingInit();
+    const booted = await boot({
+      init,
+      approve: agentExecutes,
+      metadata: () => {
+        throw new PluginError({ code: 'conflict', plugin: 'fake-conversations', message: 'read conflict' });
+      },
+      bind: () => undefined,
+    });
+    harness = booted.harness;
+
+    const body = await postApprove(booted.port);
+    expect(body.decision.id).toBe('d1');
+    expect(body.streamReqId).toBeNull();
+    expect(booted.binds).toEqual([]);
+    expect(lines.filter((l) => l.msg === 'workspace_continuation_bind_failed').map((l) => l.level)).toEqual(['warn']);
+    expect(lines.filter((l) => l.msg === 'conversation_bind_kept_newer')).toEqual([]);
   });
 
   it('answers streamReqId null with no conversations producer, and the approval still stands (TASK-278)', async () => {
