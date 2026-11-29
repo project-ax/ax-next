@@ -1,4 +1,5 @@
 import { load as yamlLoad, YAMLException } from 'js-yaml';
+import { fitKnownImage } from './known-service-images.js';
 import { ServiceDescriptorSchema, WritablePathSchema, type ServiceDescriptor } from './service-descriptor.js';
 import { checkServiceSetClashes } from './service-set-checks.js';
 
@@ -36,7 +37,10 @@ import { checkServiceSetClashes } from './service-set-checks.js';
 //     mount of a source DIRECTORY, or a `build:`, marks the service as the
 //     app (`appServices`) rather than infrastructure (A3: a single
 //     config-file bind, a hidden name like `.env`, or a bind into a data path
-//     like `./pgdata` doesn't).
+//     like `./pgdata` doesn't). For four well-known images
+//     (`known-service-images.ts`) the importer also adds the folders their own
+//     server writes, and Postgres's `PGDATA`, and reports each one in `added`;
+//     those paths are the table's constants, never a bind's source.
 //   - `js-yaml`'s default `load()` uses the safe schema (no `!!js/function`
 //     code-exec — that needs the separate `js-yaml-js-types` extension, which we
 //     do not install). We still wrap it in try/catch. Nothing here recurses
@@ -82,6 +86,18 @@ export interface ComposeAppService {
   reason: 'mounts-source' | 'builds-image';
 }
 
+/** What the importer added to one service because its image is one it knows:
+ *  folders the server writes, and env it needs under the sandbox's locked posture. */
+export interface ComposeAddition {
+  service: string;
+  /** Writable paths added, in order. /tmp is never listed: every service gets it. */
+  writablePaths: string[];
+  /** Env values the importer set (today only PGDATA). Absent when none. */
+  env?: Record<string, string>;
+  /** One plain sentence for the admin. */
+  why: string;
+}
+
 /** The slice of a compose service that start-order sorting needs. */
 export interface ComposeService {
   name: string;
@@ -109,6 +125,9 @@ export type ComposeTranslateResult =
       /** Start order of every imported service (`services` plus unpinned
        *  `invalid[].draft`s). `services` is already in this order too. */
       order: string[];
+      /** What we added to services whose image we know, in start order, and
+       *  only for services that import (`services` and `invalid[].draft`s). */
+      added: ComposeAddition[];
     }
   | { ok: false; error: string };
 
@@ -528,7 +547,12 @@ export function translateComposeToServices(
   /** Every service in the chosen profile, however it fared. */
   const selectedNames = new Set<string>();
   /** Translated services, in declaration order, before start-order sorting. */
-  const entries: Array<{ desc: ServiceDescriptor; unpinned: boolean; deps: string[] }> = [];
+  const entries: Array<{
+    desc: ServiceDescriptor;
+    unpinned: boolean;
+    deps: string[];
+    added: ComposeAddition | undefined;
+  }> = [];
 
   // Each service mapping is read once, under the first name that holds it. A
   // YAML alias (`b: *x`) hands the SAME object to a second name, and reading
@@ -644,7 +668,6 @@ export function translateComposeToServices(
     const unpinned = !DIGEST_PINNED_IMAGE_RE.test(image);
     const { ports, published } = coercePorts(svc.ports);
     const isJob = svc.restart === 'no' || svc.restart === false;
-    const writablePaths = [...new Set([...mounts.writable, '/tmp'])];
 
     // ALLOW-LIST map — only these fields cross.
     const env = coerceEnv(svc.environment);
@@ -652,19 +675,31 @@ export function translateComposeToServices(
       invalid.push({ name, image, reason: 'environment values must be plain strings, numbers or booleans' });
       continue;
     }
-    const candidate: Record<string, unknown> = {
-      name,
-      image: unpinned ? image + PLACEHOLDER_IMAGE_DIGEST : image,
-      ports,
-      env,
-      writablePaths,
-    };
     const command = coerceArgv(svc.command);
     const entrypoint = coerceArgv(svc.entrypoint);
     if (command.bad || entrypoint.bad) {
       invalid.push({ name, image, reason: 'command/entrypoint entries must be plain strings' });
       continue;
     }
+    // A known image's own server also gets the folders it writes, and Postgres
+    // a PGDATA it can own. Matched on the image as written: the placeholder
+    // digest below is never part of it.
+    const fit = fitKnownImage({
+      image,
+      isJob,
+      command: command.argv,
+      entrypoint: entrypoint.argv,
+      writablePaths: mounts.writable,
+      env,
+    });
+    const candidate: Record<string, unknown> = {
+      name,
+      image: unpinned ? image + PLACEHOLDER_IMAGE_DIGEST : image,
+      ports,
+      env: fit.env,
+      // The file's own paths, then what the image needs, then the /tmp every service gets.
+      writablePaths: [...new Set([...mounts.writable, ...fit.add, '/tmp'])],
+    };
     if (command.argv !== undefined) candidate.command = command.argv;
     if (entrypoint.argv !== undefined) candidate.entrypoint = entrypoint.argv;
     if (isJob) candidate.job = true;
@@ -680,6 +715,7 @@ export function translateComposeToServices(
         desc: unpinned ? { ...result.data, image } : result.data,
         unpinned,
         deps: dep.names,
+        added: fit.addition && { service: name, ...fit.addition },
       });
     } else {
       const first = result.error.issues[0];
@@ -770,6 +806,8 @@ export function translateComposeToServices(
       draft: e.desc,
     });
   }
+  // Built from the sorted entries, so it is in start order too.
+  const added = kept.flatMap((e) => (e.added === undefined ? [] : [e.added]));
 
-  return { ok: true, services, drops, invalid, profiles: [...profiles], appServices, order };
+  return { ok: true, services, drops, invalid, profiles: [...profiles], appServices, order, added };
 }
