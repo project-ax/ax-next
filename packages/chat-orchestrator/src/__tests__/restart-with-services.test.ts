@@ -1068,6 +1068,8 @@ describe('restart_with_services (dev services on demand)', () => {
       await vi.advanceTimersByTimeAsync(5_000); // well past every limit
       expect(t.turnErrors.filter((e) => e.reason === 'chat-run-timeout')).toEqual([]);
       expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toHaveLength(1);
+      // One turn-error for the restarting request too, never a second.
+      expect(t.turnErrors.filter((e) => e.reqId === 'req-1')).toHaveLength(1);
       expect(t.row('conv-1').serviceSet).toBeNull();
     });
 
