@@ -306,6 +306,8 @@ extras: Bitnami Kafka writes generated config under `/opt/bitnami/kafka/config`
 (and normally runs as 1001), the gcloud emulator writes `~/.config/gcloud`. The
 walk (§10) finds the rest, which the admin adds as writable paths.
 
+*Update 2026-11-29 (TASK-1241):* the importer also adds the folders four well-known images write and sets Postgres's `PGDATA` to a subfolder. A writable path's root is owned by root, so an image that chmods its data folder can't use the root itself.
+
 **Size.** One `e2e` stack is about 3 GiB (three Mongo processes, a JVM Kafka,
 Redis, a JVM emulator). The gcloud image is several GB, so the first start on a
 cold node is slow. **Mongo version:** the file uses 4.4 only because 4.2 has no
