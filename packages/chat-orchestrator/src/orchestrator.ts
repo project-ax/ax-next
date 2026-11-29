@@ -3448,13 +3448,14 @@ export function createOrchestrator(
   // fires `chat:resume` before it queues a `decision-resolved` entry, under a
   // ctx it builds from the decision row (its agent, owner and conversation)
   // carrying the continuation's own reqId (onChatResume), so no runner can add
-  // to it. A failed swap's finally tells a folded request with no
+  // to it. A services restart's swap claims a folded request with no
   // agent:invoke only if it is here, for the restarting request's
-  // conversation and agent: the folded ids are the runner's, and a
+  // conversation and agent, and if the continuation fails its finally tells
+  // only what it claimed: the folded ids are the runner's, and a
   // turn-error's callers end a request by its reqId alone, in any
   // conversation. An entry goes once a turn-end of its conversation names it
-  // (forgetEndedContinuations): that request has ended; or once a failed
-  // restart has told it.
+  // (forgetEndedContinuations): that request has ended; or once a swap claims
+  // it, so two restarts whose runners both name it never both tell it.
   //
   // "Resumed" is all this records: chat:resume is fired before any gate
   // (usage-limits) can refuse, so a resume can be recorded that never ran.
@@ -3846,14 +3847,22 @@ export function createOrchestrator(
     // closeSandboxForServiceRestart). The ids are the runner's, so one is
     // kept only if the host itself resumed it as a continuation of this
     // conversation, for this agent (resumedContinuations): a made-up id, or
-    // another conversation's, gets nothing. Read here, before the
-    // continuation runs: a folded invoke that ends during it (its own turn
-    // limit, say) leaves invokeConversationByReqId, and must not be told
-    // twice.
+    // another conversation's, gets nothing. Each one kept is claimed: taken
+    // out of resumedContinuations here, so it is this restart's to tell if
+    // the continuation fails, and another restart whose runner names it too
+    // gets nothing. Read here, before the continuation runs: a folded invoke
+    // that ends during it (its own turn limit, say) leaves
+    // invokeConversationByReqId, and must not be told twice. And before the
+    // try: a swap that throws anywhere in it (R19 included) still tells the
+    // ones it claimed.
     const foldedWithoutInvoke = [...folded].filter((reqId) => {
       if (invokeConversationByReqId.has(reqId)) return false;
       const resumed = resumedContinuations.get(reqId);
-      return resumed !== undefined && resumed.conversationId === conversationId && resumed.agentId === ctx.agentId;
+      if (resumed === undefined || resumed.conversationId !== conversationId || resumed.agentId !== ctx.agentId) {
+        return false;
+      }
+      resumedContinuations.delete(reqId);
+      return true;
     });
     const foldedWaits: MovableWait[] = [];
     const movedWaits: Array<{ reqId: string; wait: MovableWait }> = [];
@@ -4017,19 +4026,18 @@ export function createOrchestrator(
       // request with no agent:invoke gets the restarting request's failure:
       // its reason, without its detail (the diagnosis is on that request's
       // own frame). These ids are runner-written (the held segment's
-      // `foldedReqIds`), and the list read at the swap names only the
+      // `foldedReqIds`), and the list the swap claimed names only the
       // continuations the host itself resumed (chat:resume) in this
-      // conversation, for this agent. `restartCtx` is that request's own ctx,
-      // so an outsider's frame carries a host code only. The fires run
-      // concurrently and cannot reject: the set clear and openingDone() below
-      // must always run, or a turn waiting on the opening waits forever.
+      // conversation, for this agent. Claimed (taken out of
+      // resumedContinuations at the swap), they are told by no later restart,
+      // whether or not a fire here succeeds. `restartCtx` is that request's
+      // own ctx, so an outsider's frame carries a host code only. The fires
+      // run concurrently and cannot reject: the set clear and openingDone()
+      // below must always run, or a turn waiting on the opening waits forever.
       if (failed !== null) {
         await Promise.all(
           foldedWithoutInvoke.map((reqId) => fireTurnError(restartCtx, reqId, failed).catch(() => undefined)),
         );
-        // Told: a later failed restart whose runner names them again must not
-        // end them a second time.
-        for (const reqId of foldedWithoutInvoke) resumedContinuations.delete(reqId);
       }
       if (failed !== null && conversationId !== undefined) {
         await setConversationServiceSet(ctx, conversationId, ctx.userId, null, 'restart-failed');

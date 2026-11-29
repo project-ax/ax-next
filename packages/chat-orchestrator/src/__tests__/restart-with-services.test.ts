@@ -1728,6 +1728,36 @@ describe('restart_with_services (dev services on demand)', () => {
       expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1', 'cont-1', 'req-2']);
     });
 
+    it('two failed restarts in one conversation at once, whose runners both name a continuation, tell it once', async () => {
+      // The first restart's open (the 2nd) is held, then fails; the second's (the 4th) fails at once.
+      let release!: () => void;
+      const until = new Promise<void>((r) => { release = r; });
+      const t = await setup({ openGate: { on: 2, until }, openSessionThrowsOn: [2, 4] });
+      await t.resume('conv-1', 'cont-1');
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-1']);
+      await waitFor(() => t.opens.length === 2, 'the first restart opening'); // held at the gate
+      // A newer request is about to take the row with a sandbox of its own
+      // (TASK-1226: a stale writer bound the old session after R19, and its
+      // terminate cleared the row).
+      Object.assign(t.row('conv-1'), { activeSessionId: null, activeReqId: null });
+      const p2 = t.invoke('s-2', 'conv-1', 'req-2');
+      await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 in its own sandbox');
+      const s2 = t.opens[2]!.sessionId;
+      // Its runner turns the set off and on again, and also names cont-1 as folded.
+      expect((await t.tool(STOP_SERVICES, s2, 'conv-1', {})).ok).toBe(true);
+      expect((await t.tool(RESTART_WITH_SERVICES, s2, 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.endSegment(s2, 'conv-1', 'req-2', ['cont-1']);
+      expect(await p2).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
+      release();
+      expect(await p1).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
+      await flush();
+      // The first restart claimed it at its swap, so it is the one that tells it.
+      expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-2', 'req-1', 'cont-1']);
+    });
+
     it('a repeat resume is made newest, so it outlasts older ones past the cap', async () => {
       const t = await setup({ openSessionThrowsOn: 2 });
       await t.resume('conv-1', 'cont-A');
