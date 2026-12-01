@@ -187,6 +187,43 @@ describe('@ax/onboarding POST /setup/claim', () => {
     expect(statuses[5]).toBe(429);
   });
 
+  // TASK-1083, end to end: the limiter counts the client IP the real
+  // http-server decided and handed this plugin's route. The test plays one
+  // proxy that appends the address it saw (AX_TRUST_PROXY=1), so the client
+  // is the last entry. Client A rotates the entries it wrote itself and still
+  // runs out; client B, behind the same proxy, still has its own allowance.
+  // If `req.clientIp` never reached the route, all seven would share one
+  // bucket and B would get the 429.
+  it('rate limit counts the client IP http-server decided, not X-Forwarded-For entries the client wrote', async () => {
+    const prevTrustProxy = process.env.AX_TRUST_PROXY;
+    process.env.AX_TRUST_PROXY = '1';
+    try {
+      stack = await bootStack();
+      const { port } = stack;
+      const post = async (forwardedFor: string): Promise<number> => {
+        const r = await fetch(`http://127.0.0.1:${port}/setup/claim`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-requested-with': 'ax-admin',
+            'x-forwarded-for': forwardedFor,
+          },
+          body: JSON.stringify({ token: 'ax_bs_wrong-token' }),
+        });
+        return r.status;
+      };
+
+      const statuses: number[] = [];
+      for (let i = 1; i <= 6; i++) statuses.push(await post(`203.0.113.${i}, 198.51.100.7`));
+      statuses.push(await post('203.0.113.1, 198.51.100.8'));
+
+      expect(statuses).toEqual([401, 401, 401, 401, 401, 429, 401]);
+    } finally {
+      if (prevTrustProxy === undefined) delete process.env.AX_TRUST_PROXY;
+      else process.env.AX_TRUST_PROXY = prevTrustProxy;
+    }
+  });
+
   it('post-completion: returns 410', async () => {
     stack = await bootStack();
     const { port } = stack;

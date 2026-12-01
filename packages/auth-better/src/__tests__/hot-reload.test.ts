@@ -45,6 +45,7 @@ const COOKIE_KEY = randomBytes(32);
 // credentials plugin can boot. We restore the prior env in afterAll.
 const ORIGINAL_CREDENTIALS_KEY = process.env.AX_CREDENTIALS_KEY;
 const ORIGINAL_ALLOW_NO_ORIGINS = process.env.AX_HTTP_ALLOW_NO_ORIGINS;
+const ORIGINAL_TRUST_PROXY = process.env.AX_TRUST_PROXY;
 
 let container: StartedPostgreSqlContainer;
 let connectionString: string;
@@ -54,6 +55,10 @@ beforeAll(async () => {
   connectionString = container.getConnectionUri();
   process.env.AX_CREDENTIALS_KEY = randomBytes(32).toString('hex');
   process.env.AX_HTTP_ALLOW_NO_ORIGINS = '1';
+  // This test plays a one-hop proxy: each request's X-Forwarded-For (`freshClientIp()` or `SOCIAL_TEST_IP`)
+  // is its client IP, so every request gets its own rate-limit bucket. Without
+  // trust, http-server ignores the header.
+  process.env.AX_TRUST_PROXY = '1';
 }, 60_000);
 
 afterAll(async () => {
@@ -67,6 +72,11 @@ afterAll(async () => {
     delete process.env.AX_HTTP_ALLOW_NO_ORIGINS;
   } else {
     process.env.AX_HTTP_ALLOW_NO_ORIGINS = ORIGINAL_ALLOW_NO_ORIGINS;
+  }
+  if (ORIGINAL_TRUST_PROXY === undefined) {
+    delete process.env.AX_TRUST_PROXY;
+  } else {
+    process.env.AX_TRUST_PROXY = ORIGINAL_TRUST_PROXY;
   }
 });
 
@@ -150,7 +160,7 @@ const ADMIN_HEADERS = (cookieHeader: string): Record<string, string> => ({
   cookie: cookieHeader,
 });
 
-// Each test case gets a unique source IP via x-forwarded-for so better-auth's
+// Each test case gets a unique source IP via x-forwarded-for (honored because this file sets AX_TRUST_PROXY=1) so better-auth's
 // built-in rate-limiter (3 req / 10s on /sign-in*) doesn't bleed across the
 // classifyProviderGate() calls. Better-auth's memory storage is module-level
 // (per-process), so without per-test IP isolation a later test's 4th hit

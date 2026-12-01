@@ -27,8 +27,8 @@ const FALLBACK_HOST = 'localhost';
  * OAuth `redirect_uri` from this URL's origin. So:
  *
  * - The scheme is http-server's `req.protocol`, the same decision that sets
- *   cookie `Secure`: `X-Forwarded-Proto` counts only under `AX_TRUST_PROXY=1`,
- *   and this function never reads it.
+ *   cookie `Secure`: `X-Forwarded-Proto` counts only when proxy trust is on
+ *   (`AX_TRUST_PROXY`), and this function never reads it.
  * - The Host header is used only when it is a bare `host[:port]`. Anything else
  *   could make `new Request` throw, or move the path or query Better Auth
  *   routes on (`x/y`, `x?y`, `x#y`; an empty Host once gave `http:///auth/x`,

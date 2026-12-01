@@ -29,6 +29,7 @@ function run(authService: () => Promise<unknown>) {
   const req = {
     method: 'POST',
     path: '/setup/model',
+    clientIp: undefined,
     headers: {},
     cookies: {},
     query: {},

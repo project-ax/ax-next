@@ -214,9 +214,9 @@ function build(input: HandlerInput): BuiltHandler {
     // the base URL per request from the synthesized request URL's origin
     // (forwardToBetterAuth in plugin.ts builds it in `better-auth-url.ts`
     // from http-server's `req.protocol` — `X-Forwarded-Proto` counts only
-    // under `AX_TRUST_PROXY=1` — and the Host header when well-formed;
-    // better-auth ≥1.6 reads `request.url`'s origin, not the bare `Host`
-    // header). In that unset case better-auth logs a
+    // when proxy trust is on (`AX_TRUST_PROXY`) — and the Host header when
+    // well-formed; better-auth ≥1.6 reads `request.url`'s origin, not the
+    // bare `Host` header). In that unset case better-auth logs a
     // construction-time "Base URL could not be determined" warning — it's
     // benign because per-request resolution covers it; setting baseURL
     // silences it AND makes redirect_uri robust.
@@ -313,7 +313,16 @@ function build(input: HandlerInput): BuiltHandler {
         updatedAt: 'updated_at',
       },
     },
-    advanced: { cookiePrefix: 'ax_better_auth' },
+    advanced: {
+      cookiePrefix: 'ax_better_auth',
+      // Where Better Auth reads the client IP, for its rate limiter and the
+      // session's `ip_address`. better-auth-headers.ts sends exactly one:
+      // http-server's `req.clientIp`. Pinned rather than left to the default,
+      // so an upgrade that reads more headers by default can't pick up one a
+      // client wrote. Never add `trustedProxies` (http-server already applied
+      // proxy trust) or `disableIpTracking` (it switches the limiter off).
+      ipAddress: { ipAddressHeaders: ['x-forwarded-for'] },
+    },
     databaseHooks: {
       user: {
         create: {
@@ -341,8 +350,14 @@ function build(input: HandlerInput): BuiltHandler {
         },
       },
     },
-    // Rate-limit posture: token-bucket `/auth/*` at 30 requests / 60s /
-    // source IP, unconditionally. Better-auth's built-in limiter ships:
+    // Rate-limit posture: Better Auth's limiter counts every `/auth/*`
+    // request per client IP and path, unconditionally. The client IP is
+    // http-server's `req.clientIp` (the connection's address, or the trusted
+    // proxy's entry under `AX_TRUST_PROXY`), sent as the only
+    // `x-forwarded-for` (`better-auth-headers.ts`, and `advanced.ipAddress`
+    // above). Before TASK-1083 it was whatever single `X-Forwarded-For` the
+    // client sent, else one bucket for everyone. Better-auth's built-in
+    // limiter ships:
     //   - production-only by default (gated on NODE_ENV === 'production')
     //   - global default 100 req / 10s (= 600/min) — too lax for /auth/*
     //   - special rules: 3 per 10s for /sign-in*, /sign-up*,

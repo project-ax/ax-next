@@ -33,8 +33,8 @@ import { requestWithHost } from './support/request-with-host.js';
 //
 // Better Auth's limiter store is module-level, so every Better Auth instance
 // in this file shares it: each test uses its own path, so buckets never mix.
-// No request sends x-forwarded-for, so the client IP is Better Auth's test
-// fallback (127.0.0.1) for all of them.
+// AX_TRUST_PROXY is unset, so every request's client IP is the connection's
+// own, 127.0.0.1 (http-server's `req.clientIp`).
 // ---------------------------------------------------------------------------
 
 const { queries, barrier } = vi.hoisted(() => ({
