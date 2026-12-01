@@ -502,7 +502,11 @@ const PRERENDER_PATH = '/hint-prerender';
 /**
  * Per framing: every rel written in the markup (through the origin, and on the
  * control) and made by a script (through the origin); and a preconnect inside
- * <svg>, through the origin and on the control. 22 cases.
+ * <svg>, through the origin and on the control. 22 cases. The control comes
+ * first in each group: the prerender pages run one by one in this order, so the
+ * origin's prerender, which must stay silent, runs between two that must be heard
+ * (its control and the script-made one), and a throttled prerender that would make
+ * the silence mean nothing shows up as a red control or known-gap test instead.
  */
 const HINT_CASES: readonly HintCase[] = (['framed', 'top-level'] as const).flatMap((framing) => {
   const hint = (rel: HintRel, form: HintForm, target: Target): HintCase => ({
@@ -514,9 +518,9 @@ const HINT_CASES: readonly HintCase[] = (['framed', 'top-level'] as const).flatM
     dnsLabel: rel === 'dns-prefetch' ? `ax${randomBytes(6).toString('hex')}` : null,
   });
   return [
-    ...HINT_RELS.flatMap((rel) => [hint(rel, 'static', 'origin'), hint(rel, 'static', 'control'), hint(rel, 'script', 'origin')]),
-    hint('preconnect', 'svg', 'origin'),
+    ...HINT_RELS.flatMap((rel) => [hint(rel, 'static', 'control'), hint(rel, 'static', 'origin'), hint(rel, 'script', 'origin')]),
     hint('preconnect', 'svg', 'control'),
+    hint('preconnect', 'svg', 'origin'),
   ];
 });
 

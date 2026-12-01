@@ -341,6 +341,9 @@ describe('resource-hint links (TASK-1085)', () => {
 
   it('is a fixed point once the hints are cut', () => {
     const out = prepared('<link rel="preconnect" href="https://a.example/"><svg><link rel="dns-prefetch" href="//b.example"></svg><p>x</p>');
+    // Every page the transform serves is a fixed point, so idempotence alone would
+    // pass with the hints still in: pin that they are gone first.
+    expect(out).not.toMatch(/<link/i);
     expect(prepare(out)).toBe(out);
   });
 });
