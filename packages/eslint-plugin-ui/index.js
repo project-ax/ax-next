@@ -7,6 +7,7 @@ import noArbitraryValues from './rules/no-arbitrary-values.js';
 import noInternalImports from './rules/no-internal-imports.js';
 import customSection from './rules/custom-section.js';
 import compositesOnlyPreset from './rules/composites-only-preset.js';
+import defineComposite from './rules/define-composite.js';
 
 export default {
   meta: { name: '@project-ax/eslint-plugin-ui' },
@@ -18,5 +19,6 @@ export default {
     'no-internal-imports': noInternalImports,
     'custom-section': customSection,
     'composites-only-preset': compositesOnlyPreset,
+    'define-composite': defineComposite,
   },
 };
