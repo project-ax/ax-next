@@ -12,6 +12,10 @@
  * message on it. Renaming one here renames it everywhere at once — which is
  * the point; three hand-copied spellings could drift and quietly drop the UI
  * back to its generic message.
+ *
+ * One export is not a code: {@link RESERVED_CREDENTIAL_NAME_REFUSAL_ENDING} is
+ * the fixed ending of a message written for a person, which the UI recognises
+ * by that ending and shows as is.
  */
 
 /**

@@ -454,10 +454,11 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     expect(vault.get(SHARED_KEY_REF)).toBe(btoa('old-shared-key'));
   });
 
-  // TASK-894 — a connector stored with a slot name that is now reserved can't
-  // be saved until the slot is renamed. The server's own 400 (built by the
-  // real `reservedCredentialNameMessage`) says why; "try again" would be a
-  // dead end.
+  // TASK-894 — the server refuses a save that carries a slot under a reserved
+  // name (e.g. a connector or request stored before TASK-894). This only
+  // checks that the editor shows the server's own 400, built by the real
+  // `reservedCredentialNameMessage`, instead of "try again", which would be a
+  // dead end. (This form can't rename a slot; see the follow-up card.)
   it('a reserved credential name refusal (400) shows the server’s reason', async () => {
     const reason = reservedCredentialNameMessage('NODE_AUTH_TOKEN');
     discover = () => KEY_SERVER;

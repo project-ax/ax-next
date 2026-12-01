@@ -49,14 +49,13 @@ export const RESERVED_CREDENTIAL_ENV_PREFIXES: readonly string[] = Object.freeze
   'AX_', 'GIT_', 'LC_', 'NODE_', 'SSL_',                 // 1
   'CLAUDE', 'ANTHROPIC_', 'DISABLE_',                     // 2 (CLAUDE has no '_': covers CLAUDECODE)
   'LD_', 'DYLD_', 'NPM_CONFIG_', 'PYTHON', 'PERL5', 'PERL_', 'RUBY_', 'BASH_', // 3
-  'BUN_',                                                 // 3 (the agent CLI's own runtime: BUN_OPTIONS)
+  'BUN_', 'OPENSSL_',                                     // 3 (BUN_OPTIONS: the agent CLI's own runtime; OPENSSL_CONF/_MODULES: provider code)
 ]);
 export const RESERVED_CREDENTIAL_ENV_NAMES: readonly string[] = Object.freeze([
   'PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'USER', 'USERNAME', 'LOGNAME', 'LANG', 'LANGUAGE', // 1
   'TZ', 'TERM', 'COLUMNS', 'LINES', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'DENO_CERT',
   'ENV', 'SHELL', 'SHELLOPTS', 'BASHOPTS', 'ZDOTDIR', 'GCONV_PATH',                          // 3
   'PERLLIB', 'RUBYOPT', 'RUBYLIB', 'RUBYPATH', 'RUBYSHELL',
-  'OPENSSL_CONF', 'OPENSSL_MODULES', 'OPENSSL_ENGINES',
 ]);
 
 /** True when a credential placeholder may NOT ride under env name `name`. */
