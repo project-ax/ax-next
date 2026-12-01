@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
+import { isReservedCredentialEnvName } from '@ax/sandbox-protocol';
 import { resolveConfig } from '../config.js';
 import { buildPodSpec } from '../pod-spec.js';
 
@@ -1854,5 +1855,85 @@ describe('buildPodSpec runnerSize (TASK 2.3)', () => {
       { name: 'AX_INBOX_IDLE_MS', value: '2100000' },
       { name: 'AX_TURN_LIMIT_MS', value: '7200000' },
     ]));
+  });
+});
+
+describe('TASK-894 reserved credential env names', () => {
+  const PH = 'ax-cred:' + '1'.repeat(32);
+  // A real slot name: the only env name the pod spec does not stamp itself.
+  const SLOT = 'LINEAR_API_KEY';
+  const PINNED =
+    'docker.io/library/postgres@sha256:0000000000000000000000000000000000000000000000000000000000000000';
+  // Richest inputs the suite has: git credentials on an installed skill,
+  // extraEnv, service forwards, and the user-files + memory + read-only mounts.
+  const rich = {
+    ...baseInput,
+    requestId: 'req-1',
+    extraEnv: { AX_INBOX_IDLE_MS: '2100000', AX_TURN_LIMIT_MS: '7200000' },
+    installedSkills: [
+      {
+        id: 'gitclonetest',
+        files: [{ path: 'SKILL.md', contents: '---\nname: gitclonetest\n---\nbody' }],
+        allowedHosts: ['github.com'],
+        credentials: [{ slot: SLOT, kind: 'api-key' as const, placeholder: PH }],
+      },
+    ],
+    services: [
+      {
+        name: 'mongo',
+        image: PINNED,
+        ports: [27017],
+        env: {},
+        writablePaths: ['/data/db'],
+        publishedPorts: [{ published: 47017, target: 27017 }],
+      },
+    ],
+    mounts: [
+      {
+        kind: 'nfs' as const,
+        role: 'user-files' as const,
+        mountPath: '/workspace',
+        server: '10.0.0.2',
+        exportPath: '/vol1/agents',
+        subPath: 'agent-abc',
+        readOnly: true,
+      },
+      {
+        kind: 'nfs' as const,
+        role: 'memory' as const,
+        mountPath: '/memory',
+        server: '10.0.0.3',
+        exportPath: '/vol2',
+        subPath: 'facts/agent-abc',
+        readOnly: true,
+      },
+    ],
+  };
+  const unixProxy = {
+    unixSocketPath: '/var/run/ax/proxy.sock',
+    proxyAuthToken: 'f'.repeat(32),
+    caCertPem: '-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----\n',
+    envMap: { [SLOT]: PH },
+  };
+  const tcpProxy = {
+    endpoint: 'http://ax-next-proxy.ax-next.svc.cluster.local:8888',
+    proxyAuthToken: 'f'.repeat(32),
+    caCertPem: '-----BEGIN CERTIFICATE-----\ntcp-ca\n-----END CERTIFICATE-----\n',
+    envMap: { [SLOT]: PH },
+  };
+
+  const unreservedEnvNames = (input: Parameters<typeof buildPodSpec>[1]) => {
+    const spec = buildPodSpec('p', input, baseResolved());
+    const env = (spec.spec as { containers: Array<{ env: Array<{ name: string }> }> })
+      .containers[0]!.env;
+    return env.map((e) => e.name).filter((n) => !isReservedCredentialEnvName(n));
+  };
+
+  it('every env name the pod spec stamps itself is reserved (unix-socket proxy)', () => {
+    expect(unreservedEnvNames({ ...rich, proxyConfig: unixProxy })).toEqual([SLOT]);
+  });
+
+  it('every env name the pod spec stamps itself is reserved (TCP proxy)', () => {
+    expect(unreservedEnvNames({ ...rich, proxyConfig: tcpProxy })).toEqual([SLOT]);
   });
 });

@@ -46,6 +46,7 @@ import {
   isOwnerOnlyChange,
   OWNER_ONLY_CHANGE_MESSAGE,
   isConnectorIdTaken,
+  isReservedCredentialNameRefusal,
   isConnectorSignOutFailure,
   CONNECTOR_SIGN_OUT_FAILED_MESSAGE,
   CONNECTOR_ID_TAKEN_MESSAGE,
@@ -936,7 +937,9 @@ export function LegacyConnectorEditDialog({
                 ? fromRequest
                   ? CONNECTOR_ID_TAKEN_REQUEST_MESSAGE
                   : CONNECTOR_ID_TAKEN_MESSAGE
-                : "We couldn't save this connector. Please try again.",
+                : isReservedCredentialNameRefusal(err)
+                  ? err.message
+                  : "We couldn't save this connector. Please try again.",
       );
     } finally {
       setBusy(false);

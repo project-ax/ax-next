@@ -38,6 +38,8 @@
 // old guarantee as a benign no-op suppression instead of a fatal lockout.
 // ---------------------------------------------------------------------------
 
+import { isReservedCredentialEnvName } from '@ax/sandbox-protocol';
+
 /** Per-skill credential env-name scheme — the SINGLE source of the namespacing
  *  format used by the proxy credential map, the credential-binding ref, and the
  *  env projection. `skill:<skillId>:<slot>`. */
@@ -45,11 +47,13 @@ export function skillCredentialEnvName(skillId: string, slot: string): string {
   return `skill:${skillId}:${slot}`;
 }
 
-/** A valid POSIX-ish env var name: a skill's BARE slot the projection may stamp
- *  into the flat sandbox env. The manifest parser already constrains skill slots
- *  to SCREAMING_SNAKE (`^[A-Z][A-Z0-9_]{0,63}$`); we re-check here so a drifted
- *  upstream can't smuggle an arbitrary env-var name into the sandbox. Trusted
- *  base names (e.g. ANTHROPIC_API_KEY) match the same shape. */
+/** A valid POSIX-ish env var name: a BARE slot the projection may stamp into
+ *  the flat sandbox env. Slot names come from connector capabilities (skills
+ *  declare none since TASK-100), and `connectors:upsert` checks no grammar, so
+ *  this regex is the only shape check a slot name gets before it becomes an env
+ *  var. Reserved names are dropped here too, and refused at connector write
+ *  (TASK-894). Trusted base names (e.g. ANTHROPIC_API_KEY) match the same
+ *  shape. */
 const BARE_ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** The credential-proxy registry's placeholder shape (`ax-cred:<32-hex>`). */
@@ -70,6 +74,10 @@ export interface ProjectEnvMapInput {
    *  proxy via its own placeholder + per-skill git wiring). Each maps the
    *  namespaced key back to the bare env-var name the skill expects. */
   skillSlots: ReadonlyArray<{ envName: string; bareSlot: string }>;
+  /** Called for each slot dropped because its bare name is reserved
+   *  (`isReservedCredentialEnvName`, TASK-894), in `skillSlots` order. A slot
+   *  that fails the env-name shape check is never reported. */
+  onReservedSlot?: (slot: { envName: string; bareSlot: string }) => void;
 }
 
 /**
@@ -94,7 +102,9 @@ export interface ProjectEnvMapInput {
  *
  * Defensive: SKILL-slot values must be `ax-cred:<hex>` placeholders (UNTRUSTED
  * source — a malformed one is skipped, fail-closed). A malformed BARE slot name
- * is never stamped (smuggled-env-name guard).
+ * is never stamped (smuggled-env-name guard), and neither is a reserved one
+ * (TASK-894: `PATH`, `NODE_OPTIONS`, `CLAUDE_CODE_*`, `GIT_*`, ...). Only the
+ * slots are checked; the trusted passthrough in step 1 is not.
  */
 export function projectEnvMapToBareNames(
   input: ProjectEnvMapInput,
@@ -118,6 +128,14 @@ export function projectEnvMapToBareNames(
   //    placeholder shape is enforced.
   for (const { envName, bareSlot } of input.skillSlots) {
     if (!BARE_ENV_NAME_RE.test(bareSlot)) continue; // smuggled name guard
+    // SECURITY (TASK-894): a name the sandbox, the runner, the agent SDK or a
+    // loader owns never carries a slot's placeholder. Only the env stamp is
+    // dropped: the caller still stamps the placeholder on the slot's own
+    // entry from the namespaced map (git wiring, MCP headers).
+    if (isReservedCredentialEnvName(bareSlot)) {
+      input.onReservedSlot?.({ envName, bareSlot });
+      continue;
+    }
     // SECURITY: a skill can NEVER claim a trusted bare name, even if step-1
     // passthrough didn't stamp it (e.g. the proxy omitted the trusted value).
     // Explicit guard over the implicit "already stamped" check below.

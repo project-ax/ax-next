@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isReservedCredentialEnvName } from './credential-env-names.js';
 
 export const BOOTSTRAP_MAX_BYTES = 512 * 1024;
 export const BOOTSTRAP_ROOT = '/ax/late/bootstrap';
@@ -80,15 +81,17 @@ export function parseServiceForwards(value: string): Array<{ published: number; 
 /** Environment is a process capability, not an arbitrary settings dictionary. */
 export function allowedBootstrapEnv(name: string, value: string): boolean {
   if (value.includes('\0') || value.length > 256 * 1024) return false;
+  // TASK-894: a credential placeholder rides only under a name nobody else owns —
+  // never a control name, a pinned path, a timing name, or a reserved name.
+  if (value.startsWith('ax-cred:')) {
+    return !controlNames.has(name) && fixedPaths[name] === undefined && !timingNames.has(name) &&
+      /^[A-Z][A-Z0-9_]{0,63}$/.test(name) && !isReservedCredentialEnvName(name) &&
+      /^ax-cred:[a-zA-Z0-9_-]{1,128}$/.test(value);
+  }
   if (fixedPaths[name] !== undefined && value !== fixedPaths[name]) return false;
   if (timingNames.has(name)) return /^[1-9][0-9]{0,14}$/.test(value);
   if (controlNames.has(name)) return true;
-  if (/^GIT_CONFIG_(?:KEY|VALUE)_(?:[0-9]|[1-5][0-9]|6[0-3])$/.test(name)) return true;
-  // Only proxy placeholders can add provider-specific names. No loader/control vars.
-  return /^[A-Z][A-Z0-9_]{0,63}$/.test(name) &&
-    !/^(?:AX_|NODE_|LD_|GIT_|DYLD_)/.test(name) &&
-    !['PATH', 'BASH_ENV', 'ENV', 'SHELLOPTS', 'PYTHONPATH', 'PYTHONHOME'].includes(name) &&
-    /^ax-cred:[a-zA-Z0-9_-]{1,128}$/.test(value);
+  return /^GIT_CONFIG_(?:KEY|VALUE)_(?:[0-9]|[1-5][0-9]|6[0-3])$/.test(name);
 }
 
 /** Also usable for an assigned warm container outside Kubernetes. */

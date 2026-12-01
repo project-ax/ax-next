@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PluginError, type Plugin, type ServiceHandler } from '@ax/core';
 import type { ResolveMountsInput } from '@ax/sandbox-mount-protocol';
+import { isReservedCredentialEnvName } from '@ax/sandbox-protocol';
 import { createTestHarness } from '@ax/test-harness';
 import { createSessionInmemoryPlugin } from '@ax/session-inmemory';
 import { createIpcServerPlugin } from '@ax/ipc-server';
@@ -1869,6 +1870,83 @@ describe('sandbox:open-session', () => {
     await result.handle.kill();
     await result.handle.exited;
     await fs.rm(ws, { recursive: true, force: true });
+  });
+
+  // TASK-894: a credential slot must never claim a name this sandbox stamps
+  // itself. Fix a slot name that is NOT reserved, open the richest session the
+  // suite can build (TCP and unix-socket proxy, credentialed skill wiring, an
+  // owned session with a /files home) and require every other env name the
+  // child sees to be reserved. The child's env is read whole, so the parent
+  // allowlist (PATH/HOME/LANG/LC_ALL/TZ/NODE_OPTIONS) is covered too.
+  describe('TASK-894 reserved credential env names', () => {
+    const SLOT = 'LINEAR_API_KEY';
+    const PH = 'ax-cred:' + '1'.repeat(32);
+    const CA = '-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n';
+    const OWNER = {
+      userId: 'u-1',
+      agentId: 'agt-1',
+      agentConfig: {
+        displayName: 'Test Agent',
+        systemPromptAugment: '',
+        allowedTools: [],
+        mcpConfigIds: [],
+        model: 'anthropic/claude-sonnet-4-7',
+        runner: 'claude-sdk',
+      },
+    };
+
+    async function envNames(
+      proxyConfig: Record<string, unknown>,
+    ): Promise<{ unreserved: string[]; all: string[] }> {
+      const ws = await mkWorkspace();
+      const filesRoot = await mkWorkspace();
+      const h = await makeHarness(userFilesResolver(filesRoot));
+      try {
+        const result = await h.bus.call<unknown, OpenSessionResult>('sandbox:open-session', h.ctx(), {
+          sessionId: 'reserved-names-1',
+          workspaceRoot: ws,
+          runnerBinary: ECHO_STUB,
+          proxyConfig: { ...proxyConfig, caCertPem: CA, envMap: { [SLOT]: PH }, proxyAuthToken: 'a'.repeat(32) },
+          installedSkills: [
+            {
+              id: 'credtest',
+              files: [{ path: 'SKILL.md', contents: '---\nname: credtest\n---\nbody' }],
+              allowedHosts: ['github.com'],
+              credentials: [{ slot: SLOT, kind: 'api-key', placeholder: PH }],
+            },
+          ],
+          owner: OWNER,
+        });
+        const parsed = JSON.parse(await readFirstStdoutLine(result)) as { ENV_NAMES: string[] };
+        await result.handle.kill();
+        await result.handle.exited;
+        return {
+          // macOS injects __CF_USER_TEXT_ENCODING into every exec'd process; the
+          // sandbox does not stamp it, so it is not ours to reserve.
+          unreserved: parsed.ENV_NAMES.filter(
+            (n) => !n.startsWith('__CF_') && !isReservedCredentialEnvName(n),
+          ),
+          all: parsed.ENV_NAMES,
+        };
+      } finally {
+        await h.close();
+        await fs.rm(ws, { recursive: true, force: true });
+        await fs.rm(filesRoot, { recursive: true, force: true });
+      }
+    }
+
+    it('every env name the sandbox stamps itself is reserved (TCP proxy)', async () => {
+      const { unreserved, all } = await envNames({ endpoint: 'http://127.0.0.1:54321' });
+      expect(all).toContain('AX_USERFILES_ROOT');
+      expect(all).toContain('GIT_CONFIG_KEY_1');
+      expect(unreserved).toEqual([SLOT]);
+    });
+
+    it('every env name the sandbox stamps itself is reserved (unix-socket proxy)', async () => {
+      const { unreserved, all } = await envNames({ unixSocketPath: '/var/run/ax/proxy.sock' });
+      expect(all).toContain('AX_PROXY_UNIX_SOCKET');
+      expect(unreserved).toEqual([SLOT]);
+    });
   });
 
 });

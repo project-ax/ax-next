@@ -6171,6 +6171,73 @@ describe('chat-orchestrator', () => {
     expect(warn).toContain('"server":"legacy"');
   });
 
+  it('TASK-894: a connector slot with a reserved name never reaches the sandbox env', async () => {
+    // A row stored before the write-side refusal still opens: only the flat-env
+    // stamp is dropped, with one host warning that names the slot.
+    const linear = 'ax-cred:' + '1'.repeat(32);
+    const nodeOptions = 'ax-cred:' + '2'.repeat(32);
+    const longPh = 'ax-cred:' + '3'.repeat(32);
+    // connectors:upsert bounds no slot name; a log line echoes at most 64 chars.
+    const longName = 'AX_' + 'Z'.repeat(70);
+    const proxy = buildProxyHooks({ openOutput: {
+      proxyEndpoint: 'tcp://127.0.0.1:54321', caCertPem: 'TEST-CA-PEM',
+      envMap: {
+        'connector:npmtools:LINEAR_API_KEY': linear,
+        'connector:npmtools:NODE_OPTIONS': nodeOptions,
+        [`connector:npmtools:${longName}`]: longPh,
+      },
+      proxyAuthToken: 'a'.repeat(32),
+    } });
+    const logLines: string[] = [];
+    const capturingCtx = makeAgentContext({
+      sessionId: 'reserved-slot-session',
+      agentId: 'test-agent',
+      userId: 'test-user',
+      logger: createLogger({ reqId: 'orch-test', writer: (line) => logLines.push(line) }),
+    });
+    const busRef: { current: HookBus | null } = { current: null };
+    const mocks = buildMocks({ openSession: makeChatEndOpenSession(busRef) });
+    Object.assign(mocks.services, proxy.services, buildConnectorHooks({ owned: { npmtools: { capabilities: {
+      allowedHosts: ['api.linear.app'],
+      credentials: [
+        { slot: 'LINEAR_API_KEY', kind: 'api-key' },
+        { slot: 'NODE_OPTIONS', kind: 'api-key' },
+        { slot: longName, kind: 'api-key' },
+      ],
+      mcpServers: [],
+      packages: { npm: [], pypi: [] },
+    } } } }));
+    const h = await createTestHarness({ services: mocks.services, plugins: [createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 })] });
+    busRef.current = h.bus;
+    const outcome = await h.bus.call<unknown, AgentOutcome>('agent:invoke', capturingCtx, { message: { role: 'user', content: 'hi' } });
+    expect(outcome.kind).toBe('complete');
+    const sandboxIn = mocks.calls.lastSandboxInput as {
+      proxyConfig: { envMap: Record<string, string> };
+      installedSkills: Array<{ id: string; credentials: Array<{ slot: string; placeholder?: string }> }>;
+    };
+    expect(sandboxIn.proxyConfig.envMap).toEqual({ LINEAR_API_KEY: linear });
+    // The connector's own entry keeps every placeholder: git wiring reads it
+    // there, never through the env name.
+    const entry = sandboxIn.installedSkills.find((s) => s.id.startsWith('cx-npmtools-'))!;
+    expect(entry.credentials.map((c) => [c.slot, c.placeholder])).toEqual([
+      ['LINEAR_API_KEY', linear],
+      ['NODE_OPTIONS', nodeOptions],
+      [longName, longPh],
+    ]);
+    const warns = logLines
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l.msg === 'credential_slot_env_name_reserved');
+    expect(warns).toEqual([
+      expect.objectContaining({
+        level: 'warn',
+        slots: ['connector:npmtools:NODE_OPTIONS', 'connector:npmtools:<name over 64 characters>'],
+      }),
+    ]);
+    // Names only: no placeholder, and no over-long name, in any log line.
+    const allLogs = logLines.join('\n');
+    for (const leaked of [nodeOptions, longPh, longName]) expect(allLogs).not.toContain(leaked);
+  });
+
   it('TASK-107: a per-agent connectorAttachments id folds its host + slot into proxy:open-session', async () => {
     const proxy = buildProxyHooks();
     // No other attached connectors and no legacy-owned rows, so the ONLY way this connector
