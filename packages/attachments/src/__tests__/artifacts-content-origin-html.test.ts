@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, request, type IncomingHttpHeaders } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Logger } from '@ax/core';
 import * as frameGuard from '@ax/frame-guard';
@@ -9,6 +9,7 @@ import {
   HTML_TOO_LARGE_BODY,
   HTML_TRY_AGAIN_BODY,
   MAX_HTML_TRANSFORM_BYTES,
+  clientErrorResponse,
   startContentOrigin,
   topLevelWrapper,
   type ContentOriginOptions,
@@ -23,7 +24,9 @@ import { AS_FRAME } from './frame-request.js';
 // through the real artifact store, and artifacts-content-origin-worker.test.ts
 // through the real worker process. Here the preparer runs the transform in THIS
 // process, through a spy, so a test can count how often it ran and make it answer
-// as the worker would (out of time, out of memory, busy).
+// as the worker would (out of time, out of memory, busy). The last describe is
+// what a connection is told when Node gives up on it before it sends a request
+// (TASK-1085), which needs no Postgres either.
 
 vi.mock('@ax/frame-guard', async (importOriginal) => {
   const real = await importOriginal<typeof import('@ax/frame-guard')>();
@@ -175,6 +178,14 @@ describe('content origin: HTML goes through prepareArtifactHtml', () => {
     const body = await (await fetch(tokenUrl(base, 'a'), AS_FRAME)).text();
     expect(body).toContain('<p>hi</p>');
     expect(body).not.toMatch(/<iframe/i);
+  });
+
+  it('asks the browser not to prefetch DNS for the page (Firefox honours it; Chromium and WebKit do not, so the transform cuts hint links too)', async () => {
+    const base = await start();
+    put('a', { bytes: enc('<!doctype html><title>t</title><a href="https://a.example/">a</a>') });
+    const r = await fetch(tokenUrl(base, 'a'), AS_FRAME);
+    expect(r.status).toBe(200);
+    expect(r.headers.get('x-dns-prefetch-control')).toBe('off');
   });
 
   it('a page the transform refuses is a 422 with one fixed line, the base headers and the strict CSP; the log gets a reason code and nothing else', async () => {
@@ -1056,5 +1067,65 @@ describe('content origin: a view that is not for a frame gets the wrapper page (
         "allow=\"camera 'none'; microphone 'none'; display-capture 'none'; geolocation 'none'\" " +
         'referrerpolicy="no-referrer" title="Artifact"></iframe></body></html>',
     });
+  });
+});
+
+describe('content origin: a connection Node gives up on before it sends a request (TASK-1085)', () => {
+  // A browser opens connections before it has anything to send. Measured (TASK-1085): Chromium 147 in a regular profile
+  // keeps a spare one open to this origin, and it never carries a request. Node's check (every 30 s) ends a connection
+  // whose headers are not in after 10 s, and the origin used to tell it 400. Chromium then sent the next page load down
+  // that socket, read the 400 waiting there, and the viewer saw "bad request" (4 of 6 runs of the hostile suite's
+  // resource-hint family). A 408 is what Chromium retries on a fresh connection (measured too), and it is Node's own answer.
+  const BASE = { 'x-content-type-options': 'nosniff', 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer' };
+  const TIMED_OUT = {
+    status: 'HTTP/1.1 408 Request Timeout',
+    headers: { ...BASE, 'content-type': 'text/plain; charset=utf-8', 'content-length': '15', connection: 'close' },
+    body: 'request timeout',
+  };
+  const BAD_REQUEST = {
+    status: 'HTTP/1.1 400 Bad Request',
+    headers: { ...BASE, 'content-type': 'text/plain; charset=utf-8', 'content-length': '11', connection: 'close' },
+    body: 'bad request',
+  };
+
+  /** A raw HTTP/1.1 answer, read apart: its status line, its headers by lowercase name, its body. */
+  function readApart(raw: string): { status: string; headers: Record<string, string>; body: string } {
+    const end = raw.indexOf('\r\n\r\n');
+    const [status = '', ...fields] = (end === -1 ? raw : raw.slice(0, end)).split('\r\n');
+    const headers = Object.fromEntries(fields.map((l) => [l.slice(0, l.indexOf(':')).toLowerCase(), l.slice(l.indexOf(':') + 1).trim()]));
+    return { status, headers, body: end === -1 ? '' : raw.slice(end + 4) };
+  }
+
+  /** Opens a connection to the origin, sends `bytes` (or nothing at all), and resolves with all it is sent once it closes. */
+  function rawConnection(base: string, bytes: string): Promise<string> {
+    const u = new URL(base);
+    return new Promise((resolve, reject) => {
+      const sock = connect(Number(u.port), u.hostname, () => {
+        if (bytes !== '') sock.write(bytes);
+      });
+      let got = '';
+      sock.setEncoding('latin1');
+      sock.on('data', (d: string) => (got += d));
+      sock.on('close', () => resolve(got));
+      sock.on('error', reject);
+    });
+  }
+
+  it('a header timeout is answered 408 and anything else 400, each with the base headers and connection: close', () => {
+    expect(readApart(clientErrorResponse('ERR_HTTP_REQUEST_TIMEOUT'))).toEqual(TIMED_OUT);
+    for (const code of ['HPE_INVALID_METHOD', 'HPE_HEADER_OVERFLOW', 'HPE_INVALID_HEADER_TOKEN', 'ERR_HTTP_REQUEST_TIMEOUTX', undefined]) {
+      expect(readApart(clientErrorResponse(code)), String(code)).toEqual(BAD_REQUEST);
+    }
+  });
+
+  it('a connection that sends nothing, or half a request line, is told 408 at the real bounds, then closed', async () => {
+    // The origin's own bounds, not shortened ones: Node looks every 30 s, so this waits about that long (the package's
+    // testTimeout is 60 s). Both connections are open by the first check, and both are older than 10 s by then.
+    const base = await start();
+    const [idle, halfALine] = await Promise.all([rawConnection(base, ''), rawConnection(base, 'GET /v/x HTTP/1.1\r\n')]);
+    expect(readApart(idle), 'a connection that sent nothing').toEqual(TIMED_OUT);
+    expect(readApart(halfALine), 'half a request line').toEqual(TIMED_OUT);
+    // Nothing is logged: what Node failed to parse can quote the client's bytes.
+    expect(lines).toEqual([]);
   });
 });

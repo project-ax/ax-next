@@ -130,6 +130,7 @@ describe('content origin', () => {
     expect(r.status).toBe(200);
     expect(r.headers.get('content-security-policy')).toBe(HTML_CSP);
     expect(r.headers.get('permissions-policy')).toBe('camera=(), microphone=(), display-capture=(), geolocation=()');
+    expect(r.headers.get('x-dns-prefetch-control')).toBe('off');
     // Ruling R8: whoever frames it, the page gets an opaque origin, with no allow-same-origin.
     const directives = (r.headers.get('content-security-policy') ?? '').split('; ');
     expect(directives).toContain('sandbox allow-scripts allow-downloads');
