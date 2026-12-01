@@ -357,10 +357,10 @@ const BASE_HEADERS = {
 /**
  * What a connection gets when Node gives up on it (`clientError`): one fixed
  * answer with the base headers (Node's own answers skip them), then the socket
- * is closed. Usually there is no request yet to answer. The one exception is a
- * request whose headers were answered but whose body never finished in
- * REQUEST_TIMEOUT_MS: the 408 then lands after that answer, on the sender's own
- * connection only (it did with the 400 too).
+ * is closed. Usually there is no request yet to answer. The exception is a
+ * request whose headers were answered but whose body then never finished in
+ * REQUEST_TIMEOUT_MS (408) or broke the parser (400): the answer then lands
+ * after the one already sent, on the sender's own connection only.
  *
  * - A request timeout (`ERR_HTTP_REQUEST_TIMEOUT`: a request not all in on time,
  *   its headers within HEADERS_TIMEOUT_MS or the whole of it within

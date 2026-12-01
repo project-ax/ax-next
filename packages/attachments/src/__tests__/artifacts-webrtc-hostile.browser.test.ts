@@ -505,8 +505,10 @@ const PRERENDER_PATH = '/hint-prerender';
  * <svg>, through the origin and on the control. 22 cases. The control comes
  * first in each group: the prerender pages run one by one in this order, so the
  * origin's prerender, which must stay silent, runs between two that must be heard
- * (its control and the script-made one), and a throttled prerender that would make
- * the silence mean nothing shows up as a red control or known-gap test instead.
+ * (its control and the script-made one). That catches a prerender throttle that
+ * lasts across the origin's window, or one that drops the first prerender. It
+ * does not catch the throttle measured here (a page's prefetch dropping only the
+ * NEXT page's): the 5 s windows are what keep that one from firing.
  */
 const HINT_CASES: readonly HintCase[] = (['framed', 'top-level'] as const).flatMap((framing) => {
   const hint = (rel: HintRel, form: HintForm, target: Target): HintCase => ({
