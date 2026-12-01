@@ -125,8 +125,9 @@ export const RoutineReportOutputSchema = z.object({ recorded: z.literal(true), s
 /**
  * `routines:clear-notes` (TASK-910): the person clears a task's agent notes,
  * the text its next check-in reads (design §7). Only the routine's owner may.
- * No run accepted at or before the clear can write notes again. It never
- * changes the routine's revision.
+ * No run accepted at or before the clear can write notes again, and none of
+ * their reports reaches a later check-in (TASK-921). It never changes the
+ * routine's revision.
  */
 export const RoutineClearNotesInputSchema = RoutineKeySchema;
 export const RoutineClearNotesOutputSchema = z.object({ cleared: z.literal(true) }).strict();

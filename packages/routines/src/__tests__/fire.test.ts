@@ -43,6 +43,8 @@ async function setup(options: {
   replies?: (input: { agentId: string; routineId: string; actorUserId: string; limit: number }) => Promise<StoredReply[]>;
   /** TASK-991. Stands in for the store's read of the routine's last completed run. */
   lastCompletedRun?: (input: { agentId: string; routineId: string; actorUserId: string }) => Promise<Date | null>;
+  /** TASK-921. Stands in for the store's read of when the task's newest run that reported started. */
+  lastReportedRun?: (input: { agentId: string; routineId: string; actorUserId: string }) => Promise<Date | null>;
   /** TASK-951. The finish date the owner sets on the task before its run is accepted. */
   finishBy?: string;
   /** TASK-955. The time zone that date is set from. */
@@ -69,7 +71,8 @@ async function setup(options: {
   bus.registerService('conversations:find-or-create', 'test', shared);
   bus.registerService('credentials:delete', 'test', async () => undefined);
   const store = { ...f.store, ...(options.bind ? { bindDispatchConversation: options.bind } : {}), ...(options.finish ? { finishDispatch: options.finish } : {}), ...(options.reports ? { recentReports: options.reports } : {}),
-    ...(options.replies ? { recentReplies: options.replies } : {}), ...(options.lastCompletedRun ? { lastCompletedRun: options.lastCompletedRun } : {}) };
+    ...(options.replies ? { recentReplies: options.replies } : {}), ...(options.lastCompletedRun ? { lastCompletedRun: options.lastCompletedRun } : {}),
+    ...(options.lastReportedRun ? { lastReportedRun: options.lastReportedRun } : {}) };
   const fire = createFireRoutine({ bus, pending, store, purgeAgent: agentId => purgeRoutineAgent({ bus, store: f.store, pending, agentId }), turnEndGraceMs: options.grace ?? 60000 });
   cleanups.push(async () => { pending.clear(); await fire.shutdown(); });
   return { bus, row, accepted, pending, invoked, conversation, shared, fire };
@@ -379,7 +382,7 @@ describe('the check-in message and the stored prompt (TASK-908)', () => {
     const h = await setup({ definition: TASK });
     const result = await h.fire(h.accepted);
     expect(h.pending.get(h.accepted.reqId)!.renderedPrompt).toBeNull();
-    expect(h.invoked.mock.calls[0]![1]).toEqual({ message: { role: 'user', content: renderCheckInMessage({ source: 'manual', agentNotes: null, reports: [], replies: [], missesInARow: 0, steps: null, doneClaimed: false }) } });
+    expect(h.invoked.mock.calls[0]![1]).toEqual({ message: { role: 'user', content: renderCheckInMessage({ source: 'manual', agentNotes: null, reports: [], lastReportedRun: null, replies: [], missesInARow: 0, steps: null, doneClaimed: false }) } });
     expect(result).toMatchObject({ status: 'ok', renderedPrompt: null, recordedAtTurnEnd: true });
   });
   // TASK-931: the person's replies on the task reach the run only in its check-in message.
@@ -395,6 +398,19 @@ describe('the check-in message and the stored prompt (TASK-908)', () => {
     expect(message).toContain('- 2030-12-31 23:00 UTC (new since your last report):\n  > Refunds under $100 are fine.');
     expect(message).not.toContain('reply_1');
   });
+  // TASK-921: a reply is new against the newest reporting run's start, a read of its own, not the first report listed.
+  it('a task run anchors its replies on its newest reported run, read for the accepted row’s owner (TASK-921)', async () => {
+    const lastReportedRun = vi.fn(async () => new Date('2030-12-31T23:00:00Z'));
+    const replies = vi.fn(async (): Promise<StoredReply[]> => [
+      { replyId: 'reply_1', authorUserId: 'owner', text: 'Refunds under $100 are fine.', sentAt: new Date('2030-12-31T23:00:00Z') },
+    ]);
+    const h = await setup({ definition: TASK, replies, lastReportedRun });
+    await h.fire(h.accepted);
+    expect(lastReportedRun.mock.calls).toEqual([[{ agentId: 'a', routineId: h.row.routineId, actorUserId: 'owner' }]]);
+    const message = (h.invoked.mock.calls[0]![1] as { message: { content: string } }).message.content;
+    expect(message).toContain('- 2030-12-31 23:00 UTC:\n  > Refunds under $100 are fine.');
+    expect(message).not.toContain('(new since your last report)');
+  });
   it('a failed replies read fails the task run before the agent starts, as a missed check-in', async () => {
     const h = await setup({ definition: TASK, replies: async () => { throw new Error('database unavailable'); } });
     const result = await h.fire(h.accepted);
@@ -406,6 +422,14 @@ describe('the check-in message and the stored prompt (TASK-908)', () => {
   });
   it('a failed report read fails the task run before the agent starts', async () => {
     const h = await setup({ definition: TASK, reports: async () => { throw new Error('database unavailable'); } });
+    const result = await h.fire(h.accepted);
+    expect(result).toMatchObject({ status: 'error', error: RUN_FAILED, conversationId: null, renderedPrompt: null });
+    expect(h.invoked).not.toHaveBeenCalled();
+    expect(h.pending.size).toBe(0);
+    expect(await f.store.recentFires(h.row)).toMatchObject([{ status: 'error', error: RUN_FAILED, renderedPrompt: null }]);
+  });
+  it('a failed last-report read fails the task run before the agent starts (TASK-921)', async () => {
+    const h = await setup({ definition: TASK, lastReportedRun: async () => { throw new Error('database unavailable'); } });
     const result = await h.fire(h.accepted);
     expect(result).toMatchObject({ status: 'error', error: RUN_FAILED, conversationId: null, renderedPrompt: null });
     expect(h.invoked).not.toHaveBeenCalled();
@@ -556,7 +580,7 @@ describe('the host-supplied last completed run (TASK-991)', () => {
     const h = await setup({ definition: { kind: 'stay-on-top', goodWhen: 'All good.', trigger: { kind: 'interval', every: '15m' }, silenceToken: null, conversation: 'per-fire', ...ASKS }, lastCompletedRun });
     await h.fire(h.accepted);
     expect(lastCompletedRun).not.toHaveBeenCalled();
-    expect(h.invoked.mock.calls[0]![1]).toEqual({ message: { role: 'user', content: renderCheckInMessage({ source: 'manual', agentNotes: null, reports: [], replies: [], missesInARow: 0, steps: null, doneClaimed: false }) } });
+    expect(h.invoked.mock.calls[0]![1]).toEqual({ message: { role: 'user', content: renderCheckInMessage({ source: 'manual', agentNotes: null, reports: [], lastReportedRun: null, replies: [], missesInARow: 0, steps: null, doneClaimed: false }) } });
   });
   it('a payload can neither supply it nor have its own text rendered as it', async () => {
     const h = await setup({ definition: { promptBody: 'Last: {{lastCompletedRun}}; title: {{payload.title}}' } });

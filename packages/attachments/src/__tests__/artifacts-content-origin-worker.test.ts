@@ -12,6 +12,7 @@ import {
   type ServedArtifact,
 } from '../artifacts/content-origin.js';
 import { signViewToken } from '../artifacts/view-token.js';
+import { AS_FRAME } from './frame-request.js';
 
 // The content origin on its real HTML preparer: the worker process @ax/frame-guard
 // starts, from the compiled package (this is how it is used, and the only form a worker
@@ -146,7 +147,7 @@ describe('the content origin on its real worker process', () => {
   it('serves an ordinary page, guard first in head, with the headers it always had', async () => {
     const base = await start();
     put('a', enc('<!doctype html><title>t</title><p>hello</p><iframe srcdoc="x"></iframe>'));
-    const r = await fetch(tokenUrl(base, 'a'));
+    const r = await fetch(tokenUrl(base, 'a'), AS_FRAME);
     const body = await r.text();
     expect(r.status).toBe(200);
     expect(r.headers.get('content-type')).toBe('text/html; charset=utf-8');
@@ -166,7 +167,7 @@ describe('the content origin on its real worker process', () => {
     put('slow', holdsTheThread());
     put('big', enc(`<!doctype html><script>${'a=1;'.repeat(CAP / 4 - 64)}</script>`));
     for (const id of ['good', 'good', 'refused', 'refused', 'slow', 'slow', 'big']) {
-      await (await fetch(tokenUrl(base, id))).arrayBuffer();
+      await (await fetch(tokenUrl(base, id), AS_FRAME)).arrayBuffer();
     }
     expect(transformHere).not.toHaveBeenCalled();
     // ...and the pages really were prepared: this is not a test of an origin that served nothing.
@@ -181,7 +182,7 @@ describe('the content origin on its real worker process', () => {
   it('serves a page with text that is not ASCII exactly as the transform writes it', async () => {
     const base = await start();
     put('a', enc('<!doctype html><title>t</title><p>héllo 日本語 😀 &amp; "quoted"</p>'));
-    const body = await (await fetch(tokenUrl(base, 'a'))).text();
+    const body = await (await fetch(tokenUrl(base, 'a'), AS_FRAME)).text();
     expect(body).toContain('<p>héllo 日本語 😀 &amp; "quoted"</p>');
   });
 
@@ -189,7 +190,7 @@ describe('the content origin on its real worker process', () => {
     const base = await start();
     put('slow', holdsTheThread());
     const first = await loopLag(async () => {
-      const r = await fetch(tokenUrl(base, 'slow'));
+      const r = await fetch(tokenUrl(base, 'slow'), AS_FRAME);
       return [r.status, await r.text()] as const;
     });
     expect(first.result).toEqual([422, HTML_TOO_LARGE_BODY]);
@@ -199,7 +200,7 @@ describe('the content origin on its real worker process', () => {
 
     // The same bytes again: remembered, so it costs the worker nothing and takes a moment, however often it is asked.
     const again = await loopLag(async () => {
-      const r = await fetch(tokenUrl(base, 'slow'));
+      const r = await fetch(tokenUrl(base, 'slow'), AS_FRAME);
       return [r.status, await r.text()] as const;
     });
     expect(again.result).toEqual([422, HTML_TOO_LARGE_BODY]);
@@ -212,13 +213,13 @@ describe('the content origin on its real worker process', () => {
     put('blow', endsTheHost());
     put('after', enc('<!doctype html><p>still here</p>'));
     const refused = await loopLag(async () => {
-      const r = await fetch(tokenUrl(base, 'blow'));
+      const r = await fetch(tokenUrl(base, 'blow'), AS_FRAME);
       return [r.status, await r.text()] as const;
     });
     expect(refused.result).toEqual([422, HTML_TOO_LARGE_BODY]);
     expect(refused.lagMs).toBeLessThan(LAG_OK_MS);
     expect(JSON.parse(lines[0]!)[2]).toMatchObject({ code: 'output_too_large' });
-    const r = await fetch(tokenUrl(base, 'after'));
+    const r = await fetch(tokenUrl(base, 'after'), AS_FRAME);
     expect(r.status).toBe(200);
     expect(await r.text()).toContain('<p>still here</p>');
   });
@@ -226,7 +227,7 @@ describe('the content origin on its real worker process', () => {
   it('a 4 MiB page of script, the heaviest an ordinary page gets (about 270 MB of heap), is served with the heap the worker is given', async () => {
     const base = await start();
     put('big', enc(`<!doctype html><script>${'a=1;'.repeat(CAP / 4 - 64)}</script>`));
-    const r = await fetch(tokenUrl(base, 'big'));
+    const r = await fetch(tokenUrl(base, 'big'), AS_FRAME);
     expect(r.status).toBe(200);
     expect((await r.text()).length).toBeGreaterThan(CAP - 1000);
   });
@@ -255,15 +256,15 @@ describe('the content origin on its real worker process', () => {
     put('two', enc('<!doctype html><p>two</p>'));
     // The first holds the worker for a few hundred milliseconds; the second arrives while it does (after the pool has
     // the first, not at the same time: two requests sent together reach the server in either order).
-    const firstView = fetch(tokenUrl(base, 'one'));
+    const firstView = fetch(tokenUrl(base, 'one'), AS_FRAME);
     await inPool;
     skewMs = 6000;
-    const two = await fetch(tokenUrl(base, 'two'));
+    const two = await fetch(tokenUrl(base, 'two'), AS_FRAME);
     const one = await firstView;
     expect(one.status).toBe(200);
     expect([two.status, await two.text()]).toEqual([422, HTML_TRY_AGAIN_BODY]);
     expect(lines.map((l) => (JSON.parse(l) as [string, string, { code: string }])[2].code)).toEqual(['busy']);
-    const retry = await fetch(tokenUrl(base, 'two'));
+    const retry = await fetch(tokenUrl(base, 'two'), AS_FRAME);
     expect(retry.status).toBe(200);
     expect(await retry.text()).toContain('<p>two</p>');
   });
@@ -272,7 +273,7 @@ describe('the content origin on its real worker process', () => {
     made.extra = { workerUrl: new URL('file:///there-is-no-such-worker-entry.js') };
     const base = await start();
     put('a', enc('<!doctype html><p>x</p>'));
-    const r = await fetch(tokenUrl(base, 'a'));
+    const r = await fetch(tokenUrl(base, 'a'), AS_FRAME);
     expect([r.status, await r.text()]).toEqual([422, HTML_TRY_AGAIN_BODY]);
     const logged = lines.map((l) => JSON.parse(l) as [string, string, Record<string, unknown>]);
     // The failure, as an error with its codes; then the refusal the viewer got, as the warning it always is.
@@ -285,7 +286,7 @@ describe('the content origin on its real worker process', () => {
     expect(logged[1]![2]).toMatchObject({ code: 'worker_failed' });
     expect(JSON.stringify(logged)).not.toContain('there-is-no-such-worker-entry');
     // ...and it is not remembered: the next view tries a worker again (and the log says so again).
-    await (await fetch(tokenUrl(base, 'a'))).arrayBuffer();
+    await (await fetch(tokenUrl(base, 'a'), AS_FRAME)).arrayBuffer();
     expect(lines.filter((l) => l.includes('artifacts_content_origin_worker_failed'))).toHaveLength(2);
   });
 
@@ -296,7 +297,7 @@ describe('the content origin on its real worker process', () => {
     made.extra = { containerMemoryBytes: () => 1024 * MiB };
     const base = await start();
     put('table', enc(`<table>${'a '.repeat((CAP - 15) >> 1)}</table>`));
-    const r = await fetch(tokenUrl(base, 'table'));
+    const r = await fetch(tokenUrl(base, 'table'), AS_FRAME);
     expect([r.status, await r.text()]).toEqual([422, HTML_TOO_LARGE_BODY]);
     const logged = lines.map((l) => JSON.parse(l) as [string, string, Record<string, unknown>]);
     expect(logged.map(([level, message, fields]) => [level, message, fields.code])).toEqual([
@@ -305,13 +306,13 @@ describe('the content origin on its real worker process', () => {
     ]);
     // ...and the next page is served by the worker that is started for it.
     put('after', enc('<!doctype html><p>still here</p>'));
-    expect((await fetch(tokenUrl(base, 'after'))).status).toBe(200);
+    expect((await fetch(tokenUrl(base, 'after'), AS_FRAME)).status).toBe(200);
   });
 
   it('closing the origin closes the worker it made, and not one it was given', async () => {
     const base = await start();
     put('a', enc('<!doctype html><p>x</p>'));
-    expect((await fetch(tokenUrl(base, 'a'))).status).toBe(200);
+    expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(200);
     expect(made.preparers).toHaveLength(1);
     await closers.pop()!();
     expect(made.preparers[0]!.close).toHaveBeenCalledTimes(1);

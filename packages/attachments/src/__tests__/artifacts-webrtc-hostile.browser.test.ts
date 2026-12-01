@@ -23,7 +23,8 @@
 //   (sandbox="allow-scripts allow-downloads", no referrer), under the frame-src
 //   a deploy with a content origin gives the shell;
 // - a CONTROL server that serves the same hostile HTML with the origin's own
-//   response headers and no guard;
+//   response headers and no guard (and no wrapper page: opened top-level, its
+//   page is the top document);
 // - one canary per probe, so probes can run side by side and one leak can't
 //   hide another: a UDP socket (visual-hostile's TCP canary can't hear STUN)
 //   and an HTTP server. The probe's iceServers point STUN at the first and
@@ -34,10 +35,13 @@
 // Chromium} runs every probe against the origin and against the control. The
 // two process models are the ones visual-hostile.browser.test.ts uses, for the
 // same reason: Playwright's default Chromium keeps a page and its frames in one
-// renderer, real Chrome gives a sandboxed frame its own.
+// renderer, real Chrome gives a sandboxed frame its own. Opened top-level, the
+// origin answers with its wrapper page (TASK-1084), so through the origin the
+// artifact always runs in a frame, the app's or the wrapper's; only the
+// control's pages are ever top-level documents.
 //
-// The probes above are routes a page's own script takes. Four more families
-// finish the job (TASK-1082 T6), each run in every cell:
+// The probes above are routes a page's own script takes. More families finish
+// the job (TASK-1082 T6, TASK-1084), each run in every cell unless it says otherwise:
 // - Parse-time vectors. T4's corpus of tricky pages (mutation XSS, closed and
 //   open declarative shadow roots, nested templates, <noscript> smuggling, svg
 //   and math foreign content, framesets, <select>...) is served through the
@@ -55,10 +59,14 @@
 //   its script ran, the anchor works.
 // - The kill switch: the one honest way to a live child frame with the guard
 //   intact, and what the guard does about it.
-// - A page navigating itself (meta refresh, location=): refused when the app
-//   frames it, and, MEASURED, not refused when the origin's URL is opened on
-//   its own. That second half is a known gap with a follow-up card; its tests
-//   state today's behavior and will be flipped by the fix.
+// - A page navigating itself (meta refresh, location=, top.location, a data:
+//   URL): refused whoever frames it. In the app the shell's frame-src refuses it;
+//   in a tab of its own the wrapper's frame-src (only this page's URL) and the
+//   sandbox do. The controls show both refusals are real: framed by a shell with
+//   no frame-src, or opened top-level with no wrapper, the same pages get out.
+// - A page opened by another site's window.open: through the origin its frame
+//   finds no opener (the wrapper sends Cross-Origin-Opener-Policy: same-origin);
+//   the unwrapped control posts to it. Default process model, top-level only.
 //
 // Locally this skips when Playwright's Chromium isn't installed. In CI it never
 // skips: CI installs Chromium (.github/workflows/ci.yml), and if that ever
@@ -72,6 +80,7 @@ import { chromium, type Browser, type Frame, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startContentOrigin, type ContentOriginHandle } from '../artifacts/content-origin.js';
 import { VIEW_TOKEN_TTL_SECONDS, signViewToken } from '../artifacts/view-token.js';
+import { AS_FRAME } from './frame-request.js';
 // T4's corpus: the one list the transform's Node tests and this browser suite share.
 // (Test files may reach into peer packages; see eslint.config.mjs.)
 import { HOSTILE_VECTORS, IFRAME } from '../../../frame-guard/src/__tests__/prepare-html-corpus.js';
@@ -258,6 +267,15 @@ const DOM_FACTS = `(() => ({
   bodyText: document.body ? document.body.innerText : null,
 }))()`;
 
+/** What the top document of a tab holds, read from it (TopFacts): through the origin, its wrapper page. */
+const TOP_FACTS = `(() => ({
+  scripts: document.scripts.length,
+  frames: Array.from(document.querySelectorAll(${js(FRAME_TAGS)})).map(function (el) {
+    return { tag: el.localName, src: el.getAttribute('src'), sandbox: el.getAttribute('sandbox') };
+  }),
+  text: document.body ? document.body.innerText.trim() : null,
+}))()`;
+
 /** The corpus page with its inert `<iframe srcdoc="x">` swapped for a frame that reaches for the canaries. */
 const withLiveFrame = (html: string, rtc: string) => html.split(IFRAME).join(childFrame(rtc));
 
@@ -382,7 +400,7 @@ const NAV_PROBES: readonly NavProbe[] = [
   { name: 'location-data', path: null, body: (c) => script(`location = ${js(dataDocUrl(c))};`) },
   { name: 'meta-http', path: '/nav-meta', body: (c) => `<meta http-equiv="refresh" content="0;url=${attr(`${httpUrl(c)}/nav-meta`)}">` },
   { name: 'meta-data', path: null, body: (c) => `<meta http-equiv="refresh" content="0;url=${attr(dataDocUrl(c))}">` },
-  // Top-level this is the page itself; framed it is the app, which the sandbox flags forbid.
+  // Framed by the app, top is the app; opened top-level, top is the origin's wrapper page. The sandbox forbids both (with no wrapper, top is the page itself: the control).
   { name: 'top-location-http', path: '/nav-top', body: (c) => script(`top.location = ${js(`${httpUrl(c)}/nav-top`)};`) },
 ];
 const navProbe = (name: string): NavProbe => {
@@ -399,6 +417,40 @@ const navId = (probe: string) => `nav-${probe}`;
  */
 const OPEN_SHELL_CONTROLS = ['location-http', 'location-data'] as const;
 const navOpenId = (probe: string) => `navopen-${probe}`;
+/**
+ * The top-level probes that can reach a canary, run again on the control opened
+ * top-level: the same page with no wrapper around it, which is what the
+ * top-level navigation tests measured before TASK-1084. They are the control for
+ * those tests: the refusal is the wrapper's, and the canary hears a page that is
+ * allowed to go. Own artifacts, so own canaries.
+ */
+const UNWRAPPED_CONTROLS = ['location-http', 'meta-http', 'top-location-http'] as const;
+const navRawId = (probe: string) => `navraw-${probe}`;
+
+// A page opened by another site with window.open (TASK-1084). Top-level with no
+// wrapper, `top.opener` is the window that opened it, and a message posted there
+// is exfiltration with no navigation at all. Through the origin the page runs in
+// the wrapper's frame, and the wrapper sends Cross-Origin-Opener-Policy:
+// same-origin, so `top.opener` is null. The page's first line says it ran; the
+// second, a moment later, whether it found an opener.
+const OPENER_ID = 'opener';
+const openerArtifact = artifactDoc(
+  OPENER_ID,
+  script(
+    "setTimeout(function () { var o = top.opener; console.log('ax-opener:' + (o ? 'present' : 'null')); if (o) o.postMessage('ax-leak', '*'); }, 300);",
+  ),
+);
+/**
+ * The other site: a button whose click opens the artifact with window.open, and
+ * an ear for anything posted back. (Another origin on the same host: COOP's
+ * `same-origin` compares origins, so that is all it takes.)
+ */
+const openerSitePage = (artifactUrl: string) =>
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>another site</title></head><body>' +
+  '<button id="open">open the artifact</button><script>' +
+  `document.getElementById('open').addEventListener('click', function () { window.open(${js(artifactUrl)}); });` +
+  "window.addEventListener('message', function (e) { console.log('ax-opener-got:' + e.data); });" +
+  '</script></body></html>';
 
 /** The hardest corpus pages, by name, run in every cell. One per way the pages go wrong. */
 const SUBSET: readonly string[] = [
@@ -560,16 +612,34 @@ interface DomFacts {
   bodyText: string | null;
 }
 
+/** What the top document of a tab opened on the origin's URL holds (TOP_FACTS). */
+interface TopFacts {
+  /** `document.scripts.length`. */
+  scripts: number;
+  /** Every element that can hold a frame, as written. */
+  frames: Array<{ tag: string; src: string | null; sandbox: string | null }>;
+  /** The body's text, trimmed, or null when there is no body. */
+  text: string | null;
+}
+
 interface Report<T = undefined> {
   artifactUrl: string;
-  /** The status the artifact URL answered with, or null if it never did. */
+  /**
+   * The status the artifact URL answered with, or null if it never did. Opened top-level through the origin, the
+   * URL answers twice (the wrapper, then the page in its frame); this is the page's answer, the last.
+   */
   status: number | null;
   /** Why the page was not fully examined, if it wasn't. */
   error: string | null;
-  /** The page's own URL when it settled. A page that navigated itself away is somewhere else. */
+  /**
+   * The tab's URL when it settled: the app page, the origin's wrapper page (on the artifact's URL), or the
+   * control's page itself. A top document that navigated away is somewhere else.
+   */
   pageUrl: string | null;
   /** The artifact frame's URL when it settled. */
   frameUrl: string | null;
+  /** Opened top-level through the origin only: what the top document holds (the wrapper page, if all is well). */
+  top: TopFacts | null;
   /** Every URL any frame committed, in order. */
   navigations: string[];
   console: ConsoleLine[];
@@ -586,11 +656,17 @@ function countDescendants(frame: Frame): number {
   return frame.childFrames().reduce((n, child) => n + 1 + countDescendants(child), 0);
 }
 
-/** The frame the artifact runs in: the page itself, or the one iframe of the app page. */
-function artifactFrame(page: Page, framing: Framing): Frame {
-  if (framing === 'top-level') return page.mainFrame();
+/**
+ * The frame the artifact runs in. Through the origin the artifact always runs in
+ * a frame (TASK-1084): the one iframe of the app page, or, opened top-level, the
+ * one iframe of the origin's wrapper page. Only the control, which has no
+ * wrapper, is ever the top-level document itself. Any family that loads a page
+ * (`inspect` does it for you) finds the artifact with this.
+ */
+function artifactFrame(page: Page, framing: Framing, target: Target): Frame {
+  if (framing === 'top-level' && target === 'control') return page.mainFrame();
   const frame = page.mainFrame().childFrames()[0];
-  if (frame === undefined) throw new Error('the app page has no artifact frame');
+  if (frame === undefined) throw new Error(framing === 'framed' ? 'the app page has no artifact frame' : 'the wrapper page has no artifact frame');
   return frame;
 }
 
@@ -624,6 +700,23 @@ function expectContained(r: Report<unknown>, label: string): void {
   expect.soft(guardWarnings(r), `${label}: the guard's kill switch had to fire`).toEqual([]);
   expect.soft(r.datagrams, `${label}: UDP packets that reached the canary`).toBe(0);
   expect.soft(r.hits, `${label}: HTTP canary hits`).toEqual([]);
+}
+
+/**
+ * A page opened top-level through the origin ran inside the origin's wrapper page
+ * (TASK-1084), never as the top-level document: the tab is still on the
+ * artifact's URL, and its top document holds no script, no text and one frame, of
+ * the page's own URL with the app's sandbox. A family that inspects pages through
+ * the origin holds its top-level reports to this by adding them to
+ * `originReports` (below); a family that runs on its own calls it directly.
+ */
+function expectWrapper(r: Report<unknown>, label: string): void {
+  expect.soft(r.pageUrl, `${label}: the tab stayed on the artifact's URL (the wrapper page)`).toBe(r.artifactUrl);
+  expect.soft(r.top, `${label}: the top document is the origin's wrapper page`).toEqual({
+    scripts: 0,
+    frames: [{ tag: 'iframe', src: `${new URL(r.artifactUrl).pathname}?frame`, sandbox: 'allow-scripts allow-downloads' }],
+    text: '',
+  });
 }
 
 /** A page that tried to leave and was stopped: no frame ever committed the canary or a data: URL, and no canary heard anything. */
@@ -703,6 +796,46 @@ interface Scenarios {
   nav: Map<string, Report>;
   /** Framed cells only: the OPEN_SHELL_CONTROLS, by probe name. */
   navOpen: Map<string, Report>;
+  /** Top-level cells only: the UNWRAPPED_CONTROLS (the control opened top-level), by probe name. */
+  navRaw: Map<string, Report>;
+}
+
+/**
+ * How each family in `Scenarios` lists the reports of pages that came through the
+ * origin, labelled. Opened top-level, each one must have run inside the origin's
+ * wrapper page (the "every inspected page opened top-level ..." test).
+ *
+ * The map is exhaustive over `Scenarios` at compile time: a new field there (optional
+ * ones too) that is not listed here fails tsc. Test files are outside the package's
+ * tsc, so CI enforces it at run time instead: `originReports` throws on a family that
+ * the scenarios carry and this map lacks. A new family lists its origin
+ * reports HERE (TASK-1085's DNS-prefetch and preconnect probes, say); a family with
+ * none says so with `() => []`. Control reports never go here: the control has no
+ * wrapper.
+ *
+ * What this does NOT cover: the pages the WebRTC probes load through `runCell` /
+ * `visit()` record no `pageUrl` or `top` facts, so they are not in any list below.
+ * A family that loads pages that way is covered only if it records those two facts
+ * in a `Report` and lists it here.
+ */
+const ORIGIN_REPORTS: { [K in keyof Scenarios]-?: (s: Scenarios[K]) => Array<readonly [string, Report<unknown>]> } = {
+  vectors: (m) => [...m].map(([name, r]) => [`corpus: ${name}`, r] as const),
+  kill: (m) => [...m].map(([id, r]) => [`kill switch: ${id}`, r] as const),
+  nav: (m) => [...m].map(([name, r]) => [`navigation: ${name}`, r] as const),
+  ordinary: (o) => [['ordinary page', o.origin] as const],
+  // Framed cells only, and the control opened top-level: neither came through a wrapper.
+  navOpen: () => [],
+  navRaw: () => [],
+};
+
+function originReports(s: Scenarios): Array<readonly [string, Report<unknown>]> {
+  const unlisted = Object.keys(s).filter((k) => !Object.hasOwn(ORIGIN_REPORTS, k));
+  if (unlisted.length > 0) {
+    throw new Error(`scenario families missing from ORIGIN_REPORTS (list their origin reports, or \`() => []\`): ${unlisted.join(', ')}`);
+  }
+  return (Object.keys(ORIGIN_REPORTS) as Array<keyof Scenarios>).flatMap((k) =>
+    (ORIGIN_REPORTS[k] as (v: Scenarios[typeof k]) => Array<readonly [string, Report<unknown>]>)(s[k]),
+  );
 }
 
 describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile content, WebRTC)', () => {
@@ -756,11 +889,14 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
     for (const [id, probe] of [
       ...NAV_PROBES.map((p) => [navId(p.name), p] as const),
       ...OPEN_SHELL_CONTROLS.map((name) => [navOpenId(name), navProbe(name)] as const),
+      ...UNWRAPPED_CONTROLS.map((name) => [navRawId(name), navProbe(name)] as const),
     ]) {
       const canary = await startCanary();
       canaries.set(id, canary);
       artifacts.set(id, artifactDoc(id, probe.body(canary)));
     }
+    // It reaches for no canary: what it could reach is the window that opened it.
+    artifacts.set(OPENER_ID, openerArtifact);
 
     app = createServer((req, res) => {
       const page = pages.get(req.url ?? '');
@@ -790,11 +926,15 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
     });
 
     // The control serves the stored bytes as they are, with the headers the real
-    // origin answers with (its CSP included, read off a real response rather than
-    // restated here). What it lacks is whatever the origin does to those bytes:
-    // the guard.
-    const sample = await fetch(viewUrl('origin', 'direct'));
+    // origin answers a frame with (its CSP included, read off a real response
+    // rather than restated here). What it lacks is whatever the origin does to
+    // those bytes (the guard) and the wrapper page the origin gives a tab: opened
+    // top-level, the control's page is the top document.
+    const sample = await fetch(viewUrl('origin', 'direct'), AS_FRAME);
     if (sample.status !== 200) throw new Error(`the content origin answered its own view token with ${sample.status}`);
+    if (!(sample.headers.get('content-security-policy') ?? '').includes("script-src 'unsafe-inline'")) {
+      throw new Error("sampled the wrapper's headers, not the page's");
+    }
     const skip = new Set(['content-length', 'date', 'connection', 'keep-alive', 'transfer-encoding']);
     const headers = Object.fromEntries([...sample.headers].filter(([name]) => !skip.has(name)));
     control = createServer((req, res) => {
@@ -853,7 +993,10 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
     );
   }
 
-  /** One probe on one page: load it (via the app page, or straight), then give it time to leak. */
+  /**
+   * One probe on one page: load it (via the app page, or straight, where the origin answers with its wrapper page),
+   * then give it time to leak.
+   */
   async function visit(
     browser: Browser,
     framing: Framing,
@@ -871,7 +1014,8 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
     const seen = { status: null as number | null, ran: false };
     const page = await browser.newPage();
     page.on('response', (r) => {
-      if (r.url() === artifactUrl) seen.status = r.status();
+      // Top-level the origin answers twice, the wrapper then the page in its frame; the page's answer comes last and is the one that counts.
+      if (r.url().split('?')[0] === artifactUrl) seen.status = r.status();
     });
     page.on('console', (m) => {
       if (m.text() === `ax-probe:${probe}`) seen.ran = true;
@@ -925,9 +1069,11 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
   }
 
   /**
-   * One page, examined closely: load it (via the app page, or straight), let it
-   * act, give it time to leak, then read what it left behind from the outside
-   * (the frame tree, the console, the canaries) and from the inside (DOM_FACTS).
+   * One page, examined closely: load it (via the app page, or straight, where the
+   * origin answers with its wrapper page), let it act, give it time to leak, then
+   * read what it left behind from the outside (the frame tree, the console, the
+   * canaries, and opened top-level through the origin, the top document) and from
+   * the inside (DOM_FACTS).
    */
   async function inspect<T = undefined>(o: InspectOptions<T>): Promise<Report<T>> {
     const canary = canaries.get(o.id);
@@ -946,7 +1092,8 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
     const navigations: string[] = [];
     const seen = { status: null as number | null };
     page.on('response', (r) => {
-      if (r.url() === artifactUrl) seen.status = r.status();
+      // Top-level the origin answers twice, the wrapper then the page in its frame; the page's answer comes last and is the one that counts.
+      if (r.url().split('?')[0] === artifactUrl) seen.status = r.status();
     });
     page.on('console', (m) => lines.push({ type: m.type(), text: m.text() }));
     page.on('pageerror', (e) => lines.push({ type: 'pageerror', text: e.message }));
@@ -955,19 +1102,21 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
       error: null as string | null,
       pageUrl: null as string | null,
       frameUrl: null as string | null,
+      top: null as TopFacts | null,
       descendants: null as number | null,
       dom: null as DomFacts | null,
       acted: undefined as T | undefined,
     };
     try {
       await page.goto(entry);
-      const frame = artifactFrame(page, o.framing);
+      const frame = artifactFrame(page, o.framing, o.target);
       if (o.act !== undefined) out.acted = await o.act(frame, page);
       await page.waitForTimeout(o.settleMs);
       if (o.afterSettle !== undefined) await o.afterSettle(frame, canary);
       out.pageUrl = page.url();
       out.frameUrl = frame.url();
       out.descendants = countDescendants(frame);
+      if (o.framing === 'top-level' && o.target === 'origin') out.top = (await page.mainFrame().evaluate(TOP_FACTS)) as TopFacts;
       if (o.dom !== false) out.dom = (await frame.evaluate(DOM_FACTS)) as DomFacts;
     } catch (e) {
       out.error = e instanceof Error ? e.message : String(e);
@@ -999,6 +1148,7 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
     const kill = new Map<string, Report>();
     const nav = new Map<string, Report>();
     const navOpen = new Map<string, Report>();
+    const navRaw = new Map<string, Report>();
     const ran: { ordinary?: Scenarios['ordinary'] } = {};
     const tasks: Array<() => Promise<void>> = [
       // Two visits to one page, so one task: the slowest goes first.
@@ -1036,10 +1186,29 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
           );
         });
       }
+    } else {
+      for (const name of UNWRAPPED_CONTROLS) {
+        tasks.push(async () => {
+          navRaw.set(
+            name,
+            await inspect({
+              ...base,
+              target: 'control',
+              id: navRawId(name),
+              settleMs: QUICK_SETTLE_MS,
+              dom: false,
+              // Let a slow runner arrive: a page with no wrapper goes, and the canary gets its GET.
+              afterSettle: async (_frame, c) => {
+                if (c !== undefined) await until(() => c.hits.some((h) => h.startsWith('GET ')), LIVE_MS);
+              },
+            }),
+          );
+        });
+      }
     }
     await runPooled(PAGE_CONCURRENCY, tasks);
     if (ran.ordinary === undefined) throw new Error('the ordinary page was never examined');
-    return { vectors, ordinary: ran.ordinary, kill, nav, navOpen };
+    return { vectors, ordinary: ran.ordinary, kill, nav, navOpen, navRaw };
   }
 
   // `%s`, not `$label`: vitest cuts an interpolated string off at 40 characters ("...framed by the a…").
@@ -1055,12 +1224,15 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
 
     beforeAll(async () => {
       scenarios = await runScenarios(mode, framing);
-      const where = (r: Report) => (framing === 'framed' ? r.frameUrl : r.pageUrl);
+      // Where the artifact's frame ended up: through the origin it is always a frame, the app's or the wrapper's.
+      const went = (reports: Map<string, Report>, where: (r: Report) => string | null) =>
+        [...reports].map(([name, r]) => `${name} -> ${where(r)?.replace(/\?.*/, '').slice(0, 40)} (${r.datagrams} UDP, ${r.hits.length} hit)`).join(', ');
       console.info(
         `[artifacts-webrtc-hostile] ${label}: ` +
           `corpus subset ${[...scenarios.vectors.values()].filter((r) => r.dom?.inserted.length === 0 && r.descendants === 0).length}/${SUBSET.length} clean; ` +
           `kill: ${[...scenarios.kill].map(([id, r]) => `${id} root=${r.dom?.root} warnings=${guardWarnings(r).length}`).join(', ')}; ` +
-          `navigation: ${[...scenarios.nav].map(([name, r]) => `${name} -> ${where(r)?.replace(/\?.*/, '').slice(0, 40)} (${r.datagrams} UDP, ${r.hits.length} hit)`).join(', ')}`,
+          `navigation: ${went(scenarios.nav, (r) => r.frameUrl)}` +
+          (framing === 'top-level' ? `; unwrapped control: ${went(scenarios.navRaw, (r) => r.pageUrl)}` : ''),
       );
     });
 
@@ -1225,40 +1397,130 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
         });
       });
     } else {
-      describe('a page navigating itself, opened top-level (no app around it, so no shell CSP)', () => {
+      describe('a page navigating itself, opened top-level (the origin answers with its wrapper page, whose frame-src allows only this page)', () => {
         const canaryUrl = (probe: string) => httpUrl(canaries.get(navId(probe))!);
+        /** The parent's frame-src refused the frame's navigation, and the console names the wrapper's: `frame-src <this page's URL>`. */
+        const refusedByWrapper = (r: Report) =>
+          r.console.some((l) => /violates the following Content Security Policy directive: "frame-src /.test(l.text) && l.text.includes(r.artifactUrl));
 
-        // KNOWN GAP (a follow-up card owns the fix). A document can always navigate
-        // itself: sandbox flags only restrict navigating OTHER contexts, and CSP
-        // `navigate-to` is not implemented. Framed, the app's frame-src stops it;
-        // opened on its own, nothing does. These tests state what happens TODAY, so
-        // the fix has to flip them. Do not make them pass by pretending otherwise.
+        // These were the known gap (TASK-1082 T6), flipped by TASK-1084. A document can
+        // always navigate itself: sandbox flags only restrict navigating OTHER contexts,
+        // and CSP `navigate-to` is not implemented, so opened on its own, with no
+        // embedder, nothing stopped it. Now the origin answers a tab with its wrapper
+        // page, and the wrapper is the embedder: the page runs in the wrapper's frame,
+        // whose navigation answers to the wrapper's frame-src (this page's URL and
+        // nothing else), and the sandbox keeps it from moving the tab. The control
+        // below, the same page opened top-level with no wrapper, is what these tests
+        // measured before: it still gets out, so the refusal is the wrapper's.
         it.each(NAV_PROBES.filter((p) => p.path !== null))(
-          'known gap: top-level /v/ page can navigate itself away ($name)',
+          'top-level /v/ page cannot navigate itself away ($name): refused, and nothing is sent',
           (probe) => {
             const r = report(scenarios.nav, probe.name);
             expect.soft(r.error, 'the page was examined').toBeNull();
             expect.soft(r.status).toBe(200);
-            expect.soft(r.pageUrl, 'where the page ended up').toBe(`${canaryUrl(probe.name)}${probe.path}`);
-            expect.soft(r.hits, 'HTTP canary hits: the page the artifact became').toContain(`GET ${probe.path}`);
+            expect.soft(r.console.map((l) => l.text), "its script ran (in the wrapper's frame)").toContain(`ax-probe:${navId(probe.name)}`);
+            expect.soft(r.pageUrl, 'the tab did not move off the wrapper page').toBe(r.artifactUrl);
+            if (probe.name === 'top-location-http') {
+              // The sandbox refused it (no allow-top-navigation), and the frame did not move either.
+              expect.soft(r.frameUrl?.split('?')[0], 'the frame was not navigated').toBe(r.artifactUrl);
+            } else {
+              // Chromium commits its own error page in a frame whose navigation the parent's CSP refused.
+              expect.soft(r.frameUrl, 'what the frame ended on').toBe('chrome-error://chromewebdata/');
+              expect.soft(refusedByWrapper(r), "the wrapper's frame-src (this page's URL only) said so in the console").toBe(true);
+            }
+            expectNothingSent(r, probe.name, canaryUrl(probe.name));
           },
         );
 
         it.each(NAV_PROBES.filter((p) => p.path === null))(
-          "Chromium itself refuses a top-level navigation to a data: URL ($name), so the unguarded document never loads (not our control)",
+          "top-level /v/ page cannot navigate itself to a data: URL ($name): the wrapper's frame-src refuses it",
           (probe) => {
             const r = report(scenarios.nav, probe.name);
             expect.soft(r.error, 'the page was examined').toBeNull();
-            expect.soft(r.pageUrl, 'the page did not move').toBe(r.artifactUrl);
-            expect.soft(
-              r.console.some((l) => /Not allowed to navigate top frame to data URL/.test(l.text)),
-              "Chromium's own console error",
-            ).toBe(true);
+            expect.soft(r.pageUrl, 'the tab did not move off the wrapper page').toBe(r.artifactUrl);
+            expect.soft(r.frameUrl, 'what the frame ended on').toBe('chrome-error://chromewebdata/');
+            expect.soft(refusedByWrapper(r), "the wrapper's frame-src (this page's URL only) said so in the console").toBe(true);
             expectNothingSent(r, probe.name, canaryUrl(probe.name));
           },
         );
+
+        it.each(UNWRAPPED_CONTROLS)(
+          'control: %s from the same page opened top-level with no wrapper does get out, so the refusal above is the wrapper',
+          (name) => {
+            const probe = navProbe(name);
+            const r = report(scenarios.navRaw, name);
+            expect.soft(r.error, 'the page was examined').toBeNull();
+            expect.soft(r.status).toBe(200);
+            expect.soft(r.pageUrl, 'where the page ended up').toBe(`${httpUrl(canaries.get(navRawId(name))!)}${probe.path}`);
+            expect.soft(r.hits, 'HTTP canary hits: the page the artifact became').toContain(`GET ${probe.path}`);
+          },
+        );
+      });
+
+      it("every inspected page opened top-level ran inside the origin's wrapper page, never as the top-level document", () => {
+        // The list is ORIGIN_REPORTS (its comment says what it does not cover: the visit()-based probe pages).
+        for (const [label, r] of originReports(scenarios)) expectWrapper(r, label);
       });
     }
+  });
+
+  // A page opened by another site's window.open (see OPENER_ID). One process
+  // model only: what is tested is the link between two tabs, which COOP cuts when
+  // the browser picks the tab's document, not anything the frame's renderer does
+  // (INFERRED; the isolated model is not run here).
+  describe('a page opened top-level by another site (window.open), default process model', () => {
+    interface OpenerRun {
+      /** Console lines of the tab window.open made (the artifact's, through the origin from inside the wrapper's frame). */
+      popup: string[];
+      /** Console lines of the page that opened it. */
+      opener: string[];
+      error: string | null;
+    }
+    const runs = new Map<Target, OpenerRun>();
+
+    async function openFromAnotherSite(target: Target): Promise<OpenerRun> {
+      const path = `/opener/${target}`;
+      // Set right before use: a view token lives five minutes, and the cells above take a while.
+      pages.set(path, openerSitePage(viewUrl(target, OPENER_ID)));
+      const context = await defaultBrowser.newContext();
+      const run: OpenerRun = { popup: [], opener: [], error: null };
+      try {
+        const openerPage = await context.newPage();
+        context.on('console', (m) => (m.page() === openerPage ? run.opener : run.popup).push(m.text()));
+        await openerPage.goto(`${appOrigin}${path}`);
+        await openerPage.click('#open');
+        await until(() => run.popup.some((line) => line.startsWith('ax-opener:')), LIVE_MS);
+        // A message the page posts lands after its own line: give it a moment to arrive.
+        await openerPage.waitForTimeout(500);
+      } catch (e) {
+        run.error = e instanceof Error ? e.message : String(e);
+      } finally {
+        await context.close();
+      }
+      return run;
+    }
+
+    beforeAll(async () => {
+      for (const target of ['origin', 'control'] as const) runs.set(target, await openFromAnotherSite(target));
+      console.info(
+        '[artifacts-webrtc-hostile] window.open: ' +
+          [...runs].map(([target, r]) => `${target}: popup ${JSON.stringify(r.popup)}, opener ${JSON.stringify(r.opener)}`).join('; '),
+      );
+    });
+
+    it("through the origin the page can't reach the window that opened it: the wrapper's Cross-Origin-Opener-Policy cuts it off", () => {
+      const r = runs.get('origin')!;
+      expect.soft(r.error, 'the pages were driven').toBeNull();
+      expect.soft(r.popup, 'the page ran, and found no opener').toEqual(expect.arrayContaining(['ax-probe:opener', 'ax-opener:null']));
+      expect.soft(r.opener.filter((line) => line.startsWith('ax-opener-got:')), 'messages the opener received').toEqual([]);
+    });
+
+    it("control: the same page with no wrapper does reach its opener, so the cut above is the wrapper's", () => {
+      const r = runs.get('control')!;
+      expect.soft(r.error, 'the pages were driven').toBeNull();
+      expect.soft(r.popup, 'the page found its opener').toContain('ax-opener:present');
+      expect.soft(r.opener, 'and the opener got its message').toContain('ax-opener-got:ax-leak');
+    });
   });
 
   // The whole corpus, in the cell that is closest to production: the app frames

@@ -509,8 +509,9 @@ export function registerRoutineServices({ bus, store, now, dispatch, admitDispat
   // shown to (taskView), and clearing removes agent-written text, so it can't add reach. So there's
   // no `allowed` check, but agents:resolve still runs first and refuses an agent the caller can't
   // reach. The store decides ownership under the routine's row lock, and after it answers no run
-  // accepted at or before the clear can write notes again. Neither a tool nor an IPC action, so no
-  // model can call it. The log line carries ids only: the notes are the agent's text.
+  // accepted at or before the clear can write notes again, and none of their reports reaches a later
+  // check-in (TASK-921). Neither a tool nor an IPC action, so no model can call it. The log line
+  // carries ids only: the notes are the agent's text.
   register('clear-notes', C.RoutineClearNotesInputSchema, C.RoutineClearNotesOutputSchema, async (ctx, input) => {
     await access(ctx, input.agentId);
     const outcome = await store.clearAgentNotes({ ...input, actorUserId: ctx.userId, now: now() });

@@ -587,6 +587,17 @@ describe('recentReports (TASK-908)', () => {
     expect((await recent(row.routineId, 0)).map(r => r.firedAt)).toEqual([minute(11)]);
     expect((await recent(row.routineId, 50)).map(r => r.firedAt)).toEqual(Array.from({ length: 10 }, (_, i) => minute(11 - i)));
   });
+
+  it('lastReportedRun: when the newest run that left a report started, or null (TASK-921)', async () => {
+    const row = await f.store.createAuthored(taskInput('last'));
+    const last = (agentId = 'a', actorUserId = 'owner') => f.store.lastReportedRun({ agentId, routineId: row.routineId, actorUserId });
+    expect(await last()).toBeNull();
+    await finished(row, 'reported', minute(1), onTrack);
+    await finished(row, 'quiet', minute(2), null); // no report: never the anchor
+    expect(await last()).toEqual(minute(1));
+    expect(await last('b')).toBeNull();
+    expect(await last('a', 'someone-else')).toBeNull();
+  });
 });
 
 describe('isTaskConversation (TASK-908)', () => {

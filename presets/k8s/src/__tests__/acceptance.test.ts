@@ -2525,11 +2525,12 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
         const HTML_CSP =
           "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' 'self'; " +
           "img-src data: blob: 'self'; font-src 'self'; connect-src 'none'; form-action 'none'; " +
-          `frame-ancestors ${APP_ORIGIN}; sandbox allow-scripts allow-downloads`;
+          `frame-ancestors ${APP_ORIGIN} 'self'; sandbox allow-scripts allow-downloads`;
         /** GET a minted URL on the content origin; check the headers every response carries. */
         const viewOnContentOrigin = async (url: string): Promise<Response> => {
           expect(url.startsWith(`${contentOriginUrl}/v/`)).toBe(true);
-          const r = await fetch(url);
+          // As the app's iframe asks. A tab (`sec-fetch-dest: document`) gets the wrapper page instead (TASK-1084).
+          const r = await fetch(url, { headers: { 'sec-fetch-dest': 'iframe' } });
           expect(r.headers.get('x-content-type-options')).toBe('nosniff');
           expect(r.headers.get('cache-control')).toBe('private, no-store');
           expect(r.headers.get('referrer-policy')).toBe('no-referrer');
@@ -2603,6 +2604,20 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
         expect(v1View.headers.get('content-type')).toBe('text/html; charset=utf-8');
         expect(v1View.headers.get('content-security-policy')).toBe(HTML_CSP);
         guarded(await v1View.text(), 'Status', 'All systems go (v1).');
+        // The same address opened in a tab (`document`) gets the wrapper page, never the page: no page text, a
+        // CSP that lets it frame only this address, COOP so nothing it frames reaches an opener.
+        const v1Tab = await fetch(v1Minted.url, { headers: { 'sec-fetch-dest': 'document' } });
+        expect(v1Tab.status).toBe(200);
+        expect(v1Tab.headers.get('content-security-policy')).toBe(
+          `default-src 'none'; style-src 'unsafe-inline'; frame-src ${v1Minted.url}; base-uri 'none'; ` +
+            `form-action 'none'; frame-ancestors 'none'`,
+        );
+        expect(v1Tab.headers.get('cross-origin-opener-policy')).toBe('same-origin');
+        const v1TabBody = await v1Tab.text();
+        expect(v1TabBody).toContain(
+          `<iframe src="${new URL(v1Minted.url).pathname}?frame" sandbox="allow-scripts allow-downloads"`,
+        );
+        expect(v1TabBody).not.toContain('All systems go');
         // Not the person's to mint: same 404 as a missing artifact.
         expect(
           (

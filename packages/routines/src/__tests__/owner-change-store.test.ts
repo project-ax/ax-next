@@ -184,15 +184,24 @@ describe('a change of owner (store, TASK-936)', () => {
   it('a check-in reads only the reports of runs that ran as the person it runs as, on a task they own now', async () => {
     const task = await f.store.createAuthored(taskInput('task'));
     const reports = (actorUserId: string) => f.store.recentReports({ agentId: 'a', routineId: task.routineId, actorUserId, limit: 3 });
+    // TASK-921: what its replies are marked new against follows the same rule, so an earlier owner's
+    // report times never anchor a new owner's replies.
+    const last = (actorUserId: string) => f.store.lastReportedRun({ agentId: 'a', routineId: task.routineId, actorUserId });
     await finished(task, 'earlier', minute(1), needsYou);
     expect(await reports('owner')).toEqual([{ firedAt: minute(1), report: { ...needsYou, reading: null } }]);
+    expect(await last('owner')).toEqual(minute(1));
     await moveTo('new-owner');
     expect(await reports('new-owner')).toEqual([]);
+    expect(await last('new-owner')).toBeNull();
     expect(await reports('owner')).toEqual([]);
+    expect(await last('owner')).toBeNull();
     await finished(task, 'newer', minute(2), onTrack, 'new-owner');
     expect(await reports('new-owner')).toEqual([{ firedAt: minute(2), report: { ...onTrack, reading: null } }]);
+    expect(await last('new-owner')).toEqual(minute(2));
     await moveTo('owner');
     expect(await reports('owner')).toEqual([{ firedAt: minute(1), report: { ...needsYou, reading: null } }]);
+    expect(await last('owner')).toEqual(minute(1));
     expect(await reports('new-owner')).toEqual([]);
+    expect(await last('new-owner')).toBeNull();
   });
 });
