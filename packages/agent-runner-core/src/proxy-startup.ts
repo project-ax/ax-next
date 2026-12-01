@@ -28,6 +28,7 @@
 
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isReservedCredentialEnvName } from './credential-env-names.js';
 import type { RunnerEnv } from './env.js';
 
 // Path to the CJS bootstrap that the SDK subprocess loads via
@@ -87,12 +88,17 @@ export function withProxyToken(proxyUrl: string, token: string | undefined): str
 
 // Explicit allowlist of process.env keys to forward into the SDK
 // subprocess. Anything not here (and not matching ENV_ALLOWLIST_PREFIXES
-// below) is dropped. Notably excludes AX_* — the runner's IPC bearer
-// (`AX_AUTH_TOKEN`) and other control-plane env vars must never be
-// reachable from a Bash tool the SDK spawns: `echo $AX_AUTH_TOKEN` in a
-// tool call would land in the model's context and could be exfiltrated
-// via the next assistant message.
-const ENV_ALLOWLIST = new Set<string>([
+// below) is dropped, unless its value is a credential placeholder under a
+// name that isn't reserved (see setupProxy). Notably excludes AX_* — the
+// runner's IPC bearer (`AX_AUTH_TOKEN`) and other control-plane env vars
+// must never be reachable from a Bash tool the SDK spawns: `echo
+// $AX_AUTH_TOKEN` in a tool call would land in the model's context and could
+// be exfiltrated via the next assistant message.
+//
+// Exported for credential-env-name-drift.test.ts (TASK-894): every name here
+// and every prefix below must be reserved, so a placeholder can never ride
+// in under one.
+export const ENV_ALLOWLIST: ReadonlySet<string> = new Set<string>([
   // Filesystem / process basics
   'PATH',
   'HOME',
@@ -142,15 +148,16 @@ const ENV_ALLOWLIST = new Set<string>([
 //             `/files` home, whose owner may not match the runner's uid,
 //             doesn't hit "dubious ownership."
 //   - LC_*  — locale categories (LC_CTYPE, LC_COLLATE, etc.).
-const ENV_ALLOWLIST_PREFIXES = ['GIT_', 'LC_'] as const;
+export const ENV_ALLOWLIST_PREFIXES: readonly string[] = ['GIT_', 'LC_'];
 
 // `ax-cred:<32-hex>` is the credential-proxy registry's placeholder shape.
 // The value-forwarding loop in setupProxy() matches on it so a credential
-// placeholder — for any provider or skill slot — rides through into the
-// provider-facing env while real secrets (which never legitimately hold that
-// pattern) do not. Each runner re-asserts the same shape on the specific var
-// its provider needs; keeping the regex in one place per side means a future
-// format change surfaces as a loud failure rather than a silent leak.
+// placeholder — the provider key or a connector slot — rides through into the
+// provider-facing env (under a name that isn't reserved, TASK-894) while real
+// secrets (which never legitimately hold that pattern) do not. Each runner
+// re-asserts the same shape on the specific var its provider needs; keeping
+// the regex in one place per side means a future format change surfaces as a
+// loud failure rather than a silent leak.
 const PLACEHOLDER_RE = /^ax-cred:[0-9a-f]{32}$/;
 
 function isEnvAllowed(key: string): boolean {
@@ -159,6 +166,18 @@ function isEnvAllowed(key: string): boolean {
     if (key.startsWith(prefix)) return true;
   }
   return false;
+}
+
+/**
+ * The runner's own value for `name`, or `undefined` when it is unset or a
+ * credential placeholder (TASK-894). For the values setupProxy copies by NAME,
+ * outside the forwarding loop (the CA paths, the NODE_OPTIONS prefix): a
+ * placeholder there is a connector slot that took a reserved name, never a
+ * real setting.
+ */
+function inheritedNonPlaceholder(name: string): string | undefined {
+  const value = process.env[name];
+  return value === undefined || PLACEHOLDER_RE.test(value) ? undefined : value;
 }
 
 export interface ProxyStartup {
@@ -272,25 +291,50 @@ export async function setupProxy(env: RunnerEnv): Promise<ProxyStartup> {
     // out of the SDK subprocess. The Bash tool can spawn arbitrary
     // commands the model requests, and `echo $AX_AUTH_TOKEN` would land
     // the bearer in tool output → model context → assistant reply.
+    //
+    // Credential placeholders: the provider key and connector credential
+    // slots (skills declare none since TASK-100) arrive as `ax-cred:<32-hex>`,
+    // the opaque token the credential-proxy registry mints, and are forwarded
+    // so the model's Bash tool can use them (`curl -H "Authorization: Bearer
+    // $LINEAR_API_KEY"`). Value-shape matching keeps real env contents, which
+    // never legitimately hold that pattern, out of the SDK subprocess.
+    //
+    // TASK-894: a slot's NAME is chosen by whoever wrote the connector, so a
+    // placeholder rides only under a name nobody else owns
+    // (`isReservedCredentialEnvName`). Under `CLAUDE_CODE_*` or
+    // `ANTHROPIC_BASE_URL` it would flip a model-SDK switch; under
+    // `LD_LIBRARY_PATH` it becomes colon-split relative loader paths; under
+    // `NODE_OPTIONS` it would make Node drop the proxy bootstrap (see the
+    // NODE_OPTIONS composition below). The value shape is checked BEFORE the
+    // name allowlist, so a placeholder under an allowlisted name (`GIT_*`,
+    // `LANGUAGE`, `https_proxy`) is dropped too: every allowlisted name is
+    // reserved. A drop never throws — the session still boots, and one stderr
+    // line names (never shows the values of) what was dropped.
     const providerEnv: Record<string, string> = {};
+    const reservedPlaceholderNames: string[] = [];
     for (const [k, v] of Object.entries(process.env)) {
       if (typeof v !== 'string') continue;
-      if (isEnvAllowed(k)) providerEnv[k] = v;
-      // Phase 1 (skill-install): forward credential placeholders into the
-      // SDK subprocess env so the model's Bash tool can reference slot
-      // env vars (e.g. `curl -H "Authorization: Bearer $GITHUB_TOKEN"`).
-      // The placeholder shape `ax-cred:<32-hex>` is the same opaque token
-      // the credential-proxy registry mints — value-shape matching keeps
-      // real env contents (which never legitimately hold that pattern)
-      // out of the SDK subprocess.
-      else if (PLACEHOLDER_RE.test(v)) providerEnv[k] = v;
+      if (PLACEHOLDER_RE.test(v)) {
+        if (isReservedCredentialEnvName(k)) reservedPlaceholderNames.push(k);
+        else providerEnv[k] = v;
+      } else if (isEnvAllowed(k)) {
+        providerEnv[k] = v;
+      }
+    }
+    if (reservedPlaceholderNames.length > 0) {
+      // JSON-encoded: a name is author-chosen text and must not forge a log line.
+      process.stderr.write(
+        `runner: credential placeholder under a reserved env name not forwarded to the model SDK: ${JSON.stringify(reservedPlaceholderNames.sort())}\n`,
+      );
     }
     // The provider credential rides through on that same value-shape rule.
     // sandbox-subprocess injected the envMap from proxy:open-session into the
     // child env, so the provider's key var — `ANTHROPIC_API_KEY` for an
     // Anthropic agent, `OPENROUTER_API_KEY` for an OpenRouter one — already
     // holds the `ax-cred:<hex>` placeholder, and the loop above copied it
-    // verbatim. The credential-proxy substitutes the real value mid-flight.
+    // verbatim (the provider key names are exempt from the reserved check,
+    // even under the reserved `ANTHROPIC_` prefix). The credential-proxy
+    // substitutes the real value mid-flight.
     //
     // There is deliberately NO per-vendor assert here. setupProxy() runs from
     // run-runner.ts BEFORE `session.get-config`, so core does not yet know
@@ -337,12 +381,15 @@ export async function setupProxy(env: RunnerEnv): Promise<ProxyStartup> {
       // failed` — sandbox-k8s/pod-spec stamps these on the runner pod
       // env but the SDK builds the subprocess env from `o6` (our
       // providerEnv), NOT from the runner's process.env. Have to
-      // copy them explicitly.
-      if (process.env.NODE_EXTRA_CA_CERTS !== undefined) {
-        providerEnv.NODE_EXTRA_CA_CERTS = process.env.NODE_EXTRA_CA_CERTS;
+      // copy them explicitly. A placeholder-shaped value is never copied
+      // (TASK-894: that is a connector slot under the name, not a CA path).
+      const nodeExtraCaCerts = inheritedNonPlaceholder('NODE_EXTRA_CA_CERTS');
+      if (nodeExtraCaCerts !== undefined) {
+        providerEnv.NODE_EXTRA_CA_CERTS = nodeExtraCaCerts;
       }
-      if (process.env.SSL_CERT_FILE !== undefined) {
-        providerEnv.SSL_CERT_FILE = process.env.SSL_CERT_FILE;
+      const sslCertFile = inheritedNonPlaceholder('SSL_CERT_FILE');
+      if (sslCertFile !== undefined) {
+        providerEnv.SSL_CERT_FILE = sslCertFile;
       }
       // TASK-62: forward DENO_CERT so a Deno-compiled CLI the model runs via
       // the Bash tool (e.g. `npx @schpet/linear-cli`) trusts the credential-
@@ -353,8 +400,9 @@ export async function setupProxy(env: RunnerEnv): Promise<ProxyStartup> {
       // here — the sandbox stamps it on the runner pod env, but the SDK builds
       // the subprocess env from providerEnv, not process.env. Without it the
       // CLI's HTTPS call dies with `invalid peer certificate: UnknownIssuer`.
-      if (process.env.DENO_CERT !== undefined) {
-        providerEnv.DENO_CERT = process.env.DENO_CERT;
+      const denoCert = inheritedNonPlaceholder('DENO_CERT');
+      if (denoCert !== undefined) {
+        providerEnv.DENO_CERT = denoCert;
       }
       // Append our --require to any caller-supplied NODE_OPTIONS so
       // operators can still set their own (e.g. --max-old-space-size).
@@ -363,7 +411,17 @@ export async function setupProxy(env: RunnerEnv): Promise<ProxyStartup> {
       // (or any install path containing a space), an unquoted
       // `--require=/Users/foo bar/proxy-bootstrap.cjs` would split mid-path
       // and the SDK subprocess would fail at startup before our hook ran.
-      const existing = process.env.NODE_OPTIONS ?? '';
+      //
+      // TASK-894: a placeholder-shaped NODE_OPTIONS (a connector slot that
+      // took the name) is never used as the prefix. Node ignores every
+      // option after a bare token in NODE_OPTIONS (measured on Node 24):
+      // `ax-cred:<hex> --require=<bootstrap>` starts fine and never loads the
+      // bootstrap, so a Node process the model's tools spawn from this env
+      // would silently skip the proxy. (The Claude Agent SDK itself deletes
+      // NODE_OPTIONS before it spawns its CLI, which runs on Bun and ignores
+      // it, so this matters for the Node children, e.g. the aisdk runner's
+      // Bash tool, rather than for the CLI.)
+      const existing = inheritedNonPlaceholder('NODE_OPTIONS') ?? '';
       const requireFlag = `--require=${JSON.stringify(proxyBootstrapPath())}`;
       providerEnv.NODE_OPTIONS = existing.length > 0
         ? `${existing} ${requireFlag}`

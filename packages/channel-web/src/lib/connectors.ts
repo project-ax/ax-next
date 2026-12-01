@@ -40,7 +40,11 @@
 // A connector's declared services ride its opaque `capabilities` fill, exactly
 // like mcpServers/packages.
 import { ServiceDescriptorSchema, type ServiceDescriptor } from '@ax/skills-parser';
-import { CONNECTOR_SIGN_OUT_FAILED, TOOL_PERMISSIONS_RESET_FAILED } from '@ax/core/error-codes';
+import {
+  CONNECTOR_SIGN_OUT_FAILED,
+  RESERVED_CREDENTIAL_NAME_REFUSAL_ENDING,
+  TOOL_PERMISSIONS_RESET_FAILED,
+} from '@ax/core/error-codes';
 
 /** Re-export so consumers in channel-web (the form, the dialog) reference one
  *  descriptor type. */
@@ -350,6 +354,19 @@ export const CONNECTOR_ID_TAKEN_REQUEST_MESSAGE =
  */
 export const CONNECTOR_ID_TAKEN_DIRECTORY_MESSAGE =
   'A connector with this id already exists. Close this and choose Set it up again.';
+
+/**
+ * TASK-894 — true when a {@link createConnector} / {@link patchConnector}
+ * failure is the server refusing a credential name that the sandbox or the
+ * agent's own tools already use (`PATH`, `NODE_OPTIONS`, `CLAUDE_CODE_*`, ...).
+ * The server's message is already written for a person (it quotes the name
+ * only when it is a plain env-var name), so the editors show it as is. Without
+ * this, the refusal read "couldn't save, try again", and trying again can
+ * never work.
+ */
+export function isReservedCredentialNameRefusal(err: unknown): err is Error {
+  return err instanceof Error && err.message.endsWith(RESERVED_CREDENTIAL_NAME_REFUSAL_ENDING);
+}
 
 /** True when a {@link createConnector} failure is the id-taken refusal. */
 export function isConnectorIdTaken(err: unknown): boolean {

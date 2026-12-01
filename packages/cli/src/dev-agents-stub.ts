@@ -74,19 +74,11 @@ export interface DevAgentsStubConfig {
    * `anthropic-api` credential id; users seed it with
    * `ax-next credentials set anthropic-api` before the canary works.
    *
-   * Phase 3 — to drive the OAuth rotation path, override with:
-   *
-   *   requiredCredentials: {
-   *     CLAUDE_CODE_OAUTH_TOKEN: {
-   *       ref: 'anthropic-personal',
-   *       kind: 'anthropic-oauth',
-   *     },
-   *   }
-   *
-   * The orchestrator inspects `kind`; any non-`api-key` value flips the
-   * session into per-turn rotation mode (proxy:rotate-session at
-   * chat:turn-end). Seed the credential first via:
-   *   `ax-next credentials login anthropic`.
+   * Provider credentials are API keys only, and the claude-sdk runner
+   * requires an `ANTHROPIC_API_KEY` placeholder. There is no OAuth override
+   * here: since TASK-894 the runner never forwards a credential placeholder
+   * under a `CLAUDE_*` name, so a `CLAUDE_CODE_OAUTH_TOKEN` entry would never
+   * reach the model SDK.
    */
   requiredCredentials?: Readonly<Record<string, { ref: string; kind: string }>>;
 }

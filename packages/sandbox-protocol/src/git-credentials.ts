@@ -19,6 +19,9 @@
 // sent a thing). A live decrypted-bytes trace on the kind cluster confirmed
 // this is upstream of the (correct, unit-tested) RequestFramer Basic
 // substitution.
+// (Credentials live on connectors since TASK-100, and since TASK-894 a slot
+// can't take a `GIT_*` name: git owns that namespace. So today's version of
+// the example above would read `GITHUB_TOKEN`.)
 //
 // THE FIX. Stamp a host-scoped git `url.<base>.insteadOf` rewrite for each
 // credentialed allowedHost so git rewrites `https://<host>/` →

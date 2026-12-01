@@ -126,7 +126,7 @@ model output directly.
 | Host tool execution | **Host** — `@ax/web-tools`, `@ax/tool-artifact-publish`, `@ax/memory`, `@ax/skill-broker` (catalog: `@ax/mcp-client`'s tool-dispatcher plugin) | `tool:execute:<name>`. Host MCP servers (`/admin/mcp-servers`, `ax-next mcp`) were retired in TASK-792; MCP reaches agents only through connectors. Two host-side exceptions, both made by `@ax/mcp-client` as a service-hook call (not an IPC action) with a person's connector credentials. (1) TASK-1046: when a person approves a connector call held during a task run (no live agent will make it; a call held in a chat stays the agent's), `@ax/decisions` calls `connectors:call-tool` for that one call, with the decision owner's credentials. (2) `@ax/apps-bridge` makes calls for an external apps platform through `connectors:call-tool-result`, the same checks and limits as (1), but its answer also carries the tool's result content (capped at 2 MiB) because it goes to the platform, never to a model or a screen inside AX. Before each one the bridge asks `tool-policy:evaluate` and goes ahead only on a plain allow. |
 | Agent files mount | **Host** — `@ax/workspace-filestore` (k8s, NFS) / `@ax/workspace-localdir` (local) | each registers only `sandbox:resolve-mounts`; no versioning, no apply path |
 | Conversation/transcript metadata | **Host** — `@ax/conversations` | reads the transcript rows the runner shipped |
-| Credentials / egress proxy | **Host** — `@ax/credentials*`, `@ax/credential-proxy` | runner sees only `ax-cred:<hex>` placeholders; the proxy swaps one in only for the session that owns it, on egress to that credential's bound `allowedHosts` (TASK-687) — being on the session allowlist is not enough (the host's own `connectors:call-tool` and `connectors:call-tool-result` read the real value through `credentials:get` for one approved call, or one call made for the apps platform) |
+| Credentials / egress proxy | **Host** — `@ax/credentials*`, `@ax/credential-proxy` | runner sees only `ax-cred:<hex>` placeholders; the proxy swaps one in only for the session that owns it, on egress to that credential's bound `allowedHosts` (TASK-687) — being on the session allowlist is not enough (the host's own `connectors:call-tool` and `connectors:call-tool-result` read the real value through `credentials:get` for one approved call, or one call made for the apps platform). A connector slot's placeholder is put in the sandbox env only under a name that isn't reserved for the sandbox, the runner, the agent SDK or a loader (`isReservedCredentialEnvName`, `@ax/sandbox-protocol`: refused at connector write and at the warm-pool gate, dropped at the env projection and by the runner — TASK-894); substitution itself stays value-based |
 | External apps entry point | **Host** — `@ax/apps-bridge` | The only door an outside service has into connector use. Binds `AX_HTTP_HOST` on its own port (default 9092, `AX_APPS_BRIDGE_PORT`), never on the Ingress (the chart's NetworkPolicy admits only `appsBridge.allowFrom`), base path `/api/apps-bridge/v1`, off unless `AX_APPS_BRIDGE_PLATFORM_ID` is set. Every request carries an OIDC ID token for one configured platform (exact `subject`, asymmetric algorithms only). An app is linked by a one-time link code (`axl_…`, 15 minutes, single use, only its hash stored) minted in AX by someone who manages the agent; grants (connector, tools, `builder` or `viewer` mode) are set in AX, and a viewer approves in AX before the app acts as them. A call needs the linker to still manage the agent and `tool-policy:evaluate` to say allow. Its tables are `apps_bridge_v1_*`; the wire contract is `@ax/apps-bridge-contract` (`wire.ts`, `zod` only, `CONTRACT_VERSION = 1`). Registers no service hook. |
 
 ---
@@ -693,7 +693,7 @@ reads no cookies and takes only a short-lived signed token. It never sniffs: a
 view gets the stored media type and a download `application/octet-stream`, with
 `nosniff` / `private, no-store` / `no-referrer` on every response. It
 gives HTML a fixed CSP (no CSP-governed network, no forms, `frame-ancestors` =
-the app origins, `sandbox allow-scripts allow-downloads`). CSP does not cover
+the app origins and `'self'`, `sandbox allow-scripts allow-downloads`). CSP does not cover
 WebRTC, so HTML also goes through `@ax/frame-guard`'s `prepareArtifactHtml`
 (child frames cut, a guard script that locks WebRTC injected first; chat
 visuals share the same runtime). The transform runs a third-party parser over
@@ -764,11 +764,21 @@ them) so that refusals never push a served page out of the sixteen; `worker_time
 a wall-clock deadline that can meet a starved machine, `worker_oom`, which a page at
 the edge of the heap limit or a machine short of memory can give a good page, and
 `worker_crashed`, which something other than the page can also cause, are remembered
-for a minute only. That defense is enumeration-based,
-and a page
-opened top-level on `/v/` can navigate itself away; the full fix is
-network-level (TASK-1065). The app shows it in an iframe
-with `sandbox="allow-scripts allow-downloads"`, never `allow-same-origin`.
+for a minute only. That defense is enumeration-based;
+the full fix for that is network-level (TASK-1065). HTML is only ever shown in a
+frame. The app shows it in an iframe with
+`sandbox="allow-scripts allow-downloads"`, never `allow-same-origin`. Any other
+request for it gets a small wrapper page from the content origin instead. That
+means no `Sec-Fetch-Dest: iframe` (the browser sets that header and a page cannot
+forge it), so a tab opened on the `/v/` URL, or a browser too old to send the
+header. The wrapper has no script, `frame-ancestors 'none'` and
+`Cross-Origin-Opener-Policy: same-origin`. It holds the page in an iframe with the
+same sandbox, under a `frame-src` that allows only that page's own URL (the
+page's `frame-ancestors` lists `'self'` so the wrapper may frame it). A document
+can always navigate itself, and no header on its own response stops that. But a
+framed document's navigation answers to its parent's `frame-src`: the app shell's
+in the app, the wrapper's in a tab of its own. Either way the page cannot send
+itself, or what it holds, to another site (TASK-1084).
 
 ---
 

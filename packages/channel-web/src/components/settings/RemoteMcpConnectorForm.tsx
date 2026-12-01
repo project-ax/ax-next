@@ -11,6 +11,7 @@ import {
   isOwnerOnlyChange,
   OWNER_ONLY_CHANGE_MESSAGE,
   isConnectorIdTaken,
+  isReservedCredentialNameRefusal,
   CONNECTOR_ID_TAKEN_DIRECTORY_MESSAGE,
   CONNECTOR_ID_TAKEN_MESSAGE,
   CONNECTOR_ID_TAKEN_REQUEST_MESSAGE,
@@ -667,7 +668,9 @@ export function RemoteMcpConnectorForm({
                   : prefill
                     ? CONNECTOR_ID_TAKEN_REQUEST_MESSAGE
                     : CONNECTOR_ID_TAKEN_MESSAGE
-                : 'We couldn’t save this connector. Check the settings and try again.',
+                : isReservedCredentialNameRefusal(err)
+                  ? err.message
+                  : 'We couldn’t save this connector. Check the settings and try again.',
       );
     } finally {
       setSaving(false);

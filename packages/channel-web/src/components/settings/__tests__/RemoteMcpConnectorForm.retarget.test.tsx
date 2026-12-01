@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
   pointsSomewhereNew as serverPointsSomewhereNew,
+  reservedCredentialNameMessage,
   type RetargetSubject,
 } from '@ax/connectors';
 import { ConnectorEditDialog } from '../ConnectorEditDialog';
@@ -450,6 +451,26 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     fireEvent.click(saveButton());
     expect(await screen.findByText(OWNER_ONLY_CHANGE_MESSAGE)).toBeVisible();
     expect(calls).toEqual(['PATCH /admin/connectors/crm']);
+    expect(vault.get(SHARED_KEY_REF)).toBe(btoa('old-shared-key'));
+  });
+
+  // TASK-894 — the server refuses a save that carries a slot under a reserved
+  // name (e.g. a connector or request stored before TASK-894). This only
+  // checks that the editor shows the server's own 400, built by the real
+  // `reservedCredentialNameMessage`, instead of "try again", which would be a
+  // dead end. (This form can't rename a slot; see the follow-up card.)
+  it('a reserved credential name refusal (400) shows the server’s reason', async () => {
+    const reason = reservedCredentialNameMessage('NODE_AUTH_TOKEN');
+    discover = () => KEY_SERVER;
+    refusePatch = () => json({ error: reason }, 400);
+    await openEditor(sharedKeyConnector(), { [SHARED_KEY_REF]: 'old-shared-key' });
+    fireEvent.click(screen.getByRole('button', { name: /Saved securely/ }));
+    fireEvent.change(screen.getByLabelText('Value'), {
+      target: { value: 'new-shared-key' },
+    });
+    fireEvent.click(saveButton());
+    expect(await screen.findByText(reason)).toBeVisible();
+    expect(screen.queryByText(/couldn’t save this connector/)).toBeNull();
     expect(vault.get(SHARED_KEY_REF)).toBe(btoa('old-shared-key'));
   });
 

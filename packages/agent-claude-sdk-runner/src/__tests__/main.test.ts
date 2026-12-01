@@ -3986,11 +3986,12 @@ describe('main()', () => {
 
     // TASK-1207: buildBundledSkillsEnv() is a floor, spread AFTER
     // providerEnv. The one way a name outside proxy-startup's ENV_ALLOWLIST
-    // reaches providerEnv is the credential-placeholder value rule (any var
-    // whose value is `ax-cred:<32-hex>` rides through), so a credential slot
-    // that happened to be named CLAUDE_CODE_DISABLE_CRON would land there
-    // with a value other than '1'. The floor must still win. Moving the
-    // spread above providerEnv fails this test.
+    // reaches providerEnv is the credential-placeholder value rule, so a
+    // credential slot named CLAUDE_CODE_DISABLE_CRON would land there with a
+    // value other than '1'. The floor must still win. Since TASK-894
+    // proxy-startup drops a placeholder under any CLAUDE* name before it
+    // reaches providerEnv, so this pins the end state of both layers; moving
+    // the spread above providerEnv alone no longer fails it.
     it('the bundled-skills switches win over a providerEnv that sets them (TASK-1207)', async () => {
       setEnv({
         ...COMPLETE_ENV,
@@ -4050,10 +4051,10 @@ describe('main()', () => {
     });
 
     // TASK-1217: the instruction-files and background-tasks switches are the
-    // same floor, so the same rule applies. A credential slot that happened to
-    // carry either name rides into providerEnv on its `ax-cred:<32-hex>` value
-    // and must still lose to '1'. Moving either spread above providerEnv fails
-    // this test.
+    // same floor, so the same rule applies. A credential slot that carried
+    // either name must still lose to '1'. As above, since TASK-894
+    // proxy-startup drops it first, so this pins the end state of both
+    // layers; moving either spread above providerEnv alone no longer fails it.
     it('the instruction-files and background-tasks switches win over a providerEnv that sets them (TASK-1217)', async () => {
       setEnv({
         ...COMPLETE_ENV,
@@ -5368,11 +5369,14 @@ describe('main()', () => {
         // dropped on the way to the SDK, not merely never set: with it, the CLI
         // loads CLAUDE.md and rules from every `additionalDirectories` entry,
         // and the scratch root is agent-writable (see the real-binary canary).
-        CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1',
+        // The value is a credential placeholder: that is the shape a connector
+        // slot carries, and before TASK-894 a placeholder rode into the SDK env
+        // under any name, this one included.
+        CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: `ax-cred:${'c'.repeat(32)}`,
       });
       bootableHost();
 
-      const { rc } = await runMain();
+      const { rc, stderr } = await runMain();
 
       expect(rc).toBe(0);
       expect(queryMock).toHaveBeenCalledTimes(1);
@@ -5400,6 +5404,10 @@ describe('main()', () => {
       expect(options.additionalDirectories).toEqual([scratch]);
       expect(options.env.CLAUDE_CONFIG_DIR).toBe(cfg);
       expect('CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD' in options.env).toBe(false);
+      // ...and the runner said it dropped it.
+      expect(stderr).toMatch(
+        /runner: credential placeholder under a reserved env name not forwarded to the model SDK: \[[^\]\n]*"CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD"/,
+      );
       expect(await listTree(files)).toEqual([...plantedTree].sort());
     });
 

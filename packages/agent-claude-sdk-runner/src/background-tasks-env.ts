@@ -35,9 +35,9 @@
 // Ordering contract: main.ts spreads buildBackgroundTasksEnv() right after
 // ...buildInstructionFilesEnv(), in the same non-negotiable FLOOR after
 // ...proxyStartup.providerEnv. The var is not in proxy-startup's
-// ENV_ALLOWLIST, but a credential slot whose value is an `ax-cred:`
-// placeholder rides through under any name; the placement makes sure such a
-// slot can't switch background tasks back on.
+// ENV_ALLOWLIST, and since TASK-894 proxy-startup also drops a credential
+// placeholder under any CLAUDE* name; the placement is the second layer, so
+// such a slot still can't switch background tasks back on.
 // ---------------------------------------------------------------------------
 
 /**

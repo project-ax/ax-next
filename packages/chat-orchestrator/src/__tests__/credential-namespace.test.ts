@@ -1,4 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { PROVIDER_ENDPOINTS } from '@ax/core';
+import {
+  PROVIDER_CREDENTIAL_ENV_NAMES,
+  isReservedCredentialEnvName,
+} from '@ax/sandbox-protocol';
 import {
   skillCredentialEnvName,
   projectEnvMapToBareNames,
@@ -124,5 +129,50 @@ describe('projectEnvMapToBareNames', () => {
     // Only the bare name survives; the `skill:...` key (invalid env name) is gone.
     expect(out).toEqual({ LINEAR_API_KEY: PH(1) });
     expect(out['skill:linear:LINEAR_API_KEY']).toBeUndefined();
+  });
+
+  it('drops a slot whose bare name is reserved and reports it (TASK-894)', () => {
+    const reserved = [
+      { envName: 'connector:npm:NODE_OPTIONS', bareSlot: 'NODE_OPTIONS' },
+      { envName: 'connector:x:CLAUDE_CODE_USE_BEDROCK', bareSlot: 'CLAUDE_CODE_USE_BEDROCK' },
+      // connectors:upsert checks no grammar, so a stored slot can be lower-case.
+      { envName: 'connector:p:https_proxy', bareSlot: 'https_proxy' },
+      // Git owns GIT_*; the warm pool refused the whole assignment over it.
+      { envName: 'connector:gh:GIT_TOKEN', bareSlot: 'GIT_TOKEN' },
+    ];
+    // Fails the smuggled-name guard first, so its text is never reported.
+    const hostile = { envName: 'connector:h:NODE_OPTIONS\n<b>x</b>', bareSlot: 'NODE_OPTIONS\n<b>x</b>' };
+    const ok = { envName: 'connector:gh2:GITHUB_TOKEN', bareSlot: 'GITHUB_TOKEN' };
+    const slots = [...reserved, hostile, ok];
+    const reported: Array<{ envName: string; bareSlot: string }> = [];
+    const out = projectEnvMapToBareNames({
+      namespacedEnvMap: Object.fromEntries(slots.map((s, i) => [s.envName, PH(i + 1)])),
+      trustedBareNames: new Set(),
+      skillSlots: slots,
+      onReservedSlot: (s) => reported.push(s),
+    });
+    expect(out).toEqual({ GITHUB_TOKEN: PH(slots.length) });
+    expect(reported).toEqual(reserved);
+  });
+
+  it('a connector slot named ANTHROPIC_API_KEY still projects when no trusted name holds it (provider key names are not reserved)', () => {
+    const onReservedSlot = vi.fn();
+    const out = projectEnvMapToBareNames({
+      namespacedEnvMap: { OPENROUTER_API_KEY: PH(1), 'connector:a:ANTHROPIC_API_KEY': PH(2) },
+      trustedBareNames: new Set(['OPENROUTER_API_KEY']),
+      skillSlots: [{ envName: 'connector:a:ANTHROPIC_API_KEY', bareSlot: 'ANTHROPIC_API_KEY' }],
+      onReservedSlot,
+    });
+    expect(out).toEqual({ OPENROUTER_API_KEY: PH(1), ANTHROPIC_API_KEY: PH(2) });
+    expect(onReservedSlot).not.toHaveBeenCalled();
+  });
+
+  it('PROVIDER_CREDENTIAL_ENV_NAMES matches PROVIDER_ENDPOINTS and none is reserved', () => {
+    // @ax/sandbox-protocol has no deps, so this package (which has both) pins
+    // its exemption list to the provider table: a new provider's key must be
+    // exempt, or the warm-pool gate and the runner refuse it.
+    const providerNames = Object.values(PROVIDER_ENDPOINTS).map((p) => p.credentialEnvVar);
+    expect(new Set(PROVIDER_CREDENTIAL_ENV_NAMES)).toEqual(new Set(providerNames));
+    for (const name of providerNames) expect(isReservedCredentialEnvName(name)).toBe(false);
   });
 });

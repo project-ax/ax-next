@@ -12,6 +12,7 @@ import {
 } from '@ax/test-harness';
 import { createDatabasePostgresPlugin } from '@ax/database-postgres';
 import { createConnectorsPlugin } from '../plugin.js';
+import { reservedCredentialNameMessage } from '../store.js';
 import type {
   ClearAuthoredByIdInput,
   ClearAuthoredByIdOutput,
@@ -185,6 +186,43 @@ describe('@ax/connectors — install_authored_connector + lifecycle', () => {
         installInput({ slots: [{ slot: 'lower case bad', kind: 'api-key' }] }),
       ),
     ).rejects.toThrow(PluginError);
+  });
+
+  it('refuses a credential name the sandbox or the agent tools already use, on both write funnels (TASK-894)', async () => {
+    // `NODE_OPTIONS` passes SLOT_RE, so only the reserved-name rule stops this
+    // model-authored (untrusted) draft, and nothing is filed.
+    const h = await makeHarness();
+    await expect(
+      h.bus.call<InstallAuthoredInput, InstallAuthoredOutput>(
+        'connectors:install-authored',
+        h.ctx({ userId: 'userA' }),
+        installInput({ slots: [{ slot: 'NODE_OPTIONS', kind: 'api-key' }] }),
+      ),
+    ).rejects.toMatchObject({ code: 'invalid-payload', message: reservedCredentialNameMessage('NODE_OPTIONS') });
+    expect(await draftsOf('userA', 'agent1')).toEqual([]);
+
+    // `connectors:upsert` checks no slot grammar, so a lower-case name must
+    // still hit the rule; nothing is stored.
+    await expect(
+      h.bus.call<UpsertInput, UpsertOutput>('connectors:upsert', h.ctx({ userId: 'admin' }), {
+        userId: 'admin',
+        connectorId: 'proxy',
+        name: 'Proxy',
+        keyMode: 'personal',
+        capabilities: {
+          allowedHosts: [],
+          credentials: [{ slot: 'https_proxy', kind: 'api-key' }],
+          mcpServers: [],
+          packages: { npm: [], pypi: [] },
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'invalid-payload', message: reservedCredentialNameMessage('https_proxy') });
+    const live = await h.bus.call<{ connectorIds: string[] }, { live: string[] }>(
+      'connectors:live-ids',
+      h.ctx({ userId: 'admin' }),
+      { connectorIds: ['proxy'] },
+    );
+    expect(live.live).toEqual([]);
   });
 
   it('refuses a proposal over a list limit, and files one at the limit (TASK-945)', async () => {

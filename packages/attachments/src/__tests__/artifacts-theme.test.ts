@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { startContentOrigin, type ServedArtifact } from '../artifacts/content-origin.js';
 import { ARTIFACT_PALETTE, injectTheme, themeStyleElement, type ArtifactTheme } from '../artifacts/theme.js';
 import { signViewToken, verifyViewToken } from '../artifacts/view-token.js';
+import { AS_FRAME } from './frame-request.js';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -168,7 +169,7 @@ describe('content origin', () => {
 
   it('a view token with a theme gets the palette; the CSP is unchanged', async () => {
     const url = await start();
-    const res = await fetch(`${url}/v/${tokenFor('view', 'dark')}`);
+    const res = await fetch(`${url}/v/${tokenFor('view', 'dark')}`, AS_FRAME);
     expect(res.status).toBe(200);
     expect(await res.text()).toContain(themeStyleElement('dark'));
     expect(res.headers.get('content-security-policy')).toContain("connect-src 'none'");
@@ -177,7 +178,7 @@ describe('content origin', () => {
 
   it('a view token with no theme adds no theme block (the page still gets the frame guard)', async () => {
     const url = await start();
-    const body = await (await fetch(`${url}/v/${tokenFor('view')}`)).text();
+    const body = await (await fetch(`${url}/v/${tokenFor('view')}`, AS_FRAME)).text();
     expect(body).not.toContain(':root{--ax-');
     expect(body).toContain('<title>t</title>');
     expect(body).toContain('hi');
