@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultTreeAdapter as tree, parse, serialize, type DefaultTreeAdapterTypes as Tree } from 'parse5';
-import { CHILD_FRAME_TAGS, DSD_ATTRS, FRAME_GUARD_SOURCE, prepareArtifactHtml as transform } from '../index.js';
+import { CHILD_FRAME_TAGS, DSD_ATTRS, FRAME_GUARD_SOURCE, prepareArtifactHtml as transform, RESOURCE_HINT_RELS } from '../index.js';
 import { HOSTILE_VECTORS, NEWLINE_PAGES, REALISTIC_PAGE, STRUCTURE_PAGES as STRUCTURES, TEXT_VECTORS } from './prepare-html-corpus.js';
 
 // prepareArtifactHtml takes an agent's page and hands back the page to serve:
@@ -278,6 +278,70 @@ describe('frame-making markup', () => {
       const body = unguarded(prepared(vector.html));
       expect(body.toLowerCase(), vector.name).not.toMatch(/<template[^>]*\sshadowroot(mode)?[\s=>]/);
     }
+  });
+});
+
+describe('resource-hint links (TASK-1085)', () => {
+  const HINTS = ['dns-prefetch', 'preconnect', 'prerender'];
+
+  it('is the list the guard package exports', () => {
+    expect([...RESOURCE_HINT_RELS]).toEqual(HINTS);
+  });
+
+  it.each(HINTS)('cuts <link rel=%s> from the head, the body and after </html>', (rel) => {
+    expect(
+      page(`<link rel="${rel}" href="https://a.example/"><p>a</p><link rel="${rel}" href="//b.example"></body></html><link rel="${rel}" href="https://c.example/">`),
+    ).toBe(`${GUARDED_HEAD}<p>a</p></body></html>`);
+  });
+
+  it('reads rel the way browsers do, and then some: any case, any one of several tokens, any ASCII whitespace', () => {
+    const rels = ['PreConnect', 'DNS-Prefetch', 'stylesheet preconnect', '\tprerender\n', ' preconnect\fstylesheet '];
+    expect(page(rels.map((rel, i) => `<link rel="${rel}" href="https://h${i}.example/">`).join('') + '<p>x</p>')).toBe(
+      `${GUARDED_HEAD}<p>x</p></body></html>`,
+    );
+  });
+
+  it('cuts a hint link out of svg and math (Chromium preconnects for one there), template content and a table', () => {
+    expect(page('<svg><circle r="1"></circle><link rel="preconnect" href="https://a.example/"></svg><math><mi>x</mi><link rel="prerender" href="https://b.example/"></math>')).toBe(
+      `${GUARDED_HEAD}<svg><circle r="1"></circle></svg><math><mi>x</mi></math></body></html>`,
+    );
+    expect(page('<template><link rel="preconnect" href="https://a.example/"><template><link rel="dns-prefetch" href="//b.example"><p>in</p></template></template>')).toBe(
+      `<html><head>${GUARD}<template><template><p>in</p></template></template></head><body></body></html>`,
+    );
+    expect(page('<table><link rel="prerender" href="https://a.example/"><tr><td>c</td></tr></table>')).toBe(
+      `${GUARDED_HEAD}<table><tbody><tr><td>c</td></tr></tbody></table></body></html>`,
+    );
+  });
+
+  it('keeps every other link, an anchor with rel=preconnect, and text that only mentions a hint', () => {
+    const keeps =
+      '<link rel="stylesheet" href="https://cdn.example/a.css"><link rel="icon" href="data:,"><link rel="preload" as="image" href="https://cdn.example/a.png">' +
+      '<link rel="prefetch" href="https://cdn.example/n"><link rel="modulepreload" href="https://cdn.example/m.js"><link rel="preconnection" href="https://a.example/">' +
+      '<link rel="dns-prefetcher" href="https://a.example/"><link rel="" href="https://a.example/"><link href="https://a.example/">' +
+      // A second rel attribute is dropped by every parser: the first one is the link's.
+      '<link rel="stylesheet" rel="preconnect" href="https://a.example/s.css"><p><a rel="preconnect" href="https://a.example/">a</a></p>' +
+      "<script>var s = '<link rel=preconnect href=x>';</script><style>/* <link rel=preconnect> */</style>" +
+      '<textarea><link rel="preconnect" href="x"></textarea><!-- <link rel="prerender" href="x"> -->';
+    expect(page(keeps)).toBe(
+      `<html><head>${GUARD}<link rel="stylesheet" href="https://cdn.example/a.css"><link rel="icon" href="data:,"><link rel="preload" as="image" href="https://cdn.example/a.png">` +
+        '<link rel="prefetch" href="https://cdn.example/n"><link rel="modulepreload" href="https://cdn.example/m.js"><link rel="preconnection" href="https://a.example/">' +
+        '<link rel="dns-prefetcher" href="https://a.example/"><link rel="" href="https://a.example/"><link href="https://a.example/"><link rel="stylesheet" href="https://a.example/s.css">' +
+        '</head><body><p><a rel="preconnect" href="https://a.example/">a</a></p><script>var s = \'<link rel=preconnect href=x>\';</script><style>/* <link rel=preconnect> */</style>' +
+        '<textarea>&lt;link rel="preconnect" href="x"&gt;</textarea><!-- <link rel="prerender" href="x"> --></body></html>',
+    );
+  });
+
+  it('changes nothing else: an ordinary page with hint links comes back as the same page without them', () => {
+    const withHints = REALISTIC_PAGE.replace('<title>', '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="dns-prefetch" href="//fonts.gstatic.com"><title>')
+      .replace('<h1>', '<link rel="prerender" href="https://a.example/next"><h1>')
+      .replace('</svg>', '<link rel="preconnect" href="https://b.example/"></svg>');
+    expect(withHints.split('<link').length - 1).toBe(4);
+    expect(prepared(withHints)).toBe(prepared(REALISTIC_PAGE));
+  });
+
+  it('is a fixed point once the hints are cut', () => {
+    const out = prepared('<link rel="preconnect" href="https://a.example/"><svg><link rel="dns-prefetch" href="//b.example"></svg><p>x</p>');
+    expect(prepare(out)).toBe(out);
   });
 });
 

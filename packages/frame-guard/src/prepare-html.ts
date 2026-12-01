@@ -9,7 +9,7 @@ import {
   type Tokenizer,
   type TreeAdapter,
 } from 'parse5';
-import { CHILD_FRAME_TAGS, DSD_ATTRS, FRAME_GUARD_SOURCE } from './guard.js';
+import { CHILD_FRAME_TAGS, DSD_ATTRS, FRAME_GUARD_SOURCE, RESOURCE_HINT_RELS } from './guard.js';
 
 // The server half of the frame guard. An artifact is a page an agent wrote,
 // served to a browser that runs its scripts. The in-page guard (frame-guard.js)
@@ -21,8 +21,10 @@ import { CHILD_FRAME_TAGS, DSD_ATTRS, FRAME_GUARD_SOURCE } from './guard.js';
 //
 //   1. parse the page the way the browser will (scripting ON, so a <noscript>
 //      body is raw text, not markup),
-//   2. cut out every element that can make a child frame, every <noscript>, and
-//      the attributes that turn a <template> into a shadow root,
+//   2. cut out every element that can make a child frame, every <noscript>, the
+//      attributes that turn a <template> into a shadow root, and every `<link>`
+//      whose rel is dns-prefetch, preconnect or prerender (the network requests
+//      CSP does not govern: a lookup, a connection, in Chromium a whole GET),
 //   3. put the guard script first in the <head> the parser built,
 //   4. serialize, and go round again until a pass finds nothing more to cut.
 //
@@ -551,11 +553,65 @@ export function weighTree(doc: Tree.Document): { weight: number; escapes: number
 }
 
 /**
- * Cuts out frame-making elements (and <noscript>) wherever they are, and the
- * shadow-root attributes from every <template>. Matching is by name in any
- * namespace, the way a CSS type selector does: an `<iframe>` parsed into SVG is
- * inert today, but it is one mutation round trip from not being. Reports
- * whether it cut anything.
+ * The resource-hint rels (each lowercase ASCII), copied as this module loads, as FRAME_MAKERS and SHADOW_ROOT_ATTRS
+ * are, so nothing that holds the exported list can change what is cut. (Not frozen: walking a frozen array once per
+ * token doubled the cost of a 4 MiB rel of one-letter tokens, 32 to 61 ms, measured.)
+ */
+const HINT_RELS: readonly string[] = [...RESOURCE_HINT_RELS];
+
+/** HTML's ASCII whitespace, which a token list such as rel is split on: tab, LF, FF, CR and space. */
+function isAsciiWhitespace(c: number): boolean {
+  return c === 0x09 || c === 0x0a || c === 0x0c || c === 0x0d || c === 0x20;
+}
+
+/** Whether `value.slice(start, end)` is `name` (lowercase ASCII) once A to Z are read as a to z. Nothing else is folded. */
+function isTokenNamed(value: string, start: number, end: number, name: string): boolean {
+  if (end - start !== name.length) return false;
+  for (let i = 0; i < name.length; i++) {
+    const c = value.charCodeAt(start + i);
+    if ((c >= 0x41 && c <= 0x5a ? c + 0x20 : c) !== name.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether this is a `<link>`, in any namespace, whose rel holds a resource hint (`HINT_RELS`) as any one of its
+ * tokens. Its first rel attribute is the one read (the parser drops a second), split on all five ASCII whitespace
+ * characters, each token compared with A to Z folded and nothing else (rel is ASCII case-insensitive: `toLowerCase`
+ * would also turn the Kelvin sign into a k). That is the way browsers read rel and a little wider, never narrower:
+ * Chromium 147 splits rel on space and LF only (measured: a tab-led token sends nothing), so the wider split can only
+ * cut a link a browser would have ignored.
+ *
+ * It reads the value in place and makes nothing, because it runs between the parse and the write-out, a stretch with
+ * no look at the clock. The plain way (a lowercased copy, split into an array) took 184 ms of CPU on one 4 MiB rel of
+ * capitals. With this scan, that stretch went from 9 ms to 17 to 35 ms on 4 MiB rels of capitals, whitespace,
+ * one-letter tokens and near misses (measured), inside the longest one the transform already had (10 to 45 ms, see
+ * `prepareArtifactHtml`).
+ */
+function isResourceHint(el: Tree.Element): boolean {
+  if (el.tagName !== 'link') return false;
+  const rel = el.attrs.find((attr) => attr.name === 'rel')?.value;
+  if (rel === undefined) return false;
+  let start = 0;
+  while (start < rel.length) {
+    if (isAsciiWhitespace(rel.charCodeAt(start))) {
+      start++;
+      continue;
+    }
+    let end = start + 1;
+    while (end < rel.length && !isAsciiWhitespace(rel.charCodeAt(end))) end++;
+    for (const hint of HINT_RELS) if (isTokenNamed(rel, start, end, hint)) return true;
+    start = end;
+  }
+  return false;
+}
+
+/**
+ * Cuts out frame-making elements (and <noscript>) and resource-hint links
+ * (`isResourceHint`) wherever they are, and the shadow-root attributes from
+ * every <template>. Matching is by name in any namespace, the way a CSS type
+ * selector does: an `<iframe>` parsed into SVG is inert today, but it is one
+ * mutation round trip from not being. Reports whether it cut anything.
  */
 function scrub(doc: Tree.Document): boolean {
   let cut = false;
@@ -565,7 +621,11 @@ function scrub(doc: Tree.Document): boolean {
       if (isElement(child)) {
         // parse5 hands over lowercase names, and none of the ones we match is one of the few SVG names it re-cases.
         const name = child.tagName;
-        if (FRAME_MAKERS.has(name)) {
+        // A hint link is matched in any namespace too, and not for symmetry: Chromium's preload scanner preconnects
+        // for `<svg><link rel=preconnect>`, though its tree (and parse5's) makes an SVG `link` of it, not an
+        // HTMLLinkElement (measured, Chromium 147). What an SVG link swallowed goes with it, and no browser drew any
+        // of that anyway (measured in Chromium 147, Firefox 148 and WebKit 26.4: a rect inside one has no box).
+        if (FRAME_MAKERS.has(name) || isResourceHint(child)) {
           cut = true;
           continue;
         }
@@ -952,19 +1012,22 @@ function settle(source: string, run: Run): string {
 /**
  * Makes an agent-written HTML page safe to serve with the frame guard in it.
  * Strips everything that can open a child browsing context (iframe, frame,
- * frameset, object, embed, portal, fencedframe), every <noscript>, and the
- * `shadowrootmode` / `shadowroot` attributes on <template>, and puts the guard
- * script first in <head>. Takes the page decoded as UTF-8 the way a browser
- * would (`new TextDecoder().decode(bytes)`, which drops a leading byte order
- * mark; a U+FEFF left at the start is the page's own text, as it is to a
- * browser) and returns it to be served as UTF-8 (`text/html; charset=utf-8`).
+ * frameset, object, embed, portal, fencedframe), every <noscript>, the
+ * `shadowrootmode` / `shadowroot` attributes on <template>, and every `<link>`
+ * whose rel is dns-prefetch, preconnect or prerender (the network requests CSP
+ * does not govern), and puts the guard script first in <head>. A script on the
+ * page can still make such a link at run time (TASK-1085's known gap). Takes
+ * the page decoded as UTF-8 the way a browser would
+ * (`new TextDecoder().decode(bytes)`, which drops a leading byte order mark; a
+ * U+FEFF left at the start is the page's own text, as it is to a browser) and
+ * returns it to be served as UTF-8 (`text/html; charset=utf-8`).
  *
  * Answers `{ ok: true, html }`, or `{ ok: false, reason }` when it can't vouch
  * for the result, and the caller must refuse the page. The reason is a fixed
  * code (`PrepareRefusal`) for the caller's log; none of them says anything
  * about the page. The causes: it holds a NUL character or a carriage return
  * written as a character reference (&#13;); the markup never settles
- * (`<plaintext>`, or re-reading it keeps revealing frame-makers); it nests
+ * (`<plaintext>`, or re-reading it keeps revealing something to cut); it nests
  * deeper than a browser does; its doctype can't be written back without
  * changing the page's quirks mode; parsing it would build more nodes, or give
  * one element more attributes, or take longer, than any real page does; the

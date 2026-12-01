@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 
 // The pieces of the frame guard that are plain data: the in-page guard script
-// (WebRTC and child-context locks) as text, and the lists of markup that can
-// open a child browsing context. They live apart from index.ts so the
-// server-side transform (prepare-html.ts) can import them without a cycle
-// through the package entry. The chat visual (channel-web) and the artifact
-// content origin (attachments) both consume them, so the two can't drift apart.
+// (WebRTC and child-context locks) as text, the lists of markup that can open a
+// child browsing context, and the `<link rel>` values that reach the network
+// outside CSP. They live apart from index.ts so the server-side transform
+// (prepare-html.ts) can import them without a cycle through the package entry.
+// The chat visual (channel-web) and the artifact content origin (attachments)
+// both consume them, so the two can't drift apart. (Not the hint list yet: chat
+// visuals don't cut hint links today, which is a TASK-1085 follow-up.)
 
 /**
  * The guard runtime, as text, ready to be placed in a <script> element.
@@ -44,3 +46,19 @@ export const CHILD_FRAME_TAGS: readonly string[] = [
  * hides its contents from a MutationObserver. Without them it's inert.
  */
 export const DSD_ATTRS: readonly string[] = ['shadowrootmode', 'shadowroot'];
+
+/**
+ * The `<link rel>` values that reach the network outside CSP. Measured in
+ * Chromium 147, from a sandboxed artifact frame under the content origin's CSP
+ * (`connect-src 'none'` and all): `dns-prefetch` looks the host up,
+ * `preconnect` opens a connection to it, and `prerender` sends it a full GET,
+ * path and all. That CSP already refuses `prefetch`, `preload`,
+ * `modulepreload`, `stylesheet` and `icon` (measured too), so those are not
+ * here. `X-DNS-Prefetch-Control: off`, as a header or a meta tag, stops none of
+ * these three in Chromium (Firefox honours it for DNS prefetch).
+ *
+ * A hint cut from the markup is gone, but a script can still make one at run
+ * time, and that one gets out: TASK-1085's known gap, pinned by the hostile
+ * browser suite.
+ */
+export const RESOURCE_HINT_RELS: readonly string[] = ['dns-prefetch', 'preconnect', 'prerender'];
