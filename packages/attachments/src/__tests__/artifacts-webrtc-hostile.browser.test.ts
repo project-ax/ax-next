@@ -801,20 +801,36 @@ interface Scenarios {
 }
 
 /**
- * Every report of a cell whose page came through the origin, labelled. Opened
- * top-level, each one must have run inside the origin's wrapper page (the
- * "every page opened top-level ran inside the origin's wrapper page" test). A new
- * family that inspects pages through the origin (TASK-1085's DNS-prefetch and
- * preconnect probes, say) adds its reports HERE, so that test covers it too.
- * Control reports never go here: the control has no wrapper.
+ * How each family in `Scenarios` lists the reports of pages that came through the
+ * origin, labelled. Opened top-level, each one must have run inside the origin's
+ * wrapper page (the "every inspected page opened top-level ..." test).
+ *
+ * The map is exhaustive over `Scenarios` at compile time: a new field there that is
+ * not listed here fails tsc (test files are outside the package's tsc, so check
+ * with a scratch tsconfig that includes this file). A new family lists its origin
+ * reports HERE (TASK-1085's DNS-prefetch and preconnect probes, say); a family with
+ * none says so with `() => []`. Control reports never go here: the control has no
+ * wrapper.
+ *
+ * What this does NOT cover: the pages the WebRTC probes load through `runCell` /
+ * `visit()` record no `pageUrl` or `top` facts, so they are not in any list below.
+ * A family that loads pages that way is covered only if it records those two facts
+ * in a `Report` and lists it here.
  */
+const ORIGIN_REPORTS: { [K in keyof Scenarios]: (s: Scenarios[K]) => Array<readonly [string, Report<unknown>]> } = {
+  vectors: (m) => [...m].map(([name, r]) => [`corpus: ${name}`, r] as const),
+  kill: (m) => [...m].map(([id, r]) => [`kill switch: ${id}`, r] as const),
+  nav: (m) => [...m].map(([name, r]) => [`navigation: ${name}`, r] as const),
+  ordinary: (o) => [['ordinary page', o.origin] as const],
+  // Framed cells only, and the control opened top-level: neither came through a wrapper.
+  navOpen: () => [],
+  navRaw: () => [],
+};
+
 function originReports(s: Scenarios): Array<readonly [string, Report<unknown>]> {
-  return [
-    ...[...s.vectors].map(([name, r]) => [`corpus: ${name}`, r] as const),
-    ...[...s.kill].map(([id, r]) => [`kill switch: ${id}`, r] as const),
-    ...[...s.nav].map(([name, r]) => [`navigation: ${name}`, r] as const),
-    ['ordinary page', s.ordinary.origin] as const,
-  ];
+  return (Object.keys(ORIGIN_REPORTS) as Array<keyof Scenarios>).flatMap((k) =>
+    (ORIGIN_REPORTS[k] as (v: Scenarios[typeof k]) => Array<readonly [string, Report<unknown>]>)(s[k]),
+  );
 }
 
 describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile content, WebRTC)', () => {
@@ -1436,8 +1452,8 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
         );
       });
 
-      it("every page opened top-level ran inside the origin's wrapper page, never as the top-level document", () => {
-        // The list is originReports: a new family that runs pages through the origin goes there.
+      it("every inspected page opened top-level ran inside the origin's wrapper page, never as the top-level document", () => {
+        // The list is ORIGIN_REPORTS (its comment says what it does not cover: the visit()-based probe pages).
         for (const [label, r] of originReports(scenarios)) expectWrapper(r, label);
       });
     }
