@@ -158,6 +158,38 @@ describe('@ax/auth-better: what Better Auth writes through handler.ts (TASK-1053
     }
   });
 
+  it("onAPIError.onError never writes a prose body.code, and still rethrows an APIError whose body can't be read", async () => {
+    const onError = builtOptions().onAPIError?.onError;
+    expect(onError, 'onAPIError.onError').toBeTypeOf('function');
+    // A body.code that isn't identifier-shaped is dropped, never written.
+    const proseCode = new APIError('INTERNAL_SERVER_ERROR', {
+      code: 'PRIVATE-MESSAGE alice@example.com',
+      message: 'PRIVATE-MESSAGE alice@example.com',
+    });
+    // Reading its body throws. The line must not throw in its place: the value
+    // onError throws decides the answer.
+    const unreadable = Object.assign(new Error('PRIVATE-MESSAGE alice@example.com'), {
+      name: 'APIError',
+      statusCode: 500,
+    });
+    Object.defineProperty(unreadable, 'body', {
+      get() {
+        throw new Error('PRIVATE-MESSAGE alice@example.com');
+      },
+    });
+    const { result, output, betterAuthLines } = await captureOutput(async () =>
+      [proseCode, unreadable].map((err) => thrownBy(() => onError!(err)) === err),
+    );
+    expect(result).toEqual([true, true]);
+    expect(betterAuthLines.map(({ line }) => line)).toEqual([
+      '[ax/auth-better] better-auth error {"name":"APIError"}\n',
+      '[ax/auth-better] better-auth error {"name":"APIError"}\n',
+    ]);
+    for (const text of ['PRIVATE-MESSAGE', 'alice@example.com']) {
+      expect(output.join(''), text).not.toContain(text);
+    }
+  });
+
   it("logger.log writes the level and an Error's codes, never the message or another argument", async () => {
     const log = builtOptions().logger?.log;
     expect(log, 'logger.log').toBeTypeOf('function');
