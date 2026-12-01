@@ -693,7 +693,7 @@ reads no cookies and takes only a short-lived signed token. It never sniffs: a
 view gets the stored media type and a download `application/octet-stream`, with
 `nosniff` / `private, no-store` / `no-referrer` on every response. It
 gives HTML a fixed CSP (no CSP-governed network, no forms, `frame-ancestors` =
-the app origins, `sandbox allow-scripts allow-downloads`). CSP does not cover
+the app origins and `'self'`, `sandbox allow-scripts allow-downloads`). CSP does not cover
 WebRTC, so HTML also goes through `@ax/frame-guard`'s `prepareArtifactHtml`
 (child frames cut, a guard script that locks WebRTC injected first; chat
 visuals share the same runtime). The transform runs a third-party parser over
@@ -764,11 +764,21 @@ them) so that refusals never push a served page out of the sixteen; `worker_time
 a wall-clock deadline that can meet a starved machine, `worker_oom`, which a page at
 the edge of the heap limit or a machine short of memory can give a good page, and
 `worker_crashed`, which something other than the page can also cause, are remembered
-for a minute only. That defense is enumeration-based,
-and a page
-opened top-level on `/v/` can navigate itself away; the full fix is
-network-level (TASK-1065). The app shows it in an iframe
-with `sandbox="allow-scripts allow-downloads"`, never `allow-same-origin`.
+for a minute only. That defense is enumeration-based;
+the full fix for that is network-level (TASK-1065). HTML is only ever shown in a
+frame. The app shows it in an iframe with
+`sandbox="allow-scripts allow-downloads"`, never `allow-same-origin`. Any other
+request for it gets a small wrapper page from the content origin instead. That
+means no `Sec-Fetch-Dest: iframe` (the browser sets that header and a page cannot
+forge it), so a tab opened on the `/v/` URL, or a browser too old to send the
+header. The wrapper has no script, `frame-ancestors 'none'` and
+`Cross-Origin-Opener-Policy: same-origin`. It holds the page in an iframe with the
+same sandbox, under a `frame-src` that allows only that page's own URL (the
+page's `frame-ancestors` lists `'self'` so the wrapper may frame it). A document
+can always navigate itself, and no header on its own response stops that. But a
+framed document's navigation answers to its parent's `frame-src`: the app shell's
+in the app, the wrapper's in a tab of its own. Either way the page cannot send
+itself, or what it holds, to another site (TASK-1084).
 
 ---
 

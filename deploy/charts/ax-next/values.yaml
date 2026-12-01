@@ -746,6 +746,10 @@ ingress:
 # With the Ingress on, publicOrigin must also be https (mixed content), and
 # frameAncestors must include the app itself (an entry whose hostname is
 # ingress.host).
+# HTML previews also need publicOrigin to be https or loopback (http://127.0.0.1,
+# http://localhost). The content origin shows a page only to a request the
+# browser marks as a frame (Sec-Fetch-Dest), and browsers send that header only
+# to such origins. Anywhere else, previews stay blank. It fails closed.
 #
 # publicOrigin   — the URL browsers reach it at (scheme://host[:port], no path).
 #                  With the Ingress on, the chart adds a rule for its hostname
