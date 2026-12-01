@@ -22,7 +22,7 @@
   to the root `lint:ui:suppress` script and regenerates `eslint-suppressions.json` — the CI ratchet
   (`scripts/ui-suppressions-ratchet.mjs`) lets a rule's total rise only in the PR that flips its severity in
   `eslint.config.mjs` from `off` to `error` or widens its options (and it refuses narrowing a rule that has frozen
-  entries). S1, S2a, S2c, S3 and S4 are on (S2c: `custom-section`, `composites-only-preset` and `define-composite`, plus a `src/composites/` block that turns `no-classname` and `no-raw-elements` off there and bans every shadcn module; `no-internal-imports` with `uiModules: ['alert', 'skeleton', 'empty', 'badge', 'card']`; `no-raw-elements` also covers `ul`/`ol`/`li`/`dl`/`dt`/`dd`/`time`); S5–S6 are still to come.
+  entries). S1, S2a, S2c, S3 and S4 are on; S5–S6 are still to come. S2c switched on `custom-section`, `composites-only-preset` and `define-composite`, plus a `src/composites/` block that turns `no-classname` and `no-raw-elements` off there and bans every shadcn module. S3 and S4 run `no-internal-imports` with `uiModules: ['alert', 'skeleton', 'empty', 'badge', 'card']`, and `no-raw-elements` also covers `ul`/`ol`/`li`/`dl`/`dt`/`dd`/`time`.
 - Tests on a migrated screen move from `querySelector`/`toHaveClass` to role/label queries in the same PR.
 - A PR that applies a §6.3 rule visible to users (rules 2, 3, 4, 5, 9) attaches before/after screenshots
   (light + dark, 1440 + 390).
