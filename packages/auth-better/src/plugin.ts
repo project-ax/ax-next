@@ -113,8 +113,9 @@ export interface AuthBetterConfig {
    * uses to build OAuth redirect URIs and validate callbacks. Set this in
    * production so `redirect_uri` matches Google's configured callback
    * regardless of the inbound Host header. When omitted, better-auth
-   * re-resolves the base URL per request from the request origin (and logs
-   * a benign "Base URL could not be determined" warning at construction).
+   * re-resolves the base URL per request from the request origin (and, as
+   * it initializes, warns that the base URL isn't set: benign, and logged as
+   * a code-only `better-auth warn {}` line).
    * The `@ax/preset-k8s` wires this from `AX_PUBLIC_BASE_URL` when set.
    */
   baseURL?: string;
@@ -142,19 +143,8 @@ export interface AuthBetterConfig {
 //   - GET /admin/people (TASK-1247): the sharing picker's search by name, for
 //     signed-in people; answers only `{ id, displayName }` (people-search.ts)
 //   - `/auth/*` splat route forwards to better-auth's WebStandards handler
-//   - auth:providers-changed subscriber rebuilds the handler in place
-//
-// What's deferred to 1.5:
-//   - /admin/auth/providers/* CRUD routes (the FIRER of providers-changed)
-//   - credentials:envelope-encrypt/decrypt declaration in manifest.calls
-//     — Task 1.5 adds them when CRUD actually wires envelope-encrypt.
-//     Today loadProviders() short-circuits on empty result sets, so the
-//     plugin boots without a credentials peer (test-friendly).
-//
-// Half-wired window: the auth:providers-changed subscriber is wired today
-// but no FIRER exists yet. That's fine — the rebuild path is reachable
-// from contract tests by firing the hook directly. Task 1.5 closes the
-// window by adding the CRUD route that fires it.
+//   - auth:providers-changed subscriber rebuilds the handler in place; the
+//     admin provider CRUD routes (section 7) fire it on every change
 // ---------------------------------------------------------------------------
 
 export function createAuthBetterPlugin(config: AuthBetterConfig = {}): Plugin {
@@ -1023,11 +1013,12 @@ async function forwardToBetterAuth(
   try {
     webResponse = await sessionTokenALS.run(box, () => handle.current()(new Request(url, init)));
   } catch (err) {
-    // The request failed before Better Auth could answer it: Better Auth
-    // failing before it routes (adapter init, base-URL or origin resolution).
-    // An endpoint's own error never lands here, because Better Auth's router
-    // answers it itself (an APIError with its own status, anything else with
-    // a 500).
+    // Better Auth didn't answer. Either it failed before it routes (adapter
+    // init, base-URL or origin resolution), or an endpoint, hook or router
+    // middleware threw something that isn't an APIError: handler.ts's
+    // `onAPIError.onError` rethrows that, so better-call never writes it whole
+    // (TASK-1053). An APIError thrown once routing starts never lands here:
+    // Better Auth's dispatch or better-call answers it with its own status.
     //
     // The line names the route as registered, never the request path. Better
     // Auth mounts `GET /reset-password/:token`, so once `sendResetPassword` is
