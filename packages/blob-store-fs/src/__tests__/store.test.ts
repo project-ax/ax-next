@@ -694,6 +694,15 @@ describe('BlobStore.list', () => {
   });
 
   describe('paging at scale (2,500 real blobs)', () => {
+    // Each test below is a real walk of ~2,000+ shard dirs with a readdir and a
+    // stat per blob — the fixture is built in beforeAll, so this budget covers
+    // `list` alone. It takes ~0.3 s on a quiet laptop and ~1.9 s with four
+    // copies of this file racing (measured 2026-11-30), but a loaded CI runner
+    // has hit 4.8 s and 5.2 s and tripped vitest's 5 s default (TASK-1274,
+    // TASK-1115). `list` itself is unchanged since it landed (#914), so this is
+    // runner load, not a slower walk. Same budget as THE RACE test above.
+    const SCALE_TEST_TIMEOUT_MS = 30_000;
+
     let bigRoot: string;
     let big: BlobStore;
     let all: string[];
@@ -719,7 +728,7 @@ describe('BlobStore.list', () => {
       const seen = pages.flatMap((p) => p.items.map((i) => i.sha256));
       expect(seen).toEqual(all);
       expect(new Set(seen).size).toBe(2500);
-    });
+    }, SCALE_TEST_TIMEOUT_MS);
 
     it('an exact multiple ends with an EMPTY final page (1000, 1000, then nothing)', async () => {
       // Resume after the 500th sha: exactly 2,000 blobs remain.
@@ -729,6 +738,6 @@ describe('BlobStore.list', () => {
       expect(pages[1]!.next).toBe(all[2499]);
       expect('next' in pages[2]!).toBe(false);
       expect(pages.flatMap((p) => p.items.map((i) => i.sha256))).toEqual(all.slice(500));
-    });
+    }, SCALE_TEST_TIMEOUT_MS);
   });
 });
