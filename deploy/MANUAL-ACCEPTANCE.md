@@ -2001,14 +2001,14 @@ runs in **report** mode on kind, so the purge is the test's job, not this walk's
 
    2b. **Opened on its own.** Start a listener (`python3 -m http.server 8765`)
    and have the attack page also run `location = 'http://127.0.0.1:8765/?leak'`
-   after a second. In the viewer it renders and the listener logs nothing. A
-   second after load the page's `location =` is refused and the frame shows the
+   after a second. In the viewer it renders and the listener logs nothing. In
+   DevTools copy the artifact frame's `src` and open it in a new tab within five
+   minutes (the address expires). The page renders inside the content origin's
+   wrapper (the top document holds one sandboxed iframe and no script), the
+   console names `frame-src`, and the listener still logs nothing. A second
+   after load the page's `location =` is refused and the frame shows the
    browser's blocked-page error, in the viewer and in the tab: that is the pass,
-   not a failure. In DevTools copy the artifact frame's `src` and open it in a
-   new tab within five minutes (the address expires). The page renders inside
-   the content origin's wrapper (the top document holds one sandboxed iframe and
-   no script), the console names `frame-src`, and the listener still logs
-   nothing.
+   not a failure.
 3. **Share.** Click **Copy link**. Grep that conversation's stored events for
    the code: 0 hits (the agent never sees it). Account B opens `/a/<code>`
    signed out, lands on the login page, signs in (helper cookie), sees the page
