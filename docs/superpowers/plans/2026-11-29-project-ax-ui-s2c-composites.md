@@ -129,7 +129,7 @@ It ships as **one PR, one squash**, on branch `design/project-ax-ui-s2c`. It can
    The legacy classes still exist in channel-web's global CSS, so they would silently apply. Pinned by Task 3's invalid table and Task 5's "every `ax-` class compiles" test.
 3. **A composite renders nothing** (a task with no reading). `CustomSection` must add no element, so the card's `Stack` gets no empty gap. Pinned by Task 1's `a composite that renders nothing leaves nothing`, and by `TaskPage.test.tsx:1970` (`draws no reading when the latest report has none`), which must pass unchanged in Task 7.
 4. **A long, unbroken, agent-written label at 390px.** It must wrap instead of widening the page, and it must stay plain text, never markup. Pinned by Task 7's `a long unbroken label can wrap` and the kept `draws the agent’s label as text`.
-5. **`composites.css` missing from the shipped bundle, or in the wrong cascade place.** jsdom never loads CSS, so a broken wiring passes every unit test. The value's `ax-tabular-nums`, the line's `ax-ml-auto` and the label's `ax-min-w-0` would then silently do nothing. Pinned by Task 5's import-order test and Task 7's bundle check (`ax-tabular-nums` is not in `ui.css`).
+5. **`composites.css` missing from the shipped bundle, or in the wrong cascade place.** jsdom never loads CSS, so a broken wiring passes every unit test. The value's `ax-tabular-nums`, the line's `ax-ml-auto` and the label's `ax-min-w-none` would then silently do nothing. Pinned by Task 5's import-order test and Task 7's bundle check (`ax-tabular-nums` is not in `ui.css`).
 
 ---
 
@@ -605,7 +605,7 @@ Raw elements and `ax-` classes go only where no export fits:
 - the `section`, because no component takes `aria-labelledby` or `aria-describedby`;
 - the two hidden elements (`ax-sr-only`), because `Heading` and `Text` have no visually hidden option;
 - the value's emphasis: `ax-text-title ax-text-fg ax-tabular-nums`, a text role replacing today's 20px;
-- the value-and-label group (`ax-flex ax-min-w-0 ax-items-baseline ax-gap-sm`, because `Inline` can't shrink) and the label's wrapper (`ax-min-w-0 ax-break-words`);
+- the value-and-label group (`ax-flex ax-min-w-none ax-items-baseline ax-gap-sm`, because `Inline` can't shrink) and the label's wrapper (`ax-min-w-none ax-break-words`);
 - the SVG (`ax-shrink-0 ax-text-fg-muted`), inside an `ax-ml-auto` wrapper.
 
 Two more edits:
@@ -617,7 +617,7 @@ No `scripts/check-*.mjs` visits the Task page, so none changes. Only dated plan 
 - [ ] **Step 1: Move the test file and update it.** Confirm the changed tests fail.
   - Delete `expect(svg).toHaveClass('text-muted-foreground')` and `expect(earlier).toHaveClass('text-[12px]', 'text-muted-foreground')`. They pin only the look (a colour, a size); name both in the report as dropped under the directive.
   - `expect(earlier).not.toHaveClass('sr-only')` → `.not.toHaveClass('ax-sr-only')`. It still says "seen, not only heard".
-  - New, `a long unbroken label can wrap`: with `const LONG = 'x'.repeat(40)`, the label's parent has `ax-min-w-0` and `ax-break-words`, and its grandparent has `ax-min-w-0`.
+  - New, `a long unbroken label can wrap`: with `const LONG = 'x'.repeat(40)`, the label's parent has `ax-min-w-none` and `ax-break-words`, and its grandparent has `ax-min-w-none`.
   - Every other assertion stays verbatim: the U+2019 copy, `toHaveAccessibleDescription`, the SVG contract, the null renders, and `<img …>` drawn as text.
   - The `querySelector('svg')` and `polyline` checks stay. A decorative, `aria-hidden` SVG has no role or label to query.
 - [ ] **Step 2:** `git mv` the component and rewrite it as above. Make the `TaskPage` import and `CustomSection` edits. `TaskPage.test.tsx` should pass unchanged: it reads the region by name and text.

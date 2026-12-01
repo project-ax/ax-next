@@ -61,3 +61,15 @@ From the S4 before/after walk on kind (report kept locally; it holds dev data). 
 - **An expandable row shows no expand cue.** The Today decision row lost its chevron when it became a `ListRow`; Enter and Space still toggle it, and neither the old nor the new row sets `aria-expanded`. An `expandable` row should draw the chevron and set `aria-expanded` itself.
 - **`FileTile` in `chip`/`card` form has no download glyph.** The user-turn CSV chip and the generated-file chip lost their trailing download icon; the whole tile is the `Download <file>` button. A trailing action icon on `FileTile` would bring the cue back.
 - **Sentences lost "on … at".** A moment a week or more away reads "You marked it done Sun, Oct 25, 2026, 11:23 AM" (was "on Sun, Oct 25 at 11:23 AM"). Same information; `momentWords` could take a sentence form.
+
+## S2c follow-ups
+
+What the composites escape hatch leaves open.
+
+- **The automated report of new composites and CustomSections (§5.5).** This PR lists them by hand. A CI job that posts them needs PR-comment write permission and must treat PR text as untrusted, so it is its own card, with `security-checklist`.
+- **The preset still has Tailwind's structural default scales:** font weight, line height, opacity, z-index, border width, grid columns, fractions and filters such as `invert`. So a composite can re-decide weight or leading next to a text role. Decide whether composites get a narrower preset.
+- **What `composites-only-preset` can't see:** a class that reaches a composite through a prop or from another file. That is why `cva` is banned in composites; same-file consts and maps are read.
+- **`.ts` files in `src/composites/` aren't linted**, because the `ax-ui` blocks are tsx-only. The composites build compiles `.tsx` only, so a class kept in a `.ts` helper never takes effect.
+- **The hand-written `ax-*` classes in `src/index.css`** share the preset's prefix and are frozen under `composites-only-preset`. They leave with S5a (the shell) and S7 (composer, markdown, welcome orb).
+- **There is no visually hidden option on `Heading` or `Text`.** The reading composite keeps a raw `h2` and `p` with `ax-sr-only` because of it.
+- **The full shadcn ban in composites** will bite S7 if a chat composite still needs a primitive the package hasn't shipped (Tooltip, Menu). Either land S6a's first, or narrow the composites block deliberately, with the design owner.
