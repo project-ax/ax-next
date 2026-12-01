@@ -553,7 +553,13 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
       // app's or this wrapper's, and anything the browser does not mark as a frame (a missing header included)
       // gets the wrapper. Here, after the lookup, a bad token or a page that is gone is the same 404 for a tab;
       // before the transform, a tab never costs the worker anything (its frame's request does).
-      if (req.headers['sec-fetch-dest'] !== 'iframe') {
+      const dest = req.headers['sec-fetch-dest'];
+      if (dest !== 'iframe') {
+        // Which kind of request got the wrapper, so a blank preview can be told from a tab: a fixed word, never the
+        // header's own value (a page chooses nothing of it, but a log line is no place for a header) or the token.
+        o.logger?.debug('artifacts_content_origin_wrapper', {
+          dest: dest === undefined ? 'absent' : dest === 'document' ? 'document' : 'other',
+        });
         const wrapper = topLevelWrapper(selfOrigin, matched.token);
         send(
           res,
@@ -641,6 +647,18 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
 
   const bound = (srv.address() as AddressInfo).port;
   selfOrigin = (o.publicOrigin ?? `http://127.0.0.1:${bound}`).replace(/\/$/, '');
+  // Browsers send Sec-Fetch-Dest only to secure origins (https, and loopback by the spec's "potentially
+  // trustworthy" rule). Plain http anywhere else gets no header, so every HTML view falls to the wrapper and its
+  // frame's request carries no `iframe` either: HTML previews there are blank. It fails closed (TASK-1084), but
+  // an operator should be told why.
+  const selfUrl = new URL(selfOrigin);
+  if (
+    selfUrl.protocol === 'http:' &&
+    !['127.0.0.1', 'localhost', '[::1]', '::1'].includes(selfUrl.hostname) &&
+    !selfUrl.hostname.endsWith('.localhost')
+  ) {
+    o.logger?.warn('artifacts_content_origin_insecure_public_origin', { origin: selfOrigin });
+  }
 
   return {
     url: selfOrigin,

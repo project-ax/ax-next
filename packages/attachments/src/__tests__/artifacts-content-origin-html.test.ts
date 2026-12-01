@@ -902,7 +902,9 @@ describe('content origin: a view that is not for a frame gets the wrapper page (
     expect(tab.status).toBe(200);
     expect(await tab.text()).toBe(wrapperHtml(tokenOf(url)));
     expect(preparer.asked).toBe(0);
-    expect(lines).toEqual([]);
+    // Only the wrapper's own debug line: no refusal, no fault.
+    expect(lines.map((l) => (JSON.parse(l) as string[])[1])).toEqual(['artifacts_content_origin_wrapper']);
+    lines = [];
 
     const frame = await fetch(url, AS_FRAME);
     expect(frame.status).toBe(422);
@@ -992,6 +994,51 @@ describe('content origin: a view that is not for a frame gets the wrapper page (
     const got = await rawGet(`http://127.0.0.1:${port}/v/${token}`, { 'sec-fetch-dest': 'document' });
     expect(got.status).toBe(200);
     expect(got.headers['content-security-policy']).toBe(wrapperCsp(pub, token));
+  });
+
+  describe('what the origin logs about the wrapper', () => {
+    const logged = (): Array<[string, string, Record<string, unknown>]> =>
+      lines.map((l) => JSON.parse(l) as [string, string, Record<string, unknown>]);
+
+    it('warns once at startup when the public origin is plain http on a name a browser will not send Sec-Fetch-Dest to', async () => {
+      await start({ publicOrigin: 'http://content.example' });
+      expect(logged()).toEqual([
+        ['warn', 'artifacts_content_origin_insecure_public_origin', { origin: 'http://content.example' }],
+      ]);
+    });
+
+    it('stays quiet for a secure or loopback origin', async () => {
+      // (An IPv6 literal is not a publicOrigin the origin accepts, so `[::1]` has no case here.)
+      for (const publicOrigin of [undefined, 'https://content.example', 'http://localhost:9191', 'http://127.0.0.1:9191', 'http://content.localhost:9191']) {
+        lines = [];
+        await start(publicOrigin === undefined ? {} : { publicOrigin });
+        expect(logged(), String(publicOrigin)).toEqual([]);
+      }
+    });
+
+    it('says which kind of request got the wrapper, and nothing of the token or the raw header', async () => {
+      const base = await start();
+      put('a', { bytes: enc('<!doctype html><p>x</p>') });
+      const url = tokenUrl(base, 'a');
+      await fetch(url, {});
+      await fetch(url, AS_TAB);
+      await fetch(url, { headers: { 'sec-fetch-dest': 'image' } });
+      await fetch(url, { headers: { 'sec-fetch-dest': 'SECRET-HEADER-VALUE' } });
+      const got = logged();
+      expect(got.map(([, m, f]) => [m, f])).toEqual([
+        ['artifacts_content_origin_wrapper', { dest: 'absent' }],
+        ['artifacts_content_origin_wrapper', { dest: 'document' }],
+        ['artifacts_content_origin_wrapper', { dest: 'other' }],
+        ['artifacts_content_origin_wrapper', { dest: 'other' }],
+      ]);
+      expect(got.every(([level]) => level === 'debug')).toBe(true);
+      expect(lines.join('\n')).not.toContain(tokenOf(url));
+      expect(lines.join('\n')).not.toContain('SECRET-HEADER-VALUE');
+      // A frame is not a wrapper: nothing logged for it.
+      lines = [];
+      await fetch(url, AS_FRAME);
+      expect(logged()).toEqual([]);
+    });
   });
 
   it('topLevelWrapper refuses a token with anything but [A-Za-z0-9._-] in it', () => {
