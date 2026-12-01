@@ -354,19 +354,35 @@ const BASE_HEADERS = {
 } as const;
 
 /**
- * What a request Node could not parse gets (a malformed request line, headers
- * too large, a header timeout): one fixed 400 with the base headers, then the
- * socket is closed. Node's default answer would skip them.
+ * What a connection gets when Node gives up on it before it has a whole request
+ * to answer: one fixed answer with the base headers (Node's own answers skip
+ * them), then the socket is closed.
+ *
+ * - A request timeout (`ERR_HTTP_REQUEST_TIMEOUT`: a request not all in on time,
+ *   its headers within HEADERS_TIMEOUT_MS or the whole of it within
+ *   REQUEST_TIMEOUT_MS, a connection that never sent a byte included) is a 408,
+ *   as Node's own answer is. A browser opens connections before it has
+ *   anything to send. Measured (TASK-1085): Chromium 147 in a regular profile
+ *   keeps a spare one to this origin that never carries a request, and Node's
+ *   check (every 30 s) ends it. When that got a 400, Chromium sent the next page
+ *   load down the same socket, read the 400 waiting there, and the viewer saw
+ *   "bad request". After a 408 it sends the request again on a fresh connection
+ *   (measured too).
+ * - Anything else (a malformed request line, headers too large) is a 400.
  */
-const CLIENT_ERROR_RESPONSE = [
-  'HTTP/1.1 400 Bad Request',
-  ...Object.entries(BASE_HEADERS).map(([k, v]) => `${k}: ${v}`),
-  'content-type: text/plain; charset=utf-8',
-  'content-length: 11',
-  'connection: close',
-  '',
-  'bad request',
-].join('\r\n');
+export function clientErrorResponse(code: string | undefined): string {
+  const [status, body] =
+    code === 'ERR_HTTP_REQUEST_TIMEOUT' ? ['408 Request Timeout', 'request timeout'] : ['400 Bad Request', 'bad request'];
+  return [
+    `HTTP/1.1 ${status}`,
+    ...Object.entries(BASE_HEADERS).map(([k, v]) => `${k}: ${v}`),
+    'content-type: text/plain; charset=utf-8',
+    `content-length: ${Buffer.byteLength(body)}`,
+    'connection: close',
+    '',
+    body,
+  ].join('\r\n');
+}
 
 function send(res: ServerResponse, status: number, headers: Record<string, string>, body: Uint8Array | string): void {
   const buf = typeof body === 'string' ? Buffer.from(body, 'utf8') : body;
@@ -640,7 +656,7 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
       socket.destroy();
       return;
     }
-    socket.end(CLIENT_ERROR_RESPONSE, () => socket.destroy());
+    socket.end(clientErrorResponse(err.code), () => socket.destroy());
   });
   srv.headersTimeout = HEADERS_TIMEOUT_MS;
   srv.requestTimeout = REQUEST_TIMEOUT_MS;
