@@ -150,4 +150,14 @@ describe('what a check-in reads after a clear (TASK-921)', () => {
     expect(await reports(row.routineId)).toEqual([]);
     expect(await last(row.routineId)).toEqual(later);
   });
+
+  it('leaves out a check-in that finished before the clear, even when the host clock stepped back', async () => {
+    const row = await f.store.createAuthored(taskInput('task'));
+    await finished(row, 'done', later, needsYou);
+    expect(await clear(row.routineId, now)).toBe('cleared'); // its clock reads a minute before `done` started
+    expect(await reports(row.routineId)).toEqual([]);
+    // A run accepted after that stamp, by the same skewed clock, still reports as usual.
+    await finished(row, 'after', at(later, 1), offTrack);
+    expect(await reports(row.routineId)).toEqual([{ firedAt: at(later, 1), report: { ...offTrack, reading: null } }]);
+  });
 });

@@ -729,10 +729,11 @@ async function addCheckInMissColumns(db: Kysely<RoutinesDatabase>): Promise<void
  * before this moment; the rest of the report still lands. That run's report,
  * like every earlier run's, stays out of later check-in messages, while the
  * task page still shows it (`recentReports`, TASK-921). `clearAgentNotes`
- * stores the later of its own clock and the start of the routine's latest
- * open run (GREATEST), so every run that could have read the old notes is
- * covered even if the host clock stepped back between that run's start and
- * the clear. A run that starts in the same millisecond is refused too, the
+ * stores the latest of its own clock, the start of the routine's latest open
+ * run and, since TASK-921, the start of its latest finished run (GREATEST), so
+ * every run that could have read the old notes, and every report already
+ * stored, is covered even if the host clock stepped back between that run's
+ * start and the clear. A run that starts in the same millisecond is refused too, the
  * safe direction. Additive and nullable, with no backfill: existing rows read
  * NULL (never cleared), and code from before this version ignores the column.
  */

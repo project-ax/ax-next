@@ -1516,15 +1516,20 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
           .where('agent_id', '=', input.agentId).where('routine_id', '=', input.routineId).forUpdate().executeTakeFirst();
         if (!row) return 'not-found';
         if (row.owner_user_id !== input.actorUserId) return 'forbidden';
-        // Never earlier than the start of any run still open, whatever this host's clock says. A run
-        // reads the notes when acceptDispatch takes this row lock, so every run that read the old
-        // notes is either still open, and counted here, or finished, and can't report any more
-        // (migrations.ts, addNotesClearedColumn). No other column moves.
+        // Never earlier than the start of any run still open, or of any run already finished, whatever
+        // this host's clock says. A run reads the notes when acceptDispatch takes this row lock, so
+        // every run that read the old notes is either still open, and counted here, or finished
+        // (migrations.ts, addNotesClearedColumn). A finished run can't write notes any more, but its
+        // report is already stored, and recentReports hides it only while its start is at or before
+        // this stamp (TASK-921), so finished runs count too: their fire rows, through
+        // routines_v1_fires_by_routine. No other column moves.
         await trx.updateTable('routines_v1_definitions').set({
           agent_notes: null,
           agent_notes_cleared_at: sql<Date>`GREATEST(${input.now}::timestamptz, (
             SELECT max(accepted_at) FROM routines_v1_dispatches
-             WHERE agent_id = ${input.agentId} AND routine_id = ${input.routineId} AND completed_at IS NULL))`,
+             WHERE agent_id = ${input.agentId} AND routine_id = ${input.routineId} AND completed_at IS NULL), (
+            SELECT max(fired_at) FROM routines_v1_fires
+             WHERE agent_id = ${input.agentId} AND routine_id = ${input.routineId}))`,
         }).where('agent_id', '=', input.agentId).where('routine_id', '=', input.routineId).execute();
         return 'cleared';
       });
