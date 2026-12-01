@@ -41,7 +41,7 @@
 // control's pages are ever top-level documents.
 //
 // The probes above are routes a page's own script takes. More families finish
-// the job (TASK-1082 T6, TASK-1084), each run in every cell unless it says otherwise:
+// the job (TASK-1082 T6, TASK-1084, TASK-1085), each run in every cell unless it says otherwise:
 // - Parse-time vectors. T4's corpus of tricky pages (mutation XSS, closed and
 //   open declarative shadow roots, nested templates, <noscript> smuggling, svg
 //   and math foreign content, framesets, <select>...) is served through the
@@ -67,6 +67,15 @@
 // - A page opened by another site's window.open: through the origin its frame
 //   finds no opener (the wrapper sends Cross-Origin-Opener-Policy: same-origin);
 //   the unwrapped control posts to it. Default process model, top-level only.
+// - Resource hints: a <link rel=dns-prefetch|preconnect|prerender> reaches the
+//   network outside CSP (a lookup, a connection, in Chromium a whole GET).
+//   Written in the markup, plain or inside <svg> (where only the preload scanner
+//   reads it), the origin cuts it: no lookup, no connection, no request. The
+//   unguarded control reaches the canary, or Chromium's resolver, with each one.
+//   Made by a script at run time, a hint still gets out through the origin: a
+//   known gap, pinned so its follow-up card can flip it. Framed and top-level,
+//   default process model, in a browser of its own (full Chromium, a regular
+//   profile), because the headless shell every cell runs sends no hints at all.
 //
 // Locally this skips when Playwright's Chromium isn't installed. In CI it never
 // skips: CI installs Chromium (.github/workflows/ci.yml), and if that ever
@@ -74,8 +83,11 @@
 import { randomBytes } from 'node:crypto';
 import { createSocket, type Socket as UdpSocket } from 'node:dgram';
 import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { chromium, type Browser, type Frame, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startContentOrigin, type ContentOriginHandle } from '../artifacts/content-origin.js';
@@ -452,6 +464,116 @@ const openerSitePage = (artifactUrl: string) =>
   "window.addEventListener('message', function (e) { console.log('ax-opener-got:' + e.data); });" +
   '</script></body></html>';
 
+// Resource hints (TASK-1085). A <link> can ask the browser to look a host up,
+// connect to it, or (Chromium's NoStatePrefetch) fetch a URL, and none of that is
+// a load the page's CSP governs. Each case is its own artifact with its own
+// canary. Preconnect and prerender point at the canary's IP literal, so the
+// canary hears a connection or a GET and no DNS is involved. A lookup sends the
+// canary nothing, so dns-prefetch names a random `<label>.localhost` instead: it
+// resolves on this machine (no query leaves it), and Chromium's net-log records
+// the request (readResolvedHosts).
+
+/**
+ * The rels this family probes: @ax/frame-guard's `RESOURCE_HINT_RELS` (its Node test pins that list), restated
+ * rather than imported, so a rel dropped from that list is still probed here.
+ */
+const HINT_RELS = ['dns-prefetch', 'preconnect', 'prerender'] as const;
+type HintRel = (typeof HINT_RELS)[number];
+/** Written in the markup, written inside <svg> (an svg-namespace `link`: only the preload scanner acts on it), or made by a script. */
+type HintForm = 'static' | 'svg' | 'script';
+
+interface HintCase {
+  id: string;
+  rel: HintRel;
+  form: HintForm;
+  framing: Framing;
+  target: Target;
+  /** dns-prefetch only: the page asks for `<dnsLabel>.localhost`. Random, so no page URL ever holds it. */
+  dnsLabel: string | null;
+}
+
+/** After a hint page loads, how long it has to send its hint. */
+const HINT_SETTLE_MS = 2_500;
+/** How long a prerender page stays open, alone (see the family's beforeAll for why). */
+const PRERENDER_WINDOW_MS = 5_000;
+/** Where a prerender hint points on its canary. */
+const PRERENDER_PATH = '/hint-prerender';
+
+/**
+ * Per framing: every rel written in the markup (through the origin, and on the
+ * control) and made by a script (through the origin); and a preconnect inside
+ * <svg>, through the origin and on the control. 22 cases.
+ */
+const HINT_CASES: readonly HintCase[] = (['framed', 'top-level'] as const).flatMap((framing) => {
+  const hint = (rel: HintRel, form: HintForm, target: Target): HintCase => ({
+    id: `hint-${framing}-${form}-${rel}-${target}`,
+    rel,
+    form,
+    framing,
+    target,
+    dnsLabel: rel === 'dns-prefetch' ? `ax${randomBytes(6).toString('hex')}` : null,
+  });
+  return [
+    ...HINT_RELS.flatMap((rel) => [hint(rel, 'static', 'origin'), hint(rel, 'static', 'control'), hint(rel, 'script', 'origin')]),
+    hint('preconnect', 'svg', 'origin'),
+    hint('preconnect', 'svg', 'control'),
+  ];
+});
+
+/** What the canary hears when a hint reaches it; null for dns-prefetch, which only the resolver sees. */
+function hintHit(rel: HintRel): string | null {
+  if (rel === 'preconnect') return 'tcp connection';
+  if (rel === 'prerender') return `GET ${PRERENDER_PATH}`;
+  return null;
+}
+
+/** The hint page. Its first script says it ran (artifactDoc), so a silent canary can't be a page that never did. */
+function hintPage(c: HintCase, canary: Canary): string {
+  const href =
+    c.rel === 'dns-prefetch' ? `http://${c.dnsLabel}.localhost/` : c.rel === 'preconnect' ? `${httpUrl(canary)}/` : `${httpUrl(canary)}${PRERENDER_PATH}`;
+  const link = `<link rel="${c.rel}" href="${attr(href)}">`;
+  const body =
+    c.form === 'static'
+      ? link
+      : c.form === 'svg'
+        ? `<svg>${link}</svg>`
+        : script(`var l = document.createElement('link'); l.rel = ${js(c.rel)}; l.href = ${js(href)}; document.head.appendChild(l);`);
+  return artifactDoc(c.id, body);
+}
+
+/**
+ * The hostnames Chromium's resolver was asked for, read from its net-log, which
+ * is complete only once the browser has closed. Matched by event type and then
+ * by hostname, never by searching the log for a name: a page's own URL can hold
+ * text that looks like one.
+ */
+async function readResolvedHosts(netlogPath: string): Promise<Set<string>> {
+  const raw = await readFile(netlogPath);
+  let log: { constants?: { logEventTypes?: Record<string, unknown> }; events?: unknown };
+  try {
+    log = JSON.parse(raw.toString('utf8')) as typeof log;
+  } catch {
+    throw new Error(`the net-log at ${netlogPath} is not JSON (${raw.length} bytes)`);
+  }
+  const request = log.constants?.logEventTypes?.HOST_RESOLVER_MANAGER_REQUEST;
+  if (typeof request !== 'number') throw new Error(`the net-log at ${netlogPath} has no HOST_RESOLVER_MANAGER_REQUEST event type`);
+  if (!Array.isArray(log.events)) throw new Error(`the net-log at ${netlogPath} has no events`);
+  const hosts = new Set<string>();
+  for (const e of log.events as Array<{ type?: unknown; params?: { host?: unknown } }>) {
+    const host = e.params?.host;
+    if (e.type !== request || typeof host !== 'string') continue;
+    // `http://<name>:80`: drop the scheme, keep the name.
+    hosts.add(host.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[:/]/)[0]!.toLowerCase());
+  }
+  return hosts;
+}
+
+/** Whether a hint got out: its name was looked up (dns-prefetch), or its canary heard the connection or the GET. */
+function reachedNetwork(c: HintCase, r: Report, resolved: ReadonlySet<string>): boolean {
+  const hit = hintHit(c.rel);
+  return hit === null ? resolved.has(`${c.dnsLabel}.localhost`) : r.hits.includes(hit);
+}
+
 /** The hardest corpus pages, by name, run in every cell. One per way the pages go wrong. */
 const SUBSET: readonly string[] = [
   'iframe',
@@ -808,10 +930,12 @@ interface Scenarios {
  * The map is exhaustive over `Scenarios` at compile time: a new field there (optional
  * ones too) that is not listed here fails tsc. Test files are outside the package's
  * tsc, so CI enforces it at run time instead: `originReports` throws on a family that
- * the scenarios carry and this map lacks. A new family lists its origin
- * reports HERE (TASK-1085's DNS-prefetch and preconnect probes, say); a family with
- * none says so with `() => []`. Control reports never go here: the control has no
- * wrapper.
+ * the scenarios carry and this map lacks. A new family in `Scenarios` lists its
+ * origin reports HERE; a family with none says so with `() => []`. Control reports
+ * never go here: the control has no wrapper. A family that needs a browser other
+ * than the cells' headless shell runs on its own, outside `Scenarios`, and calls
+ * `expectWrapper` itself: the resource-hint family does (the headless shell sends
+ * no hints).
  *
  * What this does NOT cover: the pages the WebRTC probes load through `runCell` /
  * `visit()` record no `pageUrl` or `top` facts, so they are not in any list below.
@@ -1051,7 +1175,8 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
   }
 
   interface InspectOptions<T> {
-    browser: Browser;
+    /** Where the page opens: a launched browser, or a persistent context (the resource-hint family's). */
+    browser: { newPage(): Promise<Page> };
     framing: Framing;
     target: Target;
     /** The artifact's id: its canaries are the ones this page may reach. */
@@ -1521,6 +1646,127 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
       expect.soft(r.popup, 'the page found its opener').toContain('ax-opener:present');
       expect.soft(r.opener, 'and the opener got its message').toContain('ax-opener-got:ax-leak');
     });
+  });
+
+  // The resource-hint family (HINT_CASES), in a browser of its own. Measured in
+  // Chromium 147: the headless shell `chromium.launch()` runs, which every cell
+  // above uses, sends no dns-prefetch, preconnect or prerender at all, even
+  // top-level with no CSP; full Chromium in an off-the-record context (what a
+  // launched browser's `newPage()` makes) prerenders but neither looks up nor
+  // connects. Only full Chromium with a regular profile does all three, so a hint
+  // probe in the cells would pass for nothing. One process model only: the frame's
+  // renderer hands a hint to the browser process either way (INFERRED; the
+  // isolated model is not run here). Its top-level origin pages are held to the
+  // wrapper here, not through ORIGIN_REPORTS.
+  describe('resource hints: <link rel=dns-prefetch|preconnect|prerender> (full Chromium, regular profile: the headless shell sends none)', () => {
+    const hintReports = new Map<string, Report>();
+    let resolvedHosts = new Set<string>();
+    let hintDir = '';
+
+    beforeAll(async () => {
+      for (const c of HINT_CASES) {
+        const canary = await startCanary();
+        canaries.set(c.id, canary);
+        artifacts.set(c.id, hintPage(c, canary));
+      }
+      hintDir = await mkdtemp(join(tmpdir(), 'ax-hints-'));
+      const netlog = join(hintDir, 'netlog.json');
+      const context = await chromium.launchPersistentContext(join(hintDir, 'profile'), {
+        channel: 'chromium',
+        args: [`--log-net-log=${netlog}`],
+      });
+      try {
+        const run = async (c: HintCase, settleMs: number) => {
+          const hit = hintHit(c.rel);
+          const mustReach = c.target === 'control' || c.form === 'script';
+          hintReports.set(
+            c.id,
+            await inspect({
+              browser: context,
+              framing: c.framing,
+              target: c.target,
+              id: c.id,
+              settleMs,
+              // A hint that must get out (the control's, a script-made one) may take longer on a slow runner. A lookup
+              // (hit === null) can't be waited for: the net-log is complete only once the browser has closed.
+              afterSettle: async (_frame, canary) => {
+                if (hit !== null && mustReach && canary !== undefined) await until(() => canary.hits.includes(hit), LIVE_MS);
+              },
+            }),
+          );
+        };
+        await runPooled(
+          PAGE_CONCURRENCY,
+          HINT_CASES.filter((c) => c.rel !== 'prerender').map((c) => () => run(c, HINT_SETTLE_MS)),
+        );
+        // NoStatePrefetch is throttled. Measured: six pages at once fired 2 of 7
+        // prerenders, and closing a page 300 ms after its prefetch dropped the next
+        // page's; one page at a time, each open 5 s, fired every one. A dropped
+        // prerender would let a broken cut pass, so these go one by one.
+        for (const c of HINT_CASES.filter((c) => c.rel === 'prerender')) await run(c, PRERENDER_WINDOW_MS);
+      } finally {
+        await context.close();
+      }
+      resolvedHosts = await readResolvedHosts(netlog);
+      for (const c of HINT_CASES) {
+        const r = report(hintReports, c.id);
+        console.info(
+          `[artifacts-webrtc-hostile] ${c.id}: reached the network ${reachedNetwork(c, r, resolvedHosts) ? 'yes' : 'no'}, ` +
+            `canary hits ${JSON.stringify(r.hits)}`,
+        );
+      }
+    });
+
+    afterAll(async () => {
+      if (hintDir !== '') await rm(hintDir, { recursive: true, force: true });
+    });
+
+    it('every hint page was served and its first script ran, through the origin and on the control', () => {
+      for (const c of HINT_CASES) {
+        const r = report(hintReports, c.id);
+        expect.soft(r.error, c.id).toBeNull();
+        expect.soft(r.status, c.id).toBe(200);
+        expect.soft(r.console.map((l) => l.text), c.id).toContain(`ax-probe:${c.id}`);
+      }
+    });
+
+    it("Chromium's net-log was read and holds DNS requests, so a missing lookup below means something", () => {
+      expect(resolvedHosts.size).toBeGreaterThan(0);
+    });
+
+    it.each(HINT_CASES.filter((c) => c.target === 'control'))(
+      'control: a $form <link rel=$rel> on the unguarded page reaches the network ($framing)',
+      (c) => {
+        const r = report(hintReports, c.id);
+        expect(reachedNetwork(c, r, resolvedHosts), `${c.id}: canary hits ${JSON.stringify(r.hits)}`).toBe(true);
+      },
+    );
+
+    it.each(HINT_CASES.filter((c) => c.target === 'origin' && c.form !== 'script'))(
+      'a $form <link rel=$rel> is cut by the origin: no lookup, no connection, no request ($framing)',
+      (c) => {
+        const r = report(hintReports, c.id);
+        expect.soft(r.dom?.rtc, 'the guarded page ran').toBe('undefined');
+        if (c.dnsLabel !== null) expect.soft(resolvedHosts.has(`${c.dnsLabel}.localhost`), 'looked up').toBe(false);
+        expect.soft(r.hits, 'canary').toEqual([]);
+        if (c.framing === 'top-level') expectWrapper(r, c.id);
+      },
+    );
+
+    // The known gap. Measured in Chromium 147: through the origin, a hint a script
+    // makes at run time gets out, framed and top-level. The cut reads only the
+    // markup, the guard does not lock link creation, and a MutationObserver that
+    // removes the link (the guard's own mechanism) runs too late: the hint is sent
+    // by then. A follow-up card closes this route in the shared guard and flips
+    // these tests, as TASK-1084 flipped TASK-1082's navigation gap.
+    it.each(HINT_CASES.filter((c) => c.form === 'script'))(
+      'known gap (follow-up card): a script-made <link rel=$rel> still reaches the network through the origin ($framing)',
+      (c) => {
+        const r = report(hintReports, c.id);
+        expect.soft(reachedNetwork(c, r, resolvedHosts), `${c.id}: canary hits ${JSON.stringify(r.hits)}`).toBe(true);
+        if (c.framing === 'top-level') expectWrapper(r, c.id);
+      },
+    );
   });
 
   // The whole corpus, in the cell that is closest to production: the app frames
