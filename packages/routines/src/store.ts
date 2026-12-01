@@ -109,7 +109,8 @@ export interface RoutinesStore extends ReturnType<typeof createWebhookHealthStor
   /**
    * TASK-910. The person clears a task's agent notes. Owner only, decided under
    * the routine's row lock. No run accepted at or before the clear can write
-   * notes again (`recordReport`). Touches nothing else in the row.
+   * notes again (`recordReport`), and none of their reports reaches a later
+   * check-in (`recentReports`, TASK-921). Touches nothing else in the row.
    */
   clearAgentNotes(input: RoutineKey & { actorUserId: string; now: Date }): Promise<'cleared' | 'not-found' | 'forbidden'>;
   /**
@@ -276,14 +277,21 @@ export interface RoutinesStore extends ReturnType<typeof createWebhookHealthStor
    * reports of runs that ran as `actorUserId`, on a routine they own now. None
    * when the routine is gone or someone else owns it, so an earlier owner's
    * reports reach neither a new owner nor a check-in run as them, and read
-   * again only if the routine returns to them. One statement, so the owner
-   * can't change between the check and the read. `limit` is clamped to 1-10.
-   * The text is agent-written, each report's reading too (TASK-952).
+   * again only if the routine returns to them. TASK-921: none of the reports
+   * of runs accepted at or before the person last cleared the task's notes
+   * (`agent_notes_cleared_at`, the same cut as `recordReport`'s notes guard),
+   * because those runs read the notes the person removed. That rule holds
+   * before the limit too. One statement, so the owner can't change between
+   * the check and the read. `limit` is clamped to 1-10. The text is
+   * agent-written, each report's reading too (TASK-952).
    */
   recentReports(input: RoutineKey & Actor & { limit: number }): Promise<Array<{ firedAt: Date; report: FireReport }>>;
   /**
    * TASK-921. The start of this routine's newest run that left a report, or
-   * null when none has. Read under `recentReports`' rule, in one statement:
+   * null when none has, whatever the person last cleared: a clear hides the
+   * reports of runs accepted at or before it (`recentReports`), yet the
+   * check-ins that made them saw every reply sent before they started. Read
+   * under `recentReports`' owner rule, in one statement:
    * only runs that ran as `actorUserId`, on a routine they own now, so an
    * earlier owner's runs never count for a new one. A check-in message marks
    * the person's replies new against it (`CheckInMessageInput.lastReportedRun`).
@@ -1869,8 +1877,12 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
 
     async recentReports(input) {
       const limit = Math.min(10, Math.max(1, input.limit));
-      // reportedRunsQuery holds recentReplies' rule (TASK-936), before the limit.
+      // reportedRunsQuery holds recentReplies' rule (TASK-936), and this the clear's cut (TASK-921),
+      // both before the limit. The cut is recordReport's notes guard: a run accepted at or before the
+      // stamp read the notes the person removed, so its report stays out, one accepted in the same
+      // instant included.
       const rows = await reportedRunsQuery(db, input)
+        .where(eb => eb.or([eb('r.agent_notes_cleared_at', 'is', null), eb('f.fired_at', '>', eb.ref('r.agent_notes_cleared_at'))]))
         .select(['f.fired_at', 'f.report_status', 'f.report_update', 'f.report_ask', 'f.report_reading_value', 'f.report_reading_label'])
         .orderBy('f.fired_at', 'desc')
         .orderBy('f.id', 'desc')
@@ -1884,8 +1896,9 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
     },
 
     async lastReportedRun(input) {
-      // The runs recentReports reads, newest first. `fired_at` is the run's start: finishDispatch
-      // copies it from the dispatch's accepted_at.
+      // reportedRunsQuery's runs, newest first, without recentReports' clear cut (TASK-921): a run
+      // whose report a clear hides still saw the replies sent before it started, so they stay seen.
+      // `fired_at` is the run's start: finishDispatch copies it from the dispatch's accepted_at.
       const row = await reportedRunsQuery(db, input)
         .select('f.fired_at')
         .orderBy('f.fired_at', 'desc')

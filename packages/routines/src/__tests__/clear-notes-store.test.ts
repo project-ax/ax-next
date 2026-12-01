@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { sql } from 'kysely';
 import { RoutineDefinitionSchema } from '@ax/routines-contract';
 import { fixture, createInput, now } from './store-fixture.js';
-import type { RecordReportInput } from '../types.js';
+import type { DispatchReport, RecordReportInput } from '../types.js';
 
 // TASK-910: the person clears a task's agent notes. A check-in that started
 // before the clear read the old notes in its check-in message, and an
@@ -110,5 +110,44 @@ describe("clearing a task's agent notes (TASK-910)", () => {
     expect(await clear(row.routineId, later)).toBe('not-found');
     // None of them wrote anything.
     expect(await wholeRow(row.routineId)).toEqual(before);
+  });
+});
+
+// TASK-921: each check-in message also quotes the agent's latest reports, and a
+// run accepted at or before the clear read the notes the person removed, so its
+// update can repeat what an injected note said. A check-in after the clear
+// reads none of those reports. The start of the newest run that reported, hidden
+// or not, is still what the person's replies are new against.
+describe('what a check-in reads after a clear (TASK-921)', () => {
+  const offTrack = { status: 'off-track', update: 'Three tickets are past an hour.', ask: null } as const;
+  /** A finished run of `row` accepted at `at`, with `report` on it. */
+  const finished = async (row: Key, requestId: string, at: Date, report: DispatchReport = onTrack) => {
+    const run = await bound(row, requestId, `c-${requestId}`, at);
+    expect(await record(run, { report })).toBe('recorded');
+    expect(await f.store.finishDispatch({ dispatchId: run.dispatchId, outcome })).toBe(true);
+  };
+  const reports = (routineId: string) => f.store.recentReports({ agentId: 'a', routineId, actorUserId: 'owner', limit: 3 });
+  const last = (routineId: string) => f.store.lastReportedRun({ agentId: 'a', routineId, actorUserId: 'owner' });
+
+  it('skips the reports of runs accepted at or before the clear, keeps one accepted after, and never fills the limit with older ones', async () => {
+    const row = await f.store.createAuthored(taskInput('task'));
+    await finished(row, 'before', now);
+    await finished(row, 'same-instant', later, needsYou);
+    expect(await clear(row.routineId, later)).toBe('cleared'); // the stamp is `later`
+    expect(await reports(row.routineId)).toEqual([]);
+    expect(await last(row.routineId)).toEqual(later); // the hidden run still anchors replies
+    await finished(row, 'after', at(later, 1), offTrack);
+    expect(await reports(row.routineId)).toEqual([{ firedAt: at(later, 1), report: { ...offTrack, reading: null } }]);
+    expect(await last(row.routineId)).toEqual(at(later, 1));
+  });
+
+  it('leaves out a check-in open at the clear, though it reports after it, even when the host clock stepped back', async () => {
+    const row = await f.store.createAuthored(taskInput('task'));
+    const open = await bound(row, 'open', 'c-open', later);
+    expect(await clear(row.routineId, now)).toBe('cleared'); // its clock reads a minute before `open` started
+    expect(await record(open, { report: needsYou, now: at(later, 1000) })).toBe('recorded');
+    expect(await f.store.finishDispatch({ dispatchId: open.dispatchId, outcome })).toBe(true);
+    expect(await reports(row.routineId)).toEqual([]);
+    expect(await last(row.routineId)).toEqual(later);
   });
 });

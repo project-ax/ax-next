@@ -376,9 +376,13 @@ export function createFireRoutine(deps: FireDeps) {
       // task's runs that ran as them (TASK-936) and the replies they wrote,
       // and only while the task is still theirs, so an earlier owner's reports
       // and words never steer it, and one that moved since the accept gets none.
-      // A failed read is recorded like any other setup failure, and the agent
-      // never starts. Its assigned app updates are outside content, supplied
-      // in this user message with explicit framing, never in the trusted brief.
+      // The reports skip check-ins that started at or before the person last
+      // cleared the notes (TASK-921), and the newest reporting check-in's start
+      // is read on its own, so the replies those check-ins saw aren't marked
+      // new again. A failed read is recorded like any other setup failure, and
+      // the agent never starts. Its assigned app updates are outside content,
+      // supplied in this user message with explicit framing, never in the
+      // trusted brief.
       let reports: Awaited<ReturnType<RoutinesStore['recentReports']>>;
       let lastReportedRun: Date | null;
       let replies: Awaited<ReturnType<RoutinesStore['recentReplies']>>;

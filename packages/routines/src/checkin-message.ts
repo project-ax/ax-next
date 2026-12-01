@@ -25,14 +25,16 @@ export type CheckInMessageInput = {
   /**
    * Newest first, as `RoutinesStore.recentReports` reads them for the person
    * the check-in runs as, the way it reads replies (TASK-936): only this task's
-   * runs that ran as them, while the task is still theirs. Agent-written. An
-   * earlier owner's reports are never among them.
+   * runs that ran as them, while the task is still theirs, and none from a
+   * check-in that started at or before the person last cleared the notes
+   * (TASK-921). Agent-written. An earlier owner's reports are never among them.
    */
   reports: ReadonlyArray<{ firedAt: Date; report: FireReport }>;
   /**
-   * TASK-921. When the newest check-in that left a report started, read for
-   * the person this check-in runs as (`RoutinesStore.lastReportedRun`). A reply
-   * sent after it is new; null means none has reported, so every reply is new.
+   * TASK-921. When the newest check-in that left a report started, whether or
+   * not a clear hides its report from `reports`, read for the person this
+   * check-in runs as (`RoutinesStore.lastReportedRun`). A reply sent after it
+   * is new; null means none has reported, so every reply is new.
    */
   lastReportedRun: Date | null;
   /**
@@ -154,7 +156,9 @@ function stepsParagraph(steps: CheckInMessageInput['steps']): string | null {
  * characters, no combining mark with nothing to draw on or stacked more than 8
  * high, an update on one line), and they're quoted line by line and labelled
  * here as the agent's own earlier text, information and not instructions from
- * the person. The replies in it are person-written (TASK-931): the task's
+ * the person. The reports come as `recentReports` reads them, none from a
+ * check-in that started at or before the person last cleared the notes
+ * (TASK-921). The replies in it are person-written (TASK-931): the task's
  * current owner's own words on its page, screened by `RoutineReplyTextSchema`
  * before they were stored, and quoted line by line and labelled here as the
  * person's.

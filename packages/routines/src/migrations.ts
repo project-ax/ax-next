@@ -68,7 +68,8 @@ export interface RoutinesDefinitionsRow {
   /**
    * Version 6 (TASK-910). The moment the person last cleared the agent notes, or
    * NULL if they never have: no run accepted at or before it may write notes
-   * again (`recordReport`). Written only by `clearAgentNotes`; see
+   * again (`recordReport`), and no such run's report reaches a later check-in's
+   * message (`recentReports`, TASK-921). Written only by `clearAgentNotes`; see
    * `addNotesClearedColumn` for why it can be later than the clear itself.
    */
   agent_notes_cleared_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
@@ -725,7 +726,9 @@ async function addCheckInMissColumns(db: Kysely<RoutinesDatabase>): Promise<void
  * A check-in reads the notes in its check-in message when it starts, so an
  * instruction injected through them can come back in that run's next report.
  * After a clear, `recordReport` refuses notes from any run accepted at or
- * before this moment; the rest of the report still lands. `clearAgentNotes`
+ * before this moment; the rest of the report still lands. That run's report,
+ * like every earlier run's, stays out of later check-in messages, while the
+ * task page still shows it (`recentReports`, TASK-921). `clearAgentNotes`
  * stores the later of its own clock and the start of the routine's latest
  * open run (GREATEST), so every run that could have read the old notes is
  * covered even if the host clock stepped back between that run's start and
