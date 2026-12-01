@@ -211,3 +211,7 @@ it('TASK-921: after a clear, a check-in reads only reports from check-ins that s
 - [ ] **Step 3: §15.** Append `| 2026-12-01 | Implemented (TASK-921) | A clear also keeps earlier reports out of the check-in message: it lists only the reports of check-ins that started after the person last cleared the notes, and one that started in the same instant counts as before. Replies those earlier check-ins saw still read as seen. The task page still shows every report. |`
 - [ ] **Step 4: Verify.** `grep -n "TASK-921" docs/plans/2026-10-20-agent-tasks-design.md` shows three hits (§4.2, §7, §15).
 - [ ] **Step 5: Commit.** Stage the design doc, then commit `[TASK-921] Design doc: what a notes clear keeps out of check-ins`.
+
+---
+
+**Addendum (review round 1).** As planned, the stamp only counted runs still open at the clear. So "every pre-clear run has `fired_at ≤ stamp`" was false for a finished run under a clock that stepped back. Commit `cd9906623` makes `clearAgentNotes` also take the routine's newest fire row start into the GREATEST, which makes it true. See the decisions shard's review rows.
