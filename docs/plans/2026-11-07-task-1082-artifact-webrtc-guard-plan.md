@@ -84,7 +84,7 @@ Shipped in `packages/attachments/src/__tests__/artifacts-webrtc-hostile.browser.
 - [ ] Open a hostile artifact on `ax-next-dev` (always `--context kind-ax-next-dev`), UDP canary silent; control page reaches it. Record in the PR; deploy only with Vinay's go-ahead.
 
 ## Residuals to file as follow-up cards
-- `<link rel=dns-prefetch|preconnect>` / DNS exfil from artifact HTML (add `X-DNS-Prefetch-Control: off` header and test).
+- `<link rel=dns-prefetch|preconnect>` / DNS exfil from artifact HTML (add `X-DNS-Prefetch-Control: off` header and test). Filed as TASK-1085, which measured that the header alone stops nothing in Chromium: the fix cuts hint links from the markup and keeps the header for Firefox.
 - A closed-DSD or new-API route unknown today (enumeration-based defense); TASK-1065 is the real fix.
 
 ## Review fixes (whole-branch review, 2026-11-07)

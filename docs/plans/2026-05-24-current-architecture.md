@@ -694,9 +694,12 @@ view gets the stored media type and a download `application/octet-stream`, with
 `nosniff` / `private, no-store` / `no-referrer` on every response. It
 gives HTML a fixed CSP (no CSP-governed network, no forms, `frame-ancestors` =
 the app origins and `'self'`, `sandbox allow-scripts allow-downloads`). CSP does not cover
-WebRTC, so HTML also goes through `@ax/frame-guard`'s `prepareArtifactHtml`
-(child frames cut, a guard script that locks WebRTC injected first; chat
-visuals share the same runtime). The transform runs a third-party parser over
+WebRTC or `<link>` resource hints (dns-prefetch, preconnect and prerender reach
+the network outside it: a lookup, a connection, in Chromium a whole GET), so HTML
+also goes through `@ax/frame-guard`'s `prepareArtifactHtml` (child frames and
+hint links cut, a guard script that locks WebRTC injected first; chat visuals
+share the same runtime), and the page is sent `X-DNS-Prefetch-Control: off`
+(Firefox was seen to honour it; Chromium does not). The transform runs a third-party parser over
 bytes an agent chose, so it runs neither on the thread that serves requests nor in
 the process that has it: every page goes to a worker PROCESS (`createHtmlPreparer`
 forks the built `prepare-worker.js` of `@ax/frame-guard`: one page at a time, an
@@ -778,7 +781,10 @@ page's `frame-ancestors` lists `'self'` so the wrapper may frame it). A document
 can always navigate itself, and no header on its own response stops that. But a
 framed document's navigation answers to its parent's `frame-src`: the app shell's
 in the app, the wrapper's in a tab of its own. Either way the page cannot send
-itself, or what it holds, to another site (TASK-1084).
+itself, or what it holds, to another site by navigating (TASK-1084). Resource
+hints are the gap that is left: a hint written in the markup is cut, but one a
+script makes at run time still reaches the network in Chromium and WebKit
+(TASK-1085; a follow-up card covers it).
 
 ---
 
