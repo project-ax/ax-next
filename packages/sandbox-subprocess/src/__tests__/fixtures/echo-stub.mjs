@@ -23,6 +23,9 @@ import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 
 const env = {
+  // Every env name the child received, sorted (TASK-894: every name the host
+  // stamps itself must be a reserved credential name).
+  ENV_NAMES: Object.keys(process.env).sort(),
   // Every AX_* name the child received, sorted, so a test can pin the whole
   // control-variable surface (a name nobody stamps any more stays absent).
   AX_NAMES: Object.keys(process.env).filter((name) => name.startsWith('AX_')).sort(),

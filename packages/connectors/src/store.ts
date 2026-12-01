@@ -1,4 +1,6 @@
 import { PluginError } from '@ax/core';
+import { RESERVED_CREDENTIAL_NAME_REFUSAL_ENDING } from '@ax/core/error-codes';
+import { isReservedCredentialEnvName } from '@ax/sandbox-protocol';
 import { checkServiceSetClashes } from '@ax/skills-parser';
 import { sql, type Kysely, type Selectable } from 'kysely';
 import type { ZodError, ZodType } from 'zod';
@@ -31,13 +33,18 @@ const NAME_MAX = 200;
 export const DESCRIPTION_MAX = 2000;
 export const USAGE_NOTE_MAX = 4000;
 
-// Credential-slot grammar — SCREAMING_SNAKE, mirrors the skills-parser
-// `SLOT_RE` (re-declared per I2; @ax/skills-parser is a type-only dep). A slot
-// name flows into the credential namespace, so an authored (untrusted) draft
+// Credential-slot grammar — SCREAMING_SNAKE, for AUTHORED slots only
+// (`validateSlotName`, on the `connectors:install-authored` path);
+// `connectors:upsert` checks no slot grammar. @ax/skills-parser has no slot
+// grammar to mirror since TASK-100: skills declare no credentials. A slot name
+// flows into the credential namespace, so an authored (untrusted) draft
 // declaring a malformed slot must be a LOUD reject, not a silent bad key
-// (defense-in-depth on the credential boundary, I5 — same posture as TASK-87's
-// admin-validator `invalid-slot`).
+// (defense-in-depth on the credential boundary, I5). A reserved env name is
+// refused on BOTH write funnels, by `validateCapabilitiesForWrite` (TASK-894).
 const SLOT_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+/** A slot name a refusal may quote back: a plain env-var name, nothing else. */
+const ECHOABLE_SLOT_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 function invalid(message: string): PluginError {
   return new PluginError({
@@ -134,8 +141,9 @@ export function validateSlotName(value: unknown): string {
  * (single source of truth in @ax/skills-parser, re-declared as zod locally per
  * I2). This is the READ path's check: every stored row (`rowToConnector`,
  * `listAllLive`, the non-admin boot sweep) — we never trust the JSONB column
- * blindly (I5 / J2). It is never bounded (TASK-945): a row stored before the write
- * limits must stay openable, so its owner can trim it. The write funnels call
+ * blindly (I5 / J2). It is never bounded (TASK-945) and never refuses a reserved
+ * slot name (TASK-894): a row stored before those write rules must stay
+ * openable, so its owner can fix it. The write funnels call
  * {@link validateCapabilitiesForWrite}. The untrusted backing-mechanism
  * vocabulary (transport / url / mcpServers) lives ONLY inside this opaque
  * spec; it is stored verbatim and never interpreted by the store.
@@ -150,10 +158,19 @@ export function validateCapabilities(value: unknown): Capabilities {
  * CAPABILITY_WRITE_LIMITS. An oversized list is refused as invalid-payload
  * on its size alone, without zod parsing its elements. Element checks that
  * run first still win: the stdio scan of `mcpServers` below, and
- * `assembleProposal`'s slot-name check on the authored path.
+ * `assembleProposal`'s slot-name check on the authored path. It also refuses a
+ * reserved credential slot name ({@link reservedCredentialNameMessage}).
  */
 export function validateCapabilitiesForWrite(value: unknown): Capabilities {
   const caps = checkCapabilities(CapabilitiesWriteSchema, value);
+  // TASK-894 — a slot's name becomes the env var its credential placeholder
+  // rides under in the sandbox, so it may not be one the sandbox, the runner,
+  // the agent SDK or a loader owns. Every kind counts (api-key, header, OAuth);
+  // a server's own `credentials` never become env names. Write only: a stored
+  // row with such a slot must still open, so its owner can rename the slot.
+  for (const { slot } of caps.credentials) {
+    if (isReservedCredentialEnvName(slot)) throw invalid(reservedCredentialNameMessage(slot));
+  }
   // A4 — the cross-service rules every sandbox start would hit (one shared
   // network namespace, spec §4.2), from the one shared copy in
   // @ax/skills-parser (a pure, lint-allowed runtime import). Write only: a
@@ -163,6 +180,17 @@ export function validateCapabilitiesForWrite(value: unknown): Capabilities {
   const clash = checkServiceSetClashes(caps.services ?? []);
   if (clash !== null) throw invalid(`capabilities.services: ${clash}`);
   return caps;
+}
+
+/**
+ * The refusal for a credential slot whose name is reserved (TASK-894;
+ * `isReservedCredentialEnvName`, @ax/sandbox-protocol). It is the admin
+ * routes' 400 `error`. The name is caller-chosen and `connectors:upsert`
+ * accepts any string, so it is quoted only when it is a plain env-var name.
+ */
+export function reservedCredentialNameMessage(name: string): string {
+  const subject = ECHOABLE_SLOT_RE.test(name) ? `"${name}"` : 'A credential name';
+  return `${subject}${RESERVED_CREDENTIAL_NAME_REFUSAL_ENDING}`;
 }
 
 /** The Capabilities fields a message may name. */

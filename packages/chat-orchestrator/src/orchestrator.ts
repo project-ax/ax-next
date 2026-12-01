@@ -6103,11 +6103,26 @@ export function createOrchestrator(
       // sharing a bare name the first writer wins (catalog > authored). The proxy
       // substitution is value-based, so the env-var NAME is only a placeholder
       // vehicle — the dropped duplicates' credentials still reach the proxy.
+      //
+      // TASK-894 — a slot under a reserved env name (PATH, NODE_OPTIONS,
+      // CLAUDE_CODE_*, GIT_*, ...) loses only its flat-env stamp; its entry
+      // keeps the placeholder stamped above. One warning, names only (never a
+      // value). The projection already checked a slot's characters; a slot
+      // name over 64 characters isn't echoed.
+      const reservedSlots: string[] = [];
       const bareEnvMap = projectEnvMapToBareNames({
         namespacedEnvMap: opened.envMap,
         trustedBareNames,
         skillSlots: skillSlotEnvNames,
+        onReservedSlot: ({ envName, bareSlot }) => {
+          reservedSlots.push(
+            bareSlot.length <= 64 ? envName : `${envName.slice(0, -bareSlot.length)}<name over 64 characters>`,
+          );
+        },
       });
+      if (reservedSlots.length > 0) {
+        ctx.logger.warn('credential_slot_env_name_reserved', { slots: reservedSlots });
+      }
       proxyConfig = endpointToProxyConfig(
         opened.proxyEndpoint,
         opened.caCertPem,

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { LegacyConnectorEditDialog as ConnectorEditDialog } from '../LegacyConnectorEditDialog';
+import { RESERVED_CREDENTIAL_NAME_REFUSAL_ENDING } from '@ax/core/error-codes';
 import * as connectorsLib from '@/lib/connectors';
 import * as credentialsLib from '@/lib/credentials';
 import * as oauthLib from '@/lib/connectors-oauth';
@@ -810,6 +811,27 @@ describe('ConnectorEditDialog', () => {
     await waitFor(() =>
       expect(screen.getByText(/couldn't save this connector/i)).toBeInTheDocument(),
     );
+  });
+
+  it('shows the server’s reason when a credential name is reserved, not "try again" (TASK-894)', async () => {
+    // The server refuses a slot named like GIT_TOKEN or NODE_OPTIONS with a
+    // message written for a person. Saving again can never work, so "Please
+    // try again" would be a dead end: the editor must say what to change.
+    const reason = `"GIT_TOKEN"${RESERVED_CREDENTIAL_NAME_REFUSAL_ENDING}`;
+    vi.spyOn(connectorsLib, 'createConnector').mockRejectedValue(new Error(reason));
+    render(
+      <ConnectorEditDialog
+        target="new"
+        open
+        onOpenChange={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    const name = await screen.findByLabelText(/service name/i);
+    fireEvent.change(name, { target: { value: 'Git' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(screen.queryByText(/couldn't save this connector/i)).not.toBeInTheDocument();
   });
 
   // --- oauth credential slot rows (Task 14) --------------------------------

@@ -2,8 +2,12 @@
 // store at `account:<connectorId>:<slot>`.
 //
 // The destination-credential route (@ax/credentials-admin-routes) only accepts
-// a slot in the connector SLOT grammar — SCREAMING_SNAKE, the same `SLOT_RE` as
-// @ax/connectors and @ax/skills-parser. Slots are a credential boundary, so the
+// a slot in the connector SLOT grammar — SCREAMING_SNAKE, the grammar
+// @ax/connectors applies to authored slots (@ax/skills-parser has none: skills
+// declare no credentials since TASK-100). The connector write funnel also refuses
+// a reserved env name such as PATH, NODE_OPTIONS or CLAUDE_CODE_* (TASK-894); the
+// names minted here, `HEADER_<hex>` and `OAUTH_CLIENT_SECRET`, are not reserved.
+// Slots are a credential boundary, so the
 // route stays strict and the editors emit names that fit it. The editors used to
 // write `header-<uuid>` and `oauth-client-secret`, which the route refused with
 // `400 invalid account slot`, so nobody could save a request header or an OAuth

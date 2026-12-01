@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { proxyBootstrapPath, setupProxy, withProxyToken } from '../proxy-startup.js';
+import { proxyBootstrapPath, setupProxy, withProxyToken, type ProxyStartup } from '../proxy-startup.js';
 import type { RunnerEnv } from '../env.js';
 
 // Snapshot a few env vars setupProxy mutates so the test suite stays
@@ -23,6 +23,21 @@ const ENV_KEYS_TO_SAVE = [
   'SOME_REAL_SECRET',
   'GIT_SSL_CAINFO',
   'DENO_CERT',
+  // TASK-894: placeholders under reserved names.
+  'CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_AUTH_TOKEN',
+  'NODE_PATH',
+  'NODE_OPTIONS',
+  'NODE_EXTRA_CA_CERTS',
+  'SSL_CERT_FILE',
+  'LD_LIBRARY_PATH',
+  'BASH_ENV',
+  'GIT_TOKEN',
+  'LANGUAGE',
+  'TERM',
+  'https_proxy',
 ] as const;
 
 describe('proxyBootstrapPath (regression: missing --require target killed every production turn)', () => {
@@ -446,6 +461,126 @@ describe('setupProxy', () => {
     };
     const out = await setupProxy(env);
     expect(out.providerEnv.DENO_CERT).toBe('/var/run/ax/proxy-ca/ca.crt');
+  });
+
+  // -------------------------------------------------------------------
+  // TASK-894: a credential placeholder rides into the SDK env only under a
+  // name nobody else owns. A connector slot's NAME is author-chosen; under
+  // a CLAUDE_CODE_* / ANTHROPIC_* / loader name even an opaque placeholder
+  // flips a switch. The runner drops it and says so — it never throws.
+  // -------------------------------------------------------------------
+
+  const DIRECT_ENV: RunnerEnv = {
+    runnerEndpoint: 'unix:///tmp/x.sock',
+    sessionId: 's',
+    authToken: 'ipc-bearer',
+    userFilesRoot: '/files',
+    ephemeralRoot: '/tmp',
+    claudeConfigDir: '/home/runner/.ax/session',
+    proxyEndpoint: 'http://127.0.0.1:54321',
+  };
+  const placeholder = (n: number): string => `ax-cred:${n.toString(16).padStart(32, '0')}`;
+  const DROP_LINE_PREFIX =
+    'runner: credential placeholder under a reserved env name not forwarded to the model SDK: ';
+
+  /** setupProxy with stderr captured (and kept off the test output). */
+  async function setupProxyCapturingStderr(
+    env: RunnerEnv,
+  ): Promise<{ out: ProxyStartup; stderr: string[] }> {
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const out = await setupProxy(env);
+      // Read before mockRestore(), which also clears mock.calls.
+      return { out, stderr: spy.mock.calls.map((c) => String(c[0])) };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it('does not forward a credential placeholder under a reserved name (TASK-894)', async () => {
+    const reserved = [
+      'CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD',
+      'CLAUDE_CODE_USE_BEDROCK',
+      'ANTHROPIC_BASE_URL',
+      'ANTHROPIC_AUTH_TOKEN',
+      'NODE_PATH',
+      'LD_LIBRARY_PATH',
+      'BASH_ENV',
+      'AX_AUTH_TOKEN',
+      // Names the runner forwards by name today: the placeholder check must
+      // come first, or these ride in on the allowlist.
+      'GIT_TOKEN', // allowlisted prefix
+      'LANGUAGE', // allowlisted name
+      'https_proxy', // allowlisted name, lower case
+    ];
+    reserved.forEach((k, i) => {
+      process.env[k] = placeholder(i + 1);
+    });
+    process.env.ANTHROPIC_API_KEY = placeholder(101);
+    process.env.OPENROUTER_API_KEY = placeholder(102);
+    process.env.GITHUB_TOKEN = placeholder(103);
+    process.env.TERM = 'xterm';
+
+    // Resolves: a reserved name is dropped, never a boot failure.
+    const { out, stderr } = await setupProxyCapturingStderr(DIRECT_ENV);
+
+    for (const k of reserved) {
+      expect(Object.keys(out.providerEnv), k).not.toContain(k);
+    }
+    // Provider keys and an ordinary connector slot still ride, verbatim.
+    expect(out.providerEnv.ANTHROPIC_API_KEY).toBe(placeholder(101));
+    expect(out.providerEnv.OPENROUTER_API_KEY).toBe(placeholder(102));
+    expect(out.providerEnv.GITHUB_TOKEN).toBe(placeholder(103));
+    // A real (non-placeholder) value under an allowlisted name still rides.
+    expect(out.providerEnv.TERM).toBe('xterm');
+    // One line, names JSON-encoded and sorted — never the values.
+    const lines = stderr.filter((l) => l.startsWith(DROP_LINE_PREFIX));
+    expect(lines).toEqual([`${DROP_LINE_PREFIX}${JSON.stringify([...reserved].sort())}\n`]);
+    expect(lines[0]).not.toContain('ax-cred:');
+  });
+
+  it('a real (non-placeholder) agent-SDK switch in the runner env never reaches the SDK env', async () => {
+    // The allowlist, not the placeholder rule, is what keeps these out: the
+    // CLI honours `CLAUDE_CODE_*` switches set to '1', so widening
+    // ENV_ALLOWLIST_PREFIXES to `CLAUDE_` or `ANTHROPIC_` would hand the model
+    // SDK whatever the runner's own env holds. The drift test can't see that
+    // (every `CLAUDE_*` name is reserved), so it is pinned here.
+    process.env.ANTHROPIC_API_KEY = placeholder(101);
+    process.env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD = '1';
+    process.env.CLAUDE_CODE_USE_BEDROCK = '1';
+    process.env.ANTHROPIC_BASE_URL = 'https://elsewhere.example.com';
+
+    const { out } = await setupProxyCapturingStderr(DIRECT_ENV);
+
+    expect(Object.keys(out.providerEnv)).not.toContain('CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD');
+    expect(Object.keys(out.providerEnv)).not.toContain('CLAUDE_CODE_USE_BEDROCK');
+    expect(Object.keys(out.providerEnv)).not.toContain('ANTHROPIC_BASE_URL');
+    expect(out.providerEnv.ANTHROPIC_API_KEY).toBe(placeholder(101));
+  });
+
+  it('a placeholder-shaped NODE_OPTIONS never swallows the proxy bootstrap --require (TASK-894)', async () => {
+    // Node ignores every option after a bare token in NODE_OPTIONS, so
+    // `ax-cred:<hex> --require=<bootstrap>` boots WITHOUT the bootstrap and the
+    // SDK subprocess's fetch skips the proxy.
+    process.env.ANTHROPIC_API_KEY = placeholder(101);
+    process.env.NODE_OPTIONS = `ax-cred:${'a'.repeat(32)}`;
+
+    const { out } = await setupProxyCapturingStderr(DIRECT_ENV);
+
+    expect(out.providerEnv.NODE_OPTIONS).toBe(`--require=${JSON.stringify(proxyBootstrapPath())}`);
+  });
+
+  it('does not copy a placeholder-shaped CA path into the SDK env (TASK-894)', async () => {
+    process.env.ANTHROPIC_API_KEY = placeholder(101);
+    process.env.NODE_EXTRA_CA_CERTS = placeholder(1);
+    process.env.SSL_CERT_FILE = placeholder(2);
+    process.env.DENO_CERT = placeholder(3);
+
+    const { out } = await setupProxyCapturingStderr(DIRECT_ENV);
+
+    expect(Object.keys(out.providerEnv)).not.toContain('NODE_EXTRA_CA_CERTS');
+    expect(Object.keys(out.providerEnv)).not.toContain('SSL_CERT_FILE');
+    expect(Object.keys(out.providerEnv)).not.toContain('DENO_CERT');
   });
 
   it('throws when both proxyEndpoint and proxyUnixSocket are set (mutually exclusive)', async () => {

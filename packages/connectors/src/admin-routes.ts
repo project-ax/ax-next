@@ -824,7 +824,8 @@ export function createConnectorRouteHandlers(
       // and its limit (`capabilities.allowedHosts can have at most 64 entries`).
       // A nested list (an MCP server's hosts or slots, `packages.npm`/`pypi`, a
       // slot's OAuth scopes) is named only by its top-level field
-      // (`capabilities.mcpServers is not valid`).
+      // (`capabilities.mcpServers is not valid`). Likewise a row whose credential
+      // slot name is now reserved (TASK-894) gets a 400 until its owner renames it.
       const input: UpsertInput = {
         name: existing.name,
         description: existing.description,

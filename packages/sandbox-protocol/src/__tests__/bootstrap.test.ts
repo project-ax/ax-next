@@ -11,8 +11,19 @@ describe('bootstrap process capabilities', () => {
       GIT_CONFIG_KEY_0: 'url.https://x-access-token:ax-cred:test@git.internal:8443/.insteadOf',
       GIT_CONFIG_VALUE_0: 'https://git.internal:8443/' })).success).toBe(true);
   });
-  it.each(['NODE_OPTIONS', 'BASH_ENV', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'PATH', 'AX_RUNNER_BINARY', 'PYTHONPATH'])('rejects %s', name => {
+  it.each(['NODE_OPTIONS', 'BASH_ENV', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'PATH', 'AX_RUNNER_BINARY', 'PYTHONPATH',
+    'CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD', 'ANTHROPIC_BASE_URL', 'GIT_TOKEN', 'SHELL'])('rejects %s', name => {
     expect(BootstrapAssignmentSchema.safeParse(assignment({ [name]: 'ax-cred:test' })).success).toBe(false);
+  });
+  // TASK-894 — control names used to accept any value, so a credential slot
+  // that shared a control name could ride into a warm runner in its place.
+  it('a credential placeholder never rides under a control name (TASK-894)', () => {
+    expect(BootstrapAssignmentSchema.safeParse(assignment({ AX_AUTH_TOKEN: 'ax-cred:test' })).success).toBe(false);
+    expect(BootstrapAssignmentSchema.safeParse(assignment({ HTTPS_PROXY: 'ax-cred:test' })).success).toBe(false);
+  });
+  it('provider and ordinary credential placeholders still ride (TASK-894)', () => {
+    expect(BootstrapAssignmentSchema.safeParse(assignment({ ANTHROPIC_API_KEY: 'ax-cred:test',
+      OPENROUTER_API_KEY: 'ax-cred:test', LINEAR_API_KEY: 'ax-cred:test' })).success).toBe(true);
   });
   it('rejects loading CA or configuration files from tenant storage', () => {
     expect(BootstrapAssignmentSchema.safeParse(assignment({ NODE_EXTRA_CA_CERTS: '/files/ca.pem' })).success).toBe(false);
