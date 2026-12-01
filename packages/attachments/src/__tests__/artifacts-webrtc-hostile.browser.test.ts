@@ -805,9 +805,10 @@ interface Scenarios {
  * origin, labelled. Opened top-level, each one must have run inside the origin's
  * wrapper page (the "every inspected page opened top-level ..." test).
  *
- * The map is exhaustive over `Scenarios` at compile time: a new field there that is
- * not listed here fails tsc (test files are outside the package's tsc, so check
- * with a scratch tsconfig that includes this file). A new family lists its origin
+ * The map is exhaustive over `Scenarios` at compile time: a new field there (optional
+ * ones too) that is not listed here fails tsc. Test files are outside the package's
+ * tsc, so CI enforces it at run time instead: `originReports` throws on a family that
+ * the scenarios carry and this map lacks. A new family lists its origin
  * reports HERE (TASK-1085's DNS-prefetch and preconnect probes, say); a family with
  * none says so with `() => []`. Control reports never go here: the control has no
  * wrapper.
@@ -817,7 +818,7 @@ interface Scenarios {
  * A family that loads pages that way is covered only if it records those two facts
  * in a `Report` and lists it here.
  */
-const ORIGIN_REPORTS: { [K in keyof Scenarios]: (s: Scenarios[K]) => Array<readonly [string, Report<unknown>]> } = {
+const ORIGIN_REPORTS: { [K in keyof Scenarios]-?: (s: Scenarios[K]) => Array<readonly [string, Report<unknown>]> } = {
   vectors: (m) => [...m].map(([name, r]) => [`corpus: ${name}`, r] as const),
   kill: (m) => [...m].map(([id, r]) => [`kill switch: ${id}`, r] as const),
   nav: (m) => [...m].map(([name, r]) => [`navigation: ${name}`, r] as const),
@@ -828,6 +829,10 @@ const ORIGIN_REPORTS: { [K in keyof Scenarios]: (s: Scenarios[K]) => Array<reado
 };
 
 function originReports(s: Scenarios): Array<readonly [string, Report<unknown>]> {
+  const unlisted = Object.keys(s).filter((k) => !Object.hasOwn(ORIGIN_REPORTS, k));
+  if (unlisted.length > 0) {
+    throw new Error(`scenario families missing from ORIGIN_REPORTS (list their origin reports, or \`() => []\`): ${unlisted.join(', ')}`);
+  }
   return (Object.keys(ORIGIN_REPORTS) as Array<keyof Scenarios>).flatMap((k) =>
     (ORIGIN_REPORTS[k] as (v: Scenarios[typeof k]) => Array<readonly [string, Report<unknown>]>)(s[k]),
   );
