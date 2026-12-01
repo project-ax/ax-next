@@ -50,6 +50,7 @@ const BETTER_AUTH_SECRET = randomBytes(32).toString('hex');
 const PASSWORD = 'correcthorsebattery';
 const ORIGINAL_CREDENTIALS_KEY = process.env.AX_CREDENTIALS_KEY;
 const ORIGINAL_ALLOW_NO_ORIGINS = process.env.AX_HTTP_ALLOW_NO_ORIGINS;
+const ORIGINAL_TRUST_PROXY = process.env.AX_TRUST_PROXY;
 
 let container: StartedPostgreSqlContainer;
 let connectionString: string;
@@ -64,6 +65,10 @@ beforeAll(async () => {
   });
   process.env.AX_CREDENTIALS_KEY = randomBytes(32).toString('hex');
   process.env.AX_HTTP_ALLOW_NO_ORIGINS = '1';
+  // This test plays a one-hop proxy: each request's X-Forwarded-For (`freshClientIp()`)
+  // is its client IP, so every request gets its own rate-limit bucket. Without
+  // trust, http-server ignores the header.
+  process.env.AX_TRUST_PROXY = '1';
 }, 60_000);
 
 afterAll(async () => {
@@ -78,6 +83,11 @@ afterAll(async () => {
     delete process.env.AX_HTTP_ALLOW_NO_ORIGINS;
   } else {
     process.env.AX_HTTP_ALLOW_NO_ORIGINS = ORIGINAL_ALLOW_NO_ORIGINS;
+  }
+  if (ORIGINAL_TRUST_PROXY === undefined) {
+    delete process.env.AX_TRUST_PROXY;
+  } else {
+    process.env.AX_TRUST_PROXY = ORIGINAL_TRUST_PROXY;
   }
 });
 

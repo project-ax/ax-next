@@ -16,8 +16,8 @@ import { requestWithHost } from './support/request-with-host.js';
 // (AX_PUBLIC_BASE_URL unset: kind, local, tests), Better Auth takes its base
 // URL, its trusted origin and the OAuth `redirect_uri` from the request URL
 // we hand it. So the scheme must be http-server's own decision
-// (`X-Forwarded-Proto` counts only under AX_TRUST_PROXY=1), and a Host may
-// not move the path Better Auth routes on.
+// (`X-Forwarded-Proto` counts only when proxy trust is on, AX_TRUST_PROXY),
+// and a Host may not move the path Better Auth routes on.
 //
 // No Docker. Better Auth is mocked to record the URL of every Request it is
 // handed (and the config it was built with) and to answer 200. Init only needs

@@ -38,6 +38,7 @@ import type {
 } from './types.js';
 import { runAuthBetterMigration, type AuthBetterDatabase } from './migrations.js';
 import { betterAuthUrl } from './better-auth-url.js';
+import { betterAuthHeaders } from './better-auth-headers.js';
 import {
   createBetterAuthHandler,
   type HandlerHandle,
@@ -977,7 +978,9 @@ function rowToUser(row: {
 // to route. The adapter:
 //   1. Builds a fetch.Request from HttpRequest (URL = `betterAuthUrl(req)`:
 //      http-server's scheme, the Host header when well-formed, the path and
-//      the query; body = req.body when present, headers as-is).
+//      the query; body = req.body when present; headers =
+//      `betterAuthHeaders(req)`: the client's, except that `x-forwarded-for`
+//      is only http-server's `req.clientIp`).
 //   2. Invokes handle.current()(webRequest) → fetch.Response.
 //   3. Translates the Response back: status, every header (including
 //      multi-value Set-Cookie), and the raw body bytes.
@@ -1002,7 +1005,7 @@ async function forwardToBetterAuth(
 
   // Fetch.Request rejects bodies on GET (and HEAD, which @ax/http-server
   // doesn't expose anyway). Pass body only when there's something to send.
-  const init: RequestInit = { method: req.method, headers: webHeadersFrom(req.headers) };
+  const init: RequestInit = { method: req.method, headers: betterAuthHeaders(req) };
   if (req.method !== 'GET' && req.body.length > 0) {
     // Node's undici fetch accepts a Buffer/Uint8Array as body even
     // though the lib.dom typing of `BodyInit` doesn't include Buffer
@@ -1042,9 +1045,10 @@ async function forwardToBetterAuth(
   if (box.refused === true) {
     // Only when the 400 was actually served: over the limit, Better Auth
     // answered 429 and nothing is written. That bounds this line per client
-    // per path only: the limiter keys on ip|path and the refusal runs before
-    // routing, so a client rotating the path under /auth/* gets a fresh bucket
-    // (and a line) each time, as a throwing Host did before.
+    // IP and path only: the limiter keys on http-server's `req.clientIp` and
+    // the path, and the refusal runs before routing, so a client rotating the
+    // path under /auth/* gets a fresh bucket (and a line) each time, as a
+    // throwing Host did before.
     // Code-only, like the line above: never the Host value, the path or the query.
     process.stderr.write(
       `[ax/auth-better] bad request on ${req.method} ${AUTH_ROUTE} {"code":"malformed-host"}\n`,
@@ -1101,21 +1105,6 @@ async function forwardToBetterAuth(
   const buf = Buffer.from(await webResponse.arrayBuffer());
   if (buf.length === 0) res.end();
   else res.body(buf);
-}
-
-function webHeadersFrom(in_: Record<string, string>): Headers {
-  const h = new Headers();
-  for (const [k, v] of Object.entries(in_)) {
-    if (typeof v !== 'string') continue;
-    try {
-      h.set(k, v);
-    } catch {
-      // Skip headers Headers refuses (forbidden names, invalid bytes).
-      // Forwarding `host` etc. into an outbound Request is fine; node's
-      // fetch only rejects on truly invalid characters.
-    }
-  }
-  return h;
 }
 
 function readSetCookies(h: Headers): string[] {

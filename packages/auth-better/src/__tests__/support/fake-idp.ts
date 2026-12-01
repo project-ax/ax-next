@@ -147,9 +147,11 @@ let clientIpCounter = 0;
 /**
  * A new valid IPv4 (198.18.0.0/15, the benchmarking range) on every call.
  *
- * better-auth limits `/sign-in*` to 3 per 10 s per IP and path, keys that on a
- * single-IP `X-Forwarded-For`, and shares its limiter store across the file.
- * A fresh address per request keeps every test out of every other's bucket.
+ * better-auth limits `/sign-in*` to 3 per 10 s per IP and path, keys that on
+ * http-server's `req.clientIp`, and shares its limiter store across the file.
+ * A file that wants a fresh bucket per request sets `AX_TRUST_PROXY=1`, so this
+ * `X-Forwarded-For` counts as the client's address. A fresh address per request
+ * keeps every test out of every other's bucket.
  */
 export function freshClientIp(): string {
   clientIpCounter += 1;

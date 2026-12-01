@@ -33,6 +33,7 @@ const DEFAULT_TOKEN_FILE_PATH = '/var/run/ax/bootstrap-token';
 interface AnyHttpReq {
   method: string;
   path: string;
+  clientIp: string | undefined;
   headers: Record<string, string>;
   body: Buffer;
   cookies: Record<string, string>;

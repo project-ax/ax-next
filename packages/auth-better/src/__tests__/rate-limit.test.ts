@@ -81,6 +81,15 @@ describe('createBetterAuthHandler — rateLimit posture', () => {
     expect(requestsPerMinute).toBeLessThanOrEqual(30);
   });
 
+  it('Better Auth reads the client IP only from the x-forwarded-for auth-better sets (TASK-1083)', () => {
+    // better-auth-headers.ts sends exactly one x-forwarded-for: http-server's
+    // `req.clientIp`. Exact: no `trustedProxies` (http-server already applied
+    // proxy trust) and no `disableIpTracking` (it switches the limiter off).
+    createBetterAuthHandler({ database: stubDb, providers: [] });
+    const advanced = capturedConfigs[0]?.['advanced'] as { ipAddress?: unknown } | undefined;
+    expect(advanced?.ipAddress).toEqual({ ipAddressHeaders: ['x-forwarded-for'] });
+  });
+
   it('rebuild() carries the rateLimit config through to the new handler', () => {
     const handle = createBetterAuthHandler({
       database: stubDb,
