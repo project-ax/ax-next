@@ -699,8 +699,9 @@ describe('BlobStore.list', () => {
     // `list` alone. It takes ~0.3 s on a quiet laptop and ~1.9 s with four
     // copies of this file racing (measured 2026-11-30), but a loaded CI runner
     // has hit 4.8 s and 5.2 s and tripped vitest's 5 s default (TASK-1274,
-    // TASK-1115). `list` itself is unchanged since it landed (#914), so this is
-    // runner load, not a slower walk. Same budget as THE RACE test above.
+    // TASK-1115). The live walk is the same code since #914 (#919 only routed it
+    // through a `base` root to add the retired walk), so this is runner load, not
+    // a slower walk. Same budget as THE RACE test above.
     const SCALE_TEST_TIMEOUT_MS = 30_000;
 
     let bigRoot: string;
