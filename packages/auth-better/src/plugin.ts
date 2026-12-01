@@ -142,19 +142,8 @@ export interface AuthBetterConfig {
 //   - GET /admin/people (TASK-1247): the sharing picker's search by name, for
 //     signed-in people; answers only `{ id, displayName }` (people-search.ts)
 //   - `/auth/*` splat route forwards to better-auth's WebStandards handler
-//   - auth:providers-changed subscriber rebuilds the handler in place
-//
-// What's deferred to 1.5:
-//   - /admin/auth/providers/* CRUD routes (the FIRER of providers-changed)
-//   - credentials:envelope-encrypt/decrypt declaration in manifest.calls
-//     — Task 1.5 adds them when CRUD actually wires envelope-encrypt.
-//     Today loadProviders() short-circuits on empty result sets, so the
-//     plugin boots without a credentials peer (test-friendly).
-//
-// Half-wired window: the auth:providers-changed subscriber is wired today
-// but no FIRER exists yet. That's fine — the rebuild path is reachable
-// from contract tests by firing the hook directly. Task 1.5 closes the
-// window by adding the CRUD route that fires it.
+//   - auth:providers-changed subscriber rebuilds the handler in place; the
+//     admin provider CRUD routes (section 7) fire it on every change
 // ---------------------------------------------------------------------------
 
 export function createAuthBetterPlugin(config: AuthBetterConfig = {}): Plugin {

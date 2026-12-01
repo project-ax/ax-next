@@ -11,9 +11,8 @@ import type { AuthBetterDatabase } from '../migrations.js';
 // without driving real CSRF behavior (which would require a live HTTP
 // server + DB and is brittle to library internals).
 //
-// This test lives in its own file because the global mock would interfere
-// with `handler.test.ts`'s rebuild-error assertion — that test exercises
-// real better-auth's failure path.
+// This test lives in its own file because the global mock would replace the
+// real better-auth that `handler.test.ts` builds.
 
 // Hoisted by vitest before module evaluation; the holder array survives
 // across test cases so we can clear it in beforeEach.

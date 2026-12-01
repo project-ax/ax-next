@@ -1,6 +1,7 @@
 import { betterAuth } from 'better-auth';
 import type { BetterAuthPlugin } from 'better-auth';
 import type { Kysely } from 'kysely';
+import { faultLogFields } from '@ax/core';
 import type { AuthBetterDatabase } from './migrations.js';
 import { createIdentityGate } from './identity-gate.js';
 import { sessionTokenALS } from './session-bridge.js';
@@ -132,13 +133,15 @@ export function createBetterAuthHandler(input: HandlerInput): HandlerHandle {
       try {
         built = build(next);
       } catch (err) {
-        // Log and keep the old instance live. Phase 1.5 will surface
-        // this back to the admin UI via the CRUD response so the user
-        // sees the error inline; for now `console.error` is enough
-        // because no one is calling rebuild() until that task lands.
-        console.error(
-          '[auth-better] handler rebuild failed; keeping previous instance',
-          err,
+        // Log and keep the old instance live. The admin provider CRUD
+        // routes fire `auth:providers-changed` on every change (plugin.ts
+        // section 7), so this runs in production. The CRUD call still
+        // answers success (`bus.fire` never propagates a subscriber's
+        // error), so this line is the only sign of the failure. It carries
+        // codes only, never the message or stack: the input carries client
+        // secrets, and a message can quote its input (TASK-1053).
+        process.stderr.write(
+          `[ax/auth-better] handler rebuild failed; keeping previous instance ${JSON.stringify(faultLogFields(err))}\n`,
         );
       }
     },
@@ -403,8 +406,11 @@ function build(input: HandlerInput): BuiltHandler {
   // rebuild-side failure, never crashes the process); `ready()` re-throws
   // the SAME settled value to its caller, which is fine — both observers
   // share one promise.
+  // Codes only, because a pg message can name a host or user (TASK-1053).
   auth.$context.catch((err) => {
-    console.error('[auth-better] adapter init deferred failure', err);
+    process.stderr.write(
+      `[ax/auth-better] adapter init deferred failure ${JSON.stringify(faultLogFields(err))}\n`,
+    );
   });
 
   return { handler: auth.handler, context: auth.$context };
