@@ -9,6 +9,7 @@ import { createArtifactsMintViewTokenHandler } from '../artifacts/handlers.js';
 import { VIEW_TOKEN_TTL_SECONDS, signViewToken, verifyViewToken } from '../artifacts/view-token.js';
 import type { ArtifactsMintViewTokenOutput, ArtifactsSetLinkOutput } from '../artifacts/types.js';
 import { BYTES, SHA, SHA2, ctxFor, makeRig, publish, useArtifactsDb, type Rig } from './artifacts-fixture.js';
+import { AS_FRAME } from './frame-request.js';
 
 useArtifactsDb();
 
@@ -20,7 +21,7 @@ BYTES[HTML_SHA] = new TextEncoder().encode(HTML);
 BYTES[SVG_SHA] = new TextEncoder().encode(SVG);
 
 const HTML_CSP =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' 'self'; img-src data: blob: 'self'; font-src 'self'; connect-src 'none'; form-action 'none'; frame-ancestors http://localhost:9090; sandbox allow-scripts allow-downloads";
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' 'self'; img-src data: blob: 'self'; font-src 'self'; connect-src 'none'; form-action 'none'; frame-ancestors http://localhost:9090 'self'; sandbox allow-scripts allow-downloads";
 
 /** A logger that records every line it is handed, so a test can scan them all. */
 function captureLogger(): { logger: Logger; lines: string[] } {
@@ -125,11 +126,11 @@ describe('content origin', () => {
     const o = await startOrigin();
     const { url } = await publishAndMint(o, { purpose: 'view' });
     expect(url.startsWith(`${o.url}/v/`)).toBe(true);
-    const r = await fetch(url);
+    const r = await fetch(url, AS_FRAME);
     expect(r.status).toBe(200);
     expect(r.headers.get('content-security-policy')).toBe(HTML_CSP);
     expect(r.headers.get('permissions-policy')).toBe('camera=(), microphone=(), display-capture=(), geolocation=()');
-    // Ruling R8: opened top-level, the page still gets an opaque origin, with no allow-same-origin.
+    // Ruling R8: whoever frames it, the page gets an opaque origin, with no allow-same-origin.
     const directives = (r.headers.get('content-security-policy') ?? '').split('; ');
     expect(directives).toContain('sandbox allow-scripts allow-downloads');
     expect(r.headers.get('content-security-policy')).not.toContain('allow-same-origin');
@@ -157,11 +158,11 @@ describe('content origin', () => {
     const mint = (extra: Record<string, unknown>) =>
       o.mintRaw({ artifactId: p.artifactId, version: p.version, ...extra }).then((out) => out.url);
 
-    const themed = await (await fetch(await mint({ purpose: 'view', theme: 'dark' }))).text();
+    const themed = await (await fetch(await mint({ purpose: 'view', theme: 'dark' }), AS_FRAME)).text();
     expect(themed).toContain('<style>:root{--ax-background:hsl(');
     expect(themed).toContain('color-scheme:dark');
     // The themed page is the guarded page with the one fixed style block added, nothing else.
-    const plain = await (await fetch(await mint({ purpose: 'view' }))).text();
+    const plain = await (await fetch(await mint({ purpose: 'view' }), AS_FRAME)).text();
     expect(plain).not.toContain(':root{--ax-');
     expect(themed.replace(/<style>:root\{--ax-.*?<\/style>/, '')).toBe(plain);
 
@@ -193,11 +194,11 @@ describe('content origin', () => {
       `${o.url}/v/`,
     ];
     for (const u of urls) {
-      const r = await fetch(u);
+      const r = await fetch(u, AS_FRAME);
       expectBaseHeaders(r);
       await r.arrayBuffer();
     }
-    const post = await fetch(view.url, { method: 'POST' });
+    const post = await fetch(view.url, { ...AS_FRAME, method: 'POST' });
     expect(post.status).toBe(405);
     expectBaseHeaders(post);
   });
@@ -205,7 +206,7 @@ describe('content origin', () => {
   it('serves an SVG as image/svg+xml under the sandboxing CSP', async () => {
     const o = await startOrigin();
     const { url } = await publishAndMint(o, { purpose: 'view', kind: 'svg' });
-    const r = await fetch(url);
+    const r = await fetch(url, AS_FRAME);
     expect(r.status).toBe(200);
     expect(r.headers.get('content-type')).toBe('image/svg+xml');
     expect(r.headers.get('content-security-policy')).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox");
@@ -236,35 +237,35 @@ describe('content origin', () => {
     // Off.
     let code = (await setLink(o.rig, artifactId, 'ensure')).shareCode!;
     let url = await mintByCode(code, 'view');
-    expect((await fetch(url)).status).toBe(200);
+    expect((await fetch(url, AS_FRAME)).status).toBe(200);
     await setLink(o.rig, artifactId, 'off');
-    expect((await fetch(url)).status).toBe(404);
+    expect((await fetch(url, AS_FRAME)).status).toBe(404);
 
     // Rotate.
     code = (await setLink(o.rig, artifactId, 'ensure')).shareCode!;
     url = await mintByCode(code, 'view');
     const dlUrl = await mintByCode(code, 'download');
-    expect((await fetch(url)).status).toBe(200);
+    expect((await fetch(url, AS_FRAME)).status).toBe(200);
     expect((await fetch(dlUrl)).status).toBe(200);
     await setLink(o.rig, artifactId, 'rotate');
-    expect((await fetch(url)).status).toBe(404);
+    expect((await fetch(url, AS_FRAME)).status).toBe(404);
     expect((await fetch(dlUrl)).status).toBe(404);
 
     // Restore (and a new version): the link token named a version that is no longer current.
     code = (await setLink(o.rig, artifactId, 'ensure')).shareCode!;
     url = await mintByCode(code, 'view');
-    expect((await fetch(url)).status).toBe(200);
+    expect((await fetch(url, AS_FRAME)).status).toBe(200);
     await publish(o.rig, { sha256: HTML_SHA, sourcePath: sourcePathFor('html') });
-    expect((await fetch(url)).status).toBe(404);
+    expect((await fetch(url, AS_FRAME)).status).toBe(404);
     url = await mintByCode(code, 'view');
-    expect((await fetch(url)).status).toBe(200);
+    expect((await fetch(url, AS_FRAME)).status).toBe(200);
     await o.rig.bus.call('artifacts:restore', ctxFor('u-1'), { artifactId, version: 1 });
-    expect((await fetch(url)).status).toBe(404);
+    expect((await fetch(url, AS_FRAME)).status).toBe(404);
 
     // An owner token is not bound to the link, and survives all of it.
     const owner = await o.mintRaw({ artifactId, version: 2, purpose: 'view' });
     await setLink(o.rig, artifactId, 'off');
-    expect((await fetch(owner.url)).status).toBe(200);
+    expect((await fetch(owner.url, AS_FRAME)).status).toBe(200);
   });
 
   it('an owner token for a deleted artifact or a pruned version is a 404', async () => {
@@ -277,9 +278,9 @@ describe('content origin', () => {
     expect((await fetch(first.url)).status).toBe(404);
 
     const other = await publishAndMint(o, { purpose: 'view' });
-    expect((await fetch(other.url)).status).toBe(200);
+    expect((await fetch(other.url, AS_FRAME)).status).toBe(200);
     await o.rig.bus.call('artifacts:delete', ctxFor('u-1'), { artifactId: other.artifactId });
-    expect((await fetch(other.url)).status).toBe(404);
+    expect((await fetch(other.url, AS_FRAME)).status).toBe(404);
   });
 
   // R31: the mint refuses a chat visual, and the content origin re-checks on
@@ -290,7 +291,7 @@ describe('content origin', () => {
     const now = Math.floor(Date.now() / 1000);
     for (const purpose of ['view', 'download'] as const) {
       const token = signViewToken(o.key, { artifactId, version: 1, purpose, linkBinding: null, expiresAt: now + 60 });
-      expect((await fetch(`${o.url}/${purpose === 'view' ? 'v' : 'd'}/${token}`)).status).toBe(404);
+      expect((await fetch(`${o.url}/${purpose === 'view' ? 'v' : 'd'}/${token}`, AS_FRAME)).status).toBe(404);
     }
   });
 
@@ -299,7 +300,7 @@ describe('content origin', () => {
     const view = await publishAndMint(o, { purpose: 'view' });
     const dl = await publishAndMint(o, { purpose: 'download' });
     expect((await fetch(`${o.url}/d/${tokenOf(view.url)}`)).status).toBe(404);
-    expect((await fetch(`${o.url}/v/${tokenOf(dl.url)}`)).status).toBe(404);
+    expect((await fetch(`${o.url}/v/${tokenOf(dl.url)}`, AS_FRAME)).status).toBe(404);
     // An owner may download an HTML artifact, and still never gets it inline at /d/.
     const htmlDl = await o.mintRaw({ artifactId: view.artifactId, version: view.version, purpose: 'download' });
     const r = await fetch(htmlDl.url);
@@ -322,7 +323,7 @@ describe('content origin', () => {
 
     const bodies = new Set<string>();
     for (const t of [forged, expired, unknownArtifact, ...malformed]) {
-      const r = await fetch(`${o.url}/v/${t}`);
+      const r = await fetch(`${o.url}/v/${t}`, AS_FRAME);
       expect(r.status).toBe(404);
       expect(r.headers.get('content-type')).toBe('text/plain; charset=utf-8');
       bodies.add(await r.text());
@@ -332,7 +333,7 @@ describe('content origin', () => {
     bodies.add(await missingPath.text());
     expect(bodies.size).toBe(1);
 
-    expect((await fetch(url)).status).toBe(200);
+    expect((await fetch(url, AS_FRAME)).status).toBe(200);
     const everything = [
       ...o.lines,
       ...stderr.mock.calls.map((c) => String(c[0])),
@@ -353,7 +354,7 @@ describe('content origin', () => {
       linkBinding: null,
       expiresAt: now + 60,
     });
-    const r = await fetch(`${o.url}/v/${token}`);
+    const r = await fetch(`${o.url}/v/${token}`, AS_FRAME);
     expect(r.status).toBe(500);
     expectBaseHeaders(r);
     expect(o.lines).toHaveLength(1);
@@ -371,7 +372,7 @@ describe('content origin', () => {
     expect(await root.text()).toBe('ok');
     expectBaseHeaders(root);
     expect((await fetch(`${o.url}/v`)).status).toBe(404);
-    expect((await fetch(`${o.url}/v/a/b`)).status).toBe(404);
+    expect((await fetch(`${o.url}/v/a/b`, AS_FRAME)).status).toBe(404);
     expect((await fetch(`${o.url}/api/me`)).status).toBe(404);
     expect((await fetch(`${o.url}/`, { method: 'POST' })).status).toBe(405);
     expect((await fetch(`${o.url}/d/x`, { method: 'DELETE' })).status).toBe(405);

@@ -72,6 +72,7 @@ import { chromium, type Browser, type Frame, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startContentOrigin, type ContentOriginHandle } from '../artifacts/content-origin.js';
 import { VIEW_TOKEN_TTL_SECONDS, signViewToken } from '../artifacts/view-token.js';
+import { AS_FRAME } from './frame-request.js';
 // T4's corpus: the one list the transform's Node tests and this browser suite share.
 // (Test files may reach into peer packages; see eslint.config.mjs.)
 import { HOSTILE_VECTORS, IFRAME } from '../../../frame-guard/src/__tests__/prepare-html-corpus.js';
@@ -793,8 +794,11 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
     // origin answers with (its CSP included, read off a real response rather than
     // restated here). What it lacks is whatever the origin does to those bytes:
     // the guard.
-    const sample = await fetch(viewUrl('origin', 'direct'));
+    const sample = await fetch(viewUrl('origin', 'direct'), AS_FRAME);
     if (sample.status !== 200) throw new Error(`the content origin answered its own view token with ${sample.status}`);
+    if (!(sample.headers.get('content-security-policy') ?? '').includes("script-src 'unsafe-inline'")) {
+      throw new Error("sampled the wrapper's headers, not the page's");
+    }
     const skip = new Set(['content-length', 'date', 'connection', 'keep-alive', 'transfer-encoding']);
     const headers = Object.fromEntries([...sample.headers].filter(([name]) => !skip.has(name)));
     control = createServer((req, res) => {

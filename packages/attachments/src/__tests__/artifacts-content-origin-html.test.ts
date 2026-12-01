@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { createServer, request, type IncomingHttpHeaders } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Logger } from '@ax/core';
 import * as frameGuard from '@ax/frame-guard';
@@ -8,10 +10,12 @@ import {
   HTML_TRY_AGAIN_BODY,
   MAX_HTML_TRANSFORM_BYTES,
   startContentOrigin,
+  topLevelWrapper,
   type ContentOriginOptions,
   type ServedArtifact,
 } from '../artifacts/content-origin.js';
 import { signViewToken } from '../artifacts/view-token.js';
+import { AS_FRAME } from './frame-request.js';
 
 // The HTML branch of the content origin (TASK-1082 T5), with a stub `serve` so
 // no Postgres is needed: every page goes through the HTML preparer, and nothing
@@ -54,7 +58,7 @@ const refusing = (reason: frameGuard.PoolRefusal): frameGuard.HtmlPreparer & { a
 };
 
 const HTML_CSP =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' 'self'; img-src data: blob: 'self'; font-src 'self'; connect-src 'none'; form-action 'none'; frame-ancestors http://localhost:9090; sandbox allow-scripts allow-downloads";
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' 'self'; img-src data: blob: 'self'; font-src 'self'; connect-src 'none'; form-action 'none'; frame-ancestors http://localhost:9090 'self'; sandbox allow-scripts allow-downloads";
 const IMAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 const DOWNLOAD_CSP = "default-src 'none'; sandbox";
 
@@ -134,7 +138,7 @@ describe('content origin: HTML goes through prepareArtifactHtml', () => {
   it('keeps the CSP and the headers exactly as they were', async () => {
     const base = await start();
     put('a', { bytes: enc('<!doctype html><title>t</title>') });
-    const r = await fetch(tokenUrl(base, 'a'));
+    const r = await fetch(tokenUrl(base, 'a'), AS_FRAME);
     expect(r.status).toBe(200);
     expect(r.headers.get('content-security-policy')).toBe(HTML_CSP);
     expect(r.headers.get('content-type')).toBe('text/html; charset=utf-8');
@@ -153,7 +157,7 @@ describe('content origin: HTML goes through prepareArtifactHtml', () => {
       '<!doctype html><html><head><meta charset="utf-8"><title>Q3</title><style>td{padding:4px}</style></head>' +
       `<body><table><thead><tr><th>Region</th><th>Pipeline</th></tr></thead><tbody><tr><td>EMEA</td><td>1&amp;2</td></tr></tbody></table><canvas id="c" width="40" height="20"></canvas><script>${script}</script></body></html>`;
     put('a', { bytes: enc(page) });
-    const r = await fetch(tokenUrl(base, 'a'));
+    const r = await fetch(tokenUrl(base, 'a'), AS_FRAME);
     const body = await r.text();
     expect(r.status).toBe(200);
     expect(body).toMatch(GUARD_FIRST_IN_HEAD);
@@ -168,7 +172,7 @@ describe('content origin: HTML goes through prepareArtifactHtml', () => {
   it('cuts a child frame out of the page it serves', async () => {
     const base = await start();
     put('a', { bytes: enc('<!doctype html><p>hi</p><iframe srcdoc="<script>1</script>"></iframe>') });
-    const body = await (await fetch(tokenUrl(base, 'a'))).text();
+    const body = await (await fetch(tokenUrl(base, 'a'), AS_FRAME)).text();
     expect(body).toContain('<p>hi</p>');
     expect(body).not.toMatch(/<iframe/i);
   });
@@ -178,7 +182,7 @@ describe('content origin: HTML goes through prepareArtifactHtml', () => {
     const MARK = 'SECRETPAGECONTENT';
     put('art-secret-id', { bytes: enc(`<!doctype html><plaintext>${MARK}`) });
     const url = tokenUrl(base, 'art-secret-id');
-    const refused = await fetch(url);
+    const refused = await fetch(url, AS_FRAME);
     expect(refused.status).toBe(422);
     expect(await refused.text()).toBe(HTML_REFUSED_BODY);
     expect(refused.headers.get('content-type')).toBe('text/plain; charset=utf-8');
@@ -204,9 +208,9 @@ describe('content origin: HTML goes through prepareArtifactHtml', () => {
     const base = await start();
     put('bad', { bytes: enc('<plaintext>x') });
     put('good', { bytes: enc('<!doctype html><p>x</p>') });
-    const forged = await fetch(`${base}/v/garbage`);
-    const missing = await fetch(tokenUrl(base, 'nobody-home'));
-    const refused = await fetch(tokenUrl(base, 'bad'));
+    const forged = await fetch(`${base}/v/garbage`, AS_FRAME);
+    const missing = await fetch(tokenUrl(base, 'nobody-home'), AS_FRAME);
+    const refused = await fetch(tokenUrl(base, 'bad'), AS_FRAME);
     expect([forged.status, missing.status, refused.status]).toEqual([404, 404, 422]);
     expect(await forged.text()).toBe('not found');
     expect(await missing.text()).toBe('not found');
@@ -214,7 +218,7 @@ describe('content origin: HTML goes through prepareArtifactHtml', () => {
     expect(missing.headers.get('content-security-policy')).toBeNull();
     // Only the refused page logs; the two lookups that found nothing log nothing.
     expect(lines).toHaveLength(1);
-    expect((await fetch(tokenUrl(base, 'good'))).status).toBe(200);
+    expect((await fetch(tokenUrl(base, 'good'), AS_FRAME)).status).toBe(200);
   });
 
   it('every reason for a page that is not safe answers with the same status, body and headers, so the viewer cannot tell them apart; the log says which', async () => {
@@ -231,13 +235,13 @@ describe('content origin: HTML goes through prepareArtifactHtml', () => {
     const answers: string[] = [];
     for (const [code, bytes] of causes) {
       put(code, { bytes });
-      const r = await fetch(tokenUrl(base, code));
+      const r = await fetch(tokenUrl(base, code), AS_FRAME);
       answers.push(JSON.stringify([r.status, await r.text(), [...r.headers].filter(([k]) => k !== 'date' && k !== 'content-length')]));
     }
     // ...and a page that crashed the worker, which is the worker's to say and not the transform's.
     const crashed = await start({ htmlPreparer: refusing('worker_crashed') });
     put('worker_crashed', { bytes: enc('<p>x</p>') });
-    const r = await fetch(tokenUrl(crashed, 'worker_crashed'));
+    const r = await fetch(tokenUrl(crashed, 'worker_crashed'), AS_FRAME);
     answers.push(JSON.stringify([r.status, await r.text(), [...r.headers].filter(([k]) => k !== 'date' && k !== 'content-length')]));
     expect(new Set(answers).size).toBe(1);
     expect(JSON.parse(answers[0]!).slice(0, 2)).toEqual([422, HTML_REFUSED_BODY]);
@@ -259,14 +263,14 @@ describe('content origin: HTML goes through prepareArtifactHtml', () => {
       const base = await start();
       for (const [code, bytes] of real) {
         put(code, { bytes });
-        const r = await fetch(tokenUrl(base, code));
+        const r = await fetch(tokenUrl(base, code), AS_FRAME);
         answers.push(JSON.stringify([r.status, await r.text(), [...r.headers].filter(([k]) => k !== 'date' && k !== 'content-length')]));
       }
     }
     for (const reason of ['too_slow', 'too_much_work', 'worker_timeout', 'worker_oom'] as const) {
       const base = await start({ htmlPreparer: refusing(reason) });
       put(reason, { bytes: enc(`<p>${MARK}</p>`) });
-      const r = await fetch(tokenUrl(base, reason));
+      const r = await fetch(tokenUrl(base, reason), AS_FRAME);
       answers.push(JSON.stringify([r.status, await r.text(), [...r.headers].filter(([k]) => k !== 'date' && k !== 'content-length')]));
     }
     expect(new Set(answers).size).toBe(1);
@@ -288,7 +292,7 @@ describe('content origin: HTML goes through prepareArtifactHtml', () => {
     for (const reason of ['busy', 'worker_failed'] as const) {
       const base = await start({ htmlPreparer: refusing(reason) });
       put(reason, { bytes: enc('<p>x</p>') });
-      const r = await fetch(tokenUrl(base, reason));
+      const r = await fetch(tokenUrl(base, reason), AS_FRAME);
       answers.push(JSON.stringify([r.status, await r.text(), [...r.headers].filter(([k]) => k !== 'date' && k !== 'content-length')]));
     }
     // The same answer for both, in status, body and headers, and not the one for a page that is not safe.
@@ -312,7 +316,7 @@ describe('content origin: HTML goes through prepareArtifactHtml', () => {
     put('at', { bytes: enc(pad(MAX_HTML_TRANSFORM_BYTES)) });
     put('over', { bytes: enc(pad(MAX_HTML_TRANSFORM_BYTES + 1)) });
 
-    const over = await fetch(tokenUrl(base, 'over'));
+    const over = await fetch(tokenUrl(base, 'over'), AS_FRAME);
     expect(over.status).toBe(422);
     expect(await over.text()).toBe(HTML_TOO_LARGE_BODY);
     expectBaseHeaders(over);
@@ -326,7 +330,7 @@ describe('content origin: HTML goes through prepareArtifactHtml', () => {
       { route: '/v/:token', status: 422, code: 'html_too_large', name: 'HtmlRefusal' },
     ]);
 
-    const at = await fetch(tokenUrl(base, 'at'));
+    const at = await fetch(tokenUrl(base, 'at'), AS_FRAME);
     expect(at.status).toBe(200);
     expect((await at.text()).length).toBeGreaterThan(MAX_HTML_TRANSFORM_BYTES);
   });
@@ -352,7 +356,7 @@ describe('content origin: what the bytes are, as text', () => {
   ])('a page saved as %s is served, guarded, text intact, as UTF-8', async (_name, bytes) => {
     const base = await start();
     put('a', { bytes });
-    const r = await fetch(tokenUrl(base, 'a'));
+    const r = await fetch(tokenUrl(base, 'a'), AS_FRAME);
     expect(r.status).toBe(200);
     expect(r.headers.get('content-type')).toBe('text/html; charset=utf-8');
     const body = await r.text();
@@ -366,7 +370,7 @@ describe('content origin: what the bytes are, as text', () => {
   it('a UTF-8 byte order mark is dropped, as a browser does', async () => {
     const base = await start();
     put('a', { bytes: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(PAGE)]) });
-    const body = await (await fetch(tokenUrl(base, 'a'))).text();
+    const body = await (await fetch(tokenUrl(base, 'a'), AS_FRAME)).text();
     expect(body.startsWith('<!DOCTYPE html><html><head><script>')).toBe(true);
     expect(body).toContain('<p>héllo 日本語 😀</p>');
   });
@@ -374,7 +378,7 @@ describe('content origin: what the bytes are, as text', () => {
   it('UTF-16 with no byte order mark is not sniffed (a browser would not either): its NULs refuse the page', async () => {
     const base = await start();
     put('a', { bytes: Buffer.from(PAGE, 'utf16le') });
-    const r = await fetch(tokenUrl(base, 'a'));
+    const r = await fetch(tokenUrl(base, 'a'), AS_FRAME);
     expect(r.status).toBe(422);
     expect(JSON.parse(lines[0]!)[2]).toMatchObject({ code: 'nul' });
   });
@@ -389,7 +393,7 @@ describe('content origin: everything that is not inline HTML is byte-identical',
   it('an SVG under the sandboxing CSP', async () => {
     const base = await start();
     put('svg', { bytes: enc(SVG), mediaType: 'image/svg+xml', preview: 'image', filename: 'a.svg' });
-    const r = await fetch(tokenUrl(base, 'svg'));
+    const r = await fetch(tokenUrl(base, 'svg'), AS_FRAME);
     expect(r.status).toBe(200);
     expect(r.headers.get('content-type')).toBe('image/svg+xml');
     expect(r.headers.get('content-security-policy')).toBe(IMAGE_CSP);
@@ -414,7 +418,7 @@ describe('content origin: everything that is not inline HTML is byte-identical',
     expect(htmlDl.headers.get('content-type')).toBe('application/octet-stream');
     expect(await htmlDl.text()).toBe(HTML_LOOKING);
 
-    const inline = await fetch(tokenUrl(base, 'pdf'));
+    const inline = await fetch(tokenUrl(base, 'pdf'), AS_FRAME);
     expect(inline.status).toBe(404);
     expect(prepare).not.toHaveBeenCalled();
   });
@@ -427,8 +431,8 @@ describe('content origin: prepared-HTML cache', () => {
     const base = await start();
     put('a', { bytes: page(1), contentKey: 'sha-1' });
     put('b', { bytes: page(1), contentKey: 'sha-1' });
-    const first = new Uint8Array(await (await fetch(tokenUrl(base, 'a'))).arrayBuffer());
-    const second = new Uint8Array(await (await fetch(tokenUrl(base, 'b'))).arrayBuffer());
+    const first = new Uint8Array(await (await fetch(tokenUrl(base, 'a'), AS_FRAME)).arrayBuffer());
+    const second = new Uint8Array(await (await fetch(tokenUrl(base, 'b'), AS_FRAME)).arrayBuffer());
     expect(prepare).toHaveBeenCalledTimes(1);
     expect(second).toEqual(first);
     expect(new TextDecoder().decode(second)).toContain('page 1');
@@ -438,8 +442,8 @@ describe('content origin: prepared-HTML cache', () => {
     const base = await start();
     put('a', { bytes: page(1), contentKey: 'sha-1' });
     put('b', { bytes: page(2), contentKey: 'sha-2' });
-    await (await fetch(tokenUrl(base, 'a'))).arrayBuffer();
-    const b = await (await fetch(tokenUrl(base, 'b'))).text();
+    await (await fetch(tokenUrl(base, 'a'), AS_FRAME)).arrayBuffer();
+    const b = await (await fetch(tokenUrl(base, 'b'), AS_FRAME)).text();
     expect(prepare).toHaveBeenCalledTimes(2);
     expect(b).toContain('page 2');
   });
@@ -447,16 +451,16 @@ describe('content origin: prepared-HTML cache', () => {
   it('a serve with no content key is never cached', async () => {
     const base = await start();
     put('a', { bytes: page(1) });
-    await (await fetch(tokenUrl(base, 'a'))).arrayBuffer();
-    await (await fetch(tokenUrl(base, 'a'))).arrayBuffer();
+    await (await fetch(tokenUrl(base, 'a'), AS_FRAME)).arrayBuffer();
+    await (await fetch(tokenUrl(base, 'a'), AS_FRAME)).arrayBuffer();
     expect(prepare).toHaveBeenCalledTimes(2);
   });
 
   it('a refusal is cached too: the same hostile page is not re-parsed, and is still a 422, logged each time', async () => {
     const base = await start();
     put('a', { bytes: enc('<!doctype html><plaintext>x'), contentKey: 'sha-bad' });
-    expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
-    expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
+    expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
+    expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
     expect(prepare).toHaveBeenCalledTimes(1);
     expect(lines).toHaveLength(2);
   });
@@ -470,9 +474,9 @@ describe('content origin: prepared-HTML cache', () => {
       const preparer = refusing(reason);
       const base = await start({ htmlPreparer: preparer });
       put('a', { bytes: page(1), contentKey: 'sha-slow' });
-      expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
-      expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
-      expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
+      expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
+      expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
+      expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
       expect(preparer.asked).toBe(1);
       expect(lines.map((l) => (JSON.parse(l) as [string, string, { code: string }])[2].code)).toEqual([reason, reason, reason]);
     },
@@ -493,13 +497,13 @@ describe('content origin: prepared-HTML cache', () => {
         },
       });
       put('a', { bytes: page(1), contentKey: 'sha-moment' });
-      expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
+      expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
       // The next view is prepared, and this time it is fine...
-      const second = await fetch(tokenUrl(base, 'a'));
+      const second = await fetch(tokenUrl(base, 'a'), AS_FRAME);
       expect(second.status).toBe(200);
       expect(asked).toBe(2);
       // ...and that one is remembered.
-      expect((await fetch(tokenUrl(base, 'a'))).status).toBe(200);
+      expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(200);
       expect(asked).toBe(2);
     },
   );
@@ -520,7 +524,7 @@ describe('content origin: prepared-HTML cache', () => {
     });
     put('a', { bytes: page(1), contentKey: 'sha-once' });
     put('b', { bytes: page(1), contentKey: 'sha-once' });
-    const views = [fetch(tokenUrl(base, 'a')), fetch(tokenUrl(base, 'b')), fetch(tokenUrl(base, 'a'))];
+    const views = [fetch(tokenUrl(base, 'a'), AS_FRAME), fetch(tokenUrl(base, 'b'), AS_FRAME), fetch(tokenUrl(base, 'a'), AS_FRAME)];
     // Let all three requests reach the preparer's door before it opens.
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(asked).toBe(1);
@@ -543,7 +547,7 @@ describe('content origin: prepared-HTML cache', () => {
       },
     });
     put('a', { bytes: page(1) });
-    await Promise.all([fetch(tokenUrl(base, 'a')), fetch(tokenUrl(base, 'a'))].map(async (v) => (await v).arrayBuffer()));
+    await Promise.all([fetch(tokenUrl(base, 'a'), AS_FRAME), fetch(tokenUrl(base, 'a'), AS_FRAME)].map(async (v) => (await v).arrayBuffer()));
     expect(asked).toBe(2);
   });
 
@@ -554,39 +558,39 @@ describe('content origin: prepared-HTML cache', () => {
       const base = await start({ htmlCache: { maxEntries: 2 } });
       put('good1', { bytes: page(1), contentKey: 'sha-good-1' });
       put('good2', { bytes: page(2), contentKey: 'sha-good-2' });
-      await (await fetch(tokenUrl(base, 'good1'))).arrayBuffer();
-      await (await fetch(tokenUrl(base, 'good2'))).arrayBuffer();
+      await (await fetch(tokenUrl(base, 'good1'), AS_FRAME)).arrayBuffer();
+      await (await fetch(tokenUrl(base, 'good2'), AS_FRAME)).arrayBuffer();
       expect(prepare).toHaveBeenCalledTimes(2);
       for (let i = 0; i < 40; i++) {
         put(`bad${i}`, { bytes: enc(`<!doctype html><plaintext>${i}`), contentKey: `sha-bad-${i}` });
-        expect((await fetch(tokenUrl(base, `bad${i}`))).status).toBe(422);
+        expect((await fetch(tokenUrl(base, `bad${i}`), AS_FRAME)).status).toBe(422);
       }
       expect(prepare).toHaveBeenCalledTimes(42);
       // Both pages are still there: viewing them prepares nothing.
-      expect((await fetch(tokenUrl(base, 'good1'))).status).toBe(200);
-      expect((await fetch(tokenUrl(base, 'good2'))).status).toBe(200);
+      expect((await fetch(tokenUrl(base, 'good1'), AS_FRAME)).status).toBe(200);
+      expect((await fetch(tokenUrl(base, 'good2'), AS_FRAME)).status).toBe(200);
       expect(prepare).toHaveBeenCalledTimes(42);
     });
 
     it('and they do not count against the pages\' entries: two pages and forty refusals are all kept', async () => {
       const base = await start({ htmlCache: { maxEntries: 2 } });
       for (let i = 0; i < 40; i++) put(`bad${i}`, { bytes: enc(`<!doctype html><plaintext>${i}`), contentKey: `sha-bad-${i}` });
-      for (let i = 0; i < 40; i++) await (await fetch(tokenUrl(base, `bad${i}`))).arrayBuffer();
-      for (let i = 0; i < 40; i++) await (await fetch(tokenUrl(base, `bad${i}`))).arrayBuffer();
+      for (let i = 0; i < 40; i++) await (await fetch(tokenUrl(base, `bad${i}`), AS_FRAME)).arrayBuffer();
+      for (let i = 0; i < 40; i++) await (await fetch(tokenUrl(base, `bad${i}`), AS_FRAME)).arrayBuffer();
       expect(prepare).toHaveBeenCalledTimes(40); // the second lap prepared nothing
     });
 
     it('a refusal is remembered in rotation of far more than sixteen: a lap of 40 hostile pages prepares each once', async () => {
       const base = await start();
       for (let i = 0; i < 40; i++) put(`bad${i}`, { bytes: enc(`<!doctype html><plaintext>${i}`), contentKey: `sha-bad-${i}` });
-      for (let lap = 0; lap < 3; lap++) for (let i = 0; i < 40; i++) await (await fetch(tokenUrl(base, `bad${i}`))).arrayBuffer();
+      for (let lap = 0; lap < 3; lap++) for (let i = 0; i < 40; i++) await (await fetch(tokenUrl(base, `bad${i}`), AS_FRAME)).arrayBuffer();
       expect(prepare).toHaveBeenCalledTimes(40);
     });
 
     it('is bounded all the same: past maxRefusals the oldest refusal is forgotten (and prepared again), and a hit keeps one fresh', async () => {
       const base = await start({ htmlCache: { maxRefusals: 3 } });
       for (let i = 0; i < 4; i++) put(`bad${i}`, { bytes: enc(`<!doctype html><plaintext>${i}`), contentKey: `sha-bad-${i}` });
-      const view = async (i: number): Promise<void> => void (await (await fetch(tokenUrl(base, `bad${i}`))).arrayBuffer());
+      const view = async (i: number): Promise<void> => void (await (await fetch(tokenUrl(base, `bad${i}`), AS_FRAME)).arrayBuffer());
       await view(0);
       await view(1);
       await view(2);
@@ -619,14 +623,14 @@ describe('content origin: prepared-HTML cache', () => {
       const preparer = refusing(reason);
       const base = await start({ htmlPreparer: preparer, htmlCache: { now: c.now } });
       put('a', { bytes: page(1), contentKey: 'sha-held' });
-      expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
+      expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
       c.set(THE_MINUTE - 1);
-      expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
+      expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
       expect(preparer.asked).toBe(1); // inside the minute: not prepared again
       c.set(THE_MINUTE);
-      expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
+      expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
       expect(preparer.asked).toBe(2); // the minute is up: it gets another go...
-      expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
+      expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
       expect(preparer.asked).toBe(2); // ...and is remembered for a minute from then
     });
 
@@ -641,11 +645,11 @@ describe('content origin: prepared-HTML cache', () => {
         htmlCache: { now: c.now },
       });
       put('a', { bytes: page(1), contentKey: 'sha-bad-minute' });
-      expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
+      expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
       c.set(THE_MINUTE);
-      expect((await fetch(tokenUrl(base, 'a'))).status).toBe(200);
+      expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(200);
       c.set(10 * THE_MINUTE);
-      expect((await fetch(tokenUrl(base, 'a'))).status).toBe(200);
+      expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(200);
       expect(prepare).toHaveBeenCalledTimes(1);
     });
 
@@ -660,13 +664,13 @@ describe('content origin: prepared-HTML cache', () => {
         const preparer = refusing('worker_timeout');
         const base = await start({ htmlPreparer: preparer });
         put('a', { bytes: page(1), contentKey: 'sha-monotonic' });
-        expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
+        expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
         expect(preparer.asked).toBe(1);
         offsetMs = 2 * 3_600_000; // the system clock is put forward two hours...
-        expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
+        expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
         expect(preparer.asked).toBe(1); // ...and no time has gone by for the refusal
         offsetMs = -2 * 3_600_000; // ...and back four
-        expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
+        expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
         expect(preparer.asked).toBe(1);
       } finally {
         spy.mockRestore();
@@ -680,9 +684,9 @@ describe('content origin: prepared-HTML cache', () => {
         const preparer = refusing(reason);
         const base = await start({ htmlPreparer: preparer, htmlCache: { now: c.now } });
         put('a', { bytes: page(1), contentKey: 'sha-forever' });
-        expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
+        expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
         c.set(365 * 24 * 60 * THE_MINUTE);
-        expect((await fetch(tokenUrl(base, 'a'))).status).toBe(422);
+        expect((await fetch(tokenUrl(base, 'a'), AS_FRAME)).status).toBe(422);
         expect(preparer.asked).toBe(1);
       },
     );
@@ -692,7 +696,7 @@ describe('content origin: prepared-HTML cache', () => {
       const preparer = refusing('worker_timeout');
       const base = await start({ htmlPreparer: preparer, htmlCache: { now: c.now, maxRefusals: 2 } });
       for (const id of ['a', 'b', 'c']) put(id, { bytes: page(1), contentKey: `sha-${id}` });
-      const view = async (id: string): Promise<void> => void (await (await fetch(tokenUrl(base, id))).arrayBuffer());
+      const view = async (id: string): Promise<void> => void (await (await fetch(tokenUrl(base, id), AS_FRAME)).arrayBuffer());
       await view('a');
       await view('b');
       c.set(THE_MINUTE); // both have run out
@@ -708,15 +712,15 @@ describe('content origin: prepared-HTML cache', () => {
   it('is bounded: the 17th distinct page pushes the oldest out; a hit keeps a page fresh', async () => {
     const base = await start();
     for (let i = 0; i < 17; i++) put(`p${i}`, { bytes: page(i), contentKey: `sha-${i}` });
-    for (let i = 0; i < 16; i++) await (await fetch(tokenUrl(base, `p${i}`))).arrayBuffer();
+    for (let i = 0; i < 16; i++) await (await fetch(tokenUrl(base, `p${i}`), AS_FRAME)).arrayBuffer();
     expect(prepare).toHaveBeenCalledTimes(16);
-    await (await fetch(tokenUrl(base, 'p0'))).arrayBuffer(); // hit: p0 is now the newest
+    await (await fetch(tokenUrl(base, 'p0'), AS_FRAME)).arrayBuffer(); // hit: p0 is now the newest
     expect(prepare).toHaveBeenCalledTimes(16);
-    await (await fetch(tokenUrl(base, 'p16'))).arrayBuffer(); // evicts p1, the oldest
+    await (await fetch(tokenUrl(base, 'p16'), AS_FRAME)).arrayBuffer(); // evicts p1, the oldest
     expect(prepare).toHaveBeenCalledTimes(17);
-    await (await fetch(tokenUrl(base, 'p0'))).arrayBuffer();
+    await (await fetch(tokenUrl(base, 'p0'), AS_FRAME)).arrayBuffer();
     expect(prepare).toHaveBeenCalledTimes(17);
-    await (await fetch(tokenUrl(base, 'p1'))).arrayBuffer();
+    await (await fetch(tokenUrl(base, 'p1'), AS_FRAME)).arrayBuffer();
     expect(prepare).toHaveBeenCalledTimes(18);
   });
 
@@ -730,7 +734,7 @@ describe('content origin: prepared-HTML cache', () => {
       const tail = '-->';
       return enc(head + 'a'.repeat(mib * 1024 * 1024 - head.length - tail.length) + tail);
     };
-    const view = async (base: string, id: string): Promise<void> => void (await (await fetch(tokenUrl(base, id))).arrayBuffer());
+    const view = async (base: string, id: string): Promise<void> => void (await (await fetch(tokenUrl(base, id), AS_FRAME)).arrayBuffer());
 
     it('pushes the oldest pages out by size with only a few in it, keeps the newest, and takes back what it pushed out', async () => {
       const base = await start({ htmlCache: { maxBytes: MAX_BYTES } });
@@ -787,6 +791,223 @@ describe('content origin: prepared-HTML cache', () => {
       for (let i = 0; i < PAGES; i++) await view(base, `b${i}`);
       for (let i = 0; i < PAGES; i++) await view(base, `b${i}`);
       expect(prepare).toHaveBeenCalledTimes(PAGES);
+    });
+  });
+});
+
+describe('content origin: a view that is not for a frame gets the wrapper page (TASK-1084)', () => {
+  // A document can always navigate itself, so the page is only ever shown in a frame: the app's, or the
+  // wrapper page's, whose frame-src allows that page's URL and nothing else. The browser says which a request
+  // is for (Sec-Fetch-Dest, which a page's script cannot set); only exactly `iframe` gets the page.
+  const tokenOf = (url: string): string => url.slice(url.lastIndexOf('/') + 1);
+  const AS_TAB: RequestInit = { headers: { 'sec-fetch-dest': 'document' } };
+  /** The wrapper's CSP for a token on an origin, written out by hand. */
+  const wrapperCsp = (origin: string, token: string): string =>
+    `default-src 'none'; style-src 'unsafe-inline'; frame-src ${origin}/v/${token}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+  /** The wrapper's body for a token, written out by hand: fixed markup and the token, nothing of the page. */
+  const wrapperHtml = (token: string): string =>
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Artifact</title>' +
+    '<style>html,body{margin:0;height:100%}iframe{display:block;border:0;width:100%;height:100%}</style></head><body>' +
+    `<iframe src="/v/${token}?frame" sandbox="allow-scripts allow-downloads" ` +
+    `allow="camera 'none'; microphone 'none'; display-capture 'none'; geolocation 'none'" ` +
+    'referrerpolicy="no-referrer" title="Artifact"></iframe></body></html>';
+
+  /** A GET through node:http, which sends the Host header it is given. (`fetch` drops one and sends the real host.) */
+  function rawGet(url: string, headers: Record<string, string>): Promise<{ status: number; headers: IncomingHttpHeaders; body: string }> {
+    const u = new URL(url);
+    return new Promise((resolve, reject) => {
+      const req = request({ host: u.hostname, port: u.port, path: u.pathname, headers }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (d: string) => (body += d));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+        res.on('error', reject);
+      });
+      req.on('error', reject);
+      req.end();
+    });
+  }
+
+  /** A port nothing listens on just now, so an origin can be started on it with a public origin that is not its address. */
+  async function freePort(): Promise<number> {
+    const s = createServer();
+    await new Promise<void>((resolve) => s.listen(0, '127.0.0.1', resolve));
+    const { port } = s.address() as AddressInfo;
+    await new Promise<void>((resolve) => s.close(() => resolve()));
+    return port;
+  }
+
+  it('a tab gets the wrapper: the page in a sandboxed frame, none of its bytes, and no transform', async () => {
+    const base = await start();
+    const MARK = 'ONLY-IN-THE-PAGE';
+    put('a', { bytes: enc(`<!doctype html><title>${MARK}</title><p>${MARK}</p><script>document.title="${MARK}"</script>`) });
+    const url = tokenUrl(base, 'a');
+    const r = await fetch(url, AS_TAB);
+    expect(r.status).toBe(200);
+    expect(r.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(r.headers.get('content-security-policy')).toBe(wrapperCsp(base, tokenOf(url)));
+    expect(r.headers.get('permissions-policy')).toBe('camera=(), microphone=(), display-capture=(), geolocation=()');
+    expect(r.headers.get('cross-origin-opener-policy')).toBe('same-origin');
+    expect(r.headers.get('vary')).toBe('Sec-Fetch-Dest');
+    expect(r.headers.get('content-disposition')).toBeNull();
+    expectBaseHeaders(r);
+    const body = await r.text();
+    expect(body).toBe(wrapperHtml(tokenOf(url)));
+    expect(body).not.toContain(MARK);
+    expect(Number(r.headers.get('content-length'))).toBe(Buffer.byteLength(body));
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it('fails closed: no Sec-Fetch-Dest, or anything but exactly iframe, gets the wrapper', async () => {
+    const base = await start();
+    put('a', { bytes: enc('<!doctype html><p>x</p>') });
+    const asks: Array<[string, RequestInit]> = [
+      ['no Sec-Fetch-Dest', {}],
+      ...['document', 'frame', 'object', 'embed', 'empty', 'image', 'IFRAME'].map(
+        (dest): [string, RequestInit] => [dest, { headers: { 'sec-fetch-dest': dest } }],
+      ),
+      // Sent twice, it arrives as one value, `iframe, document`.
+      ['iframe and document', { headers: [['sec-fetch-dest', 'iframe'], ['sec-fetch-dest', 'document']] }],
+    ];
+    for (const [label, init] of asks) {
+      const url = tokenUrl(base, 'a');
+      const r = await fetch(url, init);
+      expect(r.status, label).toBe(200);
+      expect(await r.text(), label).toBe(wrapperHtml(tokenOf(url)));
+      expect(r.headers.get('content-security-policy'), label).toMatch(/; frame-ancestors 'none'$/);
+    }
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it('a frame gets the page, and the page may be framed by the wrapper', async () => {
+    const base = await start();
+    put('a', { bytes: enc('<!doctype html><title>t</title><p>x</p>') });
+    const r = await fetch(tokenUrl(base, 'a'), AS_FRAME);
+    expect(r.status).toBe(200);
+    // `'self'` after the app's origins: the wrapper page is this origin's.
+    expect(r.headers.get('content-security-policy')).toBe(HTML_CSP);
+    expect(r.headers.get('vary')).toBe('Sec-Fetch-Dest');
+    expect(await r.text()).toMatch(GUARD_FIRST_IN_HEAD);
+    expect(prepare).toHaveBeenCalledTimes(1);
+  });
+
+  it('a tab on a page the transform refuses is still the wrapper; the frame gets the 422', async () => {
+    const preparer = refusing('worker_crashed');
+    const base = await start({ htmlPreparer: preparer });
+    put('a', { bytes: enc('<!doctype html><p>x</p>') });
+    const url = tokenUrl(base, 'a');
+
+    const tab = await fetch(url, AS_TAB);
+    expect(tab.status).toBe(200);
+    expect(await tab.text()).toBe(wrapperHtml(tokenOf(url)));
+    expect(preparer.asked).toBe(0);
+    expect(lines).toEqual([]);
+
+    const frame = await fetch(url, AS_FRAME);
+    expect(frame.status).toBe(422);
+    expect(await frame.text()).toBe(HTML_REFUSED_BODY);
+    expect(frame.headers.get('content-security-policy')).toBe(DOWNLOAD_CSP);
+    expect(frame.headers.get('vary')).toBe('Sec-Fetch-Dest');
+    expect(preparer.asked).toBe(1);
+    expect(lines).toHaveLength(1);
+  });
+
+  it('a bad token or a missing page is the same 404 for a tab', async () => {
+    const base = await start();
+    for (const url of [`${base}/v/garbage`, tokenUrl(base, 'nobody-home')]) {
+      const r = await fetch(url, AS_TAB);
+      expect(r.status, url).toBe(404);
+      expect(await r.text(), url).toBe('not found');
+      expect(r.headers.get('content-security-policy'), url).toBeNull();
+    }
+    expect(lines).toEqual([]);
+  });
+
+  it('images and downloads are what they were, whoever asks', async () => {
+    const base = await start();
+    const SVG = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+    const HTML = '<!doctype html><p>x</p>';
+    put('svg', { bytes: enc(SVG), mediaType: 'image/svg+xml', preview: 'image', filename: 'a.svg' });
+    put('html', { bytes: enc(HTML) });
+    for (const [label, init] of [
+      ['document', AS_TAB],
+      ['iframe', AS_FRAME],
+      ['image', { headers: { 'sec-fetch-dest': 'image' } }],
+      ['no Sec-Fetch-Dest', {}],
+    ] as Array<[string, RequestInit]>) {
+      const img = await fetch(tokenUrl(base, 'svg'), init);
+      expect(img.status, label).toBe(200);
+      expect(img.headers.get('content-type'), label).toBe('image/svg+xml');
+      expect(img.headers.get('content-security-policy'), label).toBe(IMAGE_CSP);
+      expect(await img.text(), label).toBe(SVG);
+
+      const dl = await fetch(tokenUrl(base, 'html', 'download'), init);
+      expect(dl.status, label).toBe(200);
+      expect(dl.headers.get('content-type'), label).toBe('application/octet-stream');
+      expect(dl.headers.get('content-security-policy'), label).toBe(DOWNLOAD_CSP);
+      expect(await dl.text(), label).toBe(HTML);
+    }
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it("a themed view's wrapper frames the same token", async () => {
+    const base = await start();
+    put('a', { bytes: enc('<!doctype html><html><head><title>t</title></head><body>hi</body></html>') });
+    const token = signViewToken(key, {
+      artifactId: 'a',
+      version: 1,
+      purpose: 'view',
+      linkBinding: null,
+      expiresAt: Math.floor(Date.now() / 1000) + 60,
+      theme: 'dark',
+    });
+    const tab = await (await fetch(`${base}/v/${token}`, AS_TAB)).text();
+    const src = /<iframe src="([^"]*)"/.exec(tab)?.[1];
+    expect(src).toBe(`/v/${token}?frame`);
+    expect(tab).not.toContain('color-scheme');
+    // What the wrapper's frame asks for, as its frame asks: the page, in the look the token names.
+    const framed = await fetch(`${base}${src}`, AS_FRAME);
+    expect(framed.status).toBe(200);
+    expect(await framed.text()).toContain('color-scheme:dark');
+  });
+
+  it('the wrapper names the configured origin, never the request Host', async () => {
+    const base = await start();
+    put('a', { bytes: enc('<!doctype html><p>x</p>') });
+    const url = tokenUrl(base, 'a');
+    const got = await rawGet(url, { host: 'evil.example', 'sec-fetch-dest': 'document' });
+    expect(got.status).toBe(200);
+    expect(got.headers['content-security-policy']).toBe(wrapperCsp(base, tokenOf(url)));
+    expect(got.body).toBe(wrapperHtml(tokenOf(url)));
+    expect(JSON.stringify(got.headers) + got.body).not.toContain('evil.example');
+  });
+
+  it('with a public origin, the wrapper frames the page under that origin, not under the address it listens on', async () => {
+    const port = await freePort();
+    const pub = 'https://content.example';
+    expect(await start({ port, publicOrigin: `${pub}/` })).toBe(pub);
+    put('a', { bytes: enc('<!doctype html><p>x</p>') });
+    const token = tokenOf(tokenUrl(pub, 'a'));
+    const got = await rawGet(`http://127.0.0.1:${port}/v/${token}`, { 'sec-fetch-dest': 'document' });
+    expect(got.status).toBe(200);
+    expect(got.headers['content-security-policy']).toBe(wrapperCsp(pub, token));
+  });
+
+  it('topLevelWrapper refuses a token with anything but [A-Za-z0-9._-] in it', () => {
+    for (const token of ['a"b', "a'b", 'a;b', 'a b', 'a<b', 'a,b', 'a/b', 'a?b', 'ab\n', '']) {
+      expect(() => topLevelWrapper('https://content.example', token), JSON.stringify(token)).toThrow(
+        'content origin: a view token with unexpected characters reached the wrapper page',
+      );
+    }
+    expect(topLevelWrapper('https://content.example', 'v1.abc.def')).toEqual({
+      csp: "default-src 'none'; style-src 'unsafe-inline'; frame-src https://content.example/v/v1.abc.def; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      html:
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+        '<title>Artifact</title><style>html,body{margin:0;height:100%}iframe{display:block;border:0;width:100%;height:100%}</style>' +
+        '</head><body><iframe src="/v/v1.abc.def?frame" sandbox="allow-scripts allow-downloads" ' +
+        "allow=\"camera 'none'; microphone 'none'; display-capture 'none'; geolocation 'none'\" " +
+        'referrerpolicy="no-referrer" title="Artifact"></iframe></body></html>',
     });
   });
 });
