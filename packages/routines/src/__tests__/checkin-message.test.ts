@@ -9,7 +9,7 @@ const REPORTS: CheckInMessageInput['reports'] = [
   { firedAt: new Date('2026-10-22T13:45:00Z'), report: { status: 'needs-you', update: 'Two tickets wait on a refund rule.', ask: 'Can refunds over $50 go out?', reading: null } },
   { firedAt: new Date('2026-10-22T13:30:00Z'), report: { status: 'on-track', update: 'Queue is empty.', ask: null, reading: null } },
 ];
-const SCHEDULED: CheckInMessageInput = { source: 'tick', agentNotes: NOTES, reports: REPORTS, replies: [], missesInARow: 0, steps: null, doneClaimed: false };
+const SCHEDULED: CheckInMessageInput = { source: 'tick', agentNotes: NOTES, reports: REPORTS, lastReportedRun: REPORTS[0]!.firedAt, replies: [], missesInARow: 0, steps: null, doneClaimed: false };
 /** SCHEDULED's message, exactly. */
 const SCHEDULED_MESSAGE = [
   'Scheduled check-in.',
@@ -38,7 +38,7 @@ describe('the check-in message (TASK-908)', () => {
   });
 
   it('Check now, with no notes, no replies and no reports, exactly', () => {
-    expect(renderCheckInMessage({ source: 'manual', agentNotes: null, reports: [], replies: [], missesInARow: 0, steps: null, doneClaimed: false })).toBe([
+    expect(renderCheckInMessage({ source: 'manual', agentNotes: null, reports: [], lastReportedRun: null, replies: [], missesInARow: 0, steps: null, doneClaimed: false })).toBe([
       'Check now: this check-in was started outside its schedule.',
       'You have no saved notes yet.',
       'The person hasn’t replied on this task yet.',
@@ -154,7 +154,7 @@ describe('the check-in message carries the person’s replies (TASK-931)', () =>
   });
 
   it('with no report yet, every reply is new', () => {
-    const message = renderCheckInMessage({ ...SCHEDULED, reports: [], replies: [reply('Second.', at(13, 50)), reply('First.', at(13, 40))] });
+    const message = renderCheckInMessage({ ...SCHEDULED, reports: [], lastReportedRun: null, replies: [reply('Second.', at(13, 50)), reply('First.', at(13, 40))] });
     expect(paragraphs(message)[2]).toBe([
       HEADING,
       '- 2026-10-22 13:40 UTC (new since your last report):',
@@ -165,7 +165,8 @@ describe('the check-in message carries the person’s replies (TASK-931)', () =>
   });
 
   it('a reply sent the instant the newest report’s check-in started isn’t new; one sent a millisecond after is', () => {
-    // REPORTS[0], the newest, started at 13:45:00.000. The older report (13:30) decides nothing.
+    // The anchor is SCHEDULED.lastReportedRun: REPORTS[0], the newest, started at 13:45:00.000. The
+    // older report (13:30) decides nothing.
     const message = renderCheckInMessage({ ...SCHEDULED, replies: [reply('Just after.', at(13, 45, 1)), reply('Same instant.', at(13, 45))] });
     expect(paragraphs(message)[2]).toBe([
       HEADING,
@@ -174,6 +175,13 @@ describe('the check-in message carries the person’s replies (TASK-931)', () =>
       '- 2026-10-22 13:45 UTC (new since your last report):',
       '  > Just after.',
     ].join('\n'));
+  });
+
+  it('when a clear hides every report, a reply the hidden check-ins saw isn’t new; a later one is (TASK-921)', () => {
+    const parts = paragraphs(renderCheckInMessage({ ...SCHEDULED, reports: [], lastReportedRun: new Date('2026-10-22T13:45:00Z'),
+      replies: [reply('Second.', at(13, 50)), reply('First.', at(13, 40))] }));
+    expect(parts[2]).toBe([HEADING, '- 2026-10-22 13:40 UTC:', '  > First.', '- 2026-10-22 13:50 UTC (new since your last report):', '  > Second.'].join('\n'));
+    expect(parts[3]).toBe('No earlier reports yet.');
   });
 
   it(`carries the newest ${CHECK_IN_REPLIES} replies, oldest first`, () => {
