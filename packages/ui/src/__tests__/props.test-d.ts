@@ -198,6 +198,11 @@ describe('composite props', () => {
     const d2 = defineComposite({ name: 'A', purpose: 'p', render: (p: { style?: object }) => (p.style ? 'a' : 'b') });
     // @ts-expect-error purpose is required
     const d3 = defineComposite({ name: 'A', render: (p: { label: string }) => p.label });
-    void [cs1, cs2, cs3, cs4, d1, d2, d3];
+    // @ts-expect-error index-signature props would let a page pass className and style
+    const d4 = defineComposite({ name: 'A', purpose: 'p', render: (p: Record<string, string>) => p['label'] });
+    // Zero-prop and ordinary composites still type-check.
+    const d5 = defineComposite({ name: 'A', purpose: 'p', render: (_p: Record<never, never>) => null });
+    const d6 = defineComposite({ name: 'A', purpose: 'p', render: () => null });
+    void [cs1, cs2, cs3, cs4, d1, d2, d3, d4, d5, d6];
   });
 });

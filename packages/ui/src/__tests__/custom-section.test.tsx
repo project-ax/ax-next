@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { StrictMode, useId } from 'react';
+import { StrictMode, useId, type ReactElement } from 'react';
 import { cleanup, render } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -35,7 +35,9 @@ describe('defineComposite', () => {
       },
     });
     const { container } = render(<WithId />);
-    expect(container.querySelector('span')?.id).not.toBe('');
+    const span = container.querySelector('span');
+    expect(span).not.toBeNull();
+    expect(span?.id).toBeTruthy();
   });
 
   it('a composite that renders nothing leaves nothing', () => {
@@ -90,6 +92,20 @@ describe('CustomSection', () => {
         <Demo label="x" />
       </CustomSection>,
     );
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith(NO_REASON);
+  });
+
+  it('does not throw when a JS caller omits reason, and reports it as missing', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const Loose = CustomSection as unknown as (props: { children: ReactElement }) => ReactElement;
+    expect(() =>
+      render(
+        <Loose>
+          <Demo label="x" />
+        </Loose>,
+      ),
+    ).not.toThrow();
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith(NO_REASON);
   });

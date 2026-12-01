@@ -18,7 +18,12 @@ export interface CompositeComponent<P> {
 
 // Declares a composite: product-specific UI built only from design-system parts. `render` is the component body, so hooks are fine.
 // A weak-type check stops `{ label: string }` satisfying `extends CompositeProps`, so the ban is enforced on the keys instead.
-type NoStyling<P> = [Extract<keyof P, keyof CompositeProps>] extends [never] ? unknown : { error: 'composite props cannot declare className or style' };
+// An index signature (`Record<string, string>`) names no key yet accepts className and style, so it is refused too.
+type NoStyling<P> = string extends keyof P
+  ? { error: 'composite props cannot have an index signature: it would accept className and style' }
+  : [Extract<keyof P, keyof CompositeProps>] extends [never]
+    ? unknown
+    : { error: 'composite props cannot declare className or style' };
 
 export function defineComposite<P extends object>(definition: CompositeDefinition<P> & NoStyling<P>): CompositeComponent<P> {
   const { name, purpose, render } = definition;
@@ -42,7 +47,8 @@ const NO_REASON = 'CustomSection: reason is required — one sentence saying wha
 export function CustomSection({ reason, children }: CustomSectionProps): ReactElement {
   const reported = useRef(false);
   const badChild = !isValidElement(children) || !isComposite(children.type);
-  const badReason = reason.trim() === '';
+  // `?? ''`: a plain-JS caller can omit reason; the guard reports that, it must not crash the page.
+  const badReason = (reason ?? '').trim() === '';
   useEffect(() => {
     if (reported.current || process.env.NODE_ENV === 'production') return;
     if (!badChild && !badReason) return;
