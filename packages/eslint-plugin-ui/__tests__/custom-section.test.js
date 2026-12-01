@@ -31,6 +31,12 @@ tester.run('custom-section', rule, {
     ),
     ok(wrap('reason="x"', '<Grid>text</Grid>')),
     ok('const a = <div />;'),
+    ok(
+      "import * as UI from '@project-ax/ui';\nimport { Grid } from '@/composites/Grid';\n" +
+        'const a = <UI.CustomSection reason="x"><Grid /></UI.CustomSection>;',
+    ),
+    // Another module's CustomSection is not the design system's.
+    ok("import * as Other from './other';\nconst a = <Other.CustomSection><div /></Other.CustomSection>;"),
     {
       code: "import { CustomSection } from '@project-ax/ui';\nimport { Grid } from './Grid';\n" +
         'const a = <CustomSection reason="x"><Grid /></CustomSection>;',
@@ -93,6 +99,15 @@ tester.run('custom-section', rule, {
       "import { CustomSection as CS } from '@project-ax/ui';\nimport { Grid } from '@/composites/Grid';\n" +
         'const a = <CS><Grid /></CS>;',
       ids('missingReason'),
+    ),
+    // A namespace import is the same CustomSection (M1).
+    bad(
+      "import * as UI from '@project-ax/ui';\nconst a = <UI.CustomSection reason={why}><div /></UI.CustomSection>;",
+      ids('staticReason', 'oneComposite'),
+    ),
+    bad(
+      "import * as UI from '@project-ax/ui';\nconst a = <UI.CustomSection reason=\"x\"><UI.Card /></UI.CustomSection>;",
+      notComposite('UI.Card'),
     ),
   ],
 });

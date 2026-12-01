@@ -41,6 +41,8 @@ export default {
     /** local name -> { source, typeOnly, imported } */
     const imports = new Map();
     const sectionNames = new Set(['CustomSection']);
+    /** local names of `import * as UI from '@project-ax/ui'` */
+    const uiNamespaces = new Set();
     const elements = [];
 
     return {
@@ -51,6 +53,7 @@ export default {
           const imported = s.type === 'ImportSpecifier' ? (s.imported.name ?? s.imported.value) : undefined;
           imports.set(s.local.name, { source, typeOnly });
           if (source === UI_PACKAGE && imported === 'CustomSection' && !typeOnly) sectionNames.add(s.local.name);
+          if (source === UI_PACKAGE && s.type === 'ImportNamespaceSpecifier' && !typeOnly) uiNamespaces.add(s.local.name);
         }
       },
       JSXElement(node) {
@@ -60,6 +63,15 @@ export default {
         for (const el of elements) {
           const n = el.openingElement.name;
           if (n.type === 'JSXIdentifier' && sectionNames.has(n.name)) check(el);
+          // <UI.CustomSection> through `import * as UI from '@project-ax/ui'`.
+          else if (
+            n.type === 'JSXMemberExpression' &&
+            n.object.type === 'JSXIdentifier' &&
+            uiNamespaces.has(n.object.name) &&
+            n.property.name === 'CustomSection'
+          ) {
+            check(el);
+          }
         }
       },
     };
