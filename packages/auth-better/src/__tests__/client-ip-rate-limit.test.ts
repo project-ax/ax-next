@@ -133,13 +133,15 @@ describe("@ax/auth-better: Better Auth's rate limiter counts http-server's clien
     // and every request lands in one bucket whatever it wrote, so the 4th is
     // 429. Under vitest that bucket is 127.0.0.1 either way (the connection's
     // address, and Better Auth's own test fallback), so this test proves the
-    // client's header is gone; test 2 proves http-server's address arrives.
+    // client's header is gone; the AX_TRUST_PROXY=2 test below proves
+    // http-server's address arrives.
     expect(statuses).toEqual([401, 401, 401, 429]);
   });
 
   it('trust off: rotating other client-IP headers does not reset the auth rate limit either', async () => {
     // better-auth is pinned exactly; this goes red if an upgrade starts
-    // reading one of these on its own, despite the ipAddressHeaders pin.
+    // reading one of these ahead of the x-forwarded-for auth-better sets,
+    // despite the ipAddressHeaders pin.
     const statuses: number[] = [];
     for (let i = 1; i <= 4; i++) {
       statuses.push(
