@@ -183,7 +183,7 @@ import {
   Target,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Avatar, Button as AxButton, Card, formatTimestamp, Grid, List, ListRow, Notice, Stack, StatusBadge, StatusMark, Timestamp } from '@project-ax/ui';
+import { AsyncState, Avatar, Button as AxButton, Card, CustomSection, formatTimestamp, Grid, List, ListRow, Notice, Stack, StatusBadge, StatusMark, Timestamp } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -194,6 +194,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
+import { TaskReadingBlock } from '@/composites/TaskReadingBlock';
 import { RESOLUTION_FOCUS_RING, takeResolutionFocus } from '@/lib/consent-focus';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
 import { readNoticeTone, registerNoticeTone, type AlertRegister } from '@/lib/read-register';
@@ -220,7 +221,6 @@ import {
   useMarkDone,
 } from './TaskMarkDone';
 import { TaskNotes } from './TaskNotes';
-import { TaskReadingBlock } from './TaskReadingBlock';
 import { TaskReplyBox, type TaskReplyMode } from './TaskReplyBox';
 import { TaskSteps } from './TaskSteps';
 import { TaskUpdates } from './TaskUpdates';
@@ -1369,7 +1369,9 @@ function TaskBody({
             missLine={banner === 'claim' && detail.noRecentUpdate !== null ? missFix : null}
           />
           {/* Under a missed check-in too: its card still shows the last update this reading came with. */}
-          <TaskReadingBlock agentName={agentName} task={detail.task} updates={detail.updates} />
+          <CustomSection reason="No pattern shows an agent-reported number with its trend line.">
+            <TaskReadingBlock agentName={agentName} task={detail.task} updates={detail.updates} />
+          </CustomSection>
           {done && (
             <TaskUpdates
               updates={detail.updates}

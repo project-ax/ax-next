@@ -43,7 +43,8 @@ describe('composites.css', () => {
   it('compiles every ax- class a composite uses', async () => {
     const css = (await compile()).toString();
     const files = walk(compositesDir);
-    // Vacuous until Task 7 adds the first composite.
+    // Not vacuous: an empty walk would pass every class check below.
+    expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
       const tokens = new Set<string>();
       for (const lit of readFileSync(file, 'utf8').match(/(['"`])(?:(?!\1).)*\1/g) ?? []) {

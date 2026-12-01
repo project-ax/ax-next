@@ -74,17 +74,25 @@ describe('TaskReadingBlock (TASK-952)', () => {
     const svg = region.querySelector('svg');
     expect(svg).not.toBeNull();
     expect(svg).toHaveAttribute('aria-hidden', 'true');
-    expect(svg).toHaveClass('text-muted-foreground');
     // One line and nothing else: no fill, axes, target or forecast (design §3).
     expect(svg?.children).toHaveLength(1);
     const line = svg?.querySelector('polyline');
     expect(line).toHaveAttribute('fill', 'none');
     expect(line).toHaveAttribute('stroke', 'currentColor');
     expect(line).toHaveAttribute('points', sparklinePoints([12, 9, 5, 3], 96, 24, 2));
-    // Seen as well as heard: a small muted row, not hidden text.
+    // Seen as well as heard: a row of its own, not hidden text.
     const earlier = within(region).getByText('Earlier: 12 · 9 · 5');
-    expect(earlier).not.toHaveClass('sr-only');
-    expect(earlier).toHaveClass('text-[12px]', 'text-muted-foreground');
+    expect(earlier).not.toHaveClass('ax-sr-only');
+  });
+
+  it('a long unbroken label can wrap', () => {
+    // An agent-written label with no break opportunity must wrap at 390px instead of widening the page: its box
+    // and the value-and-label group around it may both shrink below their content (min-width 0).
+    const LONG = 'x'.repeat(40);
+    renderBlock(report({ label: LONG, value: 3 }), FOUR);
+    const label = within(block()).getByText(LONG);
+    expect(label.parentElement).toHaveClass('ax-min-w-none', 'ax-break-words');
+    expect(label.parentElement?.parentElement).toHaveClass('ax-min-w-none');
   });
 
   it('a first reading draws no line and has nothing earlier', () => {

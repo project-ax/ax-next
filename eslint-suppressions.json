@@ -1338,17 +1338,6 @@
       "count": 55
     }
   },
-  "packages/channel-web/src/components/workspace/TaskReadingBlock.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 3
-    },
-    "ax-ui/no-classname": {
-      "count": 10
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 8
-    }
-  },
   "packages/channel-web/src/components/workspace/TaskReplyBox.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 4
