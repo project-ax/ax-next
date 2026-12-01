@@ -11,8 +11,9 @@ const ALLOWED = ['http://localhost'];
 // handed to every route handler. It is the SAME decision that sets cookie
 // `Secure`, so a handler building absolute URLs and the cookie it sets can
 // never disagree. X-Forwarded-Proto counts only when proxy trust is on
-// (AX_TRUST_PROXY=1), and then only a first hop of `https`; anything else —
-// untrusted, absent or garbage — is `http`, never an error.
+// (AX_TRUST_PROXY set to a hop count, 1–99), and then only a first hop of
+// `https`; anything else — untrusted, absent or garbage — is `http`, never an
+// error.
 // ---------------------------------------------------------------------------
 
 describe('http-server HttpRequest.protocol', () => {
@@ -49,16 +50,18 @@ describe('http-server HttpRequest.protocol', () => {
   });
 
   it.each([
-    { trust: false, xfp: 'https', protocol: 'http' },
-    { trust: true, xfp: 'https', protocol: 'https' },
-    { trust: true, xfp: 'HTTPS, http', protocol: 'https' },
-    { trust: true, xfp: 'a b', protocol: 'http' },
-    { trust: true, xfp: undefined, protocol: 'http' },
+    { trust: undefined, xfp: 'https', protocol: 'http' },
+    { trust: '1', xfp: 'https', protocol: 'https' },
+    { trust: '1', xfp: 'HTTPS, http', protocol: 'https' },
+    { trust: '1', xfp: 'a b', protocol: 'http' },
+    { trust: '1', xfp: undefined, protocol: 'http' },
+    { trust: '2', xfp: 'https', protocol: 'https' },
+    { trust: 'true', xfp: 'https', protocol: 'http' },
   ])(
-    'trust=$trust, X-Forwarded-Proto=$xfp → $protocol, and cookie Secure agrees',
+    'AX_TRUST_PROXY=$trust, X-Forwarded-Proto=$xfp → $protocol, and cookie Secure agrees',
     async ({ trust, xfp, protocol }) => {
-      if (trust) process.env.AX_TRUST_PROXY = '1';
-      else delete process.env.AX_TRUST_PROXY;
+      if (trust === undefined) delete process.env.AX_TRUST_PROXY;
+      else process.env.AX_TRUST_PROXY = trust;
       const r = await fetch(`http://127.0.0.1:${port}/proto`, {
         headers: xfp === undefined ? {} : { 'x-forwarded-proto': xfp },
       });

@@ -9,6 +9,7 @@ import {
   type AgentContext,
 } from '@ax/core';
 import { BodyTooLargeError, readBodyCapped } from './body.js';
+import { resolveClientIp, trustedProxyHops } from './client-ip.js';
 import { Router } from './router.js';
 import {
   assertKeyLength,
@@ -132,7 +133,8 @@ export function createHttpServerPlugin(
   };
 
   const allowedOrigins = opts.allowedOrigins ?? [];
-  const trustProxy = (): boolean => process.env.AX_TRUST_PROXY === '1';
+  // Read per request, not once at boot: tests flip AX_TRUST_PROXY between requests.
+  const trustedHops = (): number => trustedProxyHops(process.env.AX_TRUST_PROXY);
 
   const fireRequest = async (
     bus: HookBus,
@@ -271,7 +273,7 @@ export function createHttpServerPlugin(
           bus,
           router,
           cookieKey,
-          trustProxy,
+          trustedHops,
           fireRequest,
           fireResponseSent,
           bodyStreamIdleTimeoutMs,
@@ -392,7 +394,7 @@ async function handle(
   bus: HookBus,
   router: Router,
   cookieKey: Buffer,
-  trustProxy: () => boolean,
+  trustedHops: () => number,
   fireRequest: (
     bus: HookBus,
     ctx: AgentContext,
@@ -413,9 +415,18 @@ async function handle(
   const url = new URL(req.url ?? '/', 'http://http-server.local');
   const path = url.pathname;
   const headers = lowercaseHeaders(req.headers);
-  // Decided once: the handler's `req.protocol` and cookie `Secure` share it.
-  const protocol = deriveSecure(req, headers, trustProxy) ? 'https' : 'http';
+  // Decided once, from one read of AX_TRUST_PROXY, before the first await (so
+  // the socket is certainly still here): the handler's `req.protocol` and
+  // cookie `Secure` share the scheme, and `req.clientIp` is the only client
+  // address any handler reads.
+  const hops = trustedHops();
+  const protocol = deriveSecure(req, headers, hops > 0) ? 'https' : 'http';
   const cookieEnv: CookieEnv = { isSecureRequest: protocol === 'https' };
+  const clientIp = resolveClientIp({
+    socketAddress: req.socket.remoteAddress,
+    forwardedFor: headers['x-forwarded-for'],
+    trustedHops: hops,
+  });
 
   const ctx = makeAgentContext({
     sessionId: 'http-server',
@@ -487,6 +498,7 @@ async function handle(
     path,
     rawPath,
     protocol,
+    clientIp,
     query,
     params: matched.params,
     headers,
@@ -612,7 +624,7 @@ async function handle(
 function deriveSecure(
   req: http.IncomingMessage,
   headers: Record<string, string>,
-  trustProxy: () => boolean,
+  proxyTrusted: boolean,
 ): boolean {
   // Direct TLS termination (encrypted property is set by tls.Server). The
   // node:http server we use here doesn't speak TLS itself; this branch is
@@ -620,7 +632,7 @@ function deriveSecure(
   // ax-next is fronted by nothing.
   const sock = (req.socket as { encrypted?: boolean } | null) ?? null;
   if (sock?.encrypted === true) return true;
-  if (!trustProxy()) return false;
+  if (!proxyTrusted) return false;
   const xfp = headers['x-forwarded-proto'];
   if (typeof xfp !== 'string') return false;
   // Comma-separated list when multiple proxies; first hop is closest to the client.

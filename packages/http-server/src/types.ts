@@ -22,16 +22,36 @@ export interface HttpRequest {
   /**
    * The scheme the client used, as http-server decided it. `https` when the
    * socket itself is TLS, or — only when proxy trust is on
-   * (`AX_TRUST_PROXY=1`) — when the first `X-Forwarded-Proto` hop is
-   * `https` (case-insensitive). Everything else, untrusted or malformed, is
-   * `http`, never an error. It is the same decision that sets cookie
-   * `Secure`, so a handler building absolute URLs from it always agrees
-   * with the cookies it sets. Read this; never re-read `X-Forwarded-Proto`.
-   * It is for building URLs and cookie flags, not for authorization: with
-   * proxy trust on, a proxy that appends to `X-Forwarded-Proto` rather than
-   * overwriting it leaves the first hop client-chosen.
+   * (`AX_TRUST_PROXY` is a hop count; see `clientIp`) — when the first
+   * `X-Forwarded-Proto` hop is `https` (case-insensitive). Everything else,
+   * untrusted or malformed, is `http`, never an error. It is the same
+   * decision that sets cookie `Secure`, so a handler building absolute URLs
+   * from it always agrees with the cookies it sets. Read this; never re-read
+   * `X-Forwarded-Proto`. It is for building URLs and cookie flags, not for
+   * authorization: with proxy trust on, a proxy that appends to
+   * `X-Forwarded-Proto` rather than overwriting it leaves the first hop
+   * client-chosen.
    */
   readonly protocol: 'http' | 'https';
+  /**
+   * The client's IP address, as http-server decided it (`client-ip.ts`).
+   * With proxy trust off (`AX_TRUST_PROXY` unset) it is the connection's
+   * address. `AX_TRUST_PROXY=<n>` (a whole number, 1–99) says the client's
+   * address is the n-th `X-Forwarded-For` entry from the right: `1` behind one
+   * proxy that appends the address it saw, `2` behind a load balancer that
+   * appends the client's address and then its own (Google's does). That entry
+   * counts only if it is an IP address. A shorter header, or an entry that
+   * isn't one, gives the connection's address, never an entry the client
+   * wrote. n must match the proxies exactly: one too few counts everyone as
+   * a proxy, one too many lets a client that sends its own header pick its
+   * address. `undefined` only when the connection has no address (it was gone).
+   *
+   * Read this; never re-read `X-Forwarded-For`. It is for rate-limit keys
+   * and records, not identity or authorization: many people can share one
+   * address, and with proxy trust on it is only as good as the hop count
+   * (anyone who reaches the host around the proxies picks their own).
+   */
+  readonly clientIp: string | undefined;
   /**
    * Parsed query parameters, lowercased keys, repeated keys collapsed to
    * the LAST value. Empty object when the URL has no `?...`. Provided so

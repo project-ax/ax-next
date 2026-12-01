@@ -130,8 +130,19 @@ check the env vars in `presets/k8s/src/index.ts`'s
   front of both). That's a separate piece of work; for now, dev is
   functional.
 - **HTTPS** — dev runs over plain HTTP. Cookies won't have `Secure`.
-  Production must terminate TLS in front of `ax-next serve` and set
-  `AX_TRUST_PROXY=1` so the cookie picks up `Secure` from
-  `X-Forwarded-Proto`. The same setting decides whether Better Auth sees
+  Production must terminate TLS in front of `ax-next serve` and tell the
+  host where the client's address is with `AX_TRUST_PROXY`: how many
+  entries from the right of `X-Forwarded-For` to count. Use `1` behind one
+  proxy that appends the address it saw (nginx's
+  `$proxy_add_x_forwarded_for`). Use `2` behind Google's load balancer,
+  which appends the client's address and then its own. Anything that isn't
+  a whole number from 1 to 99 means off. With it set, the cookie picks up
+  `Secure` from `X-Forwarded-Proto`, and the sign-in rate limiter counts
+  each person by their own address. Without it, the limiter counts by
+  whatever opened the connection, which behind a proxy is the proxy, so
+  people share a limit. The same setting decides whether Better Auth sees
   `https`. If `AX_PUBLIC_BASE_URL` isn't set either, sign-in builds
-  `http://` callback URLs behind your TLS proxy, and Google will refuse them.
+  `http://` callback URLs behind your TLS proxy, and Google will refuse
+  them. Get the number exactly right: one too high lets anyone who sends
+  their own `X-Forwarded-For` pick the address they're counted as. And
+  only set it when those proxies are the only way in, for the same reason.
