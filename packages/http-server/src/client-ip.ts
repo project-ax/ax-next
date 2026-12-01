@@ -41,5 +41,7 @@ export function resolveClientIp({ socketAddress, forwardedFor, trustedHops }: Cl
   // Fewer entries than proxies: the request skipped one, so every entry may be the client's own.
   if (entries.length < trustedHops) return socketAddress;
   const candidate = entries[entries.length - trustedHops]!;
-  return isIP(candidate) !== 0 ? candidate : socketAddress;
+  // `isIP` also takes an IPv6 zone id (`fe80::1%eth0`). No proxy writes one into
+  // X-Forwarded-For, and Better Auth refuses it (one shared bucket), so it's not an IP here.
+  return isIP(candidate) !== 0 && !candidate.includes('%') ? candidate : socketAddress;
 }

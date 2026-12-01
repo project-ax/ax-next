@@ -117,8 +117,10 @@ export function createRateLimiter(config: RateLimitConfig): RateLimiter {
 }
 
 /**
- * The bucket key: the client's IP (lowercased, so one IPv6 address written
- * two ways is one bucket), or one shared `'local'` bucket when there is none.
+ * The bucket key: the client's IP (lowercased, so `2001:DB8::7` and
+ * `2001:db8::7` are one bucket; other spellings of one IPv6 address are not
+ * merged, but the socket or our proxy picks the spelling, never the client),
+ * or one shared `'local'` bucket when there is none.
  */
 function deriveKey(clientIp: string | undefined): string {
   return clientIp === undefined ? 'local' : `ip:${clientIp.toLowerCase()}`;

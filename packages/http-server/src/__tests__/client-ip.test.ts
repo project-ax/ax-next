@@ -38,6 +38,8 @@ describe('resolveClientIp', () => {
     ['10.0.0.5', ' , ', 1, '10.0.0.5', 'only empty entries'],
     ['10.0.0.5', '  198.51.100.7  ', 1, '198.51.100.7', 'trimmed'],
     ['10.0.0.5', '2001:db8::7', 1, '2001:db8::7', 'IPv6'],
+    ['10.0.0.5', 'fe80::1%eth0', 1, '10.0.0.5', 'an IPv6 zone id: net.isIP takes it, Better Auth does not'],
+    ['10.0.0.5', 'fe80::1%25eth0', 1, '10.0.0.5', 'a percent-encoded zone id'],
     [undefined, undefined, 0, undefined, 'no connection address'],
     [undefined, '198.51.100.7', 1, '198.51.100.7', 'a trusted entry still counts'],
   ])('socket %j, X-Forwarded-For %j, hops %i → %j (%s)', (socketAddress, forwardedFor, trustedHops, expected, _why) =>
