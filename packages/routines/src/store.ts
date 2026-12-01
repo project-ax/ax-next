@@ -282,6 +282,14 @@ export interface RoutinesStore extends ReturnType<typeof createWebhookHealthStor
    */
   recentReports(input: RoutineKey & Actor & { limit: number }): Promise<Array<{ firedAt: Date; report: FireReport }>>;
   /**
+   * TASK-921. The start of this routine's newest run that left a report, or
+   * null when none has. Read under `recentReports`' rule, in one statement:
+   * only runs that ran as `actorUserId`, on a routine they own now, so an
+   * earlier owner's runs never count for a new one. A check-in message marks
+   * the person's replies new against it (`CheckInMessageInput.lastReportedRun`).
+   */
+  lastReportedRun(input: RoutineKey & Actor): Promise<Date | null>;
+  /**
    * TASK-991. The start of this routine's newest run that finished `ok` or
    * `silenced` as `actorUserId`, or null. Only the run's own `run_as_user_id`
    * is compared: unlike `recentReports`/`recentReplies` there is no join on the
@@ -843,6 +851,29 @@ function rowToFire(r: Selectable<RoutinesFiresRow> & { routine_owner_user_id: st
       : { status: r.report_status, update: r.report_update, ask: r.report_ask, reading: readingOf(r.report_reading_value, r.report_reading_label) },
     routineOwnerUserId: r.routine_owner_user_id,
   };
+}
+/**
+ * TASK-921. The one query both report reads build on (`recentReports`,
+ * `lastReportedRun`): a routine's runs that left a report; a row with only
+ * part of one has none (rowToFire's rule). recentReplies' rule (TASK-936): the
+ * join keeps a run only while the person it ran as owns its routine, and the
+ * reader must be that person. A routine that's gone keeps none. In the WHERE,
+ * so before any limit: another person's newer reports can't crowd the
+ * reader's out. Every column is qualified: agent_id and routine_id are on
+ * both tables, and Postgres refuses a bare one (42702).
+ */
+function reportedRunsQuery(db: DB, input: RoutineKey & Actor) {
+  return db
+    .selectFrom('routines_v1_fires as f')
+    .innerJoin('routines_v1_definitions as r', join => join
+      .onRef('r.agent_id', '=', 'f.agent_id')
+      .onRef('r.routine_id', '=', 'f.routine_id')
+      .onRef('r.owner_user_id', '=', 'f.run_as_user_id'))
+    .where('f.agent_id', '=', input.agentId)
+    .where('f.routine_id', '=', input.routineId)
+    .where('f.run_as_user_id', '=', input.actorUserId)
+    .where('f.report_status', 'is not', null)
+    .where('f.report_update', 'is not', null);
 }
 function defaultRowToDetail(row: Selectable<DefaultRoutinesRow>): DefaultRoutineDetailRow {
   return {
@@ -1838,22 +1869,9 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
 
     async recentReports(input) {
       const limit = Math.min(10, Math.max(1, input.limit));
-      // recentReplies' rule (TASK-936): the join keeps a run only while the person it ran as owns its
-      // routine, and the reader must be that person. A routine that's gone keeps none. Filtered before
-      // the limit, so another person's newer reports can't crowd the reader's out. Every column is
-      // qualified: agent_id and routine_id are on both tables, and Postgres refuses a bare one (42702).
-      const rows = await db
-        .selectFrom('routines_v1_fires as f')
-        .innerJoin('routines_v1_definitions as r', join => join
-          .onRef('r.agent_id', '=', 'f.agent_id')
-          .onRef('r.routine_id', '=', 'f.routine_id')
-          .onRef('r.owner_user_id', '=', 'f.run_as_user_id'))
+      // reportedRunsQuery holds recentReplies' rule (TASK-936), before the limit.
+      const rows = await reportedRunsQuery(db, input)
         .select(['f.fired_at', 'f.report_status', 'f.report_update', 'f.report_ask', 'f.report_reading_value', 'f.report_reading_label'])
-        .where('f.agent_id', '=', input.agentId)
-        .where('f.routine_id', '=', input.routineId)
-        .where('f.run_as_user_id', '=', input.actorUserId)
-        .where('f.report_status', 'is not', null)
-        .where('f.report_update', 'is not', null)
         .orderBy('f.fired_at', 'desc')
         .orderBy('f.id', 'desc')
         .limit(limit)
@@ -1863,6 +1881,17 @@ export function createRoutinesStore(db: DB, executorId?: string): RoutinesStore 
         firedAt: r.fired_at,
         report: { status: r.report_status, update: r.report_update, ask: r.report_ask, reading: readingOf(r.report_reading_value, r.report_reading_label) },
       }]);
+    },
+
+    async lastReportedRun(input) {
+      // The runs recentReports reads, newest first. `fired_at` is the run's start: finishDispatch
+      // copies it from the dispatch's accepted_at.
+      const row = await reportedRunsQuery(db, input)
+        .select('f.fired_at')
+        .orderBy('f.fired_at', 'desc')
+        .limit(1)
+        .executeTakeFirst();
+      return row?.fired_at ?? null;
     },
 
     async lastCompletedRun(input) {

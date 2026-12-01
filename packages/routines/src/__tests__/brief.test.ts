@@ -130,7 +130,7 @@ describe("a task check-in's brief (TASK-908)", () => {
   it('the label a get-done brief points at is the one the check-in message puts on the agent’s own steps (TASK-948)', () => {
     const label = /The steps marked "([^"]+)"/.exec(renderTaskBrief({ ...SUPPORT_QUEUE, kind: 'get-done' }))?.[1];
     const message = renderCheckInMessage({
-      source: 'tick', agentNotes: null, reports: [], replies: [], missesInARow: 0, doneClaimed: false,
+      source: 'tick', agentNotes: null, reports: [], lastReportedRun: null, replies: [], missesInARow: 0, doneClaimed: false,
       steps: [{ id: 'saaaaaa', text: 'Export every article', done: false, addedBy: 'agent' }],
     });
     expect(label).toBe('you added this');
@@ -148,7 +148,7 @@ describe("a task check-in's brief (TASK-908)", () => {
   it('the person’s label a get-done brief names is the one the check-in message puts on a person’s step (TASK-949)', () => {
     const label = /and each step whose own line, which the host writes, ends "\(([^)]+)\):"/.exec(renderTaskBrief({ ...SUPPORT_QUEUE, kind: 'get-done' }))?.[1];
     const message = renderCheckInMessage({
-      source: 'tick', agentNotes: null, reports: [], replies: [], missesInARow: 0, doneClaimed: false,
+      source: 'tick', agentNotes: null, reports: [], lastReportedRun: null, replies: [], missesInARow: 0, doneClaimed: false,
       steps: [{ id: 'sbbbbbb', text: 'Ask Dana to review billing', done: false, addedBy: 'person' }],
     });
     expect(label).toBe('the person wrote this');

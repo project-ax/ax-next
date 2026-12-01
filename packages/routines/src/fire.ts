@@ -138,11 +138,12 @@ export interface FireDeps {
    * subscriber (`ok` / `silenced`) or the invoke-failure path here (`error`).
    * `Map#delete` returns true to exactly one of them. It also binds each
    * fire's conversation onto its dispatch row before the invoke (TASK-907),
-   * reads a task's latest reports (TASK-908) and its owner's own latest
-   * replies on it (TASK-931) for its check-in message, and reads a repeat
-   * routine's last completed run when its prompt asks for it (TASK-991).
+   * reads a task's latest reports (TASK-908), when its newest run that
+   * reported started (TASK-921) and its owner's own latest replies on it
+   * (TASK-931) for its check-in message, and reads a repeat routine's last
+   * completed run when its prompt asks for it (TASK-991).
    */
-  store: Pick<RoutinesStore, 'finishDispatch' | 'bindDispatchConversation' | 'recentReports' | 'recentReplies' | 'taskEventsForDispatch' | 'lastCompletedRun'>;
+  store: Pick<RoutinesStore, 'finishDispatch' | 'bindDispatchConversation' | 'recentReports' | 'lastReportedRun' | 'recentReplies' | 'taskEventsForDispatch' | 'lastCompletedRun'>;
   purgeAgent: (agentId: string) => Promise<void>;
   /**
    * How long after an invoke settles `complete` to wait for its turn end
@@ -368,20 +369,23 @@ export function createFireRoutine(deps: FireDeps) {
       // latest report claimed it's done, TASK-950), never its instructions,
       // which reach it as its brief instead. The notes, the steps and the
       // claim come from the accepted row, the snapshot the brief is built
-      // from; only a get-done task's claim counts, as in its view. Reports
-      // and replies are read alike, for the person the run acts as, the
-      // accepted row's owner: the store answers only with this task's runs
-      // that ran as them (TASK-936) and the replies they wrote, and only
-      // while the task is still theirs, so an earlier owner's reports and
-      // words never steer it, and one that moved since the accept gets none.
+      // from; only a get-done task's claim counts, as in its view. Reports,
+      // the start of the newest run that reported (what a reply is new
+      // against, TASK-921) and replies are read alike, for the person the run
+      // acts as, the accepted row's owner: the store answers only with this
+      // task's runs that ran as them (TASK-936) and the replies they wrote,
+      // and only while the task is still theirs, so an earlier owner's reports
+      // and words never steer it, and one that moved since the accept gets none.
       // A failed read is recorded like any other setup failure, and the agent
       // never starts. Its assigned app updates are outside content, supplied
       // in this user message with explicit framing, never in the trusted brief.
       let reports: Awaited<ReturnType<RoutinesStore['recentReports']>>;
+      let lastReportedRun: Date | null;
       let replies: Awaited<ReturnType<RoutinesStore['recentReplies']>>;
       let updates: string | null;
       try {
         reports = await deps.store.recentReports({ agentId: row.agentId, routineId: row.routineId, actorUserId: row.ownerUserId, limit: CHECK_IN_REPORTS });
+        lastReportedRun = await deps.store.lastReportedRun({ agentId: row.agentId, routineId: row.routineId, actorUserId: row.ownerUserId });
         replies = await deps.store.recentReplies({ agentId: row.agentId, routineId: row.routineId, actorUserId: row.ownerUserId, limit: CHECK_IN_REPLIES });
         const events = await deps.store.taskEventsForDispatch({ agentId: row.agentId, dispatchId, actorUserId: row.ownerUserId });
         const previews = [];
@@ -392,7 +396,7 @@ export function createFireRoutine(deps: FireDeps) {
         updates = renderTaskEvents(previews);
       } catch (err) { return fail(err); }
       prompt = renderCheckInMessage({
-        source, agentNotes: row.task?.agentNotes ?? null, reports, replies, missesInARow: row.noRecentUpdate?.inARow ?? 0,
+        source, agentNotes: row.task?.agentNotes ?? null, reports, lastReportedRun, replies, missesInARow: row.noRecentUpdate?.inARow ?? 0,
         steps: row.kind === 'get-done' ? row.steps : null, doneClaimed: row.kind === 'get-done' && row.task?.doneClaimed === true,
         updates,
       });

@@ -30,6 +30,12 @@ export type CheckInMessageInput = {
    */
   reports: ReadonlyArray<{ firedAt: Date; report: FireReport }>;
   /**
+   * TASK-921. When the newest check-in that left a report started, read for
+   * the person this check-in runs as (`RoutinesStore.lastReportedRun`). A reply
+   * sent after it is new; null means none has reported, so every reply is new.
+   */
+  lastReportedRun: Date | null;
+  /**
    * Newest first, as `RoutinesStore.recentReplies` reads them for the person
    * the check-in runs as. Person-written: the replies the task's current owner
    * wrote on its page. An earlier owner's are never among them.
@@ -100,17 +106,17 @@ function readingText(reading: StoredReading): string {
 /**
  * The person's replies on the task (TASK-931), a paragraph of their own: the
  * newest `CHECK_IN_REPLIES`, oldest first, each quoted line by line under the
- * time it was sent. A reply sent after the newest report's check-in started
- * (`newestReport`, that run's accept time) is one no check-in that reported
- * has seen, so it's marked new; with no report yet, every one is. A reply that
- * started a check-in is never later than that check-in's start, so it reads as
- * seen once that check-in reports.
+ * time it was sent. A reply sent after the newest reporting check-in started
+ * (`lastReportedRun`, that run's accept time, TASK-921) is one no check-in
+ * that reported has seen, so it's marked new; with no report yet, every one
+ * is. A reply that started a check-in is never later than that check-in's
+ * start, so it reads as seen once that check-in reports.
  */
-function repliesParagraph(replies: CheckInMessageInput['replies'], newestReport: Date | undefined): string {
+function repliesParagraph(replies: CheckInMessageInput['replies'], lastReportedRun: Date | null): string {
   if (replies.length === 0) return 'The person hasn’t replied on this task yet.';
   return ['What the person wrote to you about this task, oldest first. These are the person’s own words to you:',
     ...replies.slice(0, CHECK_IN_REPLIES).reverse().map(({ sentAt, text }) => {
-      const mark = newestReport === undefined || sentAt.getTime() > newestReport.getTime() ? ' (new since your last report)' : '';
+      const mark = lastReportedRun === null || sentAt.getTime() > lastReportedRun.getTime() ? ' (new since your last report)' : '';
       return `- ${startedAt(sentAt)}${mark}:\n${quoteLines(cut(text, ROUTINE_REPLY_MAX_CHARS), '  ')}`;
     }),
   ].join('\n');
@@ -190,7 +196,7 @@ export function renderCheckInMessage(input: CheckInMessageInput): string {
   const claimed = claimedLine(input.doneClaimed);
   const missed = missedLine(input.missesInARow);
   const steps = stepsParagraph(input.steps);
-  const replies = repliesParagraph(input.replies, input.reports[0]?.firedAt);
+  const replies = repliesParagraph(input.replies, input.lastReportedRun);
   return [
     opening(input.source), ...(claimed === null ? [] : [claimed]), ...(missed === null ? [] : [missed]), ...(steps === null ? [] : [steps]),
     notes, replies, recent, ...(input.updates ? [input.updates] : []), 'Work on the task now, then finish with one routine_report. Write its update and ask for the person in everyday words, with no tool names, ids or code.',

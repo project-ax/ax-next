@@ -25,7 +25,7 @@ async function fireWith(accepted:AcceptedDispatch,delivery:RepeatDelivery) {
   const invoke=vi.fn(async(_ctx:unknown,_input:unknown)=>{throw new Error('PRIVATE body from provider');});
   bus.registerService('agent:invoke','test',invoke);
   const finishDispatch=vi.fn(async(_input:unknown)=>true);
-  const fire=createFireRoutine({bus,pending:new Map(),store:{finishDispatch,bindDispatchConversation:async()=>{},recentReports:async()=>[],recentReplies:async()=>[],taskEventsForDispatch:async()=>[],lastCompletedRun:async()=>null},purgeAgent:async()=>{}});
+  const fire=createFireRoutine({bus,pending:new Map(),store:{finishDispatch,bindDispatchConversation:async()=>{},recentReports:async()=>[],lastReportedRun:async()=>null,recentReplies:async()=>[],taskEventsForDispatch:async()=>[],lastCompletedRun:async()=>null},purgeAgent:async()=>{}});
   const output=[process.stderr,process.stdout].map(stream=>vi.spyOn(stream,'write').mockImplementation(()=>true));
   try {
     const {renderedPrompt}=await fire(accepted,delivery);
