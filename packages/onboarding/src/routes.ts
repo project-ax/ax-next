@@ -21,6 +21,8 @@ import { runCompletionTransaction } from './completion-tx.js';
 export interface RouteRequest {
   readonly method: string;
   readonly path: string;
+  /** http-server's `HttpRequest.clientIp`; the only client address this plugin reads. */
+  readonly clientIp: string | undefined;
   readonly headers: Record<string, string>;
   readonly body: Buffer;
   readonly cookies: Record<string, string>;
@@ -108,14 +110,14 @@ export function createOnboardingRouteHandlers(deps: OnboardingRouteHandlerDeps) 
         return;
       }
 
-      // 2) Per-IP rate-limit.
+      // 2) Per-client-IP rate limit (http-server's `req.clientIp`).
       // Token-bucket consumes on every matched request, including the
       // successful claim. That's intentional on a single-use surface: after
       // the first successful claim, every subsequent /setup/claim returns 410
       // from the pre-completion gate (step 1) anyway, so the consumed-on-
       // success token has no observable effect. Keeps the rate-limit code
       // path simple — no conditional record-on-failure ceremony needed.
-      const rl = deps.rateLimit.check(req.headers, '/setup/claim');
+      const rl = deps.rateLimit.check(req.clientIp, '/setup/claim');
       if (rl !== null) {
         res.status(429).json({ error: 'rate-limited' });
         return;

@@ -3,9 +3,10 @@ import { reject, type Rejection } from '@ax/core';
 // ---------------------------------------------------------------------------
 // In-memory token bucket for /setup/* endpoints.
 //
-// Onboarding tightens the budget to 5 wrong attempts per minute per IP
-// because /setup/claim is a single-use surface — brute force on a 32-byte
-// token is the primary threat model.
+// Onboarding tightens the budget to 5 wrong attempts per minute per client
+// IP (http-server's `req.clientIp`; never `X-Forwarded-For` here) because
+// /setup/claim is a single-use surface — brute force on a 32-byte token is
+// the primary threat model.
 // ---------------------------------------------------------------------------
 
 export interface RateLimitConfig {
@@ -28,11 +29,6 @@ export interface RateLimitConfig {
    * sleeping.
    */
   now?: () => number;
-  /**
-   * Test seam — defaults to reading process.env.AX_TRUST_PROXY. Returning
-   * true makes the limiter key off x-forwarded-for; otherwise 'local'.
-   */
-  trustProxy?: () => boolean;
 }
 
 interface Bucket {
@@ -43,11 +39,12 @@ interface Bucket {
 
 export interface RateLimiter {
   /**
-   * Returns null if the request is allowed (and one token consumed); a
-   * Rejection otherwise. Header lookup is case-insensitive — the http-server
-   * already lowercases keys, so we only read the lowercased name.
+   * Counts one request on `path` against `clientIp`'s bucket: pass
+   * http-server's `req.clientIp`. `undefined` (the connection had no address)
+   * counts against one bucket shared by every such request. Returns null if
+   * the request is allowed (and one token consumed); a Rejection otherwise.
    */
-  check(headers: Record<string, string>, path: string): Rejection | null;
+  check(clientIp: string | undefined, path: string): Rejection | null;
   /** Test seam — clear all buckets between cases. */
   reset(): void;
 }
@@ -55,7 +52,6 @@ export interface RateLimiter {
 export function createRateLimiter(config: RateLimitConfig): RateLimiter {
   const buckets = new Map<string, Bucket>();
   const now = config.now ?? (() => Date.now());
-  const trustProxy = config.trustProxy ?? (() => process.env.AX_TRUST_PROXY === '1');
   const maxBuckets = config.maxBuckets ?? 10_000;
   const staleAfterMs = config.windowMs * 2;
 
@@ -88,10 +84,10 @@ export function createRateLimiter(config: RateLimitConfig): RateLimiter {
   };
 
   return {
-    check(headers, path) {
+    check(clientIp, path) {
       if (!config.matchPath(path)) return null;
 
-      const key = deriveKey(headers, trustProxy());
+      const key = deriveKey(clientIp);
       const t = now();
       sweepStale(t);
       let b = buckets.get(key);
@@ -121,19 +117,9 @@ export function createRateLimiter(config: RateLimitConfig): RateLimiter {
 }
 
 /**
- * Derive a bucket key from request headers. Exported for unit testing the
- * fallback behavior — production callers go through `check`.
+ * The bucket key: the client's IP (lowercased, so one IPv6 address written
+ * two ways is one bucket), or one shared `'local'` bucket when there is none.
  */
-export function deriveKey(
-  headers: Record<string, string>,
-  trustProxyEnabled: boolean,
-): string {
-  if (trustProxyEnabled) {
-    const xff = headers['x-forwarded-for'];
-    if (typeof xff === 'string' && xff.length > 0) {
-      const first = xff.split(',')[0]?.trim().toLowerCase();
-      if (first !== undefined && first.length > 0) return `ip:${first}`;
-    }
-  }
-  return 'local';
+function deriveKey(clientIp: string | undefined): string {
+  return clientIp === undefined ? 'local' : `ip:${clientIp.toLowerCase()}`;
 }
