@@ -130,8 +130,37 @@ describe("@ax/auth-better: Better Auth's rate limiter counts http-server's clien
       );
     }
     // No session: Better Auth's own 401. /change-password allows 3 per 10 s,
-    // and every request counts as the connection's address (127.0.0.1)
-    // whatever it wrote, so the 4th is 429.
+    // and every request lands in one bucket whatever it wrote, so the 4th is
+    // 429. Under vitest that bucket is 127.0.0.1 either way (the connection's
+    // address, and Better Auth's own test fallback), so this test proves the
+    // client's header is gone; test 2 proves http-server's address arrives.
+    expect(statuses).toEqual([401, 401, 401, 429]);
+  });
+
+  it('trust off: rotating other client-IP headers does not reset the auth rate limit either', async () => {
+    // better-auth is pinned exactly; this goes red if an upgrade starts
+    // reading one of these on its own, despite the ipAddressHeaders pin.
+    const statuses: number[] = [];
+    for (let i = 1; i <= 4; i++) {
+      statuses.push(
+        await statusOf(
+          fetch(`http://127.0.0.1:${port}/auth/change-email`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-requested-with': 'ax-admin',
+              'x-real-ip': `203.0.113.${i}`,
+              'cf-connecting-ip': `198.51.100.${i}`,
+              'true-client-ip': `192.0.2.${i}`,
+              'x-client-ip': `203.0.113.${i + 10}`,
+              forwarded: `for=198.51.100.${i + 10}`,
+            },
+            body: JSON.stringify({ newEmail: 'someone@example.com' }),
+          }),
+        ),
+      );
+    }
+    // /change-email allows 3 per 10 s; no session, so Better Auth's 401.
     expect(statuses).toEqual([401, 401, 401, 429]);
   });
 
