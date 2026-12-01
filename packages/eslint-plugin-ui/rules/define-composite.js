@@ -4,6 +4,48 @@ const UI_PACKAGE = '@project-ax/ui';
 
 /** `TaskReadingBlock` is a component name; `SPARK_W` and `formatWeek` are not. */
 const isComponentName = (n) => /^[A-Z]/.test(n) && /[a-z]/.test(n);
+const isUpper = (n) => /^[A-Z]/.test(n);
+
+const TS_WRAPPERS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression']);
+
+/** The expression under `as`, `satisfies` and `!`. */
+function unwrap(node) {
+  while (node && TS_WRAPPERS.has(node.type)) node = node.expression;
+  return node;
+}
+
+const COMPONENT_INITS = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'ClassExpression', 'CallExpression']);
+
+/**
+ * Is the exported binding `name`, initialized with `init`, a component? A mixed-case name always is.
+ * An all-caps one (`KPI`) is when it is made by a function, class or call; `SPARK_W = 96` is not.
+ */
+const isComponentBinding = (name, init) => isComponentName(name) || (isUpper(name) && COMPONENT_INITS.has(unwrap(init)?.type));
+
+/** Every identifier a destructuring pattern binds. */
+function patternNames(node, out = []) {
+  if (!node) return out;
+  switch (node.type) {
+    case 'Identifier':
+      out.push(node);
+      break;
+    case 'ObjectPattern':
+      for (const p of node.properties) patternNames(p.type === 'RestElement' ? p.argument : p.value, out);
+      break;
+    case 'ArrayPattern':
+      for (const e of node.elements) patternNames(e, out);
+      break;
+    case 'RestElement':
+      patternNames(node.argument, out);
+      break;
+    case 'AssignmentPattern':
+      patternNames(node.left, out);
+      break;
+    default:
+      break;
+  }
+  return out;
+}
 
 /** The string a node statically is, or undefined. */
 function staticString(node) {
@@ -44,16 +86,21 @@ export default {
     const calls = [];
     /** top-level `const` name -> its declarator */
     const topConsts = new Map();
+    /** top-level `let`/`var` name -> its declarator: never a composite, which is a `const` */
+    const topLets = new Map();
+    /** top-level function and class declaration names */
+    const topDecls = new Set();
     /** [exportedName, localName, node] for `export { … }` without a source */
     const listed = [];
 
     function checkConst(name, init, node) {
       const report = (messageId) => context.report({ node, messageId, data: { name } });
-      if (!init || init.type !== 'CallExpression' || init.callee.type !== 'Identifier' || !callees.has(init.callee.name)) {
+      const call = unwrap(init);
+      if (!call || call.type !== 'CallExpression' || call.callee.type !== 'Identifier' || !callees.has(call.callee.name)) {
         return report('useDefineComposite');
       }
-      const arg = init.arguments[0];
-      if (init.arguments.length !== 1 || arg.type !== 'ObjectExpression' || arg.properties.some((p) => p.type === 'SpreadElement')) {
+      const arg = unwrap(call.arguments[0]);
+      if (call.arguments.length !== 1 || arg.type !== 'ObjectExpression' || arg.properties.some((p) => p.type === 'SpreadElement')) {
         return report('staticDefinition');
       }
       if (staticString(prop(arg, 'name')?.value) !== name) return report('nameMismatch');
@@ -72,8 +119,12 @@ export default {
         calls.push(node);
       },
       'Program > VariableDeclaration'(node) {
-        if (node.kind !== 'const') return;
-        for (const d of node.declarations) if (d.id.type === 'Identifier') topConsts.set(d.id.name, d);
+        for (const d of node.declarations) {
+          if (d.id.type === 'Identifier') (node.kind === 'const' ? topConsts : topLets).set(d.id.name, d);
+        }
+      },
+      'Program > FunctionDeclaration, Program > ClassDeclaration'(node) {
+        if (node.id) topDecls.add(node.id.name);
       },
       ExportDefaultDeclaration(node) {
         if (inComposites) context.report({ node, messageId: 'namedExportsOnly' });
@@ -89,21 +140,36 @@ export default {
           for (const s of node.specifiers) {
             if (s.exportKind === 'type') continue;
             const exported = s.exported.name ?? s.exported.value;
-            if (isComponentName(exported)) listed.push([exported, s.local.name, s]);
+            // `export { Grid as default }` is a default export by another name.
+            if (exported === 'default') context.report({ node: s, messageId: 'namedExportsOnly' });
+            else if (isUpper(exported)) listed.push([exported, s.local.name, s]);
           }
         } else if (d.type === 'VariableDeclaration') {
           for (const decl of d.declarations) {
-            if (decl.id.type === 'Identifier' && isComponentName(decl.id.name)) checkConst(decl.id.name, decl.init, decl);
+            if (decl.id.type === 'Identifier') {
+              if (isComponentBinding(decl.id.name, decl.init)) checkConst(decl.id.name, decl.init, decl);
+            } else {
+              // A destructured export is never `defineComposite(…)`, so an uppercase name it binds is a plain export.
+              for (const id of patternNames(decl.id)) {
+                if (isUpper(id.name)) context.report({ node: id, messageId: 'useDefineComposite', data: { name: id.name } });
+              }
+            }
           }
-        } else if ((d.type === 'FunctionDeclaration' || d.type === 'ClassDeclaration') && d.id && isComponentName(d.id.name)) {
+        } else if ((d.type === 'FunctionDeclaration' || d.type === 'ClassDeclaration') && d.id && isUpper(d.id.name)) {
           context.report({ node: d, messageId: 'useDefineComposite', data: { name: d.id.name } });
         }
       },
       'Program:exit'() {
         for (const [exported, local, node] of listed) {
           const decl = topConsts.get(local);
-          if (decl) checkConst(exported, decl.init, node);
-          else context.report({ node, messageId: 'useDefineComposite', data: { name: exported } });
+          if (decl) {
+            if (isComponentBinding(exported, decl.init)) checkConst(exported, decl.init, node);
+            continue;
+          }
+          const other = topLets.get(local);
+          // A let/var all-caps constant passes; a function, class, mixed-case name or re-exported import is no composite.
+          if (other && !isComponentBinding(exported, other.init)) continue;
+          context.report({ node, messageId: 'useDefineComposite', data: { name: exported } });
         }
         if (inComposites) return;
         for (const c of calls) {
