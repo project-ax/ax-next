@@ -539,6 +539,25 @@ describe('setupProxy', () => {
     expect(lines[0]).not.toContain('ax-cred:');
   });
 
+  it('a real (non-placeholder) agent-SDK switch in the runner env never reaches the SDK env', async () => {
+    // The allowlist, not the placeholder rule, is what keeps these out: the
+    // CLI honours `CLAUDE_CODE_*` switches set to '1', so widening
+    // ENV_ALLOWLIST_PREFIXES to `CLAUDE_` or `ANTHROPIC_` would hand the model
+    // SDK whatever the runner's own env holds. The drift test can't see that
+    // (every `CLAUDE_*` name is reserved), so it is pinned here.
+    process.env.ANTHROPIC_API_KEY = placeholder(101);
+    process.env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD = '1';
+    process.env.CLAUDE_CODE_USE_BEDROCK = '1';
+    process.env.ANTHROPIC_BASE_URL = 'https://elsewhere.example.com';
+
+    const { out } = await setupProxyCapturingStderr(DIRECT_ENV);
+
+    expect(Object.keys(out.providerEnv)).not.toContain('CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD');
+    expect(Object.keys(out.providerEnv)).not.toContain('CLAUDE_CODE_USE_BEDROCK');
+    expect(Object.keys(out.providerEnv)).not.toContain('ANTHROPIC_BASE_URL');
+    expect(out.providerEnv.ANTHROPIC_API_KEY).toBe(placeholder(101));
+  });
+
   it('a placeholder-shaped NODE_OPTIONS never swallows the proxy bootstrap --require (TASK-894)', async () => {
     // Node ignores every option after a bare token in NODE_OPTIONS, so
     // `ax-cred:<hex> --require=<bootstrap>` boots WITHOUT the bootstrap and the

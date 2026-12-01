@@ -416,8 +416,11 @@ export async function setupProxy(env: RunnerEnv): Promise<ProxyStartup> {
       // took the name) is never used as the prefix. Node ignores every
       // option after a bare token in NODE_OPTIONS (measured on Node 24):
       // `ax-cred:<hex> --require=<bootstrap>` starts fine and never loads the
-      // bootstrap, so the SDK subprocess's fetch would silently skip the
-      // proxy.
+      // bootstrap, so a Node process the model's tools spawn from this env
+      // would silently skip the proxy. (The Claude Agent SDK itself deletes
+      // NODE_OPTIONS before it spawns its CLI, which runs on Bun and ignores
+      // it, so this matters for the Node children, e.g. the aisdk runner's
+      // Bash tool, rather than for the CLI.)
       const existing = inheritedNonPlaceholder('NODE_OPTIONS') ?? '';
       const requireFlag = `--require=${JSON.stringify(proxyBootstrapPath())}`;
       providerEnv.NODE_OPTIONS = existing.length > 0
