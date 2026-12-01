@@ -177,6 +177,14 @@ describe('content origin: HTML goes through prepareArtifactHtml', () => {
     expect(body).not.toMatch(/<iframe/i);
   });
 
+  it('asks the browser not to prefetch DNS for the page (Firefox honours it; Chromium and WebKit do not, so the transform cuts hint links too)', async () => {
+    const base = await start();
+    put('a', { bytes: enc('<!doctype html><title>t</title><a href="https://a.example/">a</a>') });
+    const r = await fetch(tokenUrl(base, 'a'), AS_FRAME);
+    expect(r.status).toBe(200);
+    expect(r.headers.get('x-dns-prefetch-control')).toBe('off');
+  });
+
   it('a page the transform refuses is a 422 with one fixed line, the base headers and the strict CSP; the log gets a reason code and nothing else', async () => {
     const base = await start();
     const MARK = 'SECRETPAGECONTENT';

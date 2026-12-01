@@ -26,13 +26,17 @@ import { linkBindingFor, verifyViewToken, type ViewTokenClaims } from './view-to
  *   in the URL is not cached and not sent onward as a Referer.
  * - HTML gets the strict CSP: no CSP-governed network (`connect-src 'none'`),
  *   no forms, and only the app, and this origin's own wrapper page, may frame
- *   it. CSP does not govern WebRTC, so the HTML is also
- *   rewritten (@ax/frame-guard `prepareArtifactHtml`, in a worker process of its
- *   own, not on this thread): child frames and declarative shadow roots are cut and a guard
- *   script that locks WebRTC goes first in `<head>`. A page it cannot rewrite
- *   safely (or one over MAX_HTML_TRANSFORM_BYTES) is a 422 with one fixed line
- *   of text; HTML is never served untransformed. Images get the sandboxing CSP, so an SVG opened
- *   on its own runs no script. Downloads are always octet-stream attachments.
+ *   it. CSP governs neither WebRTC nor the resource hints a `<link>` asks for
+ *   (dns-prefetch, preconnect and prerender: a lookup, a connection, in Chromium
+ *   a whole GET), so the HTML is also rewritten (@ax/frame-guard
+ *   `prepareArtifactHtml`, in a worker process of its own, not on this thread):
+ *   child frames, declarative shadow roots and hint links are cut, and a guard
+ *   script that locks WebRTC goes first in `<head>`. The page is also sent
+ *   `X-DNS-Prefetch-Control: off`, which only Firefox was seen to honour. A page
+ *   the rewrite cannot handle safely (or one over MAX_HTML_TRANSFORM_BYTES) is a
+ *   422 with one fixed line of text; HTML is never served untransformed. Images
+ *   get the sandboxing CSP, so an SVG opened on its own runs no script.
+ *   Downloads are always octet-stream attachments.
  * - HTML is only ever shown in a frame (TASK-1084). A document can always
  *   navigate itself (meta refresh, `location =`): there is no `navigate-to`, and
  *   the page's scripts must run, so no header on its own response stops that.
@@ -45,10 +49,13 @@ import { linkBindingFor, verifyViewToken, type ViewTokenClaims } from './view-to
  *   window that opened the tab), and the page in a frame with the app's sandbox.
  *   A browser that sends no `Sec-Fetch-Dest` gets the wrapper in the app's frame
  *   too, so its preview stays blank: closed, not open.
- *   One residual, stated plainly: the guard is an enumeration of the routes we
+ *   Two residuals, stated plainly. The guard is an enumeration of the routes we
  *   know about, so a browser API that makes a child frame or shadow root outside
- *   those entry points would get past it. The real fix for that is
- *   network-level (TASK-1065).
+ *   those entry points would get past it; the real fix for that is
+ *   network-level (TASK-1065). And a resource hint a script makes at run time
+ *   still reaches the network in Chromium and WebKit (in Chromium a prerender
+ *   is a whole GET): the cut reads only the markup, and no header stops it.
+ *   TASK-1085's known-gap tests pin that until a follow-up card closes it.
  * - Nothing logs the request path or the token. A line names the route
  *   pattern, the status and the failure's codes (TASK-1044).
  * - Every refusal to look something up (bad, forged, expired token; missing
@@ -596,6 +603,9 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
           'content-type': 'text/html; charset=utf-8',
           'content-security-policy': csp,
           'permissions-policy': HTML_PERMISSIONS_POLICY,
+          // Measured (TASK-1085): with it, Firefox 148 looks up neither a `<link rel=dns-prefetch>` (in the markup or
+          // made by a script) nor an anchor's href. Chromium 147 ignores it for every hint, WebKit 26.4 for preconnect.
+          'x-dns-prefetch-control': 'off',
           vary: 'Sec-Fetch-Dest',
         },
         body,
