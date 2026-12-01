@@ -113,8 +113,9 @@ export interface AuthBetterConfig {
    * uses to build OAuth redirect URIs and validate callbacks. Set this in
    * production so `redirect_uri` matches Google's configured callback
    * regardless of the inbound Host header. When omitted, better-auth
-   * re-resolves the base URL per request from the request origin (and logs
-   * a benign "Base URL could not be determined" warning at construction).
+   * re-resolves the base URL per request from the request origin (and, as
+   * it initializes, warns that the base URL isn't set: benign, and logged as
+   * a code-only `better-auth warn {}` line).
    * The `@ax/preset-k8s` wires this from `AX_PUBLIC_BASE_URL` when set.
    */
   baseURL?: string;
@@ -1013,10 +1014,11 @@ async function forwardToBetterAuth(
     webResponse = await sessionTokenALS.run(box, () => handle.current()(new Request(url, init)));
   } catch (err) {
     // Better Auth didn't answer. Either it failed before it routes (adapter
-    // init, base-URL or origin resolution), or an endpoint threw something
-    // that isn't an APIError: handler.ts's `onAPIError.onError` rethrows
-    // that, so better-call never writes it whole (TASK-1053). An endpoint's
-    // APIError never lands here: better-call answers it with its own status.
+    // init, base-URL or origin resolution), or an endpoint, hook or router
+    // middleware threw something that isn't an APIError: handler.ts's
+    // `onAPIError.onError` rethrows that, so better-call never writes it whole
+    // (TASK-1053). An APIError thrown once routing starts never lands here:
+    // Better Auth's dispatch or better-call answers it with its own status.
     //
     // The line names the route as registered, never the request path. Better
     // Auth mounts `GET /reset-password/:token`, so once `sendResetPassword` is

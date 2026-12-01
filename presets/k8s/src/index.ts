@@ -515,7 +515,7 @@ export interface K8sPresetConfig {
      * URIs and validate callbacks. The env loader sets this to the
      * AX_PUBLIC_BASE_URL origin when set, pinning `redirect_uri` to the
      * canonical host (so Google's configured callback matches) and
-     * silencing better-auth's "Base URL could not be determined" warning.
+     * silencing better-auth's "Base URL is not set" warning.
      */
     baseURL?: string;
     /**
@@ -2070,7 +2070,7 @@ export function loadK8sConfigFromEnv(
   //     origin better-auth uses for OAuth redirect_uri / callback
   //     validation, so a non-canonical inbound Host can't produce a
   //     redirect_uri that mismatches Google's allow-list, and silences
-  //     better-auth's startup "Base URL could not be determined" warning.
+  //     better-auth's startup "Base URL is not set" warning.
   //
   // Empty cfg is fine — auth-better falls through to its defaults
   // (7-day session, ['*'] trustedOrigins).
@@ -2113,7 +2113,7 @@ export function loadK8sConfigFromEnv(
     auth.trustedOrigins = [parsedPublicBaseUrl.origin];
     // Same origin pins better-auth's baseURL so OAuth redirect_uri is the
     // canonical public host (not whatever Host header arrives) and the
-    // construction-time "Base URL could not be determined" warning is
+    // startup "Base URL is not set" warning is
     // silenced. better-auth wants a bare origin, so reuse `.origin`.
     auth.baseURL = parsedPublicBaseUrl.origin;
   }

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import type { Kysely } from 'kysely';
 import { createBetterAuthHandler, type HandlerHandle } from '../handler.js';
 import type { AuthBetterDatabase } from '../migrations.js';
@@ -13,10 +13,6 @@ describe('better-auth handler wrapper', () => {
 
   beforeEach(() => {
     handle = createBetterAuthHandler({ database: stubDb, providers: [] });
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
   });
 
   it('returns a current handler that is a function', () => {

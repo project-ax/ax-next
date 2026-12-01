@@ -452,16 +452,20 @@ function build(input: HandlerInput): BuiltHandler {
     logger: {
       log: (level, message, ...args) => writeBetterAuthLine(level, [message, ...args]),
     },
-    // `onAPIError`: it runs for every endpoint error except a redirect, in
-    // place of Better Auth's default logging (the router's `onError` in
-    // `better-auth/dist/api/index.mjs`). Better Auth calls it without
-    // awaiting, so it stays synchronous. It always rethrows: better-call
-    // answers an APIError itself, with its own status and body, and anything
-    // else leaves `auth.handler` for `forwardToBetterAuth`'s code-only catch
-    // (plugin.ts), so better-call never writes `# SERVER_ERROR:` with the
-    // whole error (`better-call/dist/router.mjs`). A 5xx APIError gets one
-    // line first: Better Auth's default logged those, and that line is how an
-    // operator learns sign-in is failing on the server side.
+    // `onAPIError`: the router's `onError` (`better-auth/dist/api/index.mjs`)
+    // calls it, in place of Better Auth's default logging, for every error
+    // that escapes endpoint dispatch, except a redirect: anything that isn't
+    // an APIError, and an APIError from a before hook, the origin check or
+    // body parsing. An endpoint's own APIError never gets here: Better Auth's
+    // dispatch answers it (`dist/api/dispatch.mjs`), and a server failure is
+    // usually logged through `logger` above before it is thrown. Better Auth
+    // calls this without awaiting, so it stays synchronous. It always
+    // rethrows: better-call answers an APIError itself, with its own status
+    // and body, and anything else leaves `auth.handler` for
+    // `forwardToBetterAuth`'s code-only catch (plugin.ts), so better-call
+    // never writes `# SERVER_ERROR:` with the whole error
+    // (`better-call/dist/router.mjs`). A 5xx APIError gets one code-only line
+    // first, so one that does arrive (a before hook's) isn't silent.
     onAPIError: {
       onError: (err: unknown): never => {
         if (isServerAPIError(err)) writeBetterAuthLine('error', [err]);
