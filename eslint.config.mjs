@@ -319,6 +319,12 @@ export default tseslint.config(
     // no-internal-imports is on for Radix, @project-ax/ui internals and the
     // shadcn modules replaced so far (alert, skeleton, empty — S3); its
     // `uiModules` list widens per area as S4–S6 replace each shadcn primitive.
+    // custom-section, composites-only-preset and define-composite are on in
+    // full (S2c, the composites escape hatch): CustomSection takes a static
+    // reason and exactly one composite, ax- preset classes appear only inside
+    // src/composites/, and every composite is a defineComposite. Only
+    // composites-only-preset has violations to freeze (hand-written ax-*
+    // classes in src/index.css). src/composites/ has its own block below.
     // Each switch-on adds its rule to the root `lint:ui:suppress` script and
     // regenerates eslint-suppressions.json. See
     // docs/superpowers/plans/2026-11-24-project-ax-ui-roadmap.md.
@@ -334,6 +340,33 @@ export default tseslint.config(
       // Radix, @project-ax/ui internals, and the shadcn modules S3 replaced.
       // Widens per area in S4–S6 (spinner stays: whole-page boot + in-button).
       'ax-ui/no-internal-imports': ['error', { uiModules: ['alert', 'skeleton', 'empty', 'badge', 'card'] }],
+      'ax-ui/custom-section': 'error',
+      'ax-ui/composites-only-preset': 'error',
+      'ax-ui/define-composite': 'error',
+    },
+  },
+  {
+    // Composites (src/composites/) are where channel-web writes Tailwind,
+    // through the restricted preset (@project-ax/ui/tailwind-preset); raw
+    // elements and className are how they apply it, so those two rules are
+    // off here. style, arbitrary values and the three S2c rules
+    // (custom-section, composites-only-preset, define-composite) are
+    // inherited from the block above.
+    //
+    // The import ban runs at full scope here, because composites use only
+    // public exports (spec section 9). Its options are written `{}` on purpose:
+    // flat config keeps an earlier block's options when a later one gives only
+    // a severity, so a bare 'error' would keep the page-side `uiModules` list.
+    //
+    // The ax-ui plugin comes from the block above; don't declare it again.
+    // Keep this `files` glob different from the block above: the ratchet
+    // (scripts/ui-suppressions-ratchet.mjs) reads that one block only.
+    files: ['packages/channel-web/src/composites/**/*.tsx'],
+    ignores: ['**/__tests__/**', '**/*.test.tsx'],
+    rules: {
+      'ax-ui/no-classname': 'off',
+      'ax-ui/no-raw-elements': 'off',
+      'ax-ui/no-internal-imports': ['error', {}],
     },
   },
 );
