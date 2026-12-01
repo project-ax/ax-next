@@ -430,8 +430,9 @@ that grows forever.
   run was accepted with, the same one its check-in message came from
   (TASK-908).
 - **The variable part** goes in the check-in message: the agent's notes, the
-  person's replies (the last 20), the last three updates, and any updates from
-  other apps. App updates are fenced and labelled as outside content.
+  person's replies (the last 20), the last three updates (only from check-ins
+  that started after the person last cleared the notes, TASK-921), and any
+  updates from other apps. App updates are fenced and labelled as outside content.
 - **Left out of PR 1 (TASK-908).** `routine_list` already carries task state
   (TASK-907), so the agent answers "how's the support queue?" with one call.
   Land the list below only if transcripts show agents need it. **In ordinary
@@ -787,7 +788,10 @@ suggest a short body for known apps.
   through a ticket could persist that way, so notes are visible and clearable
   on the task page and outward actions stay held. Clearing holds against a
   check-in already running: one that started before the clear still reports,
-  but can’t put notes back (TASK-910). Updates from other apps are fenced as
+  but can’t put notes back (TASK-910). Nor does its report, or any earlier one, come back:
+  a check-in message lists only the reports of check-ins that started after the
+  clear, and replies those earlier check-ins saw still read as seen (TASK-921).
+  The task page still shows every report. Updates from other apps are fenced as
   outside content in the message and never reach the system prompt.
   Steps (TASK-948) are one line of up to 200 characters, at most 50 per task, refused with invisible or broken characters, a combining mark with nothing to draw on, or more than 8 marks on one character before they're stored (TASK-957), and labelled in the check-in message by who wrote them, a label the agent can't set. The message and the brief both say the agent's own steps are its plan, not the person's instructions: it follows one only when it serves what the person asked for, and removes one that asks for something they didn't, saying so in its update.
   A person can reword or delete any step on the task page (TASK-949), so an agent step injected through a ticket can be cleared. A step the person added (or reworded) is labelled theirs in the check-in message, and the brief says so; the agent can tick it but can’t reword or remove it. Deleting a step is not a block-list: a check-in already running can add the same text back, and so can any later check-in that re-reads the same source (the ticket the step came from, say), since nothing remembers the delete. The step comes back labelled the agent's, and deleting it again clears it. Duplicating a task (TASK-953) carries its steps into the copy, unticked and still labelled by who wrote them, so an injected step stays visible and deletable there too, and the copy stays paused until a person resumes it.
@@ -1175,3 +1179,4 @@ view-only sharing of a task and an "Also ask" list.
 | 2026-11-02 | Implemented (TASK-1026) | Webhook signatures are paste-the-secret only. A saved secret (or a setting saved earlier) turns checks on; the host verifies Stripe, Slack and Zendesk by their timestamped protocols and everything else by an HMAC-SHA256 of the body in any header. The app picker and header/algorithm/prefix fields are gone from the task form, routine editor and agent tools. |
 | 2026-11-03 | Implemented (TASK-1027) | Signature settings saved before TASK-1026 are parsed and ignored: a saved secret is the only switch, so a task that kept one without a secret now accepts unsigned updates like any task without a secret. Stored settings aren't rewritten (queued updates and receipts parse and hash them), and agents still can't send one. |
 | 2026-11-06 | Implemented (TASK-1050) | A Repeat run that an app update started gets the update's eventId and received time in its first message, never its content, and reads it in full with routine_read_update: only in that open run, for the routine's current owner, framed as outside content, at most 1 MB. The content stays out of the user turn because memory learns from user turns and never from tool results. A prompt that names payload fields keeps exactly its rendered text and gets no note. |
+| 2026-12-01 | Implemented (TASK-921) | A clear also keeps earlier reports out of the check-in message: it lists only the reports of check-ins that started after the person last cleared the notes, and one that started in the same instant counts as before. Replies those earlier check-ins saw still read as seen. The task page still shows every report. |
