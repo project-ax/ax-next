@@ -25,21 +25,30 @@ import { linkBindingFor, verifyViewToken, type ViewTokenClaims } from './view-to
  * - Every response says nosniff, private no-store and no-referrer, so the token
  *   in the URL is not cached and not sent onward as a Referer.
  * - HTML gets the strict CSP: no CSP-governed network (`connect-src 'none'`),
- *   no forms, and only the app may frame it. CSP does not govern WebRTC, so the HTML is also
+ *   no forms, and only the app, and this origin's own wrapper page, may frame
+ *   it. CSP does not govern WebRTC, so the HTML is also
  *   rewritten (@ax/frame-guard `prepareArtifactHtml`, in a worker process of its
  *   own, not on this thread): child frames and declarative shadow roots are cut and a guard
  *   script that locks WebRTC goes first in `<head>`. A page it cannot rewrite
  *   safely (or one over MAX_HTML_TRANSFORM_BYTES) is a 422 with one fixed line
  *   of text; HTML is never served untransformed. Images get the sandboxing CSP, so an SVG opened
  *   on its own runs no script. Downloads are always octet-stream attachments.
- *   Two residuals, stated plainly (artifacts-webrtc-hostile.browser.test.ts
- *   has the `known gap` tests): the guard is an enumeration of the routes we
- *   know about, so a browser API that makes a child frame or shadow root
- *   outside those entry points would get past it; and a page opened top-level
- *   on /v/ can navigate itself away (meta refresh, `location =`) to a document
- *   with no guard. Inside the app's frame the app's `frame-src` and the
- *   sandbox refuse that; a header cannot stop it, because it is the page's own
- *   navigation. The real fix is network-level (TASK-1065).
+ * - HTML is only ever shown in a frame (TASK-1084). A document can always
+ *   navigate itself (meta refresh, `location =`): there is no `navigate-to`, and
+ *   the page's scripts must run, so no header on its own response stops that.
+ *   But a framed document's navigation answers to its parent's `frame-src`, and
+ *   in the app that is the app shell's. A request the browser does not mark as
+ *   a frame (`Sec-Fetch-Dest: iframe`, which a page's script cannot set), a tab
+ *   opened on the URL above all, gets a wrapper page instead: no script, a
+ *   `frame-src` that allows only this page's own URL, `frame-ancestors 'none'`,
+ *   `Cross-Origin-Opener-Policy: same-origin` (so the page cannot message a
+ *   window that opened the tab), and the page in a frame with the app's sandbox.
+ *   A browser that sends no `Sec-Fetch-Dest` gets the wrapper in the app's frame
+ *   too, so its preview stays blank: closed, not open.
+ *   One residual, stated plainly: the guard is an enumeration of the routes we
+ *   know about, so a browser API that makes a child frame or shadow root outside
+ *   those entry points would get past it. The real fix for that is
+ *   network-level (TASK-1065).
  * - Nothing logs the request path or the token. A line names the route
  *   pattern, the status and the failure's codes (TASK-1044).
  * - Every refusal to look something up (bad, forged, expired token; missing
@@ -70,7 +79,10 @@ export interface ServedArtifact {
 export interface ContentOriginOptions {
   host: string;
   port: number;
-  /** What URLs are minted under. Defaults to `http://127.0.0.1:<bound port>` (tests). */
+  /**
+   * What URLs are minted under, and the origin the wrapper page's `frame-src` names (never the request's Host).
+   * Defaults to `http://127.0.0.1:<bound port>` (tests).
+   */
   publicOrigin?: string;
   /** The app origins allowed to frame HTML (`frame-ancestors`). */
   frameAncestors: string[];
@@ -104,9 +116,10 @@ const PLUGIN_NAME = '@ax/attachments';
 
 const IMAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 /**
- * Sent with HTML. The app's iframe already says the same in its `allow`
- * attribute. This covers a page opened on its own, where only the header can.
- * Chromium enforces it; other engines ignore it quietly.
+ * Sent with HTML: the page, and the wrapper page a tab gets. The app's iframe,
+ * and the wrapper's, already say the same in their `allow` attribute; the
+ * header covers a document opened on its own (the wrapper, in a tab), where only
+ * the header can. Chromium enforces it; other engines ignore it quietly.
  */
 const HTML_PERMISSIONS_POLICY = 'camera=(), microphone=(), display-capture=(), geolocation=()';
 const DOWNLOAD_CSP = "default-src 'none'; sandbox";
@@ -120,11 +133,59 @@ function htmlCsp(frameAncestors: readonly string[]): string {
     "font-src 'self'",
     "connect-src 'none'",
     "form-action 'none'",
-    `frame-ancestors ${frameAncestors.join(' ')}`,
-    // Ruling R8: a /v/ URL opened top-level (not in our iframe) still runs in
-    // an opaque origin, so two artifacts never share storage on this origin.
+    // `'self'` is for this origin's wrapper page (TASK-1084). Nothing else here
+    // is an HTML document with a real origin: pages are sandboxed, and the rest
+    // is an image, a download or text.
+    `frame-ancestors ${frameAncestors.join(' ')} 'self'`,
+    // Ruling R8: the page runs in an opaque origin whoever frames it (the app,
+    // the wrapper page, or an embedder that forgot the attribute), so two
+    // artifacts never share storage on this origin.
     'sandbox allow-scripts allow-downloads',
   ].join('; ');
+}
+
+/** The wrapper's frame gets the app's sandbox: `IFRAME_SANDBOX` in channel-web's ArtifactPreview.tsx, restated (no cross-plugin import). */
+const WRAPPER_FRAME_SANDBOX = 'allow-scripts allow-downloads';
+/** ...and the app's `allow`: `UNTRUSTED_FRAME_ALLOW` in channel-web's visual-doc.ts, restated (no cross-plugin import). */
+const WRAPPER_FRAME_ALLOW = "camera 'none'; microphone 'none'; display-capture 'none'; geolocation 'none'";
+/**
+ * Added to the page's URL by the wrapper's frame. The origin ignores it (and so does CSP path matching); it makes
+ * the frame's URL differ from the wrapper's, so no browser rule against a frame of its parent's own URL can stop it.
+ */
+const WRAPPER_FRAME_QUERY = '?frame';
+/** The wrapper's one style block: the frame fills the tab. */
+const WRAPPER_CSS = 'html,body{margin:0;height:100%}iframe{display:block;border:0;width:100%;height:100%}';
+/** What a view token is made of (`verifyViewToken` admits nothing else). The wrapper puts one in a header and an attribute. */
+const VIEW_TOKEN_CHARS = /^[A-Za-z0-9._-]+$/;
+
+/**
+ * What a request for an HTML view gets when the browser does not say it is for a frame, a tab above all
+ * (TASK-1084): a page of the origin's own with no script and nothing of the artifact, that frames the page's own
+ * URL with the app's sandbox, under a CSP whose `frame-src` allows that URL and nothing else. The page's own
+ * navigation answers to that `frame-src`, so it can go nowhere but where it is. `contentOrigin` is the origin's
+ * configured URL, never the request's Host.
+ */
+export function topLevelWrapper(contentOrigin: string, token: string): { csp: string; html: string } {
+  if (!VIEW_TOKEN_CHARS.test(token)) {
+    throw new Error('content origin: a view token with unexpected characters reached the wrapper page');
+  }
+  const csp = [
+    "default-src 'none'",
+    // Its own fixed block. Nothing of the agent's is in this document, so a hash would protect nothing, and one
+    // that stopped matching would fail quietly (an unstyled frame).
+    "style-src 'unsafe-inline'",
+    `frame-src ${contentOrigin}/v/${token}`,
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+  const html =
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Artifact</title>' +
+    `<style>${WRAPPER_CSS}</style></head><body>` +
+    `<iframe src="/v/${token}${WRAPPER_FRAME_QUERY}" sandbox="${WRAPPER_FRAME_SANDBOX}" allow="${WRAPPER_FRAME_ALLOW}" ` +
+    'referrerpolicy="no-referrer" title="Artifact"></iframe></body></html>';
+  return { csp, html };
 }
 
 /**
@@ -441,8 +502,14 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
     return pending;
   }
 
+  /**
+   * This origin's URL, as minted URLs name it: what the wrapper page's `frame-src` allows. Set once the
+   * listener is bound (a default needs the port), before any request can arrive.
+   */
+  let selfOrigin = '';
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    // Read nothing else from the request: not its cookies, not its query.
+    // Read nothing else from the request but Sec-Fetch-Dest (the HTML branch): not its cookies, not its query.
     if (req.method !== 'GET') {
       sendText(res, 405, 'method not allowed', { allow: 'GET' });
       return;
@@ -481,11 +548,41 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
       return;
     }
     if (served.preview === 'html') {
+      // A document can always navigate itself, and no header on its own response stops that, but a framed
+      // document's navigation answers to its parent's `frame-src`. So a page is only ever shown in a frame, the
+      // app's or this wrapper's, and anything the browser does not mark as a frame (a missing header included)
+      // gets the wrapper. Here, after the lookup, a bad token or a page that is gone is the same 404 for a tab;
+      // before the transform, a tab never costs the worker anything (its frame's request does).
+      const dest = req.headers['sec-fetch-dest'];
+      if (dest !== 'iframe') {
+        // Which kind of request got the wrapper, so a blank preview can be told from a tab: a fixed word, never the
+        // header's own value (a page chooses nothing of it, but a log line is no place for a header) or the token.
+        o.logger?.debug('artifacts_content_origin_wrapper', {
+          dest: dest === undefined ? 'absent' : dest === 'document' ? 'document' : 'other',
+        });
+        const wrapper = topLevelWrapper(selfOrigin, matched.token);
+        send(
+          res,
+          200,
+          {
+            'content-type': 'text/html; charset=utf-8',
+            'content-security-policy': wrapper.csp,
+            'permissions-policy': HTML_PERMISSIONS_POLICY,
+            'cross-origin-opener-policy': 'same-origin',
+            vary: 'Sec-Fetch-Dest',
+          },
+          wrapper.html,
+        );
+        return;
+      }
       const prepared = await prepareHtml(served);
       if ('refusal' in prepared) {
         logRefusal(matched.route, new HtmlRefusal(prepared.refusal));
         // The download CSP (no script, sandboxed) though the body is plain text: belt and braces.
-        sendText(res, 422, REFUSAL_BODIES[REFUSALS[prepared.refusal].line], { 'content-security-policy': DOWNLOAD_CSP });
+        sendText(res, 422, REFUSAL_BODIES[REFUSALS[prepared.refusal].line], {
+          'content-security-policy': DOWNLOAD_CSP,
+          vary: 'Sec-Fetch-Dest',
+        });
         return;
       }
       // The viewer's look, when it asked for one, is one fixed `<style>` block (theme.ts). It goes onto the
@@ -495,7 +592,12 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
       send(
         res,
         200,
-        { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': csp, 'permissions-policy': HTML_PERMISSIONS_POLICY },
+        {
+          'content-type': 'text/html; charset=utf-8',
+          'content-security-policy': csp,
+          'permissions-policy': HTML_PERMISSIONS_POLICY,
+          vary: 'Sec-Fetch-Dest',
+        },
         body,
       );
       return;
@@ -544,10 +646,22 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
   srv.on('error', (err) => logFailure('*', 500, err));
 
   const bound = (srv.address() as AddressInfo).port;
-  const url = (o.publicOrigin ?? `http://127.0.0.1:${bound}`).replace(/\/$/, '');
+  selfOrigin = (o.publicOrigin ?? `http://127.0.0.1:${bound}`).replace(/\/$/, '');
+  // Browsers send Sec-Fetch-Dest only to secure origins (https, and loopback by the spec's "potentially
+  // trustworthy" rule). Plain http anywhere else gets no header, so every HTML view falls to the wrapper and its
+  // frame's request carries no `iframe` either: HTML previews there are blank. It fails closed (TASK-1084), but
+  // an operator should be told why.
+  const selfUrl = new URL(selfOrigin);
+  if (
+    selfUrl.protocol === 'http:' &&
+    !['127.0.0.1', 'localhost', '[::1]', '::1'].includes(selfUrl.hostname) &&
+    !selfUrl.hostname.endsWith('.localhost')
+  ) {
+    o.logger?.warn('artifacts_content_origin_insecure_public_origin', { origin: selfOrigin });
+  }
 
   return {
-    url,
+    url: selfOrigin,
     close: async () => {
       await new Promise<void>((resolve) => {
         srv.close(() => resolve());
