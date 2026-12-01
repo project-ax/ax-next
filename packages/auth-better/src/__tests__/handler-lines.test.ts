@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Kysely } from 'kysely';
+// The real class: only 'better-auth' itself is mocked, not its subpaths.
+import { APIError } from 'better-auth/api';
 import type { AuthBetterDatabase } from '../migrations.js';
 import { captureOutput } from './support/capture-output.js';
 
@@ -8,6 +10,11 @@ import { captureOutput } from './support/capture-output.js';
 // failure's codes (`faultLogFields`), never the error whole, its message or
 // its stack. A message can quote the input it failed on: the rebuild input
 // holds client secrets, and a pg message can name a host or user.
+//
+// The same goes for what Better Auth writes through the two options handler.ts
+// hands it, `logger` and `onAPIError`, which are called here straight from the
+// options the mock captured. better-auth-lines.test.ts drives them through the
+// real Better Auth.
 //
 // No Docker: better-auth is mocked, so nothing touches a database. This is its
 // own file because the module mock would break the files that use the real
@@ -91,6 +98,90 @@ describe('@ax/auth-better: handler.ts writes codes, never the error (TASK-1053)'
       },
     ]);
     for (const text of ['PRIVATE-MESSAGE', 'alice@example.com']) {
+      expect(output.join(''), text).not.toContain(text);
+    }
+  });
+});
+
+/** The value `run` throws, compared by identity. `undefined` when it returns. */
+function thrownBy(run: () => unknown): unknown {
+  try {
+    run();
+  } catch (err) {
+    return err;
+  }
+  return undefined;
+}
+
+type BuiltOptions = {
+  onAPIError?: { onError?: (err: unknown) => unknown };
+  logger?: { log?: (level: string, message: unknown, ...args: unknown[]) => void };
+};
+
+/**
+ * The options handed to betterAuth() by a freshly built handler. Each test
+ * asserts its own option is there, so a missing one is an assertion failure in
+ * that test alone, never a TypeError in both.
+ */
+function builtOptions(): BuiltOptions {
+  createBetterAuthHandler({ database: stubDb, providers: [] });
+  return mock.configs.at(-1) as BuiltOptions;
+}
+
+describe('@ax/auth-better: what Better Auth writes through handler.ts (TASK-1053)', () => {
+  it('onAPIError.onError rethrows every error unchanged and writes one code-only line for a 5xx APIError', async () => {
+    const onError = builtOptions().onAPIError?.onError;
+    expect(onError, 'onAPIError.onError').toBeTypeOf('function');
+    const cause = Object.assign(new Error('PRIVATE-MESSAGE alice@example.com'), { code: '57P01' });
+    const serverError = new APIError('INTERNAL_SERVER_ERROR', {
+      code: 'FAILED_TO_GET_SESSION',
+      message: 'PRIVATE-MESSAGE alice@example.com',
+      cause,
+    });
+    const clientError = new APIError('BAD_REQUEST', {
+      code: 'INVALID_TOKEN',
+      message: 'PRIVATE-MESSAGE alice@example.com',
+    });
+    const plain = Object.assign(new Error('PRIVATE-MESSAGE alice@example.com'), { code: '57P01' });
+    const { result, output, betterAuthLines } = await captureOutput(async () =>
+      [serverError, clientError, plain].map((err) => thrownBy(() => onError!(err)) === err),
+    );
+    expect(result).toEqual([true, true, true]);
+    expect(betterAuthLines).toEqual([
+      {
+        via: 'stderr',
+        line: '[ax/auth-better] better-auth error {"code":"FAILED_TO_GET_SESSION","causeCode":"57P01","name":"APIError","causeName":"Error"}\n',
+      },
+    ]);
+    for (const text of ['PRIVATE-MESSAGE', 'alice@example.com']) {
+      expect(output.join(''), text).not.toContain(text);
+    }
+  });
+
+  it("logger.log writes the level and an Error's codes, never the message or another argument", async () => {
+    const log = builtOptions().logger?.log;
+    expect(log, 'logger.log').toBeTypeOf('function');
+    const { output, betterAuthLines } = await captureOutput(async () => {
+      log!('error', 'Invalid callbackURL: https://evil.example/?email=alice@example.com');
+      log!('warn', 'OAuth provider not found', { providerId: 'PRIVATE-MESSAGE' });
+      log!(
+        'error',
+        'Failed to parse state',
+        Object.assign(new Error('PRIVATE-MESSAGE alice@example.com'), {
+          code: 'state_mismatch',
+          details: { state: '<STATE-MARKER>' },
+        }),
+      );
+      // Better Auth sometimes passes the Error as the message itself.
+      log!('error', Object.assign(new Error('PRIVATE-MESSAGE alice@example.com'), { code: 'ECONNRESET' }));
+    });
+    expect(betterAuthLines.map(({ line }) => line)).toEqual([
+      '[ax/auth-better] better-auth error {}\n',
+      '[ax/auth-better] better-auth warn {}\n',
+      '[ax/auth-better] better-auth error {"code":"state_mismatch","name":"Error"}\n',
+      '[ax/auth-better] better-auth error {"code":"ECONNRESET","name":"Error"}\n',
+    ]);
+    for (const text of ['PRIVATE-MESSAGE', 'alice@example.com', 'evil.example', 'STATE-MARKER']) {
       expect(output.join(''), text).not.toContain(text);
     }
   });

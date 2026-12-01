@@ -1012,11 +1012,11 @@ async function forwardToBetterAuth(
   try {
     webResponse = await sessionTokenALS.run(box, () => handle.current()(new Request(url, init)));
   } catch (err) {
-    // The request failed before Better Auth could answer it: Better Auth
-    // failing before it routes (adapter init, base-URL or origin resolution).
-    // An endpoint's own error never lands here, because Better Auth's router
-    // answers it itself (an APIError with its own status, anything else with
-    // a 500).
+    // Better Auth didn't answer. Either it failed before it routes (adapter
+    // init, base-URL or origin resolution), or an endpoint threw something
+    // that isn't an APIError: handler.ts's `onAPIError.onError` rethrows
+    // that, so better-call never writes it whole (TASK-1053). An endpoint's
+    // APIError never lands here: better-call answers it with its own status.
     //
     // The line names the route as registered, never the request path. Better
     // Auth mounts `GET /reset-password/:token`, so once `sendResetPassword` is

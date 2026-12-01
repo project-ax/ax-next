@@ -1,7 +1,7 @@
 import { betterAuth } from 'better-auth';
 import type { BetterAuthPlugin } from 'better-auth';
 import type { Kysely } from 'kysely';
-import { faultLogFields } from '@ax/core';
+import { faultLogFields, type FaultLogFields } from '@ax/core';
 import type { AuthBetterDatabase } from './migrations.js';
 import { createIdentityGate } from './identity-gate.js';
 import { sessionTokenALS } from './session-bridge.js';
@@ -29,6 +29,61 @@ const refuseMalformedHost: BetterAuthPlugin = {
     return { response: Response.json({ error: 'malformed-host' }, { status: 400 }) };
   },
 };
+
+/** An APIError's `body.code` (`FAILED_TO_GET_SESSION`): an identifier, never prose. */
+const API_ERROR_CODE_RE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+/**
+ * The codes of the first Error among a Better Auth log call's message and
+ * arguments, or `{}` when there is none. An APIError's identifier-shaped
+ * `body.code` comes first: `faultLogFields` doesn't read it, and it is the
+ * code an APIError carries. Never the message, another argument or an error's
+ * `details`. Never throws.
+ */
+function betterAuthFaultFields(values: readonly unknown[]): FaultLogFields {
+  let err: unknown;
+  try {
+    err = values.find((value) => value instanceof Error);
+  } catch {
+    return {};
+  }
+  if (err === undefined) return {};
+  return { ...apiErrorBodyCode(err), ...faultLogFields(err) };
+}
+
+/** `{ code }` from an APIError's identifier-shaped `body.code`, else `{}`. Never throws. */
+function apiErrorBodyCode(err: unknown): FaultLogFields {
+  try {
+    if (!(err instanceof Error) || err.name !== 'APIError') return {};
+    const code = (err as { body?: { code?: unknown } }).body?.code;
+    return typeof code === 'string' && API_ERROR_CODE_RE.test(code) ? { code } : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * An APIError answered with a 5xx. Recognized by its name, better-call's own
+ * fallback (`isAPIError`), so product code imports nothing from
+ * `better-auth/api`. A numeric `statusCode` also covers an APIError built
+ * with a number (`new APIError(500)`). Never throws.
+ */
+function isServerAPIError(err: unknown): boolean {
+  try {
+    if (!(err instanceof Error) || err.name !== 'APIError') return false;
+    const { statusCode } = err as { statusCode?: unknown };
+    return typeof statusCode === 'number' && statusCode >= 500;
+  } catch {
+    return false;
+  }
+}
+
+/** One line for one Better Auth log call: its level and an Error's codes. */
+function writeBetterAuthLine(level: string, values: readonly unknown[]): void {
+  process.stderr.write(
+    `[ax/auth-better] better-auth ${level} ${JSON.stringify(betterAuthFaultFields(values))}\n`,
+  );
+}
 
 /**
  * Provider-row shape consumed by the handler factory. Mirrors the row
@@ -219,9 +274,10 @@ function build(input: HandlerInput): BuiltHandler {
     // from http-server's `req.protocol` — `X-Forwarded-Proto` counts only
     // when proxy trust is on (`AX_TRUST_PROXY`) — and the Host header when
     // well-formed; better-auth ≥1.6 reads `request.url`'s origin, not the
-    // bare `Host` header). In that unset case better-auth logs a
-    // construction-time "Base URL could not be determined" warning — it's
-    // benign because per-request resolution covers it; setting baseURL
+    // bare `Host` header). In that unset case Better Auth warns, as it
+    // initializes, that the base URL isn't set. It's benign, because
+    // per-request resolution covers it, and it reaches the log as a code-only
+    // `better-auth warn {}` line (see `logger` below). Setting baseURL
     // silences it AND makes redirect_uri robust.
     ...(input.baseURL !== undefined ? { baseURL: input.baseURL } : {}),
     // `trustedOrigins` bounds which origins better-auth honors for
@@ -385,6 +441,33 @@ function build(input: HandlerInput): BuiltHandler {
     },
     // Runs after the limiter above, so a refused malformed Host still counts.
     plugins: [refuseMalformedHost],
+    // What Better Auth writes about a failure reaches our log as codes only
+    // (TASK-1053).
+    //
+    // `logger`: Better Auth's messages can quote the request (`Invalid
+    // callbackURL: ${url}`), and its errors can carry request fields as
+    // properties (a failed callback's `StateError.details.state`). So a line
+    // is the level plus an Error's codes, and `{}` when there is no Error. No
+    // `level`: the default threshold, warn, is the one wanted.
+    logger: {
+      log: (level, message, ...args) => writeBetterAuthLine(level, [message, ...args]),
+    },
+    // `onAPIError`: it runs for every endpoint error except a redirect, in
+    // place of Better Auth's default logging (the router's `onError` in
+    // `better-auth/dist/api/index.mjs`). Better Auth calls it without
+    // awaiting, so it stays synchronous. It always rethrows: better-call
+    // answers an APIError itself, with its own status and body, and anything
+    // else leaves `auth.handler` for `forwardToBetterAuth`'s code-only catch
+    // (plugin.ts), so better-call never writes `# SERVER_ERROR:` with the
+    // whole error (`better-call/dist/router.mjs`). A 5xx APIError gets one
+    // line first: Better Auth's default logged those, and that line is how an
+    // operator learns sign-in is failing on the server side.
+    onAPIError: {
+      onError: (err: unknown): never => {
+        if (isServerAPIError(err)) writeBetterAuthLine('error', [err]);
+        throw err;
+      },
+    },
   });
 
   // better-auth eagerly resolves its database adapter inside the

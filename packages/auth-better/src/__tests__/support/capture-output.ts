@@ -1,11 +1,25 @@
 import { format } from 'node:util';
 import { vi } from 'vitest';
 
+/** A captured line, tagged with the channel it went to. */
+type TaggedLine = { via: 'stderr' | 'stdout' | 'console'; line: string };
+
+/** What Better Auth writes through handler.ts's `logger` starts with this. */
+const BETTER_AUTH_PREFIX = '[ax/auth-better] better-auth ';
+
 export interface Captured {
   /** Every write, from every channel, one entry per write. */
   output: string[];
-  /** The auth-better lines, each tagged with the channel it went to. */
-  authLines: Array<{ via: 'stderr' | 'stdout' | 'console'; line: string }>;
+  /**
+   * auth-better's own lines, the ones it writes about itself. Never a line
+   * Better Auth wrote through handler.ts's logger: those are in
+   * `betterAuthLines`. A rebuild's Better Auth warning is written after
+   * `betterAuth()` returns, so it could otherwise land in an exact
+   * `authLines` assertion, depending on timing (TASK-1053).
+   */
+  authLines: TaggedLine[];
+  /** What Better Auth wrote through handler.ts's `logger` (TASK-1053). */
+  betterAuthLines: TaggedLine[];
 }
 
 /**
@@ -16,10 +30,12 @@ export interface Captured {
  */
 export async function captureOutput<T>(run: () => Promise<T>): Promise<{ result: T } & Captured> {
   const output: string[] = [];
-  const authLines: Captured['authLines'] = [];
-  const push = (via: 'stderr' | 'stdout' | 'console', text: string): void => {
+  const authLines: TaggedLine[] = [];
+  const betterAuthLines: TaggedLine[] = [];
+  const push = (via: TaggedLine['via'], text: string): void => {
     output.push(text);
-    if (text.startsWith('[ax/auth-better]')) authLines.push({ via, line: text });
+    if (text.startsWith(BETTER_AUTH_PREFIX)) betterAuthLines.push({ via, line: text });
+    else if (text.startsWith('[ax/auth-better]')) authLines.push({ via, line: text });
   };
   const recordTo = (via: 'stderr' | 'stdout') =>
     ((chunk: unknown) => {
@@ -36,7 +52,7 @@ export async function captureOutput<T>(run: () => Promise<T>): Promise<{ result:
     ),
   ];
   try {
-    return { result: await run(), output, authLines };
+    return { result: await run(), output, authLines, betterAuthLines };
   } finally {
     for (const spy of spies) spy.mockRestore();
   }
