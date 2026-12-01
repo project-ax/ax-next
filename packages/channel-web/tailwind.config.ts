@@ -4,7 +4,8 @@ import animate from 'tailwindcss-animate';
 
 const config: Config = {
   darkMode: ['selector', '[data-theme="dark"]'],
-  content: ['./index.html', './src/**/*.{ts,tsx}'],
+  // Composites compile only through the restricted preset (tailwind.composites.config.ts).
+  content: ['./index.html', './src/**/*.{ts,tsx}', '!./src/composites/**'],
   theme: {
     extend: {
       fontFamily: {
