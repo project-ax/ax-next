@@ -35,9 +35,9 @@
 // Ordering contract: main.ts spreads buildInstructionFilesEnv() right after
 // ...buildBundledSkillsEnv(), which is after ...proxyStartup.providerEnv, so
 // it is part of the same non-negotiable FLOOR. The var is not in
-// proxy-startup's ENV_ALLOWLIST, but a credential slot whose value is an
-// `ax-cred:` placeholder rides through under any name; the placement makes
-// sure such a slot can't switch the loading back on.
+// proxy-startup's ENV_ALLOWLIST, and since TASK-894 proxy-startup also drops a
+// credential placeholder under any CLAUDE* name; the placement is the second
+// layer, so such a slot still can't switch the loading back on.
 // ---------------------------------------------------------------------------
 
 /**
