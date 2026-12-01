@@ -53,8 +53,9 @@ import { linkBindingFor, verifyViewToken, type ViewTokenClaims } from './view-to
  *   know about, so a browser API that makes a child frame or shadow root outside
  *   those entry points would get past it; the real fix for that is
  *   network-level (TASK-1065). And a resource hint a script makes at run time
- *   still reaches the network in Chromium and WebKit (in Chromium a prerender
- *   is a whole GET): the cut reads only the markup, and no header stops it.
+ *   still reaches the network: measured in Chromium 147 for all three (a
+ *   prerender is a whole GET) and in Playwright's WebKit 26.4 for preconnect.
+ *   The cut reads only the markup, and no header stops it.
  *   TASK-1085's known-gap tests pin that until a follow-up card closes it.
  * - Nothing logs the request path or the token. A line names the route
  *   pattern, the status and the failure's codes (TASK-1044).
@@ -354,9 +355,12 @@ const BASE_HEADERS = {
 } as const;
 
 /**
- * What a connection gets when Node gives up on it before it has a whole request
- * to answer: one fixed answer with the base headers (Node's own answers skip
- * them), then the socket is closed.
+ * What a connection gets when Node gives up on it (`clientError`): one fixed
+ * answer with the base headers (Node's own answers skip them), then the socket
+ * is closed. Usually there is no request yet to answer. The one exception is a
+ * request whose headers were answered but whose body never finished in
+ * REQUEST_TIMEOUT_MS: the 408 then lands after that answer, on the sender's own
+ * connection only (it did with the 400 too).
  *
  * - A request timeout (`ERR_HTTP_REQUEST_TIMEOUT`: a request not all in on time,
  *   its headers within HEADERS_TIMEOUT_MS or the whole of it within
