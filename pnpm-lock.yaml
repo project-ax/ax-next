@@ -1100,6 +1100,9 @@ importers:
       '@ax/core':
         specifier: workspace:*
         version: link:../core
+      '@ax/sandbox-protocol':
+        specifier: workspace:*
+        version: link:../sandbox-protocol
       '@ax/skills-parser':
         specifier: workspace:*
         version: link:../skills-parser

@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@ax/core": "workspace:*",
+    "@ax/sandbox-protocol": "workspace:*",
     "@ax/skills-parser": "workspace:*",
     "ipaddr.js": "2.4.0",
     "kysely": "0.28.17",

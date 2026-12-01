@@ -5,7 +5,11 @@ import {
   CapabilitiesSchema,
   CapabilitiesWriteSchema,
 } from '../types.js';
-import { validateCapabilities, validateCapabilitiesForWrite } from '../store.js';
+import {
+  reservedCredentialNameMessage,
+  validateCapabilities,
+  validateCapabilitiesForWrite,
+} from '../store.js';
 
 // TASK-945. Connector capability lists are bounded on WRITE only
 // (`connectors:upsert`, `connectors:install-authored`). The read schema also
@@ -207,5 +211,75 @@ describe('services: cross-service checks at save (A4)', () => {
   it('a clean set saves', () => {
     expect(validateCapabilitiesForWrite({ ...base(), services: [svc('db', [5432]), svc('cache', [6379])] }).services)
       .toHaveLength(2);
+  });
+});
+
+// TASK-894. A credential slot's name is the env var its `ax-cred:<hex>`
+// placeholder rides under in the sandbox. A name the sandbox, the runner, the
+// agent SDK or a loader owns is refused at save. Read stays lenient (TASK-712):
+// a row stored before this rule must still open, so its owner can rename the
+// slot. The bus-level funnel test lives in authored-hooks.test.ts.
+describe('reserved credential names are refused at save only (TASK-894)', () => {
+  const apiKey = (slot: string) => ({ ...base(), credentials: [{ slot, kind: 'api-key' }] });
+  const oauth = (slot: string) => ({
+    ...base(),
+    mcpServers: [server],
+    credentials: [{ slot, kind: 'oauth', server: 'srv' }],
+  });
+  const refusal = (value: unknown): PluginError => {
+    try {
+      validateCapabilitiesForWrite(value);
+    } catch (err) {
+      return err as PluginError;
+    }
+    throw new Error('expected a refusal');
+  };
+
+  // `https_proxy`: `connectors:upsert` checks no slot grammar, so a mixed-case
+  // name must still hit the rule.
+  it.each(['NODE_OPTIONS', 'CLAUDE_CODE_USE_BEDROCK', 'GIT_TOKEN', 'https_proxy'])(
+    'validateCapabilitiesForWrite refuses a reserved credential name (%s), and validateCapabilities (read) still returns the stored row',
+    (name) => {
+      const err = refusal(apiKey(name));
+      expect(err).toBeInstanceOf(PluginError);
+      expect(err.code).toBe('invalid-payload');
+      expect(err.message).toBe(reservedCredentialNameMessage(name));
+      expect(validateCapabilities(apiKey(name)).credentials).toEqual([{ slot: name, kind: 'api-key' }]);
+    },
+  );
+
+  // Every slot kind becomes an env name in the sandbox, not just api-key.
+  it('refuses a reserved OAuth slot name too', () => {
+    const err = refusal(oauth('CLAUDE_CODE_OAUTH_TOKEN'));
+    expect(err.code).toBe('invalid-payload');
+    expect(err.message).toBe(reservedCredentialNameMessage('CLAUDE_CODE_OAUTH_TOKEN'));
+  });
+
+  // `HEADER_<hex>` and `OAUTH_CLIENT_SECRET` (api-key) and `MCP_OAUTH` (oauth)
+  // are the names the connector editors mint; a provider key name is exempt.
+  it.each(['LINEAR_API_KEY', 'ANTHROPIC_API_KEY', 'HEADER_0123456789ABCDEF0123456789ABCDEF', 'OAUTH_CLIENT_SECRET'])(
+    'saves %s',
+    (name) => {
+      expect(validateCapabilitiesForWrite(apiKey(name)).credentials).toEqual([{ slot: name, kind: 'api-key' }]);
+    },
+  );
+  it('saves the OAuth slot name the directory mints', () => {
+    expect(validateCapabilitiesForWrite(oauth('MCP_OAUTH')).credentials).toHaveLength(1);
+  });
+
+  it('echoes a plain env-var name in the refusal', () => {
+    expect(reservedCredentialNameMessage('https_proxy').startsWith('"https_proxy" is reserved')).toBe(true);
+  });
+
+  it('never echoes a slot name that is not a plain env-var name', () => {
+    const hostile = 'NODE_OPTIONS\n<b>x</b>';
+    const message = reservedCredentialNameMessage(hostile);
+    expect(message.startsWith('A credential name is reserved')).toBe(true);
+    expect(message).not.toContain('<b>');
+    expect(message).not.toContain('\n');
+    // One over the 64-char bound: not echoed either, not even in part.
+    expect(reservedCredentialNameMessage(`NODE_${'A'.repeat(60)}`).startsWith('A credential name is reserved')).toBe(true);
+    // The funnel hands the raw slot to the same message.
+    expect(refusal(apiKey(hostile)).message).toBe(message);
   });
 });
