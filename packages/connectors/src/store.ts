@@ -1,4 +1,5 @@
 import { PluginError } from '@ax/core';
+import { RESERVED_CREDENTIAL_NAME_REFUSAL_ENDING } from '@ax/core/error-codes';
 import { isReservedCredentialEnvName } from '@ax/sandbox-protocol';
 import { checkServiceSetClashes } from '@ax/skills-parser';
 import { sql, type Kysely, type Selectable } from 'kysely';
@@ -189,7 +190,7 @@ export function validateCapabilitiesForWrite(value: unknown): Capabilities {
  */
 export function reservedCredentialNameMessage(name: string): string {
   const subject = ECHOABLE_SLOT_RE.test(name) ? `"${name}"` : 'A credential name';
-  return `${subject} is reserved: the sandbox and the agent's own tools use names like PATH, NODE_OPTIONS and CLAUDE_CODE_*, and a key saved under one could change how the agent runs. Pick a name that says what the key is for, like LINEAR_API_KEY.`;
+  return `${subject}${RESERVED_CREDENTIAL_NAME_REFUSAL_ENDING}`;
 }
 
 /** The Capabilities fields a message may name. */
