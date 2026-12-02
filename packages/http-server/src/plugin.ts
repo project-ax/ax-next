@@ -9,7 +9,7 @@ import {
   type AgentContext,
 } from '@ax/core';
 import { BodyTooLargeError, readBodyCapped } from './body.js';
-import { resolveClientIp, trustedProxyHops } from './client-ip.js';
+import { describeProxyTrust, resolveClientIp, trustedProxyHops } from './client-ip.js';
 import { Router } from './router.js';
 import {
   assertKeyLength,
@@ -133,7 +133,7 @@ export function createHttpServerPlugin(
   };
 
   const allowedOrigins = opts.allowedOrigins ?? [];
-  // Read per request, not once at boot: tests flip AX_TRUST_PROXY between requests.
+  // Read per request: tests flip AX_TRUST_PROXY between requests. startAdmission() reads it once more, only for the boot line.
   const trustedHops = (): number => trustedProxyHops(process.env.AX_TRUST_PROXY);
 
   const fireRequest = async (
@@ -340,6 +340,7 @@ export function createHttpServerPlugin(
       process.stderr.write(
         `[ax/http-server] listening on http://${opts.host}:${boundPort}\n`,
       );
+      process.stderr.write(`[ax/http-server] ${describeProxyTrust(process.env.AX_TRUST_PROXY)}\n`);
     },
     stopAdmission() {
       stopAdmitting();
