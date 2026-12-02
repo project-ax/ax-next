@@ -777,8 +777,9 @@ describeIfHelm('ax-next chart: proxy trust (TASK-1279)', () => {
     expect(policies.map((p) => p.metadata?.name)).toContain('ax-test-ax-next-host-network');
     expect(policies.some((p) => ((p.spec?.policyTypes ?? []) as string[]).includes('Ingress'))).toBe(true);
 
-    // Read the public listener's number and name from the rendered container,
-    // so a renamed or renumbered port can't slip past the checks below.
+    // Read the public listener's port name from the rendered container, so a
+    // renamed port can't slip past the checks below. (A renumbered port fails
+    // here instead: no container port 9090.)
     type ContainerPort = { name?: string; containerPort?: number };
     const containers = (host?.spec?.template?.spec?.containers ?? []) as Array<{ ports?: ContainerPort[] }>;
     const publicPort = containers.flatMap((c) => c.ports ?? []).find((p) => p.containerPort === 9090);

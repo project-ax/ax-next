@@ -2222,7 +2222,7 @@ Two rules, and both are about trust:
 
    That "host's namespace" part matters: every pod in the `ax-next` namespace
    can reach the public port directly, so with trust on, any of them could
-   pick its own address. Today the host is the only workload there. Keep it
+   pick its own address. Today the host is the only long-running workload there. Keep it
    that way — anything else you add to that namespace (an in-cluster database,
    an ingress controller) is inside the trust boundary.
 2. **The number must be exact.** Too low and everyone counts as the load
@@ -2241,8 +2241,9 @@ reached the pod. If you see `WARNING: proxy trust: off`, it did, but it isn't a
 whole number from 1 to 99, so the host ignored it. If you see no `proxy trust`
 line at all, either the pod has been up long enough for the line to scroll out
 of `kubectl logs` (check the pod's first lines in Cloud Logging), or the image
-predates this line. Upgrade the image: the very oldest ones read
-`AX_TRUST_PROXY` as a yes/no where only `1` means on, so `2` quietly means off.
+predates this line. Images built before 2026-12-01 (#1282) ignore `2`, so
+upgrade the image. Don't set `1` on those images instead: their "on" trusts
+the leftmost `X-Forwarded-For` entry, which the client writes.
 
 **Upgrading an existing deployment.** The install above passes
 `gke-values.yaml` first, so the next upgrade picks this up. Upgrades that pass

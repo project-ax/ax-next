@@ -198,8 +198,8 @@ spec:
             # @ax/http-server on every request, not by the preset loader (see
             # env-shape's EXTERNAL_READERS). Empty or 0 (bare or quoted)
             # renders nothing, which is off. gke-values.yaml sets 2 for
-            # Google's load balancer. The `ne` sits inside `with` so a nil
-            # value never reaches toString.
+            # Google's load balancer. `with` drops nil, "", 0 and false
+            # first; the `ne` then catches a quoted "0".
             {{- with .Values.http.trustedProxyHops }}
             {{- if ne (toString .) "0" }}
             - name: AX_TRUST_PROXY
