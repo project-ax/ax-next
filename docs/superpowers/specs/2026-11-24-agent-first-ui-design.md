@@ -205,7 +205,7 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 
 | Pattern | Replaces (examples) |
 |---|---|
-| `AppShell` + `Sidebar`, `NavSection`, `NavItem`, `Header`, `Footer` | Workspace frame and AdminShell; four "active row" styles (SidebarRow, Button `navigation`/`settings-nav`, SidebarChats `ROW`, RailRow) → one. |
+| `AppShell` + `Sidebar`, `NavSection`, `NavItem`, `Header`, `Footer` | Workspace frame and AdminShell; four "active row" styles (SidebarRow, Button `navigation`/`settings-nav`, SidebarChats `ROW`, RailRow) → one. `Header` and `Footer` are `Sidebar`'s `header` and `footer` slots, not separate exports. `NavTrigger` opens the compact drawer. |
 | `PageHeader` | `title`, `description?`, `back?`, `status?`, `primaryAction?`, `help?`. Replaces WorkspaceHeader, AdminPaneHeader, SettingsActions portal, Tasks/Task/Agent/Settings headers, three back-nav styles. |
 | `Section` | `title`, `description?`, `action?`, `collapsible?`, `scope?` (§6.3 rule 9). Replaces hand-rolled h2 blocks, settings CardHeaders, SettingsDisclosure, SectionLabel/SectionHeader variants. |
 | `List` + `ListRow` | `leading`, `title`, `meta`, `trailing`, `description`, `onOpen`, `menu`, `expandable`, `density`. List owns dividers. Replaces ~20 row implementations (DecisionRow header, TaskItem, LinkRow, ApprovalRow, ToolRow, SettingsRow, SettingsDetailRow, SkillRow, Sites rows, AuthProviders li, AgentToggleRow, RoleCard, AwaitingReview…) and three divider methods. |
