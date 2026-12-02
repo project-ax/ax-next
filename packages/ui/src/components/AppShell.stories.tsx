@@ -11,7 +11,7 @@ import { Sidebar } from './Sidebar.js';
 import { Text } from './Text.js';
 
 // The frame is the whole viewport, so no Storybook padding around it. The compact stories carry the `phone` tag: the
-// screenshot runner renders those at a phone width, where NavTrigger's md:ax-hidden doesn't hide it.
+// screenshot runner renders those at a phone width, the width a compact frame stands for.
 const meta = {
   title: 'Components/AppShell',
   parameters: { layout: 'fullscreen' },

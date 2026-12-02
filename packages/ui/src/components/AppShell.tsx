@@ -108,8 +108,10 @@ export function NavTrigger({ label }: NavTriggerProps) {
   const shell = useContext(ShellContext);
   if (!shell?.compact) return null;
   return (
-    // md:ax-hidden covers the one paint between the viewport crossing md and the app re-rendering with compact=false.
-    <span className="ax-inline-flex md:ax-hidden">
+    // Renders only while `compact` (the null above), so no `md:` display variant hides it here. S2c's composites cascade
+    // guard (channel-web/src/__tests__/composites-css.test.ts) is why: a composite re-emitting a display class would
+    // override any such variant in ui.css.
+    <span className="ax-inline-flex">
       <Dialog.Trigger asChild>
         {/* data-nav-trigger is public: channel-web's focus restores find the trigger by it after a remount
             (lib/focus-when-ready.ts NAV_TRIGGER_ATTR). Keep the two strings in step. */}

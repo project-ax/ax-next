@@ -748,9 +748,6 @@
     }
 }
 @media (min-width: 768px) {
-    .md\:ax-hidden {
-        display: none
-    }
     .md\:ax-min-h-none {
         min-height: var(--ax-space-none)
     }
