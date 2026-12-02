@@ -187,6 +187,8 @@ afterEach(() => {
     next file on a desktop-or-compact viewport it never asked for.
   */
   clearViewport();
+  // A failed assertion must not leave a stored rail or panel for the next case.
+  localStorage.clear();
 });
 
 describe('the workspace shell below md', () => {
@@ -222,6 +224,33 @@ describe('the workspace shell below md', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Tasks/ }));
 
     await waitFor(() => expect(nav.isConnected).toBe(false));
+  });
+
+  it('opens the full nav in the drawer even when the desktop rail is collapsed', async () => {
+    /*
+      The rail preference is a desktop choice. The drawer always shows the full
+      nav: the icon rail's children in a full-width drawer would be a cramped
+      copy, and its "Search chats" would call a collapse toggle the drawer does
+      not have — a dead control.
+    */
+    localStorage.setItem('ax-workspace-sidebar-collapsed', 'true');
+    setViewport(true);
+    renderShell();
+    expect(await screen.findByText('Nothing is waiting on you.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+    const nav = await screen.findByRole('navigation', { name: 'Workspace' });
+
+    // The expanded rows: Tasks carries its visible text (the rail's icon button
+    // has only a name), and the chat list's search is the expanded "Search".
+    expect(within(nav).getByText('Tasks')).toBeTruthy();
+    expect(await within(nav).findByRole('button', { name: 'Search' })).toBeTruthy();
+    expect(within(nav).queryByRole('button', { name: 'Search chats' })).toBeNull();
+    // No collapse toggle in the drawer, either way round.
+    expect(screen.queryByRole('button', { name: 'Show sidebar' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Hide sidebar' })).toBeNull();
+    // The desktop preference is untouched, so a wider window brings the rail back.
+    expect(localStorage.getItem('ax-workspace-sidebar-collapsed')).toBe('true');
   });
 
   it('above md the nav is still the inline column it always was', async () => {
