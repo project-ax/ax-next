@@ -2189,6 +2189,63 @@ serve:
 After this, `/chat` callers need `Authorization: Bearer $SERVE_TOKEN`. (The
 token's in a Secret, not your values/shell history — same posture as the DB DSN.)
 
+### Proxy trust: count people, not the load balancer
+
+Google's load balancer adds two addresses to `X-Forwarded-For`: the person's,
+then its own. `gke-values.yaml` tells the host so with
+`http.trustedProxyHops: 2` (the pod sees `AX_TRUST_PROXY=2`). The person is the
+2nd entry from the right. Anything further left was written by their own
+browser or proxy, so the host never looks at it.
+
+What this turns on:
+
+- Sign-in rate limits count each person. Without it, people share a limit with
+  everyone else on the same Google front end.
+- The sign-in cookie gets `Secure` (the scheme comes from the load balancer's
+  `X-Forwarded-Proto`).
+- Sign-in sessions record the person's address (an IPv6 address as its /64)
+  instead of the front end's.
+- If `onboarding.publicBaseUrl` isn't set, sign-in builds `https://` callback
+  URLs instead of `http://` ones.
+
+Two rules, and both are about trust:
+
+1. **The load balancer must be the only way in.** Anyone who can reach the
+   public port around it can write their own `X-Forwarded-For` and pick their
+   own address. The chart's NetworkPolicy admits the public port only from
+   `networkPolicies.lbHealthCheckCidrs` and the host's namespace, and the
+   cluster has to enforce NetworkPolicies (Autopilot always does; a Standard
+   cluster needs `--enable-dataplane-v2`, see [Step M1](#step-m1--create-the-standard-cluster)).
+   Never turn this on for kind or a port-forward.
+2. **The number must be exact.** Too low and everyone counts as the load
+   balancer. Too high and anyone can pick their own address. Another proxy in
+   front of Google's adds its own entries, so count it too.
+
+Check it after the install:
+
+```bash
+kubectl logs -n ax-next deploy/ax-next-host | grep 'proxy trust'
+# [ax/http-server] proxy trust: on, 2 hops (AX_TRUST_PROXY=2)
+```
+
+If you see `proxy trust: off (AX_TRUST_PROXY not set)`, the setting never
+reached the pod. If you see `WARNING: proxy trust: off`, it did, but it isn't a
+whole number from 1 to 99, so the host ignored it.
+
+**Upgrading an existing deployment.** The install above passes
+`gke-values.yaml` first, so the next upgrade picks this up. Upgrades that pass
+only your own values file (say, one saved from `helm get values`) or use
+`--reuse-values` don't read `gke-values.yaml`. For those, add this to that file:
+
+```yaml
+http:
+  trustedProxyHops: 2
+```
+
+or pass `--set http.trustedProxyHops=2`. If your values set `AX_TRUST_PROXY`
+under `host.env`, delete that entry: `host.env` renders last and would win. To
+turn it off again, set `http.trustedProxyHops: 0`.
+
 ### Apps connector bridge (optional)
 
 Skip this unless you run an **apps platform**: a separate service where agents
@@ -2489,6 +2546,8 @@ kubectl get managedcertificate ax-next-content-cert -n ax-next   # Status: Activ
 - [ ] `https://$DOMAIN/setup` returns **410 Gone** after the wizard (one-shot).
 - [ ] No `level >= warn` host logs (the kind-only gVisor-disabled warning should
       be **absent** here — you're actually running gVisor).
+- [ ] The host log says `proxy trust: on, 2 hops`
+      ([Proxy trust](#proxy-trust-count-people-not-the-load-balancer)).
 - [ ] `bash deploy/gke/backups.sh status` exits 0, and one restore drill has passed
       and been written in the drill log
       ([Backups and disaster recovery](#backups-and-disaster-recovery-do-not-skip)).
