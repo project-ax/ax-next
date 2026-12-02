@@ -2,9 +2,13 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
-// GHSA-g3hv-75wg-m249 (minimatch < 11.0.1, globparts ReDoS) and
-// GHSA-3g3m-2fjr-6pw4 (glob 9.0.0–14.0.1, AbortSignal bypass) are fixed only in
-// new majors, so they sit in pnpm.auditConfig.ignoreGhsas. That is only
+// GHSA-g3hv-75wg-m249 (minimatch < 11.0.1, globparts ReDoS),
+// GHSA-c859-jr93-m5j4 (minimatch 7.4.0–11.0.7, escape() output over-matches)
+// and GHSA-3g3m-2fjr-6pw4 (glob 9.0.0–14.0.1, AbortSignal bypass) are fixed only
+// in new majors, so they sit in pnpm.auditConfig.ignoreGhsas. minimatch 11 is
+// an API rewrite (no makeRe/AST), so forcing it onto eslint's 10.x and glob
+// 10's 9.x is not a safe override; and none of those 9.x/10.x consumers calls
+// minimatch.escape() (glob 10 only re-exports it). That is only
 // acceptable while both stay dev tooling: today minimatch arrives through
 // eslint and glob through testcontainers' archiver. If a production dependency
 // ever starts pulling either in, the exception stops being harmless — fail here
