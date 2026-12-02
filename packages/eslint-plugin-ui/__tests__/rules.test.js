@@ -95,6 +95,18 @@ tester.run('no-raw-elements', plugin.rules['no-raw-elements'], {
   ],
   invalid: [
     { code: 'const a = <div />;', errors: [{ message: /Stack/ }] },
+    { code: 'const a = <aside />;', errors: [{ message: /Sidebar/ }] },
+    { code: 'const a = <main />;', errors: [{ message: /AppShell/ }] },
+    { code: 'const a = <footer />;', errors: [{ message: /Sidebar/ }] },
+    // div's message also names AppShell, so /AppShell/ alone can't tell it from main's; this pins each frame tag's own text.
+    {
+      code: 'const a = <main><aside /><footer /></main>;',
+      errors: [
+        { message: /Use AppShell from/ },
+        { message: /Use Sidebar from/ },
+        { message: /Use Sidebar \(its footer slot\) from/ },
+      ],
+    },
     { code: 'const a = <p>hi</p>;', errors: [{ message: /Text/ }] },
     { code: 'const a = <h2>hi</h2>;', errors: [{ message: /Section/ }] },
     { code: 'const a = <button />;', errors: [{ message: /IconButton/ }] },
