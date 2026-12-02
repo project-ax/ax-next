@@ -18,7 +18,8 @@ import {
   MessageSquare,
 } from 'lucide-react';
 import { useState } from 'react';
-import { Button } from '@/components/ui/button';
+import { Sidebar, Button } from '@project-ax/ui';
+import { Button as ShadButton } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { AdminNavItem } from './AdminNavItem';
 import { cn } from '@/lib/utils';
@@ -104,27 +105,25 @@ export function AdminSidebar({ activeTab, isAdmin, onTabChange, onBack, backLabe
     setPreviousTab(activeTab);
     setExpanded(adminActive);
   }
+  const backName = backLabel.charAt(0).toUpperCase() + backLabel.slice(1);
   return (
-    <aside className="flex h-full w-full md:w-[220px] shrink-0 flex-col border-r border-border bg-background p-4 font-sans">
-      <Button type="button" variant="ghost" className="shrink-0 justify-start px-0" onClick={onBack} aria-label={`Back to ${backLabel}`}>
-        <ArrowLeft aria-hidden="true" />
-        <span className="capitalize">{backLabel}</span>
-      </Button>
-      <nav aria-label="Settings" className="min-h-0 flex-1 overflow-y-auto pt-6">
-        <p className="mb-6 text-sm font-medium">Settings</p>
-        <NavSection items={USER_NAV} activeTab={activeTab} onTabChange={onTabChange} />
-        {isAdmin && <Collapsible open={expanded} onOpenChange={setExpanded} className="mt-8">
-          <CollapsibleTrigger asChild>
-            <Button type="button" variant="ghost" className="group mb-2 w-full justify-between px-0">
-              <span>Administration</span>
-              <ChevronDown aria-hidden="true" className={cn('transition-transform', !expanded && '-rotate-90')} />
-            </Button>
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <NavSection items={ADMIN_NAV} activeTab={activeTab} onTabChange={onTabChange} />
-          </CollapsibleContent>
-        </Collapsible>}
-      </nav>
-    </aside>
+    <Sidebar
+      label="Settings"
+      header={<Button intent="quiet" icon={ArrowLeft} aria-label={`Back to ${backLabel}`} onClick={onBack}>{backName}</Button>}
+    >
+      <p className="mb-6 text-sm font-medium">Settings</p>
+      <NavSection items={USER_NAV} activeTab={activeTab} onTabChange={onTabChange} />
+      {isAdmin && <Collapsible open={expanded} onOpenChange={setExpanded} className="mt-8">
+        <CollapsibleTrigger asChild>
+          <ShadButton type="button" variant="ghost" className="group mb-2 w-full justify-between px-0">
+            <span>Administration</span>
+            <ChevronDown aria-hidden="true" className={cn('transition-transform', !expanded && '-rotate-90')} />
+          </ShadButton>
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <NavSection items={ADMIN_NAV} activeTab={activeTab} onTabChange={onTabChange} />
+        </CollapsibleContent>
+      </Collapsible>}
+    </Sidebar>
   );
 }

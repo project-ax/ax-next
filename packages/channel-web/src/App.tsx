@@ -610,14 +610,12 @@ const AppContent = ({
           the question rather than adding a keydown listener.
         */}
         {adminSettingsOpen ? (
-          <div className="flex h-screen bg-background font-sans text-foreground">
-            <AdminShell
-              isAdmin={user.role === 'admin'}
-              onClose={closeAdminSettings}
-              backLabel="workspace"
-              initialTab={adminSettingsTab}
-            />
-          </div>
+          <AdminShell
+            isAdmin={user.role === 'admin'}
+            onClose={closeAdminSettings}
+            backLabel="workspace"
+            initialTab={adminSettingsTab}
+          />
         ) : (
           <WorkspaceShell
             onOpenAdminSettings={(tab?: AdminTabId) => {
