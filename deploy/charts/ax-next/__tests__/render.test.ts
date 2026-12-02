@@ -747,6 +747,7 @@ describeIfHelm('ax-next chart: proxy trust (TASK-1279)', () => {
     ['kind-dev-values.yaml', [], ['-f', KIND_VALUES]],
     ['gke-values.yaml', [{ name: 'AX_TRUST_PROXY', value: '2' }], GKE],
     ['gke-values.yaml turned back off with 0', [], [...GKE, '--set', 'http.trustedProxyHops=0']],
+    ['gke-values.yaml turned back off with a quoted "0"', [], [...GKE, '--set-string', 'http.trustedProxyHops=0']],
   ];
 
   it.each(RENDERS)('%s: AX_TRUST_PROXY renders as %j', (_label, expected, args) => {
@@ -776,15 +777,24 @@ describeIfHelm('ax-next chart: proxy trust (TASK-1279)', () => {
     expect(policies.map((p) => p.metadata?.name)).toContain('ax-test-ax-next-host-network');
     expect(policies.some((p) => ((p.spec?.policyTypes ?? []) as string[]).includes('Ingress'))).toBe(true);
 
+    // Read the public listener's number and name from the rendered container,
+    // so a renamed or renumbered port can't slip past the checks below.
+    type ContainerPort = { name?: string; containerPort?: number };
+    const containers = (host?.spec?.template?.spec?.containers ?? []) as Array<{ ports?: ContainerPort[] }>;
+    const publicPort = containers.flatMap((c) => c.ports ?? []).find((p) => p.containerPort === 9090);
+    expect(publicPort?.name).toBeTruthy();
+    const portNumber = publicPort!.containerPort!;
+    const portName = publicPort!.name!;
+
     type Rule = { from?: unknown[]; ports?: Array<{ port?: number | string; endPort?: number }> };
     const admitsPublicPort = (r: Rule): boolean =>
       (r.ports ?? []).length === 0 ||
       (r.ports ?? []).some(
         (p) =>
           p.port === undefined ||
-          p.port === 9090 ||
-          p.port === 'public-http' ||
-          (typeof p.port === 'number' && p.endPort !== undefined && p.port <= 9090 && 9090 <= p.endPort),
+          p.port === portNumber ||
+          p.port === portName ||
+          (typeof p.port === 'number' && p.endPort !== undefined && p.port <= portNumber && portNumber <= p.endPort),
       );
     const publicRules = policies.flatMap((p) => (p.spec?.ingress ?? []) as Rule[]).filter(admitsPublicPort);
     expect(publicRules.length).toBeGreaterThan(0);

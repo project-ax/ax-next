@@ -212,8 +212,10 @@ ingress:
 # (kept out of this file so it isn't committed). allowedOrigins is the exact-
 # match CSRF allow-list; set it to your real HTTPS origin.
 #
-# trustedProxyHops is a fact about Google's load balancer, not about your
-# deployment, so it has no EDIT marker. The load balancer appends
+# trustedProxyHops is a fact about Google's load balancer, so it has no EDIT
+# marker. If another proxy or CDN sits in front of Google's, it adds its own
+# X-Forwarded-For entries: count them too (deploy/GKE.md, "Proxy trust",
+# rule 2). The load balancer appends
 # `<client>,<load balancer>` to X-Forwarded-For, so the client's address is
 # the 2nd entry from the right (the host sees AX_TRUST_PROXY=2). It also lets
 # X-Forwarded-Proto count, so the session cookie gets `Secure`. This is safe

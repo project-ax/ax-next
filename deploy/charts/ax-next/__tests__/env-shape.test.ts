@@ -169,7 +169,7 @@ const EXTERNAL_READERS: ReadonlySet<string> = new Set([
   // Read by @ax/http-server at init() — silences the empty-allow-list
   // warning when the chart deliberately doesn't pin allowedOrigins.
   'AX_HTTP_ALLOW_NO_ORIGINS',
-  // Read by @ax/http-server on every request (client-ip.ts), not by the
+  // Read by @ax/http-server's plugin.ts on every request (parsed by client-ip.ts), not by the
   // preset loader. Stamped only when http.trustedProxyHops is set (TASK-1279).
   'AX_TRUST_PROXY',
   // Intermediate: helper for building DATABASE_URL via $(PGPASSWORD)

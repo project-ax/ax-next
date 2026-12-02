@@ -584,7 +584,7 @@ channelWeb:
 # AX_HTTP_ALLOW_NO_ORIGINS=1 is set on the pod).
 #
 # `trustedProxyHops` is stamped onto the host as AX_TRUST_PROXY. Empty
-# (the default) or 0 means proxy trust is off: the client is whoever
+# (the default) or 0 (bare or quoted) means proxy trust is off: the client is whoever
 # opened the connection, and X-Forwarded-For and X-Forwarded-Proto are
 # ignored. Behind proxies, set exactly the number of X-Forwarded-For
 # entries they append: 1 behind one proxy that appends the address it

@@ -2205,6 +2205,8 @@ What this turns on:
   `X-Forwarded-Proto`).
 - Sign-in sessions record the person's address (an IPv6 address as its /64)
   instead of the front end's.
+- The setup wizard's claim step (`/setup/claim`) rate-limits each person too,
+  not each front end.
 - If `onboarding.publicBaseUrl` isn't set, sign-in builds `https://` callback
   URLs instead of `http://` ones.
 
@@ -2217,6 +2219,12 @@ Two rules, and both are about trust:
    cluster has to enforce NetworkPolicies (Autopilot always does; a Standard
    cluster needs `--enable-dataplane-v2`, see [Step M1](#step-m1--create-the-standard-cluster)).
    Never turn this on for kind or a port-forward.
+
+   That "host's namespace" part matters: every pod in the `ax-next` namespace
+   can reach the public port directly, so with trust on, any of them could
+   pick its own address. Today the host is the only workload there. Keep it
+   that way — anything else you add to that namespace (an in-cluster database,
+   an ingress controller) is inside the trust boundary.
 2. **The number must be exact.** Too low and everyone counts as the load
    balancer. Too high and anyone can pick their own address. Another proxy in
    front of Google's adds its own entries, so count it too.
@@ -2230,7 +2238,11 @@ kubectl logs -n ax-next deploy/ax-next-host | grep 'proxy trust'
 
 If you see `proxy trust: off (AX_TRUST_PROXY not set)`, the setting never
 reached the pod. If you see `WARNING: proxy trust: off`, it did, but it isn't a
-whole number from 1 to 99, so the host ignored it.
+whole number from 1 to 99, so the host ignored it. If you see no `proxy trust`
+line at all, either the pod has been up long enough for the line to scroll out
+of `kubectl logs` (check the pod's first lines in Cloud Logging), or the image
+predates this line. Upgrade the image: the very oldest ones read
+`AX_TRUST_PROXY` as a yes/no where only `1` means on, so `2` quietly means off.
 
 **Upgrading an existing deployment.** The install above passes
 `gke-values.yaml` first, so the next upgrade picks this up. Upgrades that pass
