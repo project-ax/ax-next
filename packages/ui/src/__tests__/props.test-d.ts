@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, CustomSection, defineComposite, Sidebar } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -225,5 +225,32 @@ describe('shell props', () => {
       { label: 'Settings', onCollapsedChange: undefined, children: 'x' },
     ];
     void [sb1, sb2, sb3, sb4, sbOk];
+  });
+
+  it('AppShell and NavTrigger take no className or style; navLabel and label are required', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const shell = { sidebar: 's', navLabel: 'Navigation', children: 'page' } as const;
+    // @ts-expect-error className is not a prop
+    const as1: P<typeof AppShell> = { ...shell, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const as2: P<typeof AppShell> = { ...shell, style: {} };
+    // @ts-expect-error navLabel is required: it names the drawer
+    const as3: P<typeof AppShell> = { sidebar: 's', children: 'page' };
+    // @ts-expect-error as is not a prop
+    const as4: P<typeof AppShell> = { ...shell, as: 'div' };
+    const asOk: P<typeof AppShell>[] = [
+      shell,
+      { ...shell, compact: true, navOpen: true, onNavOpenChange: (open: boolean) => void open },
+      // A caller may compute these: undefined leaves the drawer to Radix's own state.
+      { ...shell, compact: false, navOpen: undefined, onNavOpenChange: undefined },
+    ];
+    // @ts-expect-error className is not a prop
+    const nt1: P<typeof NavTrigger> = { label: 'Open navigation', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const nt2: P<typeof NavTrigger> = { label: 'Open navigation', style: {} };
+    // @ts-expect-error label is required: the trigger is icon-only
+    const nt3: P<typeof NavTrigger> = {};
+    const ntOk: P<typeof NavTrigger> = { label: 'Open navigation' };
+    void [as1, as2, as3, as4, asOk, nt1, nt2, nt3, ntOk];
   });
 });

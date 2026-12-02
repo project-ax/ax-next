@@ -1,6 +1,8 @@
-import { PanelLeft } from 'lucide-react';
-import type { ReactNode } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { PanelLeft, X } from 'lucide-react';
+import { useContext, type ReactNode } from 'react';
 import { cx } from '../internal/cx.js';
+import { ShellContext } from '../internal/shell.js';
 import { IconButton } from './IconButton.js';
 
 export interface SidebarProps {
@@ -10,9 +12,9 @@ export interface SidebarProps {
   header?: ReactNode;
   // Below the nav, outside it: the account menu. Still rendered while collapsed, so pass its compact form then.
   footer?: ReactNode;
-  // The icon rail: 56px wide, header hidden, nav content centred.
+  // The icon rail: 56px wide, header hidden, nav content centred. Ignored in AppShell's drawer.
   collapsed?: boolean;
-  // Renders the Hide/Show sidebar toggle in the header row; called with the next state.
+  // Renders the Hide/Show sidebar toggle in the header row; called with the next state. Not rendered in the drawer.
   onCollapsedChange?: ((collapsed: boolean) => void) | undefined;
   // The nav content.
   children: ReactNode;
@@ -21,6 +23,9 @@ export interface SidebarProps {
 // A panel like Card's, on the page's surface fill. Full height of its parent; the column never shrinks.
 const PANEL =
   'ax-box-border ax-flex ax-h-full ax-shrink-0 ax-flex-col ax-overflow-hidden ax-bg-surface ax-rounded-lg ax-shadow-raised ax-text-fg ax-font-sans';
+
+// In AppShell's drawer: the dialog is the panel, so no aside, radius or shadow; the sidebar fills the drawer.
+const IN_DRAWER = 'ax-box-border ax-flex ax-h-full ax-w-full ax-flex-col ax-overflow-hidden ax-text-fg ax-font-sans';
 
 const WIDTH = {
   expanded: 'ax-w-sidebar',
@@ -51,10 +56,32 @@ const NAV = {
  * - `collapsed` is the icon rail: the header is not rendered, only the toggle (centred), and the nav content is centred.
  * - The toggle renders only with `onCollapsedChange`. It says "Hide sidebar" when expanded and "Show sidebar" when
  *   collapsed, and a click reports the next state.
+ * - Inside AppShell's drawer (below md) the dialog holds it: no aside (an aside may not sit inside a dialog), no panel
+ *   look, always expanded, and the header row's control is Close instead of the toggle.
  */
 export function Sidebar({ label, header, footer, collapsed = false, onCollapsedChange, children }: SidebarProps) {
+  const inDrawer = useContext(ShellContext)?.inDrawer ?? false;
+  if (inDrawer) {
+    return (
+      <div className={IN_DRAWER}>
+        <SidebarBody
+          label={label}
+          mode="expanded"
+          header={header}
+          control={
+            <Dialog.Close asChild>
+              <IconButton icon={X} size="sm" intent="quiet" label="Close" />
+            </Dialog.Close>
+          }
+          footer={footer}
+        >
+          {children}
+        </SidebarBody>
+      </div>
+    );
+  }
   const mode = collapsed ? 'collapsed' : 'expanded';
-  // The header row's one control. Kept apart from the frame below so another control can take its place.
+  // The header row's one control. In the drawer, Close takes its place (above).
   const control = onCollapsedChange ? (
     <IconButton
       icon={PanelLeft}
@@ -85,7 +112,7 @@ interface SidebarBodyProps {
 // A slot renders when it holds something React would draw (not undefined, null or a boolean).
 const present = (node: ReactNode): boolean => node !== undefined && node !== null && typeof node !== 'boolean';
 
-// Everything inside the outer element. Not exported.
+// Everything inside the outer element (the aside, or the drawer's fill). Not exported.
 function SidebarBody({ label, mode, header, control, footer, children }: SidebarBodyProps) {
   return (
     <>

@@ -25,6 +25,13 @@
 .ax-inset-none {
     inset: var(--ax-space-none)
 }
+.ax-inset-y-none {
+    top: var(--ax-space-none);
+    bottom: var(--ax-space-none)
+}
+.ax-left-none {
+    left: var(--ax-space-none)
+}
 .ax-right-lg {
     right: var(--ax-space-lg)
 }
@@ -87,6 +94,9 @@
 }
 .ax-h-control-sm {
     height: 36px
+}
+.ax-h-dvh {
+    height: 100dvh
 }
 .ax-h-file-preview {
     height: 200px
@@ -738,6 +748,9 @@
     }
 }
 @media (min-width: 768px) {
+    .md\:ax-hidden {
+        display: none
+    }
     .md\:ax-min-h-none {
         min-height: var(--ax-space-none)
     }

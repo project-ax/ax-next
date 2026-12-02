@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Sidebar } from '../index.js';
@@ -67,6 +67,26 @@ describe('Sidebar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show sidebar' }));
     expect(onCollapsedChange).toHaveBeenLastCalledWith(false);
     expect(onCollapsedChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('the toggle keeps focus across collapse and expand (its slot in the header row never moves)', () => {
+    const onCollapsedChange = vi.fn();
+    const sidebar = (collapsed: boolean) => (
+      <Sidebar label="Workspace" header={<span>Acme</span>} collapsed={collapsed} onCollapsedChange={onCollapsedChange}>
+        x
+      </Sidebar>
+    );
+    const { rerender } = render(sidebar(false));
+    const hide = screen.getByRole('button', { name: 'Hide sidebar' });
+    act(() => hide.focus());
+    fireEvent.click(hide);
+    rerender(sidebar(true));
+    const show = screen.getByRole('button', { name: 'Show sidebar' });
+    expect(document.activeElement).toBe(show);
+    expect(show.isSameNode(hide)).toBe(true);
+    fireEvent.click(show);
+    rerender(sidebar(false));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Hide sidebar' }));
   });
 
   it('has no toggle without onCollapsedChange', () => {

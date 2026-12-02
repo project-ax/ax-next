@@ -1,0 +1,120 @@
+import * as Dialog from '@radix-ui/react-dialog';
+import { Menu } from 'lucide-react';
+import { useContext, type ReactNode } from 'react';
+import { ButtonBase } from '../internal/ButtonBase.js';
+import { ShellContext, type ShellState } from '../internal/shell.js';
+
+export interface AppShellProps {
+  // A <Sidebar>. On desktop it is the side column; when compact it renders only inside the drawer.
+  sidebar: ReactNode;
+  // Below md. The app decides (channel-web: useIsCompact()); the package reads no media query.
+  compact?: boolean;
+  // The drawer. Radix keeps its own state when undefined.
+  navOpen?: boolean | undefined;
+  onNavOpenChange?: ((open: boolean) => void) | undefined;
+  // The drawer's accessible name: "Navigation", "Settings navigation".
+  navLabel: string;
+  // The page, inside <main>.
+  children: ReactNode;
+}
+
+export interface NavTriggerProps {
+  // The icon-only button's name: "Open navigation".
+  label: string;
+}
+
+type Mode = 'desktop' | 'compact';
+
+// The viewport-high frame on the canvas fill. Desktop pads it and gaps the sidebar from the page; compact is full-bleed.
+const FRAME = {
+  desktop: 'ax-box-border ax-flex ax-h-dvh ax-gap-lg ax-p-lg ax-bg-canvas ax-font-sans ax-text-fg',
+  compact: 'ax-box-border ax-flex ax-h-dvh ax-bg-canvas ax-font-sans ax-text-fg',
+} as const;
+
+// The page panel. Pages own their scrolling, so main only clips (min-w-none lets the flex child shrink below its content).
+const MAIN = {
+  desktop: 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col ax-overflow-hidden ax-bg-surface ax-rounded-lg ax-shadow-raised',
+  compact: 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col ax-overflow-hidden ax-bg-surface',
+} as const;
+
+// ConfirmAction's scrim: there is no scrim token, so the canvas color at 80%.
+const OVERLAY = 'ax-fixed ax-inset-none ax-z-50 ax-bg-canvas/80';
+// The drawer: the left edge, full height, the sidebar's width (never wider than the viewport).
+const DRAWER =
+  'ax-fixed ax-inset-y-none ax-left-none ax-z-50 ax-w-sidebar ax-max-w-full ax-bg-surface ax-shadow-overlay focus:ax-outline-none';
+
+const FRAME_STATE: Record<Mode, ShellState> = {
+  desktop: { compact: false, inDrawer: false },
+  compact: { compact: true, inDrawer: false },
+};
+const DRAWER_STATE: ShellState = { compact: true, inDrawer: true };
+
+// On open, focus the drawer itself (announced by its name) rather than its first control. With a header that holds no
+// control (the workspace's brand mark) the first control is Close, an IconButton: focusing it would pop its tooltip on
+// every open, and the first Escape would dismiss only the tooltip. Tab still reaches Close and the nav from here.
+// The event fires on the dialog element (Radix's focus scope), so currentTarget is the drawer.
+function focusDrawer(e: Event) {
+  e.preventDefault();
+  if (e.currentTarget instanceof HTMLElement) e.currentTarget.focus();
+}
+
+/**
+ * The app frame: the canvas, the sidebar column and the one `<main>` around the page.
+ *
+ * - Desktop: `sidebar` beside a `main` panel.
+ * - `compact` (below md): `main` is full-bleed and the sidebar leaves the page for a modal drawer at the left edge,
+ *   named by `navLabel`, that a `NavTrigger` in the page opens. A Sidebar in the drawer has no aside and no collapse
+ *   toggle; its header row holds Close instead.
+ *
+ * `main` keeps one tree position in both modes, so the page never remounts when `compact` flips (a streaming reply or a
+ * composer draft survives a resize). The Dialog root is always rendered for the same reason.
+ */
+export function AppShell({ sidebar, compact = false, navOpen, onNavOpenChange, navLabel, children }: AppShellProps) {
+  const mode: Mode = compact ? 'compact' : 'desktop';
+  // Radix's props are plain optionals, and exactOptionalPropertyTypes rejects an explicit undefined.
+  const dialogState = {
+    ...(navOpen === undefined ? {} : { open: navOpen }),
+    ...(onNavOpenChange === undefined ? {} : { onOpenChange: onNavOpenChange }),
+  };
+  return (
+    <Dialog.Root {...dialogState}>
+      <ShellContext.Provider value={FRAME_STATE[mode]}>
+        <div className={FRAME[mode]}>
+          {!compact && sidebar}
+          {compact && (
+            <Dialog.Portal>
+              <Dialog.Overlay className={OVERLAY} />
+              {/* No description, on purpose: Radix warns unless told so. */}
+              <Dialog.Content className={DRAWER} aria-describedby={undefined} onOpenAutoFocus={focusDrawer}>
+                <Dialog.Title className="ax-sr-only">{navLabel}</Dialog.Title>
+                <ShellContext.Provider value={DRAWER_STATE}>{sidebar}</ShellContext.Provider>
+              </Dialog.Content>
+            </Dialog.Portal>
+          )}
+          <main className={MAIN[mode]}>{children}</main>
+        </div>
+      </ShellContext.Provider>
+    </Dialog.Root>
+  );
+}
+
+/**
+ * The hamburger that opens AppShell's drawer. Renders nothing unless the shell is compact, so a page can always place
+ * it (beside its heading) and it appears only below md. Outside an AppShell it renders nothing.
+ *
+ * As the Dialog.Trigger it carries aria-haspopup/aria-expanded, and Radix returns focus to it when the drawer closes.
+ */
+export function NavTrigger({ label }: NavTriggerProps) {
+  const shell = useContext(ShellContext);
+  if (!shell?.compact) return null;
+  return (
+    // md:ax-hidden covers the one paint between the viewport crossing md and the app re-rendering with compact=false.
+    <span className="ax-inline-flex md:ax-hidden">
+      <Dialog.Trigger asChild>
+        {/* data-nav-trigger is public: channel-web's focus restores find the trigger by it after a remount
+            (lib/focus-when-ready.ts NAV_TRIGGER_ATTR). Keep the two strings in step. */}
+        <ButtonBase intent="quiet" size="md" iconOnly icon={Menu} aria-label={label} data-nav-trigger="" />
+      </Dialog.Trigger>
+    </span>
+  );
+}
