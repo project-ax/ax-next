@@ -211,10 +211,21 @@ ingress:
 # cookieKey signs the auth session cookie — provide via `--set http.cookieKey=`
 # (kept out of this file so it isn't committed). allowedOrigins is the exact-
 # match CSRF allow-list; set it to your real HTTPS origin.
+#
+# trustedProxyHops is a fact about Google's load balancer, not about your
+# deployment, so it has no EDIT marker. The load balancer appends
+# `<client>,<load balancer>` to X-Forwarded-For, so the client's address is
+# the 2nd entry from the right (the host sees AX_TRUST_PROXY=2). It also lets
+# X-Forwarded-Proto count, so the session cookie gets `Secure`. This is safe
+# only because the NetworkPolicies above admit the public port from the load
+# balancer's ranges and the host's namespace alone, so the cluster must enforce
+# them. After a deploy, the host log should say `proxy trust: on, 2 hops`
+# (deploy/GKE.md, "Proxy trust").
 http:
   cookieKey: ""                                  # provide via --set (openssl rand -hex 32)
   allowedOrigins:
     - https://ax.example.com                     # >>> EDIT (must match your domain, https)
+  trustedProxyHops: 2                            # Google's load balancer (see above)
 
 # ─── Artifact content origin (agent artifacts) ────────────────────
 # Agent-made pages are shown from a SECOND site with its own hostname. It must

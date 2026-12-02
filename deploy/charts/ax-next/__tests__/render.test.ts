@@ -733,6 +733,74 @@ describeIfHelm('ax-next chart: LB health-check NetworkPolicy ingress (lbHealthCh
   });
 });
 
+describeIfHelm('ax-next chart: proxy trust (TASK-1279)', () => {
+  // http.trustedProxyHops stamps AX_TRUST_PROXY: how many X-Forwarded-For
+  // entries the proxies in front of the public port append. @ax/http-server
+  // reads it on every request. Off (nothing renders) everywhere but the GKE
+  // overlay, which sets 2 for Google's load balancer; `0` turns that back off.
+  const GKE: readonly string[] = [
+    '-f', GKE_VALUES, '-f', CONTENT_ORIGIN_FIXTURE, '--set', 'sandbox.filestore.server=10.9.8.7',
+  ];
+  // `expected` comes before `args` so the test title prints it, not the args.
+  const RENDERS: ReadonlyArray<readonly [label: string, expected: EnvVar[], args: readonly string[]]> = [
+    ['defaults', [], []],
+    ['kind-dev-values.yaml', [], ['-f', KIND_VALUES]],
+    ['gke-values.yaml', [{ name: 'AX_TRUST_PROXY', value: '2' }], GKE],
+    ['gke-values.yaml turned back off with 0', [], [...GKE, '--set', 'http.trustedProxyHops=0']],
+  ];
+
+  it.each(RENDERS)('%s: AX_TRUST_PROXY renders as %j', (_label, expected, args) => {
+    expect(findHostEnv(helmTemplate(args)).filter((e) => e.name === 'AX_TRUST_PROXY')).toEqual(expected);
+  });
+
+  it('gke-values.yaml: the public port admits only the host namespace and the load balancer ranges', () => {
+    // Trust is on in this overlay, so anyone who reached 9090 around the load
+    // balancer could write their own X-Forwarded-For and pick their own sign-in
+    // rate-limit key. NetworkPolicies add up, so every policy that selects the
+    // host pod counts, and a rule that lists no ports admits every port.
+    // (Only the public listener reads AX_TRUST_PROXY. The content origin and
+    // the apps bridge run their own servers and never read forwarded headers.)
+    const docs = helmTemplate(GKE);
+    const host = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'ax-test-ax-next-host');
+    // helmTemplate renders into `default`, which the namespace peer below names.
+    expect(host?.metadata?.namespace).toBe('default');
+    const podLabels = (host?.spec?.template?.metadata?.labels ?? {}) as Record<string, string>;
+    const policies = docs.filter(
+      (d) =>
+        d.kind === 'NetworkPolicy' &&
+        d.metadata?.namespace === host?.metadata?.namespace &&
+        Object.entries((d.spec?.podSelector?.matchLabels ?? {}) as Record<string, string>).every(
+          ([k, v]) => podLabels[k] === v,
+        ),
+    );
+    expect(policies.map((p) => p.metadata?.name)).toContain('ax-test-ax-next-host-network');
+    expect(policies.some((p) => ((p.spec?.policyTypes ?? []) as string[]).includes('Ingress'))).toBe(true);
+
+    type Rule = { from?: unknown[]; ports?: Array<{ port?: number | string; endPort?: number }> };
+    const admitsPublicPort = (r: Rule): boolean =>
+      (r.ports ?? []).length === 0 ||
+      (r.ports ?? []).some(
+        (p) =>
+          p.port === undefined ||
+          p.port === 9090 ||
+          p.port === 'public-http' ||
+          (typeof p.port === 'number' && p.endPort !== undefined && p.port <= 9090 && 9090 <= p.endPort),
+      );
+    const publicRules = policies.flatMap((p) => (p.spec?.ingress ?? []) as Rule[]).filter(admitsPublicPort);
+    expect(publicRules.length).toBeGreaterThan(0);
+    expect(publicRules.every((r) => (r.from ?? []).length > 0)).toBe(true); // an empty `from` admits everyone
+    const peers = publicRules.flatMap((r) => r.from ?? []);
+    expect(peers).toHaveLength(3);
+    expect(peers).toEqual(
+      expect.arrayContaining([
+        { namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'default' } } },
+        { ipBlock: { cidr: '35.191.0.0/16' } },
+        { ipBlock: { cidr: '130.211.0.0/22' } },
+      ]),
+    );
+  });
+});
+
 describeIfHelm('ax-next chart: GKE BackendConfig + SSE timeout (TASK-168)', () => {
   // The GCE Application LB defaults backend timeoutSec=30, which cuts long-lived
   // SSE chat streams mid-answer ("Connection lost"). The fix is a BackendConfig

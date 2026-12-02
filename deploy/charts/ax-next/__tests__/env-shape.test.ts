@@ -169,6 +169,9 @@ const EXTERNAL_READERS: ReadonlySet<string> = new Set([
   // Read by @ax/http-server at init() — silences the empty-allow-list
   // warning when the chart deliberately doesn't pin allowedOrigins.
   'AX_HTTP_ALLOW_NO_ORIGINS',
+  // Read by @ax/http-server on every request (client-ip.ts), not by the
+  // preset loader. Stamped only when http.trustedProxyHops is set (TASK-1279).
+  'AX_TRUST_PROXY',
   // Intermediate: helper for building DATABASE_URL via $(PGPASSWORD)
   // substitution; the host process never reads it directly.
   'PGPASSWORD',
@@ -289,6 +292,23 @@ describeIfHelm('host deployment env vs preset loader', () => {
 
     const known = new Set<string>([...loaderReads, ...EXTERNAL_READERS]);
     const orphans = [...env].filter((v) => !known.has(v));
+    expect(orphans, `orphan env vars: ${orphans.join(', ')}`).toEqual([]);
+  });
+
+  it('proxy trust, when set, is stamped and is not an orphan env var (TASK-1279)', () => {
+    // AX_TRUST_PROXY is read by @ax/http-server on every request, so the
+    // loader scan cannot see it, and the kind render stamps nothing for the
+    // orphan check above to exercise. Render it deliberately.
+    const { all: loaderReads } = collectLoaderEnvReads();
+    const dep = renderHostDeployment(['--set', 'http.trustedProxyHops=2']);
+    const spec = dep.spec as {
+      template?: { spec?: { containers?: Array<{ env?: Array<{ name?: string; value?: string }> }> } };
+    };
+    const env = spec.template?.spec?.containers?.[0]?.env ?? [];
+    expect(env.filter((e) => e.name === 'AX_TRUST_PROXY')).toEqual([{ name: 'AX_TRUST_PROXY', value: '2' }]);
+
+    const known = new Set<string>([...loaderReads, ...EXTERNAL_READERS]);
+    const orphans = [...envKeysOf(dep)].filter((v) => !known.has(v));
     expect(orphans, `orphan env vars: ${orphans.join(', ')}`).toEqual([]);
   });
 

@@ -193,6 +193,15 @@ spec:
             - name: AX_HTTP_ALLOW_NO_ORIGINS
               value: "1"
             {{- end }}
+            # Proxy trust (TASK-1279): how many X-Forwarded-For entries the
+            # proxies in front of the public listener append. Read by
+            # @ax/http-server on every request, not by the preset loader (see
+            # env-shape's EXTERNAL_READERS). Empty or 0 renders nothing, which
+            # is off. gke-values.yaml sets 2 for Google's load balancer.
+            {{- with .Values.http.trustedProxyHops }}
+            - name: AX_TRUST_PROXY
+              value: {{ . | quote }}
+            {{- end }}
 
             {{- if .Values.serve.existingSecret }}
             # `serve` subcommand — bearer token gating POST /chat. When set,
