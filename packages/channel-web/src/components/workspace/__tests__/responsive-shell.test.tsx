@@ -226,6 +226,21 @@ describe('the workspace shell below md', () => {
     await waitFor(() => expect(nav.isConnected).toBe(false));
   });
 
+  it('keeps the drawer open when you pick Search, and focuses the search box', async () => {
+    setViewport(true);
+    renderShell();
+    expect(await screen.findByText('Nothing is waiting on you.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Navigation' });
+
+    fireEvent.click(await within(drawer).findByRole('button', { name: 'Search' }));
+
+    const box = await within(drawer).findByRole('searchbox', { name: 'Search chats by title' });
+    expect(screen.getByRole('dialog', { name: 'Navigation' })).toBeTruthy();
+    await waitFor(() => expect(box).toHaveFocus());
+  });
+
   it('opens the full nav in the drawer even when the desktop rail is collapsed', async () => {
     /*
       The rail preference is a desktop choice. The drawer always shows the full
