@@ -86,7 +86,7 @@ What the composites escape hatch leaves open.
 
 ## S5a follow-ups
 
-What the frame PR (S5a-1) leaves open. From its before/after walk on kind (report kept locally; it holds dev data): 30 checks, 26 same, 1 look-only, 2 changed in function, 0 lost. The two changes: the drawer focuses its own container on open, and picking Tasks in the drawer now returns focus to "Open navigation" (it used to fall to `<body>`).
+What the frame PR (S5a-1) leaves open. From its before/after walk on kind (report kept locally; it holds dev data): 30 checks, 27 same, 1 look-only, 1 changed-accepted and 1 changed-better, 0 lost. The two changes: the drawer focuses its own container on open, and picking Tasks in the drawer now returns focus to "Open navigation" (it used to fall to `<body>`).
 
 - **`inert` behind a modal.** The nav drawer and `ConfirmAction` leave focusable controls under `aria-hidden` (Radix's `hideOthers`). Putting `inert` on the page behind them would satisfy axe's `aria-hidden-focus`, and stories could then show a real page behind them.
 - **Left for S5b:** the admin pane's padding and 760px column, `AgentRail`'s `aside`, and `SharedArtifactPage`'s `main`/`header`.
@@ -96,4 +96,4 @@ What the frame PR (S5a-1) leaves open. From its before/after walk on kind (repor
   - The agent switcher's accessible name doesn't contain its visible label.
   - Escape in the drawer's chat search closes the whole drawer.
   - At 390px, Settings › Skills "Add to workspace" overflows the pane.
-- **`NavTrigger` has no `md:ax-hidden`.** S2c's composites cascade guard flagged it, and it only covered one paint, so it was dropped. The trigger renders nothing unless the shell is compact, so nothing needs to hide it.
+- **DECIDED in S5a-1: `NavTrigger` has no `md:ax-hidden`.** S2c's composites cascade guard flagged it, and it only covered one paint, so it was dropped. The trigger renders nothing unless the shell is compact, so nothing needs to hide it. No follow-up.

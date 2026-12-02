@@ -50,7 +50,7 @@ rounded:
   panel: "16px"
   composer-well: "22px"
 spacing:
-  canvas-inset: "18px"
+  canvas-inset: "16px"
   panel-gap: "16px"
   sidebar-inset: "20px"
   composer-inset: "10px"
@@ -124,7 +124,7 @@ The reference desktop is 1440 × 960. AX uses 16px outer padding (the `lg` token
 
 The reference composer is 820 × 220 inside an 840 × 240 well. AX uses a responsive, centered content column capped at 900px including its gutters; the inner composer has a 220px minimum height only for a confirmed empty, editable conversation. Active conversations and Today keep the compact composer. Approval, streaming, error, and past-conversation states retain their existing guards.
 
-Below 768px, outer padding and panel gaps disappear, panels become full-screen, and navigation moves into the AppShell drawer, and details keep their existing sheet. The welcome composer has a 164px minimum height and a 6px well inset. Interactive mobile controls retain at least 44px targets. These responsive choices adapt the desktop-only reference to AX's current mobile flows.
+Below 768px, outer padding and panel gaps disappear, panels become full-screen, navigation moves into the AppShell drawer, and details keep their existing sheet. The welcome composer has a 164px minimum height and a 6px well inset. Interactive mobile controls retain at least 44px targets. These responsive choices adapt the desktop-only reference to AX's current mobile flows.
 
 On tablets below 1024px, agent details use the existing sheet while the navigation sidebar stays inline. This leaves room for the conversation and its composer when both desktop side columns would squeeze them. Agent settings keep their existing 768px breakpoint. The welcome group centers only when it fits; shorter windows keep its beginning reachable through normal scrolling.
 

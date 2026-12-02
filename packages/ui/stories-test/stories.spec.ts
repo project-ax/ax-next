@@ -14,7 +14,7 @@ const index = JSON.parse(readFileSync(new URL('../storybook-static/index.json', 
 };
 const stories = Object.values(index.entries).filter((e) => e.type === 'story');
 const themes = ['light', 'dark'] as const;
-// A story tagged `phone` renders below md (AppShell's compact stories), where md: utilities don't apply.
+// A story tagged `phone` renders at phone width: that is what compact means (below md).
 const DESKTOP = { width: 800, height: 600 };
 const PHONE = { width: 390, height: 600 };
 

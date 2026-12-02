@@ -54,16 +54,16 @@
  * ON A COMPACT VIEWPORT THE OPENER NEVER COMES BACK (TASK-474). Below `md`,
  * `WorkspaceShell` has no desktop rail: the nav — and the only `UserMenu` —
  * lives inside `AppShell`'s drawer, which Radix UNMOUNTS while closed, and it
- * is closed when the workspace comes back. There is no successor to wait for, so the
- * by-identity wait used to expire with focus on `<body>`.
+ * is closed when the workspace comes back. There is no successor to wait for,
+ * so the by-identity wait used to expire with focus on `<body>`.
  *
  * So the restore has a SECOND target: the hamburger that opens that drawer
  * (`NAV_TRIGGER_ATTR`). This is a deliberate accessibility decision, not a
  * fallback of convenience — it puts focus on a DIFFERENT element from the one
  * that opened Settings. It is the right one because it is what is actually on
  * screen and focusable, and it is the door back to the opener: one Enter
- * reopens the sheet with the user menu in it. The alternatives are worse —
- * reopening the sheet ourselves would put up a surface nobody asked for, and a
+ * reopens the drawer with the user menu in it. The alternatives are worse —
+ * reopening the drawer ourselves would put up a surface nobody asked for, and a
  * generic "first focusable thing" would be wherever document order happens to
  * say. The opener still wins whenever it exists (desktop): the targets are
  * tried in order, and the hamburger is only ever rendered on compact.

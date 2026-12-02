@@ -15,8 +15,8 @@
  * opened the surface. Anything after it is a stand-in for when the real one is
  * not on screen at all. The case that earned this (TASK-474) is a compact
  * viewport: the nav, and every control in it, lives inside `AppShell`'s drawer,
- * which Radix unmounts while closed. The opener simply does not exist, so the list names the
- * hamburger — {@link NAV_TRIGGER_ATTR} — next.
+ * which Radix unmounts while closed. The opener simply does not exist, so the
+ * list names the hamburger — {@link NAV_TRIGGER_ATTR} — next.
  *
  * The first target that is present AND takes focus wins. A present-but-disabled
  * target does not end the search, because "we found it and it refused" still
