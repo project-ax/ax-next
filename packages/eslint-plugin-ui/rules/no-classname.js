@@ -16,7 +16,7 @@ export default {
     ],
     messages: {
       noClassname:
-        "Pages don't style elements. Use a component from @project-ax/ui (Stack, Inline, Text, …) or a composite in src/composites/.",
+        "Pages don't style elements. Use a component from @project-ax/ui (Stack, Inline, Text, …). If none fits, put the markup in a composite in src/composites/ and wrap it in <CustomSection reason=\"…\"> on the page.",
     },
   },
   create(context) {

@@ -18,15 +18,22 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const COMPONENTS_DIR = join(import.meta.dirname, '..');
+/** The workspace's composites (the Task page's reading, first) moved out of COMPONENTS_DIR; they stay behind the wall. */
+const COMPOSITES_DIR = join(import.meta.dirname, '../../../composites');
 
-/** Every component file in the workspace surface — not the tests beside them. */
-function workspaceComponentSources(): Array<{ file: string; src: string }> {
-  return readdirSync(COMPONENTS_DIR, { withFileTypes: true })
+/** Every top-level `.ts`/`.tsx` file in `dir` — not the tests beside them. */
+function sourcesIn(dir: string, prefix: string): Array<{ file: string; src: string }> {
+  return readdirSync(dir, { withFileTypes: true })
     .filter((e) => e.isFile() && /\.(ts|tsx)$/.test(e.name))
     .map((e) => ({
-      file: e.name,
-      src: readFileSync(join(COMPONENTS_DIR, e.name), 'utf-8'),
+      file: `${prefix}${e.name}`,
+      src: readFileSync(join(dir, e.name), 'utf-8'),
     }));
+}
+
+/** Every component file in the workspace surface and every composite — not the tests beside them. */
+function workspaceComponentSources(): Array<{ file: string; src: string }> {
+  return [...sourcesIn(COMPONENTS_DIR, ''), ...sourcesIn(COMPOSITES_DIR, 'composites/')];
 }
 
 /**
@@ -37,11 +44,12 @@ function workspaceComponentSources(): Array<{ file: string; src: string }> {
 const FIXTURE_IMPORT =
   /\bfrom\s+['"][^'"]*(workspace-seed|\/mock\/|-fixture|__tests__)[^'"]*['"]/;
 
-describe('workspace components', () => {
+describe('workspace components and composites', () => {
   it('exist, so a passing empty sweep cannot be mistaken for a passing test', () => {
     const files = workspaceComponentSources();
     expect(files.length).toBeGreaterThan(8);
     expect(files.map((f) => f.file)).toContain('AgentRail.tsx');
+    expect(files.map((f) => f.file)).toContain('composites/TaskReadingBlock.tsx');
   });
 
   it('import no fixture module', () => {

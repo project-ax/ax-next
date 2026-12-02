@@ -24,3 +24,4 @@ export { List, ListRow, type ListProps, type ListRowProps, type ListDensity } fr
 export { Timeline, TimelineEntry, type TimelineProps, type TimelineEntryProps, type TimelineEntryAction } from './components/Timeline.js';
 export { FileTile, type FileTileProps, type FileTileVariant, type FileTileStatus } from './components/FileTile.js';
 export { fileIcon, formatFileSize } from './internal/file.js';
+export { CustomSection, defineComposite, type CustomSectionProps, type CompositeDefinition, type CompositeComponent, type CompositeProps } from './components/CustomSection.js';

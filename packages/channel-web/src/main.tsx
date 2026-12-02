@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import './index.css';
+import './composites/composites.css';
 import { runOAuthBridge } from './lib/oauth-callback-bridge';
 import { BrandingProvider } from './lib/branding-context';
 import { ErrorBoundary } from './components/ErrorBoundary';

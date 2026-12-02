@@ -20,10 +20,10 @@ const tsLanguageOptions = {
 const tester = new RuleTester({ languageOptions });
 
 describe('plugin shape', () => {
-  it('exports meta name and all five rules', () => {
+  it('exports meta name and all eight rules', () => {
     const names = Object.keys(plugin.rules).sort();
     if (plugin.meta.name !== '@project-ax/eslint-plugin-ui') throw new Error('bad name');
-    if (names.join() !== 'no-arbitrary-values,no-classname,no-internal-imports,no-raw-elements,no-style-prop') {
+    if (names.join() !== 'composites-only-preset,custom-section,define-composite,no-arbitrary-values,no-classname,no-internal-imports,no-raw-elements,no-style-prop') {
       throw new Error(`unexpected rules: ${names}`);
     }
   });

@@ -1,6 +1,7 @@
+import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, CustomSection, defineComposite } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -175,5 +176,33 @@ describe('props', () => {
     void [l1, l2, l3, lr1, lr2, lr3, lr4, lr5, lr6, lr7, lr8, lr9, lr10, lrOk];
     void [ts1, ts2, ts3, av1, av2, av3, kv1, kv2, cd1, cd2, ib4, ib5, sm1, sm2, sb1, sb2, sb3, b1, b2, b3, ib1, ib2, ib3, n1, n2, e1, a1, a2, c1, c2, c3, c4, c5, c6, c7, ok1, ok2];
     void [bad, i1, i2, i3, i4, g1, g2, g3, g4, d1, d2, d3, t1, t2, t3, t4, h1, h2, h3];
+  });
+});
+
+describe('composite props', () => {
+  it('defineComposite and CustomSection are strictly typed', () => {
+    const Demo = defineComposite({ name: 'Demo', purpose: 'Test demo', render: (p: { label: string }) => p.label });
+    expectTypeOf<Parameters<typeof Demo>[0]>().toEqualTypeOf<{ label: string }>();
+    const el = createElement(Demo, { label: 'x' });
+    // @ts-expect-error reason is required
+    const cs1 = createElement(CustomSection, { children: el });
+    // @ts-expect-error className is not a prop
+    const cs2 = createElement(CustomSection, { reason: 'r', className: 'x', children: el });
+    // @ts-expect-error exactly one child
+    const cs3 = createElement(CustomSection, { reason: 'r', children: [el, el] });
+    // @ts-expect-error children must be an element
+    const cs4 = createElement(CustomSection, { reason: 'r', children: 'text' });
+    // @ts-expect-error render props may not take className
+    const d1 = defineComposite({ name: 'A', purpose: 'p', render: (p: { className: string }) => p.className });
+    // @ts-expect-error render props may not take style
+    const d2 = defineComposite({ name: 'A', purpose: 'p', render: (p: { style?: object }) => (p.style ? 'a' : 'b') });
+    // @ts-expect-error purpose is required
+    const d3 = defineComposite({ name: 'A', render: (p: { label: string }) => p.label });
+    // @ts-expect-error index-signature props would let a page pass className and style
+    const d4 = defineComposite({ name: 'A', purpose: 'p', render: (p: Record<string, string>) => p['label'] });
+    // Zero-prop and ordinary composites still type-check.
+    const d5 = defineComposite({ name: 'A', purpose: 'p', render: (_p: Record<never, never>) => null });
+    const d6 = defineComposite({ name: 'A', purpose: 'p', render: () => null });
+    void [cs1, cs2, cs3, cs4, d1, d2, d3, d4, d5, d6];
   });
 });

@@ -85,6 +85,93 @@ describe('ui lint wiring', () => {
     ).toBe(true);
   });
 
+  // S2c: the composites escape hatch. src/composites/ has its own block; pages
+  // reach a composite only through CustomSection.
+  const COMPOSITE = 'packages/channel-web/src/composites/Probe.tsx';
+  const PAGE = 'packages/channel-web/src/components/NewThing.tsx';
+  const probe = (jsx, imports = '') =>
+    `import { defineComposite } from '@project-ax/ui';\n${imports}` +
+    `export const Probe = defineComposite({ name: 'Probe', purpose: 'Wiring probe', render: () => ${jsx} });\n`;
+  const axUiIds = (messages) => messages.map((m) => m.ruleId).filter((id) => id?.startsWith('ax-ui/'));
+
+  it('a composite may use ax- classes and raw elements', async () => {
+    const messages = await lint(probe('<section className="ax-flex ax-gap-sm"><p>x</p></section>'), COMPOSITE);
+    expect(axUiIds(messages)).toEqual([]);
+  });
+
+  it("a composite can't use legacy Tailwind, style, arbitrary values or shadcn", async () => {
+    const cases = [
+      [probe('<section className="flex" />'), 'ax-ui/composites-only-preset'],
+      [probe('<section style={{}} />'), 'ax-ui/no-style-prop'],
+      [probe('<section className="ax-p-[3px]" />'), 'ax-ui/no-arbitrary-values'],
+      // `button` is not in the page-side uiModules list: this proves the full ban.
+      [probe('<Button />', "import { Button } from '@/components/ui/button';\n"), 'ax-ui/no-internal-imports'],
+    ];
+    for (const [code, id] of cases) {
+      const hit = (await lint(code, COMPOSITE)).find((m) => m.ruleId === id);
+      expect(hit, id).toBeDefined();
+      expect(hit.severity).toBe(2);
+    }
+  });
+
+  it('a composite is defined with defineComposite', async () => {
+    const messages = await lint('export function Probe() { return null; }\n', COMPOSITE);
+    const hit = messages.find((m) => m.ruleId === 'ax-ui/define-composite');
+    expect(hit).toBeDefined();
+    expect(hit.severity).toBe(2);
+  });
+
+  it('Tailwind outside composites fails', async () => {
+    const cases = [
+      ['export const X = () => <div className="flex" />;\n', 'ax-ui/no-classname'],
+      [
+        "import { Button } from '@project-ax/ui';\nexport const X = () => <Button className=\"ax-mt-md\" />;\n",
+        'ax-ui/composites-only-preset',
+      ],
+    ];
+    for (const [code, id] of cases) {
+      const hit = (await lint(code, PAGE)).find((m) => m.ruleId === id);
+      expect(hit, id).toBeDefined();
+      expect(hit.severity).toBe(2);
+    }
+  });
+
+  it('CustomSection needs a reason and one composite', async () => {
+    const page = (jsx) =>
+      "import { CustomSection } from '@project-ax/ui';\nimport { Probe } from '@/composites/Probe';\n" +
+      `export const X = () => ${jsx};\n`;
+    for (const jsx of ['<CustomSection><Probe /></CustomSection>', '<CustomSection reason="x"><div /></CustomSection>']) {
+      const hit = (await lint(page(jsx), PAGE)).find((m) => m.ruleId === 'ax-ui/custom-section');
+      expect(hit, jsx).toBeDefined();
+      expect(hit.severity).toBe(2);
+    }
+    const ok = await lint(page('<CustomSection reason="No pattern for a probe."><Probe /></CustomSection>'), PAGE);
+    expect(ok.map((m) => m.ruleId)).not.toContain('ax-ui/custom-section');
+  });
+
+  it('the composites block keeps every inherited rule', async () => {
+    const config = await eslint.calculateConfigForFile(join(REPO_ROOT, COMPOSITE));
+    const severity = (id) => {
+      const v = config.rules[id];
+      const s = Array.isArray(v) ? v[0] : v;
+      return typeof s === 'number' ? s : { off: 0, warn: 1, error: 2 }[s];
+    };
+    for (const name of [
+      'no-style-prop',
+      'no-arbitrary-values',
+      'custom-section',
+      'composites-only-preset',
+      'define-composite',
+      'no-internal-imports',
+    ]) {
+      expect(severity(`ax-ui/${name}`), name).toBe(2);
+    }
+    expect(config.rules['ax-ui/no-internal-imports'][1]).toEqual({});
+    for (const name of ['no-classname', 'no-raw-elements']) {
+      expect(severity(`ax-ui/${name}`), name).toBe(0);
+    }
+  });
+
   it('unpruned suppressions fail lint', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ui-suppress-'));
     const loc = join(dir, 'eslint-suppressions.json');

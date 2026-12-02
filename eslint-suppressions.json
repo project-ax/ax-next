@@ -32,6 +32,9 @@
     }
   },
   "packages/channel-web/src/components/BrandMark.tsx": {
+    "ax-ui/composites-only-preset": {
+      "count": 1
+    },
     "ax-ui/no-arbitrary-values": {
       "count": 2
     },
@@ -62,6 +65,9 @@
     }
   },
   "packages/channel-web/src/components/Markdown.tsx": {
+    "ax-ui/composites-only-preset": {
+      "count": 1
+    },
     "ax-ui/no-classname": {
       "count": 2
     },
@@ -135,6 +141,9 @@
     }
   },
   "packages/channel-web/src/components/admin/AdminPane.tsx": {
+    "ax-ui/composites-only-preset": {
+      "count": 1
+    },
     "ax-ui/no-arbitrary-values": {
       "count": 1
     },
@@ -860,6 +869,9 @@
     }
   },
   "packages/channel-web/src/components/workspace/AgentConversation.tsx": {
+    "ax-ui/composites-only-preset": {
+      "count": 1
+    },
     "ax-ui/no-arbitrary-values": {
       "count": 28
     },
@@ -1052,6 +1064,9 @@
     }
   },
   "packages/channel-web/src/components/workspace/ChatComposer.tsx": {
+    "ax-ui/composites-only-preset": {
+      "count": 4
+    },
     "ax-ui/no-classname": {
       "count": 2
     },
@@ -1323,17 +1338,6 @@
       "count": 55
     }
   },
-  "packages/channel-web/src/components/workspace/TaskReadingBlock.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 3
-    },
-    "ax-ui/no-classname": {
-      "count": 10
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 8
-    }
-  },
   "packages/channel-web/src/components/workspace/TaskReplyBox.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 4
@@ -1412,6 +1416,9 @@
     }
   },
   "packages/channel-web/src/components/workspace/WorkspaceShell.tsx": {
+    "ax-ui/composites-only-preset": {
+      "count": 3
+    },
     "ax-ui/no-arbitrary-values": {
       "count": 6
     },
@@ -1423,6 +1430,9 @@
     }
   },
   "packages/channel-web/src/components/workspace/WorkspaceSidebar.tsx": {
+    "ax-ui/composites-only-preset": {
+      "count": 1
+    },
     "ax-ui/no-arbitrary-values": {
       "count": 1
     },
