@@ -55,6 +55,7 @@ describe('http-server HttpRequest.protocol', () => {
     { trust: '1', xfp: 'HTTPS, http', protocol: 'https' },
     { trust: '1', xfp: 'a b', protocol: 'http' },
     { trust: '1', xfp: undefined, protocol: 'http' },
+    // Google's LB writes one X-Forwarded-Proto value but two X-Forwarded-For entries: the hop count only turns the scheme on, it never picks an entry (TASK-1279).
     { trust: '2', xfp: 'https', protocol: 'https' },
     { trust: 'true', xfp: 'https', protocol: 'http' },
   ])(
