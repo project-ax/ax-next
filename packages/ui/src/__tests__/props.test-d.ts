@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, CustomSection, defineComposite } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, CustomSection, defineComposite, Sidebar } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -204,5 +204,26 @@ describe('composite props', () => {
     const d5 = defineComposite({ name: 'A', purpose: 'p', render: (_p: Record<never, never>) => null });
     const d6 = defineComposite({ name: 'A', purpose: 'p', render: () => null });
     void [cs1, cs2, cs3, cs4, d1, d2, d3, d4, d5, d6];
+  });
+});
+
+describe('shell props', () => {
+  it('Sidebar takes no className or style, and needs a label', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    // @ts-expect-error className is not a prop
+    const sb1: P<typeof Sidebar> = { label: 'Workspace', children: 'x', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const sb2: P<typeof Sidebar> = { label: 'Workspace', children: 'x', style: {} };
+    // @ts-expect-error label is required: it names the nav landmark
+    const sb3: P<typeof Sidebar> = { children: 'x' };
+    // @ts-expect-error as is not a prop
+    const sb4: P<typeof Sidebar> = { label: 'Workspace', children: 'x', as: 'div' };
+    const sbOk: P<typeof Sidebar>[] = [
+      { label: 'Workspace', children: 'x' },
+      { label: 'Workspace', header: 'h', footer: 'f', collapsed: true, onCollapsedChange: (c: boolean) => void c, children: 'x' },
+      // A caller may compute the handler: undefined means no toggle.
+      { label: 'Settings', onCollapsedChange: undefined, children: 'x' },
+    ];
+    void [sb1, sb2, sb3, sb4, sbOk];
   });
 });

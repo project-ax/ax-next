@@ -78,10 +78,11 @@ export const axPreset: Config = {
       pulse: { '50%': { opacity: '0.5' } },
     },
     // Added on top of the token scales: control heights (Button, IconButton), the 44px touch target below md, the
-    // skeleton block height / 90% line width, and FileTile's 200px image preview.
+    // skeleton block height / 90% line width, FileTile's 200px image preview, and the sidebar column (258px expanded,
+    // 56px as the icon rail; one width for the workspace and Settings sidebars and the drawer).
     extend: {
       height: { ...CONTROL, ...AVATAR, 'skeleton-block': '160px', 'file-preview': '200px' },
-      width: { ...CONTROL, ...AVATAR, '9/10': '90%' },
+      width: { ...CONTROL, ...AVATAR, '9/10': '90%', sidebar: '258px', 'sidebar-collapsed': '56px' },
       minHeight: CONTROL,
       minWidth: CONTROL,
       // A shrink-to-fit inline box (StatusBadge) caps at its container so its text can truncate. A file chip is inline

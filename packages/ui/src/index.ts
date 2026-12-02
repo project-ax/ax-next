@@ -25,3 +25,4 @@ export { Timeline, TimelineEntry, type TimelineProps, type TimelineEntryProps, t
 export { FileTile, type FileTileProps, type FileTileVariant, type FileTileStatus } from './components/FileTile.js';
 export { fileIcon, formatFileSize } from './internal/file.js';
 export { CustomSection, defineComposite, type CustomSectionProps, type CompositeDefinition, type CompositeComponent, type CompositeProps } from './components/CustomSection.js';
+export { Sidebar, type SidebarProps } from './components/Sidebar.js';

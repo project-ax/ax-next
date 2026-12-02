@@ -7,7 +7,7 @@ import { renderUiCss } from '../../../scripts/build-css.js';
 import { axPreset } from '../../tailwind/preset.js';
 
 const content =
-  'ax-p-md ax-p-4 ax-gap-sm ax-text-meta ax-text-sm ax-bg-surface ax-bg-white ax-text-fg-muted ax-rounded-lg md:ax-grid-cols-2';
+  'ax-p-md ax-p-4 ax-gap-sm ax-text-meta ax-text-sm ax-bg-surface ax-bg-white ax-text-fg-muted ax-rounded-lg md:ax-grid-cols-2 ax-w-sidebar ax-w-sidebar-collapsed';
 const out = (await postcss([tailwindcss({ presets: [axPreset], content: [{ raw: content }] })]).process(
   '@tailwind utilities;',
   { from: undefined },
@@ -36,6 +36,12 @@ describe('axPreset', () => {
 
   it('has no preflight', () => {
     expect(out).not.toMatch(/\*,\s*::before/);
+  });
+
+  // One width serves the workspace and Settings sidebars, and the drawer (DESIGN.md's 258px expanded sidebar).
+  it('sidebar widths are component sizes', () => {
+    expect(flat).toContain('.ax-w-sidebar{width:258px}');
+    expect(flat).toContain('.ax-w-sidebar-collapsed{width:56px}');
   });
 
   it('screens are md and lg only', () => {
