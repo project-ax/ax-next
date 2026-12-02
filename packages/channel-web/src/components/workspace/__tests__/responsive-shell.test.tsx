@@ -15,16 +15,16 @@
  * a check that cannot fail, wearing the costume of a guard. This file therefore
  * pins only the part of the fix that is a STATE MACHINE rather than a
  * stylesheet — the two side columns (236px nav, 296px rail) moving off-canvas
- * into a `Sheet`, which is a real difference in the rendered tree and is the
- * change that actually reclaims 532px.
+ * into modal dialogs (the nav into `AppShell`'s drawer, the rail into a sheet),
+ * which is a real difference in the rendered tree and is the change that
+ * actually reclaims 532px.
  *
- * That is the same split `src/__tests__/mobile-sidebar.test.tsx` already makes
- * for the legacy shell, and for the same stated reason. The geometry is
- * verified in a real browser instead; the measured before/after numbers are in
- * the PR body.
+ * The geometry is verified in a real browser instead; the measured
+ * before/after numbers are in the TASK-404 PR body.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { AppShell } from '@project-ax/ui';
 import { NAV_TRIGGER_ATTR } from '@/lib/focus-when-ready';
 import {
   workspaceApi,
@@ -123,11 +123,22 @@ function renderShell() {
   );
 }
 
-function renderAgentView(over: { onOpenNav?: () => void } = {}) {
+/*
+  The pane inside the frame the shell gives it, so its `NavTrigger` sees the
+  same `compact` the shell would hand down. The drawer stays shut: only the
+  trigger's request to open it is under test here.
+*/
+function renderAgentView(compact: boolean, onNavOpenChange = vi.fn()) {
   return render(
     <UserProvider value={user}>
+      <AppShell
+        compact={compact}
+        navOpen={false}
+        onNavOpenChange={onNavOpenChange}
+        navLabel="Navigation"
+        sidebar={<span />}
+      >
       <AgentView
-        {...(over.onOpenNav ? { onOpenNav: over.onOpenNav } : {})}
         agentId="a-quill"
         tab="chat"
         onTab={() => {}}
@@ -148,6 +159,7 @@ function renderAgentView(over: { onOpenNav?: () => void } = {}) {
         onPendingReplyConsumed={() => {}}
         onChanged={async () => {}}
       />
+      </AppShell>
     </UserProvider>,
   );
 }
@@ -245,7 +257,7 @@ describe('the agent pane below md', () => {
 
   it('moves the 296px rail off-canvas and keeps it reachable', async () => {
     setViewport(true);
-    renderAgentView();
+    renderAgentView(true);
 
     expect(await screen.findByPlaceholderText('Message Quill')).toBeTruthy();
 
@@ -268,7 +280,7 @@ describe('the agent pane below md', () => {
     */
     localStorage.setItem('ax-workspace-side-panel', 'files');
     setViewport(true);
-    renderAgentView();
+    renderAgentView(true);
 
     expect(await screen.findByPlaceholderText('Message Quill')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -309,20 +321,21 @@ describe('the agent pane below md', () => {
       costs the reader their place in the thread (review finding 2).
     */
     setViewport(true);
-    const onOpenNav = vi.fn();
-    renderAgentView({ onOpenNav });
+    const onNavOpenChange = vi.fn();
+    renderAgentView(true, onNavOpenChange);
 
     const trigger = await screen.findByRole('button', { name: 'Open navigation' });
     // The agent route's own trigger is the compact Settings-close restore
     // target too — a Settings close can land back on this route (TASK-474).
     expect(trigger.hasAttribute(NAV_TRIGGER_ATTR)).toBe(true);
     fireEvent.click(trigger);
-    expect(onOpenNav).toHaveBeenCalledTimes(1);
+    expect(onNavOpenChange).toHaveBeenCalledTimes(1);
+    expect(onNavOpenChange).toHaveBeenCalledWith(true);
   });
 
   it('above md the rail is still the inline column it always was', async () => {
     setViewport(false);
-    renderAgentView({ onOpenNav: () => {} });
+    renderAgentView(false);
 
     fireEvent.click(await screen.findByRole('radio', { name: 'Files' }));
     // A column on screen, not a sheet over the thread.
@@ -331,9 +344,9 @@ describe('the agent pane below md', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     localStorage.clear();
     /*
-      Even handed `onOpenNav`, the nav trigger stays off above `md` — the
-      sidebar is a column on screen, and a second door to it would be two
-      controls for one thing.
+      Inside the shell, the nav trigger stays off above `md` — the sidebar is a
+      column on screen, and a second door to it would be two controls for one
+      thing.
     */
     expect(
       screen.queryByRole('button', { name: 'Open navigation' }),

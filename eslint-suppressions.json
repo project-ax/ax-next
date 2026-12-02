@@ -1416,31 +1416,22 @@
     }
   },
   "packages/channel-web/src/components/workspace/WorkspaceShell.tsx": {
-    "ax-ui/composites-only-preset": {
-      "count": 3
-    },
     "ax-ui/no-arbitrary-values": {
-      "count": 6
+      "count": 5
     },
     "ax-ui/no-classname": {
-      "count": 10
+      "count": 7
     },
     "ax-ui/no-raw-elements": {
-      "count": 9
+      "count": 7
     }
   },
   "packages/channel-web/src/components/workspace/WorkspaceSidebar.tsx": {
-    "ax-ui/composites-only-preset": {
-      "count": 1
-    },
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
     "ax-ui/no-classname": {
-      "count": 9
+      "count": 5
     },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 5
     }
   },
   "packages/channel-web/src/components/workspace/bits.tsx": {

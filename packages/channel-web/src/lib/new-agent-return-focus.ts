@@ -22,7 +22,7 @@
  *      control that really opened the flow. On desktop it is always on the
  *      rail, so this is where focus lands.
  *   2. The compact nav's hamburger (`NAV_TRIGGER_ATTR`). Below `md` the row
- *      lives inside the nav `Sheet`, which is closed (and so unmounted) when
+ *      lives inside the nav drawer, which is closed (and so unmounted) when
  *      the workspace comes back. The hamburger is the control on screen that
  *      leads back to it — the same deliberate stand-in Settings uses
  *      (TASK-474), listed last because it stands in for anything in the sheet.

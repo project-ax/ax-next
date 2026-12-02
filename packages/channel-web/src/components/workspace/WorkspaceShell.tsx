@@ -23,15 +23,9 @@
  * because only the second tells you what still has to be built.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Menu } from 'lucide-react';
+import { AppShell, NavTrigger } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import {
-  Sheet,
-  SheetContent,
-  SheetTitle,
-} from '@/components/ui/sheet';
 import { useIsCompact } from '@/lib/use-compact';
-import { NAV_TRIGGER_ATTR } from '@/lib/focus-when-ready';
 import {
   workspaceApi,
   WorkspaceApiError,
@@ -73,7 +67,7 @@ import { AgentView } from './AgentView';
 import { HomeComposer } from './HomeComposer';
 import { TodayView } from './TodayView';
 import { Segmented, WorkspaceHeader } from './WorkspaceHeader';
-import { WorkspaceSidebar, WorkspaceSidebarNav } from './WorkspaceSidebar';
+import { WorkspaceSidebar } from './WorkspaceSidebar';
 import type { AdminTabId } from '../admin/AdminSidebar';
 
 /** "Friday, August 21" — the date the queue is describing. */
@@ -473,13 +467,15 @@ function Inner({
     not shrink, which on a 390px phone is most of the viewport — and `main` is
     `overflow-hidden` under an `h-screen` root, so whatever it pushed off the
     right edge was not merely awkward, it was unreachable. Below the breakpoint
-    the rail is not rendered at all and the same nav lives in a `Sheet` instead.
+    the rail is not rendered at all and the same nav lives in `AppShell`'s modal
+    drawer instead.
 
     A branch in JS rather than a `md:` class because these are two trees, not
     one tree with two stylesheets: rendering both would put a second copy of
     every nav button — and of the `UserMenu` — in the accessibility tree and in
-    the tab order. See `lib/use-compact.ts`, which reads `false` wherever
-    `matchMedia` is absent, so jsdom keeps rendering the desktop tree.
+    the tab order. `AppShell` takes the answer as `compact` and renders exactly
+    one. See `lib/use-compact.ts`, which reads `false` wherever `matchMedia` is
+    absent, so jsdom keeps rendering the desktop tree.
   */
   const compact = useIsCompact();
   const [navOpen, setNavOpen] = useState(false);
@@ -900,9 +896,8 @@ function Inner({
     navigate({ kind: 'agent', id, tab: 'chat' });
 
   /*
-    One set of nav props, two frames. Written once because the rail and the
-    sheet are the SAME navigation — two literals here would be two things free
-    to drift, and the one that drifts is always the one nobody is looking at.
+    One set of nav props for the one sidebar. `AppShell` places it: a column
+    above `md`, the modal drawer below it — the SAME navigation either way.
   */
   const navProps = {
     agents: board.agents,
@@ -939,281 +934,219 @@ function Inner({
 
   /*
     The only door to the nav once the rail is off-canvas, so it is rendered
-    wherever a header is.
+    wherever a header is. It renders nothing above `md` (the sidebar is a column
+    then), so it is passed unconditionally. `AgentView` draws its own header and
+    places its own `NavTrigger`; both open the same drawer.
 
-    `md:hidden` COVERS ONE FRAME, and it is worth saying which — an earlier
-    version of this comment claimed it stopped the trigger appearing beside the
-    rail, which the `compact` guard alone already does (a `false` there renders
-    `null`, and the same `false` is what puts the sidebar back as a column).
-    What CSS adds is the gap between a viewport crossing `md` and React
-    re-rendering off the `change` event: for that one paint the old tree is
-    still mounted, and the class hides the button rather than letting it flash
-    next to the column. `AgentView`'s trigger carries it for the same reason.
-
-    THE AGENT ROUTE DOES NOT USE THIS ONE. `AgentView` draws its own header and
-    takes no `leading` slot, so it renders its own trigger and we hand it
-    `onOpenNav` below instead. Same sheet, same state — two render sites,
-    because two headers.
+    TASK-474 — it is also the compact stand-in restore target: the user menu
+    Settings opens from lives in the drawer, which is unmounted while shut, so a
+    restore finds the trigger by `NAV_TRIGGER_ATTR` instead. See
+    `lib/focus-when-ready.ts`.
   */
-  const navTrigger = compact ? (
-    <Button
-      variant="ghost"
-      size="icon"
-      className="md:hidden"
-      onClick={() => setNavOpen(true)}
-      aria-label="Open navigation"
-      // TASK-474 — the compact stand-in restore target. Anything inside the
-      // nav sheet (the user menu Settings opens from) is unmounted while the
-      // sheet is closed, so a restore lands HERE instead: a different element
-      // from the opener, on purpose. See `lib/focus-when-ready.ts`.
-      {...{ [NAV_TRIGGER_ATTR]: '' }}
-    >
-      <Menu size={16} />
-    </Button>
-  ) : null;
+  const navTrigger = <NavTrigger label="Open navigation" />;
 
   return (
-    <div className="ax-app-frame flex h-screen flex-col bg-canvas font-sans text-foreground">
-      <div className="ax-app-panels flex min-h-0 flex-1">
-        {!compact && <WorkspaceSidebar {...navProps} />}
-
-        {compact && (
-          <Sheet open={navOpen} onOpenChange={setNavOpen}>
-            {/*
-              `p-0` and `gap-0` because the nav brings its own padding and its
-              own row rhythm — the sheet's defaults would inset the rail and
-              space its sections apart, which is a different component wearing
-              the same markup. 280px is the phone equivalent of the 236px rail:
-              wide enough for an agent name, narrow enough to leave the page
-              behind it visible, which is what says the sheet is temporary.
-
-              `aria-describedby={undefined}` tells Radix the missing
-              description is deliberate — same as the credential sheet. A list
-              of destinations does not need a sentence explaining it, and an
-              empty one added to silence a warning is worse than none.
-            */}
-            <SheetContent
-              side="left"
-              aria-describedby={undefined}
-              className="flex w-[280px] flex-col gap-0 p-0"
-            >
-              <SheetTitle className="sr-only">Navigation</SheetTitle>
-              <WorkspaceSidebarNav
-                {...navProps}
-                onNavigate={() => setNavOpen(false)}
-              />
-            </SheetContent>
-          </Sheet>
-        )}
-
-        <main className="ax-panel flex min-w-0 flex-1 flex-col overflow-hidden">
-          {route.kind === 'today' && (
-            <>
-              <WorkspaceHeader title="Today" subtitle={today()} leading={navTrigger}>
-                <Segmented
-                  label="Filter today"
-                  value={filter}
-                  onValueChange={setFilter}
-                  options={[
-                    { value: 'needs', label: 'Needs you', count: pending },
-                    { value: 'working', label: 'Working', count: workingCount },
-                  ]}
-                />
-              </WorkspaceHeader>
-              <div className="flex-1 overflow-y-auto">
-                <TodayView
-                  decisions={queue.decisions}
-                  grants={grants.grants}
-                  onGrantResolved={workspaceGrantActions.resolve}
-                  onGranted={resumeAfterGrant}
-                  agents={board.agents}
-                  filter={filter}
-                  expandedId={expandedId}
-                  onExpand={setExpandedId}
-                  onOpenAgent={openAgent}
-                  onNavigate={navigate}
-                  onApprove={queue.approve}
-                  onDismiss={queue.dismiss}
-                  onUndo={queue.undo}
-                  busyIds={queue.busyIds}
-                  notices={queue.notices}
-                  error={queue.error}
-                  loading={queue.loading}
-                  onRetry={() => void queue.refresh()}
-                  grantsError={grantsError}
-                  onRetryGrants={fetchGrants}
-                  tasks={tasksOnToday.tasks}
-                  tasksError={tasksOnToday.error}
-                  tasksRefreshing={tasksOnToday.refreshing}
-                  tasksChecking={tasksOnToday.checking}
-                  unavailableTaskAgents={tasksOnToday.unavailableAgents}
-                  onRetryTasks={taskRead.retry}
-                  onReplied={taskRead.reload}
-                  onPollTasks={taskRead.retry}
-                  selfChanges={selfChanges}
-                  onReviewSelfChange={
-                    onOpenAdminSettings === undefined
-                      ? undefined
-                      : () => onOpenAdminSettings('agents')
-                  }
-                />
-              </div>
-              <HomeComposer agents={board.agents} onSend={startTurn} />
-            </>
-          )}
-
-          {route.kind === 'tasks' && (
-            <TasksPage
-              state={taskRead.state}
-              retry={taskRead.retry}
-              leading={navTrigger}
-              onNavigate={navigate}
-              onReply={(to) => {
-                // Both setters run in this one callback, so the effect above never sees the flag beside the list's route.
-                setReplyTo(JSON.stringify([to.agentId, to.routineId]));
-                navigate(to);
-              }}
-              onTaskWriteSucceeded={taskRead.reload}
+    <AppShell
+      compact={compact}
+      navOpen={navOpen}
+      onNavOpenChange={setNavOpen}
+      navLabel="Navigation"
+      sidebar={<WorkspaceSidebar {...navProps} onNavigate={() => setNavOpen(false)} />}
+    >
+      {route.kind === 'today' && (
+        <>
+          <WorkspaceHeader title="Today" subtitle={today()} leading={navTrigger}>
+            <Segmented
+              label="Filter today"
+              value={filter}
+              onValueChange={setFilter}
+              options={[
+                { value: 'needs', label: 'Needs you', count: pending },
+                { value: 'working', label: 'Working', count: workingCount },
+              ]}
             />
-          )}
-          {route.kind === 'task' && (
-            <TaskPage
-              key={JSON.stringify([route.agentId, route.routineId])}
-              agentId={route.agentId}
-              routineId={route.routineId}
-              leading={navTrigger}
-              onNavigate={navigate}
-              onTaskWriteSucceeded={taskRead.reload}
-              justCopied={freshCopy === JSON.stringify([route.agentId, route.routineId])}
-              focusReply={replyTo === JSON.stringify([route.agentId, route.routineId])}
-              onDuplicated={(copyId) => {
-                // Someone who left while the copy was being made stays where
-                // they went: the copy is in Tasks, and no line waits for it.
-                const now = routeNow.current;
-                if (
-                  now.kind !== 'task' ||
-                  now.agentId !== route.agentId ||
-                  now.routineId !== route.routineId
-                ) {
-                  // Entering Tasks or Today read the list before the copy was saved, and nothing polls.
-                  reloadTaskRead();
-                  return;
-                }
-                // Both setters run in this one callback, so React batches them
-                // and the effect above never sees the flag beside the source's route.
-                setFreshCopy(JSON.stringify([route.agentId, copyId]));
-                navigate({ kind: 'task', agentId: route.agentId, routineId: copyId });
-              }}
-            />
-          )}
-          {route.kind === 'task-checkin' && (
-            <TaskCheckinPage
-              key={JSON.stringify([route.agentId, route.routineId, route.conversationId])}
-              agentId={route.agentId}
-              routineId={route.routineId}
-              conversationId={route.conversationId}
-              leading={navTrigger}
-              onNavigate={navigate}
-              decisions={queue.threadDecisions}
-              onApprove={queue.approve}
-              onDismiss={queue.dismiss}
-              onUndo={queue.undo}
-              busyIds={queue.busyIds}
-              notices={queue.notices}
-              decisionsError={queue.historyError ?? queue.error}
-              onRetryDecisions={() => void queue.refresh()}
-            />
-          )}
-
-          {(route.kind === 'agent' || route.kind === 'agent-settings') && (
-            <AgentView
-              onConversationScope={setConversationScope}
-              /*
-                TASK-393 — a switch mid-send used to reuse this instance: the
-                old agent's `send()` continuation (its POST has no abort
-                signal) kept running against whatever `agentId` the pane now
-                showed, overwriting `conversationRef` and streaming its reply
-                into the new agent's view. Keying on the agent remounts on
-                every switch, so a stale continuation writes into a discarded
-                instance instead of the one on screen — see AgentView's own
-                header comment and `workspace-draft-store.ts` for what a
-                remount costs and how it is covered.
-              */
-              key={route.id}
-              agentId={route.id}
-              tab={route.kind === 'agent' ? route.tab : 'chat'}
-              onTab={(t, opts) => navigate({ kind: 'agent', id: route.id, tab: t }, opts)}
-              /*
-                TASK-888 — the agent's settings page is drawn BY the same
-                mounted AgentView, never a sibling of it. Same element, same
-                position, same key: React keeps the instance across the switch,
-                so the conversation on screen (and a reply still streaming into
-                it) is exactly where "Back to chat" left it.
-              */
-              settingsSection={route.kind === 'agent-settings' ? route.section : null}
-              onSettingsSection={(section) =>
-                navigate({ kind: 'agent-settings', id: route.id, section })
-              }
-              decisions={queue.threadDecisions}
-              threadGrants={grantsInThread}
+          </WorkspaceHeader>
+          <div className="flex-1 overflow-y-auto">
+            <TodayView
+              decisions={queue.decisions}
+              grants={grants.grants}
               onGrantResolved={workspaceGrantActions.resolve}
               onGranted={resumeAfterGrant}
+              agents={board.agents}
+              filter={filter}
+              expandedId={expandedId}
+              onExpand={setExpandedId}
+              onOpenAgent={openAgent}
+              onNavigate={navigate}
               onApprove={queue.approve}
               onDismiss={queue.dismiss}
               onUndo={queue.undo}
               busyIds={queue.busyIds}
               notices={queue.notices}
-              /*
-                The queue's error travels with its rows. Today has always taken
-                both; this tab took the rows and left the error behind, so a
-                failed queue read reached it as an empty `decisions` array and
-                the thread simply showed no approval cards — the same silence a
-                conversation with nothing waiting in it shows.
-              */
-              decisionsError={queue.historyError ?? queue.error}
-              onDecisionRaised={() => void queue.refresh()}
-              onBack={() => navigate({ kind: 'today' })}
-              onOpenModelKeys={
+              error={queue.error}
+              loading={queue.loading}
+              onRetry={() => void queue.refresh()}
+              grantsError={grantsError}
+              onRetryGrants={fetchGrants}
+              tasks={tasksOnToday.tasks}
+              tasksError={tasksOnToday.error}
+              tasksRefreshing={tasksOnToday.refreshing}
+              tasksChecking={tasksOnToday.checking}
+              unavailableTaskAgents={tasksOnToday.unavailableAgents}
+              onRetryTasks={taskRead.retry}
+              onReplied={taskRead.reload}
+              onPollTasks={taskRead.retry}
+              selfChanges={selfChanges}
+              onReviewSelfChange={
                 onOpenAdminSettings === undefined
                   ? undefined
-                  : () => onOpenAdminSettings('providers')
+                  : () => onOpenAdminSettings('agents')
               }
-              {...(compact
-                ? /*
-                    The roster, reachable from inside a thread below `md`. The
-                    sheet is already mounted on this route; this just gives
-                    `AgentView`'s own header a way to open it. Spread rather
-                    than passed straight, so above `md` the prop is ABSENT
-                    (`exactOptionalPropertyTypes`) and the trigger can never
-                    paint next to a sidebar that is also on screen.
-                  */
-                  { onOpenNav: () => setNavOpen(true) }
-                : {})}
-              version={version}
-              pendingReply={
-                pendingReply && pendingReply.agentId === route.id
-                  ? {
-                      reqId: pendingReply.reqId,
-                      text: pendingReply.text,
-                      conversationId: pendingReply.conversationId,
-                      attachments: pendingReply.attachments,
-                      ...(pendingReply.hidden === true ? { hidden: true } : {}),
-                    }
-                  : null
-              }
-              onPendingReplyConsumed={() => setPendingReply(null)}
-              onChats={setLiveChats}
-              chatCommand={chatCommand !== null && chatCommand.agentId === route.id ? chatCommand : null}
-              onChatCommandConsumed={onChatCommandConsumed}
-              settingsStartOnList={settingsFromMenu}
-              onChanged={async () => {
-                await Promise.all([refresh(), queue.refresh()]);
-                bump();
-              }}
             />
-          )}
-        </main>
-      </div>
-    </div>
+          </div>
+          <HomeComposer agents={board.agents} onSend={startTurn} />
+        </>
+      )}
+
+      {route.kind === 'tasks' && (
+        <TasksPage
+          state={taskRead.state}
+          retry={taskRead.retry}
+          leading={navTrigger}
+          onNavigate={navigate}
+          onReply={(to) => {
+            // Both setters run in this one callback, so the effect above never sees the flag beside the list's route.
+            setReplyTo(JSON.stringify([to.agentId, to.routineId]));
+            navigate(to);
+          }}
+          onTaskWriteSucceeded={taskRead.reload}
+        />
+      )}
+      {route.kind === 'task' && (
+        <TaskPage
+          key={JSON.stringify([route.agentId, route.routineId])}
+          agentId={route.agentId}
+          routineId={route.routineId}
+          leading={navTrigger}
+          onNavigate={navigate}
+          onTaskWriteSucceeded={taskRead.reload}
+          justCopied={freshCopy === JSON.stringify([route.agentId, route.routineId])}
+          focusReply={replyTo === JSON.stringify([route.agentId, route.routineId])}
+          onDuplicated={(copyId) => {
+            // Someone who left while the copy was being made stays where
+            // they went: the copy is in Tasks, and no line waits for it.
+            const now = routeNow.current;
+            if (
+              now.kind !== 'task' ||
+              now.agentId !== route.agentId ||
+              now.routineId !== route.routineId
+            ) {
+              // Entering Tasks or Today read the list before the copy was saved, and nothing polls.
+              reloadTaskRead();
+              return;
+            }
+            // Both setters run in this one callback, so React batches them
+            // and the effect above never sees the flag beside the source's route.
+            setFreshCopy(JSON.stringify([route.agentId, copyId]));
+            navigate({ kind: 'task', agentId: route.agentId, routineId: copyId });
+          }}
+        />
+      )}
+      {route.kind === 'task-checkin' && (
+        <TaskCheckinPage
+          key={JSON.stringify([route.agentId, route.routineId, route.conversationId])}
+          agentId={route.agentId}
+          routineId={route.routineId}
+          conversationId={route.conversationId}
+          leading={navTrigger}
+          onNavigate={navigate}
+          decisions={queue.threadDecisions}
+          onApprove={queue.approve}
+          onDismiss={queue.dismiss}
+          onUndo={queue.undo}
+          busyIds={queue.busyIds}
+          notices={queue.notices}
+          decisionsError={queue.historyError ?? queue.error}
+          onRetryDecisions={() => void queue.refresh()}
+        />
+      )}
+
+      {(route.kind === 'agent' || route.kind === 'agent-settings') && (
+        <AgentView
+          onConversationScope={setConversationScope}
+          /*
+            TASK-393 — a switch mid-send used to reuse this instance: the
+            old agent's `send()` continuation (its POST has no abort
+            signal) kept running against whatever `agentId` the pane now
+            showed, overwriting `conversationRef` and streaming its reply
+            into the new agent's view. Keying on the agent remounts on
+            every switch, so a stale continuation writes into a discarded
+            instance instead of the one on screen — see AgentView's own
+            header comment and `workspace-draft-store.ts` for what a
+            remount costs and how it is covered.
+          */
+          key={route.id}
+          agentId={route.id}
+          tab={route.kind === 'agent' ? route.tab : 'chat'}
+          onTab={(t, opts) => navigate({ kind: 'agent', id: route.id, tab: t }, opts)}
+          /*
+            TASK-888 — the agent's settings page is drawn BY the same
+            mounted AgentView, never a sibling of it. Same element, same
+            position, same key: React keeps the instance across the switch,
+            so the conversation on screen (and a reply still streaming into
+            it) is exactly where "Back to chat" left it.
+          */
+          settingsSection={route.kind === 'agent-settings' ? route.section : null}
+          onSettingsSection={(section) =>
+            navigate({ kind: 'agent-settings', id: route.id, section })
+          }
+          decisions={queue.threadDecisions}
+          threadGrants={grantsInThread}
+          onGrantResolved={workspaceGrantActions.resolve}
+          onGranted={resumeAfterGrant}
+          onApprove={queue.approve}
+          onDismiss={queue.dismiss}
+          onUndo={queue.undo}
+          busyIds={queue.busyIds}
+          notices={queue.notices}
+          /*
+            The queue's error travels with its rows. Today has always taken
+            both; this tab took the rows and left the error behind, so a
+            failed queue read reached it as an empty `decisions` array and
+            the thread simply showed no approval cards — the same silence a
+            conversation with nothing waiting in it shows.
+          */
+          decisionsError={queue.historyError ?? queue.error}
+          onDecisionRaised={() => void queue.refresh()}
+          onBack={() => navigate({ kind: 'today' })}
+          onOpenModelKeys={
+            onOpenAdminSettings === undefined
+              ? undefined
+              : () => onOpenAdminSettings('providers')
+          }
+          version={version}
+          pendingReply={
+            pendingReply && pendingReply.agentId === route.id
+              ? {
+                  reqId: pendingReply.reqId,
+                  text: pendingReply.text,
+                  conversationId: pendingReply.conversationId,
+                  attachments: pendingReply.attachments,
+                  ...(pendingReply.hidden === true ? { hidden: true } : {}),
+                }
+              : null
+          }
+          onPendingReplyConsumed={() => setPendingReply(null)}
+          onChats={setLiveChats}
+          chatCommand={chatCommand !== null && chatCommand.agentId === route.id ? chatCommand : null}
+          onChatCommandConsumed={onChatCommandConsumed}
+          settingsStartOnList={settingsFromMenu}
+          onChanged={async () => {
+            await Promise.all([refresh(), queue.refresh()]);
+            bump();
+          }}
+        />
+      )}
+    </AppShell>
   );
 }

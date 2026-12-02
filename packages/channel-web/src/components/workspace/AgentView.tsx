@@ -17,8 +17,7 @@
  * turn ends we re-read the detail so the server's durable thread replaces it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Menu } from 'lucide-react';
-import { Avatar, AsyncState, Inline, Notice, Stack } from '@project-ax/ui';
+import { Avatar, AsyncState, Inline, NavTrigger, Notice, Stack } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { usePanelPreference } from '@/lib/use-panel-preference';
@@ -33,7 +32,6 @@ import { canManageAgent } from '@/lib/agent-sharing';
 import { askOwnerInstead } from '@/lib/turn-error-labels';
 import { useUser } from '@/lib/user-context';
 import {
-  NAV_TRIGGER_ATTR,
   focusFirstWhenReady,
   keyboardIsClaimed,
 } from '@/lib/focus-when-ready';
@@ -171,18 +169,6 @@ interface Props {
    * this" (TASK-627). Offered only to an admin; the server gates the tab anyway.
    */
   onOpenModelKeys?: (() => void) | undefined;
-  /**
-   * Opens the shell's off-canvas nav (TASK-404). Only ever passed — and only
-   * ever rendered — below `md`, where the sidebar is a `Sheet` and this pane
-   * fills the screen. Without it the agent route could reach the roster only
-   * by going Back to Today first, which costs the reader their place in a
-   * thread to do something as ordinary as switching agent.
-   *
-   * Optional because `AgentView` is rendered directly by several tests that
-   * have no shell around them, and a required prop there would be ceremony
-   * rather than safety. The trigger simply does not render without it.
-   */
-  onOpenNav?: (() => void) | undefined;
   /**
    * The three ways out of a decision. REQUIRED — see `AgentConversation` for
    * why they are not optional-with-a-default.
@@ -390,7 +376,6 @@ export function AgentView({
   onGranted,
   onBack,
   onOpenModelKeys,
-  onOpenNav,
   onApprove,
   onDismiss,
   onUndo,
@@ -2075,7 +2060,8 @@ export function AgentView({
       <div hidden={settingsPage !== null} className={cn('flex min-h-0 flex-1', settingsPage !== null && 'hidden')}>
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border px-4">
-            {compact && onOpenNav && <Button variant="ghost" size="icon" className="size-11 md:hidden" onClick={onOpenNav} aria-label="Open navigation" {...{ [NAV_TRIGGER_ATTR]: '' }}><Menu aria-hidden="true" /></Button>}
+            {/* TASK-404 — the roster from inside a thread below `md`, without going Back first. Renders nothing above it. */}
+            <NavTrigger label="Open navigation" />
             <Avatar name={agent.name} size="md" />
             <h1 className="min-w-0 truncate font-brand text-[15px] font-semibold" title={agent.name}>{agent.name}</h1>
             <div className="ml-auto">{panelToggles}</div>
