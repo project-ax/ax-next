@@ -102,7 +102,7 @@ export interface ContentOriginOptions {
    * Bounds of the prepared-HTML cache, and of the refusals kept beside it. A knob
    * for tests: a byte bound is only visible with pages that add up to it (the real
    * one is 32 MiB), and the clock the minute `worker_timeout` is remembered for is
-   * measured on is something a test has to be able to move.
+   * measured on is something a test has to be able to move. Not with `htmlPages`.
    */
   htmlCache?: { maxEntries?: number; maxBytes?: number; maxRefusals?: number; now?: () => number };
   /**
@@ -110,9 +110,14 @@ export interface ContentOriginOptions {
    * the origin, so a page that costs the transform seconds, or all of its memory,
    * costs them there and not on the thread that serves every request, and a page
    * that needs more memory than the worker is given ends the worker and nothing
-   * else. A test can pass its own (which it then closes itself).
+   * else. A test can pass its own (which it then closes itself). Not with `htmlPages`.
    */
   htmlPreparer?: HtmlPreparer;
+  /**
+   * The plugin's page memory (`createHtmlPages`), shared with `artifacts:read`; not closed by the origin. Exclusive
+   * with `htmlPreparer` and `htmlCache`, which make the memory the origin makes for itself when this is not given.
+   */
+  htmlPages?: HtmlPages;
 }
 
 export interface ContentOriginHandle {
@@ -249,7 +254,7 @@ export const HTML_TOO_LARGE_BODY = 'This page is too large to preview here. Down
 export const HTML_TRY_AGAIN_BODY = "AX can't show this page right now. Try again in a moment.";
 
 /** Why a page was not served as HTML. The origin's own cap, the transform's reasons, and the worker's. */
-type RefusalCode = 'html_too_large' | PrepareRefusal | PoolRefusal;
+export type RefusalCode = 'html_too_large' | PrepareRefusal | PoolRefusal;
 
 /**
  * For each reason: which line the viewer is told, and how long the refusal is
@@ -314,7 +319,8 @@ class HtmlRefusal extends Error {
   }
 }
 
-type PreparedHtml = { html: Buffer } | { refusal: RefusalCode };
+/** A page made safe to serve (UTF-8), or why it was not. */
+export type PreparedHtml = { html: Buffer } | { refusal: RefusalCode };
 
 /**
  * The text of an HTML page's bytes, as a browser reads it for `charset=utf-8`:
@@ -326,6 +332,152 @@ function decodePage(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
   return new TextDecoder().decode(bytes);
+}
+
+/** A page as the memory sees it: its bytes, and (optional) the content hash that names them for the cache. */
+export interface PageBytes {
+  bytes: Uint8Array;
+  contentKey?: string;
+}
+
+/** Which form of a page to prepare: `'view'` is the page as the content origin serves it to a frame. */
+export type HtmlForm = 'view';
+
+/**
+ * The prepared-page memory: what prepares pages, the pages it prepared, the refusals kept beside them, and the pages
+ * being prepared now. A page is prepared once per form and content key, wherever it is asked for.
+ */
+export interface HtmlPages {
+  prepare(page: PageBytes, form: HtmlForm): Promise<PreparedHtml>;
+  /** Closes the preparer if this memory made it; a given one stays the caller's. */
+  close(): Promise<void>;
+}
+
+export interface HtmlPagesOptions {
+  /**
+   * What prepares HTML pages. Default: a worker process of its own, closed with the memory, so a page that costs the
+   * transform seconds, or all of its memory, costs them there and not on the thread that serves every request, and a
+   * page that needs more memory than the worker is given ends the worker and nothing else. A test can pass its own
+   * (which it then closes itself).
+   */
+  preparer?: HtmlPreparer;
+  /** Where a worker fault is logged (`artifacts_content_origin_worker_failed`). Defaults to stderr. */
+  logger?: Logger;
+  /**
+   * Bounds of the prepared-HTML cache, and of the refusals kept beside it. A knob
+   * for tests: a byte bound is only visible with pages that add up to it (the real
+   * one is 32 MiB), and the clock the minute `worker_timeout` is remembered for is
+   * measured on is something a test has to be able to move.
+   */
+  cache?: { maxEntries?: number; maxBytes?: number; maxRefusals?: number; now?: () => number };
+}
+
+export function createHtmlPages(o: HtmlPagesOptions = {}): HtmlPages {
+  // A fault of the worker that prepares pages (it crashed, it could not start), not of a page: an error, with
+  // the codes of the failure and nothing else. What the viewer gets for it is the page's refusal. The one that is
+  // not an error is the pool's own design at work: a page that needs more heap than the worker has ends it at the
+  // limit (V8 aborts it), the pool says so, and the refusal that goes with it is a warning like every other. Any
+  // page can do that, so an error line for it would let a page make an alert page someone. The pool says which
+  // (`faultSeverity`); a fault that says nothing is an error.
+  const logWorkerFault = (err: unknown): void => {
+    const fields = { ...faultLogFields(err) };
+    const level = faultSeverity(err);
+    if (o.logger !== undefined) o.logger[level]('artifacts_content_origin_worker_failed', fields);
+    else process.stderr.write(`[ax/attachments] content origin html worker ${level === 'warn' ? 'aborted' : 'failed'} ${JSON.stringify(fields)}\n`);
+  };
+  const ownsPreparer = o.preparer === undefined;
+  const preparer = o.preparer ?? createHtmlPreparer({ onFault: logWorkerFault });
+
+  // Keyed by content hash: the same bytes always prepare the same way, so no
+  // version or artifact id is needed (and none can be stale). Pages and refusals
+  // are kept apart. A refusal is remembered (so a hostile page can't be retried
+  // to burn the worker's time, whatever its size or the reason: out of time, out
+  // of memory, too deep) but in a place of its own, much bigger, because a
+  // refusal costs nothing against the byte bound and must never push a page
+  // someone is reading out of the sixteen. Map order is recency: a hit is
+  // re-inserted last, the oldest goes first.
+  const htmlCache = new Map<string, PreparedHtml>();
+  let htmlCacheBytes = 0;
+  const refusals = new Map<string, { code: RefusalCode; until: number }>();
+  const maxEntries = o.cache?.maxEntries ?? HTML_CACHE_MAX_ENTRIES;
+  const maxBytes = o.cache?.maxBytes ?? HTML_CACHE_MAX_BYTES;
+  const maxRefusals = o.cache?.maxRefusals ?? REFUSALS_MAX_ENTRIES;
+  // A monotonic clock: the minute a refusal is remembered for is not moved by the system clock being set.
+  const now = o.cache?.now ?? ((): number => performance.now());
+  const cost = (p: PreparedHtml): number => ('html' in p ? p.html.byteLength : 0);
+  /** Pages being prepared now, by key: a view of the same bytes while one is going waits for it, and does not start another. */
+  const preparing = new Map<string, Promise<PreparedHtml>>();
+
+  /** Only after a miss, and only by the one view preparing that key (`preparing`), so the key is not in either place already. */
+  function remember(key: string, out: PreparedHtml): void {
+    if ('refusal' in out) {
+      const how = REFUSALS[out.refusal].remembered;
+      if (how === 'never') return;
+      refusals.set(key, { code: out.refusal, until: how === 'always' ? Infinity : now() + BRIEFLY_MS });
+      for (const oldest of refusals.keys()) {
+        if (refusals.size <= maxRefusals) break;
+        refusals.delete(oldest);
+      }
+      return;
+    }
+    if (cost(out) > maxBytes) return;
+    htmlCache.set(key, out);
+    htmlCacheBytes += cost(out);
+    for (const [k, v] of htmlCache) {
+      if (htmlCache.size <= maxEntries && htmlCacheBytes <= maxBytes) break;
+      htmlCache.delete(k);
+      htmlCacheBytes -= cost(v);
+    }
+  }
+
+  /** What is remembered of a key: its page, or its refusal if it has not run out. */
+  function recall(key: string): PreparedHtml | undefined {
+    const page = htmlCache.get(key);
+    if (page !== undefined) {
+      htmlCache.delete(key);
+      htmlCache.set(key, page);
+      return page;
+    }
+    const known = refusals.get(key);
+    if (known === undefined) return undefined;
+    refusals.delete(key);
+    if (known.until <= now()) return undefined;
+    refusals.set(key, known);
+    return { refusal: known.code };
+  }
+
+  async function prepareFresh(page: PageBytes): Promise<PreparedHtml> {
+    if (page.bytes.byteLength > MAX_HTML_TRANSFORM_BYTES) return { refusal: 'html_too_large' };
+    const prepared = await preparer.prepare(decodePage(page.bytes));
+    if (!prepared.ok) return { refusal: prepared.reason };
+    // The worker handed its buffer over: this is a view of it, not a copy.
+    return { html: Buffer.from(prepared.bytes.buffer, prepared.bytes.byteOffset, prepared.bytes.byteLength) };
+  }
+
+  async function prepareHtml(page: PageBytes): Promise<PreparedHtml> {
+    const key = page.contentKey;
+    if (key === undefined) return prepareFresh(page);
+    const hit = recall(key);
+    if (hit !== undefined) return hit;
+    let pending = preparing.get(key);
+    if (pending === undefined) {
+      pending = prepareFresh(page)
+        .then((out) => {
+          remember(key, out);
+          return out;
+        })
+        .finally(() => preparing.delete(key));
+      preparing.set(key, pending);
+    }
+    return pending;
+  }
+
+  return {
+    prepare: (page) => prepareHtml(page),
+    close: async () => {
+      if (ownsPreparer) await preparer.close();
+    },
+  };
 }
 
 /** An origin, and nothing that could end the CSP directive or the header: no path, quote, `;`, `,` or space. */
@@ -413,6 +565,10 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
   if (o.publicOrigin !== undefined && !ORIGIN_RE.test(o.publicOrigin.replace(/\/$/, ''))) {
     throw new Error('content origin: publicOrigin must be a bare origin (scheme://host[:port])');
   }
+  if (o.htmlPages !== undefined && (o.htmlPreparer !== undefined || o.htmlCache !== undefined)) {
+    const other = o.htmlPreparer !== undefined ? 'htmlPreparer' : 'htmlCache';
+    throw new Error(`content origin: htmlPages and ${other} are exclusive (a page memory brings its own; give ${other} to createHtmlPages)`);
+  }
   const csp = htmlCsp(o.frameAncestors);
 
   const logFailure = (route: Route | '*', status: number, err: unknown): void => {
@@ -430,104 +586,16 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
     else process.stderr.write(`[ax/attachments] content origin ${route} 422 ${JSON.stringify(fields)}\n`);
   };
 
-  // A fault of the worker that prepares pages (it crashed, it could not start), not of a page: an error, with
-  // the codes of the failure and nothing else. What the viewer gets for it is the refusal below. The one that is
-  // not an error is the pool's own design at work: a page that needs more heap than the worker has ends it at the
-  // limit (V8 aborts it), the pool says so, and the refusal that goes with it is a warning like every other. Any
-  // page can do that, so an error line for it would let a page make an alert page someone. The pool says which
-  // (`faultSeverity`); a fault that says nothing is an error.
-  const logWorkerFault = (err: unknown): void => {
-    const fields = { ...faultLogFields(err) };
-    const level = faultSeverity(err);
-    if (o.logger !== undefined) o.logger[level]('artifacts_content_origin_worker_failed', fields);
-    else process.stderr.write(`[ax/attachments] content origin html worker ${level === 'warn' ? 'aborted' : 'failed'} ${JSON.stringify(fields)}\n`);
-  };
-  const ownsPreparer = o.htmlPreparer === undefined;
-  const preparer = o.htmlPreparer ?? createHtmlPreparer({ onFault: logWorkerFault });
-
-  // Keyed by content hash: the same bytes always prepare the same way, so no
-  // version or artifact id is needed (and none can be stale). Pages and refusals
-  // are kept apart. A refusal is remembered (so a hostile page can't be retried
-  // to burn the worker's time, whatever its size or the reason: out of time, out
-  // of memory, too deep) but in a place of its own, much bigger, because a
-  // refusal costs nothing against the byte bound and must never push a page
-  // someone is reading out of the sixteen. Map order is recency: a hit is
-  // re-inserted last, the oldest goes first.
-  const htmlCache = new Map<string, PreparedHtml>();
-  let htmlCacheBytes = 0;
-  const refusals = new Map<string, { code: RefusalCode; until: number }>();
-  const maxEntries = o.htmlCache?.maxEntries ?? HTML_CACHE_MAX_ENTRIES;
-  const maxBytes = o.htmlCache?.maxBytes ?? HTML_CACHE_MAX_BYTES;
-  const maxRefusals = o.htmlCache?.maxRefusals ?? REFUSALS_MAX_ENTRIES;
-  // A monotonic clock: the minute a refusal is remembered for is not moved by the system clock being set.
-  const now = o.htmlCache?.now ?? ((): number => performance.now());
-  const cost = (p: PreparedHtml): number => ('html' in p ? p.html.byteLength : 0);
-  /** Pages being prepared now, by key: a view of the same bytes while one is going waits for it, and does not start another. */
-  const preparing = new Map<string, Promise<PreparedHtml>>();
-
-  /** Only after a miss, and only by the one view preparing that key (`preparing`), so the key is not in either place already. */
-  function remember(key: string, out: PreparedHtml): void {
-    if ('refusal' in out) {
-      const how = REFUSALS[out.refusal].remembered;
-      if (how === 'never') return;
-      refusals.set(key, { code: out.refusal, until: how === 'always' ? Infinity : now() + BRIEFLY_MS });
-      for (const oldest of refusals.keys()) {
-        if (refusals.size <= maxRefusals) break;
-        refusals.delete(oldest);
-      }
-      return;
-    }
-    if (cost(out) > maxBytes) return;
-    htmlCache.set(key, out);
-    htmlCacheBytes += cost(out);
-    for (const [k, v] of htmlCache) {
-      if (htmlCache.size <= maxEntries && htmlCacheBytes <= maxBytes) break;
-      htmlCache.delete(k);
-      htmlCacheBytes -= cost(v);
-    }
-  }
-
-  /** What is remembered of a key: its page, or its refusal if it has not run out. */
-  function recall(key: string): PreparedHtml | undefined {
-    const page = htmlCache.get(key);
-    if (page !== undefined) {
-      htmlCache.delete(key);
-      htmlCache.set(key, page);
-      return page;
-    }
-    const known = refusals.get(key);
-    if (known === undefined) return undefined;
-    refusals.delete(key);
-    if (known.until <= now()) return undefined;
-    refusals.set(key, known);
-    return { refusal: known.code };
-  }
-
-  async function prepareFresh(served: ServedArtifact): Promise<PreparedHtml> {
-    if (served.bytes.byteLength > MAX_HTML_TRANSFORM_BYTES) return { refusal: 'html_too_large' };
-    const prepared = await preparer.prepare(decodePage(served.bytes));
-    if (!prepared.ok) return { refusal: prepared.reason };
-    // The worker handed its buffer over: this is a view of it, not a copy.
-    return { html: Buffer.from(prepared.bytes.buffer, prepared.bytes.byteOffset, prepared.bytes.byteLength) };
-  }
-
-  async function prepareHtml(served: ServedArtifact): Promise<PreparedHtml> {
-    const key = served.contentKey;
-    if (key === undefined) return prepareFresh(served);
-    const hit = recall(key);
-    if (hit !== undefined) return hit;
-    let pending = preparing.get(key);
-    if (pending === undefined) {
-      pending = prepareFresh(served)
-        .then((out) => {
-          remember(key, out);
-          return out;
-        })
-        .finally(() => preparing.delete(key));
-      preparing.set(key, pending);
-    }
-    return pending;
-  }
+  // The prepared-page memory. One the caller shares (the plugin's) is the caller's to close; otherwise the origin
+  // makes its own, of the preparer and bounds it was given, and closes it with itself.
+  const ownsPages = o.htmlPages === undefined;
+  const pages =
+    o.htmlPages ??
+    createHtmlPages({
+      ...(o.htmlPreparer !== undefined ? { preparer: o.htmlPreparer } : {}),
+      ...(o.logger !== undefined ? { logger: o.logger } : {}),
+      ...(o.htmlCache !== undefined ? { cache: o.htmlCache } : {}),
+    });
 
   /**
    * This origin's URL, as minted URLs name it: what the wrapper page's `frame-src` allows. Set once the
@@ -602,7 +670,7 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
         );
         return;
       }
-      const prepared = await prepareHtml(served);
+      const prepared = await pages.prepare(served, 'view');
       if ('refusal' in prepared) {
         logRefusal(matched.route, new HtmlRefusal(prepared.refusal));
         // The download CSP (no script, sandboxed) though the body is plain text: belt and braces.
@@ -697,7 +765,7 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
         srv.close(() => resolve());
         srv.closeAllConnections();
       });
-      if (ownsPreparer) await preparer.close();
+      if (ownsPages) await pages.close();
     },
   };
 }

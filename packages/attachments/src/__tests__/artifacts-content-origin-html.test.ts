@@ -10,9 +10,12 @@ import {
   HTML_TRY_AGAIN_BODY,
   MAX_HTML_TRANSFORM_BYTES,
   clientErrorResponse,
+  createHtmlPages,
   startContentOrigin,
   topLevelWrapper,
+  type ContentOriginHandle,
   type ContentOriginOptions,
+  type HtmlPages,
   type ServedArtifact,
 } from '../artifacts/content-origin.js';
 import { signViewToken } from '../artifacts/view-token.js';
@@ -803,6 +806,81 @@ describe('content origin: prepared-HTML cache', () => {
       for (let i = 0; i < PAGES; i++) await view(base, `b${i}`);
       expect(prepare).toHaveBeenCalledTimes(PAGES);
     });
+  });
+});
+
+describe('content origin: shared page memory (TASK-1287)', () => {
+  // The prepared-page memory (the preparer, the page cache, the refusals, the views in flight) is the plugin's, so that
+  // `artifacts:read` can make an artifact's download copy with no content origin at all (`ax serve` has none). An origin
+  // given one prepares through it and leaves it open: closing it is the caller's.
+  const ORIGIN = { host: '127.0.0.1', port: 0, frameAncestors: ['http://localhost:9090'], key } as const;
+
+  /** An origin on a page memory it was given (no preparer or cache of its own). Its handle, so a test can close it. */
+  async function startOn(htmlPages: HtmlPages): Promise<ContentOriginHandle> {
+    const origin = await startContentOrigin({
+      ...ORIGIN,
+      frameAncestors: [...ORIGIN.frameAncestors],
+      logger: logger(),
+      serve: async (c) => stubs.get(c.artifactId)?.served ?? null,
+      htmlPages,
+    });
+    closers.push(() => origin.close());
+    return origin;
+  }
+
+  it('an origin prepares through the memory it is given: two views of the same bytes reach its preparer once, and so does a prepare of them from outside', async () => {
+    let asked = 0;
+    const pages = createHtmlPages({
+      preparer: {
+        prepare: async (html) => {
+          asked += 1;
+          return inThread.prepare(html);
+        },
+        close: async () => undefined,
+      },
+    });
+    closers.push(() => pages.close());
+    const origin = await startOn(pages);
+    const bytes = enc('<!doctype html><p>shared</p><iframe></iframe>');
+    put('a', { bytes, contentKey: 'sha-shared' });
+    put('b', { bytes, contentKey: 'sha-shared' });
+    const first = await fetch(tokenUrl(origin.url, 'a'), AS_FRAME);
+    const second = await fetch(tokenUrl(origin.url, 'b'), AS_FRAME);
+    expect([first.status, second.status]).toEqual([200, 200]);
+    const body = await second.text();
+    expect(body).toContain('<p>shared</p>');
+    expect(asked).toBe(1);
+    // The same memory, not a copy of it: what the views prepared, a caller outside the origin gets without the preparer.
+    const direct = await pages.prepare({ bytes, contentKey: 'sha-shared' }, 'view');
+    expect(asked).toBe(1);
+    expect('refusal' in direct ? direct.refusal : direct.html.toString('utf8')).toBe(body);
+  });
+
+  it('an origin does not close a memory it was given: once the origin is closed, the memory and the worker it made still prepare pages', async () => {
+    // The plugin's case: a memory that made its own preparer (a real worker process), which closing the memory ends for good.
+    const pages = createHtmlPages();
+    closers.push(() => pages.close());
+    const origin = await startOn(pages);
+    put('a', { bytes: enc('<!doctype html><p>x</p>'), contentKey: 'sha-x' });
+    expect((await fetch(tokenUrl(origin.url, 'a'), AS_FRAME)).status).toBe(200);
+    await origin.close();
+    const after = await pages.prepare({ bytes: enc('<!doctype html><p>after the origin</p>') }, 'view');
+    expect('refusal' in after ? after.refusal : after.html.toString('utf8')).toContain('<p>after the origin</p>');
+    // ...where a memory that WAS closed answers a new page `worker_failed`, so the check above can tell the two apart.
+    await pages.close();
+    expect(await pages.prepare({ bytes: enc('<!doctype html><p>after the memory</p>') }, 'view')).toEqual({ refusal: 'worker_failed' });
+  });
+
+  it('takes a memory or what to make one of, not both: htmlPages with htmlPreparer, or with htmlCache, is refused and names the conflict', async () => {
+    const pages = createHtmlPages({ preparer: inThread });
+    closers.push(() => pages.close());
+    const options = { ...ORIGIN, frameAncestors: [...ORIGIN.frameAncestors], serve: async () => null, htmlPages: pages };
+    await expect(startContentOrigin({ ...options, htmlPreparer: inThread })).rejects.toThrow(
+      'content origin: htmlPages and htmlPreparer are exclusive',
+    );
+    await expect(startContentOrigin({ ...options, htmlCache: { maxEntries: 2 } })).rejects.toThrow(
+      'content origin: htmlPages and htmlCache are exclusive',
+    );
   });
 });
 
