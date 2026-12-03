@@ -14,6 +14,7 @@ import {
 } from '../artifacts/content-origin.js';
 // The transform's own hostile corpus, loaded as the WebRTC hostile suite loads it.
 import { HOSTILE_VECTORS } from '../../../frame-guard/src/__tests__/prepare-html-corpus.js';
+import { scriptAttributesOf } from './download-copy-reader.js';
 
 // An artifact page's download copy (TASK-1287): one file whose outer document has a strict CSP in a meta tag and no
 // script, and holds the prepared page in a sandboxed srcdoc frame. Agent-written bytes are escaped into a document
@@ -96,13 +97,15 @@ function part(doc: Doc, tag: 'head' | 'body'): Element {
 }
 
 /**
- * A copy read as a browser reads it: the outer document, its one frame (checked: exactly one iframe and no script,
- * anywhere in the outer tree), the frame's srcdoc as the attribute decodes, and that srcdoc read as a document.
+ * A copy read as a browser reads it: the outer document, its one frame (checked: exactly one iframe, and no script,
+ * event handler or `javascript:` URL, anywhere in the outer tree), the frame's srcdoc as the attribute decodes, and
+ * that srcdoc read as a document.
  */
 function readCopy(bytes: Uint8Array): { outer: Doc; frame: Element; srcdoc: string; inner: Doc } {
   const outer = parse(fromUtf8(bytes));
   const all = elements(outer);
   expect(all.filter((e) => e.tagName === 'script')).toHaveLength(0);
+  expect(scriptAttributesOf(all), 'an event handler or javascript: URL in the outer document').toEqual([]);
   const frames = all.filter((e) => e.tagName === 'iframe');
   expect(frames).toHaveLength(1);
   const frame = frames[0]!;
@@ -161,7 +164,21 @@ describe('download copy: the outer document', () => {
     // The frame holds the prepared page exactly, as the attribute decodes.
     expect(attr(frame, 'srcdoc')).toBe(prepared.html);
 
+    // No script in the outer document, in any form: its policy allows inline script, and it is not sandboxed.
     expect(elements(outer).filter((e) => e.tagName === 'script')).toHaveLength(0);
+    expect(scriptAttributesOf(elements(outer)), 'an event handler or javascript: URL in the outer document').toEqual([]);
+  });
+
+  it('the check for script in attributes reads a value as the URL parser does, and a name in any case', () => {
+    const outer = parse(
+      '<!doctype html><html lang="en"><body ONLOAD="0"><a href="  Java\tScript:0">x</a><a href="https://x/javascript:">y</a>' +
+        '<p title="javascript is fine in prose">z</p><img src="x" onerror="0"></body></html>',
+    );
+    expect(scriptAttributesOf(elements(outer))).toEqual([
+      '<body onload="0">',
+      '<a href="  Java\tScript:0">',
+      '<img onerror="0">',
+    ]);
   });
 
   it('declares its charset in the first 1024 bytes (a file on disk has no HTTP charset), whatever the filename', () => {
