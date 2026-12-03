@@ -227,9 +227,14 @@ export const DOWNLOAD_PAGE_CSP =
  * policy refuses, and nothing happens (measured in Chromium, Firefox and WebKit). This does in place what following the
  * link would have done: it scrolls to the element the fragment names (by id, else an `<a name>`; the fragment as
  * written, then decoded), or to the top for `#` and `#top`. It never navigates and changes no URL (so `:target` and
- * `hashchange` don't follow), and it reaches nothing outside the frame. It listens last in the page's own order (the
- * window, bubbling), so a page that answers the click itself (`preventDefault`) is left to it. It has no `<`, so the
- * HTML parser hands it over exactly as written, and no `"`, `&` or `>` either.
+ * `hashchange` don't follow), and it reaches nothing outside the frame. It answers last: on the window, bubbling, and
+ * moved to the end of the window's listeners as each click starts (a capturing listener re-adds it; a listener added
+ * during the capture phase runs in that event's bubble phase), so it runs after every listener the page has, even one
+ * on the window added after this script, and a page that answers the click itself (`preventDefault`) is left to it.
+ * A page that stops the click before it bubbles to the window gets no scroll, as it asked. A link is found from
+ * `event.target`: no link is ever inside a shadow root here, because the guard refuses `attachShadow` and the
+ * transform drops declarative ones. It has no `<`, so the HTML parser hands it over exactly as written, and no `"`,
+ * `&` or `>` either.
  */
 export const DOWNLOAD_PAGE_LINKS_SCRIPT = [
   '(function () {',
@@ -238,7 +243,11 @@ export const DOWNLOAD_PAGE_LINKS_SCRIPT = [
   "      return el.localName === 'a';",
   '    });',
   '  }',
-  "  window.addEventListener('click', function (event) {",
+  "  window.addEventListener('click', function () {",
+  "    window.removeEventListener('click', answer);",
+  "    window.addEventListener('click', answer);",
+  '  }, true);',
+  '  function answer(event) {',
   '    if (event.defaultPrevented) return;',
   "    var link = event.target instanceof Element ? event.target.closest('a[href], area[href]') : null;",
   "    var href = link === null ? '' : link.getAttribute('href').trim();",
@@ -252,7 +261,7 @@ export const DOWNLOAD_PAGE_LINKS_SCRIPT = [
   "    var spot = fragment === '' ? null : named(fragment) || named(decoded);",
   '    if (spot) spot.scrollIntoView();',
   "    else if (fragment === '' || decoded.toLowerCase() === 'top') window.scrollTo(0, 0);",
-  '  });',
+  '  }',
   '})();',
 ].join('\n');
 

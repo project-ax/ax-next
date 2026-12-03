@@ -174,7 +174,8 @@ const PROBES: readonly Probe[] = [
  * would happen. The copy's own script scrolls in place instead. A long page: a link to section 2, a link the page
  * answers itself (it calls preventDefault, so it must be left to the page), section 2 with a lazy image on the canary
  * (shown by the scroll, and still held by the policy), and a link back to the top. Then the script's other branches:
- * an `<a name>` with no id, a percent-encoded fragment (`#s%C3%A9` for the id `sé`), `#top` with no such element, and an
+ * a link the page answers in a listener on its window (added after the copy's script, so it must still run first), an
+ * `<a name>` with no id, a percent-encoded fragment (`#s%C3%A9` for the id `sé`), `#top` with no such element, and an
  * image map's `<area>`. And a page script that tries to make a shadow root, which the guard refuses: no link in the
  * copy is ever inside one, so the script needn't look through shadow roots.
  */
@@ -185,11 +186,15 @@ const GIF = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABA
 const linksBody = (c: Canary) =>
   '<nav><a id="toc" href="#s2">Section 2</a> ' +
   `<a id="handled" href="#s2" onclick="event.preventDefault(); document.getElementById('note').textContent = 'handled by the page';">` +
-  'a link the page answers</a> ' +
+  'a link the page answers</a> <a id="win-handled" href="#s2">a link the page answers on its window</a> ' +
   '<a id="named" href="#named-spot">named</a> <a id="accent" href="#s%C3%A9">accent</a> ' +
   `<img usemap="#m" width="40" height="40" alt="" src="${GIF}"><map name="m">` +
   '<area id="area" shape="rect" coords="0,0,40,40" href="#area-spot" alt="area"></map> ' +
   '<span id="shadow-host"></span></nav><p id="note">not yet</p>' +
+  script(
+    "window.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('#win-handled')) { " +
+      "e.preventDefault(); document.getElementById('note').textContent = 'handled on the window'; } });",
+  ) +
   script(
     "document.getElementById('shadow-host').attachShadow({ mode: 'open' }).innerHTML = " +
       `${js('<a href="#area-spot">in a shadow root</a>')};`,
@@ -732,12 +737,14 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('a downloaded artifact page opened f
     );
 
     // A person reads the copy, so its links within the page must work (TASK-1287 review). Clicked with the mouse, in
-    // the frame, in this order: the link the page answers itself, the table of contents, back to the top (from section 2), then each of the other branches. A step marked `fromTop` starts
+    // the frame, in this order: the link the page answers itself, then the one it answers on its window, the table of
+    // contents, back to the top (from section 2), then each of the other branches. A step marked `fromTop` starts
     // scrolled to the top; the others start where the last one left the frame. Each records where the frame was just
     // before its click and just after.
     describe('in-page links: a click on a #-link in the copy scrolls its frame, and goes nowhere', () => {
       const STEPS = [
         { step: 'handled', selector: '#handled', fromTop: true },
+        { step: 'winHandled', selector: '#win-handled', fromTop: true },
         { step: 'toc', selector: '#toc', fromTop: true },
         { step: 'back', selector: '#back', fromTop: false },
         { step: 'named', selector: '#named', fromTop: true },
@@ -806,12 +813,20 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('a downloaded artifact page opened f
         TEST_TIMEOUT_MS,
       );
 
+      it(
+        "a link the page answers in a listener on its window, added after the copy's script, is left to the page too",
+        () => {
+          expect(at.winHandled?.after).toMatchObject({ href: 'about:srcdoc', y: 0, note: 'handled on the window' });
+        },
+        TEST_TIMEOUT_MS,
+      );
+
       /** The frame is still the page, scrolled down, with `spot` at its top (scrollIntoView, as following the link would). */
       function expectAtSpot(after: FrameAt | undefined, spot: keyof FrameAt['tops']): void {
         expect.soft(after?.href, "the frame's URL").toBe('about:srcdoc');
         expect.soft(after?.y, 'how far down the frame is').toBeGreaterThan(0);
         expect.soft(Math.abs(after?.tops[spot] ?? Infinity), `${spot}, from the top of the frame`).toBeLessThanOrEqual(1);
-        expect.soft(after?.note, 'the page is the one that was there').toBe('handled by the page');
+        expect.soft(after?.note, 'the page is the one that was there').toBe('handled on the window');
       }
 
       it(
