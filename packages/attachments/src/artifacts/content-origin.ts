@@ -202,6 +202,78 @@ export function topLevelWrapper(contentOrigin: string, token: string): { csp: st
 }
 
 /**
+ * The policy both documents of a downloaded page carry (TASK-1287): the hosted page's (htmlCsp) less every 'self'
+ * (a file on disk has no origin worth allowing) and less what only a header can say (frame-ancestors; sandbox is
+ * the frame's attribute), plus base-uri 'none'. The srcdoc inherits the outer document's policy, and the OUTER
+ * policy's frame-src (default-src) is what refuses the frame's own navigation, so the outer must allow what the
+ * page needs and nothing more. No `"`, `&`, `<` or `>`: it goes into attributes unescaped.
+ */
+export const DOWNLOAD_PAGE_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'";
+
+/**
+ * Put before the page, ahead of the transform. The doctype makes the transform parse the page as a browser parses a
+ * srcdoc document (always no-quirks: the page's own doctype then falls in <head> and is ignored), so the tree the
+ * transform verifies is the tree the browser builds (TASK-1084's objection to a srcdoc wrapper). The guard still goes
+ * first in <head>; these follow it.
+ */
+export const DOWNLOAD_PAGE_PREFIX =
+  '<!DOCTYPE html>' +
+  `<meta http-equiv="Content-Security-Policy" content="${DOWNLOAD_PAGE_CSP}">` +
+  '<meta http-equiv="x-dns-prefetch-control" content="off">';
+
+/** Text made safe for a double-quoted attribute value, or for a `<title>`: the same four characters as visual-doc.ts's `escapeAttr`. */
+export function escapeAttr(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** escapeAttr's four replacements, as their (ASCII) bytes. */
+const AMP_BYTES = Buffer.from('&amp;', 'latin1');
+const QUOT_BYTES = Buffer.from('&quot;', 'latin1');
+const LT_BYTES = Buffer.from('&lt;', 'latin1');
+const GT_BYTES = Buffer.from('&gt;', 'latin1');
+
+/**
+ * escapeAttr on UTF-8 bytes: each of the four is one ASCII byte, never inside a multi-byte sequence. Two passes, no
+ * decode. It runs on the thread that serves every request, so it writes the replacements' bytes itself: a call per
+ * character (`Buffer.write`) made a 4 MiB page of `"` cost about 110 ms there, this about 40 (measured, TASK-1287).
+ */
+export function escapeAttrBytes(src: Uint8Array): Buffer {
+  let extra = 0;
+  for (let i = 0; i < src.length; i++) {
+    const b = src[i]!;
+    extra += b === 0x26 ? 4 : b === 0x22 ? 5 : b === 0x3c || b === 0x3e ? 3 : 0;
+  }
+  const out = Buffer.allocUnsafe(src.length + extra);
+  let j = 0;
+  for (let i = 0; i < src.length; i++) {
+    const b = src[i]!;
+    const entity = b === 0x26 ? AMP_BYTES : b === 0x22 ? QUOT_BYTES : b === 0x3c ? LT_BYTES : b === 0x3e ? GT_BYTES : undefined;
+    if (entity === undefined) out[j++] = b;
+    else for (let k = 0; k < entity.length; k++) out[j++] = entity[k]!;
+  }
+  // Every byte of `out` was written (it was allocated without being cleared), or this is a bug: nothing goes out.
+  if (j !== out.length) throw new Error('content origin: escaped length mismatch');
+  return out;
+}
+
+/**
+ * A downloaded page (TASK-1287): one file, no script of its own, the prepared page in a sandboxed srcdoc frame. The
+ * file has no HTTP headers, so the charset comes first (inside the first 1024 bytes) and the policy is a meta tag.
+ * `inner` is the page prepared in its download form (DOWNLOAD_PAGE_PREFIX in front), as UTF-8.
+ */
+export function downloadPage(inner: Uint8Array, filename: string): Buffer {
+  const title = escapeAttr(filename);
+  const head =
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+    `<meta http-equiv="Content-Security-Policy" content="${DOWNLOAD_PAGE_CSP}">` +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    `<title>${title}</title><style>${WRAPPER_CSS}</style></head><body>` +
+    `<iframe sandbox="${WRAPPER_FRAME_SANDBOX}" allow="${WRAPPER_FRAME_ALLOW}" title="${title}" srcdoc="`;
+  return Buffer.concat([Buffer.from(head, 'utf8'), escapeAttrBytes(inner), Buffer.from('"></iframe></body></html>', 'utf8')]);
+}
+
+/**
  * The most HTML the transform is handed. An artifact can be up to 100 MiB
  * (`MAX_ARTIFACT_BYTES` in @ax/tool-artifact-publish, checked where the file is
  * read; the 25 MiB `DEFAULT_MAX_FILE_BYTES` is the attachments UPLOAD cap and
@@ -340,8 +412,12 @@ export interface PageBytes {
   contentKey?: string;
 }
 
-/** Which form of a page to prepare: `'view'` is the page as the content origin serves it to a frame. */
-export type HtmlForm = 'view';
+/**
+ * Which form of a page to prepare. `'view'`: the page as the content origin serves it to a frame. `'download'`: the
+ * page behind DOWNLOAD_PAGE_PREFIX, the inner document of its download copy (`downloadCopy`). Each form is cached,
+ * and its refusals remembered, under a key of its own.
+ */
+export type HtmlForm = 'view' | 'download';
 
 /**
  * The prepared-page memory: what prepares pages, the pages it prepared, the refusals kept beside them, and the pages
@@ -446,22 +522,26 @@ export function createHtmlPages(o: HtmlPagesOptions = {}): HtmlPages {
     return { refusal: known.code };
   }
 
-  async function prepareFresh(page: PageBytes): Promise<PreparedHtml> {
+  async function prepareFresh(page: PageBytes, form: HtmlForm): Promise<PreparedHtml> {
+    // The cap is on the page as it is stored, whichever the form: the prefix of a download is a few hundred bytes of ours.
     if (page.bytes.byteLength > MAX_HTML_TRANSFORM_BYTES) return { refusal: 'html_too_large' };
-    const prepared = await preparer.prepare(decodePage(page.bytes));
+    const text = decodePage(page.bytes);
+    const prepared = await preparer.prepare(form === 'download' ? DOWNLOAD_PAGE_PREFIX + text : text);
     if (!prepared.ok) return { refusal: prepared.reason };
     // The worker handed its buffer over: this is a view of it, not a copy.
     return { html: Buffer.from(prepared.bytes.buffer, prepared.bytes.byteOffset, prepared.bytes.byteLength) };
   }
 
-  async function prepareHtml(page: PageBytes): Promise<PreparedHtml> {
-    const key = page.contentKey;
-    if (key === undefined) return prepareFresh(page);
+  async function prepareHtml(page: PageBytes, form: HtmlForm): Promise<PreparedHtml> {
+    // Each form under its own key: a download never answers for a view, nor a view for a download (a content key is a
+    // bare sha256, so it never starts `download:`).
+    const key = page.contentKey === undefined ? undefined : form === 'download' ? `download:${page.contentKey}` : page.contentKey;
+    if (key === undefined) return prepareFresh(page, form);
     const hit = recall(key);
     if (hit !== undefined) return hit;
     let pending = preparing.get(key);
     if (pending === undefined) {
-      pending = prepareFresh(page)
+      pending = prepareFresh(page, form)
         .then((out) => {
           remember(key, out);
           return out;
@@ -473,11 +553,31 @@ export function createHtmlPages(o: HtmlPagesOptions = {}): HtmlPages {
   }
 
   return {
-    prepare: (page) => prepareHtml(page),
+    prepare: (page, form) => prepareHtml(page, form),
     close: async () => {
       if (ownsPreparer) await preparer.close();
     },
   };
+}
+
+/**
+ * An artifact page's download copy, or why there is none. `kind` says whose the refusal is: `'page'` for a reason
+ * remembered for good (the same bytes get the same answer), `'moment'` for one that may only have met a bad minute
+ * (busy, or the worker): asking again may work.
+ */
+export type DownloadCopy = { ok: true; bytes: Buffer } | { ok: false; refusal: RefusalCode; kind: 'page' | 'moment' };
+
+/**
+ * The one definition of an artifact page's download form (TASK-1287): `/d/` and `artifacts:read` both come here. A
+ * page that can't be made into a copy is refused, never handed out as it was: its size and its refusal are the
+ * author's to choose.
+ */
+export async function downloadCopy(pages: HtmlPages, page: PageBytes & { filename: string }): Promise<DownloadCopy> {
+  const prepared = await pages.prepare(page, 'download');
+  if ('refusal' in prepared) {
+    return { ok: false, refusal: prepared.refusal, kind: REFUSALS[prepared.refusal].remembered === 'always' ? 'page' : 'moment' };
+  }
+  return { ok: true, bytes: downloadPage(prepared.html, page.filename) };
 }
 
 /** An origin, and nothing that could end the CSP directive or the header: no path, quote, `;`, `,` or space. */
