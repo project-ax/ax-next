@@ -36,7 +36,12 @@ import { linkBindingFor, verifyViewToken, type ViewTokenClaims } from './view-to
  *   the rewrite cannot handle safely (or one over MAX_HTML_TRANSFORM_BYTES) is a
  *   422 with one fixed line of text; HTML is never served untransformed. Images
  *   get the sandboxing CSP, so an SVG opened on its own runs no script.
- *   Downloads are always octet-stream attachments.
+ *   Downloads are octet-stream attachments, and an HTML download is not the
+ *   page as stored but its guard-page copy (TASK-1287, `downloadCopy`): one file
+ *   whose outer document has the download policy in a CSP meta tag and no
+ *   script, and holds the prepared page in a sandboxed srcdoc frame whose own
+ *   head carries the guard, the same CSP and the prefetch meta. A page that
+ *   can't be made into one is a bare 204, never its bytes.
  * - HTML is only ever shown in a frame (TASK-1084). A document can always
  *   navigate itself (meta refresh, `location =`): there is no `navigate-to`, and
  *   the page's scripts must run, so no header on its own response stops that.
@@ -66,10 +71,12 @@ import { linkBindingFor, verifyViewToken, type ViewTokenClaims } from './view-to
  *   download CSP: the requester holds a valid token for it, so that tells them
  *   nothing they could not already see, and without it a page that rendered
  *   before would read as "not found". There are three lines, one for a page that
- *   is too big or too heavy to preview (which can be downloaded instead), one for
- *   a page that was turned away unseen (busy, or the worker failed: try again) and
- *   one for the rest, each the same whatever the cause within its kind. The reason
- *   goes to the log (warn, as a code) and nowhere else.
+ *   is too big or too heavy to preview (or to download: its copy is refused
+ *   alike), one for a page that was turned away unseen (busy, or the worker
+ *   failed: try again) and one for the rest, each the same whatever the cause
+ *   within its kind. A download refused for any of them is the bare 204 above,
+ *   with no line: the viewer's preview is where it says why. The reason goes to
+ *   the log (warn, as a code) and nowhere else.
  */
 
 export interface ServedArtifact {
@@ -313,10 +320,11 @@ export const HTML_REFUSED_BODY = "AX can't show this page safely.";
 
 /**
  * The second line, for a page too big or too heavy to preview: it does not say
- * which limit, and a download of the same page is its bytes (a refusal is about
- * what renders), so it says where to go.
+ * which limit. A download of the same page is that page guarded (its copy goes
+ * through the same transform, TASK-1287), so it is refused alike, and the line
+ * sends nobody anywhere: there is no other way to take the page away.
  */
-export const HTML_TOO_LARGE_BODY = 'This page is too large to preview here. Download it instead.';
+export const HTML_TOO_LARGE_BODY = 'This page is too large to preview or download here.';
 
 /**
  * The third, for a page that was turned away without being looked at (the worker
@@ -678,12 +686,13 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
   };
 
   // A refusal of a page is the origin's answer, not a fault: a warning with the
-  // reason code, never the error level an alert would page on. Route and a
-  // fixed code only: nothing of the path, the token or the page.
-  const logRefusal = (route: Route, refusal: HtmlRefusal): void => {
-    const fields = { route, status: 422, ...faultLogFields(refusal) };
+  // reason code, never the error level an alert would page on. Route, the status
+  // it was answered with (a view's 422, a download's 204) and a fixed code only:
+  // nothing of the path, the token or the page.
+  const logRefusal = (route: Route, status: 204 | 422, refusal: HtmlRefusal): void => {
+    const fields = { route, status, ...faultLogFields(refusal) };
     if (o.logger !== undefined) o.logger.warn('artifacts_content_origin_refused', fields);
-    else process.stderr.write(`[ax/attachments] content origin ${route} 422 ${JSON.stringify(fields)}\n`);
+    else process.stderr.write(`[ax/attachments] content origin ${route} ${status} ${JSON.stringify(fields)}\n`);
   };
 
   // The prepared-page memory. One the caller shares (the plugin's) is the caller's to close; otherwise the origin
@@ -729,6 +738,23 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
     if (served === null) return notFound(res);
 
     if (purpose === 'download') {
+      let body: Uint8Array = served.bytes;
+      if (served.preview === 'html') {
+        // A web page downloads as its guard-page copy (TASK-1287), the one definition `artifacts:read` uses too.
+        const copy = await downloadCopy(pages, served);
+        if (!copy.ok) {
+          logRefusal(matched.route, 204, new HtmlRefusal(copy.refusal));
+          // Never the page's bytes (its size and its refusal are the author's to choose), and never a 4xx: the app
+          // saves with a cross-site link click, and for any non-2xx Chromium replaces the app's tab with an error page
+          // (measured, TASK-1287). A 204 saves nothing and leaves the tab where it is in Chromium, Firefox and WebKit;
+          // with a Content-Disposition WebKit reports a saved file, so it has none, and no Content-Length either: a
+          // 204 has no body. Why the page can't be saved is in the viewer's preview, which refuses the same page.
+          res.writeHead(204, BASE_HEADERS);
+          res.end();
+          return;
+        }
+        body = copy.bytes;
+      }
       const filename = sanitizeContentDispositionFilename(served.filename);
       send(
         res,
@@ -738,7 +764,7 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
           'content-disposition': `attachment; filename="${filename}"`,
           'content-security-policy': DOWNLOAD_CSP,
         },
-        served.bytes,
+        body,
       );
       return;
     }
@@ -772,7 +798,7 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
       }
       const prepared = await pages.prepare(served, 'view');
       if ('refusal' in prepared) {
-        logRefusal(matched.route, new HtmlRefusal(prepared.refusal));
+        logRefusal(matched.route, 422, new HtmlRefusal(prepared.refusal));
         // The download CSP (no script, sandboxed) though the body is plain text: belt and braces.
         sendText(res, 422, REFUSAL_BODIES[REFUSALS[prepared.refusal].line], {
           'content-security-policy': DOWNLOAD_CSP,

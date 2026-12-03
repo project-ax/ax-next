@@ -1,0 +1,54 @@
+import { expect } from 'vitest';
+import { parse, type DefaultTreeAdapterMap } from 'parse5';
+
+// A downloaded HTML artifact (TASK-1287), read as a browser reads it, with a real HTML parser (parse5, the one the
+// transform uses), for the suites that need to know that what they were handed IS the download copy: `/d/` on the
+// content origin, and `artifacts:read` with `purpose: 'download'`. artifacts-download-copy.test.ts reads both of the
+// copy's documents in full; this is the part every copy has, whatever its page.
+
+type Node = DefaultTreeAdapterMap['node'];
+type Element = DefaultTreeAdapterMap['element'];
+
+/** The policy both of the copy's documents carry, written out by hand. */
+const POLICY =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'";
+
+/** Every element under `node` in document order, the content of each `<template>` included. */
+function elementsOf(node: Node): Element[] {
+  const out: Element[] = [];
+  const visit = (n: Node): void => {
+    if ('tagName' in n) out.push(n);
+    if ('childNodes' in n) for (const child of n.childNodes) visit(child);
+    if ('content' in n) visit(n.content);
+  };
+  visit(node);
+  return out;
+}
+
+const attrsOf = (el: Element): Record<string, string> => Object.fromEntries(el.attrs.map((a) => [a.name, a.value]));
+
+/**
+ * Asserts that `bytes` are a download copy: UTF-8; no script anywhere in the outer document; exactly one frame, sandboxed
+ * as the app's frames are (scripts and downloads, never the same origin); the policy in a meta tag in the outer document
+ * and again in the frame's; and a frame read in no-quirks mode, as a browser reads every srcdoc. Returns the srcdoc as
+ * the attribute decodes, for the caller to find the page in.
+ */
+export function expectDownloadCopy(bytes: Uint8Array): string {
+  const outer = parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  const all = elementsOf(outer);
+  expect(all.filter((e) => e.tagName === 'script'), 'a script in the outer document').toHaveLength(0);
+  const frames = all.filter((e) => e.tagName === 'iframe').map(attrsOf);
+  expect(frames, 'the outer document holds exactly one frame').toHaveLength(1);
+  const frame = frames[0]!;
+  expect(frame.sandbox).toBe('allow-scripts allow-downloads');
+  const policies = (doc: Node): Array<string | undefined> =>
+    elementsOf(doc)
+      .filter((e) => e.tagName === 'meta' && attrsOf(e)['http-equiv']?.toLowerCase() === 'content-security-policy')
+      .map((e) => attrsOf(e).content);
+  expect(policies(outer)).toEqual([POLICY]);
+  const srcdoc = frame.srcdoc ?? '';
+  const inner = parse(srcdoc);
+  expect(inner.mode).toBe('no-quirks');
+  expect(policies(inner)).toContain(POLICY);
+  return srcdoc;
+}

@@ -9,6 +9,7 @@ import { createArtifactsMintViewTokenHandler } from '../artifacts/handlers.js';
 import { VIEW_TOKEN_TTL_SECONDS, signViewToken, verifyViewToken } from '../artifacts/view-token.js';
 import type { ArtifactsMintViewTokenOutput, ArtifactsSetLinkOutput } from '../artifacts/types.js';
 import { BYTES, SHA, SHA2, ctxFor, makeRig, publish, useArtifactsDb, type Rig } from './artifacts-fixture.js';
+import { expectDownloadCopy } from './download-copy-reader.js';
 import { AS_FRAME } from './frame-request.js';
 
 useArtifactsDb();
@@ -153,7 +154,7 @@ describe('content origin', () => {
     expect(await serve(claims)).toMatchObject({ contentKey: HTML_SHA, preview: 'html' });
   });
 
-  it('a view minted with a theme serves the page with the app palette added; every other request is the page as written', async () => {
+  it('a view minted with a theme serves the page with the app palette added; a plain view and every download (its copy) get none', async () => {
     const o = await startOrigin();
     const p = await publish(o.rig, { sha256: HTML_SHA, sourcePath: sourcePathFor('html') });
     const mint = (extra: Record<string, unknown>) =>
@@ -167,8 +168,16 @@ describe('content origin', () => {
     expect(plain).not.toContain(':root{--ax-');
     expect(themed.replace(/<style>:root\{--ax-.*?<\/style>/, '')).toBe(plain);
 
-    // A download is untouched, theme or not (a theme on a download is ignored, not applied).
-    expect(await (await fetch(await mint({ purpose: 'download', theme: 'dark' }))).text()).toBe(HTML);
+    // A download is the page's guard-page copy (TASK-1287), theme or not: a theme on a download is ignored, not applied.
+    const download = async (extra: Record<string, unknown>): Promise<Uint8Array> => {
+      const r = await fetch(await mint({ purpose: 'download', ...extra }));
+      expect(r.status).toBe(200);
+      return new Uint8Array(await r.arrayBuffer());
+    };
+    const themedCopy = await download({ theme: 'dark' });
+    expect(expectDownloadCopy(themedCopy)).toContain('<title>t</title><script>document.title="x"</script>');
+    expect(new TextDecoder().decode(themedCopy)).not.toContain('--ax-');
+    expect(Buffer.from(themedCopy).equals(Buffer.from(await download({})))).toBe(true);
   });
 
   it('mint refuses a theme that is not light or dark', async () => {
@@ -302,12 +311,16 @@ describe('content origin', () => {
     const dl = await publishAndMint(o, { purpose: 'download' });
     expect((await fetch(`${o.url}/d/${tokenOf(view.url)}`)).status).toBe(404);
     expect((await fetch(`${o.url}/v/${tokenOf(dl.url)}`, AS_FRAME)).status).toBe(404);
-    // An owner may download an HTML artifact, and still never gets it inline at /d/.
+    // An owner may download an HTML artifact, and still never gets it inline at /d/: an attachment, and the body is
+    // the page's guard-page copy (TASK-1287), not the page as stored.
     const htmlDl = await o.mintRaw({ artifactId: view.artifactId, version: view.version, purpose: 'download' });
     const r = await fetch(htmlDl.url);
     expect(r.status).toBe(200);
     expect(r.headers.get('content-type')).toBe('application/octet-stream');
     expect(r.headers.get('content-disposition')).toBe('attachment; filename="Q3 pipeline report.html"');
+    const body = new Uint8Array(await r.arrayBuffer());
+    expect(new TextDecoder().decode(body)).not.toBe(HTML);
+    expect(expectDownloadCopy(body)).toContain('<title>t</title><script>document.title="x"</script>');
   });
 
   it('forged, expired and malformed tokens get the same 404 body, and nothing logs the token or the path', async () => {
