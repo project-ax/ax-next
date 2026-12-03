@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, CustomSection, defineComposite } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -204,5 +204,53 @@ describe('composite props', () => {
     const d5 = defineComposite({ name: 'A', purpose: 'p', render: (_p: Record<never, never>) => null });
     const d6 = defineComposite({ name: 'A', purpose: 'p', render: () => null });
     void [cs1, cs2, cs3, cs4, d1, d2, d3, d4, d5, d6];
+  });
+});
+
+describe('shell props', () => {
+  it('Sidebar takes no className or style, and needs a label', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    // @ts-expect-error className is not a prop
+    const sb1: P<typeof Sidebar> = { label: 'Workspace', children: 'x', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const sb2: P<typeof Sidebar> = { label: 'Workspace', children: 'x', style: {} };
+    // @ts-expect-error label is required: it names the nav landmark
+    const sb3: P<typeof Sidebar> = { children: 'x' };
+    // @ts-expect-error as is not a prop
+    const sb4: P<typeof Sidebar> = { label: 'Workspace', children: 'x', as: 'div' };
+    const sbOk: P<typeof Sidebar>[] = [
+      { label: 'Workspace', children: 'x' },
+      { label: 'Workspace', header: 'h', footer: 'f', collapsed: true, onCollapsedChange: (c: boolean) => void c, children: 'x' },
+      // A caller may compute the handler: undefined means no toggle.
+      { label: 'Settings', onCollapsedChange: undefined, children: 'x' },
+    ];
+    void [sb1, sb2, sb3, sb4, sbOk];
+  });
+
+  it('AppShell and NavTrigger take no className or style; navLabel and label are required', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const shell = { sidebar: 's', navLabel: 'Navigation', children: 'page' } as const;
+    // @ts-expect-error className is not a prop
+    const as1: P<typeof AppShell> = { ...shell, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const as2: P<typeof AppShell> = { ...shell, style: {} };
+    // @ts-expect-error navLabel is required: it names the drawer
+    const as3: P<typeof AppShell> = { sidebar: 's', children: 'page' };
+    // @ts-expect-error as is not a prop
+    const as4: P<typeof AppShell> = { ...shell, as: 'div' };
+    const asOk: P<typeof AppShell>[] = [
+      shell,
+      { ...shell, compact: true, navOpen: true, onNavOpenChange: (open: boolean) => void open },
+      // A caller may compute these: undefined leaves the drawer to Radix's own state.
+      { ...shell, compact: false, navOpen: undefined, onNavOpenChange: undefined },
+    ];
+    // @ts-expect-error className is not a prop
+    const nt1: P<typeof NavTrigger> = { label: 'Open navigation', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const nt2: P<typeof NavTrigger> = { label: 'Open navigation', style: {} };
+    // @ts-expect-error label is required: the trigger is icon-only
+    const nt3: P<typeof NavTrigger> = {};
+    const ntOk: P<typeof NavTrigger> = { label: 'Open navigation' };
+    void [as1, as2, as3, as4, asOk, nt1, nt2, nt3, ntOk];
   });
 });

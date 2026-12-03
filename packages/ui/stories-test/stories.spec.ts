@@ -5,6 +5,7 @@ import { expect, test } from '@playwright/test';
 interface IndexEntry {
   id: string;
   type: 'story' | 'docs';
+  tags?: string[];
 }
 
 // Built by `storybook build` (stories:test runs it first). Every story is checked in both themes.
@@ -13,15 +14,18 @@ const index = JSON.parse(readFileSync(new URL('../storybook-static/index.json', 
 };
 const stories = Object.values(index.entries).filter((e) => e.type === 'story');
 const themes = ['light', 'dark'] as const;
+// A story tagged `phone` renders at phone width: that is what compact means (below md).
+const DESKTOP = { width: 800, height: 600 };
+const PHONE = { width: 390, height: 600 };
 
 test('the index has stories', () => {
   expect(stories.length).toBeGreaterThan(0);
 });
 
-for (const { id } of stories) {
+for (const { id, tags } of stories) {
   for (const theme of themes) {
     test(`${id} (${theme})`, async ({ page }) => {
-      await page.setViewportSize({ width: 800, height: 600 });
+      await page.setViewportSize(tags?.includes('phone') ? PHONE : DESKTOP);
       await page.goto(`/iframe.html?id=${id}&globals=theme:${theme}&viewMode=story`);
       await page.locator('#storybook-root > *').first().waitFor();
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);

@@ -70,7 +70,7 @@ What the composites escape hatch leaves open.
 - **The preset still has Tailwind's structural default scales:** font weight, line height, opacity, z-index, border width, grid columns, fractions and filters such as `invert`. So a composite can re-decide weight or leading next to a text role. Decide whether composites get a narrower preset.
 - **What `composites-only-preset` can't see.** Inside a composite it reports any class value it can't read (`unreadableClass`): a prop, an import, a `let`, a call other than `cn`/`clsx`/`cx`, `.join()`. So a class can't reach a composite through a prop or from another file, and `cva` stays banned. Same-file consts and maps, members of them (`T?.[k]` included) and `cn`/`clsx`/`cx` calls are read. Still unseen: a `className` inside a JSX spread (`<div {...rest} />`, `<div {...{ className: c }} />`). Reject spreads onto raw elements in composites, or check what they spread.
 - **`src/composites/` holds only `.tsx` files and `composites.css`.** `composites-css.test.ts` fails on anything else. The `ax-ui` lint blocks are `.tsx`-only, so a `.ts` file there would escape all three rules, and `custom-section` would still accept a component imported from it. Its classes would apply, too: the legacy build and `ui.css` already carry them. Widening the lint blocks to `.ts` is the larger fix; do it with lint for `.ts` files across channel-web.
-- **The hand-written `ax-*` classes in `src/index.css`** share the preset's prefix and are frozen under `composites-only-preset`. They leave with S5a (the shell) and S7 (composer, markdown, welcome orb).
+- **The hand-written `ax-*` classes in `src/index.css`** share the preset's prefix and are frozen under `composites-only-preset`. The shell part is done in S5a-1: `.ax-app-frame`, `.ax-app-panels`, `.ax-panel` and `.ax-settings-frame` are deleted. The rest leaves with S7 (composer, markdown, welcome orb).
 - **There is no visually hidden option on `Heading` or `Text`.** The reading composite keeps a raw `h2` and `p` with `ax-sr-only` because of it.
 - **The full shadcn ban in composites** will bite S7 if a chat composite still needs a primitive the package hasn't shipped (Tooltip, Menu). Either land S6a's first, or narrow the composites block deliberately, with the design owner.
 - **`composites.css` re-emits classes `ui.css` already has, after it.** A guard test fails when a re-emitted class would override a later `ui.css` `@media` rule: `ax-grid-cols-1` beating `md:ax-grid-cols-3`, or `ax-animate-spin` beating `motion-reduce:ax-animate-none` in `Spinner` and `Skeleton`. It doesn't cover a re-emitted shorthand moving past a longhand that `ui.css` orders after it (`ax-p-md` past `ax-pt-none`). Remove the hazard structurally: one restricted build over the package's `dist` and `src/composites`, replacing the `ui.css` import, or a `composites.css` that leaves out the classes `ui.css` has.
@@ -83,3 +83,17 @@ What the composites escape hatch leaves open.
 - **`lib/composites.js` has no direct tests.** `isCompositesFile` and `importsFromComposites` are exercised only through three rule suites. Add unit tests (Windows separators, `@/composites` alone, relative paths without a directory).
 - **`composites-only-preset` reports a bad class in a const once, at its initializer**, because it walks each binding once per file. A disable comment has to sit at the initializer, not the use. Say so in the rule's doc comment (T3-b).
 - **The assistant-ui runtime sweep in `no-fixtures.test.ts` walks only `COMPONENTS_DIR`.** Add `src/composites/` when S7 moves chat composites there (T7-a).
+
+## S5a follow-ups
+
+What the frame PR (S5a-1) leaves open. From its before/after walk on kind (report kept locally; it holds dev data): 30 checks, 27 same, 1 look-only, 1 changed-accepted and 1 changed-better, 0 lost. The two changes: the drawer focuses its own container on open, and picking Tasks in the drawer now returns focus to "Open navigation" (it used to fall to `<body>`).
+
+- **`inert` behind a modal.** The nav drawer and `ConfirmAction` leave focusable controls under `aria-hidden` (Radix's `hideOthers`). Putting `inert` on the page behind them would satisfy axe's `aria-hidden-focus`, and stories could then show a real page behind them.
+- **Left for S5b:** the admin pane's padding and 760px column, `AgentRail`'s `aside`, and `SharedArtifactPage`'s `main`/`header`.
+- **The `header` raw-element ban** waits for S5b, with `PageHeader`.
+- **Found by the walk, older than this branch:**
+  - The Settings › Skills agent picker has no accessible name (axe critical).
+  - The agent switcher's accessible name doesn't contain its visible label.
+  - Escape in the drawer's chat search closes the whole drawer.
+  - At 390px, Settings › Skills "Add to workspace" overflows the pane.
+- **DECIDED in S5a-1: `NavTrigger` has no `md:ax-hidden`.** S2c's composites cascade guard flagged it, and it only covered one paint, so it was dropped. The trigger renders nothing unless the shell is compact, so nothing needs to hide it. No follow-up.

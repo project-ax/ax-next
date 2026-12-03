@@ -25,6 +25,13 @@
 .ax-inset-none {
     inset: var(--ax-space-none)
 }
+.ax-inset-y-none {
+    top: var(--ax-space-none);
+    bottom: var(--ax-space-none)
+}
+.ax-left-none {
+    left: var(--ax-space-none)
+}
 .ax-right-lg {
     right: var(--ax-space-lg)
 }
@@ -88,6 +95,9 @@
 .ax-h-control-sm {
     height: 36px
 }
+.ax-h-dvh {
+    height: 100dvh
+}
 .ax-h-file-preview {
     height: 200px
 }
@@ -111,6 +121,9 @@
 }
 .ax-max-h-full {
     max-height: 100%
+}
+.ax-min-h-none {
+    min-height: var(--ax-space-none)
 }
 .ax-min-h-touch {
     min-height: 44px
@@ -147,6 +160,12 @@
 }
 .ax-w-md {
     width: var(--ax-space-md)
+}
+.ax-w-sidebar {
+    width: 258px
+}
+.ax-w-sidebar-collapsed {
+    width: 56px
 }
 .ax-w-xl {
     width: var(--ax-space-xl)
@@ -398,6 +417,10 @@
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-status-warning-soft) / var(--tw-bg-opacity, 1))
 }
+.ax-bg-surface {
+    --tw-bg-opacity: 1;
+    background-color: hsl(var(--ax-bg-surface) / var(--tw-bg-opacity, 1))
+}
 .ax-bg-surface-raised {
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-bg-surface-raised) / var(--tw-bg-opacity, 1))
@@ -437,6 +460,10 @@
 .ax-px-sm {
     padding-left: var(--ax-space-sm);
     padding-right: var(--ax-space-sm)
+}
+.ax-px-xs {
+    padding-left: var(--ax-space-xs);
+    padding-right: var(--ax-space-xs)
 }
 .ax-py-md {
     padding-top: var(--ax-space-md);

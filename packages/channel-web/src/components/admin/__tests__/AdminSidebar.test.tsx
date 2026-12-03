@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render as renderComponent, fireEvent, screen } from '@testing-library/react';
+import { render as renderComponent, fireEvent, screen, within } from '@testing-library/react';
 import { AdminSidebar } from '../AdminSidebar';
 
 function render(...args: Parameters<typeof renderComponent>) {
@@ -33,6 +33,17 @@ describe('AdminSidebar (role-aware Settings surface)', () => {
       <AdminSidebar activeTab="skills" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="chat" />,
     );
     expect(screen.getByRole('button', { name: /chat/i })).toBeInTheDocument();
+  });
+
+  it('renders the shared Sidebar', () => {
+    render(
+      <AdminSidebar activeTab="skills" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="workspace" />,
+    );
+    const aside = screen.getByRole('complementary', { name: 'Sidebar' });
+    const nav = within(aside).getByRole('navigation', { name: 'Settings' });
+    const back = within(aside).getByRole('button', { name: 'Back to workspace' });
+    expect(nav.contains(back)).toBe(false);
+    expect(within(nav).getByRole('button', { name: 'Skills' })).toBeInTheDocument();
   });
 
   it('shows the user tabs (Skills, Sites, Agents) — no Connectors, no separate Credentials tab', () => {

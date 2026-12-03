@@ -65,6 +65,19 @@ describe('ui lint wiring', () => {
     expect(messages.map((m) => m.ruleId)).not.toContain('ax-ui/no-internal-imports');
   });
 
+  // S5a: the frame. AppShell renders the page's one <main>, and Sidebar its <aside>.
+  it('a new channel-web file with a raw <main> or <aside> errors', async () => {
+    const messages = await lint(
+      'export const X = () => <><aside /><main /></>;',
+      'packages/channel-web/src/components/NewThing.tsx',
+    );
+    for (const tag of ['main', 'aside']) {
+      const hit = messages.find((m) => m.ruleId === 'ax-ui/no-raw-elements' && m.message.includes(`<${tag}>`));
+      expect(hit, tag).toBeDefined();
+      expect(hit.severity).toBe(2);
+    }
+  });
+
   it('shadcn internals are exempt', async () => {
     const messages = await lint(
       'export const X = () => <div className="p-[3px]"/>;',

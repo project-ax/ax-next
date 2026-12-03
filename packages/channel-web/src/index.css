@@ -211,11 +211,7 @@ body {
   mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);
 }
 
-/* Shared application composition; mobile retains all available screen space. */
-.ax-app-frame { height: 100dvh; padding: 18px; }
-.ax-app-panels { gap: 16px; }
-.ax-panel { background: hsl(var(--panel)); border-radius: var(--radius-panel); box-shadow: var(--shadow-panel); }
-.ax-settings-frame { padding: 18px; gap: 16px; background: hsl(var(--canvas)); }
+/* Composer well and composer card: the shared look of the message box. */
 .ax-composer-well { padding: 10px; border-radius: var(--radius-well); background: linear-gradient(to bottom, hsl(var(--composer-start)), hsl(var(--composer-end))); box-shadow: var(--shadow-composer); }
 .ax-composer { border-color: hsl(var(--input)); border-radius: var(--radius-panel); background: hsl(var(--card)); box-shadow: none; }
 .ax-composer-welcome { min-height: 220px; }
@@ -227,9 +223,6 @@ body {
 input, textarea { caret-color: hsl(var(--primary)); }
 * { scrollbar-width: thin; scrollbar-color: hsl(var(--border)) transparent; }
 @media (max-width: 767px) {
-  .ax-app-frame, .ax-settings-frame { padding: 0; }
-  .ax-app-panels, .ax-settings-frame { gap: 0; }
-  .ax-panel { border-radius: 0; box-shadow: none; }
   .ax-composer-well { padding: 6px; }
   .ax-composer-welcome { min-height: 164px; }
 }

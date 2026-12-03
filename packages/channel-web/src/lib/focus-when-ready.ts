@@ -14,9 +14,9 @@
  * TARGETS ARE AN ORDERED LIST. The first selector is the control that really
  * opened the surface. Anything after it is a stand-in for when the real one is
  * not on screen at all. The case that earned this (TASK-474) is a compact
- * viewport: the nav, and every control in it, lives inside a `Sheet` that Radix
- * unmounts while closed. The opener simply does not exist, so the list names the
- * hamburger — {@link NAV_TRIGGER_ATTR} — next.
+ * viewport: the nav, and every control in it, lives inside `AppShell`'s drawer,
+ * which Radix unmounts while closed. The opener simply does not exist, so the
+ * list names the hamburger — {@link NAV_TRIGGER_ATTR} — next.
  *
  * The first target that is present AND takes focus wins. A present-but-disabled
  * target does not end the search, because "we found it and it refused" still
@@ -44,10 +44,13 @@
  */
 
 /**
- * Marks the button that opens the compact nav sheet — the hamburger.
+ * Marks the button that opens the compact nav drawer — the hamburger.
+ * `@project-ax/ui`'s `NavTrigger` renders this attribute itself
+ * (`data-nav-trigger=""`), so the two strings must match: change one and every
+ * compact focus restore silently falls through to `<body>`.
  *
  * It is a STAND-IN restore target: on a compact viewport, anything that lives
- * inside the nav sheet (the user menu, "+ New agent") is gone once the sheet
+ * inside the nav drawer (the user menu, "+ New agent") is gone once the drawer
  * closes, and the hamburger is the control on screen that leads back to it.
  * Restoring there is a deliberate choice of a DIFFERENT element from the one
  * that opened the surface, not an accident of whatever was focusable.

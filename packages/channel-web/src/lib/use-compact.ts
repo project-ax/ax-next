@@ -4,9 +4,10 @@
  * The workspace shell has two side columns that do not shrink —
  * `WorkspaceSidebar`'s 258px and `AgentRail`'s 296px — which on a 390px phone
  * is 554px of chrome and leaves the conversation no width at all. Below `md`
- * both move off-canvas into a `Sheet`, and this is the switch (TASK-404).
+ * both move off-canvas into modal dialogs (the nav into `AppShell`'s drawer),
+ * and this is the switch (TASK-404).
  *
- * WHY A HOOK AND NOT A `md:` CLASS. A `Sheet` and an inline `<aside>` are
+ * WHY A HOOK AND NOT A `md:` CLASS. A drawer and an inline `<aside>` are
  * different trees, not one tree with different CSS: the sidebar is stateful,
  * carries the `UserMenu`, and rendering both at once would duplicate every
  * focus stop and every `aria` target on the page. shadcn's own Sidebar block

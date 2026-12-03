@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Inbox, ListChecks, PanelLeft, Plus, Search } from 'lucide-react';
+import { Inbox, ListChecks, Plus, Search } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { UserMenu } from '@/components/UserMenu';
-import { StatusBadge, StatusMark } from '@project-ax/ui';
+import { Sidebar, StatusBadge, StatusMark } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { useIsCompact } from '@/lib/use-compact';
 import { useRailPreference } from '@/lib/use-rail-preference';
 import type { WorkspaceAgent } from '@/lib/workspace-api';
 import type { SidebarChatList } from '@/lib/sidebar-chats';
@@ -34,10 +35,11 @@ interface Props {
   onOpenChat: (conversationId: string | null) => void;
   onNewChat: () => void;
   onChatsChanged: () => void;
+  /** Called after a destination is picked: the shell closes its drawer with it. */
+  onNavigate?: (() => void) | undefined;
 }
 
 interface NavProps extends Props {
-  onNavigate?: (() => void) | undefined;
   collapsed?: boolean;
   onCollapse?: (() => void) | undefined;
 }
@@ -115,40 +117,15 @@ export function WorkspaceSidebarNav({
     </IconTooltip>
   );
   return (
-    <>
-      <div
-        className={cn(
-          'flex h-20 shrink-0 items-center gap-2 px-5',
-          collapsed && 'justify-center px-0',
-        )}
-      >
-        {!collapsed && <BrandMark size="md" workspace />}
-        {onCollapse && (
-          <IconTooltip
-            label={collapsed ? 'Show sidebar' : 'Hide sidebar'}
-            side="right"
-            className={collapsed ? '' : 'ml-auto'}
-          >
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={collapsed ? 'Show sidebar' : 'Hide sidebar'}
-              onClick={onCollapse}
-              className={cn(
-                'size-7 rounded-sm text-muted-foreground',
-                !collapsed && 'ml-auto',
-              )}
-            >
-              <PanelLeft aria-hidden="true" />
-            </Button>
-          </IconTooltip>
-        )}
-      </div>
+    <Sidebar
+      label="Workspace"
+      header={<BrandMark size="md" workspace />}
+      footer={<UserMenu onOpenAdminSettings={onOpenAdminSettings} collapsed={collapsed} />}
+      collapsed={collapsed}
+      onCollapsedChange={onCollapse ? () => onCollapse() : undefined}
+    >
       {collapsed ? (
-        <nav
-          aria-label="Workspace"
-          className="flex flex-1 flex-col items-center gap-1 py-2"
-        >
+        <>
           {iconRow(
             'Today',
             Inbox,
@@ -176,12 +153,9 @@ export function WorkspaceSidebarNav({
               </>
             )}
           </div>
-        </nav>
+        </>
       ) : (
-        <nav
-          aria-label="Workspace"
-          className="flex min-h-0 flex-1 flex-col px-5 py-2"
-        >
+        <>
           <div className="flex shrink-0 flex-col gap-0.5">
             <Button
               variant="navigation"
@@ -238,31 +212,26 @@ export function WorkspaceSidebarNav({
               />
             </div>
           )}
-        </nav>
+        </>
       )}
-      <UserMenu
-        onOpenAdminSettings={onOpenAdminSettings}
-        collapsed={collapsed}
-      />
-    </>
+    </Sidebar>
   );
 }
 
+/*
+  The stored rail state applies only above `md`. Below it the sidebar lives in
+  `AppShell`'s drawer, which always shows the full nav — so the rail content is
+  never drawn there, and there is no collapse toggle to offer. The preference
+  itself is left alone, so widening the window brings the rail back as it was.
+*/
 export function WorkspaceSidebar(props: Props) {
-  const [collapsed, setCollapsed] = useRailPreference('sidebar');
+  const compact = useIsCompact();
+  const [stored, setStored] = useRailPreference('sidebar');
   return (
-    <aside
-      aria-label="Sidebar"
-      className={cn(
-        'ax-panel flex shrink-0 flex-col bg-sidebar',
-        collapsed ? 'w-14' : 'w-[258px]',
-      )}
-    >
-      <WorkspaceSidebarNav
-        {...props}
-        collapsed={collapsed}
-        onCollapse={() => setCollapsed(!collapsed)}
-      />
-    </aside>
+    <WorkspaceSidebarNav
+      {...props}
+      collapsed={!compact && stored}
+      onCollapse={compact ? undefined : () => setStored(!stored)}
+    />
   );
 }

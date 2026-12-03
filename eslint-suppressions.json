@@ -1,12 +1,4 @@
 {
-  "packages/channel-web/src/App.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/AppsApprovePage.tsx": {
     "ax-ui/no-classname": {
       "count": 6
@@ -88,7 +80,7 @@
       "count": 8
     },
     "ax-ui/no-raw-elements": {
-      "count": 5
+      "count": 6
     }
   },
   "packages/channel-web/src/components/SidebarRow.tsx": {
@@ -141,14 +133,11 @@
     }
   },
   "packages/channel-web/src/components/admin/AdminPane.tsx": {
-    "ax-ui/composites-only-preset": {
-      "count": 1
-    },
     "ax-ui/no-arbitrary-values": {
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
       "count": 2
@@ -166,25 +155,19 @@
     }
   },
   "packages/channel-web/src/components/admin/AdminShell.tsx": {
-    "ax-ui/no-arbitrary-values": {
+    "ax-ui/no-classname": {
       "count": 1
     },
-    "ax-ui/no-classname": {
-      "count": 4
-    },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 1
     }
   },
   "packages/channel-web/src/components/admin/AdminSidebar.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 5
+      "count": 4
     }
   },
   "packages/channel-web/src/components/admin/AgentForm.tsx": {
@@ -912,7 +895,7 @@
       "count": 6
     },
     "ax-ui/no-raw-elements": {
-      "count": 5
+      "count": 6
     }
   },
   "packages/channel-web/src/components/workspace/AgentSelfChanges.tsx": {
@@ -1416,31 +1399,22 @@
     }
   },
   "packages/channel-web/src/components/workspace/WorkspaceShell.tsx": {
-    "ax-ui/composites-only-preset": {
-      "count": 3
-    },
     "ax-ui/no-arbitrary-values": {
-      "count": 6
+      "count": 5
     },
     "ax-ui/no-classname": {
-      "count": 10
+      "count": 7
     },
     "ax-ui/no-raw-elements": {
-      "count": 9
+      "count": 7
     }
   },
   "packages/channel-web/src/components/workspace/WorkspaceSidebar.tsx": {
-    "ax-ui/composites-only-preset": {
-      "count": 1
-    },
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
     "ax-ui/no-classname": {
-      "count": 9
+      "count": 5
     },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 5
     }
   },
   "packages/channel-web/src/components/workspace/bits.tsx": {

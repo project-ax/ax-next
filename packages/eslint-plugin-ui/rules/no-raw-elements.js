@@ -2,7 +2,10 @@ const REPLACEMENTS = {};
 const add = (tags, text) => {
   for (const t of tags.split('|')) REPLACEMENTS[t] = text;
 };
-add('div|section|article|header|footer|main|aside|nav', 'Stack / Inline / Section / AppShell');
+add('div|section|article|header|nav', 'Stack / Inline / Section / AppShell');
+add('aside', 'Sidebar');
+add('main', 'AppShell');
+add('footer', 'Sidebar (its footer slot)');
 add('span|p', 'Text');
 add('h1|h2|h3|h4|h5|h6', 'PageHeader / Section / Heading');
 add('ul|ol|li', 'List / ListRow');

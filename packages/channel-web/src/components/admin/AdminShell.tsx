@@ -1,6 +1,6 @@
-import { ArrowLeft, Menu } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
+import { AppShell, Inline, NavTrigger, Stack } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { useIsCompact } from '@/lib/use-compact';
 import { SettingsActionsContext } from '../settings/SettingsLayout';
 import { ModelsTab } from './ModelsTab';
@@ -135,24 +135,24 @@ export function AdminShell({
 
   return (
     <SettingsActionsContext.Provider value={actionsTarget}>
-    <div className="flex h-full min-h-0 min-w-0 flex-1 bg-background">
-      {compact ? (
-        <Sheet open={navOpen} onOpenChange={setNavOpen}>
-          <SheetContent side="left" aria-describedby={undefined} className="flex w-[280px] flex-col gap-0 p-0">
-            <SheetTitle className="sr-only">Settings navigation</SheetTitle>
-            <AdminSidebar activeTab={activeTab} isAdmin={isAdmin}
-              onTabChange={(tab) => { setActiveTab(tab); setNavOpen(false); }}
-              onBack={onClose} backLabel={backLabel} />
-          </SheetContent>
-        </Sheet>
-      ) : <AdminSidebar activeTab={activeTab} isAdmin={isAdmin} onTabChange={setActiveTab} onBack={onClose} backLabel={backLabel} />}
+    <AppShell
+      compact={compact}
+      navOpen={navOpen}
+      onNavOpenChange={setNavOpen}
+      navLabel="Settings navigation"
+      sidebar={
+        <AdminSidebar activeTab={activeTab} isAdmin={isAdmin}
+          onTabChange={(tab) => { setActiveTab(tab); setNavOpen(false); }}
+          onBack={onClose} backLabel={backLabel} />
+      }
+    >
       <AdminPane
         header={
-          <div className="flex flex-col gap-10">
-          {compact && <div className="flex items-center justify-between">
+          <Stack gap="section">
+          {compact && <Inline justify="between">
             <Button type="button" variant="ghost" className="justify-start px-0" onClick={onClose} aria-label={`Back to ${backLabel}`}><ArrowLeft aria-hidden="true" /><span className="capitalize">{backLabel}</span></Button>
-            <Button type="button" variant="ghost" size="icon" aria-label="Open settings navigation" onClick={() => setNavOpen(true)}><Menu aria-hidden="true" /></Button>
-          </div>}
+            <NavTrigger label="Open settings navigation" />
+          </Inline>}
           <AdminPaneHeader
             eyebrow={meta.eyebrow}
             title={meta.title}
@@ -160,7 +160,7 @@ export function AdminShell({
             actionsRef={setActionsTarget}
             help={TAB_HELP[activeTab]}
           />
-          </div>
+          </Stack>
         }
       >
         {activeTab === 'skills' && <SkillsTab isAdmin={isAdmin} />}
@@ -178,7 +178,7 @@ export function AdminShell({
         {activeTab === 'usage' && <UsageTab />}
         {activeTab === 'storage' && <StorageTab isAdmin={isAdmin} />}
       </AdminPane>
-    </div>
+    </AppShell>
     </SettingsActionsContext.Provider>
   );
 }
