@@ -101,6 +101,34 @@ export function describeMediaType(mediaType: string): {
 }
 
 /**
+ * The extensions a file of a type we don't know keeps (see downloadFilename),
+ * lowercase: `.bin` itself, and what people open with an archive tool, a
+ * media player, a slide format that can't hold macros (pptm can), or an editor
+ * or a data tool. Nothing here runs script or macros when it is opened. Keep it
+ * that way: anything else is `.bin`. A type that should keep its name for real
+ * belongs in TABLE, with a media type of its own.
+ */
+const INERT_EXTENSIONS: ReadonlySet<string> = new Set([
+  'bin',
+  'zip',
+  'gz',
+  'tgz',
+  'tar',
+  'pptx',
+  'mp4',
+  'm4a',
+  'mp3',
+  'wav',
+  'ogg',
+  'webm',
+  'mov',
+  'ipynb',
+  'go',
+  'rs',
+  'parquet',
+]);
+
+/**
  * The name a download is saved under: the title, plus the extension unless
  * the title already ends with it (any case).
  *
@@ -110,16 +138,16 @@ export function describeMediaType(mediaType: string): {
  * its extension: `Q3 report.html` would run from disk as the agent wrote it,
  * past the guard-page copy an HTML artifact downloads as (TASK-1287), and
  * `.hta`, `.url` or `.exe` would do worse. A list of the dangerous ones is
- * never complete, so a title that ends in any extension but `.bin` gets
- * `.bin` (default deny). An extension is what follows the last dot, if it is
- * not empty and holds no space or slash. The name is read as a file system
- * keeps it: in any case, and without the trailing dots and spaces Windows,
- * and a browser saving the file, drop.
+ * never complete, so a title that ends in any extension gets `.bin` (default
+ * deny), unless it is one of the few in INERT_EXTENSIONS. An extension is what
+ * follows the last dot, if it is not empty and holds no space or slash. The
+ * name is read as a file system keeps it: in any case, and without the
+ * trailing dots and spaces Windows, and a browser saving the file, drop.
  */
 export function downloadFilename(title: string, extension: string): string {
   if (extension === '') {
     const named = /\.([^./\s]+)$/.exec(title.replace(/[.\s]+$/, ''))?.[1];
-    return named === undefined || named.toLowerCase() === 'bin' ? title : `${title}.bin`;
+    return named === undefined || INERT_EXTENSIONS.has(named.toLowerCase()) ? title : `${title}.bin`;
   }
   const suffix = `.${extension.toLowerCase()}`;
   if (title.toLowerCase().endsWith(suffix)) return title;

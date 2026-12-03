@@ -43,9 +43,9 @@ describe('artifact media types', () => {
   // name, so the title alone names the file, and the title is the agent's. Whatever extension it ends in is what the
   // file system opens the file by: one that ends like a web page would run from disk as the agent wrote it, past the
   // guard-page copy every HTML artifact downloads as (TASK-1287), and `.hta`, `.url` or `.exe` would do worse. A list
-  // of the dangerous ones is never complete, so ANY extension but `.bin` gets `.bin` (default deny), read as a file
-  // system keeps the name: case aside, and without the trailing dots and spaces Windows (and a browser saving the
-  // file) drops.
+  // of the dangerous ones is never complete, so any extension gets `.bin` (default deny) except a few that only an
+  // archive tool, a media player, a macro-free office format or an editor opens, read as a file system keeps the
+  // name: case aside, and without the trailing dots and spaces Windows (and a browser saving the file) drops.
   it.each([
     ['x.html', 'x.html.bin'],
     ['x.HTML.', 'x.HTML..bin'],
@@ -61,13 +61,13 @@ describe('artifact media types', () => {
     ...['hta', 'webarchive', 'shtm', 'xhtm', 'url', 'webloc', 'js', 'jse', 'vbs', 'wsf', 'bat', 'cmd', 'ps1', 'exe', 'scr', 'lnk', 'command'].map(
       (ext): [string, string] => [`x.${ext}`, `x.${ext}.bin`],
     ),
-    // ...and the ordinary ones, the price of not listing: an unknown type's own extension is never ours to vouch for.
+    // Close to a kept one is not kept: the macro formats beside pptx, scripts beside the code that is kept.
+    ...['pptm', 'docm', 'xlsm', 'py', 'sh'].map((ext): [string, string] => [`x.${ext}`, `x.${ext}.bin`]),
+    // ...and ordinary ones nobody listed: an unknown type's own extension is not ours to vouch for.
     ['notes.txt', 'notes.txt.bin'],
-    ['archive.zip', 'archive.zip.bin'],
-    ['site.html.zip', 'site.html.zip.bin'],
     ['page.html5', 'page.html5.bin'],
     ['archive.html_', 'archive.html_.bin'],
-  ])('an unknown type titled %j, which names an extension, downloads as %j', (title, name) => {
+  ])('an unknown type titled %j, which names an extension that is not kept, downloads as %j', (title, name) => {
     expect(downloadFilename(title, '')).toBe(name);
   });
 
@@ -81,7 +81,18 @@ describe('artifact media types', () => {
     'report.bin',
     'report.BIN',
     'report.bin. ',
-  ])('an unknown type titled %j, which names no extension but .bin, downloads as its title', (title) => {
+    // The inert ones an agent makes every day: archives, a deck, audio and video, a notebook, code, data.
+    'deck.pptx',
+    'clip.mp4',
+    'data.zip',
+    'DECK.PPTX',
+    'data.zip.',
+    'site.html.zip',
+    'logs.tar.gz',
+    ...['zip', 'gz', 'tgz', 'tar', 'pptx', 'mp4', 'm4a', 'mp3', 'wav', 'ogg', 'webm', 'mov', 'ipynb', 'go', 'rs', 'parquet'].map(
+      (ext) => `file.${ext}`,
+    ),
+  ])('an unknown type titled %j, which names no extension, .bin or a kept one, downloads as its title', (title) => {
     expect(downloadFilename(title, '')).toBe(title);
   });
 
