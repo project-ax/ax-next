@@ -111,6 +111,11 @@ export function describeMediaType(mediaType: string): {
  * notebooks (ipynb) too: they carry HTML and script outputs, and not every
  * viewer holds those back. A type that should keep its name for real belongs
  * in TABLE, with a media type of its own.
+ *
+ * "Inert" means no script and no macros, not "never reaches the network": a
+ * .mov, an .mp4 or a .pptx can name remote content that its player or viewer
+ * fetches when it is opened, the same reach a .pdf or a .docx has (and those
+ * keep their names already).
  */
 const INERT_EXTENSIONS: ReadonlySet<string> = new Set([
   'bin',
