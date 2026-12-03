@@ -306,11 +306,13 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     const agentName = typeof resolved.agent.displayName === 'string' ? resolved.agent.displayName : 'Agent';
 
     // One buffer for the whole archive, sized from the list. Each version's
-    // bytes are copied in as they arrive and then let go, so the peak is the
-    // archive plus one file — not every file plus a second full copy.
-    const writer = new StoreZipWriter(
-      declared + summaries.length * zipEntryOverhead(ZIP_ENTRY_NAME_MAX_BYTES) + ZIP_END_OVERHEAD,
-    );
+    // bytes are copied in as they arrive and then let go, so no file is held
+    // twice. The list's sizes can be short (an HTML page goes in as its
+    // bigger download copy), so the buffer may double past them: the peak is
+    // then up to about twice the archive while one doubling copies, capped by
+    // what the 413 below already allows.
+    const perEntry = summaries.length * zipEntryOverhead(ZIP_ENTRY_NAME_MAX_BYTES) + ZIP_END_OVERHEAD;
+    const writer = new StoreZipWriter(declared + perEntry, ARTIFACTS_ZIP_MAX_BYTES + perEntry);
     const nextName = createNameDeduper();
     let total = 0;
     // An HTML file goes in as its guard-page copy (TASK-1287). A page that

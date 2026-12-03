@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto';
 import { crc32 } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildStoreZip, StoreZipWriter, uniqueNames } from '../../server/zip-store.js';
 
 interface Parsed {
@@ -98,6 +98,47 @@ describe('buildStoreZip', () => {
       const w = new StoreZipWriter(capacity);
       for (const e of entries) w.add(e);
       expect(createHash('sha256').update(w.finish()).digest('hex')).toBe(BASELINE);
+    }
+  });
+
+  it('entries bigger than the first allocation grow the buffer a logarithmic number of times, not once per entry (TASK-1287)', () => {
+    // Download all sizes the writer from the stored sizes; an HTML page's
+    // download copy is bigger, so the real bytes outrun the first allocation.
+    const entries = Array.from({ length: 500 }, (_, i) => ({
+      name: `f${i}.html`,
+      bytes: new Uint8Array(1024).fill(i % 251),
+      modified: new Date('2026-11-05T10:20:30Z'),
+    }));
+    const alloc = vi.spyOn(Buffer, 'alloc');
+    try {
+      const w = new StoreZipWriter(1024);
+      for (const e of entries) w.add(e);
+      const zip = w.finish();
+      // 1 KiB to ~560 KiB is ~10 doublings; once per entry would be ~500.
+      expect(alloc.mock.calls.length).toBeLessThanOrEqual(12);
+      const parsed = parseZip(zip);
+      expect(parsed.eocdTotal).toBe(500);
+      parsed.locals.forEach((l, i) => {
+        expect(l.name).toBe(`f${i}.html`);
+        expect(l.crc).toBe(crc32(entries[i]!.bytes));
+        expect(Buffer.compare(l.data, Buffer.from(entries[i]!.bytes))).toBe(0);
+      });
+    } finally {
+      alloc.mockRestore();
+    }
+  });
+
+  it('never grows past the cap it is given, while still fitting what is added', () => {
+    const alloc = vi.spyOn(Buffer, 'alloc');
+    try {
+      const cap = 10_000;
+      const w = new StoreZipWriter(100, cap);
+      for (let i = 0; i < 9; i++) w.add({ name: `f${i}`, bytes: new Uint8Array(1000), modified: new Date(0) });
+      const sizes = alloc.mock.calls.map((c) => c[0]);
+      expect(Math.max(...sizes)).toBeLessThanOrEqual(cap);
+      expect(parseZip(w.finish()).eocdTotal).toBe(9);
+    } finally {
+      alloc.mockRestore();
     }
   });
 
