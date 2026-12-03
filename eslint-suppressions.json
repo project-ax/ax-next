@@ -227,10 +227,10 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 8
+      "count": 7
     },
     "ax-ui/no-raw-elements": {
-      "count": 7
+      "count": 6
     }
   },
   "packages/channel-web/src/components/admin/BundleFileView.tsx": {
@@ -242,14 +242,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 4
-    }
-  },
-  "packages/channel-web/src/components/admin/BundleReviewDialog.tsx": {
-    "ax-ui/no-classname": {
-      "count": 3
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 3
     }
   },
   "packages/channel-web/src/components/admin/DefaultRoutinesSection.tsx": {
@@ -338,10 +330,10 @@
   },
   "packages/channel-web/src/components/admin/SelectedModelsPane.tsx": {
     "ax-ui/no-classname": {
-      "count": 4
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 2
     }
   },
   "packages/channel-web/src/components/admin/SkillAttachmentsSection.tsx": {
@@ -365,13 +357,13 @@
   },
   "packages/channel-web/src/components/admin/SlackBotsCard.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 6
+      "count": 5
     },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 5
     }
   },
   "packages/channel-web/src/components/admin/SlackTab.tsx": {
@@ -384,10 +376,10 @@
   },
   "packages/channel-web/src/components/admin/StorageTab.tsx": {
     "ax-ui/no-classname": {
-      "count": 13
+      "count": 9
     },
     "ax-ui/no-raw-elements": {
-      "count": 13
+      "count": 9
     }
   },
   "packages/channel-web/src/components/admin/TeamList.tsx": {
@@ -419,10 +411,10 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 8
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 11
+      "count": 6
     }
   },
   "packages/channel-web/src/components/credentials/ConnectorAccessNotice.tsx": {
@@ -454,10 +446,10 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 4
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 1
     }
   },
   "packages/channel-web/src/components/onboard/NewAgentCard.tsx": {

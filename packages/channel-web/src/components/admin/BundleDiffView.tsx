@@ -1,5 +1,5 @@
 import { cn } from '@/lib/utils';
-import { StatusBadge, type StatusTone } from '@project-ax/ui';
+import { Stack, StatusBadge, type StatusTone } from '@project-ax/ui';
 import { diffLines, type BundleFileEntry } from '@/lib/bundle-diff';
 
 const STATUS_TONE: Record<BundleFileEntry['status'], StatusTone> = {
@@ -62,7 +62,7 @@ function FileBody({ entry }: { entry: BundleFileEntry }) {
 
 export function BundleDiffView({ entries }: { entries: BundleFileEntry[] }) {
   return (
-    <div className="flex flex-col gap-3">
+    <Stack gap="md">
       {entries.map((entry) => (
         <div key={entry.path} className="rounded-md border border-border overflow-hidden">
           <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-muted/40 border-b border-border">
@@ -72,6 +72,6 @@ export function BundleDiffView({ entries }: { entries: BundleFileEntry[] }) {
           <FileBody entry={entry} />
         </div>
       ))}
-    </div>
+    </Stack>
   );
 }
