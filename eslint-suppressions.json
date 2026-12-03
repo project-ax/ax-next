@@ -1198,13 +1198,13 @@
   },
   "packages/channel-web/src/components/workspace/RepeatTaskBody.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 4
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 2
     }
   },
   "packages/channel-web/src/components/workspace/SidebarChats.tsx": {
@@ -1228,10 +1228,10 @@
   },
   "packages/channel-web/src/components/workspace/TaskAppConnection.tsx": {
     "ax-ui/no-classname": {
-      "count": 8
+      "count": 6
     },
     "ax-ui/no-raw-elements": {
-      "count": 10
+      "count": 8
     }
   },
   "packages/channel-web/src/components/workspace/TaskAppUpdates.tsx": {
@@ -1250,10 +1250,10 @@
       "count": 10
     },
     "ax-ui/no-classname": {
-      "count": 16
+      "count": 15
     },
     "ax-ui/no-raw-elements": {
-      "count": 15
+      "count": 14
     }
   },
   "packages/channel-web/src/components/workspace/TaskDialog.tsx": {
@@ -1290,13 +1290,13 @@
   },
   "packages/channel-web/src/components/workspace/TaskNotes.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 4
     },
     "ax-ui/no-raw-elements": {
-      "count": 5
+      "count": 4
     }
   },
   "packages/channel-web/src/components/workspace/TaskOptions.tsx": {
@@ -1312,13 +1312,13 @@
   },
   "packages/channel-web/src/components/workspace/TaskPage.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 25
+      "count": 18
     },
     "ax-ui/no-classname": {
-      "count": 56
+      "count": 42
     },
     "ax-ui/no-raw-elements": {
-      "count": 55
+      "count": 41
     }
   },
   "packages/channel-web/src/components/workspace/TaskReplyBox.tsx": {
@@ -1345,13 +1345,13 @@
   },
   "packages/channel-web/src/components/workspace/TaskUpdates.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 2
     }
   },
   "packages/channel-web/src/components/workspace/TasksPage.tsx": {
@@ -1359,21 +1359,21 @@
       "count": 7
     },
     "ax-ui/no-classname": {
-      "count": 15
+      "count": 12
     },
     "ax-ui/no-raw-elements": {
-      "count": 20
+      "count": 17
     }
   },
   "packages/channel-web/src/components/workspace/TodayTaskGroup.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 7
+      "count": 6
     },
     "ax-ui/no-classname": {
-      "count": 15
+      "count": 13
     },
     "ax-ui/no-raw-elements": {
-      "count": 16
+      "count": 14
     }
   },
   "packages/channel-web/src/components/workspace/TodayView.tsx": {
@@ -1433,10 +1433,10 @@
       "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 4
     }
   },
   "packages/channel-web/src/components/workspace/visual/VisualFrame.tsx": {

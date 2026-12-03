@@ -33,7 +33,7 @@
  * hand focus back to the button, which is still there.
  */
 import { useRef, useState } from 'react';
-import { ConfirmAction, InsetBlock } from '@project-ax/ui';
+import { ConfirmAction, InsetBlock, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { afterDialogCloses } from '@/lib/focus-after-removal';
 import { RESOLUTION_FOCUS_RING, takeResolutionFocus } from '@/lib/consent-focus';
@@ -115,7 +115,7 @@ export function TaskNotes({
         <p className="text-muted-foreground">None. It keeps notes here between check-ins.</p>
       ) : (
         <>
-          <p className="text-[12px] text-muted-foreground">{`${agentName} keeps these for its next check-in.`}</p>
+          <Text role="meta">{`${agentName} keeps these for its next check-in.`}</Text>
           <InsetBlock>
             <p className="m-0 whitespace-pre-wrap break-words">{notes}</p>
           </InsetBlock>

@@ -27,6 +27,7 @@ import { ListChecks, RefreshCw, Repeat2, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { TASK_KIND_LABELS } from '@/lib/task-kinds';
+import { Text } from '@project-ax/ui';
 import { cn } from '@/lib/utils';
 
 type Kind = keyof typeof TASK_KIND_LABELS;
@@ -93,7 +94,7 @@ export function MetaChip({
       >
         <Icon aria-hidden="true" className="size-3.5" />
         {label !== undefined && <span aria-hidden="true">{label}</span>}
-        <span className="sr-only">{description}</span>
+        <Text inline visuallyHidden>{description}</Text>
       </span>
     </Tip>
   );
@@ -169,7 +170,7 @@ export function IconLink({
       <Button asChild variant="ghost" size="icon" className={cn('size-7 shrink-0 text-muted-foreground', className)}>
         <a {...props}>
           <Icon aria-hidden="true" />
-          <span className="sr-only">{label}</span>
+          <Text inline visuallyHidden>{label}</Text>
           {children}
         </a>
       </Button>

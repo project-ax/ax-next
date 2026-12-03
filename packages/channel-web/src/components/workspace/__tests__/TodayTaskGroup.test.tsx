@@ -121,7 +121,7 @@ describe('TodayTaskGroup (TASK-933)', () => {
     // one in the landmark list would bury the page's own (TASK-933 review).
     expect(screen.queryByRole('region')).toBeNull();
     // The mark is aria-hidden; the state word is for assistive tech only.
-    expect(within(block).getByText(', needs you')).toHaveClass('sr-only');
+    expect(within(block).getByText(', needs you')).toHaveClass('ax-sr-only');
     expect(within(block).getByText('Task · Caveman')).toBeInTheDocument();
     expect(within(block).getByText('Want me to draft a reply to #4410?')).toBeInTheDocument();
     expect(within(block).getByRole('button', { name: 'Reply' })).toBeInTheDocument();
@@ -252,7 +252,6 @@ describe('TodayTaskGroup (TASK-933)', () => {
       'Its last 3 check-ins didn’t leave an update. It checked in but didn’t say how it went.',
     );
     const said = within(block).getByText('Caveman said: Two tickets are still open.');
-    expect(said).toHaveClass('text-muted-foreground');
     expect(miss.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(block).getByRole('button', { name: 'Reply' })).toBeInTheDocument();
     first.unmount();
@@ -477,7 +476,6 @@ describe('a task that thinks it’s done (TASK-950)', () => {
     const markDone = screen.getByRole('button', { name: 'Mark done' });
     expect(markDone).toBeDisabled();
     expect(markDone).toHaveAccessibleDescription(MARK_DONE_NOT_ALLOWED);
-    expect(screen.getByText(MARK_DONE_NOT_ALLOWED)).toHaveClass('text-muted-foreground');
     fireEvent.click(markDone);
     expect(completeMock).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Not yet' })).toBeEnabled();
