@@ -193,7 +193,7 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 |---|---|
 | `Button` | `intent: primary \| secondary \| quiet`, `size: sm \| md`, `busy`. Drops today's `navigation`, `settings-nav`, `settings-row`, `send` variants (those were layout jobs). No `danger`. |
 | `IconButton` | `label` required; tooltip built in (merges `IconTooltip` and `Tip`). |
-| `Text`, `Heading` | `role` from the text-role tokens. `Heading` level is derived from context (`PageHeader` = h1, `Section` = h2…), not chosen per call site. |
+| `Text`, `Heading` | `role` from the text-role tokens. `Heading` level is derived from context (`PageHeader` = h1, `Section` = h2…), not chosen per call site. `visuallyHidden` keeps the words for screen readers only (a region's heading, what an icon means): same tag, level and `id`, and `ax-sr-only` as the only class. |
 | `TextField`, `TextArea`, `Select`, `Combobox`, `Checkbox`, `Switch`, `RadioGroup` | Field wrapper built in: label, description, error. Replaces bare `Label`+`Input`, hand-rolled `FieldHint`, ad hoc error text. |
 | `StatusBadge` | `tone: neutral \| info \| success \| warning \| danger`, optional `dot`, `size`. One emphasis ladder: success is never louder than warning. Replaces SourceBadge, TaskStatusPill, StatusChip, StatusDot, StateDot pills, dead AgentStateLabel. |
 | `StatusMark` | The bare dot/diamond. `waiting` is always the diamond (today: diamond, circle, pill). |

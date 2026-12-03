@@ -62,6 +62,14 @@ From the S4 before/after walk on kind (report kept locally; it holds dev data). 
 - **`FileTile` in `chip`/`card` form has no download glyph.** The user-turn CSV chip and the generated-file chip lost their trailing download icon; the whole tile is the `Download <file>` button. A trailing action icon on `FileTile` would bring the cue back.
 - **Sentences lost "on … at".** A moment a week or more away reads "You marked it done Sun, Oct 25, 2026, 11:23 AM" (was "on Sun, Oct 25 at 11:23 AM"). Same information; `momentWords` could take a sentence form.
 
+## S2b follow-ups
+
+- **S2b-2** migrates the rest after S6a merges (plan `2026-12-03-project-ax-ui-s2b-text-layout.md`, Tasks 9–13): the 80 deferred elements, the 9 in S5a's files, and whatever S6a's fields leave of their wrappers and hints.
+- **No text or layout component takes `role`, `aria-*`, `ref`, `tabIndex` or `data-*`.** 51 listed elements keep raw markup because of one: live regions, labelled groups, focus targets. Count what is left after S5b's `Section` and S6a's `Form`.
+- **`Inline` has no `stretch` and can't shrink.** Rows with no `items-*` now centre (look only), and `min-w-0` ×7 has nowhere to go.
+- **`h3`/`h4` with `text-sm font-medium` wait on a public heading level.** This is the same gap as the S4 item about `HeadingLevelContext`.
+- **Colour-only and font-only strings have no prop:** `text-muted-foreground` alone ×16, `font-mono` ×10, `font-sans` ×7. Decide between a muted tone that keeps the surrounding size and picking a role per site.
+
 ## S2c follow-ups
 
 What the composites escape hatch leaves open.
@@ -71,7 +79,7 @@ What the composites escape hatch leaves open.
 - **What `composites-only-preset` can't see.** Inside a composite it reports any class value it can't read (`unreadableClass`): a prop, an import, a `let`, a call other than `cn`/`clsx`/`cx`, `.join()`. So a class can't reach a composite through a prop or from another file, and `cva` stays banned. Same-file consts and maps, members of them (`T?.[k]` included) and `cn`/`clsx`/`cx` calls are read. Still unseen: a `className` inside a JSX spread (`<div {...rest} />`, `<div {...{ className: c }} />`). Reject spreads onto raw elements in composites, or check what they spread.
 - **`src/composites/` holds only `.tsx` files and `composites.css`.** `composites-css.test.ts` fails on anything else. The `ax-ui` lint blocks are `.tsx`-only, so a `.ts` file there would escape all three rules, and `custom-section` would still accept a component imported from it. Its classes would apply, too: the legacy build and `ui.css` already carry them. Widening the lint blocks to `.ts` is the larger fix; do it with lint for `.ts` files across channel-web.
 - **The hand-written `ax-*` classes in `src/index.css`** share the preset's prefix and are frozen under `composites-only-preset`. The shell part is done in S5a-1: `.ax-app-frame`, `.ax-app-panels`, `.ax-panel` and `.ax-settings-frame` are deleted. The rest leaves with S7 (composer, markdown, welcome orb).
-- **There is no visually hidden option on `Heading` or `Text`.** The reading composite keeps a raw `h2` and `p` with `ax-sr-only` because of it.
+- **CLOSED in S2b-1:** Both take `visuallyHidden` now, and the reading composite uses it. Original note: There is no visually hidden option on `Heading` or `Text`. The reading composite keeps a raw `h2` and `p` with `ax-sr-only` because of it.
 - **The full shadcn ban in composites** will bite S7 if a chat composite still needs a primitive the package hasn't shipped (Tooltip, Menu). Either land S6a's first, or narrow the composites block deliberately, with the design owner.
 - **`composites.css` re-emits classes `ui.css` already has, after it.** A guard test fails when a re-emitted class would override a later `ui.css` `@media` rule: `ax-grid-cols-1` beating `md:ax-grid-cols-3`, or `ax-animate-spin` beating `motion-reduce:ax-animate-none` in `Spinner` and `Skeleton`. It doesn't cover a re-emitted shorthand moving past a longhand that `ui.css` orders after it (`ax-p-md` past `ax-pt-none`). Remove the hazard structurally: one restricted build over the package's `dist` and `src/composites`, replacing the `ui.css` import, or a `composites.css` that leaves out the classes `ui.css` has.
 - **`dark:` in a composite follows the OS, not the app's theme toggle.** The preset sets no `darkMode`, so `dark:` compiles to `prefers-color-scheme`, while `theme.css` switches on `[data-theme]`. Tokens already flip with the theme, so `dark:` is never needed. Reject a `dark:` variant in composites in `composites-only-preset`, or set `darkMode` in the preset.
