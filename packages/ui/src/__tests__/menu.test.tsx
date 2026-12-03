@@ -44,11 +44,14 @@ function renderMenu(props: Partial<MenuProps> = {}, items?: MenuProps['children'
   const onEdit = vi.fn();
   render(
     <Menu trigger={<Button>Options</Button>} {...props}>
-      {items ?? (
+      {/* `undefined` means the default items; an explicit `null` means none. */}
+      {items === undefined ? (
         <MenuGroup>
           <MenuItem onSelect={onEdit}>Edit</MenuItem>
           <MenuItem onSelect={() => {}}>Duplicate</MenuItem>
         </MenuGroup>
+      ) : (
+        items
       )}
     </Menu>,
   );
@@ -446,10 +449,27 @@ describe('Menu', () => {
     expect(item.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('a note alone (no items) still renders', async () => {
+  it('a note alone (no items) still renders, opens and closes; no divider, even after a header', async () => {
     renderMenu({ note: 'From workspace defaults' }, null);
+    const t = trigger();
+    pointerOpen(t);
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryAllByRole('menuitem')).toHaveLength(0);
+    expect(within(menu).getByText('From workspace defaults').tagName).toBe('BDI');
+    expect(within(menu).queryAllByRole('separator')).toHaveLength(0);
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(t));
+    cleanup();
+
+    // The header's divider only separates it from items: with none, there is none.
+    renderMenu({ header: <span>weekly-report</span>, note: 'Managed by an admin' }, null);
     pointerOpen(trigger());
-    expect(within(await screen.findByRole('menu')).getByText('From workspace defaults')).toBeTruthy();
+    const m2 = await screen.findByRole('menu');
+    expect(within(m2).getByText('weekly-report')).toBeTruthy();
+    expect(within(m2).getByText('Managed by an admin')).toBeTruthy();
+    expect(within(m2).queryAllByRole('menuitem')).toHaveLength(0);
+    expect(within(m2).queryAllByRole('separator')).toHaveLength(0);
   });
 
   it('width="trigger" makes it at least as wide as the trigger; the default does not', async () => {
