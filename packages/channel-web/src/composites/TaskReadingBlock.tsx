@@ -18,7 +18,7 @@
  * layer.
  */
 import { useId } from 'react';
-import { defineComposite, Inline, Stack, Text } from '@project-ax/ui';
+import { defineComposite, Heading, Inline, Stack, Text } from '@project-ax/ui';
 import { formatReading, readingTrend, sparklinePoints } from '@/lib/task-reading';
 import type { TaskDetailReport, TaskUpdate } from '@/lib/workspace-types';
 
@@ -69,9 +69,9 @@ export const TaskReadingBlock = defineComposite({
     const note = `These are the numbers ${agentName} reported at each check-in.`;
     return (
       <section aria-labelledby={headingId} aria-describedby={noteId}>
-        <h2 id={headingId} className="ax-sr-only">
+        <Heading id={headingId} visuallyHidden>
           {`${agentName}’s reading`}
-        </h2>
+        </Heading>
         <Stack gap="xs">
           <Inline wrap gap="md">
             {/* Not Inline: this group must shrink (min-width 0) so a long unbroken label wraps instead of widening the page. */}
@@ -94,9 +94,9 @@ export const TaskReadingBlock = defineComposite({
             <Text role="caption">{`Earlier: ${earlier.map((value) => formatReading(value)).join(' · ')}`}</Text>
           )}
         </Stack>
-        <p id={noteId} className="ax-sr-only">
+        <Text id={noteId} visuallyHidden>
           {note}
-        </p>
+        </Text>
       </section>
     );
   },

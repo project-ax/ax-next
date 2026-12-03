@@ -8,6 +8,8 @@ export interface TextProps {
   inline?: boolean;
   truncate?: boolean;
   id?: string;
+  /** Keep the words for screen readers only: a region's heading, or what an icon means. The element keeps its tag and `id`; its only class is `ax-sr-only`. */
+  visuallyHidden?: boolean;
   children?: ReactNode;
 }
 
@@ -20,8 +22,11 @@ const ROLE: Record<TextRoleName, string> = {
   code: 'ax-text-code ax-text-fg ax-font-mono',
 };
 
-export function Text({ role = 'body', inline, truncate, id, children }: TextProps) {
-  const className = cx('ax-m-none', ROLE[role], role === 'code' && !inline && 'ax-block', truncate && 'ax-truncate');
+export function Text({ role = 'body', inline, truncate, id, visuallyHidden, children }: TextProps) {
+  // Drop the role classes: .ax-m-none comes after .ax-sr-only in ui.css and would cancel its margin:-1px.
+  const className = visuallyHidden
+    ? 'ax-sr-only'
+    : cx('ax-m-none', ROLE[role], role === 'code' && !inline && 'ax-block', truncate && 'ax-truncate');
   if (role === 'code') {
     return (
       <code id={id} className={className}>

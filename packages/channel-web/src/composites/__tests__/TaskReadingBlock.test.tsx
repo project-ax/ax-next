@@ -64,6 +64,7 @@ describe('TaskReadingBlock (TASK-952)', () => {
     expect(
       within(region).getByRole('heading', { level: 2, name: 'Caveman’s reading' }),
     ).toBeInTheDocument();
+    expect(within(region).getByRole('heading', { level: 2, name: 'Caveman’s reading' })).toHaveClass('ax-sr-only');
     expect(within(region).getByText('Open tickets')).toBeInTheDocument();
     expect(within(region).getByText('3')).toBeInTheDocument();
   });
