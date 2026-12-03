@@ -40,35 +40,48 @@ describe('artifact media types', () => {
   });
 
   // A type we don't know (`application/octet-stream`, from `out/report.bin`) has no extension of ours to put on the
-  // name, so the title alone names the file, and the title is the agent's. One that ends like a web page would be saved
-  // as one, and opened from disk it would run as the agent wrote it, past the guard-page copy every HTML artifact
-  // downloads as (TASK-1287). So it gets `.bin`, read as a file system keeps the name: case aside, and with the
-  // trailing dots and spaces Windows (and a browser saving the file) drops.
+  // name, so the title alone names the file, and the title is the agent's. Whatever extension it ends in is what the
+  // file system opens the file by: one that ends like a web page would run from disk as the agent wrote it, past the
+  // guard-page copy every HTML artifact downloads as (TASK-1287), and `.hta`, `.url` or `.exe` would do worse. A list
+  // of the dangerous ones is never complete, so ANY extension but `.bin` gets `.bin` (default deny), read as a file
+  // system keeps the name: case aside, and without the trailing dots and spaces Windows (and a browser saving the
+  // file) drops.
   it.each([
     ['x.html', 'x.html.bin'],
     ['x.HTML.', 'x.HTML..bin'],
     ['x.htm ', 'x.htm .bin'],
     ['Q3 report.Html . .', 'Q3 report.Html . ..bin'],
     ['.html', '.html.bin'],
+    ['x.EXE.', 'x.EXE..bin'],
     ...['htm', 'xhtml', 'xht', 'shtml', 'svg', 'svgz', 'xml', 'xsl', 'xslt', 'mht', 'mhtml'].map((ext): [string, string] => [
       `Q3 report.${ext}`,
       `Q3 report.${ext}.bin`,
     ]),
-  ])('an unknown type titled %j, which a browser would run, downloads as %j', (title, name) => {
+    // Not only what a browser runs: what the OS runs or follows, and what no list would think of next.
+    ...['hta', 'webarchive', 'shtm', 'xhtm', 'url', 'webloc', 'js', 'jse', 'vbs', 'wsf', 'bat', 'cmd', 'ps1', 'exe', 'scr', 'lnk', 'command'].map(
+      (ext): [string, string] => [`x.${ext}`, `x.${ext}.bin`],
+    ),
+    // ...and the ordinary ones, the price of not listing: an unknown type's own extension is never ours to vouch for.
+    ['notes.txt', 'notes.txt.bin'],
+    ['archive.zip', 'archive.zip.bin'],
+    ['site.html.zip', 'site.html.zip.bin'],
+    ['page.html5', 'page.html5.bin'],
+    ['archive.html_', 'archive.html_.bin'],
+  ])('an unknown type titled %j, which names an extension, downloads as %j', (title, name) => {
     expect(downloadFilename(title, '')).toBe(name);
   });
 
   it.each([
     'Q3 report',
-    'report.bin',
-    'notes.txt',
-    'site.html.zip',
     'xhtml',
-    'page.html5',
-    'page.htmlx',
-    'archive.html_',
+    // What follows the last dot holds a space or a slash, so it is not an extension.
     'page.ht ml',
-  ])('an unknown type titled %j, which no browser runs, downloads as its title', (title) => {
+    'v1.2/final',
+    // Already `.bin`, in any case and as a file system keeps it.
+    'report.bin',
+    'report.BIN',
+    'report.bin. ',
+  ])('an unknown type titled %j, which names no extension but .bin, downloads as its title', (title) => {
     expect(downloadFilename(title, '')).toBe(title);
   });
 
