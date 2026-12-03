@@ -102,18 +102,16 @@ export function describeMediaType(mediaType: string): {
 
 /**
  * The extensions a file of a type we don't know keeps (see downloadFilename),
- * lowercase: `.bin` itself, and what people open with an archive tool, a
- * media player, a slide format that can't hold macros (pptm can), or an editor
- * or a data tool. Nothing here runs script or macros when it is opened. Keep it
- * that way: anything else is `.bin`. A type that should keep its name for real
- * belongs in TABLE, with a media type of its own.
+ * lowercase: `.bin` itself, and what people open with a media player, a slide
+ * format that can't hold macros (pptm can), or an editor or a data tool.
+ * Nothing here runs script or macros when it is opened. Keep it that way:
+ * anything else is `.bin`. That includes archives (zip, tar, gz...): opening
+ * one extracts files the agent named and wrote, an `.html`, a `.command` or an
+ * app among them, and Safari opens a downloaded zip by itself. A type that
+ * should keep its name for real belongs in TABLE, with a media type of its own.
  */
 const INERT_EXTENSIONS: ReadonlySet<string> = new Set([
   'bin',
-  'zip',
-  'gz',
-  'tgz',
-  'tar',
   'pptx',
   'mp4',
   'm4a',

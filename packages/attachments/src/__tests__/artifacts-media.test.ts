@@ -63,6 +63,16 @@ describe('artifact media types', () => {
     ),
     // Close to a kept one is not kept: the macro formats beside pptx, scripts beside the code that is kept.
     ...['pptm', 'docm', 'xlsm', 'py', 'sh'].map((ext): [string, string] => [`x.${ext}`, `x.${ext}.bin`]),
+    // An archive is not inert: opening one extracts files the agent named and wrote, an `.html`, a `.command` or an
+    // app among them, and Safari opens a downloaded zip by itself.
+    ['data.zip', 'data.zip.bin'],
+    ['X.ZIP', 'X.ZIP.bin'],
+    ['data.zip.', 'data.zip..bin'],
+    ['site.html.zip', 'site.html.zip.bin'],
+    ['x.tar', 'x.tar.bin'],
+    ['x.tar.gz', 'x.tar.gz.bin'],
+    ['x.tgz', 'x.tgz.bin'],
+    ['x.html.gz', 'x.html.gz.bin'],
     // ...and ordinary ones nobody listed: an unknown type's own extension is not ours to vouch for.
     ['notes.txt', 'notes.txt.bin'],
     ['page.html5', 'page.html5.bin'],
@@ -81,17 +91,12 @@ describe('artifact media types', () => {
     'report.bin',
     'report.BIN',
     'report.bin. ',
-    // The inert ones an agent makes every day: archives, a deck, audio and video, a notebook, code, data.
+    // The inert ones an agent makes every day: a deck, audio and video, a notebook, code, data.
     'deck.pptx',
     'clip.mp4',
-    'data.zip',
     'DECK.PPTX',
-    'data.zip.',
-    'site.html.zip',
-    'logs.tar.gz',
-    ...['zip', 'gz', 'tgz', 'tar', 'pptx', 'mp4', 'm4a', 'mp3', 'wav', 'ogg', 'webm', 'mov', 'ipynb', 'go', 'rs', 'parquet'].map(
-      (ext) => `file.${ext}`,
-    ),
+    'clip.mp4.',
+    ...['pptx', 'mp4', 'm4a', 'mp3', 'wav', 'ogg', 'webm', 'mov', 'ipynb', 'go', 'rs', 'parquet'].map((ext) => `file.${ext}`),
   ])('an unknown type titled %j, which names no extension, .bin or a kept one, downloads as its title', (title) => {
     expect(downloadFilename(title, '')).toBe(title);
   });
