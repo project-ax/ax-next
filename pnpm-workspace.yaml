@@ -11,7 +11,8 @@ packages:
 # in the agent image build's `pnpm deploy --legacy`, which re-checks every
 # version it installs: a too-new version with no exemption fails that image
 # (CI's docker job, on the PR). `pnpm install --frozen-lockfile` never checks,
-# and `pnpm dlx` ignores it entirely: pin dlx tools to a week-old version.
+# and `pnpm dlx` ignores it entirely (the tool AND its dependencies): run
+# tools we rely on as pinned devDependencies via `pnpm exec` instead.
 # Rule, exemption steps and retirement: the "Release-age floor" section of
 # .claude/skills/security-checklist/SKILL.md.
 minimumReleaseAge: 10080

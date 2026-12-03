@@ -32,7 +32,7 @@ it('keeps the 7-day release-age floor on', () => {
   // Both halves on purpose. The file is what everyone gets (a floor in a
   // developer's own ~/.npmrc would satisfy the pnpm read on that machine
   // alone), and pnpm's read proves pnpm actually parses the file's value.
-  const inFile = workspaceYaml.match(/^minimumReleaseAge:\s*(\d+)\s*$/m);
+  const inFile = workspaceYaml.match(/^minimumReleaseAge:\s*(\d+)\s*(?:#.*)?$/m);
   expect(inFile, 'no top-level minimumReleaseAge in pnpm-workspace.yaml').not.toBeNull();
   expect(Number(inFile[1])).toBeGreaterThanOrEqual(10080);
   expect(pnpmConfig('minimumReleaseAge')).toBeGreaterThanOrEqual(10080);
