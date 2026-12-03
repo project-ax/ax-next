@@ -101,11 +101,44 @@ export function describeMediaType(mediaType: string): {
 }
 
 /**
+ * Extensions a browser opens as a document that can run script, or that the OS
+ * hands to a browser: HTML (and XHTML, and server-side-include HTML), SVG (and
+ * gzipped SVG), XML (it can be XHTML, or name an XSLT stylesheet that writes
+ * HTML), XSLT, and saved web archives (MHTML).
+ */
+const BROWSER_RUN_EXTENSIONS: ReadonlySet<string> = new Set([
+  'html',
+  'htm',
+  'xhtml',
+  'xht',
+  'shtml',
+  'svg',
+  'svgz',
+  'xml',
+  'xsl',
+  'xslt',
+  'mht',
+  'mhtml',
+]);
+
+/**
  * The name a download is saved under: the title, plus the extension unless
  * the title already ends with it (any case).
+ *
+ * A type we don't know (`application/octet-stream`) has no extension, so the
+ * title alone would name the file, and the title is the agent's to choose.
+ * One that ends like a web page (`Q3 report.html`) would be saved as one and,
+ * opened from disk, would run as the agent wrote it, past the guard-page copy
+ * an HTML artifact downloads as (TASK-1287). Such a name gets `.bin`. It is
+ * read as a file system keeps it: in any case, and without the trailing dots
+ * and spaces Windows, and a browser saving the file, drop.
  */
 export function downloadFilename(title: string, extension: string): string {
-  if (extension === '') return title;
+  if (extension === '') {
+    const kept = title.replace(/[.\s]+$/, '').toLowerCase();
+    const dot = kept.lastIndexOf('.');
+    return dot !== -1 && BROWSER_RUN_EXTENSIONS.has(kept.slice(dot + 1)) ? `${title}.bin` : title;
+  }
   const suffix = `.${extension.toLowerCase()}`;
   if (title.toLowerCase().endsWith(suffix)) return title;
   return `${title}${suffix}`;

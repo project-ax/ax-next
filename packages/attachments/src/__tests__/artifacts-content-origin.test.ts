@@ -238,6 +238,20 @@ describe('content origin', () => {
     expect(Array.from(new Uint8Array(await r.arrayBuffer()))).toEqual([1, 2, 3]);
   });
 
+  it('a page published as a type we do not know, titled like a web page, downloads as .bin, never as .html (TASK-1287)', async () => {
+    const o = await startOrigin();
+    // `out/report.bin` is application/octet-stream: no preview, no copy, and no extension of ours for the name. The
+    // bytes are a web page all the same, and the agent chose the title.
+    const p = await publish(o.rig, { sha256: HTML_SHA, sourcePath: 'out/report.bin', title: 'x.html' });
+    const { url } = await o.mintRaw({ artifactId: p.artifactId, version: p.version, purpose: 'download' });
+    const r = await fetch(url);
+    expect(r.status).toBe(200);
+    expect(r.headers.get('content-disposition')).toBe('attachment; filename="x.html.bin"');
+    expect(r.headers.get('content-type')).toBe('application/octet-stream');
+    // Not a web page to us, so its bytes as stored, under a name no browser opens as one.
+    expect(await r.text()).toBe(HTML);
+  });
+
   it('a link token dies when the link goes off, rotates, or the owner restores', async () => {
     const o = await startOrigin();
     const { artifactId } = await publishAndMint(o, { purpose: 'view' });

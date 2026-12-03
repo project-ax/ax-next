@@ -283,6 +283,17 @@ describe('artifacts:read for a download (TASK-1287)', () => {
     }
   });
 
+  it('a page published as a type we do not know, titled like a web page, is named .bin, never .html', async () => {
+    const rig = await makeRig();
+    // application/octet-stream: no copy (not a web page to us), and no extension of ours, so the agent's title would
+    // name the file alone.
+    const { artifactId } = await publish(rig, { sha256: PAGE_SHA, sourcePath: 'out/report.bin', title: 'x.html' });
+    const got = await readWith(rig, { artifactId, purpose: 'download' });
+    expect(got).toMatchObject({ mediaType: 'application/octet-stream', preview: 'none', filename: 'x.html.bin' });
+    expect(same(got.bytes, BYTES[PAGE_SHA]!)).toBe(true);
+    expect((await readWith(rig, { artifactId })).filename).toBe('x.html.bin');
+  });
+
   it('without a purpose a web page is its stored bytes, a page too large to copy included', async () => {
     const rig = await makeRig();
     const page = await publish(rig, { sha256: PAGE_SHA, sourcePath: 'site/q3.html' });

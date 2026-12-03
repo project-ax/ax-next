@@ -38,4 +38,43 @@ describe('artifact media types', () => {
     expect(downloadFilename('chart.PNG', 'PNG')).toBe('chart.PNG');
     expect(downloadFilename('notes', '')).toBe('notes');
   });
+
+  // A type we don't know (`application/octet-stream`, from `out/report.bin`) has no extension of ours to put on the
+  // name, so the title alone names the file, and the title is the agent's. One that ends like a web page would be saved
+  // as one, and opened from disk it would run as the agent wrote it, past the guard-page copy every HTML artifact
+  // downloads as (TASK-1287). So it gets `.bin`, read as a file system keeps the name: case aside, and with the
+  // trailing dots and spaces Windows (and a browser saving the file) drops.
+  it.each([
+    ['x.html', 'x.html.bin'],
+    ['x.HTML.', 'x.HTML..bin'],
+    ['x.htm ', 'x.htm .bin'],
+    ['Q3 report.Html . .', 'Q3 report.Html . ..bin'],
+    ['.html', '.html.bin'],
+    ...['htm', 'xhtml', 'xht', 'shtml', 'svg', 'svgz', 'xml', 'xsl', 'xslt', 'mht', 'mhtml'].map((ext): [string, string] => [
+      `Q3 report.${ext}`,
+      `Q3 report.${ext}.bin`,
+    ]),
+  ])('an unknown type titled %j, which a browser would run, downloads as %j', (title, name) => {
+    expect(downloadFilename(title, '')).toBe(name);
+  });
+
+  it.each([
+    'Q3 report',
+    'report.bin',
+    'notes.txt',
+    'site.html.zip',
+    'xhtml',
+    'page.html5',
+    'page.htmlx',
+    'archive.html_',
+    'page.ht ml',
+  ])('an unknown type titled %j, which no browser runs, downloads as its title', (title) => {
+    expect(downloadFilename(title, '')).toBe(title);
+  });
+
+  it('a type we know names the file whatever its title says', () => {
+    expect(downloadFilename('x.html', 'TXT')).toBe('x.html.txt');
+    expect(downloadFilename('x.svg', 'MD')).toBe('x.svg.md');
+    expect(downloadFilename('x.html', 'HTML')).toBe('x.html');
+  });
 });
