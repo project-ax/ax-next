@@ -3,7 +3,8 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Plus, Trash2 } from 'lucide-react';
 import { ButtonBase } from '../internal/ButtonBase.js';
 import { Inline } from '../layout/Inline.js';
-import { IconButton, TOOLTIP_CLASS } from './IconButton.js';
+import { TOOLTIP_CLASS, TOOLTIP_REASON_CLASS, TOOLTIP_TEXT_CLASS } from '../internal/tooltip.js';
+import { IconButton } from './IconButton.js';
 
 const meta = {
   title: 'Components/IconButton',
@@ -15,6 +16,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Quiet: Story = { args: { intent: 'quiet' } };
+export const Primary: Story = { args: { intent: 'primary' } };
 export const Secondary: Story = { args: { intent: 'secondary' } };
 export const Busy: Story = { args: { busy: true } };
 export const Sizes: Story = {
@@ -43,5 +45,24 @@ export const TooltipOpen: Story = {
         </Tooltip.Root>
       </Tooltip.Provider>
     </>
+  ),
+};
+
+// Disabled with a reason: still focusable, and the tooltip carries the reason. Forced open like TooltipOpen above.
+export const DisabledWithReason: Story = {
+  render: () => (
+    <Tooltip.Provider>
+      <Tooltip.Root defaultOpen>
+        <Tooltip.Trigger asChild>
+          <ButtonBase intent="quiet" size="md" icon={Plus} iconOnly softDisabled aria-label="Add item" />
+        </Tooltip.Trigger>
+        <Tooltip.Portal>
+          <Tooltip.Content className={TOOLTIP_CLASS} side="bottom" sideOffset={4}>
+            <bdi className={TOOLTIP_TEXT_CLASS}>Add item</bdi>
+            <bdi className={TOOLTIP_REASON_CLASS}>Only the task's owner can change it.</bdi>
+          </Tooltip.Content>
+        </Tooltip.Portal>
+      </Tooltip.Root>
+    </Tooltip.Provider>
   ),
 };

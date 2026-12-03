@@ -1,7 +1,7 @@
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { ArrowUpRight } from 'lucide-react';
 import type { MouseEvent, ReactNode } from 'react';
-import { TOOLTIP_CLASS } from './IconButton.js';
+import { TOOLTIP_CLASS } from '../internal/tooltip.js';
 import { Timestamp } from './Timestamp.js';
 
 export interface TimelineProps {

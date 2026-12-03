@@ -14,6 +14,8 @@ export interface ButtonBaseProps
   // Internal destructive look (ConfirmAction); the public Button has no danger intent.
   tone?: 'danger';
   busy?: boolean;
+  // IconButton: disabled with a reason. Stays focusable (aria-disabled, no native disabled) and swallows clicks like busy.
+  softDisabled?: boolean;
   type?: 'button' | 'submit' | 'reset';
   icon?: LucideIcon | undefined;
   iconOnly?: boolean;
@@ -60,6 +62,7 @@ export function ButtonBase({
   size,
   tone,
   busy,
+  softDisabled,
   type = 'button',
   icon: Icon,
   iconOnly,
@@ -74,7 +77,7 @@ export function ButtonBase({
     tone === 'danger' ? DANGER : INTENT[intent],
     iconOnly ? ICON_ONLY_SIZE[size] : SIZE[size],
     iconOnly ? 'ax-gap-sm' : busy && !spinnerInIconSlot ? SPACING_BUSY_NO_ICON : SPACING_IDLE,
-    disabled && 'ax-opacity-50',
+    (disabled || softDisabled) && 'ax-opacity-50',
   );
   // With an icon the spinner takes the icon's slot; without one it sits in flow with tighter padding (SPACING_BUSY_NO_ICON).
   let lead: ReactNode = null;
@@ -87,10 +90,10 @@ export function ButtonBase({
     <button
       {...rest}
       type={type}
-      disabled={disabled}
+      disabled={softDisabled ? undefined : disabled}
       aria-busy={busy ? true : undefined}
-      aria-disabled={busy ? true : undefined}
-      onClick={busy ? suppress : onClick}
+      aria-disabled={busy || softDisabled ? true : undefined}
+      onClick={busy || softDisabled ? suppress : onClick}
       className={className}
     >
       {lead}

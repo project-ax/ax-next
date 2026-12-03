@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -63,8 +63,22 @@ describe('props', () => {
     const ib1: P<typeof IconButton> = { label: 'x', icon: Plus, className: 'x' };
     // @ts-expect-error label required
     const ib2: P<typeof IconButton> = { icon: Plus };
-    // @ts-expect-error primary is not an IconButton intent
-    const ib3: P<typeof IconButton> = { label: 'x', icon: Plus, intent: 'primary' };
+    // @ts-expect-error danger is not an IconButton intent
+    const ib3: P<typeof IconButton> = { label: 'x', icon: Plus, intent: 'danger' };
+    // @ts-expect-error style is not a prop
+    const ibs: P<typeof IconButton> = { label: 'x', icon: Plus, style: {} };
+    // @ts-expect-error as is not a prop
+    const iba: P<typeof IconButton> = { label: 'x', icon: Plus, as: 'a' };
+    // @ts-expect-error label required
+    const tt1: P<typeof Tooltip> = { children: createElement('button') };
+    // @ts-expect-error className is not a prop
+    const tt2: P<typeof Tooltip> = { label: 'x', children: createElement('button'), className: 'x' };
+    // @ts-expect-error style is not a prop
+    const tt3: P<typeof Tooltip> = { label: 'x', children: createElement('button'), style: {} };
+    // @ts-expect-error as is not a prop
+    const tt4: P<typeof Tooltip> = { label: 'x', children: createElement('button'), as: 'a' };
+    // @ts-expect-error reason is internal to IconButton
+    const tt5: P<typeof Tooltip> = { label: 'x', children: createElement('button'), reason: 'x' };
     // @ts-expect-error className is not a prop
     const n1: P<typeof Notice> = { tone: 'info', className: 'x' };
     // @ts-expect-error error is not a tone (use danger)
@@ -174,7 +188,7 @@ describe('props', () => {
     ];
     void [ft1, ft2, ft3, ft4, ft5, ftOk];
     void [l1, l2, l3, lr1, lr2, lr3, lr4, lr5, lr6, lr7, lr8, lr9, lr10, lrOk];
-    void [ts1, ts2, ts3, av1, av2, av3, kv1, kv2, cd1, cd2, ib4, ib5, sm1, sm2, sb1, sb2, sb3, b1, b2, b3, ib1, ib2, ib3, n1, n2, e1, a1, a2, c1, c2, c3, c4, c5, c6, c7, ok1, ok2];
+    void [ts1, ts2, ts3, av1, av2, av3, kv1, kv2, cd1, cd2, ib4, ib5, sm1, sm2, sb1, sb2, sb3, b1, b2, b3, ib1, ib2, ib3, ibs, iba, tt1, tt2, tt3, tt4, tt5, n1, n2, e1, a1, a2, c1, c2, c3, c4, c5, c6, c7, ok1, ok2];
     void [bad, i1, i2, i3, i4, g1, g2, g3, g4, d1, d2, d3, t1, t2, t3, t4, h1, h2, h3];
   });
 });

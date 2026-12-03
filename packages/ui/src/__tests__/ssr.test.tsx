@@ -1,6 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { Divider, Grid, Heading, Inline, Stack, Text } from '../index.js';
+import { Plus } from 'lucide-react';
+import { Divider, Grid, Heading, IconButton, Inline, Stack, Text, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -27,5 +28,16 @@ describe('SSR', () => {
   it('visuallyHidden renders the bare ax-sr-only class on the server', () => {
     expect(renderToString(<Text visuallyHidden>x</Text>)).toBe('<p class="ax-sr-only">x</p>');
     expect(renderToString(<Heading visuallyHidden>x</Heading>)).toBe('<h2 class="ax-sr-only">x</h2>');
+  });
+
+  it('Tooltip and IconButton states emit no inline style', () => {
+    const out = [
+      renderToString(<Tooltip label="x"><button>Go</button></Tooltip>),
+      renderToString(<IconButton label="More" icon={Plus} disabled disabledReason="Not yours." />),
+      renderToString(<IconButton label="Send" icon={Plus} intent="primary" />),
+      renderToString(<IconButton label="Send" icon={Plus} busy />),
+    ];
+    for (const html of out) expect(html).not.toContain('style=');
+    expect(out[1]).toContain('Not yours.');
   });
 });
