@@ -52,14 +52,6 @@ export const ARTIFACTS_ZIP_MAX_BYTES = 100 * 1024 * 1024;
 export const ARTIFACTS_ZIP_MAX_ENTRIES = 500;
 /** Bundles being built at once on this host (each holds up to ARTIFACTS_ZIP_MAX_BYTES). One per person on top. */
 export const ARTIFACTS_ZIP_MAX_CONCURRENT = 2;
-/**
- * Download all asks again for a page turned away for the moment (`unavailable`: the host is busy making page copies),
- * first after 1 s, then every 2 s…
- */
-const BUNDLE_FIRST_WAIT_MS = 1_000;
-const BUNDLE_NEXT_WAIT_MS = 2_000;
-/** …and waits at most this long in all, for the whole bundle, before it answers 503. */
-const BUNDLE_WAIT_BUDGET_MS = 30_000;
 
 const ONE_AT_A_TIME_MESSAGE = 'One download at a time, please — try again in a moment.';
 const HOST_BUSY_MESSAGE = "We're bundling a few downloads already — try again in a moment.";
@@ -250,40 +242,12 @@ export function answerTextPreview(res: RouteResponse, read: { bytes: Uint8Array;
 export interface ArtifactsRouteDeps {
   bus: HookBus;
   initCtx: AgentContext;
-  /** How Download all waits before it asks again for a page turned away for the moment. Tests pass one that doesn't. */
-  sleep?: (ms: number) => Promise<void>;
 }
 
 export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
   const { bus, initCtx } = deps;
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   /** Users with a Download all being built right now. Its size is the host-wide count. */
   const bundlesInFlight = new Set<string>();
-
-  /**
-   * One entry of Download all, read as it downloads alone. A page turned away for the moment (`unavailable`) is asked
-   * for again after a wait, taken from `budget`: what the whole bundle may still spend waiting. Once that is spent, the
-   * refusal is thrown as it came, as is any other.
-   */
-  async function readForBundle(
-    ctx: AgentContext,
-    artifactId: string,
-    budget: { leftMs: number },
-  ): Promise<ArtifactReadWire> {
-    for (let asked = 1; ; asked += 1) {
-      try {
-        return await bus.call<{ artifactId: string; purpose: 'download' }, ArtifactReadWire>('artifacts:read', ctx, {
-          artifactId,
-          purpose: 'download',
-        });
-      } catch (err) {
-        if (!(err instanceof PluginError) || err.code !== 'unavailable' || budget.leftMs <= 0) throw err;
-        const wait = Math.min(asked === 1 ? BUNDLE_FIRST_WAIT_MS : BUNDLE_NEXT_WAIT_MS, budget.leftMs);
-        budget.leftMs -= wait;
-        await sleep(wait);
-      }
-    }
-  }
 
   /** Call an `artifacts:*` hook; on a refusal, answer it and return undefined. */
   async function callOr<I, O>(res: RouteResponse, hook: string, ctx: AgentContext, input: I): Promise<O | undefined> {
@@ -352,15 +316,16 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     // An HTML file goes in as its guard-page copy (TASK-1287). A page that
     // can't be made into one is left out, as one deleted since the list was
     // read is; it can't be downloaded alone either, and its preview says so. A
-    // page turned away for the moment (the host busy making copies) is waited
-    // for, up to BUNDLE_WAIT_BUDGET_MS for the whole bundle; past that it fails
-    // the bundle, so a retry is complete.
+    // page turned away for the moment fails the bundle, so a retry is complete.
     // The codes are matched as strings: @ax/attachments is reached by the bus only.
-    const budget = { leftMs: BUNDLE_WAIT_BUDGET_MS };
     for (const summary of summaries) {
       let read: ArtifactReadWire;
       try {
-        read = await readForBundle(ctx, summary.artifactId, budget);
+        read = await bus.call<{ artifactId: string; purpose: 'download' }, ArtifactReadWire>(
+          'artifacts:read',
+          ctx,
+          { artifactId: summary.artifactId, purpose: 'download' },
+        );
       } catch (err) {
         const code = err instanceof PluginError ? err.code : undefined;
         // Deleted since the list was read: leave it out rather than fail the bundle.

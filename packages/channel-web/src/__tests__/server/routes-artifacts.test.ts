@@ -621,103 +621,41 @@ describe('Download all', () => {
     expect(errors).toEqual([]);
   });
 
-  /** A sleep that only writes down how long Download all asked to wait, and doesn't. */
-  function countingSleep(): { sleep: (ms: number) => Promise<void>; waits: number[] } {
-    const waits: number[] = [];
-    return {
-      sleep: (ms: number) => {
-        waits.push(ms);
-        return Promise.resolve();
-      },
-      waits,
-    };
-  }
-
-  const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
-
-  // A page turned away for the moment (`unavailable`) is the host busy making page copies: Download all asks for it
-  // again after a wait rather than failing a bundle a person would only have to ask for again (TASK-1287 review).
-  it('an entry turned away for the moment is asked for again after 1 s, then 2 s, and the bundle completes', async () => {
+  // A page turned away for the moment (`unavailable`: the host is busy making page copies) fails the bundle at once.
+  // It is not waited for: a bundle that slept would hold one of the host's ARTIFACTS_ZIP_MAX_CONCURRENT slots while it
+  // did, so two of them could hold Download all up for everyone (TASK-1287 review). The person asks again, and the
+  // bundle they get is complete.
+  it('an entry turned away for the moment (unavailable) fails the bundle at once with a 503 and no zip: asked for once, never waited for', async () => {
     const { bus, read } = mixedBus({
       a1: { filename: 'Keep.txt', text: 'k' },
-      slow: { filename: 'Slow.txt', text: 's', busyFor: 2 },
+      'art-busy': { filename: 'Busy.txt', text: 'b', busyFor: 1 },
       a3: { filename: 'Also.txt', text: 'a' },
     });
-    const { sleep, waits } = countingSleep();
     const { ctx, warns, errors } = warnCtx();
+    const h = createArtifactsRouteHandlers({ bus, initCtx: ctx });
     const { res, got } = mkRes();
-    await createArtifactsRouteHandlers({ bus, initCtx: ctx, sleep }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
-    expect(got.status).toBe(200);
-    expect(zipEntries(got.body!)).toEqual([
-      { name: 'Keep.txt', data: 'k' },
-      { name: 'Slow.txt', data: 's' },
-      { name: 'Also.txt', data: 'a' },
-    ]);
-    expect(waits).toEqual([1000, 2000]);
-    expect(read.mock.calls.map(([i]) => (i as { artifactId: string }).artifactId)).toEqual(['a1', 'slow', 'slow', 'slow', 'a3']);
-    expect({ warns, errors }).toEqual({ warns: [], errors: [] });
-  });
-
-  it('a page that stays busy: Download all waits 30 s in all (1 s, then 2 s each time), then fails with a 503, no zip, and codes only in the log', async () => {
-    const { bus, read } = mixedBus({ a1: { filename: 'Keep.txt', text: 'k' }, 'art-stuck': { throws: 'unavailable' } });
-    const { sleep, waits } = countingSleep();
-    const { ctx, warns, errors } = warnCtx();
-    const { res, got } = mkRes();
-    await createArtifactsRouteHandlers({ bus, initCtx: ctx, sleep }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    await h.downloadAll(mkReq({ agentId: 'agent-1' }), res);
     expect({ status: got.status, body: got.json, zip: got.body, cache: got.headers['cache-control'] }).toEqual({
       status: 503,
       body: { error: 'busy', message: "We couldn't bundle everything just now — try again in a moment." },
       zip: undefined,
       cache: 'private, no-store',
     });
-    // 1 s, then 2 s each time, the last wait cut to what is left of the 30 s; then one last ask.
-    expect(waits).toEqual([1000, ...Array<number>(14).fill(2000), 1000]);
-    expect(sum(waits)).toBe(30_000);
-    expect(read.mock.calls.filter(([i]) => (i as { artifactId: string }).artifactId === 'art-stuck')).toHaveLength(17);
+    // The busy page is asked for once, and nothing after it is.
+    expect(read.mock.calls.map(([i]) => (i as { artifactId: string }).artifactId)).toEqual(['a1', 'art-busy']);
     expect(warns).toEqual([{ event: 'artifacts_bundle_unavailable', fields: { hook: 'artifacts:read', code: 'unavailable' } }]);
-    expect(JSON.stringify(warns)).not.toMatch(/art-stuck|secret|Keep/);
+    expect(JSON.stringify(warns)).not.toMatch(/art-busy|Busy|Keep|secret/);
     expect(errors).toEqual([]);
-  });
 
-  it('the 30 s is the whole bundle’s, not each page’s: a second busy page gets only what the first left', async () => {
-    const { bus } = mixedBus({
-      // 1 s + 9 × 2 s = 19 s of waits, then it comes.
-      first: { filename: 'First.txt', text: 'f', busyFor: 10 },
-      second: { throws: 'unavailable' },
-    });
-    const { sleep, waits } = countingSleep();
-    const { ctx } = warnCtx();
-    const { res, got } = mkRes();
-    await createArtifactsRouteHandlers({ bus, initCtx: ctx, sleep }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
-    expect(got.status).toBe(503);
-    expect(sum(waits.slice(0, 10))).toBe(19_000);
-    // The second page starts again at 1 s, but only 11 s are left.
-    expect(waits.slice(10)).toEqual([1000, 2000, 2000, 2000, 2000, 2000]);
-    expect(sum(waits)).toBe(30_000);
-  });
-
-  it('only a page turned away for the moment is waited for: refused and deleted entries, and any other failure, answer at once', async () => {
-    const { bus } = mixedBus({
-      a1: { filename: 'Keep.txt', text: 'k' },
-      bad: { throws: 'refused' },
-      gone: { throws: 'not-found' },
-    });
-    const { sleep, waits } = countingSleep();
-    const { res, got } = mkRes();
-    await createArtifactsRouteHandlers({ bus, initCtx: warnCtx().ctx, sleep }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
-    expect(got.status).toBe(200);
-    expect(zipEntries(got.body!)).toEqual([{ name: 'Keep.txt', data: 'k' }]);
-    expect(waits).toEqual([]);
-
-    const failing = mixedBus({ a1: { filename: 'Keep.txt', text: 'k' }, broken: { throws: 'internal' } });
-    const second = countingSleep();
-    const { res: res2, got: got2 } = mkRes();
-    await createArtifactsRouteHandlers({ bus: failing.bus, initCtx: warnCtx().ctx, sleep: second.sleep }).downloadAll(
-      mkReq({ agentId: 'agent-1' }),
-      res2,
-    );
-    expect(got2.status).toBe(500);
-    expect(second.waits).toEqual([]);
+    // The bundle's slot is let go: the same person asking again at once is not told to wait (429), and gets everything.
+    const again = mkRes();
+    await h.downloadAll(mkReq({ agentId: 'agent-1' }), again.res);
+    expect(again.got.status).toBe(200);
+    expect(zipEntries(again.got.body!)).toEqual([
+      { name: 'Keep.txt', data: 'k' },
+      { name: 'Busy.txt', data: 'b' },
+      { name: 'Also.txt', data: 'a' },
+    ]);
   });
 
   const probeReq = (): RouteRequest => ({ ...mkReq({ agentId: 'agent-1' }), query: { probe: '1' } });
