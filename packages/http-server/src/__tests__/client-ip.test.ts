@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveClientIp, trustedProxyHops } from '../client-ip.js';
+import { describeProxyTrust, resolveClientIp, trustedProxyHops } from '../client-ip.js';
 
 // ---------------------------------------------------------------------------
 // The client IP rule, as pure tables (TASK-1083). `AX_TRUST_PROXY` is a hop
@@ -44,4 +44,22 @@ describe('resolveClientIp', () => {
     [undefined, '198.51.100.7', 1, '198.51.100.7', 'a trusted entry still counts'],
   ])('socket %j, X-Forwarded-For %j, hops %i → %j (%s)', (socketAddress, forwardedFor, trustedHops, expected, _why) =>
     expect(resolveClientIp({ socketAddress, forwardedFor, trustedHops })).toBe(expected));
+});
+
+describe('describeProxyTrust', () => {
+  const OFF = 'proxy trust: off (AX_TRUST_PROXY not set)';
+  const BAD =
+    'WARNING: proxy trust: off (AX_TRUST_PROXY is set, but not to a whole number from 1 to 99, so it is ignored)';
+  const ROWS: Array<[string | undefined, string]> = [
+    [undefined, OFF], ['', OFF],
+    ['1', 'proxy trust: on, 1 hop (AX_TRUST_PROXY=1)'],
+    ['2', 'proxy trust: on, 2 hops (AX_TRUST_PROXY=2)'],
+    ['99', 'proxy trust: on, 99 hops (AX_TRUST_PROXY=99)'],
+    ['0', BAD], ['100', BAD], ['01', BAD], [' 2', BAD], ['2 ', BAD], ['true', BAD], ['1.5', BAD],
+    // An operator used to Express's `trust proxy` may write an address or a CIDR here. Never echoed.
+    ['198.51.100.7', BAD], ['203.0.113.0/24', BAD], ['2001:db8::7', BAD],
+  ];
+  it.each(ROWS)('describeProxyTrust(%j) → %j', (raw, text) => expect(describeProxyTrust(raw)).toBe(text));
+  it.each(ROWS)('describeProxyTrust(%j) says on exactly when trustedProxyHops does', (raw) =>
+    expect(describeProxyTrust(raw).startsWith('proxy trust: on')).toBe(trustedProxyHops(raw) > 0));
 });

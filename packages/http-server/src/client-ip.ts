@@ -18,6 +18,21 @@ export function trustedProxyHops(raw: string | undefined): number {
   return raw !== undefined && /^[1-9][0-9]?$/.test(raw) ? Number(raw) : 0;
 }
 
+/**
+ * The one-line boot message saying what we understood `AX_TRUST_PROXY` to be.
+ * It asks `trustedProxyHops`, the parser the request path uses, so the line
+ * can't disagree with how requests are handled. It prints only the parsed
+ * number, never the raw value: an operator used to Express's `trust proxy`
+ * may have written an address or a CIDR there, and a log shouldn't carry it.
+ * Returns the text without the `[ax/http-server] ` prefix.
+ */
+export function describeProxyTrust(raw: string | undefined): string {
+  const hops = trustedProxyHops(raw);
+  if (hops > 0) return `proxy trust: on, ${hops} ${hops === 1 ? 'hop' : 'hops'} (AX_TRUST_PROXY=${hops})`;
+  if (raw === undefined || raw === '') return 'proxy trust: off (AX_TRUST_PROXY not set)';
+  return 'WARNING: proxy trust: off (AX_TRUST_PROXY is set, but not to a whole number from 1 to 99, so it is ignored)';
+}
+
 export interface ClientIpInput {
   /** The connection's address; `undefined` when the socket has none (it was gone). */
   socketAddress: string | undefined;
