@@ -115,6 +115,7 @@ describe('TaskReadingBlock (TASK-952)', () => {
     expect(region).toHaveAccessibleDescription(NOTE);
     const describedBy = region.getAttribute('aria-describedby') ?? '';
     expect(document.getElementById(describedBy)?.textContent).toBe(NOTE);
+    expect(document.getElementById(describedBy)).toHaveClass('ax-sr-only');
   });
 
   it('draws nothing without a reading', () => {

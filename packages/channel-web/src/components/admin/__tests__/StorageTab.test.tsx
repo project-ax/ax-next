@@ -509,6 +509,7 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
       // A small muted aside at the foot of the card, not a heading or an alert.
       expect(document.body).toContainElement(line);
       expect(line.tagName).toBe('P');
+      expect(line).toHaveClass('ax-text-fg-muted');
       expect(within(everyoneCard()).queryByRole('alert')).toBeNull();
     });
 

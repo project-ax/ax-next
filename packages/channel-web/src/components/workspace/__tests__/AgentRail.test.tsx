@@ -207,6 +207,7 @@ describe('AgentSettings — "See everything it can do"', () => {
     expect(await screen.findByText('Creates an issue in Linear')).toBeTruthy();
     // …and attributed, inside the disclosure, in their voice not ours.
     expect(screen.getByText(/linear describes this tool as/)).toBeTruthy();
+    expect(screen.getByText(/This description was written by linear, not by us/)).toHaveClass('ax-sr-only');
     expect(screen.getByText(/Those are their words, not ours/)).toBeTruthy();
   });
 

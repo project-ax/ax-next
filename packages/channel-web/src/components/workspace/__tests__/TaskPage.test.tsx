@@ -188,7 +188,7 @@ function openAboutRow(name: string | RegExp): HTMLElement {
 
 /** A meta chip's whole sentence (its hidden words, also its tooltip). */
 function chip(sentence: string | RegExp): HTMLElement {
-  return screen.getByText(sentence, { selector: '.sr-only, .ax-sr-only' });
+  return screen.getByText(sentence, { selector: '.ax-sr-only' });
 }
 
 /** The page's own live line. The reply box has one too, later in the document (TASK-931). */

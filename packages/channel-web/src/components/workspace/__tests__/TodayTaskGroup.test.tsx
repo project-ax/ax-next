@@ -252,6 +252,7 @@ describe('TodayTaskGroup (TASK-933)', () => {
       'Its last 3 check-ins didn’t leave an update. It checked in but didn’t say how it went.',
     );
     const said = within(block).getByText('Caveman said: Two tickets are still open.');
+    expect(said).toHaveClass('text-muted-foreground');
     expect(miss.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(block).getByRole('button', { name: 'Reply' })).toBeInTheDocument();
     first.unmount();

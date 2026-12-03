@@ -68,6 +68,8 @@ From the S4 before/after walk on kind (report kept locally; it holds dev data). 
 - **No text or layout component takes `role`, `aria-*`, `ref`, `tabIndex` or `data-*`.** 51 listed elements keep raw markup because of one: live regions, labelled groups, focus targets. Count what is left after S5b's `Section` and S6a's `Form`.
 - **`Inline` has no `stretch` and can't shrink.** Rows with no `items-*` now centre (look only), and `min-w-0` ×7 has nowhere to go.
 - **`h3`/`h4` with `text-sm font-medium` wait on a public heading level.** This is the same gap as the S4 item about `HeadingLevelContext`.
+- **`components/ui/field.tsx:60,67` exempts `.sr-only` children of a `Field` from `[&>*]:w-full`.** A `Field` child that S2b-2 moves to `visuallyHidden` (`ax-sr-only`) loses that exemption: still clipped, but its box goes full width and fails the walk's 1×1 px check. Add `ax-sr-only` to the exemption, or let S6a's `TextField` own the hidden label. S2b-1 has no such child.
+- **`RunWarning`'s hidden "Warning: " prefix has no test of its own.** No test file renders `RunWarning`; the walk is what covers it.
 - **Colour-only and font-only strings have no prop:** `text-muted-foreground` alone ×16, `font-mono` ×10, `font-sans` ×7. Decide between a muted tone that keeps the surrounding size and picking a role per site.
 
 ## S2c follow-ups
