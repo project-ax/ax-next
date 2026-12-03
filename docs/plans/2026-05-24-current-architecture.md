@@ -709,10 +709,16 @@ resolves them against the file's URL, so they would otherwise go nowhere. Downlo
 all zips the same copy (`artifacts:read` with `purpose: 'download'`). A page that
 can't be copied is a `204` (nothing saved, the tab stays) and is left out of a zip,
 unless it was only turned away for the moment (the host busy making copies), which
-fails the zip at once with a `503` so that asking again gets every file. Either way
-nothing says why at click time (the preview may well have shown the page), and a zip
-doesn't say what it left out: only the log has the reason, as a code. Telling the
-person is follow-up F4 in the TASK-1287 plan.
+fails the zip at once with a `503` (sent torn, like every refusal made once the zip
+has started reading files), so a zip that does arrive has every file. That busy
+limit is host-wide (5 s of copying in any 10 s) and the page memory a retry would
+lean on holds 16 pages for the whole host, so for an agent with ~30 or more heavy
+pages that no preview has copied lately, asking again may fail every time, and each
+try pushes other people's previews out of that memory. The follow-up is a paced,
+low-priority lane for bundle copies in the prepare pool and/or a bundle-scoped
+memory. Either way nothing says why at click time (the preview may well have shown
+the page), and a zip doesn't say what it left out: only the log has the reason, as a
+code. Telling the person is follow-up F4 in the TASK-1287 plan.
 The page memory is the plugin's, so Download all works without a content origin.
 The transform runs a third-party parser over
 bytes an agent chose, so it runs neither on the thread that serves requests nor in

@@ -380,8 +380,16 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     // can't be made into one is left out, as one deleted since the list was
     // read is; it can't be downloaded alone either. Nothing tells the person
     // what was left out (follow-up F4 in the TASK-1287 plan): only the log
-    // does, as a code. A page turned away for the moment fails the bundle, so
-    // a retry is complete.
+    // does, as a code. A page turned away for the moment (the host's page
+    // copies are busy) fails the bundle at once, so a bundle that does get
+    // through is complete. It is not waited for: a wait would hold one of the
+    // host's two bundle slots. Residual, stated (TASK-1287 decisions): the
+    // busy limit is host-wide (5 s of copying per 10 s; a heavy page costs up
+    // to 0.35 s) and the prepared-page cache a retry would lean on is only 16
+    // pages for the whole host, so for an agent with ~30 or more heavy pages
+    // no preview has copied lately, asking again may fail every time, and each
+    // try pushes other people's previews out of that cache. Follow-up: a
+    // paced, low-priority lane for bundle copies, and/or a bundle-scoped cache.
     // The codes are matched as strings: @ax/attachments is reached by the bus only.
     // A refusal from here on is one the probe could not have given, so it
     // goes out torn (`tornRefusals`) and is sent before the slot is let go.
