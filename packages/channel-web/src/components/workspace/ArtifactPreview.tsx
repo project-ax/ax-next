@@ -25,7 +25,7 @@
  * never reuses an expired address.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AsyncState, EmptyState } from '@project-ax/ui';
+import { AsyncState, EmptyState, Text } from '@project-ax/ui';
 import { Markdown } from '@/components/Markdown';
 import { checkContentOriginUrl } from '@/lib/file-download';
 import { logRequestFailure } from '@/lib/http';
@@ -135,7 +135,7 @@ function AsText({
   return (
     <div className="flex flex-col gap-2 py-2">
       {text.value.truncated && (
-        <p className="text-[12px] text-muted-foreground">Showing the beginning of this file.</p>
+        <Text role="meta">Showing the beginning of this file.</Text>
       )}
       {preview === 'markdown' ? (
         <Markdown text={text.value.text} />
