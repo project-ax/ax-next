@@ -107,8 +107,10 @@ export function describeMediaType(mediaType: string): {
  * Nothing here runs script or macros when it is opened. Keep it that way:
  * anything else is `.bin`. That includes archives (zip, tar, gz...): opening
  * one extracts files the agent named and wrote, an `.html`, a `.command` or an
- * app among them, and Safari opens a downloaded zip by itself. A type that
- * should keep its name for real belongs in TABLE, with a media type of its own.
+ * app among them, and Safari opens a downloaded zip by itself. It includes
+ * notebooks (ipynb) too: they carry HTML and script outputs, and not every
+ * viewer holds those back. A type that should keep its name for real belongs
+ * in TABLE, with a media type of its own.
  */
 const INERT_EXTENSIONS: ReadonlySet<string> = new Set([
   'bin',
@@ -120,7 +122,6 @@ const INERT_EXTENSIONS: ReadonlySet<string> = new Set([
   'ogg',
   'webm',
   'mov',
-  'ipynb',
   'go',
   'rs',
   'parquet',

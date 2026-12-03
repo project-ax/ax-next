@@ -73,6 +73,9 @@ describe('artifact media types', () => {
     ['x.tar.gz', 'x.tar.gz.bin'],
     ['x.tgz', 'x.tgz.bin'],
     ['x.html.gz', 'x.html.gz.bin'],
+    // Nor is a notebook: it carries HTML and script outputs, and not every viewer holds them back.
+    ['analysis.ipynb', 'analysis.ipynb.bin'],
+    ['Analysis.IPYNB', 'Analysis.IPYNB.bin'],
     // ...and ordinary ones nobody listed: an unknown type's own extension is not ours to vouch for.
     ['notes.txt', 'notes.txt.bin'],
     ['page.html5', 'page.html5.bin'],
@@ -91,12 +94,12 @@ describe('artifact media types', () => {
     'report.bin',
     'report.BIN',
     'report.bin. ',
-    // The inert ones an agent makes every day: a deck, audio and video, a notebook, code, data.
+    // The inert ones an agent makes every day: a deck, audio and video, code, data.
     'deck.pptx',
     'clip.mp4',
     'DECK.PPTX',
     'clip.mp4.',
-    ...['pptx', 'mp4', 'm4a', 'mp3', 'wav', 'ogg', 'webm', 'mov', 'ipynb', 'go', 'rs', 'parquet'].map((ext) => `file.${ext}`),
+    ...['pptx', 'mp4', 'm4a', 'mp3', 'wav', 'ogg', 'webm', 'mov', 'go', 'rs', 'parquet'].map((ext) => `file.${ext}`),
   ])('an unknown type titled %j, which names no extension, .bin or a kept one, downloads as its title', (title) => {
     expect(downloadFilename(title, '')).toBe(title);
   });
