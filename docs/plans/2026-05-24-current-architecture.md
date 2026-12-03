@@ -699,7 +699,15 @@ the network outside it: a lookup, a connection, in Chromium a whole GET), so HTM
 also goes through `@ax/frame-guard`'s `prepareArtifactHtml` (child frames and
 hint links cut, a guard script that locks WebRTC injected first; chat visuals
 share the same runtime), and the page is sent `X-DNS-Prefetch-Control: off`
-(Firefox was seen to honour it; Chromium does not). The transform runs a third-party parser over
+(Firefox was seen to honour it; Chromium does not). An HTML download is not the
+stored page but its guard-page copy (TASK-1287). That copy is one file. Its outer
+document carries `DOWNLOAD_PAGE_CSP` in a meta tag and has no script. It holds the
+page, put through the same transform with a no-quirks doctype, the same CSP and the
+prefetch meta in its own head, in a `srcdoc` frame with the app's sandbox. Download
+all zips the same copy (`artifacts:read` with `purpose: 'download'`). A page that
+can't be copied is a `204` (nothing saved, the tab stays) and is left out of a zip.
+The page memory is the plugin's, so Download all works without a content origin.
+The transform runs a third-party parser over
 bytes an agent chose, so it runs neither on the thread that serves requests nor in
 the process that has it: every page goes to a worker PROCESS (`createHtmlPreparer`
 forks the built `prepare-worker.js` of `@ax/frame-guard`: one page at a time, an
@@ -755,8 +763,8 @@ own work as well (parse depth, node, attribute and call counts, the length of a 
 name, the characters the serializer would have to escape, a result of at most four
 times the page and never over 8 MiB, in characters and in bytes, and a CPU-time
 budget: 500 ms by default, 1.5 s only inside the worker). A page it refuses, or one
-over 4 MiB, is a 422 with one of three fixed lines ("too large to preview here,
-download it instead"; "can't show this page right now, try again" for a page that was
+over 4 MiB, is a 422 with one of three fixed lines ("too large to preview or
+download here"; "can't show this page right now, try again" for a page that was
 turned away unseen, busy or the worker failed; or "can't show this page safely"; the
 reason goes to the log as a code, at warn), not the 404 a bad token gets. A fault of
 the worker (it crashed, it could not start, it said something wrong) is logged with its
@@ -784,7 +792,10 @@ in the app, the wrapper's in a tab of its own. Either way the page cannot send
 itself, or what it holds, to another site by navigating (TASK-1084). Resource
 hints are the gap that is left: a hint written in the markup is cut, but one a
 script makes at run time still reaches the network in Chromium and WebKit
-(TASK-1085; a follow-up card covers it).
+(TASK-1085; a follow-up card covers it). One more gap, in plain words: in full
+Chromium, a navigation that a `frame-src` refuses still looks up and connects to
+the named host, with no request sent. That holds in the app, in a tab and in a
+downloaded copy. A follow-up card covers it.
 
 ---
 
