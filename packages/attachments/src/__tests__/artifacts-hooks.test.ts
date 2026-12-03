@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { PluginError } from '@ax/core';
+import { PluginError, makeAgentContext, type Logger } from '@ax/core';
 import type { DownloadCopy } from '../artifacts/content-origin.js';
 import { createArtifactsReadHandler } from '../artifacts/handlers.js';
 import { MAX_RETAINED_VERSIONS } from '../artifacts/store.js';
@@ -334,6 +334,43 @@ describe('artifacts:read for a download (TASK-1287)', () => {
     }
   });
 
+  // A refused download says nothing at click time, so the log is the only trace of one (TASK-1287 review): a warn with
+  // codes only, the reason and whose it is. Never the id, the title or the path (the agent's or the person's words).
+  it('a refused copy is a warn with codes only: the refusal and whose it is, no id, title, path or digest', async () => {
+    const rig = await makeRig();
+    const page = await publish(rig, { sha256: PAGE_SHA, sourcePath: 'site/q3.html' });
+    const logged: Array<{ level: string; event: string; fields: unknown }> = [];
+    const at = (level: string) => (event: string, fields?: unknown) => {
+      logged.push({ level, event, fields });
+    };
+    const logger = {
+      debug: at('debug'),
+      info: at('info'),
+      warn: at('warn'),
+      error: at('error'),
+      child: () => logger,
+    } as unknown as Logger;
+    const ctx = makeAgentContext({ sessionId: 's', agentId: 'host-route', userId: 'u-1', logger });
+    const handlerAnswering = (answer: DownloadCopy) =>
+      createArtifactsReadHandler({ artifacts: rig.artifacts, bus: rig.bus, downloadCopy: async () => answer });
+    const forDownload = { artifactId: page.artifactId, purpose: 'download' as const };
+    const warned = () => logged.filter((l) => l.level === 'warn' || l.level === 'error');
+
+    await refusal(handlerAnswering({ ok: false, refusal: 'plaintext', kind: 'page' })(ctx, forDownload));
+    await refusal(handlerAnswering({ ok: false, refusal: 'busy', kind: 'moment' })(ctx, forDownload));
+    expect(warned()).toEqual([
+      { level: 'warn', event: 'artifacts_read_download_refused', fields: { code: 'plaintext', kind: 'page' } },
+      { level: 'warn', event: 'artifacts_read_download_refused', fields: { code: 'busy', kind: 'moment' } },
+    ]);
+    const text = JSON.stringify(logged);
+    for (const secret of [page.artifactId, 'Q3 pipeline report', 'q3.html', PAGE_SHA]) expect(text, secret).not.toContain(secret);
+
+    // A copy that is made is no warn.
+    logged.length = 0;
+    await handlerAnswering({ ok: true, bytes: Buffer.from('<!doctype html><p>copy</p>') })(ctx, forDownload);
+    expect(warned()).toEqual([]);
+  });
+
   it('createArtifactsReadHandler asks for the copy with the version\'s content key and the filename, and answers a refusal by whose it is', async () => {
     const rig = await makeRig();
     const page = await publish(rig, { sha256: PAGE_SHA, sourcePath: 'site/q3.html' });
@@ -354,7 +391,7 @@ describe('artifacts:read for a download (TASK-1287)', () => {
     expect(
       await refusal(handlerAnswering({ ok: false, refusal: 'plaintext', kind: 'page' })(ctxFor('u-1'), forDownload)),
     ).toEqual({ code: 'refused', message: 'this page cannot be handed out as a file' });
-    // ...and one that only met a bad moment (busy, the worker) is `unavailable`: try again.
+    // ...and one that only met a bad moment (the host busy, a worker that can't start) is `unavailable`: try again.
     expect(
       await refusal(handlerAnswering({ ok: false, refusal: 'busy', kind: 'moment' })(ctxFor('u-1'), forDownload)),
     ).toEqual({ code: 'unavailable', message: 'try again in a moment' });

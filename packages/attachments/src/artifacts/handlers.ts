@@ -296,6 +296,8 @@ export function createArtifactsReadHandler(deps: ArtifactReadDeps) {
     if (raw.purpose === 'download' && described.preview === 'html') {
       const copy = await deps.downloadCopy({ bytes, contentKey: version.sha256, filename });
       if (!copy.ok) {
+        // Nothing tells the person at click time, so this is the trace. Codes only: no id, title or path.
+        ctx.logger.warn('artifacts_read_download_refused', { code: copy.refusal, kind: copy.kind });
         throw copy.kind === 'page'
           ? fail(hookName, 'refused', 'this page cannot be handed out as a file')
           : fail(hookName, 'unavailable', 'try again in a moment');
