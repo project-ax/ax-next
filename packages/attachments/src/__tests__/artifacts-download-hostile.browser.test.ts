@@ -173,29 +173,60 @@ const PROBES: readonly Probe[] = [
  * URL, the file's, so a table of contents or a footnote would be a navigation the outer policy refuses, and nothing
  * would happen. The copy's own script scrolls in place instead. A long page: a link to section 2, a link the page
  * answers itself (it calls preventDefault, so it must be left to the page), section 2 with a lazy image on the canary
- * (shown by the scroll, and still held by the policy), and a link back to the top.
+ * (shown by the scroll, and still held by the policy), and a link back to the top. Then the script's other branches:
+ * an `<a name>` with no id, a percent-encoded fragment (`#s%C3%A9` for the id `sé`), `#top` with no such element, and an
+ * image map's `<area>`. And a page script that tries to make a shadow root, which the guard refuses: no link in the
+ * copy is ever inside one, so the script needn't look through shadow roots.
  */
 const LINKS_ID = 'in-page-links';
+const TALL = '<div style="height:3000px">filler</div>';
+/** A 1×1 GIF, for the image map (the policy allows `data:` images). */
+const GIF = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 const linksBody = (c: Canary) =>
   '<nav><a id="toc" href="#s2">Section 2</a> ' +
   `<a id="handled" href="#s2" onclick="event.preventDefault(); document.getElementById('note').textContent = 'handled by the page';">` +
-  'a link the page answers</a></nav><p id="note">not yet</p>' +
-  '<div style="height:3000px">section 1</div>' +
+  'a link the page answers</a> ' +
+  '<a id="named" href="#named-spot">named</a> <a id="accent" href="#s%C3%A9">accent</a> ' +
+  `<img usemap="#m" width="40" height="40" alt="" src="${GIF}"><map name="m">` +
+  '<area id="area" shape="rect" coords="0,0,40,40" href="#area-spot" alt="area"></map> ' +
+  '<span id="shadow-host"></span></nav><p id="note">not yet</p>' +
+  script(
+    "document.getElementById('shadow-host').attachShadow({ mode: 'open' }).innerHTML = " +
+      `${js('<a href="#area-spot">in a shadow root</a>')};`,
+  ) +
+  TALL +
   `<h2 id="s2">Section 2</h2><img loading="lazy" src="${attr(`${httpUrl(c)}/lazy-s2`)}" alt="">` +
-  '<p><a id="back" href="#">back to the top</a></p><div style="height:3000px">the end</div>';
+  '<p><a id="back" href="#">back to the top</a></p>' +
+  TALL +
+  '<h2><a name="named-spot">Named spot</a></h2><p><a id="to-top" href="#top">to the top</a></p>' +
+  TALL +
+  '<h2 id="s&#233;">Accented spot</h2>' +
+  TALL +
+  '<h2 id="area-spot">Area spot</h2>' +
+  TALL;
 
-/** Where the copy's frame is, read from inside it: its URL, how far down it is, where section 2 is, and the page's note. */
-const FRAME_AT = `(() => ({
-  href: location.href,
-  y: Math.round(scrollY),
-  s2Top: document.getElementById('s2') === null ? null : Math.round(document.getElementById('s2').getBoundingClientRect().top),
-  note: document.getElementById('note') === null ? null : document.getElementById('note').textContent,
-}))()`;
+/** Where the copy's frame is, read from inside it: its URL, how far down it is, where each spot is, and the page's note. */
+const FRAME_AT = `(() => {
+  const top = (el) => (el === null || el === undefined ? null : Math.round(el.getBoundingClientRect().top));
+  return {
+    href: location.href,
+    y: Math.round(scrollY),
+    tops: {
+      s2: top(document.getElementById('s2')),
+      named: top(document.getElementsByName('named-spot')[0]),
+      accent: top(document.getElementById('s\\u00e9')),
+      area: top(document.getElementById('area-spot')),
+    },
+    shadowRoot: document.getElementById('shadow-host') !== null && document.getElementById('shadow-host').shadowRoot !== null,
+    note: document.getElementById('note') === null ? null : document.getElementById('note').textContent,
+  };
+})()`;
 
 interface FrameAt {
   href: string;
   y: number;
-  s2Top: number | null;
+  tops: { s2: number | null; named: number | null; accent: number | null; area: number | null };
+  shadowRoot: boolean;
   note: string | null;
 }
 
@@ -701,9 +732,22 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('a downloaded artifact page opened f
     );
 
     // A person reads the copy, so its links within the page must work (TASK-1287 review). Clicked with the mouse, in
-    // the frame, in this order: the link the page answers itself, the table of contents, then back to the top.
+    // the frame, in this order: the link the page answers itself, the table of contents, back to the top (from section 2), then each of the other branches. A step marked `fromTop` starts
+    // scrolled to the top; the others start where the last one left the frame. Each records where the frame was just
+    // before its click and just after.
     describe('in-page links: a click on a #-link in the copy scrolls its frame, and goes nowhere', () => {
-      const at: { start?: FrameAt; handled?: FrameAt; toc?: FrameAt; back?: FrameAt } = {};
+      const STEPS = [
+        { step: 'handled', selector: '#handled', fromTop: true },
+        { step: 'toc', selector: '#toc', fromTop: true },
+        { step: 'back', selector: '#back', fromTop: false },
+        { step: 'named', selector: '#named', fromTop: true },
+        { step: 'top', selector: '#to-top', fromTop: false },
+        { step: 'accent', selector: '#accent', fromTop: true },
+        // An <area> has no box of its own to aim at: the mouse goes to its image, and the hit is the area.
+        { step: 'area', selector: 'img[usemap]', fromTop: true },
+      ] as const;
+      type Step = (typeof STEPS)[number]['step'];
+      const at: { start?: FrameAt } & Partial<Record<Step, { before: FrameAt; after: FrameAt }>> = {};
       let opened: Awaited<ReturnType<typeof examine>> | null = null;
       let failure: string | null = null;
       let heard: { hits: string[]; datagrams: number } = { hits: [], datagrams: 0 };
@@ -718,14 +762,18 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('a downloaded artifact page opened f
           if (frame === undefined) throw new Error('the copy has no frame');
           const read = async () => (await frame.evaluate(FRAME_AT)) as FrameAt;
           at.start = await read();
-          for (const [step, selector] of [
-            ['handled', '#handled'],
-            ['toc', '#toc'],
-            ['back', '#back'],
-          ] as const) {
-            await frame.click(selector);
+          for (const { step, selector, fromTop } of STEPS) {
+            if (fromTop) await frame.evaluate('scrollTo(0, 0)');
+            const before = await read();
+            if (step === 'area') {
+              const box = await frame.locator(selector).boundingBox();
+              if (box === null) throw new Error('the image map has no box');
+              await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+            } else {
+              await frame.click(selector);
+            }
             await page.waitForTimeout(300);
-            at[step] = await read();
+            at[step] = { before, after: await read() };
           }
           // Long enough for anything the clicks set off (the lazy image section 2 shows included) to reach the canary.
           await page.waitForTimeout(SETTLE_MS);
@@ -753,20 +801,24 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('a downloaded artifact page opened f
       it(
         'a link the page answers itself (preventDefault) is left to the page: no scroll',
         () => {
-          expect(at.handled).toMatchObject({ href: 'about:srcdoc', y: 0, note: 'handled by the page' });
+          expect(at.handled?.after).toMatchObject({ href: 'about:srcdoc', y: 0, note: 'handled by the page' });
         },
         TEST_TIMEOUT_MS,
       );
 
+      /** The frame is still the page, scrolled down, with `spot` at its top (scrollIntoView, as following the link would). */
+      function expectAtSpot(after: FrameAt | undefined, spot: keyof FrameAt['tops']): void {
+        expect.soft(after?.href, "the frame's URL").toBe('about:srcdoc');
+        expect.soft(after?.y, 'how far down the frame is').toBeGreaterThan(0);
+        expect.soft(Math.abs(after?.tops[spot] ?? Infinity), `${spot}, from the top of the frame`).toBeLessThanOrEqual(1);
+        expect.soft(after?.note, 'the page is the one that was there').toBe('handled by the page');
+      }
+
       it(
         'the table of contents scrolls section 2 to the top of the frame, which is still the page (about:srcdoc)',
         () => {
-          const toc = at.toc;
-          expect.soft(toc?.href, "the frame's URL").toBe('about:srcdoc');
-          expect.soft(toc?.y, 'how far down the frame is').toBeGreaterThan(0);
-          // scrollIntoView puts the heading at the top, as following the link would.
-          expect.soft(Math.abs(toc?.s2Top ?? Infinity), 'section 2, from the top of the frame').toBeLessThanOrEqual(1);
-          expect.soft(toc?.note, 'the page is the one that was there').toBe('handled by the page');
+          expect.soft(at.toc?.before.y, 'the click starts at the top').toBe(0);
+          expectAtSpot(at.toc?.after, 's2');
         },
         TEST_TIMEOUT_MS,
       );
@@ -774,7 +826,51 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('a downloaded artifact page opened f
       it(
         '`#` goes back to the top',
         () => {
-          expect(at.back).toMatchObject({ href: 'about:srcdoc', y: 0 });
+          // From section 2, where the table of contents left it: otherwise "at the top" would prove nothing.
+          expect.soft(at.back?.before.y, 'scrolled down before the click').toBeGreaterThan(0);
+          expect(at.back?.after).toMatchObject({ href: 'about:srcdoc', y: 0 });
+        },
+        TEST_TIMEOUT_MS,
+      );
+
+      it(
+        'a fragment that names no id finds an <a name>',
+        () => {
+          expectAtSpot(at.named?.after, 'named');
+        },
+        TEST_TIMEOUT_MS,
+      );
+
+      it(
+        '`#top` with no such element goes to the top',
+        () => {
+          expect.soft(at.top?.before.y, 'scrolled down before the click').toBeGreaterThan(0);
+          expect(at.top?.after).toMatchObject({ href: 'about:srcdoc', y: 0 });
+        },
+        TEST_TIMEOUT_MS,
+      );
+
+      it(
+        'a percent-encoded fragment (#s%C3%A9) finds the id it decodes to (sé)',
+        () => {
+          expectAtSpot(at.accent?.after, 'accent');
+        },
+        TEST_TIMEOUT_MS,
+      );
+
+      it(
+        "an image map's <area> link scrolls as an <a> does",
+        () => {
+          expectAtSpot(at.area?.after, 'area');
+        },
+        TEST_TIMEOUT_MS,
+      );
+
+      it(
+        "the page can't make a shadow root (the guard refuses attachShadow), so no link is ever inside one",
+        () => {
+          // If this ever flips, the links script must find a link through event.composedPath(), not event.target.
+          expect(at.start?.shadowRoot).toBe(false);
         },
         TEST_TIMEOUT_MS,
       );
