@@ -15,9 +15,13 @@ import { expect, it } from 'vitest';
 // PR on a calendar day, for a change none of them made.
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
-// Ask pnpm, not the YAML: what matters is what pnpm actually reads.
-const pnpmConfig = (key) =>
-  JSON.parse(execFileSync('pnpm', ['config', 'get', key, '--json'], { cwd: root, encoding: 'utf8' }));
+// Ask pnpm, not the YAML: what matters is what pnpm actually reads. An unset
+// key prints nothing (measured, pnpm 10.33.2), which is the normal state of the
+// exclude list once its last exemption is retired.
+const pnpmConfig = (key) => {
+  const out = execFileSync('pnpm', ['config', 'get', key, '--json'], { cwd: root, encoding: 'utf8' }).trim();
+  return out === '' ? undefined : JSON.parse(out);
+};
 
 const EXACT = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*@\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 
