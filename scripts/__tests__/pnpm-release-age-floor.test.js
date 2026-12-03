@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
@@ -23,15 +24,23 @@ const pnpmConfig = (key) => {
   return out === '' ? undefined : JSON.parse(out);
 };
 
+const workspaceYaml = readFileSync(join(root, 'pnpm-workspace.yaml'), 'utf8');
+
 const EXACT = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*@\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 
 it('keeps the 7-day release-age floor on', () => {
+  // Both halves on purpose. The file is what everyone gets (a floor in a
+  // developer's own ~/.npmrc would satisfy the pnpm read on that machine
+  // alone), and pnpm's read proves pnpm actually parses the file's value.
+  const inFile = workspaceYaml.match(/^minimumReleaseAge:\s*(\d+)\s*$/m);
+  expect(inFile, 'no top-level minimumReleaseAge in pnpm-workspace.yaml').not.toBeNull();
+  expect(Number(inFile[1])).toBeGreaterThanOrEqual(10080);
   expect(pnpmConfig('minimumReleaseAge')).toBeGreaterThanOrEqual(10080);
 });
 
 it('exempts only exact name@version entries, each with an advisory and a removal date', () => {
   const excluded = pnpmConfig('minimumReleaseAgeExclude') ?? [];
-  const text = readFileSync(new URL('pnpm-workspace.yaml', `file://${root}`), 'utf8').split('\n');
+  const text = workspaceYaml.split('\n');
 
   const problems = [];
   for (const entry of excluded) {
@@ -39,7 +48,7 @@ it('exempts only exact name@version entries, each with an advisory and a removal
       problems.push(`${entry}: not one exact name@version`);
       continue;
     }
-    const at = text.findIndex((line) => line.trim() === `- ${entry}` || line.trim() === `- '${entry}'`);
+    const at = text.findIndex((line) => [`- ${entry}`, `- '${entry}'`, `- "${entry}"`].includes(line.trim()));
     if (at === -1) {
       problems.push(`${entry}: not found as a list item in pnpm-workspace.yaml`);
       continue;

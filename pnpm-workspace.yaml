@@ -3,14 +3,15 @@ packages:
   - 'presets/*'
   - 'deploy/charts/*'
 
-# Wait 7 days (10080 minutes) before taking any newly published package
-# version. A compromised maintainer account can publish a malicious release,
-# and the registry usually pulls it within hours or days; this keeps such a
-# release out of our lockfile in the meantime. pnpm checks it when it
+# Wait 7 days (10080 minutes) before letting any newly published package
+# version into our lockfile. A compromised maintainer account can publish a
+# malicious release, and the registry usually pulls it within hours or days;
+# this keeps such a release out of our lockfile in the meantime. pnpm checks it when it
 # resolves a version (`pnpm add`, `pnpm update`, a lockfile regenerate) and
 # in the agent image build's `pnpm deploy --legacy`, which re-checks every
 # version it installs: a too-new version with no exemption fails that image
-# (CI's docker job, on the PR). `pnpm install --frozen-lockfile` never checks.
+# (CI's docker job, on the PR). `pnpm install --frozen-lockfile` never checks,
+# and `pnpm dlx` ignores it entirely: pin dlx tools to a week-old version.
 # Rule, exemption steps and retirement: the "Release-age floor" section of
 # .claude/skills/security-checklist/SKILL.md.
 minimumReleaseAge: 10080
