@@ -380,8 +380,9 @@ describe('download copy: the download form in the page memory', () => {
 });
 
 describe('download copy: refusals', () => {
-  // Written out by hand: the page's own reasons (remembered for good) are 'page', and the reasons that may only have
-  // met a bad moment (remembered a minute, or not at all) are 'moment'.
+  // Written out by hand: a reason remembered at all, for good or for a minute, is the page's ('page'): asking again
+  // while it is remembered gets the same answer, so waiting on it is no use. Only the reasons about the moment, which
+  // are never remembered (the host busy, a worker that can't be started), are 'moment': asking again may work.
   const KINDS: Array<[string, 'page' | 'moment']> = [
     ['too_many_nodes', 'page'],
     ['too_much_work', 'page'],
@@ -395,9 +396,9 @@ describe('download copy: refusals', () => {
     ['quirks', 'page'],
     ['no_fixpoint', 'page'],
     ['parse_error', 'page'],
-    ['worker_timeout', 'moment'],
-    ['worker_oom', 'moment'],
-    ['worker_crashed', 'moment'],
+    ['worker_timeout', 'page'],
+    ['worker_oom', 'page'],
+    ['worker_crashed', 'page'],
     ['busy', 'moment'],
     ['worker_failed', 'moment'],
   ];

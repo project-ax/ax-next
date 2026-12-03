@@ -291,8 +291,8 @@ export function createArtifactsReadHandler(deps: ArtifactReadDeps) {
     const filename = downloadFilename(head.title, described.extension);
     // A web page a person takes away is never its stored bytes, which would run as the agent wrote them once opened
     // from disk: it is its guard-page copy, as `/d/` sends it. A page that can't be made into one is an error, never
-    // a fallback to the bytes, and says only whose the refusal is: the page's (the same bytes get the same answer) or
-    // the moment's (asking again may work). The reason itself goes no further.
+    // a fallback to the bytes, and says only whose the refusal is: the page's (asking again soon gets the same answer)
+    // or the moment's (the host is busy: asking again may work). The reason itself goes no further.
     if (raw.purpose === 'download' && described.preview === 'html') {
       const copy = await deps.downloadCopy({ bytes, contentKey: version.sha256, filename });
       if (!copy.ok) {

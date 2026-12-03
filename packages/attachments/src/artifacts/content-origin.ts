@@ -607,8 +607,9 @@ export function createHtmlPages(o: HtmlPagesOptions = {}): HtmlPages {
 
 /**
  * An artifact page's download copy, or why there is none. `kind` says whose the refusal is: `'page'` for a reason
- * remembered for good (the same bytes get the same answer), `'moment'` for one that may only have met a bad minute
- * (busy, or the worker): asking again may work.
+ * remembered at all, for good or for a minute (asking again while it is remembered gets the same answer, so waiting
+ * on it is no use), `'moment'` only for one about the moment and never remembered (the host busy, a worker that can't
+ * be started): asking again may work.
  */
 export type DownloadCopy = { ok: true; bytes: Buffer } | { ok: false; refusal: RefusalCode; kind: 'page' | 'moment' };
 
@@ -620,7 +621,7 @@ export type DownloadCopy = { ok: true; bytes: Buffer } | { ok: false; refusal: R
 export async function downloadCopy(pages: HtmlPages, page: PageBytes & { filename: string }): Promise<DownloadCopy> {
   const prepared = await pages.prepare(page, 'download');
   if ('refusal' in prepared) {
-    return { ok: false, refusal: prepared.refusal, kind: REFUSALS[prepared.refusal].remembered === 'always' ? 'page' : 'moment' };
+    return { ok: false, refusal: prepared.refusal, kind: REFUSALS[prepared.refusal].remembered === 'never' ? 'moment' : 'page' };
   }
   return { ok: true, bytes: downloadPage(prepared.html, page.filename) };
 }
