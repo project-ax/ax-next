@@ -473,10 +473,10 @@
   },
   "packages/channel-web/src/components/routines/FireNowControl.tsx": {
     "ax-ui/no-classname": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/routines/FireRowsTable.tsx": {
@@ -492,10 +492,10 @@
   },
   "packages/channel-web/src/components/routines/RoutineConsentSection.tsx": {
     "ax-ui/no-classname": {
-      "count": 4
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 2
     }
   },
   "packages/channel-web/src/components/routines/RoutineEditor.tsx": {
@@ -517,31 +517,15 @@
       "count": 9
     }
   },
-  "packages/channel-web/src/components/routines/RoutinesTab.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
   "packages/channel-web/src/components/routines/RunWarning.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
-    }
-  },
-  "packages/channel-web/src/components/routines/SigningSecretHelp.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
+      "count": 2
     }
   },
   "packages/channel-web/src/components/routines/TriggerChip.tsx": {
@@ -562,10 +546,10 @@
   },
   "packages/channel-web/src/components/settings/AllowedSitesPanel.tsx": {
     "ax-ui/no-classname": {
-      "count": 4
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 3
     }
   },
   "packages/channel-web/src/components/settings/AwaitingReviewSection.tsx": {
@@ -586,10 +570,10 @@
   },
   "packages/channel-web/src/components/settings/ConnectorOAuthConnect.tsx": {
     "ax-ui/no-classname": {
-      "count": 7
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 8
+      "count": 3
     }
   },
   "packages/channel-web/src/components/settings/ConnectorToolPermissions.tsx": {
@@ -602,18 +586,18 @@
   },
   "packages/channel-web/src/components/settings/ConnectorsTab.tsx": {
     "ax-ui/no-classname": {
-      "count": 10
+      "count": 5
     },
     "ax-ui/no-raw-elements": {
-      "count": 10
+      "count": 5
     }
   },
   "packages/channel-web/src/components/settings/DirectoryListingRow.tsx": {
     "ax-ui/no-classname": {
-      "count": 10
+      "count": 8
     },
     "ax-ui/no-raw-elements": {
-      "count": 10
+      "count": 8
     }
   },
   "packages/channel-web/src/components/settings/LegacyConnectorEditDialog.tsx": {
@@ -629,10 +613,10 @@
   },
   "packages/channel-web/src/components/settings/RememberedSitesPanel.tsx": {
     "ax-ui/no-classname": {
-      "count": 4
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 3
     }
   },
   "packages/channel-web/src/components/settings/RemoteMcpConnectorForm.tsx": {
@@ -694,10 +678,10 @@
   },
   "packages/channel-web/src/components/settings/SkillInstallConsentDialog.tsx": {
     "ax-ui/no-classname": {
-      "count": 7
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 7
+      "count": 1
     }
   },
   "packages/channel-web/src/components/settings/SkillsAppStore.tsx": {
@@ -753,10 +737,10 @@
   },
   "packages/channel-web/src/components/skills/ConnectorRefsCell.tsx": {
     "ax-ui/no-classname": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/slack/BotTokenReplaceDialog.tsx": {

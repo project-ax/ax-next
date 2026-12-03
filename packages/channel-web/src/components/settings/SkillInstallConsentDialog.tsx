@@ -26,7 +26,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import { Notice, StatusBadge } from '@project-ax/ui';
+import { Inline, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   attachConnectionSkill,
@@ -86,13 +86,13 @@ export function SkillInstallConsentDialog({
           <DialogTitle>Install {humanizeId(skill.skillId)}</DialogTitle>
           <DialogDescription>Add this skill to {agentName ?? 'this agent'}.</DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-4">
-          <p className="text-sm text-muted-foreground">
+        <Stack gap="lg">
+          <Text role="meta">
             {skill.description}
-          </p>
+          </Text>
           {skill.connectors.length > 0 && (
-            <div className="flex flex-col gap-1.5">
-              <p className="text-xs text-muted-foreground">Uses these services</p>
+            <Stack gap="xs">
+              <Text role="meta">Uses these services</Text>
               <div className="flex flex-wrap gap-1.5">
                 {/* (E4) These were raw connector ids in a row labelled "Uses
                     these services" — so the label promised a service name and
@@ -103,15 +103,15 @@ export function SkillInstallConsentDialog({
                   </StatusBadge>
                 ))}
               </div>
-              <p className="text-xs text-muted-foreground">
+              <Text role="meta">
                 Connect any services that need sign-in under Connectors. Installing a skill keeps their existing permissions.
-              </p>
-            </div>
+              </Text>
+            </Stack>
           )}
           {error !== null && (
             <Notice tone="danger">{error}</Notice>
           )}
-          <div className="flex justify-end gap-2">
+          <Inline gap="sm" justify="end">
             <Button
               variant="outline"
               onClick={() => onOpenChange(false)}
@@ -122,8 +122,8 @@ export function SkillInstallConsentDialog({
             <Button onClick={() => void handleInstall()} disabled={installing}>
               {installing ? 'Installing…' : agentName ? `Install for ${agentName}` : 'Install'}
             </Button>
-          </div>
-        </div>
+          </Inline>
+        </Stack>
       </DialogContent>
     </Dialog>
   );

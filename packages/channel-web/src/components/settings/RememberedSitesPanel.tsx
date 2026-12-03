@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { AsyncState, Card, EmptyState, formatTimestamp, List, ListRow, StatusBadge, Timestamp } from '@project-ax/ui';
+import { AsyncState, Card, EmptyState, formatTimestamp, List, ListRow, StatusBadge, Text, Timestamp } from '@project-ax/ui';
 import { logRequestFailure } from '@/lib/http';
 import {
   listRememberedSites,
@@ -112,11 +112,11 @@ export function RememberedSitesPanel() {
     <section className="flex flex-col gap-5">
       <div>
         <h2 className="text-sm font-medium text-foreground">Sites we read without asking</h2>
-        <p className="text-xs text-muted-foreground">
+        <Text role="meta">
           When your assistant wants to read a web page from a site it hasn’t read before, we
           stop and ask. Say yes once and we stop asking about that site. This list is yours
           alone — nobody else’s assistant is affected.
-        </p>
+        </Text>
       </div>
 
       {/*

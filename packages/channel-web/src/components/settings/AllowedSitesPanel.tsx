@@ -118,13 +118,13 @@ export function AllowedSitesPanel() {
               card: say what the list IS before showing it, in the same words.
               This opened on "Not connectors" — a negation about our own
               taxonomy, leading with what the thing is not. */}
-          <p className="text-xs text-muted-foreground">
+          <Text role="meta">
             Sites your agents may reach. These are plain web addresses rather
             than connected services, and each one lists which agents it applies
             to — add a site ahead of time, or allow it when an agent asks
             mid-task. A team agent’s sites are in that agent’s settings, under
             Connectors.
-          </p>
+          </Text>
         </div>
         <Button size="sm" data-return-focus="allowed-sites" disabled={agents.length === 0} onClick={() => setAdding(true)}>
           Add a site

@@ -26,10 +26,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import { Text } from '@project-ax/ui';
 
 export function ConnectorRefsCell({ connectors }: { connectors: string[] }) {
   if (connectors.length === 0) {
-    return <span className="text-xs text-muted-foreground">—</span>;
+    return <Text role="meta" inline>—</Text>;
   }
   const ids = connectors.join(', ');
   const count = `${connectors.length} connector${connectors.length === 1 ? '' : 's'}`;

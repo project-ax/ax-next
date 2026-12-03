@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { routineApi, RoutineApiError, type Routine } from '@/lib/routines';
-import { Notice } from '@project-ax/ui';
+import { Notice, Stack } from '@project-ax/ui';
 export function FireNowControl({
   routine,
   onFired,
@@ -59,7 +59,7 @@ export function FireNowControl({
     }
   }
   return (
-    <div className="flex flex-col gap-2">
+    <Stack gap="sm">
       <Button
         variant="outline"
         size="sm"
@@ -76,6 +76,6 @@ export function FireNowControl({
             {status}
           </p>
         ))}
-    </div>
+    </Stack>
   );
 }

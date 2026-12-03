@@ -7,6 +7,7 @@ import {
   AgentDefaultControls,
 } from './AgentSelfImprovementSection';
 import { RoutineConsentSection } from './RoutineConsentSection';
+import { Stack, Text } from '@project-ax/ui';
 import { DefaultRoutinesSection } from '@/components/admin/DefaultRoutinesSection';
 
 export function RoutinesTab({
@@ -46,13 +47,13 @@ export function RoutinesTab({
     );
   }
   return (
-    <div className="flex flex-col gap-5">
-      <p className="text-sm text-muted-foreground">Scheduled work you create lives in Tasks. Housekeeping keeps this agent’s built-in maintenance running.</p>
+    <Stack gap="lg">
+      <Text role="meta">Scheduled work you create lives in Tasks. Housekeeping keeps this agent’s built-in maintenance running.</Text>
       <Button variant="outline" className="self-start" asChild><a href="/workspace/tasks">Open Tasks</a></Button>
       <RoutineConsentSection agentId={agentId} agentName={agentName ?? 'This agent'} />
       <AgentSelfImprovementSection agentId={agentId} agentName={agentName} onChanged={refresh} onViewSkills={onViewSkills} />
       <AgentDefaultControls agentId={agentId} onChanged={refresh} />
       <RoutinesList origin="default" agentId={agentId} agentName={agentName} refreshKey={refreshKey} onFired={refresh} />
-    </div>
+    </Stack>
   );
 }
