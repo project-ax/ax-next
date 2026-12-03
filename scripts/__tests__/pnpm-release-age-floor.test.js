@@ -1,0 +1,55 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { expect, it } from 'vitest';
+
+// TASK-1281: pnpm-workspace.yaml holds a 7-day minimumReleaseAge, so a freshly
+// hijacked release can't land in our lockfile before the registry pulls it.
+// Exemptions (minimumReleaseAgeExclude) are for urgent security pins only, and
+// the rules for them live in .claude/skills/security-checklist/SKILL.md
+// ("Release-age floor"). This guards the parts of those rules a machine can
+// check without a clock: the floor is still on, every exemption names one
+// exact version (a bare name would exempt every FUTURE release of the package,
+// the hijacked one included), and every exemption says why and when it goes.
+// It deliberately does NOT fail on a passed removal date: that would red every
+// PR on a calendar day, for a change none of them made.
+const root = fileURLToPath(new URL('../../', import.meta.url));
+
+// Ask pnpm, not the YAML: what matters is what pnpm actually reads.
+const pnpmConfig = (key) =>
+  JSON.parse(execFileSync('pnpm', ['config', 'get', key, '--json'], { cwd: root, encoding: 'utf8' }));
+
+const EXACT = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*@\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+
+it('keeps the 7-day release-age floor on', () => {
+  expect(pnpmConfig('minimumReleaseAge')).toBeGreaterThanOrEqual(10080);
+});
+
+it('exempts only exact name@version entries, each with an advisory and a removal date', () => {
+  const excluded = pnpmConfig('minimumReleaseAgeExclude') ?? [];
+  const text = readFileSync(new URL('pnpm-workspace.yaml', `file://${root}`), 'utf8').split('\n');
+
+  const problems = [];
+  for (const entry of excluded) {
+    if (!EXACT.test(entry)) {
+      problems.push(`${entry}: not one exact name@version`);
+      continue;
+    }
+    const at = text.findIndex((line) => line.trim() === `- ${entry}` || line.trim() === `- '${entry}'`);
+    if (at === -1) {
+      problems.push(`${entry}: not found as a list item in pnpm-workspace.yaml`);
+      continue;
+    }
+    // The comment block directly above the entry.
+    const comment = [];
+    for (let i = at - 1; i >= 0 && text[i].trim().startsWith('#'); i--) comment.unshift(text[i]);
+    const why = comment.join(' ');
+    if (!/\b(GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|CVE-\d{4}-\d+)\b/.test(why)) {
+      problems.push(`${entry}: comment above it names no GHSA-/CVE- advisory`);
+    }
+    if (!/remove on or after \d{4}-\d{2}-\d{2}\b/.test(why)) {
+      problems.push(`${entry}: comment above it has no "remove on or after YYYY-MM-DD"`);
+    }
+  }
+  expect(problems).toEqual([]);
+});

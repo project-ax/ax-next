@@ -94,18 +94,19 @@ For each new dep, answer:
 What it does and doesn't touch:
 
 - **Applies when pnpm resolves a version:** `pnpm add`, `pnpm update`, or regenerating the lockfile. A too-new version fails with `ERR_PNPM_NO_MATURE_MATCHING_VERSION`. If an older release still matches the range, pnpm picks that one instead, quietly.
-- **Doesn't apply to `pnpm install --frozen-lockfile`** (CI, the Docker build), and doesn't apply to versions already in the lockfile. Changing an override re-resolves the lockfile, but pnpm keeps versions it already has.
+- **Also applies in the agent image build.** `container/agent/Dockerfile` runs `pnpm deploy --legacy`, and that re-checks the age of every version it installs, even ones already in the lockfile. So a too-new version in the `@ax/cli` production tree with no exemption breaks the image build. CI's docker job builds that image on any PR that touches `package.json`, `pnpm-lock.yaml` or `pnpm-workspace.yaml`, so you'll see it on the PR, not at deploy time.
+- **Doesn't apply to `pnpm install --frozen-lockfile`** (CI's install, the first step of the image build), or to a plain `pnpm install` when the lockfile is already up to date. Changing an override re-resolves the lockfile, but pnpm keeps the versions it already has.
 - **Doesn't fix a red `pnpm audit`.** A new advisory against something we already have is a different problem. The fix for that is still an override in the root `package.json`.
 
 **When a security fix can't wait 7 days** (the patched version is days old and the advisory is serious), add an exemption:
 
 1. Add the exact version to `minimumReleaseAgeExclude` in `pnpm-workspace.yaml`. Use `name@version`, never a bare name, because a bare name exempts every future release of that package, including the poisoned one.
 2. Put a comment above it with the advisory id (`GHSA-…`), the task that added it, the version's publish date (`npm view <name> time --json`), and the removal date: publish date + 7 days.
-3. Resolve the lockfile with the exemption in place (`pnpm install --lockfile-only`), then check that only the versions you meant to move did.
+3. Resolve the lockfile with the exemption in place (`pnpm install --lockfile-only`), then check that only the versions you meant to move did. To check the image build's deploy step locally, run `pnpm --filter @ax/cli deploy --prod --legacy "$(mktemp -d)"/out`.
 
-**Retiring it:** on or after the removal date, delete the entry and its comment, then run `pnpm update -r --lockfile-only <name>`. It should succeed, which proves a release old enough to pass now satisfies the pin. If it fails with `ERR_PNPM_NO_MATURE_MATCHING_VERSION`, the version isn't 7 days old yet, so leave the entry in place. If it succeeds but moves `pnpm-lock.yaml`, that's an ordinary upgrade: review it like one, or `git checkout HEAD -- pnpm-lock.yaml` and ship only the removal.
+**Retiring it:** on or after the removal date, delete the entry and its comment, then run `pnpm update -r --lockfile-only <name>` (and the deploy command above if the package ships in `@ax/cli`). It should succeed, which proves a release old enough to pass now satisfies the pin. If it fails with `ERR_PNPM_NO_MATURE_MATCHING_VERSION`, the version isn't 7 days old yet, so leave the entry in place. If it succeeds but moves `pnpm-lock.yaml`, that's an ordinary upgrade: review it like one, or `git checkout HEAD -- pnpm-lock.yaml` and ship only the removal.
 
-**Dependabot:** Dependabot resolves the lockfile with the repo's own pnpm config, so a Dependabot PR to a version under 7 days old should fail to regenerate its lockfile while the floor is on. (That's inferred from how Dependabot runs pnpm. We haven't watched it happen yet.) That's fine: the security fix lands through an override + exemption (above). Once the version is a week old, Dependabot can rebase. We don't use Dependabot version updates (there's no `.github/dependabot.yml`), so there's no `cooldown` setting to keep in sync.
+**Dependabot:** Dependabot resolves the lockfile with the repo's own pnpm config, so a Dependabot PR to a version under 7 days old should fail to regenerate its lockfile while the floor is on. (That's inferred from how Dependabot runs pnpm. We haven't watched it happen yet.) That's fine: the security fix lands through an override + exemption (above). Once the version is a week old, Dependabot can rebase. And if a too-new version does reach a lockfile some other way, CI's docker job fails the PR when it's in the `@ax/cli` production tree. We don't use Dependabot version updates (there's no `.github/dependabot.yml`), so there's no `cooldown` setting to keep in sync.
 
 ---
 

@@ -3,12 +3,14 @@ packages:
   - 'presets/*'
   - 'deploy/charts/*'
 
-# Wait 7 days (10080 minutes) before resolving any newly published package
+# Wait 7 days (10080 minutes) before taking any newly published package
 # version. A compromised maintainer account can publish a malicious release,
 # and the registry usually pulls it within hours or days; this keeps such a
-# release out of our lockfile in the meantime. It only applies when pnpm
-# RESOLVES a version (`pnpm add`, `pnpm update`, a lockfile regenerate).
-# `pnpm install --frozen-lockfile` (CI, Docker builds) never re-checks it.
+# release out of our lockfile in the meantime. pnpm checks it when it
+# resolves a version (`pnpm add`, `pnpm update`, a lockfile regenerate) and
+# in the agent image build's `pnpm deploy --legacy`, which re-checks every
+# version it installs: a too-new version with no exemption fails that image
+# (CI's docker job, on the PR). `pnpm install --frozen-lockfile` never checks.
 # Rule, exemption steps and retirement: the "Release-age floor" section of
 # .claude/skills/security-checklist/SKILL.md.
 minimumReleaseAge: 10080
@@ -19,6 +21,7 @@ minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
   # GHSA-ghv9-86vm-4v8m + GHSA-w3gc-668g-rf8f (TASK-1278, #1284): the
   # `cross-spawn@>=7.0.0 <7.1.1` override floor in package.json. 7.1.1 and
-  # 7.1.2 are both under 7 days old, so a fresh resolve has nothing mature
-  # to pick. Published 2026-11-29T03:57Z; remove on or after 2026-12-07.
+  # 7.1.2 are both under 7 days old, so without this a fresh resolve has
+  # nothing to pick and the image build's deploy step fails.
+  # Published 2026-11-29T03:57Z; remove on or after 2026-12-07.
   - cross-spawn@7.1.2
