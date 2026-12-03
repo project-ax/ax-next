@@ -83,8 +83,29 @@ For each new dep, answer:
 - **Install-time scripts?** Check the package's `scripts` field for `postinstall`, `preinstall`, `prepare`. If yes, what do they do? Network calls at install are a red flag.
 - **Maintainer history?** Established package with an author you'd recognize, or a fresh / low-download package? `npm view <pkg> time` and download counts give a rough signal.
 - **Transitive deps?** Skim the new transitive surface (`pnpm why <pkg>` after install, or check the lockfile diff). Same questions apply to anything new.
+- **Exempted from the release-age floor?** If this PR adds a `minimumReleaseAgeExclude` entry, name its advisory and removal date (see below). Any other reason to skip the 7-day wait is a no.
 
 **N/A is acceptable only if** no `package.json` was touched and no new transitive dep was pulled in. State why explicitly.
+
+#### Release-age floor (7 days)
+
+`pnpm-workspace.yaml` sets `minimumReleaseAge: 10080`, so pnpm won't pick any package version published less than 7 days ago. It's our seatbelt against a hijacked release: someone takes over a maintainer's npm account, publishes a poisoned version, and the registry pulls it a few hours or days later. If we wait a week, we're very unlikely to be the ones who installed it in the meantime.
+
+What it does and doesn't touch:
+
+- **Applies when pnpm resolves a version:** `pnpm add`, `pnpm update`, or regenerating the lockfile. A too-new version fails with `ERR_PNPM_NO_MATURE_MATCHING_VERSION`. If an older release still matches the range, pnpm picks that one instead, quietly.
+- **Doesn't apply to `pnpm install --frozen-lockfile`** (CI, the Docker build), and doesn't apply to versions already in the lockfile. Changing an override re-resolves the lockfile, but pnpm keeps versions it already has.
+- **Doesn't fix a red `pnpm audit`.** A new advisory against something we already have is a different problem. The fix for that is still an override in the root `package.json`.
+
+**When a security fix can't wait 7 days** (the patched version is days old and the advisory is serious), add an exemption:
+
+1. Add the exact version to `minimumReleaseAgeExclude` in `pnpm-workspace.yaml`. Use `name@version`, never a bare name, because a bare name exempts every future release of that package, including the poisoned one.
+2. Put a comment above it with the advisory id (`GHSA-…`), the task that added it, the version's publish date (`npm view <name> time --json`), and the removal date: publish date + 7 days.
+3. Resolve the lockfile with the exemption in place (`pnpm install --lockfile-only`), then check that only the versions you meant to move did.
+
+**Retiring it:** on or after the removal date, delete the entry and its comment, then run `pnpm update -r --lockfile-only <name>`. It should succeed, which proves a release old enough to pass now satisfies the pin. If it fails with `ERR_PNPM_NO_MATURE_MATCHING_VERSION`, the version isn't 7 days old yet, so leave the entry in place. If it succeeds but moves `pnpm-lock.yaml`, that's an ordinary upgrade: review it like one, or `git checkout HEAD -- pnpm-lock.yaml` and ship only the removal.
+
+**Dependabot:** Dependabot resolves the lockfile with the repo's own pnpm config, so a Dependabot PR to a version under 7 days old should fail to regenerate its lockfile while the floor is on. (That's inferred from how Dependabot runs pnpm. We haven't watched it happen yet.) That's fine: the security fix lands through an override + exemption (above). Once the version is a week old, Dependabot can rebase. We don't use Dependabot version updates (there's no `.github/dependabot.yml`), so there's no `cooldown` setting to keep in sync.
 
 ---
 

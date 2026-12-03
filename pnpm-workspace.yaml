@@ -2,3 +2,23 @@ packages:
   - 'packages/*'
   - 'presets/*'
   - 'deploy/charts/*'
+
+# Wait 7 days (10080 minutes) before resolving any newly published package
+# version. A compromised maintainer account can publish a malicious release,
+# and the registry usually pulls it within hours or days; this keeps such a
+# release out of our lockfile in the meantime. It only applies when pnpm
+# RESOLVES a version (`pnpm add`, `pnpm update`, a lockfile regenerate).
+# `pnpm install --frozen-lockfile` (CI, Docker builds) never re-checks it.
+# Rule, exemption steps and retirement: the "Release-age floor" section of
+# .claude/skills/security-checklist/SKILL.md.
+minimumReleaseAge: 10080
+
+# Exemptions, for urgent security pins only. One exact `name@version` per
+# entry (never a bare name — that would exempt every future release too),
+# each with its advisory and the date it can come out (publish date + 7 days).
+minimumReleaseAgeExclude:
+  # GHSA-ghv9-86vm-4v8m + GHSA-w3gc-668g-rf8f (TASK-1278, #1284): the
+  # `cross-spawn@>=7.0.0 <7.1.1` override floor in package.json. 7.1.1 and
+  # 7.1.2 are both under 7 days old, so a fresh resolve has nothing mature
+  # to pick. Published 2026-11-29T03:57Z; remove on or after 2026-12-07.
+  - cross-spawn@7.1.2
