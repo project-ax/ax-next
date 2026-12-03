@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { PluginError, type HookBus } from '@ax/core';
+import { makeAgentContext, PluginError, type AgentContext, type HookBus } from '@ax/core';
 import {
   ARTIFACTS_ZIP_MAX_BYTES,
   ARTIFACTS_ZIP_MAX_CONCURRENT,
@@ -477,8 +477,12 @@ describe('Download all', () => {
       'x-content-type-options': 'nosniff',
       'cache-control': 'private, no-store',
     });
-    // The current version: read by id with no version.
-    expect(read.mock.calls.map(([i]) => i)).toEqual([{ artifactId: 'a1' }, { artifactId: 'a2' }, { artifactId: 'a3' }]);
+    // The current version: read by id with no version, as its download form (TASK-1287).
+    expect(read.mock.calls.map(([i]) => i)).toEqual([
+      { artifactId: 'a1', purpose: 'download' },
+      { artifactId: 'a2', purpose: 'download' },
+      { artifactId: 'a3', purpose: 'download' },
+    ]);
     expect(resolve).toHaveBeenCalledWith({ agentId: 'agent-1', userId: 'u1' });
     expect(zipEntries(got.body!)).toEqual([
       { name: 'Report.pdf', data: 'one' },
@@ -527,6 +531,99 @@ describe('Download all', () => {
       expect(call.mock.calls.map(([hook]) => hook)).toEqual(['auth:require-user', 'artifacts:list']);
       expect(got.body).toBeUndefined();
     }
+  });
+
+  interface Logged {
+    event: string;
+    fields: Record<string, unknown> | undefined;
+  }
+
+  /** An init ctx whose logger records `warn` and `error` calls. */
+  function warnCtx(): { ctx: AgentContext; warns: Logged[]; errors: string[] } {
+    const warns: Logged[] = [];
+    const errors: string[] = [];
+    const logger = {
+      debug: () => {},
+      info: () => {},
+      warn: (event: string, fields?: Record<string, unknown>) => {
+        warns.push({ event, fields });
+      },
+      error: (event: string) => {
+        errors.push(event);
+      },
+      child: () => logger,
+    };
+    return { ctx: makeAgentContext({ sessionId: 'init', agentId: 'test', userId: 'system', logger }), warns, errors };
+  }
+
+  /** A bus whose read answers per id: bytes, or a PluginError code to throw. */
+  function mixedBus(reads: Record<string, { filename: string; text: string } | { throws: string }>) {
+    const read = vi.fn((input: unknown) => {
+      const r = reads[(input as { artifactId: string }).artifactId]!;
+      if ('throws' in r) {
+        throw new PluginError({ code: r.throws, plugin: '@ax/attachments', message: 'secret title and path' });
+      }
+      return readOut(new TextEncoder().encode(r.text), { filename: r.filename });
+    });
+    const { bus } = fakeBus({
+      ...AUTH_OK,
+      'artifacts:list': () => ({ artifacts: Object.keys(reads).map((id) => summary({ artifactId: id })) }),
+      'artifacts:read': read,
+      'agents:resolve': () => ({ agent: { id: 'agent-1', displayName: 'Ada' } }),
+    });
+    return { bus, read };
+  }
+
+  it('asks for the download form of every entry, and the text preview asks for none', async () => {
+    const { bus, read } = mixedBus({ a1: { filename: 'p.html', text: '<p>' }, a2: { filename: 'n.txt', text: 'n' } });
+    const { res } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: mkInitCtx().ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    expect(read.mock.calls.map(([i]) => i)).toEqual([
+      { artifactId: 'a1', purpose: 'download' },
+      { artifactId: 'a2', purpose: 'download' },
+    ]);
+    // The text route's read carries no purpose (a preview wants the stored bytes).
+    const textRead = vi.fn((_input: unknown) => readOut(new TextEncoder().encode('# Hi'), { preview: 'markdown' }));
+    const { bus: textBus } = fakeBus({ ...AUTH_OK, 'artifacts:read': textRead });
+    const { res: res2 } = mkRes();
+    await createArtifactsRouteHandlers({ bus: textBus, initCtx: mkInitCtx().ctx }).text(
+      mkReq({ artifactId: 'art-1', version: '3' }),
+      res2,
+    );
+    expect(textRead.mock.calls[0]).toEqual([{ artifactId: 'art-1', version: 3 }]);
+  });
+
+  it('leaves out an entry whose page cannot be copied (refused), keeps the rest, and logs no id or title', async () => {
+    const { bus } = mixedBus({
+      a1: { filename: 'Keep.txt', text: 'k' },
+      bad: { throws: 'refused' },
+      a3: { filename: 'Also.txt', text: 'a' },
+    });
+    const { ctx, warns, errors } = warnCtx();
+    const { res, got } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    expect(got.status).toBe(200);
+    expect(zipEntries(got.body!)).toEqual([
+      { name: 'Keep.txt', data: 'k' },
+      { name: 'Also.txt', data: 'a' },
+    ]);
+    expect(warns).toEqual([{ event: 'artifacts_bundle_left_out', fields: { hook: 'artifacts:read', code: 'refused' } }]);
+    expect(errors).toEqual([]);
+  });
+
+  it('an entry turned away for the moment (unavailable) fails the bundle with a 503 and no zip', async () => {
+    const { bus } = mixedBus({ a1: { filename: 'Keep.txt', text: 'k' }, busy: { throws: 'unavailable' } });
+    const { ctx, warns, errors } = warnCtx();
+    const { res, got } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    expect({ status: got.status, body: got.json, zip: got.body, cache: got.headers['cache-control'] }).toEqual({
+      status: 503,
+      body: { error: 'busy', message: "We couldn't bundle everything just now — try again in a moment." },
+      zip: undefined,
+      cache: 'private, no-store',
+    });
+    expect(warns).toEqual([{ event: 'artifacts_bundle_unavailable', fields: { hook: 'artifacts:read', code: 'unavailable' } }]);
+    expect(errors).toEqual([]);
   });
 
   const probeReq = (): RouteRequest => ({ ...mkReq({ agentId: 'agent-1' }), query: { probe: '1' } });

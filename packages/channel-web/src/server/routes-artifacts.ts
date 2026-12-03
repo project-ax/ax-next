@@ -56,6 +56,7 @@ export const ARTIFACTS_ZIP_MAX_CONCURRENT = 2;
 const ONE_AT_A_TIME_MESSAGE = 'One download at a time, please — try again in a moment.';
 const HOST_BUSY_MESSAGE = "We're bundling a few downloads already — try again in a moment.";
 const TOO_LARGE_MESSAGE = "That's too much to bundle at once — download them one at a time.";
+const BUNDLE_TRY_AGAIN_MESSAGE = "We couldn't bundle everything just now — try again in a moment.";
 
 // --- duck-typed hook payloads (I2; see @ax/attachments artifacts/types.ts) --
 
@@ -312,15 +313,33 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     );
     const nextName = createNameDeduper();
     let total = 0;
+    // An HTML file goes in as its guard-page copy (TASK-1287). A page that
+    // can't be made into one is left out, as one deleted since the list was
+    // read is; it can't be downloaded alone either, and its preview says so. A
+    // page turned away for the moment fails the bundle, so a retry is complete.
+    // The codes are matched as strings: @ax/attachments is reached by the bus only.
     for (const summary of summaries) {
       let read: ArtifactReadWire;
       try {
-        read = await bus.call<{ artifactId: string }, ArtifactReadWire>('artifacts:read', ctx, {
-          artifactId: summary.artifactId,
-        });
+        read = await bus.call<{ artifactId: string; purpose: 'download' }, ArtifactReadWire>(
+          'artifacts:read',
+          ctx,
+          { artifactId: summary.artifactId, purpose: 'download' },
+        );
       } catch (err) {
+        const code = err instanceof PluginError ? err.code : undefined;
         // Deleted since the list was read: leave it out rather than fail the bundle.
-        if (err instanceof PluginError && err.code === 'not-found') continue;
+        if (code === 'not-found') continue;
+        // Codes only in the logs: no id, no title (both are the agent's or the person's words).
+        if (code === 'refused') {
+          initCtx.logger.warn('artifacts_bundle_left_out', { hook: 'artifacts:read', code });
+          continue;
+        }
+        if (code === 'unavailable') {
+          initCtx.logger.warn('artifacts_bundle_unavailable', { hook: 'artifacts:read', code });
+          res.status(503).json({ error: 'busy', message: BUNDLE_TRY_AGAIN_MESSAGE });
+          return;
+        }
         answerHookFailure(initCtx, res, 'artifacts:read', err);
         return;
       }
