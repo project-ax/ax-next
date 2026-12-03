@@ -26,15 +26,30 @@ const pnpmConfig = (key) => {
 
 const workspaceYaml = readFileSync(join(root, 'pnpm-workspace.yaml'), 'utf8');
 
+// The top-level `minimumReleaseAge: <n>` in the file, if any. A trailing
+// comment is fine; `10080# x` is not (YAML reads that as a string).
+const floorIn = (text) => {
+  const m = text.match(/^minimumReleaseAge:[ \t]*(\d+)(?:[ \t]+#.*)?[ \t]*$/m);
+  return m ? Number(m[1]) : undefined;
+};
+
+it('reads the floor line the way YAML does', () => {
+  expect(floorIn('minimumReleaseAge: 10080\n')).toBe(10080);
+  expect(floorIn('minimumReleaseAge: 10080 # 7 days\n')).toBe(10080);
+  expect(floorIn('minimumReleaseAge: 10080# 7 days\n')).toBeUndefined();
+  expect(floorIn('nested:\n  minimumReleaseAge: 10080\n')).toBeUndefined();
+  expect(floorIn('packages:\n  - x\n')).toBeUndefined();
+});
+
 const EXACT = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*@\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 
 it('keeps the 7-day release-age floor on', () => {
   // Both halves on purpose. The file is what everyone gets (a floor in a
   // developer's own ~/.npmrc would satisfy the pnpm read on that machine
   // alone), and pnpm's read proves pnpm actually parses the file's value.
-  const inFile = workspaceYaml.match(/^minimumReleaseAge:\s*(\d+)\s*(?:#.*)?$/m);
-  expect(inFile, 'no top-level minimumReleaseAge in pnpm-workspace.yaml').not.toBeNull();
-  expect(Number(inFile[1])).toBeGreaterThanOrEqual(10080);
+  const inFile = floorIn(workspaceYaml);
+  expect(inFile, 'no top-level numeric minimumReleaseAge in pnpm-workspace.yaml').toBeDefined();
+  expect(inFile).toBeGreaterThanOrEqual(10080);
   expect(pnpmConfig('minimumReleaseAge')).toBeGreaterThanOrEqual(10080);
 });
 
