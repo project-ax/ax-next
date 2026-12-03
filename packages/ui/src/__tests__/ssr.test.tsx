@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Plus } from 'lucide-react';
-import { Divider, Grid, Heading, IconButton, Inline, Stack, Text, Tooltip } from '../index.js';
+import { Button, Divider, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, Stack, Text, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -39,5 +39,36 @@ describe('SSR', () => {
     ];
     for (const html of out) expect(html).not.toContain('style=');
     expect(out[1]).toContain('Not yours.');
+  });
+
+  it('a Menu renders only its trigger, with no inline style, closed or open', () => {
+    const items = (
+      <>
+        <MenuGroup label="Task">
+          <MenuItem icon={Plus} description="d" current onSelect={() => {}}>
+            Edit
+          </MenuItem>
+          <MenuItem tone="danger" disabled onSelect={() => {}}>
+            Delete
+          </MenuItem>
+        </MenuGroup>
+        <MenuRadioGroup label="Theme" value="a" options={[{ value: 'a', label: 'A' }]} onValueChange={() => {}} />
+        <MenuSub label="More">
+          <MenuItem onSelect={() => {}}>Inner</MenuItem>
+        </MenuSub>
+      </>
+    );
+    const out = [
+      renderToString(<Menu trigger={<Button>Options</Button>}>{items}</Menu>),
+      renderToString(<Menu trigger={<IconButton label="More" icon={Plus} disabled disabledReason="Not yours." />} width="trigger" header="h" note="n">{items}</Menu>),
+      renderToString(<Menu trigger={<Button>Options</Button>} open onOpenChange={() => {}}>{items}</Menu>),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      expect(html).not.toContain('role="menu"');
+      expect(html).not.toContain('Edit');
+    }
+    expect(out[0]).toContain('aria-haspopup="menu"');
+    expect(out[0]).toContain('>Options</button>');
   });
 });

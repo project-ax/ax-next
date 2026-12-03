@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -266,6 +266,76 @@ describe('shell props', () => {
     const nt3: P<typeof NavTrigger> = {};
     const ntOk: P<typeof NavTrigger> = { label: 'Open navigation' };
     void [as1, as2, as3, as4, asOk, nt1, nt2, nt3, ntOk];
+  });
+
+  it('Menu parts take no className, style or as; an item takes icon or leading, and a string label', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const trigger = createElement('button');
+    const menu = { trigger, children: 'x' } as const;
+    // @ts-expect-error className is not a prop
+    const m1: P<typeof Menu> = { ...menu, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const m2: P<typeof Menu> = { ...menu, style: {} };
+    // @ts-expect-error as is not a prop
+    const m3: P<typeof Menu> = { ...menu, as: 'nav' };
+    // @ts-expect-error trigger is required
+    const m4: P<typeof Menu> = { children: 'x' };
+    // @ts-expect-error align is start or end
+    const m5: P<typeof Menu> = { ...menu, align: 'center' };
+    // @ts-expect-error note is a string, not markup
+    const m6: P<typeof Menu> = { ...menu, note: createElement('b') };
+    const mOk: P<typeof Menu>[] = [
+      menu,
+      { ...menu, align: 'start', width: 'trigger', header: createElement('div'), note: 'Managed by an admin' },
+      // A caller may compute these: undefined leaves the menu to its own state.
+      { ...menu, open: undefined, onOpenChange: undefined, align: undefined, width: undefined, note: undefined },
+    ];
+    const item = { onSelect: () => {}, children: 'Edit' } as const;
+    // @ts-expect-error icon and leading are exclusive
+    const i1: P<typeof MenuItem> = { ...item, icon: Plus, leading: createElement('span') };
+    // @ts-expect-error the label is a string, not markup
+    const i2: P<typeof MenuItem> = { onSelect: () => {}, children: createElement('b') };
+    // @ts-expect-error className is not a prop
+    const i3: P<typeof MenuItem> = { ...item, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const i4: P<typeof MenuItem> = { ...item, style: {} };
+    // @ts-expect-error as is not a prop
+    const i5: P<typeof MenuItem> = { ...item, as: 'a' };
+    // @ts-expect-error onSelect is required
+    const i6: P<typeof MenuItem> = { children: 'Edit' };
+    // @ts-expect-error danger is the only tone
+    const i7: P<typeof MenuItem> = { ...item, tone: 'warning' };
+    const iOk: P<typeof MenuItem>[] = [
+      item,
+      { ...item, icon: Plus, description: 'd', tone: 'danger', current: true, disabled: false },
+      { ...item, leading: createElement('span') },
+      { ...item, icon: undefined, description: undefined, tone: undefined, current: undefined, disabled: undefined },
+    ];
+    // @ts-expect-error className is not a prop
+    const g1: P<typeof MenuGroup> = { children: 'x', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const g2: P<typeof MenuGroup> = { children: 'x', style: {} };
+    // @ts-expect-error as is not a prop
+    const g3: P<typeof MenuGroup> = { children: 'x', as: 'ul' };
+    const radio = { value: 'a', onValueChange: (v: 'a' | 'b') => void v, options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }] } as const;
+    // @ts-expect-error className is not a prop
+    const r1 = createElement(MenuRadioGroup<'a' | 'b'>, { ...radio, className: 'x' });
+    // @ts-expect-error style is not a prop
+    const r2 = createElement(MenuRadioGroup<'a' | 'b'>, { ...radio, style: {} });
+    // @ts-expect-error as is not a prop
+    const r3 = createElement(MenuRadioGroup<'a' | 'b'>, { ...radio, as: 'div' });
+    // @ts-expect-error the value must be one of the options' values
+    const r4 = createElement(MenuRadioGroup<'a' | 'b'>, { ...radio, value: 'c' });
+    const rOk = createElement(MenuRadioGroup<'a' | 'b'>, { ...radio, label: 'Theme', keepOpen: true });
+    // @ts-expect-error className is not a prop
+    const s1: P<typeof MenuSub> = { label: 'More', children: 'x', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const s2: P<typeof MenuSub> = { label: 'More', children: 'x', style: {} };
+    // @ts-expect-error as is not a prop
+    const s3: P<typeof MenuSub> = { label: 'More', children: 'x', as: 'div' };
+    // @ts-expect-error label is required: it names the submenu
+    const s4: P<typeof MenuSub> = { children: 'x' };
+    void [m1, m2, m3, m4, m5, m6, mOk, i1, i2, i3, i4, i5, i6, i7, iOk, g1, g2, g3, r1, r2, r3, r4, rOk, s1, s2, s3, s4];
   });
 });
 

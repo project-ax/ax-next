@@ -59,6 +59,10 @@
 .ax-m-none {
     margin: var(--ax-space-none)
 }
+.ax-my-xs {
+    margin-top: var(--ax-space-xs);
+    margin-bottom: var(--ax-space-xs)
+}
 .ax-mt-xs {
     margin-top: var(--ax-space-xs)
 }
@@ -131,6 +135,9 @@
 .ax-max-h-full {
     max-height: 100%
 }
+.ax-max-h-menu {
+    max-height: min(50vh, var(--radix-dropdown-menu-content-available-height))
+}
 .ax-min-h-none {
     min-height: var(--ax-space-none)
 }
@@ -185,6 +192,9 @@
 .ax-min-w-touch {
     min-width: 44px
 }
+.ax-min-w-trigger {
+    min-width: var(--radix-dropdown-menu-trigger-width)
+}
 .ax-max-w-file-chip {
     max-width: min(100%, 280px)
 }
@@ -218,6 +228,9 @@
 }
 .ax-animate-spin {
     animation: ax-spin 1s linear infinite
+}
+.ax-cursor-default {
+    cursor: default
 }
 .ax-cursor-pointer {
     cursor: pointer
@@ -330,6 +343,9 @@
 .ax-overflow-y-auto {
     overflow-y: auto
 }
+.ax-overflow-x-hidden {
+    overflow-x: hidden
+}
 .ax-truncate {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -352,6 +368,9 @@
 }
 .ax-rounded-md {
     border-radius: var(--ax-radius-md)
+}
+.ax-rounded-sm {
+    border-radius: var(--ax-radius-sm)
 }
 .ax-border {
     border-width: 1px
@@ -457,6 +476,9 @@
 }
 .ax-p-xl {
     padding: var(--ax-space-xl)
+}
+.ax-p-xs {
+    padding: var(--ax-space-xs)
 }
 .ax-px-lg {
     padding-left: var(--ax-space-lg);
@@ -651,6 +673,10 @@
     --tw-shadow-color: hsl(var(--ax-bg-overlay) / 1);
     --tw-shadow: var(--tw-shadow-colored)
 }
+.ax-outline-none {
+    outline: 2px solid transparent;
+    outline-offset: 2px
+}
 .ax-transition-colors {
     transition-property: color, background-color, border-color, text-decoration-color, fill, stroke;
     transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1)
@@ -697,6 +723,10 @@
 .hover\:ax-underline:hover {
     text-decoration-line: underline
 }
+.focus\:ax-bg-muted:focus {
+    --tw-bg-opacity: 1;
+    background-color: hsl(var(--ax-bg-muted) / var(--tw-bg-opacity, 1))
+}
 .focus\:ax-outline-none:focus {
     outline: 2px solid transparent;
     outline-offset: 2px
@@ -739,6 +769,16 @@
 .disabled\:ax-pointer-events-none:disabled {
     pointer-events: none
 }
+.aria-disabled\:ax-pointer-events-none[aria-disabled="true"] {
+    pointer-events: none
+}
+.aria-disabled\:ax-opacity-50[aria-disabled="true"] {
+    opacity: 0.5
+}
+.aria-expanded\:ax-bg-muted[aria-expanded="true"] {
+    --tw-bg-opacity: 1;
+    background-color: hsl(var(--ax-bg-muted) / var(--tw-bg-opacity, 1))
+}
 .progress-track\:ax-bg-muted::-webkit-progress-bar {
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-bg-muted) / var(--tw-bg-opacity, 1))
@@ -763,6 +803,9 @@
     }
 }
 @media (min-width: 768px) {
+    .md\:ax-min-h-control-sm {
+        min-height: 36px
+    }
     .md\:ax-min-h-none {
         min-height: var(--ax-space-none)
     }
