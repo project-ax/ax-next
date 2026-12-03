@@ -607,10 +607,6 @@
     --tw-text-opacity: 1;
     color: hsl(var(--ax-fg-muted) / var(--tw-text-opacity, 1))
 }
-.ax-text-fg-subtle {
-    --tw-text-opacity: 1;
-    color: hsl(var(--ax-fg-subtle) / var(--tw-text-opacity, 1))
-}
 .ax-text-status-danger {
     --tw-text-opacity: 1;
     color: hsl(var(--ax-status-danger) / var(--tw-text-opacity, 1))

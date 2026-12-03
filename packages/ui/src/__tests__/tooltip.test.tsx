@@ -4,6 +4,7 @@ import { cloneElement, createRef } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Tooltip } from '../index.js';
+import { TOOLTIP_CLASS, TOOLTIP_REASON_CLASS } from '../internal/tooltip.js';
 
 
 // jest-dom isn't a dependency of this package, so read the description the way the browser does: the text of each aria-describedby target.
@@ -141,5 +142,11 @@ describe('Tooltip', () => {
         </Tooltip>,
       ),
     ).not.toContain('style=');
+  });
+
+  it('keeps every tooltip line off fg-subtle: it is under 4.5:1 for 12px text (ruling R7)', () => {
+    expect(TOOLTIP_CLASS).not.toContain('ax-text-fg-subtle');
+    expect(TOOLTIP_REASON_CLASS).toContain('ax-text-fg-muted');
+    expect(TOOLTIP_REASON_CLASS).not.toContain('ax-text-fg-subtle');
   });
 });
