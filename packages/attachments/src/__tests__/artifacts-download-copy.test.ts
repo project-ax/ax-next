@@ -3,6 +3,7 @@ import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import { FRAME_GUARD_SOURCE, prepareArtifactHtml, type HtmlPreparer, type PreparedPage } from '@ax/frame-guard';
 import {
   DOWNLOAD_PAGE_CSP,
+  DOWNLOAD_PAGE_LINKS_SCRIPT,
   DOWNLOAD_PAGE_PREFIX,
   MAX_HTML_TRANSFORM_BYTES,
   createHtmlPages,
@@ -28,11 +29,15 @@ type Element = DefaultTreeAdapterMap['element'];
 /** The policy, written out by hand: the hosted page's less every 'self', frame-ancestors and sandbox, plus base-uri 'none'. */
 const POLICY =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'";
-/** What goes before the page, ahead of the transform, written out by hand. */
+/**
+ * What goes before the page, ahead of the transform, written out by hand: the doctype, the policy, prefetch off, and
+ * the script that answers in-page links (its behavior is the browser suite's to show).
+ */
 const PREFIX =
   '<!DOCTYPE html>' +
   `<meta http-equiv="Content-Security-Policy" content="${POLICY}">` +
-  '<meta http-equiv="x-dns-prefetch-control" content="off">';
+  '<meta http-equiv="x-dns-prefetch-control" content="off">' +
+  `<script>${DOWNLOAD_PAGE_LINKS_SCRIPT}</script>`;
 /** The app's sandbox and `allow`, and the wrapper's one style block, as the TASK-1084 wrapper test writes them. */
 const FRAME_SANDBOX = 'allow-scripts allow-downloads';
 const FRAME_ALLOW = "camera 'none'; microphone 'none'; display-capture 'none'; geolocation 'none'";
@@ -171,7 +176,7 @@ describe('download copy: the outer document', () => {
 });
 
 describe('download copy: the inner document (the frame’s srcdoc)', () => {
-  it('no-quirks; the guard first in head, then the policy, then prefetch off; then the page, text intact', async () => {
+  it('no-quirks; the guard first in head, then the policy, then prefetch off, then the in-page links script; then the page, text intact', async () => {
     const { inner } = readCopy(await copyOf(ORDINARY));
     expect(inner.mode).toBe('no-quirks');
     const head = childElements(part(inner, 'head'));
@@ -179,9 +184,11 @@ describe('download copy: the inner document (the frame’s srcdoc)', () => {
     expect(textOf(head[0]!).startsWith(FRAME_GUARD_SOURCE)).toBe(true);
     expect(shape(head[1])).toEqual(['meta', { 'http-equiv': 'Content-Security-Policy', content: POLICY }, '']);
     expect(shape(head[2])).toEqual(['meta', { 'http-equiv': 'x-dns-prefetch-control', content: 'off' }, '']);
+    // The links script, exactly as written: a plain inline script, after the policy that governs it.
+    expect(shape(head[3])).toEqual(['script', {}, DOWNLOAD_PAGE_LINKS_SCRIPT]);
     // ...and only then the page's own head.
-    expect(head.slice(3).map((e) => e.tagName)).toEqual(['meta', 'title', 'style']);
-    expect(textOf(head[4]!)).toBe('Q3');
+    expect(head.slice(4).map((e) => e.tagName)).toEqual(['meta', 'title', 'style']);
+    expect(textOf(head[5]!)).toBe('Q3');
     const cells = elements(part(inner, 'body')).filter((e) => e.tagName === 'td').map(textOf);
     expect(cells).toEqual(['EMEA', '1&2']);
   });
@@ -189,6 +196,11 @@ describe('download copy: the inner document (the frame’s srcdoc)', () => {
   it('the policy and the prefix are what they say: no character the attributes they go into would need escaped', () => {
     expect(DOWNLOAD_PAGE_PREFIX).toBe(PREFIX);
     for (const c of ['"', '&', '<', '>']) expect(DOWNLOAD_PAGE_CSP, c).not.toContain(c);
+  });
+
+  it('the in-page links script has no `<` (so the HTML parser reads it exactly as written, never as markup), nor `"`, `&` or `>`', () => {
+    expect(DOWNLOAD_PAGE_LINKS_SCRIPT.length).toBeGreaterThan(0);
+    for (const c of ['<', '"', '&', '>']) expect(DOWNLOAD_PAGE_LINKS_SCRIPT, c).not.toContain(c);
   });
 });
 

@@ -702,8 +702,10 @@ share the same runtime), and the page is sent `X-DNS-Prefetch-Control: off`
 (Firefox was seen to honour it; Chromium does not). An HTML download is not the
 stored page but its guard-page copy (TASK-1287). That copy is one file. Its outer
 document carries `DOWNLOAD_PAGE_CSP` in a meta tag and has no script. It holds the
-page, put through the same transform with a no-quirks doctype, the same CSP and the
-prefetch meta in its own head, in a `srcdoc` frame with the app's sandbox. Download
+page, put through the same transform with a no-quirks doctype, the same CSP, the
+prefetch meta and one small fixed script in its own head, in a `srcdoc` frame with
+the app's sandbox. The script makes in-page links (`#s2`) scroll in place: a srcdoc
+resolves them against the file's URL, so they would otherwise go nowhere. Download
 all zips the same copy (`artifacts:read` with `purpose: 'download'`). A page that
 can't be copied is a `204` (nothing saved, the tab stays) and is left out of a zip.
 The page memory is the plugin's, so Download all works without a content origin.

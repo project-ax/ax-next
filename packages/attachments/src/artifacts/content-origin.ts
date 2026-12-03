@@ -219,15 +219,52 @@ export const DOWNLOAD_PAGE_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'";
 
 /**
+ * In-page links in a downloaded page (`<a href="#s2">`: a table of contents, a footnote, "back to the top"). A srcdoc
+ * document resolves them against its parent's URL, the file's, so a click is a navigation to the file that the outer
+ * policy refuses, and nothing happens (measured in Chromium, Firefox and WebKit). This does in place what following the
+ * link would have done: it scrolls to the element the fragment names (by id, else an `<a name>`; the fragment as
+ * written, then decoded), or to the top for `#` and `#top`. It never navigates and changes no URL (so `:target` and
+ * `hashchange` don't follow), and it reaches nothing outside the frame. It listens last in the page's own order (the
+ * window, bubbling), so a page that answers the click itself (`preventDefault`) is left to it. It has no `<`, so the
+ * HTML parser hands it over exactly as written, and no `"`, `&` or `>` either.
+ */
+export const DOWNLOAD_PAGE_LINKS_SCRIPT = [
+  '(function () {',
+  '  function named(name) {',
+  '    return document.getElementById(name) || Array.prototype.find.call(document.getElementsByName(name), function (el) {',
+  "      return el.localName === 'a';",
+  '    });',
+  '  }',
+  "  window.addEventListener('click', function (event) {",
+  '    if (event.defaultPrevented) return;',
+  "    var link = event.target instanceof Element ? event.target.closest('a[href], area[href]') : null;",
+  "    var href = link === null ? '' : link.getAttribute('href').trim();",
+  "    if (href.charAt(0) !== '#') return;",
+  '    event.preventDefault();',
+  '    var fragment = href.slice(1);',
+  '    var decoded = fragment;',
+  '    try {',
+  '      decoded = decodeURIComponent(fragment);',
+  '    } catch (error) {}',
+  "    var spot = fragment === '' ? null : named(fragment) || named(decoded);",
+  '    if (spot) spot.scrollIntoView();',
+  "    else if (fragment === '' || decoded.toLowerCase() === 'top') window.scrollTo(0, 0);",
+  '  });',
+  '})();',
+].join('\n');
+
+/**
  * Put before the page, ahead of the transform. The doctype makes the transform parse the page as a browser parses a
  * srcdoc document (always no-quirks: the page's own doctype then falls in <head> and is ignored), so the tree the
  * transform verifies is the tree the browser builds (TASK-1084's objection to a srcdoc wrapper). The guard still goes
- * first in <head>; these follow it.
+ * first in <head>; these follow it: the policy (first, so it governs everything after it), prefetch off, and the
+ * in-page links script, which runs before the page's own scripts and so listens before any of them.
  */
 export const DOWNLOAD_PAGE_PREFIX =
   '<!DOCTYPE html>' +
   `<meta http-equiv="Content-Security-Policy" content="${DOWNLOAD_PAGE_CSP}">` +
-  '<meta http-equiv="x-dns-prefetch-control" content="off">';
+  '<meta http-equiv="x-dns-prefetch-control" content="off">' +
+  `<script>${DOWNLOAD_PAGE_LINKS_SCRIPT}</script>`;
 
 /** Text made safe for a double-quoted attribute value, or for a `<title>`: the same four characters as visual-doc.ts's `escapeAttr`. */
 export function escapeAttr(value: string): string {

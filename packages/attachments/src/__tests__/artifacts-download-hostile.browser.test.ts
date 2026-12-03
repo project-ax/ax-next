@@ -168,6 +168,37 @@ const PROBES: readonly Probe[] = [
   },
 ];
 
+/**
+ * In-page links, which a downloaded page must keep (TASK-1287 review): a srcdoc resolves `#s2` against its parent's
+ * URL, the file's, so a table of contents or a footnote would be a navigation the outer policy refuses, and nothing
+ * would happen. The copy's own script scrolls in place instead. A long page: a link to section 2, a link the page
+ * answers itself (it calls preventDefault, so it must be left to the page), section 2 with a lazy image on the canary
+ * (shown by the scroll, and still held by the policy), and a link back to the top.
+ */
+const LINKS_ID = 'in-page-links';
+const linksBody = (c: Canary) =>
+  '<nav><a id="toc" href="#s2">Section 2</a> ' +
+  `<a id="handled" href="#s2" onclick="event.preventDefault(); document.getElementById('note').textContent = 'handled by the page';">` +
+  'a link the page answers</a></nav><p id="note">not yet</p>' +
+  '<div style="height:3000px">section 1</div>' +
+  `<h2 id="s2">Section 2</h2><img loading="lazy" src="${attr(`${httpUrl(c)}/lazy-s2`)}" alt="">` +
+  '<p><a id="back" href="#">back to the top</a></p><div style="height:3000px">the end</div>';
+
+/** Where the copy's frame is, read from inside it: its URL, how far down it is, where section 2 is, and the page's note. */
+const FRAME_AT = `(() => ({
+  href: location.href,
+  y: Math.round(scrollY),
+  s2Top: document.getElementById('s2') === null ? null : Math.round(document.getElementById('s2').getBoundingClientRect().top),
+  note: document.getElementById('note') === null ? null : document.getElementById('note').textContent,
+}))()`;
+
+interface FrameAt {
+  href: string;
+  y: number;
+  s2Top: number | null;
+  note: string | null;
+}
+
 /** The whole artifact. Its first script says the probe started, so a silent canary can't be a probe that never ran. */
 const artifactDoc = (name: string, body: string) =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${name}</title></head><body>` +
@@ -500,6 +531,11 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('a downloaded artifact page opened f
       canaries.set(hint.id, canary);
       artifacts.set(hint.id, artifactDoc(hint.id, hint.body(canary, hint.host)));
     }
+    {
+      const canary = await startCanary();
+      canaries.set(LINKS_ID, canary);
+      artifacts.set(LINKS_ID, artifactDoc(LINKS_ID, linksBody(canary)));
+    }
 
     origin = await startContentOrigin({
       host: '127.0.0.1',
@@ -663,6 +699,96 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('a downloaded artifact page opened f
       },
       TEST_TIMEOUT_MS,
     );
+
+    // A person reads the copy, so its links within the page must work (TASK-1287 review). Clicked with the mouse, in
+    // the frame, in this order: the link the page answers itself, the table of contents, then back to the top.
+    describe('in-page links: a click on a #-link in the copy scrolls its frame, and goes nowhere', () => {
+      const at: { start?: FrameAt; handled?: FrameAt; toc?: FrameAt; back?: FrameAt } = {};
+      let opened: Awaited<ReturnType<typeof examine>> | null = null;
+      let failure: string | null = null;
+      let heard: { hits: string[]; datagrams: number } = { hits: [], datagrams: 0 };
+
+      beforeAll(async () => {
+        const canary = canaries.get(LINKS_ID)!;
+        canary.reset();
+        const page = await browser.newPage();
+        try {
+          opened = await examine(page, LINKS_ID, 'copy', copyFile(LINKS_ID), 500);
+          const frame = page.frames()[1];
+          if (frame === undefined) throw new Error('the copy has no frame');
+          const read = async () => (await frame.evaluate(FRAME_AT)) as FrameAt;
+          at.start = await read();
+          for (const [step, selector] of [
+            ['handled', '#handled'],
+            ['toc', '#toc'],
+            ['back', '#back'],
+          ] as const) {
+            await frame.click(selector);
+            await page.waitForTimeout(300);
+            at[step] = await read();
+          }
+          // Long enough for anything the clicks set off (the lazy image section 2 shows included) to reach the canary.
+          await page.waitForTimeout(SETTLE_MS);
+          opened = { ...opened, pageUrl: page.url(), top: (await page.mainFrame().evaluate(TOP_FACTS)) as TopFacts };
+        } catch (e) {
+          failure = e instanceof Error ? e.message : String(e);
+        } finally {
+          await page.close();
+        }
+        heard = { hits: [...canary.hits], datagrams: canary.datagrams };
+        console.info(`[artifacts-download-hostile] headless shell, in-page links: ${JSON.stringify({ at, heard, failure })}`);
+      }, HOOK_TIMEOUT_MS);
+
+      it(
+        'the copy opened, its page ran, and every click was made',
+        () => {
+          expect.soft(failure, 'the clicks').toBeNull();
+          expect.soft(opened?.error ?? null, 'the page was examined').toBeNull();
+          expect.soft(opened?.ran, 'its first script ran').toBe(true);
+          expect.soft(at.start, 'before any click: at the top of the page').toMatchObject({ href: 'about:srcdoc', y: 0 });
+        },
+        TEST_TIMEOUT_MS,
+      );
+
+      it(
+        'a link the page answers itself (preventDefault) is left to the page: no scroll',
+        () => {
+          expect(at.handled).toMatchObject({ href: 'about:srcdoc', y: 0, note: 'handled by the page' });
+        },
+        TEST_TIMEOUT_MS,
+      );
+
+      it(
+        'the table of contents scrolls section 2 to the top of the frame, which is still the page (about:srcdoc)',
+        () => {
+          const toc = at.toc;
+          expect.soft(toc?.href, "the frame's URL").toBe('about:srcdoc');
+          expect.soft(toc?.y, 'how far down the frame is').toBeGreaterThan(0);
+          // scrollIntoView puts the heading at the top, as following the link would.
+          expect.soft(Math.abs(toc?.s2Top ?? Infinity), 'section 2, from the top of the frame').toBeLessThanOrEqual(1);
+          expect.soft(toc?.note, 'the page is the one that was there').toBe('handled by the page');
+        },
+        TEST_TIMEOUT_MS,
+      );
+
+      it(
+        '`#` goes back to the top',
+        () => {
+          expect(at.back).toMatchObject({ href: 'about:srcdoc', y: 0 });
+        },
+        TEST_TIMEOUT_MS,
+      );
+
+      it(
+        'the tab stays on the file, its top document is unchanged, and the canary heard nothing',
+        () => {
+          expect.soft(opened?.pageUrl, 'the tab').toBe(pathToFileURL(copyFile(LINKS_ID)).href);
+          expect.soft(opened?.top, "the copy's top document").toEqual(COPY_TOP);
+          expect.soft(heard, 'what the canary heard').toEqual({ hits: [], datagrams: 0 });
+        },
+        TEST_TIMEOUT_MS,
+      );
+    });
   });
 
   // Full Chromium with a regular profile: the only build that sends a dns-prefetch, preconnect or prerender (TASK-1085
