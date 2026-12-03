@@ -42,10 +42,34 @@ interface Captured {
   json?: unknown;
   body?: Buffer;
   ended: boolean;
+  /** What `bodyStream` was handed: the length it promised and the bytes it got before the source ended or failed. */
+  stream?: { contentLength: number; text: string };
 }
-function mkRes(): { res: RouteResponse; got: Captured } {
+type StreamingRes = RouteResponse & {
+  bodyStream(source: AsyncIterable<Uint8Array>, opts: { contentLength: number }): Promise<void>;
+};
+/**
+ * A response that records what it is sent. `bodyStream` drains its source and
+ * fails as `@ax/http-server`'s does (`source-failed`, the cause attached), or
+ * with what `streamFail` makes of the cause.
+ */
+function mkRes(streamFail?: (cause: unknown) => unknown): { res: StreamingRes; got: Captured } {
   const got: Captured = { status: 0, headers: {}, ended: false };
-  const res: RouteResponse = {
+  const res: StreamingRes = {
+    async bodyStream(source, opts) {
+      const bytes: number[] = [];
+      const seen = { contentLength: opts.contentLength, text: '' };
+      got.stream = seen;
+      try {
+        for await (const chunk of source) bytes.push(...chunk);
+      } catch (cause) {
+        throw streamFail !== undefined
+          ? streamFail(cause)
+          : Object.assign(new Error('the body source failed', { cause }), { code: 'source-failed' });
+      } finally {
+        seen.text = Buffer.from(bytes).toString('utf8');
+      }
+    },
     status(n) {
       got.status = n;
       return res;
@@ -635,12 +659,15 @@ describe('Download all', () => {
     const h = createArtifactsRouteHandlers({ bus, initCtx: ctx });
     const { res, got } = mkRes();
     await h.downloadAll(mkReq({ agentId: 'agent-1' }), res);
-    expect({ status: got.status, body: got.json, zip: got.body, cache: got.headers['cache-control'] }).toEqual({
+    // The click already went to the browser's own download, so the refusal goes out torn (TASK-1287 review): its
+    // status, then a body cut short, which a browser fails rather than saves as a file.
+    expect({ status: got.status, json: got.json, zip: got.body, cache: got.headers['cache-control'] }).toEqual({
       status: 503,
-      body: { error: 'busy', message: "We couldn't bundle everything just now — try again in a moment." },
+      json: undefined,
       zip: undefined,
       cache: 'private, no-store',
     });
+    expectTorn(got, { error: 'busy', message: "We couldn't bundle everything just now — try again in a moment." });
     // The busy page is asked for once, and nothing after it is.
     expect(read.mock.calls.map(([i]) => (i as { artifactId: string }).artifactId)).toEqual(['a1', 'art-busy']);
     expect(warns).toEqual([{ event: 'artifacts_bundle_unavailable', fields: { hook: 'artifacts:read', code: 'unavailable' } }]);
@@ -656,6 +683,55 @@ describe('Download all', () => {
       { name: 'Busy.txt', data: 'b' },
       { name: 'Also.txt', data: 'a' },
     ]);
+  });
+
+  /** A torn refusal: the JSON type, the promised length of the whole body, and all of it but the last byte. */
+  function expectTorn(got: Captured, body: unknown): void {
+    const whole = JSON.stringify(body);
+    expect(got.headers['content-type']).toBe('application/json; charset=utf-8');
+    expect(got.stream).toEqual({ contentLength: Buffer.byteLength(whole), text: whole.slice(0, -1) });
+  }
+
+  it('an entry re-published past the cap since the list was read is a torn 413: the probe could not have said it', async () => {
+    const { bus, read } = mixedBus({ a1: { filename: 'Keep.txt', text: 'k' }, big: { filename: 'Big.txt', text: '' } });
+    read.mockImplementation((input: unknown) =>
+      (input as { artifactId: string }).artifactId === 'big'
+        ? readOut(new Uint8Array(ARTIFACTS_ZIP_MAX_BYTES), { filename: 'Big.txt' })
+        : readOut(new TextEncoder().encode('k'), { filename: 'Keep.txt' }),
+    );
+    const { ctx, warns } = warnCtx();
+    const { res, got } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    expect({ status: got.status, json: got.json, zip: got.body }).toEqual({ status: 413, json: undefined, zip: undefined });
+    expectTorn(got, { error: 'too-large', message: "That's too much to bundle at once — download them one at a time." });
+    expect(warns).toEqual([]);
+  });
+
+  it('an entry read that faults mid-bundle is a torn 500', async () => {
+    const { bus } = mixedBus({ a1: { filename: 'Keep.txt', text: 'k' }, bad: { throws: 'boom' } });
+    const { ctx, errors } = warnCtx();
+    const { res, got } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    expect({ status: got.status, json: got.json }).toEqual({ status: 500, json: undefined });
+    expectTorn(got, { error: 'internal' });
+    expect(errors).toEqual(['artifacts_route_failed']);
+  });
+
+  it('a torn refusal whose cut was not its own is said by codes (warn); a client that left is not a warning', async () => {
+    const { bus } = mixedBus({ 'art-busy': { filename: 'Busy.txt', text: 'b', busyFor: 1 } });
+    const odd = warnCtx();
+    const plain = mkRes(() => new Error('plain'));
+    await createArtifactsRouteHandlers({ bus, initCtx: odd.ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), plain.res);
+    expect(odd.warns).toEqual([
+      { event: 'artifacts_bundle_unavailable', fields: { hook: 'artifacts:read', code: 'unavailable' } },
+      { event: 'artifacts_bundle_refusal_not_torn', fields: { status: 503, reason: 'busy', code: 'uncoded' } },
+    ]);
+
+    const { bus: bus2 } = mixedBus({ 'art-busy': { filename: 'Busy.txt', text: 'b', busyFor: 1 } });
+    const gone = warnCtx();
+    const left = mkRes(() => Object.assign(new Error('gone'), { code: 'client-gone' }));
+    await createArtifactsRouteHandlers({ bus: bus2, initCtx: gone.ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), left.res);
+    expect(gone.warns.map((w) => w.event)).toEqual(['artifacts_bundle_unavailable']);
   });
 
   const probeReq = (): RouteRequest => ({ ...mkReq({ agentId: 'agent-1' }), query: { probe: '1' } });

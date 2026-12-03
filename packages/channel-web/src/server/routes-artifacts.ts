@@ -7,7 +7,7 @@ import {
   type HookBus,
 } from '@ax/core';
 import type { RouteRequest, RouteResponse } from './routes-attachments.js';
-import { errorCodes } from './user-file-download.js';
+import { errorCodes, sendTornRefusal, type StreamingDownloadResponse } from './user-file-download.js';
 import {
   createNameDeduper,
   StoreZipWriter,
@@ -237,6 +237,67 @@ export function answerTextPreview(res: RouteResponse, read: { bytes: Uint8Array;
   });
 }
 
+/** The response Download all answers on: `@ax/http-server`'s, which can also stream a body. */
+export type BundleResponse = RouteResponse & Pick<StreamingDownloadResponse, 'bodyStream'>;
+
+/** A torn refusal whose cut was not our own. */
+const BUNDLE_REFUSAL_NOT_TORN = 'artifacts_bundle_refusal_not_torn';
+
+/**
+ * The response a real Download all answers on once it has started reading
+ * files (TASK-1287 review). The probe can't see what those reads find (a page
+ * busy for the moment, one re-published past the cap, a fault), so a refusal
+ * from here lands in the browser's own download, where Safari would save its
+ * JSON as a file. `json` therefore goes out torn (`sendTornRefusal`, as the
+ * Files tab's real downloads do): its status, then a body cut short. A cut
+ * that was not our own is logged by codes: info for a client that left or
+ * stalled, warn for anything else. Everything else passes through.
+ * `settled()` resolves once a torn refusal has been sent.
+ */
+function tornRefusals(
+  raw: BundleResponse,
+  logger: Pick<AgentContext['logger'], 'info' | 'warn'>,
+): { res: RouteResponse; settled(): Promise<void> } {
+  let status = 200;
+  let torn: Promise<void> = Promise.resolve();
+  const streaming: StreamingDownloadResponse = {
+    status: (n) => {
+      raw.status(n);
+      return streaming;
+    },
+    header: (name, value) => {
+      raw.header(name, value);
+      return streaming;
+    },
+    json: (v) => raw.json(v),
+    bodyStream: (source, opts) => raw.bodyStream(source, opts),
+  };
+  const res: RouteResponse = {
+    status(n) {
+      status = n;
+      raw.status(n);
+      return res;
+    },
+    header(name, value) {
+      raw.header(name, value);
+      return res;
+    },
+    json(body) {
+      const error: unknown = typeof body === 'object' && body !== null ? (body as { error?: unknown }).error : undefined;
+      const fields = { status, reason: typeof error === 'string' ? error : 'unknown' };
+      torn = sendTornRefusal(streaming, status, body).then((odd) => {
+        if (odd === null) return;
+        if (odd.code === 'client-gone' || odd.code === 'client-stalled') logger.info(BUNDLE_REFUSAL_NOT_TORN, { ...fields, ...odd });
+        else logger.warn(BUNDLE_REFUSAL_NOT_TORN, { ...fields, ...odd });
+      });
+    },
+    text: (s) => raw.text(s),
+    body: (buf, contentType) => raw.body(buf, contentType),
+    end: () => raw.end(),
+  };
+  return { res, settled: () => torn };
+}
+
 // --- handlers ---------------------------------------------------------------
 
 export interface ArtifactsRouteDeps {
@@ -286,7 +347,7 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
   }
 
   /** Download all, once the caller holds a bundle slot. */
-  async function bundle(req: RouteRequest, res: RouteResponse, userId: string): Promise<void> {
+  async function bundle(req: RouteRequest, res: BundleResponse, userId: string): Promise<void> {
     const ctx = requestCtx(userId);
     const agentId = req.params['agentId'] ?? '';
 
@@ -322,38 +383,45 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     // does, as a code. A page turned away for the moment fails the bundle, so
     // a retry is complete.
     // The codes are matched as strings: @ax/attachments is reached by the bus only.
-    for (const summary of summaries) {
-      let read: ArtifactReadWire;
-      try {
-        read = await bus.call<{ artifactId: string; purpose: 'download' }, ArtifactReadWire>(
-          'artifacts:read',
-          ctx,
-          { artifactId: summary.artifactId, purpose: 'download' },
-        );
-      } catch (err) {
-        const code = err instanceof PluginError ? err.code : undefined;
-        // Deleted since the list was read: leave it out rather than fail the bundle.
-        if (code === 'not-found') continue;
-        // Codes only in the logs: no id, no title (both are the agent's or the person's words).
-        if (code === 'refused') {
-          initCtx.logger.warn('artifacts_bundle_left_out', { hook: 'artifacts:read', code });
-          continue;
-        }
-        if (code === 'unavailable') {
-          initCtx.logger.warn('artifacts_bundle_unavailable', { hook: 'artifacts:read', code });
-          res.status(503).json({ error: 'busy', message: BUNDLE_TRY_AGAIN_MESSAGE });
+    // A refusal from here on is one the probe could not have given, so it
+    // goes out torn (`tornRefusals`) and is sent before the slot is let go.
+    const refusing = tornRefusals(res, initCtx.logger);
+    try {
+      for (const summary of summaries) {
+        let read: ArtifactReadWire;
+        try {
+          read = await bus.call<{ artifactId: string; purpose: 'download' }, ArtifactReadWire>(
+            'artifacts:read',
+            ctx,
+            { artifactId: summary.artifactId, purpose: 'download' },
+          );
+        } catch (err) {
+          const code = err instanceof PluginError ? err.code : undefined;
+          // Deleted since the list was read: leave it out rather than fail the bundle.
+          if (code === 'not-found') continue;
+          // Codes only in the logs: no id, no title (both are the agent's or the person's words).
+          if (code === 'refused') {
+            initCtx.logger.warn('artifacts_bundle_left_out', { hook: 'artifacts:read', code });
+            continue;
+          }
+          if (code === 'unavailable') {
+            initCtx.logger.warn('artifacts_bundle_unavailable', { hook: 'artifacts:read', code });
+            refusing.res.status(503).json({ error: 'busy', message: BUNDLE_TRY_AGAIN_MESSAGE });
+            return;
+          }
+          answerHookFailure(initCtx, refusing.res, 'artifacts:read', err);
           return;
         }
-        answerHookFailure(initCtx, res, 'artifacts:read', err);
-        return;
+        total += read.bytes.byteLength;
+        // Re-published bigger since the list: the cap holds on the real bytes too.
+        if (total > ARTIFACTS_ZIP_MAX_BYTES) {
+          refusing.res.status(413).json({ error: 'too-large', message: TOO_LARGE_MESSAGE });
+          return;
+        }
+        writer.add({ name: nextName(read.filename), bytes: read.bytes, modified: new Date(summary.updatedAt) });
       }
-      total += read.bytes.byteLength;
-      // Re-published bigger since the list: the cap holds on the real bytes too.
-      if (total > ARTIFACTS_ZIP_MAX_BYTES) {
-        res.status(413).json({ error: 'too-large', message: TOO_LARGE_MESSAGE });
-        return;
-      }
-      writer.add({ name: nextName(read.filename), bytes: read.bytes, modified: new Date(summary.updatedAt) });
+    } finally {
+      await refusing.settled();
     }
     const zip = writer.finish();
 
@@ -382,7 +450,7 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
       res.status(200).json({ artifacts: out.artifacts.map(summaryBody) });
     },
 
-    async downloadAll(req: RouteRequest, res: RouteResponse): Promise<void> {
+    async downloadAll(req: RouteRequest, res: BundleResponse): Promise<void> {
       noStore(res);
       const userId = await authOr401(bus, initCtx, req, res);
       if (userId === null) return;
@@ -552,7 +620,12 @@ export function artifactRoutes(
 ): Array<{ method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; handler: RouteHandler }> {
   return [
     { method: 'GET', path: '/api/workspace/agents/:agentId/artifacts', handler: handlers.list },
-    { method: 'GET', path: '/api/workspace/agents/:agentId/artifacts/download-all', handler: handlers.downloadAll },
+    // `@ax/http-server`'s response can also stream a body, which a torn refusal needs.
+    {
+      method: 'GET',
+      path: '/api/workspace/agents/:agentId/artifacts/download-all',
+      handler: handlers.downloadAll as unknown as RouteHandler,
+    },
     { method: 'GET', path: '/api/workspace/artifacts/:artifactId', handler: handlers.get },
     { method: 'GET', path: '/api/workspace/artifacts/:artifactId/versions/:version/text', handler: handlers.text },
     { method: 'POST', path: '/api/workspace/artifacts/:artifactId/versions/:version/token', handler: handlers.token },
