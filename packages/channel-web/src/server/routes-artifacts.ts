@@ -315,8 +315,10 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     let total = 0;
     // An HTML file goes in as its guard-page copy (TASK-1287). A page that
     // can't be made into one is left out, as one deleted since the list was
-    // read is; it can't be downloaded alone either, and its preview says so. A
-    // page turned away for the moment fails the bundle, so a retry is complete.
+    // read is; it can't be downloaded alone either. Nothing tells the person
+    // what was left out (follow-up F4 in the TASK-1287 plan): only the log
+    // does, as a code. A page turned away for the moment fails the bundle, so
+    // a retry is complete.
     // The codes are matched as strings: @ax/attachments is reached by the bus only.
     for (const summary of summaries) {
       let read: ArtifactReadWire;

@@ -707,7 +707,12 @@ prefetch meta and one small fixed script in its own head, in a `srcdoc` frame wi
 the app's sandbox. The script makes in-page links (`#s2`) scroll in place: a srcdoc
 resolves them against the file's URL, so they would otherwise go nowhere. Download
 all zips the same copy (`artifacts:read` with `purpose: 'download'`). A page that
-can't be copied is a `204` (nothing saved, the tab stays) and is left out of a zip.
+can't be copied is a `204` (nothing saved, the tab stays) and is left out of a zip,
+unless it was only turned away for the moment (the host busy making copies), which
+fails the zip at once with a `503` so that asking again gets every file. Either way
+nothing says why at click time (the preview may well have shown the page), and a zip
+doesn't say what it left out: only the log has the reason, as a code. Telling the
+person is follow-up F4 in the TASK-1287 plan.
 The page memory is the plugin's, so Download all works without a content origin.
 The transform runs a third-party parser over
 bytes an agent chose, so it runs neither on the thread that serves requests nor in

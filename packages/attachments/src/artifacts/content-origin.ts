@@ -71,12 +71,15 @@ import { linkBindingFor, verifyViewToken, type ViewTokenClaims } from './view-to
  *   download CSP: the requester holds a valid token for it, so that tells them
  *   nothing they could not already see, and without it a page that rendered
  *   before would read as "not found". There are three lines, one for a page that
- *   is too big or too heavy to preview (or to download: its copy is refused
- *   alike), one for a page that was turned away unseen (busy, or the worker
+ *   is too big or too heavy to preview (or to download: its copy meets the same
+ *   caps), one for a page that was turned away unseen (busy, or the worker
  *   failed: try again) and one for the rest, each the same whatever the cause
- *   within its kind. A download refused for any of them is the bare 204 above,
- *   with no line: the viewer's preview is where it says why. The reason goes to
- *   the log (warn, as a code) and nowhere else.
+ *   within its kind. A refused download is the bare 204 above, with no line: it
+ *   saves nothing and says nothing at click time, and the preview may well have
+ *   shown the page (a copy can be refused where the preview was not: a busy
+ *   moment, or a page at a cap its copy's few more bytes cross). Telling the
+ *   person is a follow-up (F4 in the TASK-1287 plan). The reason goes to the log
+ *   (warn, as a code) and nowhere else.
  */
 
 export interface ServedArtifact {
@@ -358,8 +361,11 @@ export const HTML_REFUSED_BODY = "AX can't show this page safely.";
 /**
  * The second line, for a page too big or too heavy to preview: it does not say
  * which limit. A download of the same page is that page guarded (its copy goes
- * through the same transform, TASK-1287), so it is refused alike, and the line
- * sends nobody anywhere: there is no other way to take the page away.
+ * through the same transform, TASK-1287), so it meets the same caps and is
+ * refused alike, or all but alike (the copy is a few bytes and nodes more), and
+ * the line sends nobody anywhere: there is no other way to take the page away.
+ * The line is the preview's: a refused download itself says nothing at click
+ * time (follow-up F4 in the TASK-1287 plan).
  */
 export const HTML_TOO_LARGE_BODY = 'This page is too large to preview or download here.';
 
@@ -786,7 +792,9 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
           // saves with a cross-site link click, and for any non-2xx Chromium replaces the app's tab with an error page
           // (measured, TASK-1287). A 204 saves nothing and leaves the tab where it is in Chromium, Firefox and WebKit;
           // with a Content-Disposition WebKit reports a saved file, so it has none, and no Content-Length either: a
-          // 204 has no body. Why the page can't be saved is in the viewer's preview, which refuses the same page.
+          // 204 has no body. So it says nothing at click time: no file, no line, and the preview may well have shown
+          // the page (a copy can be refused where the preview was not). Telling the person is follow-up F4 in the
+          // TASK-1287 plan; until then the reason is in the log alone.
           res.writeHead(204, BASE_HEADERS);
           res.end();
           return;

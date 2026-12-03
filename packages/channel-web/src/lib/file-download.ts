@@ -123,7 +123,9 @@ export function checkContentOriginUrl(url: string, purpose: 'view' | 'download')
  * leaves this page where it is. A web page the origin can't make a safe copy
  * of is a `204`: nothing is saved, and this page still stays. It is not a 4xx
  * on purpose, because Chromium replaces this page with an error page for any
- * non-2xx answer (measured, TASK-1287).
+ * non-2xx answer (measured, TASK-1287). So a refused download says nothing at
+ * click time either: no file, and no message saying why. Telling the person is
+ * a follow-up (F4 in the TASK-1287 plan).
  *
  * The address is checked first (`checkContentOriginUrl`), and the click
  * carries no referrer, so the content origin never learns which page of the
