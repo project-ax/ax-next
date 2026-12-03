@@ -556,12 +556,22 @@ describe('Download all', () => {
     return { ctx: makeAgentContext({ sessionId: 'init', agentId: 'test', userId: 'system', logger }), warns, errors };
   }
 
-  /** A bus whose read answers per id: bytes, or a PluginError code to throw. */
-  function mixedBus(reads: Record<string, { filename: string; text: string } | { throws: string }>) {
+  /**
+   * A bus whose read answers per id: bytes (after `busyFor` answers of `unavailable`, if given), or a PluginError code
+   * to throw every time.
+   */
+  function mixedBus(reads: Record<string, { filename: string; text: string; busyFor?: number } | { throws: string }>) {
+    const asked = new Map<string, number>();
     const read = vi.fn((input: unknown) => {
-      const r = reads[(input as { artifactId: string }).artifactId]!;
+      const id = (input as { artifactId: string }).artifactId;
+      const r = reads[id]!;
+      const n = (asked.get(id) ?? 0) + 1;
+      asked.set(id, n);
       if ('throws' in r) {
         throw new PluginError({ code: r.throws, plugin: '@ax/attachments', message: 'secret title and path' });
+      }
+      if (n <= (r.busyFor ?? 0)) {
+        throw new PluginError({ code: 'unavailable', plugin: '@ax/attachments', message: 'secret title and path' });
       }
       return readOut(new TextEncoder().encode(r.text), { filename: r.filename });
     });
@@ -611,19 +621,103 @@ describe('Download all', () => {
     expect(errors).toEqual([]);
   });
 
-  it('an entry turned away for the moment (unavailable) fails the bundle with a 503 and no zip', async () => {
-    const { bus } = mixedBus({ a1: { filename: 'Keep.txt', text: 'k' }, busy: { throws: 'unavailable' } });
+  /** A sleep that only writes down how long Download all asked to wait, and doesn't. */
+  function countingSleep(): { sleep: (ms: number) => Promise<void>; waits: number[] } {
+    const waits: number[] = [];
+    return {
+      sleep: (ms: number) => {
+        waits.push(ms);
+        return Promise.resolve();
+      },
+      waits,
+    };
+  }
+
+  const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
+
+  // A page turned away for the moment (`unavailable`) is the host busy making page copies: Download all asks for it
+  // again after a wait rather than failing a bundle a person would only have to ask for again (TASK-1287 review).
+  it('an entry turned away for the moment is asked for again after 1 s, then 2 s, and the bundle completes', async () => {
+    const { bus, read } = mixedBus({
+      a1: { filename: 'Keep.txt', text: 'k' },
+      slow: { filename: 'Slow.txt', text: 's', busyFor: 2 },
+      a3: { filename: 'Also.txt', text: 'a' },
+    });
+    const { sleep, waits } = countingSleep();
     const { ctx, warns, errors } = warnCtx();
     const { res, got } = mkRes();
-    await createArtifactsRouteHandlers({ bus, initCtx: ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    await createArtifactsRouteHandlers({ bus, initCtx: ctx, sleep }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    expect(got.status).toBe(200);
+    expect(zipEntries(got.body!)).toEqual([
+      { name: 'Keep.txt', data: 'k' },
+      { name: 'Slow.txt', data: 's' },
+      { name: 'Also.txt', data: 'a' },
+    ]);
+    expect(waits).toEqual([1000, 2000]);
+    expect(read.mock.calls.map(([i]) => (i as { artifactId: string }).artifactId)).toEqual(['a1', 'slow', 'slow', 'slow', 'a3']);
+    expect({ warns, errors }).toEqual({ warns: [], errors: [] });
+  });
+
+  it('a page that stays busy: Download all waits 30 s in all (1 s, then 2 s each time), then fails with a 503, no zip, and codes only in the log', async () => {
+    const { bus, read } = mixedBus({ a1: { filename: 'Keep.txt', text: 'k' }, 'art-stuck': { throws: 'unavailable' } });
+    const { sleep, waits } = countingSleep();
+    const { ctx, warns, errors } = warnCtx();
+    const { res, got } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: ctx, sleep }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
     expect({ status: got.status, body: got.json, zip: got.body, cache: got.headers['cache-control'] }).toEqual({
       status: 503,
       body: { error: 'busy', message: "We couldn't bundle everything just now — try again in a moment." },
       zip: undefined,
       cache: 'private, no-store',
     });
+    // 1 s, then 2 s each time, the last wait cut to what is left of the 30 s; then one last ask.
+    expect(waits).toEqual([1000, ...Array<number>(14).fill(2000), 1000]);
+    expect(sum(waits)).toBe(30_000);
+    expect(read.mock.calls.filter(([i]) => (i as { artifactId: string }).artifactId === 'art-stuck')).toHaveLength(17);
     expect(warns).toEqual([{ event: 'artifacts_bundle_unavailable', fields: { hook: 'artifacts:read', code: 'unavailable' } }]);
+    expect(JSON.stringify(warns)).not.toMatch(/art-stuck|secret|Keep/);
     expect(errors).toEqual([]);
+  });
+
+  it('the 30 s is the whole bundle’s, not each page’s: a second busy page gets only what the first left', async () => {
+    const { bus } = mixedBus({
+      // 1 s + 9 × 2 s = 19 s of waits, then it comes.
+      first: { filename: 'First.txt', text: 'f', busyFor: 10 },
+      second: { throws: 'unavailable' },
+    });
+    const { sleep, waits } = countingSleep();
+    const { ctx } = warnCtx();
+    const { res, got } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: ctx, sleep }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    expect(got.status).toBe(503);
+    expect(sum(waits.slice(0, 10))).toBe(19_000);
+    // The second page starts again at 1 s, but only 11 s are left.
+    expect(waits.slice(10)).toEqual([1000, 2000, 2000, 2000, 2000, 2000]);
+    expect(sum(waits)).toBe(30_000);
+  });
+
+  it('only a page turned away for the moment is waited for: refused and deleted entries, and any other failure, answer at once', async () => {
+    const { bus } = mixedBus({
+      a1: { filename: 'Keep.txt', text: 'k' },
+      bad: { throws: 'refused' },
+      gone: { throws: 'not-found' },
+    });
+    const { sleep, waits } = countingSleep();
+    const { res, got } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: warnCtx().ctx, sleep }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    expect(got.status).toBe(200);
+    expect(zipEntries(got.body!)).toEqual([{ name: 'Keep.txt', data: 'k' }]);
+    expect(waits).toEqual([]);
+
+    const failing = mixedBus({ a1: { filename: 'Keep.txt', text: 'k' }, broken: { throws: 'internal' } });
+    const second = countingSleep();
+    const { res: res2, got: got2 } = mkRes();
+    await createArtifactsRouteHandlers({ bus: failing.bus, initCtx: warnCtx().ctx, sleep: second.sleep }).downloadAll(
+      mkReq({ agentId: 'agent-1' }),
+      res2,
+    );
+    expect(got2.status).toBe(500);
+    expect(second.waits).toEqual([]);
   });
 
   const probeReq = (): RouteRequest => ({ ...mkReq({ agentId: 'agent-1' }), query: { probe: '1' } });
