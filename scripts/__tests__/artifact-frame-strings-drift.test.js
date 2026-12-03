@@ -15,6 +15,8 @@
 //      Without this, editing only the JSX (`sandbox={`${IFRAME_SANDBOX} allow-popups`}`) would leave step 1 green.
 //   3. The wrapper's html template puts its constants in its frame: `sandbox="${WRAPPER_FRAME_SANDBOX}"` and
 //      `allow="${WRAPPER_FRAME_ALLOW}"`.
+//   4. The download page (`downloadPage`, TASK-1287) puts the same two constants in its frame and carries
+//      `<style>${WRAPPER_CSS}</style>`, and `WRAPPER_CSS` equals the visual's `STANDALONE_PAGE_CSS`.
 // A pattern that stops matching is a problem, never a pass: a source that moved shape is reported as such.
 //
 // `checkDrift(sources)` is pure, and the cases below feed it drifted copies of the real sources, so the guard
@@ -35,7 +37,7 @@ const FILES = {
 
 /** The value of `const <name> = '<literal>'` or `"<literal>"` (exported or not), or null if it is not that shape. */
 function literalOf(source, name) {
-  const m = new RegExp(`^(?:export )?const ${name} = (?:'([^']*)'|"([^"]*)");`, 'm').exec(source);
+  const m = new RegExp(`^(?:export )?const ${name} =\\s*(?:'([^']*)'|"([^"]*)");`, 'm').exec(source);
   return m === null ? null : (m[1] ?? m[2] ?? '');
 }
 
@@ -48,6 +50,14 @@ function iframeTag(source) {
 /** The source text of `topLevelWrapper`, or null if the function is gone. */
 function wrapperSource(source) {
   const start = source.indexOf('export function topLevelWrapper(');
+  if (start === -1) return null;
+  const end = source.indexOf('\n}\n', start);
+  return end === -1 ? null : source.slice(start, end);
+}
+
+/** The source text of `downloadPage`, or null if the function is gone. */
+function downloadPageSource(source) {
+  const start = source.indexOf('export function downloadPage(');
   if (start === -1) return null;
   const end = source.indexOf('\n}\n', start);
   return end === -1 ? null : source.slice(start, end);
@@ -97,6 +107,25 @@ export function checkDrift(src) {
       problems.push('the wrapper\'s frame no longer has exactly allow="${WRAPPER_FRAME_ALLOW}"');
     }
   }
+
+  // The download page's frame uses the same constants and the same CSS.
+  const download = need('content-origin.ts downloadPage', downloadPageSource(src.origin));
+  if (download !== null) {
+    if (!download.includes(' sandbox="${WRAPPER_FRAME_SANDBOX}"')) {
+      problems.push('the download page\'s frame no longer has exactly sandbox="${WRAPPER_FRAME_SANDBOX}"');
+    }
+    if (!download.includes(' allow="${WRAPPER_FRAME_ALLOW}"')) {
+      problems.push('the download page\'s frame no longer has exactly allow="${WRAPPER_FRAME_ALLOW}"');
+    }
+    if (!download.includes('<style>${WRAPPER_CSS}</style>')) {
+      problems.push("the download page no longer has exactly <style>${WRAPPER_CSS}</style>");
+    }
+  }
+  const wrapCss = need('content-origin.ts WRAPPER_CSS', literalOf(src.origin, 'WRAPPER_CSS'));
+  const visualCss = need('visual-doc.ts STANDALONE_PAGE_CSS', literalOf(src.visualDoc, 'STANDALONE_PAGE_CSS'));
+  if (wrapCss !== null && visualCss !== null && wrapCss !== visualCss) {
+    problems.push(`page CSS differs: wrapper ${JSON.stringify(wrapCss)} vs visual ${JSON.stringify(visualCss)}`);
+  }
   return problems;
 }
 
@@ -140,6 +169,21 @@ describe('the wrapper page frames an artifact the way the app does', () => {
         expect.stringContaining('WRAPPER_FRAME_SANDBOX'),
       ]);
       expect(drift('origin', 'allow="${WRAPPER_FRAME_ALLOW}"', 'allow=""')).toEqual([expect.stringContaining('WRAPPER_FRAME_ALLOW')]);
+    });
+    it("only the download page's frame changes (the constants still agree)", () => {
+      expect(drift('origin', '<iframe sandbox="${WRAPPER_FRAME_SANDBOX}"', '<iframe sandbox="allow-scripts"')).toEqual([
+        expect.stringContaining('download page'),
+      ]);
+    });
+    it('the download page loses its function', () => {
+      expect(drift('origin', 'export function downloadPage(', 'export function downloadCopyPage(')).toEqual(
+        expect.arrayContaining([expect.stringContaining('downloadPage: no longer matches')]),
+      );
+    });
+    it("the visual's page CSS changes", () => {
+      expect(drift('visualDoc', 'iframe{display:block;border:0;', 'iframe{display:inline;border:0;')).toEqual([
+        expect.stringContaining('page CSS differs'),
+      ]);
     });
     it('a source that moved shape is reported, not passed', () => {
       expect(drift('preview', 'const IFRAME_SANDBOX =', 'const IFRAME_SANDBOX: string =')).toEqual(
