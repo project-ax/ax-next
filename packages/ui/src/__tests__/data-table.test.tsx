@@ -111,6 +111,8 @@ describe('DataTable', () => {
     expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeTruthy();
     expect(screen.getByRole('table').parentElement!.className).toContain('ax-overflow-x-auto');
     expect(cell.className).toContain('ax-align-top');
+    // break-anywhere lowers min-content, so the word wraps rather than widening the table.
+    expect(cell.className).toContain('ax-break-anywhere');
   });
 
   it('the caption and column headers are bdi-isolated and wrap', () => {

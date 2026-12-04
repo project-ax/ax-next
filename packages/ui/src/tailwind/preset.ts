@@ -56,6 +56,14 @@ const openWithinVariant: { handler: PluginHandler } = {
   },
 };
 
+// break-words only wraps a word that would overflow; `anywhere` also lowers the word's min-content width, which a
+// table cell needs so a 200-character word doesn't widen the table past a phone screen.
+const wrapUtilities: { handler: PluginHandler } = {
+  handler: ({ addUtilities }) => {
+    addUtilities({ '.break-anywhere': { overflowWrap: 'anywhere' } });
+  },
+};
+
 export const axPreset: Config = {
   content: [],
   prefix: 'ax-',
@@ -115,6 +123,7 @@ export const axPreset: Config = {
     // tailwindcss at runtime.
     progressVariants,
     openWithinVariant,
+    wrapUtilities,
   ],
 };
 

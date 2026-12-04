@@ -705,6 +705,9 @@
 .ax-duration-fast {
     transition-duration: var(--ax-motion-fast)
 }
+.ax-break-anywhere {
+    overflow-wrap: anywhere
+}
 .after\:ax-absolute::after {
     content: var(--tw-content);
     position: absolute

@@ -31,7 +31,9 @@ const SCROLLER = 'ax-min-w-none ax-max-w-full ax-overflow-x-auto';
 const TABLE = 'ax-w-full ax-border-collapse ax-text-left ax-font-sans ax-text-body ax-text-fg';
 const CAPTION = 'ax-pb-sm ax-text-left ax-font-sans ax-text-body-strong ax-text-fg';
 const TEXT = 'ax-min-w-none ax-break-words';
-const CELL = 'ax-align-top ax-px-sm ax-py-sm ax-border-0 ax-border-b ax-border-solid ax-border-line-border';
+// break-anywhere (unlike break-words) also lowers a cell's min-content width, so a 200-character word wraps instead
+// of widening the table past a phone screen.
+const CELL = 'ax-break-words ax-break-anywhere ax-align-top ax-px-sm ax-py-sm ax-border-0 ax-border-b ax-border-solid ax-border-line-border';
 const HEAD = `${CELL} ax-text-meta ax-font-normal ax-text-fg-muted`;
 
 export function DataTable<R>({ caption, hideCaption, columns, rows, rowKey, loading, loadingLabel, error, empty }: DataTableProps<R>) {
@@ -64,7 +66,7 @@ export function DataTable<R>({ caption, hideCaption, columns, rows, rowKey, load
                 {columns.map((c) => (
                   <td
                     key={c.key}
-                    className={`${CELL} ${c.align === 'end' ? 'ax-text-right' : 'ax-text-left'}${c.grow ? ' ax-w-full ax-break-words' : ''}`}
+                    className={`${CELL} ${c.align === 'end' ? 'ax-text-right' : 'ax-text-left'}${c.grow ? ' ax-w-full' : ''}`}
                   >
                     {c.cell(row)}
                   </td>
