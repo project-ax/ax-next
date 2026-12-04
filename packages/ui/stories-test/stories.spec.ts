@@ -363,3 +363,16 @@ test('components-appshell--compact-open: drawer rows are 44px', async ({ page })
   await today.waitFor();
   expect((await today.boundingBox())!.height).toBe(44);
 });
+
+// DataTable at 390px: a table wider than the screen scrolls inside its own container. Its screen-reader-only caption and
+// hidden Actions header are absolutely positioned; if the container is not their containing block they escape the
+// clip and the whole page scrolls sideways (found on kind, Admin › Slack team bots, S6a-1 walk).
+test('components-datatable--wide-hidden-caption scrolls inside its container and the page never scrolls sideways', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto('/iframe.html?id=components-datatable--wide-hidden-caption&viewMode=story');
+  const table = page.getByRole('table', { name: "Team agents' own bots" });
+  await table.waitFor();
+  const scroller = table.locator('xpath=..');
+  expect(await scroller.evaluate((n) => n.scrollWidth > n.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});

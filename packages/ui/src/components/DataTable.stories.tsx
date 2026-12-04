@@ -93,3 +93,39 @@ export const ShortTokensBesideLongWord: Story = {
     />
   ),
 };
+
+interface Bot {
+  id: string;
+  name: string;
+  owner: string;
+  added: string;
+  status: string;
+}
+
+// Phone width: a table too wide for the screen, with a hidden caption and a hidden Actions header (Admin › Slack's
+// team bots). The table scrolls sideways inside its container; the screen-reader-only parts must not push the page.
+export const WideHiddenCaption: Story = {
+  tags: ['phone'],
+  render: () => (
+    <DataTable<Bot>
+      caption="Team agents' own bots"
+      hideCaption
+      columns={[
+        { key: 'name', header: 'Bot', cell: (b) => b.name },
+        { key: 'owner', header: 'Set up by', cell: (b) => b.owner },
+        { key: 'added', header: 'Added', cell: (b) => b.added },
+        { key: 'status', header: 'Status', cell: (b) => b.status },
+        { key: 'actions', header: 'Actions', hideHeader: true, align: 'end', cell: () => <Button intent="secondary">Disconnect</Button> },
+      ]}
+      rows={[
+        { id: '1', name: 'Juniper-the-research-bot', owner: 'administrator', added: '2026-11-26', status: 'Live' },
+        { id: '2', name: 'Fern', owner: 'vinay', added: '2026-11-21', status: 'Paused' },
+      ]}
+      rowKey={(b) => b.id}
+      loading={false}
+      loadingLabel="Loading the team agents' own bots"
+      error={null}
+      empty={{ title: 'No team agent bots yet.' }}
+    />
+  ),
+};

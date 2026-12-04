@@ -56,6 +56,14 @@ describe('DataTable', () => {
     expect(screen.getByRole('columnheader', { name: 'Name' }).querySelector('.ax-sr-only')).toBeNull();
   });
 
+  it('the scroll container is the containing block for its screen-reader-only caption and headers', () => {
+    // They are absolutely positioned; a static scroller lets them escape its clip and the page scrolls sideways at 390.
+    table({ hideCaption: true });
+    const scroller = screen.getByRole('table', { name: 'Facts' }).parentElement!;
+    expect(scroller.className).toContain('ax-overflow-x-auto');
+    expect(scroller.className.split(/\s+/)).toContain('ax-relative');
+  });
+
   it('a visible caption is not screen-reader-only', () => {
     table();
     expect(document.querySelector('caption')!.className).not.toContain('ax-sr-only');

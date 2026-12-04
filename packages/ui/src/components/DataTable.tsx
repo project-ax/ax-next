@@ -26,8 +26,9 @@ export interface DataTableProps<R> {
   empty: EmptyStateProps;
 }
 
-// The container scrolls sideways on its own, so the page never does.
-const SCROLLER = 'ax-min-w-none ax-max-w-full ax-overflow-x-auto';
+// The container scrolls sideways on its own, so the page never does. It is also the containing block (relative) for the
+// absolutely positioned screen-reader-only caption and headers: without it they escape its clip and push the page wide.
+const SCROLLER = 'ax-relative ax-min-w-none ax-max-w-full ax-overflow-x-auto';
 const TABLE = 'ax-w-full ax-border-collapse ax-text-left ax-font-sans ax-text-body ax-text-fg';
 const CAPTION = 'ax-pb-sm ax-text-left ax-font-sans ax-text-body-strong ax-text-fg';
 const TEXT = 'ax-min-w-none ax-break-words';
