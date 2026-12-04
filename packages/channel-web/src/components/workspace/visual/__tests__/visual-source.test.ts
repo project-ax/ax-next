@@ -48,7 +48,8 @@ describe('loadVisualHtml', () => {
     await expect(loadVisualHtml('c-ok', 'art-ok')).resolves.toBe('<p>ok</p>');
     await expect(loadVisualHtml('c-ok', 'art-ok')).resolves.toBe('<p>ok</p>');
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith('/api/files?conversationId=c-ok&id=art-ok', {
+    // The stored HTML, as text: a plain download of a page is its guard-page copy (TASK-1300).
+    expect(fetchMock).toHaveBeenCalledWith('/api/files?conversationId=c-ok&id=art-ok&as=source', {
       signal: expect.any(AbortSignal),
     });
   });
