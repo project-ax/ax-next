@@ -46,6 +46,20 @@ describe('AdminSidebar (role-aware Settings surface)', () => {
     expect(within(nav).getByRole('button', { name: 'Skills' })).toBeInTheDocument();
   });
 
+  // The back button is the first stop in Tab order: before the Settings nav and
+  // before every item in it.
+  it('puts the back button before the Settings nav in DOM and Tab order', () => {
+    render(
+      <AdminSidebar activeTab="skills" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="workspace" />,
+    );
+    const back = screen.getByRole('button', { name: 'Back to workspace' });
+    const nav = screen.getByRole('navigation', { name: 'Settings' });
+    expect(back.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const item of within(nav).getAllByRole('button')) {
+      expect(back.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
   it('shows the user tabs (Skills, Sites, Agents) — no Connectors, no separate Credentials tab', () => {
     render(
       <AdminSidebar activeTab="skills" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="chat" />,
