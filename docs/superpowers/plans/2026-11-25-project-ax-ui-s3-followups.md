@@ -46,13 +46,13 @@ The user's directive for this migration applies: **the functionality must stay t
 
 Gaps in `ListRow` and friends that S4 found but did not fill. None loses functionality; each has a workaround in place.
 
-- **`ListRow` has no current-item state.** `SidebarChats` needs `aria-current="page"`, so it keeps hand-written `<li>`s (frozen in `eslint-suppressions.json`).
+- ~~**`ListRow` has no current-item state.**~~ Closed in S5a-2: `SidebarChats` rows are `NavItem current`.
 - **`ListRow` can't hold a group heading.** `TodayTaskGroup` is an `h2` plus a named group inside the queue `List`, so it stays a raw `<li>`. Either a `ListGroup` or a heading slot would let both go.
 - **`expandable` is not controllable.** `RoutinesList` and `DecisionRow` need the parent to open or close a row, so they own their own toggles.
 - **No `aria-controls` on the `RoutinesList` runs toggle.** The button says it is expanded but does not point at what it expands.
 - **`HeadingLevelContext` is not public.** Three raw `h1`/`h3` in channel-web wait on it.
 - **`Timeline` has no non-entry item slot.** `TaskUpdates`' fold needs a raw `<li>`.
-- **`BundleFileView`'s selectable file list is another "current item" gap** for `ListRow`, like `SidebarChats`.
+- ~~**`BundleFileView`'s selectable file list**~~ Closed in S5a-2: it had no caller, so it was deleted with its test.
 - **Frozen raw `ul`/`li`/`dl`/`time` outside chat.** Widening `no-raw-elements` froze them in admin, settings and workspace files that S5/S6 will migrate, plus chat and markdown (S7). The ratchet only lets those counts fall.
 - **`PeoplePicker` stays a shadcn `Command` popup.** It arrived from main (agent sharing, #1266) during the S4 rebase. It is a search combobox with a listbox of options, not rows, so `List`/`ListRow` is the wrong fit; it moves to the package `Combobox` in S6a. It has no raw elements, so nothing was frozen for it. Its neighbours from the same PR, the owner rows in `AgentOwners` and the chosen-people rows in `AudienceDialog`, were rows and now use `List`/`ListRow`.
 
@@ -97,3 +97,22 @@ What the frame PR (S5a-1) leaves open. From its before/after walk on kind (repor
   - Escape in the drawer's chat search closes the whole drawer.
   - At 390px, Settings › Skills "Add to workspace" overflows the pane.
 - **DECIDED in S5a-1: `NavTrigger` has no `md:ax-hidden`.** S2c's composites cascade guard flagged it, and it only covered one paint, so it was dropped. The trigger renders nothing unless the shell is compact, so nothing needs to hide it. No follow-up.
+
+## S5a-2 follow-ups
+
+What the rows PR leaves open. From its before/after walk on kind (report kept locally; it holds dev data): 35 checks, 29 same, 5 better, 1 changed by an earlier decision (the "Chats" label is a caption, not a heading), 0 lost. axe: 0 new, 1 fixed.
+
+- **`NavItem` as a link (`href`).** Workspace destinations have URLs, but rows are buttons that set state. Real links would also open in a new tab on middle-click. That is a behaviour change, so it needs its own card.
+- **`SidebarSectionLabel`** now only labels `UserMenu`'s version footer. It goes with S6a's `Menu`.
+- **`BrandMark`** (inline `style`, `ax-brand`) sits in the sidebar header. It wants to be a composite, or a package `Brand` alongside S5b's `FocusPage`.
+- **`AgentSwitcher`, `UserMenu` and the chat search box** wait for S6a.
+- **The agent settings section nav at 768-1023px** stacks above the section and pushes it down (~290px at 900px). S5b's `DetailPage` is the place to fix it.
+- **`no-classname` has no `components` option.** The ratchet already reads one.
+- **The four `scripts/check-*-layout.mjs` smoke scripts** all fail on main and on this branch, identically. They need channel-web's mock-mode dev server (`vite` with `AX_BACKEND_URL` unset); against a kind preview they land on sign-in. Their headers should say so.
+  - `check-agent-connector-layout`: a real problem. At 320px the connector name and status squeeze to ~39px. Fix the row, or update the script if that is accepted.
+  - `check-routines-layout`, `check-agent-memory-layout`, `check-workspace-composer-layout`: stale (the section is now "Housekeeping"; there is no `Agent details` button; there is no `.group/thread` class).
+- **Focus lands on `<body>`** after saving a chat rename, after opening a folder in Files (and on the dialog container at 390px; the "Files" breadcrumb likewise), and after picking a chat in the 390px drawer.
+- **Agent settings** still marks the agent's latest chat current in the sidebar on `/settings/*`.
+- **Carried from S5a-1, still open:** the agent switcher's name mismatch, the unnamed dropdown on Settings > Skills, and Escape in the 390px drawer search closing the drawer.
+- **`nav-convention.test.ts`'s class-pair regex** can match across two separate quoted strings (a closing quote or a JSX apostrophe opens a false span). It is latent and the false positive is loud. Fix: extract string literals first, then test each.
+- **`NavSection collapsible` inside a collapsed `Sidebar`** can't be reopened (the rail has no toggle). Nothing uses that today.
