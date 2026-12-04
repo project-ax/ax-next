@@ -412,14 +412,19 @@ and consumer. Treat their *shape* as a contract; changing it is a boundary revie
     zips each artifact's current version. It is rationed because the host
     builds the zip in memory: at most 500 entries and 100 MiB (413 above), one
     bundle in flight per person and two per host (429 otherwise), built into one
-    preallocated buffer. The size check counts an HTML page at twice its stored
-    size (`HTML_COPY_SIZE_FACTOR`), since the zip holds its bigger guard-page
-    copy (measured 1.09×–1.94×). The client asks `?probe=1` first (the same
-    checks, no zip built, no slot held: 204 or the 429/413 JSON), then hands the
-    URL to a plain `<a download>` so the browser streams it. The real bytes are
-    capped too: a copy that grows past 2× (quote-heavy text can reach ~6×) or an
-    entry re-published bigger since the list fails the zip mid-way with a torn
-    413 and a codes-only `artifacts_bundle_too_large` warn; no race is needed.
+    buffer preallocated from the size check's count. That check counts an HTML page
+    at twice its stored size plus 32 KiB (`HTML_COPY_SIZE_FACTOR`,
+    `HTML_COPY_PAGE_BYTES`), since the zip holds its bigger guard-page copy:
+    every copy carries ~15.7 KB of shell (frame guard, prefix, outer page), so
+    a 1.1 KB page grows 15×, a 10.5 KB one 2.71×, a 1 MiB one 1.24×. A page
+    over 4 MiB counts 0 (`HTML_COPY_MAX_PAGE_BYTES`, mirroring
+    `MAX_HTML_TRANSFORM_BYTES`): it is never copied, so it is left out. The
+    client asks `?probe=1` first (the same checks, no zip built, no slot held:
+    204 or the 429/413 JSON), then hands the URL to a plain `<a download>` so
+    the browser streams it. The real bytes are capped too: a copy that grows
+    past its count (text that is all `"` reaches ~6×) or an entry re-published
+    bigger since the list fails the zip mid-way with a torn 413 and a
+    codes-only `artifacts_bundle_too_large` warn; no race is needed.
   - **Chat cards are read back from the store, never trusted from tool text.**
     channel-web derives a thread's artifact cards from its `artifact_publish`
     results, but that text is runner-produced (untrusted). So every claimed id is
