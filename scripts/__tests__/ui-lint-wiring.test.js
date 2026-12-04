@@ -65,14 +65,14 @@ describe('ui lint wiring', () => {
     expect(messages.map((m) => m.ruleId)).not.toContain('ax-ui/no-internal-imports');
   });
 
-  // S5a: the frame and its rows. AppShell renders the page's one <main>, and Sidebar its <aside> and <nav>; a
-  // NavSection on its own is a <nav>.
-  it('a new channel-web file with a raw <main>, <aside> or <nav> errors', async () => {
+  // S5a: the frame and its rows. AppShell renders the page's one <main>, and Sidebar its <aside> and <nav>; a footer
+  // goes in Sidebar's footer slot, and a NavSection on its own is a <nav>.
+  it('a new channel-web file with a raw <main>, <aside>, <footer> or <nav> errors', async () => {
     const messages = await lint(
-      'export const X = () => <><aside /><main /><nav /></>;',
+      'export const X = () => <><aside /><main /><footer /><nav /></>;',
       'packages/channel-web/src/components/NewThing.tsx',
     );
-    for (const tag of ['main', 'aside', 'nav']) {
+    for (const tag of ['main', 'aside', 'footer', 'nav']) {
       const hit = messages.find((m) => m.ruleId === 'ax-ui/no-raw-elements' && m.message.includes(`<${tag}>`));
       expect(hit, tag).toBeDefined();
       expect(hit.severity).toBe(2);
