@@ -563,13 +563,16 @@ describe('Download all', () => {
     fields: Record<string, unknown> | undefined;
   }
 
-  /** An init ctx whose logger records `warn` and `error` calls. */
-  function warnCtx(): { ctx: AgentContext; warns: Logged[]; errors: string[] } {
+  /** An init ctx whose logger records `info`, `warn` and `error` calls. */
+  function warnCtx(): { ctx: AgentContext; infos: Logged[]; warns: Logged[]; errors: string[] } {
+    const infos: Logged[] = [];
     const warns: Logged[] = [];
     const errors: string[] = [];
     const logger = {
       debug: () => {},
-      info: () => {},
+      info: (event: string, fields?: Record<string, unknown>) => {
+        infos.push({ event, fields });
+      },
       warn: (event: string, fields?: Record<string, unknown>) => {
         warns.push({ event, fields });
       },
@@ -578,7 +581,7 @@ describe('Download all', () => {
       },
       child: () => logger,
     };
-    return { ctx: makeAgentContext({ sessionId: 'init', agentId: 'test', userId: 'system', logger }), warns, errors };
+    return { ctx: makeAgentContext({ sessionId: 'init', agentId: 'test', userId: 'system', logger }), infos, warns, errors };
   }
 
   /**
@@ -732,7 +735,7 @@ describe('Download all', () => {
     expect(errors).toEqual(['artifacts_route_failed']);
   });
 
-  it('a torn refusal whose cut was not its own is said by codes (warn); a client that left is not a warning', async () => {
+  it('a torn refusal whose cut was not its own is said by codes (warn); a client that left or stalled is said at info', async () => {
     const { bus } = mixedBus({ 'art-busy': { filename: 'Busy.txt', text: 'b', busyFor: 1 } });
     const odd = warnCtx();
     const plain = mkRes(() => new Error('plain'));
@@ -741,12 +744,19 @@ describe('Download all', () => {
       { event: 'artifacts_bundle_unavailable', fields: { hook: 'artifacts:read', code: 'unavailable' } },
       { event: 'artifacts_bundle_refusal_not_torn', fields: { status: 503, reason: 'busy', code: 'uncoded' } },
     ]);
+    expect(odd.infos).toEqual([]);
 
-    const { bus: bus2 } = mixedBus({ 'art-busy': { filename: 'Busy.txt', text: 'b', busyFor: 1 } });
-    const gone = warnCtx();
-    const left = mkRes(() => Object.assign(new Error('gone'), { code: 'client-gone' }));
-    await createArtifactsRouteHandlers({ bus: bus2, initCtx: gone.ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), left.res);
-    expect(gone.warns.map((w) => w.event)).toEqual(['artifacts_bundle_unavailable']);
+    for (const code of ['client-gone', 'client-stalled']) {
+      const { bus: bus2 } = mixedBus({ 'art-busy': { filename: 'Busy.txt', text: 'b', busyFor: 1 } });
+      const quiet = warnCtx();
+      const cut = mkRes(() => Object.assign(new Error('cut'), { code }));
+      await createArtifactsRouteHandlers({ bus: bus2, initCtx: quiet.ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), cut.res);
+      expect({ code, warns: quiet.warns.map((w) => w.event), infos: quiet.infos }).toEqual({
+        code,
+        warns: ['artifacts_bundle_unavailable'],
+        infos: [{ event: 'artifacts_bundle_refusal_not_torn', fields: { status: 503, reason: 'busy', code } }],
+      });
+    }
   });
 
   const probeReq = (): RouteRequest => ({ ...mkReq({ agentId: 'agent-1' }), query: { probe: '1' } });
