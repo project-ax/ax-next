@@ -226,6 +226,31 @@ describe('the workspace shell below md', () => {
     await waitFor(() => expect(nav.isConnected).toBe(false));
   });
 
+  it.each([
+    ['Tasks', /^Tasks/],
+    ['a chat', 'March'],
+  ] as const)('picking %s in the drawer closes it and leaves focus on the menu button', async (_what, name) => {
+    /*
+      The drawer is gone once you pick, and with it everything that was focused
+      inside it. The keyboard lands on the control that opens it again, not on
+      <body> (S5a-1's walk saw this on kind; this pins it).
+    */
+    setViewport(true);
+    agentMock.mockResolvedValue(
+      detail({ past: [{ id: 'c-old', title: 'March', lastActivityAt: TEN_DAYS_AGO }] }),
+    );
+    renderShell();
+    expect(await screen.findByText('Nothing is waiting on you.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Navigation' });
+
+    fireEvent.click(await within(drawer).findByRole('button', { name }));
+
+    await waitFor(() => expect(drawer.isConnected).toBe(false));
+    await waitFor(() => expect(document.activeElement?.matches(`[${NAV_TRIGGER_ATTR}]`)).toBe(true));
+  });
+
   it('keeps the drawer open when you pick Search, and focuses the search box', async () => {
     setViewport(true);
     renderShell();
