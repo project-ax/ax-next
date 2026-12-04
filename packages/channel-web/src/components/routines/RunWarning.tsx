@@ -21,6 +21,7 @@
  */
 import { TriangleAlert } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Text } from '@project-ax/ui';
 
 export function RunWarning({
   text,
@@ -44,7 +45,7 @@ export function RunWarning({
     >
       <TriangleAlert aria-hidden="true" className="mt-[2px] size-3 shrink-0 text-warning" />
       <span dir="auto" className={cn('min-w-0', truncate ? 'truncate' : 'break-words')}>
-        <span className="sr-only">Warning: </span>
+        <Text inline visuallyHidden>Warning: </Text>
         {text}
       </span>
     </span>

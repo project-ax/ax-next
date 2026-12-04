@@ -2,25 +2,33 @@ import { randomBytes } from 'node:crypto';
 import { createServer, request, type IncomingHttpHeaders } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parse } from 'parse5';
 import type { Logger } from '@ax/core';
 import * as frameGuard from '@ax/frame-guard';
 import {
+  DOWNLOAD_PAGE_CSP,
   HTML_REFUSED_BODY,
   HTML_TOO_LARGE_BODY,
   HTML_TRY_AGAIN_BODY,
   MAX_HTML_TRANSFORM_BYTES,
   clientErrorResponse,
+  createHtmlPages,
+  downloadCopy,
   startContentOrigin,
   topLevelWrapper,
+  type ContentOriginHandle,
   type ContentOriginOptions,
+  type HtmlPages,
   type ServedArtifact,
 } from '../artifacts/content-origin.js';
 import { signViewToken } from '../artifacts/view-token.js';
+import { expectDownloadCopy } from './download-copy-reader.js';
 import { AS_FRAME } from './frame-request.js';
 
 // The HTML branch of the content origin (TASK-1082 T5), with a stub `serve` so
-// no Postgres is needed: every page goes through the HTML preparer, and nothing
-// else does. artifacts-content-origin.test.ts covers the same branch end to end
+// no Postgres is needed: every page goes through the HTML preparer, viewed or
+// (TASK-1287) downloaded as its copy, and nothing else does.
+// artifacts-content-origin.test.ts covers the same branch end to end
 // through the real artifact store, and artifacts-content-origin-worker.test.ts
 // through the real worker process. Here the preparer runs the transform in THIS
 // process, through a spy, so a test can count how often it ran and make it answer
@@ -315,7 +323,8 @@ describe('content origin: HTML goes through prepareArtifactHtml', () => {
 
   it('the three lines are fixed: they say nothing of the limit, the page or what the worker did', () => {
     expect(HTML_REFUSED_BODY).toBe("AX can't show this page safely.");
-    expect(HTML_TOO_LARGE_BODY).toBe('This page is too large to preview here. Download it instead.');
+    // A page too big to preview is too big to make a download copy of, so the line no longer sends anyone to a download (TASK-1287).
+    expect(HTML_TOO_LARGE_BODY).toBe('This page is too large to preview or download here.');
     expect(HTML_TRY_AGAIN_BODY).toBe("AX can't show this page right now. Try again in a moment.");
   });
 
@@ -346,13 +355,20 @@ describe('content origin: HTML goes through prepareArtifactHtml', () => {
     expect((await at.text()).length).toBeGreaterThan(MAX_HTML_TRANSFORM_BYTES);
   });
 
-  it('a download of a page the viewer refuses is still its bytes: refusal is about what renders', async () => {
+  it('a page the transform refuses as unsafe is not downloaded either (TASK-1287): the view says why, the download is a bare 204, never its bytes', async () => {
     const base = await start();
     put('bad', { bytes: enc('<plaintext>x') });
+    const view = await fetch(tokenUrl(base, 'bad'), AS_FRAME);
+    expect(view.status).toBe(422);
+    expect(await view.text()).toBe(HTML_REFUSED_BODY);
     const dl = await fetch(tokenUrl(base, 'bad', 'download'));
-    expect(dl.status).toBe(200);
-    expect(await dl.text()).toBe('<plaintext>x');
-    expect(lines).toHaveLength(0);
+    expect(dl.status).toBe(204);
+    expect(await dl.text()).toBe('');
+    expect(dl.headers.get('content-disposition')).toBeNull();
+    expect(lines.map((l) => JSON.parse(l) as unknown)).toEqual([
+      ['warn', 'artifacts_content_origin_refused', { route: '/v/:token', status: 422, code: 'plaintext', name: 'HtmlRefusal' }],
+      ['warn', 'artifacts_content_origin_refused', { route: '/d/:token', status: 204, code: 'plaintext', name: 'HtmlRefusal' }],
+    ]);
   });
 });
 
@@ -395,9 +411,9 @@ describe('content origin: what the bytes are, as text', () => {
   });
 });
 
-describe('content origin: everything that is not inline HTML is byte-identical', () => {
+describe('content origin: everything that is not HTML is byte-identical', () => {
   const SVG = '<svg xmlns="http://www.w3.org/2000/svg"><iframe/><script>alert(1)</script></svg>';
-  // Looks like HTML on purpose: nothing but `preview === 'html'` may be rewritten.
+  // A child frame and a shadow root, which the transform cuts: only `preview === 'html'` is rewritten, a view or (TASK-1287) a download.
   const HTML_LOOKING = '<!doctype html><iframe srcdoc="x"></iframe><template shadowrootmode="closed"></template>';
   const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0, 255, 1, 2, 0xc3, 0x28]);
 
@@ -413,7 +429,7 @@ describe('content origin: everything that is not inline HTML is byte-identical',
     expect(prepare).not.toHaveBeenCalled();
   });
 
-  it('a PDF download, an HTML download and a PDF opened inline', async () => {
+  it('a PDF download is its bytes, an HTML download is its guard-page copy (TASK-1287), and a PDF is never opened inline', async () => {
     const base = await start();
     put('pdf', { bytes: PDF, mediaType: 'application/pdf', preview: 'pdf', filename: 'r.pdf' });
     put('html', { bytes: enc(HTML_LOOKING) });
@@ -423,15 +439,20 @@ describe('content origin: everything that is not inline HTML is byte-identical',
     expect(dl.headers.get('content-security-policy')).toBe(DOWNLOAD_CSP);
     expect(dl.headers.get('content-type')).toBe('application/octet-stream');
     expect(Array.from(new Uint8Array(await dl.arrayBuffer()))).toEqual(Array.from(PDF));
+    // The PDF never went near the transform.
+    expect(prepare).not.toHaveBeenCalled();
 
     const htmlDl = await fetch(tokenUrl(base, 'html', 'download'));
     expect(htmlDl.status).toBe(200);
     expect(htmlDl.headers.get('content-type')).toBe('application/octet-stream');
-    expect(await htmlDl.text()).toBe(HTML_LOOKING);
+    const srcdoc = expectDownloadCopy(new Uint8Array(await htmlDl.arrayBuffer()));
+    // The page's own child frame and shadow root were cut by the same transform a view gets.
+    expect(srcdoc).not.toMatch(/<iframe|shadowrootmode/i);
+    expect(prepare).toHaveBeenCalledTimes(1);
 
     const inline = await fetch(tokenUrl(base, 'pdf'), AS_FRAME);
     expect(inline.status).toBe(404);
-    expect(prepare).not.toHaveBeenCalled();
+    expect(prepare).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -806,6 +827,260 @@ describe('content origin: prepared-HTML cache', () => {
   });
 });
 
+describe('content origin: shared page memory (TASK-1287)', () => {
+  // The prepared-page memory (the preparer, the page cache, the refusals, the views in flight) is the plugin's, so that
+  // `artifacts:read` can make an artifact's download copy with no content origin at all (`ax serve` has none). An origin
+  // given one prepares through it and leaves it open: closing it is the caller's.
+  const ORIGIN = { host: '127.0.0.1', port: 0, frameAncestors: ['http://localhost:9090'], key } as const;
+
+  /** An origin on a page memory it was given (no preparer or cache of its own). Its handle, so a test can close it. */
+  async function startOn(htmlPages: HtmlPages): Promise<ContentOriginHandle> {
+    const origin = await startContentOrigin({
+      ...ORIGIN,
+      frameAncestors: [...ORIGIN.frameAncestors],
+      logger: logger(),
+      serve: async (c) => stubs.get(c.artifactId)?.served ?? null,
+      htmlPages,
+    });
+    closers.push(() => origin.close());
+    return origin;
+  }
+
+  it('an origin prepares through the memory it is given: two views of the same bytes reach its preparer once, and so does a prepare of them from outside', async () => {
+    let asked = 0;
+    const pages = createHtmlPages({
+      preparer: {
+        prepare: async (html) => {
+          asked += 1;
+          return inThread.prepare(html);
+        },
+        close: async () => undefined,
+      },
+    });
+    closers.push(() => pages.close());
+    const origin = await startOn(pages);
+    const bytes = enc('<!doctype html><p>shared</p><iframe></iframe>');
+    put('a', { bytes, contentKey: 'sha-shared' });
+    put('b', { bytes, contentKey: 'sha-shared' });
+    const first = await fetch(tokenUrl(origin.url, 'a'), AS_FRAME);
+    const second = await fetch(tokenUrl(origin.url, 'b'), AS_FRAME);
+    expect([first.status, second.status]).toEqual([200, 200]);
+    const body = await second.text();
+    expect(body).toContain('<p>shared</p>');
+    expect(asked).toBe(1);
+    // The same memory, not a copy of it: what the views prepared, a caller outside the origin gets without the preparer.
+    const direct = await pages.prepare({ bytes, contentKey: 'sha-shared' }, 'view');
+    expect(asked).toBe(1);
+    expect('refusal' in direct ? direct.refusal : direct.html.toString('utf8')).toBe(body);
+  });
+
+  it('an origin does not close a memory it was given: once the origin is closed, the memory and the worker it made still prepare pages', async () => {
+    // The plugin's case: a memory that made its own preparer (a real worker process), which closing the memory ends for good.
+    const pages = createHtmlPages();
+    closers.push(() => pages.close());
+    const origin = await startOn(pages);
+    put('a', { bytes: enc('<!doctype html><p>x</p>'), contentKey: 'sha-x' });
+    expect((await fetch(tokenUrl(origin.url, 'a'), AS_FRAME)).status).toBe(200);
+    await origin.close();
+    const after = await pages.prepare({ bytes: enc('<!doctype html><p>after the origin</p>') }, 'view');
+    expect('refusal' in after ? after.refusal : after.html.toString('utf8')).toContain('<p>after the origin</p>');
+    // ...where a memory that WAS closed answers a new page `worker_failed`, so the check above can tell the two apart.
+    await pages.close();
+    expect(await pages.prepare({ bytes: enc('<!doctype html><p>after the memory</p>') }, 'view')).toEqual({ refusal: 'worker_failed' });
+  });
+
+  it('takes a memory or what to make one of, not both: htmlPages with htmlPreparer, or with htmlCache, is refused and names the conflict', async () => {
+    const pages = createHtmlPages({ preparer: inThread });
+    closers.push(() => pages.close());
+    const options = { ...ORIGIN, frameAncestors: [...ORIGIN.frameAncestors], serve: async () => null, htmlPages: pages };
+    await expect(startContentOrigin({ ...options, htmlPreparer: inThread })).rejects.toThrow(
+      'content origin: htmlPages and htmlPreparer are exclusive',
+    );
+    await expect(startContentOrigin({ ...options, htmlCache: { maxEntries: 2 } })).rejects.toThrow(
+      'content origin: htmlPages and htmlCache are exclusive',
+    );
+  });
+});
+
+describe('content origin: downloads (TASK-1287)', () => {
+  // An HTML download is not the page as stored but its guard-page copy (`downloadCopy`): one file whose outer document
+  // carries the download policy in a meta tag and no script, and holds the page, prepared by the same transform a view
+  // gets, in a sandboxed srcdoc frame. A page that can't be made into one is a bare 204, never its bytes: an author picks
+  // a page's size and its refusal, so a fallback to the bytes would let any page opt out of its copy. Not a 4xx either:
+  // the app saves with a link click, and Chromium answers any non-2xx by replacing the app's tab with an error page
+  // (measured). Everything that is not HTML downloads as it is stored.
+
+  /** An origin on a memory of its own (on the transform in this thread), and the memory, to ask what the origin sent. */
+  async function startWithPages(preparer: frameGuard.HtmlPreparer = inThread): Promise<{ base: string; pages: HtmlPages }> {
+    const pages = createHtmlPages({ preparer });
+    closers.push(() => pages.close());
+    const origin = await startContentOrigin({
+      host: '127.0.0.1',
+      port: 0,
+      frameAncestors: ['http://localhost:9090'],
+      key,
+      logger: logger(),
+      serve: async (c) => stubs.get(c.artifactId)?.served ?? null,
+      htmlPages: pages,
+    });
+    closers.push(() => origin.close());
+    return { base: origin.url, pages };
+  }
+
+  /** The headers a response carries, by name, less the three Node adds to every response itself. */
+  const headerNames = (r: Response): string[] =>
+    [...r.headers.keys()].filter((k) => !['date', 'connection', 'keep-alive'].includes(k)).sort();
+  const ATTACHMENT_HEADERS = [
+    'cache-control',
+    'content-disposition',
+    'content-length',
+    'content-security-policy',
+    'content-type',
+    'referrer-policy',
+    'x-content-type-options',
+  ];
+
+  it('an HTML download is an attachment whose bytes are the copy downloadCopy makes from the same memory, not the page as stored', async () => {
+    const { base, pages } = await startWithPages();
+    const PAGE = '<!doctype html><title>Q3</title><p>EMEA 1&amp;2</p><script>document.title="x"</script>';
+    put('a', { bytes: enc(PAGE), filename: 'Q3 "pipeline" report.html', contentKey: 'sha-copy' });
+    const r = await fetch(tokenUrl(base, 'a', 'download'));
+    expect(r.status).toBe(200);
+    expect(r.headers.get('content-type')).toBe('application/octet-stream');
+    expect(r.headers.get('content-disposition')).toBe('attachment; filename="Q3 _pipeline_ report.html"');
+    expect(r.headers.get('content-security-policy')).toBe(DOWNLOAD_CSP);
+    expectBaseHeaders(r);
+    expect(headerNames(r)).toEqual(ATTACHMENT_HEADERS);
+    const body = Buffer.from(await r.arrayBuffer());
+    expect(Number(r.headers.get('content-length'))).toBe(body.byteLength);
+
+    const copy = await downloadCopy(pages, stubs.get('a')!.served);
+    if (!copy.ok) throw new Error(`the copy was refused: ${copy.refusal}`);
+    expect(body.equals(copy.bytes)).toBe(true);
+    // The memory had made it already: the download form was prepared once, by the origin, and this came from its cache.
+    expect(prepare).toHaveBeenCalledTimes(1);
+
+    expect(body.toString('utf8')).not.toBe(PAGE);
+    expect(expectDownloadCopy(body)).toContain('<p>EMEA 1&amp;2</p><script>document.title="x"</script>');
+    expect(lines).toEqual([]);
+  });
+
+  it.each([
+    ['an image', { mediaType: 'image/svg+xml', preview: 'image', filename: 'logo.svg' }, enc('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')],
+    ['a PDF', { mediaType: 'application/pdf', preview: 'pdf', filename: 'r.pdf' }, new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0, 255, 1, 2, 0xc3, 0x28])],
+    ['text that looks like a page', { mediaType: 'text/plain', preview: 'text', filename: 'notes.txt' }, enc('<!doctype html><script>x()</script>')],
+    ['a file with no preview', { mediaType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', preview: 'none', filename: 'd.docx' }, new Uint8Array([0x50, 0x4b, 3, 4, 0, 0xff])],
+  ] as const)('%s downloads as it is stored, byte for byte, with the headers it always had', async (_name, meta, bytes) => {
+    const { base } = await startWithPages();
+    put('f', { bytes, ...meta });
+    const r = await fetch(tokenUrl(base, 'f', 'download'));
+    expect(r.status).toBe(200);
+    expect(r.headers.get('content-type')).toBe('application/octet-stream');
+    expect(r.headers.get('content-disposition')).toBe(`attachment; filename="${meta.filename}"`);
+    expect(r.headers.get('content-security-policy')).toBe(DOWNLOAD_CSP);
+    expectBaseHeaders(r);
+    expect(headerNames(r)).toEqual(ATTACHMENT_HEADERS);
+    expect(Buffer.from(await r.arrayBuffer()).equals(Buffer.from(bytes))).toBe(true);
+    expect(Number(r.headers.get('content-length'))).toBe(bytes.byteLength);
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  const MARK = 'SECRETPAGECONTENT';
+
+  it.each([
+    ['a page over MAX_HTML_TRANSFORM_BYTES', 'html_too_large', (): Uint8Array => new Uint8Array(MAX_HTML_TRANSFORM_BYTES + 1).fill(0x61), (): frameGuard.HtmlPreparer => inThread, 0],
+    ['a page the transform refuses as unsafe', 'plaintext', (): Uint8Array => enc(`<!doctype html><plaintext>${MARK}`), (): frameGuard.HtmlPreparer => inThread, 1],
+    ['a page turned away while the worker is busy', 'busy', (): Uint8Array => enc(`<!doctype html><p>${MARK}</p>`), (): frameGuard.HtmlPreparer => refusing('busy'), 0],
+  ] as const)(
+    '%s is a bare 204: no body, no type, no disposition, no length, the base headers and nothing else; a warning with the code',
+    async (_name, code, page, preparer, transformed) => {
+      const { base } = await startWithPages(preparer());
+      put('art-secret-id', { bytes: page(), contentKey: `sha-${code}` });
+      const url = tokenUrl(base, 'art-secret-id', 'download');
+      const r = await fetch(url);
+      expect(r.status).toBe(204);
+      expect(await r.text()).toBe('');
+      expect(r.headers.get('content-type')).toBeNull();
+      expect(r.headers.get('content-disposition')).toBeNull();
+      expect(r.headers.get('content-length')).toBeNull();
+      expectBaseHeaders(r);
+      expect(headerNames(r)).toEqual(['cache-control', 'referrer-policy', 'x-content-type-options']);
+      // A page over the cap never reached the transform; one it refused did, once.
+      expect(prepare).toHaveBeenCalledTimes(transformed);
+      // A warning, as a view's refusal is, with the route and the code: no error line, and nothing of the page, the id or the token.
+      expect(lines.map((l) => JSON.parse(l) as unknown)).toEqual([
+        ['warn', 'artifacts_content_origin_refused', { route: '/d/:token', status: 204, code, name: 'HtmlRefusal' }],
+      ]);
+      for (const secret of [MARK, 'art-secret-id', url.slice(url.lastIndexOf('/') + 1)]) expect(lines.join('\n')).not.toContain(secret);
+    },
+  );
+
+  it('a page refused for good is remembered for downloads as for views: the same bytes again are a 204 without the transform', async () => {
+    const { base } = await startWithPages();
+    put('bad', { bytes: enc('<!doctype html><plaintext>x'), contentKey: 'sha-bad-dl' });
+    expect((await fetch(tokenUrl(base, 'bad', 'download'))).status).toBe(204);
+    expect((await fetch(tokenUrl(base, 'bad', 'download'))).status).toBe(204);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(lines).toHaveLength(2);
+  });
+
+  it('busy is not remembered: the next download of the same page tries again, and gets its copy', async () => {
+    const answers: frameGuard.PreparedPage[] = [{ ok: false, reason: 'busy' }];
+    let asked = 0;
+    const { base } = await startWithPages({
+      prepare: async (html) => {
+        asked += 1;
+        return answers.shift() ?? (await inThread.prepare(html));
+      },
+      close: async () => undefined,
+    });
+    put('a', { bytes: enc('<!doctype html><p>x</p>'), contentKey: 'sha-busy-dl' });
+    expect((await fetch(tokenUrl(base, 'a', 'download'))).status).toBe(204);
+    const second = await fetch(tokenUrl(base, 'a', 'download'));
+    expect(second.status).toBe(200);
+    expect(second.headers.get('content-disposition')).toBe('attachment; filename="a.html"');
+    expect(expectDownloadCopy(new Uint8Array(await second.arrayBuffer()))).toContain('<p>x</p>');
+    expect(asked).toBe(2);
+  });
+
+  it.each([
+    ['a view, then a download', ['view', 'download']],
+    ['a download, then a view', ['download', 'view']],
+  ] as const)('%s of the same page: each gets its own form, and the view is what it was before downloads were copies', async (_name, order) => {
+    const { base, pages } = await startWithPages();
+    // No doctype, so the page is in quirks mode, and its view keeps it so (the table goes inside the paragraph). Only the
+    // copy's frame is in no-quirks mode, as every srcdoc is.
+    const PAGE = '<p>quirky<table><tr><td>cell</td></tr></table>';
+    put('a', { bytes: enc(PAGE), contentKey: 'sha-both' });
+    const fetchForm = async (form: 'view' | 'download'): Promise<Uint8Array> => {
+      const r = await fetch(tokenUrl(base, 'a', form), form === 'view' ? AS_FRAME : {});
+      expect(r.status, form).toBe(200);
+      return new Uint8Array(await r.arrayBuffer());
+    };
+    const got: Partial<Record<'view' | 'download', Uint8Array>> = {};
+    for (const form of order) got[form] = await fetchForm(form);
+    expect(prepare).toHaveBeenCalledTimes(2);
+
+    // The view: the bytes the memory prepares for a view, no prefix, no policy of the copy's, the page's own mode.
+    const view = await pages.prepare(stubs.get('a')!.served, 'view');
+    if (!('html' in view)) throw new Error(`the view was refused: ${view.refusal}`);
+    expect(Buffer.from(got.view!).equals(view.html)).toBe(true);
+    const viewText = new TextDecoder().decode(got.view);
+    expect(viewText).toMatch(GUARD_FIRST_IN_HEAD);
+    expect(viewText).not.toContain(DOWNLOAD_PAGE_CSP);
+    expect(viewText).not.toContain('x-dns-prefetch-control');
+    expect(parse(viewText).mode).toBe('quirks');
+    expect(viewText).toContain('<p>quirky<table>');
+
+    // The download: the copy, its frame in no-quirks mode (where the table closes the paragraph).
+    expect(expectDownloadCopy(got.download!)).toContain('<p>quirky</p><table>');
+
+    // Neither answered for the other, and each is remembered: a second round prepares nothing.
+    for (const form of order) expect(Buffer.from(await fetchForm(form)).equals(Buffer.from(got[form]!))).toBe(true);
+    expect(prepare).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('content origin: a view that is not for a frame gets the wrapper page (TASK-1084)', () => {
   // A document can always navigate itself, so the page is only ever shown in a frame: the app's, or the
   // wrapper page's, whose frame-src allows that page's URL and nothing else. The browser says which a request
@@ -937,12 +1212,13 @@ describe('content origin: a view that is not for a frame gets the wrapper page (
     expect(lines).toEqual([]);
   });
 
-  it('images and downloads are what they were, whoever asks', async () => {
+  it('images are what they were, and an HTML download is its guard-page copy, never the wrapper, whoever asks', async () => {
     const base = await start();
     const SVG = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
     const HTML = '<!doctype html><p>x</p>';
     put('svg', { bytes: enc(SVG), mediaType: 'image/svg+xml', preview: 'image', filename: 'a.svg' });
-    put('html', { bytes: enc(HTML) });
+    put('html', { bytes: enc(HTML), contentKey: 'sha-whoever' });
+    const copies = new Set<string>();
     for (const [label, init] of [
       ['document', AS_TAB],
       ['iframe', AS_FRAME],
@@ -959,9 +1235,14 @@ describe('content origin: a view that is not for a frame gets the wrapper page (
       expect(dl.status, label).toBe(200);
       expect(dl.headers.get('content-type'), label).toBe('application/octet-stream');
       expect(dl.headers.get('content-security-policy'), label).toBe(DOWNLOAD_CSP);
-      expect(await dl.text(), label).toBe(HTML);
+      expect(dl.headers.get('vary'), label).toBeNull();
+      const body = new Uint8Array(await dl.arrayBuffer());
+      expect(expectDownloadCopy(body), label).toContain('<p>x</p>');
+      copies.add(Buffer.from(body).toString('base64'));
     }
-    expect(prepare).not.toHaveBeenCalled();
+    // The same copy for every kind of request, prepared once (the download form, cached under the page's key).
+    expect(copies.size).toBe(1);
+    expect(prepare).toHaveBeenCalledTimes(1);
   });
 
   it("a themed view's wrapper frames the same token", async () => {

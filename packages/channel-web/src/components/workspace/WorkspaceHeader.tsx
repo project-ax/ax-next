@@ -13,6 +13,7 @@
  */
 import { useRef } from 'react';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { Text } from '@project-ax/ui';
 
 export function WorkspaceHeader({
   title,
@@ -57,7 +58,7 @@ export function WorkspaceHeader({
       {leading}
       <h1 className="text-[15px] font-medium tracking-[-0.01em]">{title}</h1>
       {subtitle && (
-        <span className="text-[13px] text-muted-foreground">{subtitle}</span>
+        <Text role="meta" inline>{subtitle}</Text>
       )}
       <div className="flex w-full items-center gap-2 md:ml-auto md:w-auto">
         {children}

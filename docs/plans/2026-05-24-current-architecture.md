@@ -412,9 +412,20 @@ and consumer. Treat their *shape* as a contract; changing it is a boundary revie
     zips each artifact's current version. It is rationed because the host
     builds the zip in memory: at most 500 entries and 100 MiB (413 above), one
     bundle in flight per person and two per host (429 otherwise), built into one
-    preallocated buffer. The client asks `?probe=1` first (the same checks, no
-    zip built, no slot held: 204 or the 429/413 JSON), then hands the URL to a
-    plain `<a download>` so the browser streams it.
+    buffer preallocated from the size check's count. That check counts an HTML page
+    at twice its stored size plus 32 KiB (`HTML_COPY_SIZE_FACTOR`,
+    `HTML_COPY_PAGE_BYTES`), since the zip holds its bigger guard-page copy:
+    every copy carries ~15.7 KB of shell (frame guard, prefix, outer page), so
+    a 1.1 KB page grows 15×, a 10.5 KB one 2.71×, a 1 MiB one 1.24×. A page
+    over 4 MiB counts 0 (`HTML_COPY_MAX_PAGE_BYTES`, mirroring
+    `MAX_HTML_TRANSFORM_BYTES`): it is never copied, so it is left out without
+    being read (the read hook would load the whole blob first). The
+    client asks `?probe=1` first (the same checks, no zip built, no slot held:
+    204 or the 429/413 JSON), then hands the URL to a plain `<a download>` so
+    the browser streams it. The real bytes are capped too: a copy that grows
+    past its count (text that is all `"` reaches ~6×) or an entry re-published
+    bigger since the list fails the zip mid-way with a torn 413 and a
+    codes-only `artifacts_bundle_too_large` warn; no race is needed.
   - **Chat cards are read back from the store, never trusted from tool text.**
     channel-web derives a thread's artifact cards from its `artifact_publish`
     results, but that text is runner-produced (untrusted). So every claimed id is
@@ -699,7 +710,30 @@ the network outside it: a lookup, a connection, in Chromium a whole GET), so HTM
 also goes through `@ax/frame-guard`'s `prepareArtifactHtml` (child frames and
 hint links cut, a guard script that locks WebRTC injected first; chat visuals
 share the same runtime), and the page is sent `X-DNS-Prefetch-Control: off`
-(Firefox was seen to honour it; Chromium does not). The transform runs a third-party parser over
+(Firefox was seen to honour it; Chromium does not). An HTML download is not the
+stored page but its guard-page copy (TASK-1287). That copy is one file. Its outer
+document carries `DOWNLOAD_PAGE_CSP` in a meta tag and has no script. It holds the
+page, put through the same transform with a no-quirks doctype, the same CSP, the
+prefetch meta and one small fixed script in its own head, in a `srcdoc` frame with
+the app's sandbox. The script makes in-page links (`#s2`) scroll in place: a srcdoc
+resolves them against the file's URL, so they would otherwise go nowhere. Download
+all zips the same copy (`artifacts:read` with `purpose: 'download'`). A page that
+can't be copied is a `204` (nothing saved, the tab stays) and is left out of a zip,
+unless it was only turned away for the moment (the host busy making copies), which
+fails the zip at once with a `503` (sent torn, like every refusal the zip's read loop
+answers: a busy page, the real bytes past the cap, a read hook's failure; a throw
+that is not a hook's, from the zip writer, still leaves as http-server's whole
+`500 {"error":"internal"}`), so a zip that does arrive has every file. That busy
+limit is host-wide (5 s of copying in any 10 s) and the page memory a retry would
+lean on holds 16 pages for the whole host, so for an agent with ~30 or more heavy
+pages that no preview has copied lately, asking again may fail every time, and each
+try pushes other people's previews out of that memory. The follow-up is a paced,
+low-priority lane for bundle copies in the prepare pool and/or a bundle-scoped
+memory. Either way nothing says why at click time (the preview may well have shown
+the page), and a zip doesn't say what it left out: only the log has the reason, as a
+code. Telling the person is follow-up F4 in the TASK-1287 plan.
+The page memory is the plugin's, so Download all works without a content origin.
+The transform runs a third-party parser over
 bytes an agent chose, so it runs neither on the thread that serves requests nor in
 the process that has it: every page goes to a worker PROCESS (`createHtmlPreparer`
 forks the built `prepare-worker.js` of `@ax/frame-guard`: one page at a time, an
@@ -755,8 +789,8 @@ own work as well (parse depth, node, attribute and call counts, the length of a 
 name, the characters the serializer would have to escape, a result of at most four
 times the page and never over 8 MiB, in characters and in bytes, and a CPU-time
 budget: 500 ms by default, 1.5 s only inside the worker). A page it refuses, or one
-over 4 MiB, is a 422 with one of three fixed lines ("too large to preview here,
-download it instead"; "can't show this page right now, try again" for a page that was
+over 4 MiB, is a 422 with one of three fixed lines ("too large to preview or
+download here"; "can't show this page right now, try again" for a page that was
 turned away unseen, busy or the worker failed; or "can't show this page safely"; the
 reason goes to the log as a code, at warn), not the 404 a bad token gets. A fault of
 the worker (it crashed, it could not start, it said something wrong) is logged with its
@@ -784,7 +818,10 @@ in the app, the wrapper's in a tab of its own. Either way the page cannot send
 itself, or what it holds, to another site by navigating (TASK-1084). Resource
 hints are the gap that is left: a hint written in the markup is cut, but one a
 script makes at run time still reaches the network in Chromium and WebKit
-(TASK-1085; a follow-up card covers it).
+(TASK-1085; a follow-up card covers it). One more gap, in plain words: in full
+Chromium, a navigation that a `frame-src` refuses still looks up and connects to
+the named host, with no request sent. That holds in the app, in a tab and in a
+downloaded copy. A follow-up card covers it.
 
 ---
 

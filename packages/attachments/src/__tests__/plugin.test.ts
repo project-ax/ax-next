@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import {
   PostgreSqlContainer,
   type StartedPostgreSqlContainer,
@@ -13,10 +13,35 @@ import {
 } from '@ax/test-harness';
 import { createDatabasePostgresPlugin } from '@ax/database-postgres';
 import { createAttachmentsPlugin, type AttachmentsPlugin } from '../plugin.js';
+import type { ArtifactsReadOutput } from '../artifacts/types.js';
+import { expectDownloadCopy } from './download-copy-reader.js';
+
+// Every HTML preparer the plugin's code makes is watched (TASK-1287): how many there are (the plugin's page memory
+// makes one, and a content origin given that memory makes none of its own), and whether each was closed. Each is the
+// real worker-process preparer, with a minute's deadline instead of six seconds: a worker starting up on a CI runner
+// busy with other packages' tests must not turn a one-line page into a refusal.
+const made = vi.hoisted(() => ({ preparers: [] as Array<{ close: () => Promise<void> }> }));
+vi.mock('@ax/frame-guard', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@ax/frame-guard')>();
+  return {
+    ...real,
+    createHtmlPreparer: vi.fn((options?: Parameters<typeof real.createHtmlPreparer>[0]) => {
+      const preparer = real.createHtmlPreparer({ deadlineMs: 60_000, ...options });
+      const close = preparer.close.bind(preparer);
+      preparer.close = vi.fn(close);
+      made.preparers.push(preparer);
+      return preparer;
+    }),
+  };
+});
 
 let container: StartedPostgreSqlContainer;
 let connectionString: string;
 const harnesses: TestHarness[] = [];
+
+/** The blob store the harness stands in for: what blob:stat sizes and blob:get hands back, by sha256. */
+const BLOBS: Record<string, Uint8Array> = { ['a'.repeat(64)]: new Uint8Array([0]) };
+const blobOf = (input: unknown): Uint8Array | undefined => BLOBS[(input as { sha256: string }).sha256];
 
 async function makeHarness(
   config: Parameters<typeof createAttachmentsPlugin>[0] = {},
@@ -29,12 +54,15 @@ async function makeHarness(
     // the git path (workspace:apply/read) is replaced by the blob:* store.
     services: {
       'blob:put': async () => ({ sha256: 'a'.repeat(64), size: 0 }),
-      'blob:get': async () => ({ found: false }) as const,
+      'blob:get': async (_ctx: unknown, input: unknown) => {
+        const bytes = blobOf(input);
+        return bytes === undefined ? ({ found: false } as const) : { bytes };
+      },
       // D10: artifacts:publish stats the sha before it writes a row.
-      'blob:stat': async (_ctx: unknown, input: unknown) =>
-        (input as { sha256: string }).sha256 === 'a'.repeat(64)
-          ? { size: 1 }
-          : ({ found: false } as const),
+      'blob:stat': async (_ctx: unknown, input: unknown) => {
+        const bytes = blobOf(input);
+        return bytes === undefined ? ({ found: false } as const) : { size: bytes.byteLength };
+      },
       'conversations:get': async () => ({
         conversation: {
           conversationId: 'mock-conv',
@@ -75,6 +103,7 @@ afterEach(async () => {
   } finally {
     await cleanup.end().catch(() => {});
   }
+  made.preparers.length = 0;
 });
 
 afterAll(async () => {
@@ -260,6 +289,9 @@ describe('@ax/attachments artifacts:publish wiring (D10)', () => {
     await harness.close();
     expect(plugin.contentOriginUrl()).toBeUndefined();
     await expect(fetch(`${url}/`)).rejects.toThrow();
+    // The page memory is the plugin's (TASK-1287): the origin made no preparer of its own, and shutdown closed the one.
+    expect(made.preparers).toHaveLength(1);
+    expect(made.preparers[0]!.close).toHaveBeenCalledTimes(1);
   });
 
   it('with no content origin configured, no listener starts and minting is unavailable', async () => {
@@ -286,8 +318,88 @@ describe('@ax/attachments artifacts:publish wiring (D10)', () => {
       });
       await expect(makeHarness({}, plugin)).rejects.toThrow();
       expect(plugin.contentOriginUrl()).toBeUndefined();
+      // ...the page memory included (TASK-1287): it was made before the origin, and the failed init closed it.
+      expect(made.preparers).toHaveLength(1);
+      expect(made.preparers[0]!.close).toHaveBeenCalledTimes(1);
     } finally {
       await new Promise<void>((r) => blocker.close(() => r()));
     }
+  });
+});
+
+describe('@ax/attachments download copies on the plugin\'s page memory (TASK-1287)', () => {
+  // artifacts:read with `purpose: 'download'` answers a web page with its guard-page copy, made on the plugin's own
+  // page memory: the one the content origin is given for /v/ and /d/ when there is one, and there all the same when
+  // there is not (`ax serve` without a content origin, where Download all is the only way to take artifacts away).
+  const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
+  const PAGE_SHA = 'c'.repeat(64);
+  const PNG_SHA = 'd'.repeat(64);
+  const CSV_SHA = 'e'.repeat(64);
+  BLOBS[PAGE_SHA] = enc('<!doctype html><title>Q3</title><p>EMEA 1&amp;2</p>');
+  BLOBS[PNG_SHA] = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1]);
+  BLOBS[CSV_SHA] = enc('region,pipeline\n"<b>EMEA</b>",1&2\n');
+  const same = (a: Uint8Array, b: Uint8Array): boolean => Buffer.from(a).equals(Buffer.from(b));
+
+  async function publishFrom(harness: TestHarness, sha256: string, sourcePath: string): Promise<string> {
+    const out = await harness.bus.call<unknown, { artifactId: string }>('artifacts:publish', harness.ctx(), {
+      conversationId: 'c-1',
+      sha256,
+      sourcePath,
+      title: 'Q3 report',
+    });
+    return out.artifactId;
+  }
+  const read = (harness: TestHarness, input: Record<string, unknown>) =>
+    harness.bus.call<unknown, ArtifactsReadOutput>('artifacts:read', harness.ctx(), input);
+
+  it('with no content origin, a web page is still its copy on purpose download; other files and a plain read are the stored bytes; shutdown closes the memory', async () => {
+    const plugin = createAttachmentsPlugin();
+    const harness = await makeHarness({}, plugin);
+    expect(plugin.contentOriginUrl()).toBeUndefined();
+
+    const page = await publishFrom(harness, PAGE_SHA, 'site/q3.html');
+    const copy = await read(harness, { artifactId: page, purpose: 'download' });
+    expect(expectDownloadCopy(copy.bytes)).toContain('<p>EMEA 1&amp;2</p>');
+    expect(copy).toMatchObject({ mediaType: 'text/html', preview: 'html', filename: 'Q3 report.html', version: 1 });
+    expect(copy.sizeBytes).toBe(copy.bytes.byteLength);
+    expect(same((await read(harness, { artifactId: page })).bytes, BLOBS[PAGE_SHA]!)).toBe(true);
+    for (const [sha256, sourcePath] of [
+      [PNG_SHA, 'img/chart.png'],
+      [CSV_SHA, 'data/rows.csv'],
+    ] as const) {
+      const id = await publishFrom(harness, sha256, sourcePath);
+      expect(same((await read(harness, { artifactId: id, purpose: 'download' })).bytes, BLOBS[sha256]!), sourcePath).toBe(true);
+    }
+
+    // One page memory, and one preparer in it; the plugin's shutdown closes it.
+    expect(made.preparers).toHaveLength(1);
+    await harness.close();
+    expect(made.preparers[0]!.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('with a content origin, /d/ and artifacts:read hand out the same copy from the one memory, which the origin did not make and does not close', async () => {
+    const plugin = createAttachmentsPlugin({
+      contentOrigin: { host: '127.0.0.1', port: 0, frameAncestors: ['http://localhost:9090'] },
+    });
+    const harness = await makeHarness({}, plugin);
+    const page = await publishFrom(harness, PAGE_SHA, 'site/q3.html');
+    const copy = await read(harness, { artifactId: page, purpose: 'download' });
+
+    const { url } = await harness.bus.call<unknown, { url: string }>('artifacts:mint-view-token', harness.ctx(), {
+      artifactId: page,
+      version: 1,
+      purpose: 'download',
+    });
+    const r = await fetch(url);
+    expect(r.status).toBe(200);
+    expect(r.headers.get('content-disposition')).toBe('attachment; filename="Q3 report.html"');
+    expect(same(new Uint8Array(await r.arrayBuffer()), copy.bytes)).toBe(true);
+
+    // The origin prepares on the plugin's memory: no preparer of its own.
+    expect(made.preparers).toHaveLength(1);
+    const origin = plugin.contentOriginUrl();
+    await harness.close();
+    await expect(fetch(`${origin}/`)).rejects.toThrow();
+    expect(made.preparers[0]!.close).toHaveBeenCalledTimes(1);
   });
 });

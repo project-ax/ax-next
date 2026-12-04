@@ -23,7 +23,7 @@
  * button, not inside it.
  */
 import { ShieldCheck } from 'lucide-react';
-import { formatTimestamp, KeyValueList, Notice, Stack, StatusBadge } from '@project-ax/ui';
+import { formatTimestamp, KeyValueList, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { directoryHost, type DirectoryAuth, type DirectoryEntry } from '@/lib/connector-directory';
 import { SheetRow } from './SettingsLayout';
@@ -70,7 +70,7 @@ function ProofLine({ entry }: { entry: DirectoryEntry }) {
       <span data-testid="directory-proof-domain" className="flex items-center gap-1">
         <ShieldCheck aria-hidden="true" className="text-primary" />
         <span className="min-w-0">{`Published by ${entry.publisher}`}</span>
-        <span className="sr-only">{' (verified)'}</span>
+        <Text inline visuallyHidden>{' (verified)'}</Text>
       </span>
     );
   }
@@ -134,7 +134,7 @@ export function DirectoryListingRow({
               { label: 'Listing', value: listingLine(entry) },
             ]}
           />
-          {entry.deprecated && <p className="text-sm text-muted-foreground">{DEPRECATED_NOTE}</p>}
+          {entry.deprecated && <Text role="meta">{DEPRECATED_NOTE}</Text>}
           <Notice tone="info">{TRUST_NOTE}</Notice>
           <div className="flex flex-wrap items-center justify-end gap-2">
             {added ? (

@@ -24,4 +24,8 @@ describe('SSR', () => {
     expect(out.length).toBeGreaterThan(50);
     for (const html of out) expect(html).not.toContain('style=');
   });
+  it('visuallyHidden renders the bare ax-sr-only class on the server', () => {
+    expect(renderToString(<Text visuallyHidden>x</Text>)).toBe('<p class="ax-sr-only">x</p>');
+    expect(renderToString(<Heading visuallyHidden>x</Heading>)).toBe('<h2 class="ax-sr-only">x</h2>');
+  });
 });

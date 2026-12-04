@@ -9,6 +9,7 @@ import { isShareCode, visualPathFor } from '@ax/ipc-protocol';
 import { publishArtifact } from '../handlers.js';
 import { ARTIFACTS_AUGMENT_HOOK, createArtifactsAugmentHandler } from './augment.js';
 import { can, isAgentMember, roleFor, type ArtifactAction } from './access.js';
+import type { DownloadCopy } from './content-origin.js';
 import { describeMediaType, downloadFilename, mediaTypeForPath } from './media.js';
 import type { ArtifactRow, ArtifactStore, VersionRow } from './store.js';
 import { newShareCode } from './share-code.js';
@@ -63,13 +64,22 @@ export interface ArtifactHookDeps {
   bus: HookBus;
 }
 
+/** What `artifacts:read` needs on top: a way to make a web page's download copy. No other hook is given it. */
+export interface ArtifactReadDeps extends ArtifactHookDeps {
+  /**
+   * content-origin.ts `downloadCopy`, on the plugin's page memory (the one its content origin is given, so a page is
+   * prepared once per form whoever asks, and refused once). The page is named by its version's content hash.
+   */
+  downloadCopy: (page: { bytes: Uint8Array; contentKey: string; filename: string }) => Promise<DownloadCopy>;
+}
+
 /** Optional: without it the share page says "an agent". */
 export const AGENT_DISPLAY_NAME_HOOK = 'agents:get-display-name';
 export const AGENT_DISPLAY_NAME_DEGRADATION = "the share page says 'an agent'";
 
 function fail(
   hookName: string,
-  code: 'not-found' | 'invalid-payload' | 'conflict' | 'unavailable',
+  code: 'not-found' | 'invalid-payload' | 'conflict' | 'unavailable' | 'refused',
   message: string): PluginError {
   return new PluginError({ code, plugin: PLUGIN_NAME, hookName, message });
 }
@@ -241,21 +251,25 @@ export function createArtifactsGetHandler(deps: ArtifactHookDeps) {
 /**
  * `artifacts:read` — one version's bytes. By id: any retained version, the
  * current one by default; a pruned version is not-found. By share code: the
- * current version only.
+ * current version only. By id with `purpose: 'download'`: what a person takes
+ * away as a file, which for a web page is its guard-page copy (TASK-1287).
  */
-export function createArtifactsReadHandler(deps: ArtifactHookDeps) {
+export function createArtifactsReadHandler(deps: ArtifactReadDeps) {
   const hookName = 'artifacts:read';
   return async (ctx: AgentContext, input: ArtifactsReadInput): Promise<ArtifactsReadOutput> => {
-    const raw = input as { artifactId?: unknown; version?: unknown; shareCode?: unknown };
+    const raw = input as { artifactId?: unknown; version?: unknown; shareCode?: unknown; purpose?: unknown };
     let head: ArtifactRow;
     let version: VersionRow | null;
     if ('shareCode' in raw) {
-      if (raw.version !== undefined || raw.artifactId !== undefined) {
+      if (raw.version !== undefined || raw.artifactId !== undefined || raw.purpose !== undefined) {
         throw fail(hookName, 'invalid-payload', 'a share code reads the current version and takes nothing else');
       }
       head = await headFor(deps, ctx, hookName, { shareCode: raw.shareCode }, () => 'view-current');
       version = head.current;
     } else {
+      if (raw.purpose !== undefined && raw.purpose !== 'download') {
+        throw fail(hookName, 'invalid-payload', "purpose must be 'download' when it is given");
+      }
       const wanted = raw.version;
       if (wanted !== undefined && !isVersion(wanted)) {
         throw fail(hookName, 'invalid-payload', 'version must be a positive integer');
@@ -272,14 +286,30 @@ export function createArtifactsReadHandler(deps: ArtifactHookDeps) {
 
     const got = await deps.bus.call<{ sha256: string }, BlobGetOutput>('blob:get', ctx, { sha256: version.sha256 });
     if ('found' in got && got.found === false) throw notFound(hookName);
-    const bytes = (got as { bytes: Uint8Array }).bytes;
+    let bytes = (got as { bytes: Uint8Array }).bytes;
     const described = describeMediaType(version.mediaType);
+    const filename = downloadFilename(head.title, described.extension);
+    // A web page a person takes away is never its stored bytes, which would run as the agent wrote them once opened
+    // from disk: it is its guard-page copy, as `/d/` sends it. A page that can't be made into one is an error, never
+    // a fallback to the bytes, and says only whose the refusal is: the page's (asking again soon gets the same answer)
+    // or the moment's (the host is busy: asking again may work). The reason itself goes no further.
+    if (raw.purpose === 'download' && described.preview === 'html') {
+      const copy = await deps.downloadCopy({ bytes, contentKey: version.sha256, filename });
+      if (!copy.ok) {
+        // Nothing tells the person at click time, so this is the trace. Codes only: no id, title or path.
+        ctx.logger.warn('artifacts_read_download_refused', { code: copy.refusal, kind: copy.kind });
+        throw copy.kind === 'page'
+          ? fail(hookName, 'refused', 'this page cannot be handed out as a file')
+          : fail(hookName, 'unavailable', 'try again in a moment');
+      }
+      bytes = copy.bytes;
+    }
     return {
       bytes,
       mediaType: version.mediaType,
       preview: described.preview,
       sizeBytes: bytes.byteLength,
-      filename: downloadFilename(head.title, described.extension),
+      filename,
       version: version.version,
     };
   };
@@ -482,8 +512,9 @@ export const ARTIFACT_HOOKS = [
   ARTIFACTS_AUGMENT_HOOK,
 ] as const;
 
-/** Register every hook in ARTIFACT_HOOKS, each with its `returns` schema. */
-export function registerArtifactHooks(bus: HookBus, plugin: string, deps: ArtifactHookDeps): void {
+/** Register every hook in ARTIFACT_HOOKS, each with its `returns` schema. Only `artifacts:read` gets `downloadCopy`. */
+export function registerArtifactHooks(bus: HookBus, plugin: string, readDeps: ArtifactReadDeps): void {
+  const { downloadCopy: _onlyForRead, ...deps } = readDeps;
   bus.registerService('artifacts:publish', plugin, createArtifactsPublishHandler(deps), {
     returns: ArtifactsPublishOutputSchema,
   });
@@ -493,7 +524,7 @@ export function registerArtifactHooks(bus: HookBus, plugin: string, deps: Artifa
   bus.registerService('artifacts:get', plugin, createArtifactsGetHandler(deps), {
     returns: ArtifactsGetOutputSchema,
   });
-  bus.registerService('artifacts:read', plugin, createArtifactsReadHandler(deps), {
+  bus.registerService('artifacts:read', plugin, createArtifactsReadHandler(readDeps), {
     returns: ArtifactsReadOutputSchema,
   });
   bus.registerService('artifacts:rename', plugin, createArtifactsRenameHandler(deps), {

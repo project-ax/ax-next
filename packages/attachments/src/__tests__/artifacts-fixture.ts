@@ -4,14 +4,28 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testconta
 import { Kysely, PostgresDialect } from 'kysely';
 import pg from 'pg';
 import { HookBus, PluginError, makeAgentContext } from '@ax/core';
+import { prepareArtifactHtml, type HtmlPreparer } from '@ax/frame-guard';
 import { runAttachmentsMigration, type AttachmentsDatabase } from '../migrations.js';
 import { finishArtifactsMigration } from '../artifacts/migrations.js';
 import { createArtifactStore, type ArtifactStore } from '../artifacts/store.js';
+import { createHtmlPages, downloadCopy } from '../artifacts/content-origin.js';
 import { registerArtifactHooks } from '../artifacts/handlers.js';
 
 // Shared by artifacts-hooks.test.ts and artifacts-augment.test.ts: real
 // Postgres, the real artifact hooks on a bare bus, and stubs for the hooks
 // they call (conversations:get, agents:resolve, blob:stat, blob:get).
+
+/**
+ * The transform in this thread, behind the preparer's interface, with a minute of CPU: a rig makes download copies
+ * as the plugin does (`downloadCopy` on a page memory), without a worker process to start and to close.
+ */
+const inThread: HtmlPreparer = {
+  prepare: async (html) => {
+    const result = prepareArtifactHtml(html, { budgetMs: 60_000 });
+    return result.ok ? { ok: true, bytes: new TextEncoder().encode(result.html) } : result;
+  },
+  close: async () => undefined,
+};
 
 /** Who owns which conversation, and which agent it is with. */
 export const CONVERSATIONS: Record<string, { userId: string; agentId: string }> = {
@@ -118,7 +132,9 @@ export async function makeRig(): Promise<Rig> {
     return b === undefined ? { found: false } : { bytes: b };
   });
 
-  registerArtifactHooks(bus, '@ax/attachments', { artifacts, bus });
+  // The plugin's wiring: one page memory per rig, and artifacts:read's download copies made on it.
+  const pages = createHtmlPages({ preparer: inThread });
+  registerArtifactHooks(bus, '@ax/attachments', { artifacts, bus, downloadCopy: (page) => downloadCopy(pages, page) });
   return { bus, db, artifacts, outage };
 }
 

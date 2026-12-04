@@ -3,6 +3,7 @@ import { Activity, Brain, Folder, Shapes } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { CompactSurfaceContext } from '@/lib/use-compact';
 import type { GrantRow, GrantRef } from '@/lib/workspace-api';
+import { Text } from '@project-ax/ui';
 
 /**
  * What the side panel can show, each behind one of the chat header's icon
@@ -91,7 +92,7 @@ export function AgentRailContent({ panel, meta, bare = false, children }: Props)
       {!bare && (
         <div className="flex h-14 shrink-0 items-center gap-2 px-4 pr-14 lg:pr-4">
           <h2 className="text-[14px] font-semibold">{RAIL_PANELS[panel].label}</h2>
-          {meta && <span className="text-[12px] text-muted-foreground">{meta}</span>}
+          {meta && <Text role="meta" inline>{meta}</Text>}
         </div>
       )}
       <CompactSurfaceContext.Provider value={true}>

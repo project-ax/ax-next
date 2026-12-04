@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppWindow, Plus } from 'lucide-react';
 import type { AgentAppsRead, AppLink, LinkCodeResponse } from '@ax/apps-bridge-contract';
-import { AsyncState, Button as AxButton, Card, EmptyState, List, Notice } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, Card, EmptyState, List, Notice, Stack, Text } from '@project-ax/ui';
 import {
   agentAppsErrorCopy,
   agentAppsStale,
@@ -207,14 +207,14 @@ function AppsBody({
 
       {approvals.length > 0 && (
         <section aria-labelledby="apps-approvals" className="flex flex-col gap-3">
-          <div className="flex flex-col gap-0.5">
+          <Stack gap="xs">
             <h3 id="apps-approvals" className="text-[14px] font-semibold">
               Apps using this agent&apos;s sign-ins as you
             </h3>
-            <p className="text-[12.5px] text-muted-foreground">
+            <Text role="meta">
               You said yes to these. Revoke one and it stops at once.
-            </p>
-          </div>
+            </Text>
+          </Stack>
           <Card flush>
               <List label="Apps using this agent's sign-ins as you">
                 {approvals.map((ap) => (

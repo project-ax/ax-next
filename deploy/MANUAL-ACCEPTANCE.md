@@ -2032,6 +2032,9 @@ runs in **report** mode on kind, so the purge is the test's job, not this walk's
     per artifact. Click **Download all** again while the first is still
     running: it says "One download at a time, please — try again in a moment."
     (On a small set the zip may finish too fast to catch; that's fine.)
+    Open the downloaded HTML artifact from disk with the network inspector
+    open: the page shows and works, and nothing it does makes a request. The
+    zip's HTML file behaves the same.
 
 ### Acceptance criteria
 

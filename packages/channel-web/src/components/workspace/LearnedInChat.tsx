@@ -16,7 +16,7 @@ import { ChevronRight } from 'lucide-react';
  * `useConversationMemory`, owned by `AgentView` (see that hook for why).
  */
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { List, ListRow, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
+import { Inline, List, ListRow, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import type { FactMemoryStatement } from '@/lib/workspace-api';
@@ -238,7 +238,7 @@ export function LearnedInChat({
         </CollapsibleTrigger>
         {summary !== null && <p role="status" className="px-2 pb-2 text-xs text-muted-foreground">{summary}</p>}
         <CollapsibleContent className="flex flex-col gap-2 px-2 pb-2">
-          <p className="text-[12px] text-muted-foreground">{learnedHelper(agentName)}</p>
+          <Text role="meta">{learnedHelper(agentName)}</Text>
           <Body
             memory={memory}
             expanded={expanded}
@@ -397,14 +397,14 @@ function Body({
         </div>
       )}
       {extracting && (
-        <div className="flex items-center gap-2">
+        <Inline gap="sm">
           {/* No progress bar and no ETA — same rule as "Right now". */}
           <span
             aria-hidden="true"
             className="size-1.5 shrink-0 rounded-full bg-primary motion-safe:animate-pulse"
           />
           <Text role="meta">{LEARNED_EXTRACTING}</Text>
-        </div>
+        </Inline>
       )}
       {failed && <Text role="meta">{LEARNED_SAVE_FAILED}</Text>}
       {rows.length === 0 && !paused && !extracting && !failed && (

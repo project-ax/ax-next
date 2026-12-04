@@ -48,7 +48,7 @@
  */
 import { useId, useState } from 'react';
 import { ChevronRight, History } from 'lucide-react';
-import { StatusMark, StatusBadge, Text, Timeline, TimelineEntry } from '@project-ax/ui';
+import { Heading, StatusMark, StatusBadge, Text, Timeline, TimelineEntry } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
@@ -123,11 +123,11 @@ export function TaskUpdates({
   const restCount = entryCount(rest);
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-1">
-      <h2 id={headingId} className="sr-only">
+      <Heading id={headingId} visuallyHidden>
         Updates
-      </h2>
+      </Heading>
       {all.length === 0 ? (
-        <p className="text-[13px] text-muted-foreground">No check-ins yet.</p>
+        <Text role="meta">No check-ins yet.</Text>
       ) : (
         <>
           {head.length > 0 && <Entries label="Updates" items={head} now={now} links={links} />}

@@ -7,6 +7,8 @@ export type HeadingRole = 'display' | 'title' | 'heading' | 'subheading';
 export interface HeadingProps {
   role?: HeadingRole;
   id?: string;
+  /** Keep the words for screen readers only: a region's heading, or what an icon means. The element keeps its tag and `id`; its only class is `ax-sr-only`. */
+  visuallyHidden?: boolean;
   children?: ReactNode;
 }
 
@@ -19,12 +21,12 @@ const ROLE: Record<HeadingRole, string> = {
 
 const TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
 
-export function Heading({ role, id, children }: HeadingProps) {
+export function Heading({ role, id, visuallyHidden, children }: HeadingProps) {
   const level = Math.min(6, Math.max(1, Math.trunc(useContext(HeadingLevelContext))));
   const Tag = TAGS[level - 1]!;
   const resolved: HeadingRole = role ?? (level === 1 ? 'title' : level === 2 ? 'heading' : 'subheading');
   return (
-    <Tag id={id} className={cx('ax-m-none ax-text-fg', ROLE[resolved])}>
+    <Tag id={id} className={visuallyHidden ? 'ax-sr-only' : cx('ax-m-none ax-text-fg', ROLE[resolved])}>
       {children}
     </Tag>
   );

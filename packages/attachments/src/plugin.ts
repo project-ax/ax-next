@@ -21,7 +21,15 @@ import {
   createArtifactsMintViewTokenHandler,
   registerArtifactHooks,
 } from './artifacts/handlers.js';
-import { createArtifactServe, startContentOrigin, type ContentOriginHandle } from './artifacts/content-origin.js';
+import {
+  createArtifactServe,
+  createHtmlPages,
+  downloadCopy,
+  startContentOrigin,
+  type ContentOriginHandle,
+  type DownloadCopy,
+  type HtmlPages,
+} from './artifacts/content-origin.js';
 import {
   createStoreTempHandler,
   createCommitHandler,
@@ -66,6 +74,12 @@ function parsePurgedIds(payload: unknown): string[] | undefined {
 
 /** An agent id longer than this is not one. */
 const MAX_AGENT_ID = 256;
+
+/**
+ * What artifacts:read is told for a web page's download copy after shutdown (or before init), when there is no page
+ * memory to make one on: not now, the same answer a worker that could not start gives. Never the stored bytes.
+ */
+const NO_PAGE_MEMORY: DownloadCopy = { ok: false, refusal: 'worker_failed', kind: 'moment' };
 
 /**
  * The deleted agent's id from an `agents:deleted` payload (untrusted, from
@@ -131,6 +145,13 @@ function agentIdsVia(bus: HookBus, ctx: AgentContext) {
 //     (artifacts/content-origin.ts), started in init when `contentOrigin` is
 //     configured and closed in shutdown. Its signing key is random per process
 //     and never leaves memory.
+//   - The prepared-page memory (`createHtmlPages`: the HTML transform's worker,
+//     the prepared pages and the refusals) is the plugin's, made in init and
+//     closed in shutdown after the origin (TASK-1287). The content origin is
+//     given it for /v/ and /d/, and artifacts:read uses it for a web page's
+//     download copy (`purpose: 'download'`, what Download all zips), so a page
+//     is prepared, or refused, once whoever asks, and there is a memory even
+//     with no content origin (`ax serve`). Its worker starts with the first page.
 //
 // Manifest decisions (the authoritative list is the `calls:` array below —
 // this prose is a summary):
@@ -168,6 +189,7 @@ export function createAttachmentsPlugin(
 ): AttachmentsPlugin {
   let janitor: JanitorHandle | undefined;
   let contentOrigin: { handle: ContentOriginHandle; key: Uint8Array } | undefined;
+  let htmlPages: HtmlPages | undefined;
   let _store: AttachmentsStore | undefined;
   let _db: Kysely<AttachmentsDatabase> | undefined;
 
@@ -268,7 +290,15 @@ export function createAttachmentsPlugin(
         listForConversationHandler,
         { returns: AttachmentsListForConversationOutputSchema },
       );
-      registerArtifactHooks(bus, PLUGIN_NAME, { artifacts, bus });
+      // The page memory (TASK-1287): the plugin's, so artifacts:read can make a download copy with no content origin.
+      // It starts no process until its first page.
+      const pages = createHtmlPages({ logger: initCtx.logger });
+      htmlPages = pages;
+      registerArtifactHooks(bus, PLUGIN_NAME, {
+        artifacts,
+        bus,
+        downloadCopy: (page) => (htmlPages === undefined ? Promise.resolve(NO_PAGE_MEMORY) : downloadCopy(htmlPages, page)),
+      });
 
       // The content origin itself starts last (step 8): mint reads it lazily.
       bus.registerService(
@@ -363,9 +393,11 @@ export function createAttachmentsPlugin(
       });
 
       // 8) The content origin (§6.5), last, so no later init step can fail
-      //    and leave its port bound. If it cannot start, stop the janitor too:
-      //    a failed init holds nothing. The key is made here and held only in
-      //    memory: a restart retires every token in flight.
+      //    and leave its port bound. If it cannot start, stop the janitor and
+      //    close the page memory too: a failed init holds nothing. The key is
+      //    made here and held only in memory: a restart retires every token in
+      //    flight. The origin prepares on the plugin's page memory, and does not
+      //    close it.
       if (config.contentOrigin !== undefined) {
         const key = randomBytes(32);
         try {
@@ -374,11 +406,14 @@ export function createAttachmentsPlugin(
             key,
             logger: initCtx.logger,
             serve: createArtifactServe({ artifacts, bus }),
+            htmlPages: pages,
           });
           contentOrigin = { handle, key };
         } catch (err) {
           await janitor?.stop();
           janitor = undefined;
+          htmlPages = undefined;
+          await pages.close();
           throw err;
         }
       }
@@ -400,6 +435,13 @@ export function createAttachmentsPlugin(
         const { handle } = contentOrigin;
         contentOrigin = undefined;
         await handle.close();
+      }
+      // The page memory after the origin that prepares on it (TASK-1287). A download copy asked for from here on is
+      // `unavailable`, never the stored bytes.
+      if (htmlPages !== undefined) {
+        const pages = htmlPages;
+        htmlPages = undefined;
+        await pages.close();
       }
       // Drop references so a re-init doesn't pick up a stale store.
       _store = undefined;

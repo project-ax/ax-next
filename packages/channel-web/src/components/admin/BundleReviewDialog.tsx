@@ -13,7 +13,7 @@ import { decideCatalogRequest } from '@/lib/catalog';
 import { compareBundles, reconstructSkillMd, type BundleFileEntry } from '@/lib/bundle-diff';
 import { BundleDiffView } from './BundleDiffView';
 import type { CatalogRequest } from '@ax/skills';
-import { AsyncState, Notice } from '@project-ax/ui';
+import { AsyncState, Inline, Notice, Stack, Text } from '@project-ax/ui';
 
 export interface BundleReviewDialogProps {
   request: CatalogRequest;
@@ -120,7 +120,7 @@ export function BundleReviewDialog({ request, onClose, onDecided }: BundleReview
           <DialogDescription>{request.description}</DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-3">
+        <Stack gap="md">
           {!isShare ? (
             // (D10) This pointed at the Catalog tab, which TASK-125 REMOVED
             // from the nav — an instruction to visit a surface that no longer
@@ -151,13 +151,13 @@ export function BundleReviewDialog({ request, onClose, onDecided }: BundleReview
               decision is org-wide rather than about this reviewer's own
               workspace, which is the single fact a reviewer needs. */}
           {isShare && (
-            <p className="text-sm text-muted-foreground">
+            <Text role="meta">
               Approving puts this skill in your organisation's catalog, where
               anyone here can install it.
-            </p>
+            </Text>
           )}
 
-          <div className="flex justify-end gap-2">
+          <Inline gap="sm" justify="end">
             <Button variant="outline" onClick={onClose} disabled={deciding}>
               Cancel
             </Button>
@@ -168,8 +168,8 @@ export function BundleReviewDialog({ request, onClose, onDecided }: BundleReview
             <Button onClick={() => void decide('admit')} disabled={!canAdmit}>
               Approve
             </Button>
-          </div>
-        </div>
+          </Inline>
+        </Stack>
       </DialogContent>
     </Dialog>
   );

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AsyncState, ConfirmAction, Notice } from '@project-ax/ui';
+import { AsyncState, ConfirmAction, Notice, Text } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { ALWAYS_ALLOW_STILL_ASKS } from '@/components/workspace/decision-copy';
 import { routineApi, type RoutineConsent } from '@/lib/routines';
@@ -73,16 +73,16 @@ export function RoutineConsentSection({
       {consent !== null && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-sm font-medium">
+            <Text role="body-strong">
               {consent.enabled
                 ? 'Always allow for this agent'
                 : 'Ask before creating or editing tasks'}
-            </p>
-            <p className="text-sm text-muted-foreground">
+            </Text>
+            <Text role="meta">
               {consent.enabled
                 ? `${agentName} may create and edit tasks for you. ${ALWAYS_ALLOW_STILL_ASKS}`
                 : `Choose Always Allow on a request from ${agentName} to permit future creates and edits.`}
-            </p>
+            </Text>
           </div>
           {consent.enabled && (
             <ConfirmAction

@@ -17,11 +17,11 @@ export function AgentActivity({
 }) {
   const { rail, loading, error } = useAgentRail(agent.id, agent.state, busy);
   return (
-    <div className="flex flex-col gap-0.5">
+    <Stack gap="xs">
       <SectionLabel>Right now</SectionLabel>
       <RightNow agent={agent} rail={rail} loading={loading} error={error} />
       <ThisWeek rail={rail} loading={loading} error={error} />
-    </div>
+    </Stack>
   );
 }
 
@@ -154,7 +154,7 @@ function ThisWeek({
       <Card>
         <Stack gap="sm">
           {rows.map((row) => (
-            <div key={row.id} className="flex flex-col gap-0.5">
+            <Stack key={row.id} gap="xs">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-[13px]">{row.label}</span>
                 <span className="text-[13px] tabular-nums">{row.value}</span>
@@ -167,7 +167,7 @@ function ThisWeek({
               <p className="text-[11.5px] leading-relaxed text-muted-foreground">
                 {row.definition}
               </p>
-            </div>
+            </Stack>
           ))}
         </Stack>
       </Card>

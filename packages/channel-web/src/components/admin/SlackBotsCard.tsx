@@ -231,10 +231,10 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
               </TableBody>
             </Table>
             {anyFormerMember && (
-              <p className="text-[12.5px] text-muted-foreground">
+              <Text role="meta">
                 When the person who set up a bot has left, nobody can replace its Slack token any more, so it needs
                 rebuilding: disconnect it here, and a team admin of its agent can set up a new one.
-              </p>
+              </Text>
             )}
           </Stack>
         </Stack>

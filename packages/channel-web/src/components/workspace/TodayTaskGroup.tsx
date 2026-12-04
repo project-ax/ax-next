@@ -55,7 +55,7 @@
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { Button as AxButton, List, Notice, StatusMark } from '@project-ax/ui';
+import { Button as AxButton, List, Notice, StatusMark, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
@@ -234,7 +234,7 @@ export function TodayTaskGroup({
             </span>
             {/* The mark is `aria-hidden`, so the state is said here (`StatusMark`'s rule). */}
             {mark !== null && (
-              <span className="sr-only">{`, ${TASK_GROUP_LABELS[mark].toLowerCase()}`}</span>
+              <Text inline visuallyHidden>{`, ${TASK_GROUP_LABELS[mark].toLowerCase()}`}</Text>
             )}
             <span
               className="min-w-0 max-w-full truncate text-[12.5px] leading-5 text-muted-foreground"
@@ -332,9 +332,9 @@ export function TodayTaskGroup({
               </div>
             )}
             {claimed && !mayMarkDone && !markDone.confirming && (
-              <p id={whyId} className="text-[12px] text-muted-foreground">
+              <Text id={whyId} role="meta">
                 {MARK_DONE_NOT_ALLOWED}
-              </p>
+              </Text>
             )}
             {claimed && markDone.failure !== null && (
               <Notice tone={registerNoticeTone(markDone.failure.register)}>{markDone.failure.text}</Notice>

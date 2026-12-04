@@ -136,6 +136,13 @@ export type ArtifactsReadInput =
       artifactId: string;
       /** Defaults to the current version. */
       version?: number;
+      /**
+       * `'download'`: the form a person takes away as a file. For a web page that is its guard-page copy
+       * (`downloadCopy` in content-origin.ts), and a page that can't be made into one is `refused` (the page's: asking
+       * again soon gets the same answer) or `unavailable` (the host is busy just now: try again). Anything else is the
+       * stored bytes either way. Without it, the stored bytes: never hand those to a person as an HTML file.
+       */
+      purpose?: 'download';
     }
   | { shareCode: string };
 export interface ArtifactsReadOutput {

@@ -158,8 +158,8 @@ const STATUS_TONE: ReadonlyMap<StorageStatus, StatusTone> = new Map<StorageStatu
 function MyStorageBody({ storage }: { storage: MyStorage }) {
   const line = usageLine(storage.usedBytes, storage.limitBytes);
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2">
+    <Stack gap="lg">
+      <Stack gap="sm">
         <p className="text-base font-medium">{line}</p>
         <Progress className="h-1"
           aria-label="Storage used"
@@ -168,7 +168,7 @@ function MyStorageBody({ storage }: { storage: MyStorage }) {
           value={storage.limitBytes > 0 ? storage.usedBytes : 0}
           max={storage.limitBytes > 0 ? storage.limitBytes : 1}
         />
-      </div>
+      </Stack>
       <KeyValueList items={breakdownRows(storage).map((row) => ({ label: row.label, value: row.value }))} />
       {storage.status === 'near-limit' && (
         <Notice tone="warning" title={NEAR_LIMIT_TITLE}>
@@ -180,7 +180,7 @@ function MyStorageBody({ storage }: { storage: MyStorage }) {
           {FULL_BODY}
         </Notice>
       )}
-    </div>
+    </Stack>
   );
 }
 
@@ -262,9 +262,9 @@ function UnusedFilesLine() {
   const { state } = useRead<UnusedFiles>(fetchUnusedFiles, UNUSED_FILES_FAILED);
   if (state.kind === 'loading') return null;
   return (
-    <p className="text-sm text-muted-foreground">
+    <Text role="meta">
       {state.kind === 'error' ? UNUSED_FILES_FAILED : unusedFilesLine(state.data.report)}
-    </p>
+    </Text>
   );
 }
 
@@ -307,9 +307,9 @@ function EveryoneCard({ admin }: { admin: AdminStorage | null }) {
               </TableBody>
             </Table>
             {admin.ownerCount > admin.owners.length && (
-              <p className="text-sm text-muted-foreground">
+              <Text role="meta">
                 {`Showing the ${admin.owners.length.toLocaleString('en-US')} biggest of ${admin.ownerCount.toLocaleString('en-US')}.`}
-              </p>
+              </Text>
             )}
           </>
         )}

@@ -17,7 +17,7 @@
  * shadcn primitives + semantic tokens only (invariant #6). No raw colors.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Notice, StatusBadge } from '@project-ax/ui';
+import { Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { getOAuthStatus, type OAuthStatus } from '@/lib/connectors-oauth';
@@ -97,14 +97,14 @@ export function ConnectorOAuthConnect({
   function ConnectionStatus() {
     if (status === 'checking') {
       return (
-        <span className="text-sm text-muted-foreground">Checking…</span>
+        <Text role="meta" inline>Checking…</Text>
       );
     }
     if (status === 'error') {
       // M4 — a status-fetch failure must read a distinct message, not
       // "Not connected" (design §8).
       return (
-        <span className="text-sm text-muted-foreground">Couldn't check the connection — refresh to try again.</span>
+        <Text role="meta" inline>Couldn't check the connection — refresh to try again.</Text>
       );
     }
     if (status === 'connected') {
@@ -116,7 +116,7 @@ export function ConnectorOAuthConnect({
       return (
         <>
           <StatusBadge tone="danger" dot>Sign-in expired</StatusBadge>
-          <span className="text-xs text-muted-foreground">The sign-in to {serviceName} expired. Sign in again to keep it working.</span>
+          <Text role="meta" inline>The sign-in to {serviceName} expired. Sign in again to keep it working.</Text>
         </>
       );
     }
@@ -135,7 +135,7 @@ export function ConnectorOAuthConnect({
   const showConsentGate = requiresConsent && !consented;
 
   return (
-    <div className="flex flex-col gap-4">
+    <Stack gap="lg">
       {/* Status indicator */}
       <div>
         <ConnectionStatus />
@@ -153,14 +153,14 @@ export function ConnectorOAuthConnect({
 
       {/* Consent gate — blocks the Connect button until accepted */}
       {showConsentGate ? (
-        <div className="flex flex-col gap-4">
+        <Stack gap="lg">
           <Notice tone="info">
             {`Signing in lets this agent use your ${serviceName} account for everyone who uses this agent. Only people already on it are affected.`}
           </Notice>
           <div className="flex justify-end">
             <Button onClick={() => setConsented(true)}>Continue</Button>
           </div>
-        </div>
+        </Stack>
       ) : (
         <div className="flex justify-end">
           <Button
@@ -171,6 +171,6 @@ export function ConnectorOAuthConnect({
           </Button>
         </div>
       )}
-    </div>
+    </Stack>
   );
 }

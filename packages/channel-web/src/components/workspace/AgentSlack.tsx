@@ -24,7 +24,7 @@
  * leaves it there with a sentence saying nothing changed.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AsyncState, EmptyState } from '@project-ax/ui';
+import { AsyncState, EmptyState, Stack, Text } from '@project-ax/ui';
 import { logRequestFailure } from '@/lib/http';
 import { AgentSlackDms, AgentSlackDmsSwitched } from './AgentSlackDms';
 import { AgentSlackBot, AppLeftOverNote, type AgentSlackBotProps, type BotCancelled } from './AgentSlackBot';
@@ -97,7 +97,7 @@ export function AgentSlack({ agentId, agentName }: AgentSlackProps) {
   }
   if (load.status === 'failed') {
     return (
-      <div className="flex flex-col gap-3">
+      <Stack gap="md">
         {switched !== null && <AgentSlackDmsSwitched botName={switched.botName} switched={switched} />}
         <AsyncState
           status="error"
@@ -105,7 +105,7 @@ export function AgentSlack({ agentId, agentName }: AgentSlackProps) {
           loadingLabel="Loading Slack settings"
           error={{ message: "We couldn't load the Slack settings.", onRetry: read }}
         />
-      </div>
+      </Stack>
     );
   }
 
@@ -119,10 +119,10 @@ export function AgentSlack({ agentId, agentName }: AgentSlackProps) {
       // disconnect a live one too (the server says who they are). Nothing can be
       // asked for here.
       return (
-        <div className="flex flex-col gap-5">
-          <p className="text-[13px] text-muted-foreground">
+        <Stack gap="lg">
+          <Text role="meta">
             Slack isn&apos;t connected to this workspace yet. An admin can connect it in Admin settings.
-          </p>
+          </Text>
           {state.bot.state !== 'none' ? (
             <AgentSlackBot
               key={agentId}
@@ -138,7 +138,7 @@ export function AgentSlack({ agentId, agentName }: AgentSlackProps) {
             // No form to sit above here: the note stands on its own.
             leftOver !== null && <AppLeftOverNote leftOver={leftOver} />
           )}
-        </div>
+        </Stack>
       );
     case 'personal-agent':
       return (
@@ -194,7 +194,7 @@ function ReadySection({
   const { canManage, bot } = ready;
   const botChannels = ready.botChannels ?? [];
   return (
-    <div className="flex flex-col gap-5">
+    <Stack gap="lg">
       <AgentSlackBot
         agentId={agentId}
         agentName={agentName}
@@ -205,6 +205,6 @@ function ReadySection({
         {...botCallbacks}
         onChanged={onStale}
       />
-    </div>
+    </Stack>
   );
 }

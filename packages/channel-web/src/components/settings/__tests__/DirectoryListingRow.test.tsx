@@ -56,6 +56,7 @@ describe('DirectoryListingRow', () => {
     // The shield is decoration. A screen reader hears "(verified)" instead.
     expect(proof.querySelector('svg.lucide-shield-check')).toHaveAttribute('aria-hidden', 'true');
     expect(proof).toHaveTextContent(/^Published by linear\.app \(verified\)$/);
+    expect(within(proof).getByText('(verified)')).toHaveClass('ax-sr-only');
     expect(screen.queryByTestId('directory-proof-account')).toBeNull();
 
     const sheet = await openSheet('Linear');

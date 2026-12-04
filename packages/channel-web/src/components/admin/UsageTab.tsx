@@ -292,7 +292,7 @@ export function UsageTab() {
                   onSaved={() => { supersedeReads(); setOverrideUserId(null); void load('again'); }} />
               ))}
               {report.truncated && (
-                <p className="text-sm text-muted-foreground">Showing the 200 biggest users.</p>
+                <Text role="meta">Showing the 200 biggest users.</Text>
               )}
             </>
           )}
@@ -318,10 +318,10 @@ export function UsageTab() {
           }}
         />
       ) }} /></List>}
-      <p className="text-sm text-muted-foreground">
+      <Text role="meta">
         Pausing a person stops new model calls and tries to stop running tasks. A tool action they
         already approved can still finish on the host.
-      </p>
+      </Text>
       <PauseAgentsDialog
         open={pauseOpen}
         personLabel={pauseTarget?.label ?? ''}
@@ -355,10 +355,10 @@ function UsageRow({ user, limits, busy, onPause, onResume, onEditLimits }: Usage
       meta={<><span>{formatUsd(user.spendUsd)}</span> · <span>{formatCount(user.turnsLast24h)} messages</span>{subline && <> · <span>{subline}</span></>}</>}
       {...(user.status !== 'ok' ? { trailing: <StatusBadge tone={STATUS_TONE.get(user.status) ?? 'neutral'} dot>{statusLabel(user.status)}</StatusBadge> } : {})}>
       {(close) => <>
-      <p className="text-sm text-muted-foreground">{`${formatCount(user.turnsLastHour)} messages in the last hour`}</p>
-      {share !== null && <p className="text-sm text-muted-foreground">{share}</p>}
+      <Text role="meta">{`${formatCount(user.turnsLastHour)} messages in the last hour`}</Text>
+      {share !== null && <Text role="meta">{share}</Text>}
       {paused && note && <p className="break-words text-sm">{note}</p>}
-        <div className="flex justify-end gap-2">
+        <Inline gap="sm" justify="end">
           <Button
             variant="ghost"
             size="sm"
@@ -387,7 +387,7 @@ function UsageRow({ user, limits, busy, onPause, onResume, onEditLimits }: Usage
               Pause agents
             </Button>
           )}
-        </div>
+        </Inline>
       </>}
     </SheetRow>
   );

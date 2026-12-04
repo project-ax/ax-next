@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
-import { EmptyState, List, StatusBadge } from '@project-ax/ui';
+import { EmptyState, Heading, List, StatusBadge, Text } from '@project-ax/ui';
 import { SheetRow } from '../settings/SettingsLayout';
 import type { CatalogProvider } from '@/lib/models-admin';
 import { selectedInfo, type Draft } from '@/lib/models-picker';
@@ -36,7 +36,7 @@ export function SelectedModelsPane({ draft, providers, onSetDefault, onRemove }:
 
   return (
     <section aria-label="Enabled models">
-      <h2 className="sr-only">Available to users ({draft.allowed.length})</h2>
+      <Heading visuallyHidden>Available to users ({draft.allowed.length})</Heading>
       <div ref={listRef} tabIndex={-1} className="outline-none">
         {draft.allowed.length === 0 ? (
           <EmptyState title={NONE_SELECTED_TITLE} description={NONE_SELECTED_BODY} />
@@ -48,7 +48,7 @@ export function SelectedModelsPane({ draft, providers, onSetDefault, onRemove }:
           return (
             <SheetRow key={ref} title={info.label} meta={detail} trailing={<StatusBadge tone={isDefault ? 'info' : 'neutral'}>{isDefault ? 'Default' : 'Enabled'}</StatusBadge>}>
               <p className="break-all text-sm text-muted-foreground">{ref}</p>
-              <p className="text-sm text-muted-foreground">{DEFAULT_HELP}</p>
+              <Text role="meta">{DEFAULT_HELP}</Text>
               <Button type="button" variant="outline" disabled={isDefault}
                 aria-label={`Make ${info.label} the Default`} onClick={() => onSetDefault(ref)}>
                 {isDefault ? 'Default model' : 'Make default'}
