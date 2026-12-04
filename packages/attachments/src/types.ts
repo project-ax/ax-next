@@ -70,6 +70,27 @@ export interface DownloadOutput {
   displayName: string;
 }
 
+/**
+ * `attachments:download-copy` (TASK-1300): the guard-page copy of a web page the caller already holds, for a person to
+ * take away (the Files tab, a chat file chip, `/api/files`). Host-internal: not an IPC action. The hook reads nothing
+ * stored, so it checks no access: every caller runs its own first. There is deliberately no content key here: the hook
+ * hashes the bytes itself, so one page's copy, or its refusal, can never answer for other bytes.
+ */
+export interface DownloadCopyInput {
+  /** The page as stored. Untrusted (an agent's HTML, a person's upload). Over 4 MiB is refused before it is hashed. */
+  bytes: Uint8Array;
+  /**
+   * The name the copy is saved under, 1-1024 characters. Untrusted: it becomes the copy's title and its frame's,
+   * escaped, and goes nowhere else (not the log, not the cache key).
+   */
+  filename: string;
+}
+
+export interface DownloadCopyOutput {
+  /** The guard-page copy. Never the bytes the hook was given: a page that can't be copied is an error, never a fallback. */
+  bytes: Uint8Array;
+}
+
 // TASK-68 (out-of-git Part C): host-side metadata hooks.
 
 /**
@@ -127,6 +148,11 @@ export const DownloadOutputSchema = z.object({
   sizeBytes: z.number(),
   displayName: z.string(),
 }) as unknown as ZodType<DownloadOutput>;
+
+// TASK-1300: the copy rides through by reference, like DownloadOutput's bytes.
+export const DownloadCopyOutputSchema: ZodType<DownloadCopyOutput> = z.object({
+  bytes: z.instanceof(Uint8Array),
+});
 
 // TASK-68 returns contracts. Storage-agnostic: `artifactId`/`attachmentId`
 // opaque ids, `sha256` the file's own content digest (not a backend pointer).

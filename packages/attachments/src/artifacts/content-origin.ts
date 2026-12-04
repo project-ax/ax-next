@@ -372,7 +372,8 @@ export const HTML_REFUSED_BODY = "AX can't show this page safely.";
  * which limit. A download of the same page is that page guarded (its copy goes
  * through the same transform, TASK-1287), so it meets the same caps and is
  * refused alike, or all but alike (the copy is a few bytes and nodes more), and
- * the line sends nobody anywhere: there is no other way to take the page away.
+ * the line sends nobody anywhere: there is no other way to take the page away
+ * as a page.
  * The line is the preview's: a refused download itself says nothing at click
  * time (follow-up F4 in the TASK-1287 plan).
  */
@@ -621,7 +622,7 @@ export function createHtmlPages(o: HtmlPagesOptions = {}): HtmlPages {
 }
 
 /**
- * An artifact page's download copy, or why there is none. `kind` says whose the refusal is: `'page'` for a reason
+ * A web page's download copy, or why there is none. `kind` says whose the refusal is: `'page'` for a reason
  * remembered at all, for good or for a minute (asking again while it is remembered gets the same answer, so waiting
  * on it is no use), `'moment'` only for one about the moment and never remembered (the host busy, a worker that can't
  * be started): asking again may work.
@@ -629,9 +630,9 @@ export function createHtmlPages(o: HtmlPagesOptions = {}): HtmlPages {
 export type DownloadCopy = { ok: true; bytes: Buffer } | { ok: false; refusal: RefusalCode; kind: 'page' | 'moment' };
 
 /**
- * The one definition of an artifact page's download form (TASK-1287): `/d/` and `artifacts:read` both come here. A
- * page that can't be made into a copy is refused, never handed out as it was: its size and its refusal are the
- * author's to choose.
+ * The one definition of a web page's download form (TASK-1287): `/d/`, `artifacts:read` and `attachments:download-copy`
+ * (TASK-1300: the Files tab, chat file chips and `/api/files`) all come here. A page that can't be made into a copy is
+ * refused, never handed out as it was: its size and its refusal are the author's to choose.
  */
 export async function downloadCopy(pages: HtmlPages, page: PageBytes & { filename: string }): Promise<DownloadCopy> {
   const prepared = await pages.prepare(page, 'download');

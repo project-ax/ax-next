@@ -3,7 +3,9 @@ import {
   PostgreSqlContainer,
   type StartedPostgreSqlContainer,
 } from '@testcontainers/postgresql';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
+import type { HtmlPreparer } from '@ax/frame-guard';
 import { sql, type Kysely } from 'kysely';
 import {
   createTestHarness,
@@ -19,8 +21,9 @@ import { expectDownloadCopy } from './download-copy-reader.js';
 // Every HTML preparer the plugin's code makes is watched (TASK-1287): how many there are (the plugin's page memory
 // makes one, and a content origin given that memory makes none of its own), and whether each was closed. Each is the
 // real worker-process preparer, with a minute's deadline instead of six seconds: a worker starting up on a CI runner
-// busy with other packages' tests must not turn a one-line page into a refusal.
-const made = vi.hoisted(() => ({ preparers: [] as Array<{ close: () => Promise<void> }> }));
+// busy with other packages' tests must not turn a one-line page into a refusal. A test can spy on `prepare` too, to
+// count the pages that reached the worker.
+const made = vi.hoisted(() => ({ preparers: [] as HtmlPreparer[] }));
 vi.mock('@ax/frame-guard', async (importOriginal) => {
   const real = await importOriginal<typeof import('@ax/frame-guard')>();
   return {
@@ -120,6 +123,8 @@ describe('@ax/attachments plugin manifest', () => {
       'attachments:commit',
       'attachments:download',
       'attachments:list-for-conversation',
+      // TASK-1300: a web page's guard-page copy, for bytes the caller already holds.
+      'attachments:download-copy',
       'artifacts:publish',
       'artifacts:list',
       'artifacts:get',
@@ -401,5 +406,42 @@ describe('@ax/attachments download copies on the plugin\'s page memory (TASK-128
     await harness.close();
     await expect(fetch(`${origin}/`)).rejects.toThrow();
     expect(made.preparers[0]!.close).toHaveBeenCalledTimes(1);
+  });
+
+  // TASK-1300: attachments:download-copy makes its copies on the same memory, for a page whose bytes the caller already
+  // holds. This page is stored under its real sha256, as the blob store keys bytes, so an artifact read and the same
+  // bytes through the hook can be one cache entry (the 'c'.repeat(64) keys above never could).
+  const SHARED_PAGE = enc('<!doctype html><title>Q3</title><p>shared by both doors</p>');
+  const SHARED_SHA = createHash('sha256').update(SHARED_PAGE).digest('hex');
+  BLOBS[SHARED_SHA] = SHARED_PAGE;
+  const copyThroughHook = (harness: TestHarness, input: unknown) =>
+    harness.bus.call<unknown, { bytes: Uint8Array }>('attachments:download-copy', harness.ctx(), input);
+
+  it('attachments:download-copy hands out the same copy as artifacts:read for the same page and name, prepared once on the one memory', async () => {
+    const harness = await makeHarness();
+    expect(made.preparers).toHaveLength(1);
+    const prepare = vi.spyOn(made.preparers[0]!, 'prepare');
+
+    const artifactId = await publishFrom(harness, SHARED_SHA, 'site/q3.html');
+    const viaRead = await read(harness, { artifactId, purpose: 'download' });
+    const viaHook = await copyThroughHook(harness, { bytes: SHARED_PAGE, filename: 'Q3 report.html' });
+    expect(expectDownloadCopy(viaHook.bytes)).toContain('<p>shared by both doors</p>');
+    expect(same(viaHook.bytes, viaRead.bytes)).toBe(true);
+    // One memory, one preparer, and the page reached it once: the hook's copy came from what artifacts:read prepared.
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(made.preparers).toHaveLength(1);
+  });
+
+  it('after shutdown, attachments:download-copy answers unavailable, never the bytes', async () => {
+    const plugin = createAttachmentsPlugin();
+    const harness = await makeHarness({}, plugin);
+    // Shutdown is idempotent, so the harness's own close afterwards is safe.
+    await plugin.shutdown!();
+    expect(made.preparers[0]!.close).toHaveBeenCalledTimes(1);
+    await expect(copyThroughHook(harness, { bytes: SHARED_PAGE, filename: 'Q3 report.html' })).rejects.toMatchObject({
+      code: 'unavailable',
+      plugin: '@ax/attachments',
+      hookName: 'attachments:download-copy',
+    });
   });
 });

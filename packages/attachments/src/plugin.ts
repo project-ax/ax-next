@@ -36,6 +36,7 @@ import {
   createDownloadHandler,
   createListForConversationHandler,
 } from './handlers.js';
+import { DOWNLOAD_COPY_HOOK, registerDownloadCopyHook, type DownloadCopyHookDeps } from './download-copy.js';
 import { startJanitor, type JanitorHandle } from './janitor.js';
 import {
   type AttachmentsConfig,
@@ -76,8 +77,9 @@ function parsePurgedIds(payload: unknown): string[] | undefined {
 const MAX_AGENT_ID = 256;
 
 /**
- * What artifacts:read is told for a web page's download copy after shutdown (or before init), when there is no page
- * memory to make one on: not now, the same answer a worker that could not start gives. Never the stored bytes.
+ * What artifacts:read and attachments:download-copy are told for a web page's download copy after shutdown (or before
+ * init), when there is no page memory to make one on: not now, the same answer a worker that could not start gives.
+ * Never the stored bytes.
  */
 const NO_PAGE_MEMORY: DownloadCopy = { ok: false, refusal: 'worker_failed', kind: 'moment' };
 
@@ -130,6 +132,12 @@ function agentIdsVia(bus: HookBus, ctx: AgentContext) {
 //   - attachments:commit       (caller: POST /api/chat/messages handler)
 //   - attachments:download     (callers: GET /api/files; future Slack plugin)
 //   - attachments:list-for-conversation (caller: ipc-core `attachments.list`)
+//   - attachments:download-copy (TASK-1300; callers: channel-web's Files tab
+//     and chat file-chip downloads, and GET /api/files): the guard-page copy
+//     of a web page whose bytes the caller already holds (download-copy.ts).
+//     Host-internal, not an IPC action. It reads nothing stored, so it checks
+//     no access (each caller runs its own first), and it keys the page by its
+//     own hash of the bytes, never by one the caller sends.
 //   - artifacts:publish / list / get / read / rename / restore / delete: the
 //     artifact owner hooks (caller of publish: ipc-core `artifact.publish`,
 //     for the agent's artifact_publish tool). Every one runs the single
@@ -148,10 +156,12 @@ function agentIdsVia(bus: HookBus, ctx: AgentContext) {
 //   - The prepared-page memory (`createHtmlPages`: the HTML transform's worker,
 //     the prepared pages and the refusals) is the plugin's, made in init and
 //     closed in shutdown after the origin (TASK-1287). The content origin is
-//     given it for /v/ and /d/, and artifacts:read uses it for a web page's
-//     download copy (`purpose: 'download'`, what Download all zips), so a page
-//     is prepared, or refused, once whoever asks, and there is a memory even
-//     with no content origin (`ax serve`). Its worker starts with the first page.
+//     given it for /v/ and /d/, artifacts:read uses it for a web page's
+//     download copy (`purpose: 'download'`, what Download all zips), and
+//     attachments:download-copy uses the same memory, through the same closure
+//     (TASK-1300), so a page is prepared, or refused, once whoever asks, and
+//     there is a memory even with no content origin (`ax serve`). Its worker
+//     starts with the first page.
 //
 // Manifest decisions (the authoritative list is the `calls:` array below —
 // this prose is a summary):
@@ -205,6 +215,8 @@ export function createAttachmentsPlugin(
         // attachments.list action drives. artifact.publish drives
         // artifacts:publish, one of ARTIFACT_HOOKS.
         'attachments:list-for-conversation',
+        // TASK-1300: a web page's guard-page copy, for bytes the caller holds.
+        DOWNLOAD_COPY_HOOK,
         ...ARTIFACT_HOOKS,
         MINT_VIEW_TOKEN_HOOK,
       ],
@@ -291,14 +303,14 @@ export function createAttachmentsPlugin(
         { returns: AttachmentsListForConversationOutputSchema },
       );
       // The page memory (TASK-1287): the plugin's, so artifacts:read can make a download copy with no content origin.
-      // It starts no process until its first page.
+      // It starts no process until its first page. One closure makes every download copy on it: artifacts:read's and
+      // attachments:download-copy's (TASK-1300), so the two share one memory and one answer once it is closed.
       const pages = createHtmlPages({ logger: initCtx.logger });
       htmlPages = pages;
-      registerArtifactHooks(bus, PLUGIN_NAME, {
-        artifacts,
-        bus,
-        downloadCopy: (page) => (htmlPages === undefined ? Promise.resolve(NO_PAGE_MEMORY) : downloadCopy(htmlPages, page)),
-      });
+      const copyOnPluginMemory: DownloadCopyHookDeps['downloadCopy'] = (page) =>
+        htmlPages === undefined ? Promise.resolve(NO_PAGE_MEMORY) : downloadCopy(htmlPages, page);
+      registerArtifactHooks(bus, PLUGIN_NAME, { artifacts, bus, downloadCopy: copyOnPluginMemory });
+      registerDownloadCopyHook(bus, PLUGIN_NAME, { downloadCopy: copyOnPluginMemory });
 
       // The content origin itself starts last (step 8): mint reads it lazily.
       bus.registerService(
