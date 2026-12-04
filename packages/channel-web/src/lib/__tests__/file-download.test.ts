@@ -201,11 +201,17 @@ describe('downloadFailureMessage', () => {
   });
 
   it('gives each outcome its own sentence', () => {
-    const byStatus = [413, 404, 409, 503, 500].map((s) =>
+    const byStatus = [413, 404, 409, 422, 503, 500].map((s) =>
       downloadFailureMessage(new HttpError('/x', s), AGENT),
     );
     byStatus.push(downloadFailureMessage(new TypeError('Failed to fetch'), AGENT));
-    expect(new Set(byStatus).size).toBe(6);
+    expect(new Set(byStatus).size).toBe(7);
+  });
+
+  it('a 422 says the page could not be copied safely, and that nothing was saved', () => {
+    expect(downloadFailureMessage(new HttpError('/x', 422), AGENT)).toBe(
+      `We couldn’t make a safe copy of this page, so nothing was saved. Ask ${AGENT} for a simpler version, or for a PDF.`,
+    );
   });
 
   it('a 409 says the file changed while we were getting it, and to try again', () => {

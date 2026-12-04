@@ -146,7 +146,9 @@ export function GeneratedFileChip({ file, conversationId, recheckKey }: {
         ? 'This file is no longer available to download.'
         : status === 413
           ? 'This file is too big for us to download. Ask the agent for a smaller copy, or to split it up.'
-          : status === 403
+          : status === 422
+            ? 'We could not make a safe copy of this page to download. Ask the agent for a simpler version, or for a PDF.'
+            : status === 403
             ? 'This account does not have access to that file.'
             : 'We could not download this file just now. Try again.');
     } finally {

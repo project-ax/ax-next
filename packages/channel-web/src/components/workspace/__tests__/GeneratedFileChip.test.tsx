@@ -282,6 +282,20 @@ describe('GeneratedFileChip', () => {
       expect(warn).toHaveBeenCalledWith(`[file chip download] ${DOWNLOAD_URL} → 413`);
     });
 
+    it.each(['agent file', 'attachment id'])('says a page could not be made safe on a 422 (%s)', async (kind) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      onTestFinished(() => warn.mockRestore());
+      vi.stubGlobal('fetch', kind === 'agent file'
+        ? chipFetch({ download: async () => new Response('{"error":"page-refused"}', { status: 422 }) })
+        : vi.fn(async () => new Response('{"error":"page-refused"}', { status: 422 })));
+      render(<GeneratedFileChip file={kind === 'agent file' ? agentFile : file} conversationId="c1" />);
+      fireEvent.click(screen.getByRole('button'));
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(
+        'We could not make a safe copy of this page to download. Ask the agent for a simpler version, or for a PDF.'));
+      expect(saveFromUrl).not.toHaveBeenCalled();
+      expect(saveBlob).not.toHaveBeenCalled();
+    });
+
     it('shows the generic error, not a crash, when the key cannot be put in a URL', async () => {
       // A lone surrogate makes encodeURIComponent throw. It must not take the
       // render down, and it must not reach the network: not for the click, and
