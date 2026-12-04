@@ -109,8 +109,9 @@ interface SidebarBodyProps {
   children: ReactNode;
 }
 
-// A slot renders when it holds something React would draw (not undefined, null or a boolean).
-const present = (node: ReactNode): boolean => node !== undefined && node !== null && typeof node !== 'boolean';
+// A slot renders when it holds something React would draw (not undefined, null, a boolean or ''), so an empty slot
+// leaves no padded row behind.
+const present = (node: ReactNode): boolean => node !== undefined && node !== null && node !== '' && typeof node !== 'boolean';
 
 // Everything inside the outer element (the aside, or the drawer's fill). Not exported.
 function SidebarBody({ label, mode, header, control, footer, children }: SidebarBodyProps) {

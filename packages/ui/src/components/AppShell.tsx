@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { Menu } from 'lucide-react';
-import { useContext, type ReactNode } from 'react';
+import { useContext, useRef, type ReactNode } from 'react';
 import { ButtonBase } from '../internal/ButtonBase.js';
 import { ShellContext, type ShellState } from '../internal/shell.js';
 
@@ -49,15 +49,6 @@ const FRAME_STATE: Record<Mode, ShellState> = {
 };
 const DRAWER_STATE: ShellState = { compact: true, inDrawer: true };
 
-// On open, focus the drawer itself (announced by its name) rather than its first control. With a header that holds no
-// control (the workspace's brand mark) the first control is Close, an IconButton: focusing it would pop its tooltip on
-// every open, and the first Escape would dismiss only the tooltip. Tab still reaches Close and the nav from here.
-// The event fires on the dialog element (Radix's focus scope), so currentTarget is the drawer.
-function focusDrawer(e: Event) {
-  e.preventDefault();
-  if (e.currentTarget instanceof HTMLElement) e.currentTarget.focus();
-}
-
 /**
  * The app frame: the canvas, the sidebar column and the one `<main>` around the page.
  *
@@ -71,6 +62,15 @@ function focusDrawer(e: Event) {
  */
 export function AppShell({ sidebar, compact = false, navOpen, onNavOpenChange, navLabel, children }: AppShellProps) {
   const mode: Mode = compact ? 'compact' : 'desktop';
+  const drawerRef = useRef<HTMLDivElement>(null);
+  // On open, focus the drawer itself (announced by its name) rather than its first control. With a header that holds
+  // no control (the workspace's brand mark) the first control is Close, an IconButton: focusing it would pop its
+  // tooltip on every open, and the first Escape would dismiss only the tooltip. Tab still reaches Close and the nav
+  // from here. Through a ref, so it doesn't depend on which element Radix dispatches the event on.
+  const focusDrawer = (e: Event) => {
+    e.preventDefault();
+    drawerRef.current?.focus();
+  };
   // Radix's props are plain optionals, and exactOptionalPropertyTypes rejects an explicit undefined.
   const dialogState = {
     ...(navOpen === undefined ? {} : { open: navOpen }),
@@ -85,7 +85,12 @@ export function AppShell({ sidebar, compact = false, navOpen, onNavOpenChange, n
             <Dialog.Portal>
               <Dialog.Overlay className={OVERLAY} />
               {/* No description, on purpose: Radix warns unless told so. */}
-              <Dialog.Content className={DRAWER} aria-describedby={undefined} onOpenAutoFocus={focusDrawer}>
+              <Dialog.Content
+                ref={drawerRef}
+                className={DRAWER}
+                aria-describedby={undefined}
+                onOpenAutoFocus={focusDrawer}
+              >
                 <Dialog.Title className="ax-sr-only">{navLabel}</Dialog.Title>
                 <ShellContext.Provider value={DRAWER_STATE}>{sidebar}</ShellContext.Provider>
               </Dialog.Content>
