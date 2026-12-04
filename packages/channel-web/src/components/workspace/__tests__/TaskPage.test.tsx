@@ -2732,7 +2732,9 @@ describe('TaskPage: finishing a task (TASK-950)', () => {
     const tip = await screen.findByRole('tooltip');
     expect(tip).toHaveTextContent('More actions');
     expect(tip).toHaveTextContent('Done. Only someone who manages this agent’s tasks can reopen or copy it.');
+    expect(more).toHaveAttribute('aria-disabled', 'true');
     fireEvent.keyDown(more, { key: 'ArrowDown' });
+    fireEvent.pointerDown(more, { button: 0, ctrlKey: false, pointerType: 'mouse' });
     fireEvent.click(more);
     expect(screen.queryByRole('menu')).toBeNull();
   });

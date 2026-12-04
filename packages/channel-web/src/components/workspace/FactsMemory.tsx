@@ -1,13 +1,11 @@
 import { useContext, useEffect, useRef, useState } from 'react';
-import { AsyncState, Card, EmptyState, formatTimestamp, Inline, Notice, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { AsyncState, Card, EmptyState, formatTimestamp, IconButton, Inline, Menu, MenuGroup, MenuItem, Notice, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
 import {
   Field,
   FieldGroup,
   FieldLabel,
 } from '@/components/ui/field';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { MoreHorizontal, Search } from 'lucide-react';
 import { MemoryFixesContext } from '@/lib/use-conversation-memory';
 import { Switch } from '@/components/ui/switch';
@@ -48,8 +46,6 @@ import {
   MEMORY_SHARED_BADGE_HINT,
   MEMORY_KIND_PREFERENCE,
   memoryListFooter,
-  memoryFixLabel,
-  memoryForgetLabel,
   memoryReplacedBy,
   memorySubjectText,
   memorySlotText,
@@ -285,31 +281,15 @@ function MemoryActions({ row, onFix, onForget }: {
   onFix: (row: FactMemoryStatement) => void;
   onForget: (row: FactMemoryStatement) => void;
 }) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  const selection = useRef<((row: FactMemoryStatement) => void) | null>(null);
-  // Open the dialog after the menu's focus scope closes. Cancel can then
-  // return to the persistent trigger rather than an unmounted menu item.
+  // Menu runs the choice once it has closed and focus is back on the trigger, so Cancel in the dialog returns here.
+  // The group is named by the memory it acts on (the items used to carry that in their own labels).
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button ref={trigger} type="button" variant="ghost" size="icon" className="size-11 md:size-8" aria-label={`Memory actions: ${row.value}`}>
-          <MoreHorizontal aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" onCloseAutoFocus={(e) => {
-        const action = selection.current;
-        selection.current = null;
-        if (action === null) return;
-        e.preventDefault();
-        trigger.current?.focus();
-        setTimeout(() => action(row), 0);
-      }}>
-        <DropdownMenuGroup>
-          <DropdownMenuItem aria-label={memoryFixLabel(row.value)} onSelect={() => { selection.current = onFix; }}>{MEMORY_FIX}</DropdownMenuItem>
-          <DropdownMenuItem aria-label={memoryForgetLabel(row.value)} onSelect={() => { selection.current = onForget; }}>{MEMORY_FORGET}</DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Menu trigger={<IconButton icon={MoreHorizontal} label={`Memory actions: ${row.value}`} intent="quiet" />}>
+      <MenuGroup label={row.value}>
+        <MenuItem onSelect={() => onFix(row)}>{MEMORY_FIX}</MenuItem>
+        <MenuItem onSelect={() => onForget(row)}>{MEMORY_FORGET}</MenuItem>
+      </MenuGroup>
+    </Menu>
   );
 }
 

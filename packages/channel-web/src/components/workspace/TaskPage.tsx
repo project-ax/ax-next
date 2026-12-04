@@ -184,16 +184,8 @@ import {
   Target,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Avatar, Button as AxButton, Card, CustomSection, formatTimestamp, Grid, Heading, IconButton, List, ListRow, Notice, Stack, StatusBadge, StatusMark, Text, Timestamp } from '@project-ax/ui';
+import { AsyncState, Avatar, Button as AxButton, Card, CustomSection, formatTimestamp, Grid, Heading, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, StatusBadge, StatusMark, Text, Timestamp } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { TaskReadingBlock } from '@/composites/TaskReadingBlock';
 import { RESOLUTION_FOCUS_RING, takeResolutionFocus } from '@/lib/consent-focus';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
@@ -892,21 +884,17 @@ function TaskActions({
   onEdit: () => void;
   onDelete: () => void;
 }) {
-  // The chosen action runs once the menu has handed focus back to the ⋯ (TaskSteps' way).
-  const chosen = useRef<(() => void) | null>(null);
-  // Controlled, so a press on the `aria-disabled` ⋯ (blocked, with its reason) opens nothing: Radix ignores aria-disabled.
-  const [menuOpen, setMenuOpen] = useState(false);
   const { enabled, permissions } = detail;
-  const menuBlocked = !permissions.edit || busy;
   const done = detail.doneAt !== null;
   const note = actionNote(detail);
   // Only a button the note explains points at it, and shows it in its tooltip; one that's only
   // waiting for a press to finish needs no reason.
   const describedBy = (blocked: boolean) => (blocked && note !== null ? noteId : undefined);
   const why = (blocked: boolean) => (blocked && note !== null ? note : undefined);
+  // Menu runs the chosen action once it has closed and focus is back on the ⋯, and never opens from a blocked (aria-disabled) one.
   const more = (
-    <DropdownMenu modal={false} open={menuOpen && !menuBlocked} onOpenChange={(next) => setMenuOpen(next && !menuBlocked)}>
-      <DropdownMenuTrigger asChild>
+    <Menu
+      trigger={
         <IconButton
           ref={refs.more}
           icon={MoreHorizontal}
@@ -916,46 +904,26 @@ function TaskActions({
           disabledReason={why(!permissions.edit)}
           busy={acting === 'duplicate' && !done}
         />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        onCloseAutoFocus={(event) => {
-          const action = chosen.current;
-          chosen.current = null;
-          if (action === null) return;
-          event.preventDefault();
-          refs.more.current?.focus();
-          setTimeout(action, 0);
-        }}
-      >
-        <DropdownMenuGroup>
-          <DropdownMenuItem onSelect={() => { chosen.current = onEdit; }}>
-            <Pencil aria-hidden="true" />
-            Edit task
-          </DropdownMenuItem>
-          {detail.kind !== 'repeat' && !done && (
-            <DropdownMenuItem onSelect={() => { chosen.current = () => onPress('duplicate', 'more'); }}>
-              <Copy aria-hidden="true" />
-              Duplicate
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuGroup>
-        {permissions.stop && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuGroup>
-              <DropdownMenuItem
-                className="text-destructive focus:text-destructive"
-                onSelect={() => { chosen.current = onDelete; }}
-              >
-                <Trash2 aria-hidden="true" />
-                Delete task…
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-          </>
+      }
+    >
+      <MenuGroup>
+        <MenuItem icon={Pencil} onSelect={onEdit}>
+          Edit task
+        </MenuItem>
+        {detail.kind !== 'repeat' && !done && (
+          <MenuItem icon={Copy} onSelect={() => onPress('duplicate', 'more')}>
+            Duplicate
+          </MenuItem>
         )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </MenuGroup>
+      {permissions.stop && (
+        <MenuGroup>
+          <MenuItem icon={Trash2} tone="danger" onSelect={onDelete}>
+            Delete task…
+          </MenuItem>
+        </MenuGroup>
+      )}
+    </Menu>
   );
   if (done) {
     return (

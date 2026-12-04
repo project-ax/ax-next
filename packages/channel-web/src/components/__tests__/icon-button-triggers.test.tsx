@@ -7,22 +7,16 @@ import { createRef } from 'react';
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { Info, MoreHorizontal } from 'lucide-react';
-import { IconButton } from '@project-ax/ui';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { IconButton, Menu, MenuItem } from '@project-ax/ui';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
-describe('IconButton under a DropdownMenuTrigger', () => {
+describe('IconButton as a Menu trigger', () => {
   it('opens the menu from the keyboard, and takes the trigger’s ref and aria attributes', async () => {
     const ref = createRef<HTMLButtonElement>();
     render(
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <IconButton ref={ref} icon={MoreHorizontal} label="More actions" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuItem>Edit</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>,
+      <Menu trigger={<IconButton ref={ref} icon={MoreHorizontal} label="More actions" />}>
+        <MenuItem onSelect={() => {}}>Edit</MenuItem>
+      </Menu>,
     );
     const trigger = screen.getByRole('button', { name: 'More actions' });
     expect(ref.current).toBe(trigger);
@@ -34,22 +28,20 @@ describe('IconButton under a DropdownMenuTrigger', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('with a disabledReason it is still a focusable, described trigger', () => {
+  it('with a disabledReason it is still a focusable, described trigger, and its menu will not open', () => {
     render(
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <IconButton icon={MoreHorizontal} label="More actions" disabled disabledReason="Only an owner can." />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuItem>Edit</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>,
+      <Menu trigger={<IconButton icon={MoreHorizontal} label="More actions" disabled disabledReason="Only an owner can." />}>
+        <MenuItem onSelect={() => {}}>Edit</MenuItem>
+      </Menu>,
     );
     const trigger = screen.getByRole('button', { name: 'More actions' });
     expect(trigger).toHaveAttribute('aria-disabled', 'true');
     expect(trigger).toHaveAccessibleDescription('Only an owner can.');
     trigger.focus();
     expect(document.activeElement).toBe(trigger);
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 });
 

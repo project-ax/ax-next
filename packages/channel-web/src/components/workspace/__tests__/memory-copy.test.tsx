@@ -112,7 +112,9 @@ async function rowActions(): Promise<HTMLElement[]> {
 
 async function rowAction(label: string): Promise<HTMLElement> {
   await rowActions();
-  return screen.getByRole('menuitem', { name: label });
+  // The group is named by the memory; each item by its verb.
+  const verb = label.slice(0, label.indexOf(': '));
+  return within(screen.getByRole('group', { name: 'Boston' })).getByRole('menuitem', { name: verb });
 }
 
 async function forgetBoston(): Promise<void> {
@@ -127,10 +129,9 @@ describe('memory-copy — the Memory manager says what the module says', () => {
     render(<MemorySurface agentId="a1" agentName="Quill" memory={read()} />);
     const buttons = await rowActions();
     expect(buttons.map((b) => b.textContent)).toEqual([MEMORY_FIX, MEMORY_FORGET]);
-    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([
-      memoryFixLabel('Boston'),
-      memoryForgetLabel('Boston'),
-    ]);
+    // Both act on the memory the menu's group is named for.
+    expect(screen.getByRole('group', { name: 'Boston' })).toContainElement(buttons[0]!);
+    expect(screen.getByRole('group', { name: 'Boston' })).toContainElement(buttons[1]!);
     // Undo is a receipt, never a row verb; Edit is retired.
     expect(screen.queryByRole('button', { name: /^(Undo|Edit)\b/ })).toBeNull();
   });

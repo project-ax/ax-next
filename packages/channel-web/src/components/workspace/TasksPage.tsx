@@ -30,21 +30,13 @@
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Bot, ChevronDown, ListChecks, MessageSquare, Plus, Repeat2 } from 'lucide-react';
-import { AsyncState, Avatar, Button as AxButton, Card, EmptyState, IconButton, List, ListRow, Notice, Stack, StatusBadge, StatusMark, Text, Tooltip } from '@project-ax/ui';
+import { AsyncState, Avatar, Button as AxButton, Card, EmptyState, IconButton, List, ListRow, Menu, MenuRadioGroup, Notice, Stack, StatusBadge, StatusMark, Text, Tooltip } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { readNoticeTone } from '@/lib/read-register';
 import { routeLinkProps } from '@/lib/route-link';
@@ -188,9 +180,9 @@ function AgentFilter({
   onValueChange: (agentId: string) => void;
 }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        {agent === null ? (
+    <Menu
+      trigger={
+        agent === null ? (
           <IconButton icon={Bot} label="Filter by agent" intent="secondary" />
         ) : (
           // The agent's avatar stands for the filter; IconButton only draws an icon.
@@ -199,24 +191,16 @@ function AgentFilter({
               <Avatar name={agent.agentName} size="sm" />
             </AxButton>
           </Tooltip>
-        )}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-44">
-        <DropdownMenuRadioGroup
-          aria-label="Show tasks from"
-          value={agent?.agentId ?? ALL_AGENTS}
-          onValueChange={onValueChange}
-        >
-          <DropdownMenuRadioItem value={ALL_AGENTS}>All agents</DropdownMenuRadioItem>
-          <DropdownMenuSeparator />
-          {agents.map((a) => (
-            <DropdownMenuRadioItem key={a.agentId} value={a.agentId}>
-              <span className="truncate" title={a.agentName}>{a.agentName}</span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        )
+      }
+    >
+      <MenuRadioGroup
+        label="Show tasks from"
+        value={agent?.agentId ?? ALL_AGENTS}
+        onValueChange={onValueChange}
+        options={[{ value: ALL_AGENTS, label: 'All agents' }, ...agents.map((a) => ({ value: a.agentId, label: a.agentName }))]}
+      />
+    </Menu>
   );
 }
 

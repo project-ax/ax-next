@@ -36,7 +36,7 @@
  * shadcn primitives + semantic tokens only (invariant #6).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AsyncState, ConfirmAction, EmptyState, List, ListRow, Notice, StatusBadge } from '@project-ax/ui';
+import { AsyncState, ConfirmAction, EmptyState, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, StatusBadge } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   Trash2,
@@ -54,7 +54,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -634,15 +633,21 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                   title={humanizeId(s.skillId)}
                   meta="Enabled"
                   trailing={
-                  /* Not modal: Delete skill's dialog removes this row; a modal menu would leave <body> unclickable. */
-                  <DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={`Actions for ${s.skillId}`}><ChevronRight /></Button></DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuLabel className="max-w-64 whitespace-normal font-normal text-muted-foreground">{s.description}</DropdownMenuLabel>
-                      {isOwn && <><DropdownMenuItem onSelect={() => setEditor({ mode: 'edit-user', skillId: s.skillId })}>Edit skill</DropdownMenuItem><DropdownMenuItem onSelect={() => { setShareResult(null); setPendingShare(s.skillId); }}>Submit to workspace</DropdownMenuItem><DropdownMenuItem onSelect={() => setPendingDelete({ skillId: s.skillId, scope: 'user' })}>Delete skill</DropdownMenuItem></>}
-                      {!isOwn && isAdmin && <DropdownMenuItem onSelect={() => setEditor({ mode: 'edit-admin', skillId: s.skillId })}>Edit workspace skill</DropdownMenuItem>}
-                      {s.removable ? <DropdownMenuItem onSelect={() => void handleRemove(s.skillId)}>Remove from this agent</DropdownMenuItem> : isAdmin && s.source === 'default' ? <DropdownMenuItem onSelect={() => void handleSetDefault(s.skillId, false)}>Unset workspace default</DropdownMenuItem> : isAdmin && s.source === 'agent' ? <DropdownMenuItem onSelect={() => void handleRemoveAgentSkill(s.skillId)}>Remove from this agent</DropdownMenuItem> : <DropdownMenuLabel className="font-normal text-muted-foreground">{s.source === 'default' ? 'From workspace defaults' : 'Managed by an admin'}</DropdownMenuLabel>}
-                    </DropdownMenuContent>
-                  </DropdownMenu>}
+                  /* Menu is never modal: Delete skill's dialog removes this row, and a modal menu would leave <body> unclickable. */
+                  <Menu
+                    trigger={<IconButton icon={ChevronRight} label={`Actions for ${s.skillId}`} intent="quiet" />}
+                    note={s.removable || (isAdmin && (s.source === 'default' || s.source === 'agent')) ? undefined : s.source === 'default' ? 'From workspace defaults' : 'Managed by an admin'}
+                  >
+                    <MenuGroup label={s.description}>
+                      {isOwn && <>
+                        <MenuItem onSelect={() => setEditor({ mode: 'edit-user', skillId: s.skillId })}>Edit skill</MenuItem>
+                        <MenuItem onSelect={() => { setShareResult(null); setPendingShare(s.skillId); }}>Submit to workspace</MenuItem>
+                        <MenuItem tone="danger" onSelect={() => setPendingDelete({ skillId: s.skillId, scope: 'user' })}>Delete skill</MenuItem>
+                      </>}
+                      {!isOwn && isAdmin && <MenuItem onSelect={() => setEditor({ mode: 'edit-admin', skillId: s.skillId })}>Edit workspace skill</MenuItem>}
+                      {s.removable ? <MenuItem onSelect={() => void handleRemove(s.skillId)}>Remove from this agent</MenuItem> : isAdmin && s.source === 'default' ? <MenuItem onSelect={() => void handleSetDefault(s.skillId, false)}>Unset workspace default</MenuItem> : isAdmin && s.source === 'agent' ? <MenuItem onSelect={() => void handleRemoveAgentSkill(s.skillId)}>Remove from this agent</MenuItem> : null}
+                    </MenuGroup>
+                  </Menu>}
                 />;
                 return (
                   <SkillListRow

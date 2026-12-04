@@ -92,16 +92,9 @@ import {
   RoutineStepTextSchema,
   type RoutineStepOp,
 } from '@ax/routines-contract';
-import { Button as AxButton, Card, IconButton, Notice, Tooltip } from '@project-ax/ui';
+import { Button as AxButton, Card, IconButton, Menu, MenuGroup, MenuItem, Notice, Tooltip } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, isSessionEnded, logRequestFailure } from '@/lib/http';
@@ -738,59 +731,28 @@ function StepOptions({
   onEdit: () => void;
   onDelete: () => void;
 }) {
-  const trigger = useRef<HTMLButtonElement | null>(null);
-  const chosen = useRef<(() => void) | null>(null);
-  // Controlled, so a press on the `aria-disabled` button of a step whose Delete is out opens nothing.
-  const [open, setOpen] = useState(false);
+  // Menu never opens from an aria-disabled trigger, so a press on the button of a step whose Delete is out opens nothing.
   return (
-    <DropdownMenu modal={false} open={open && !sent} onOpenChange={(next) => setOpen(next && !sent)}>
-      <DropdownMenuTrigger asChild>
-        <Button
-          ref={(el) => {
-            trigger.current = el;
-            buttonRef(el);
-          }}
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="size-8 shrink-0"
+    <Menu
+      trigger={
+        <IconButton
+          ref={buttonRef}
+          icon={MoreHorizontal}
+          label="Step options"
+          intent="quiet"
           disabled={busy && !sent}
-          aria-disabled={sent || undefined}
-          aria-label="Step options"
+          busy={sent}
           aria-describedby={textId}
-        >
-          <MoreHorizontal aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        onCloseAutoFocus={(event) => {
-          const action = chosen.current;
-          chosen.current = null;
-          if (action === null) return;
-          event.preventDefault();
-          trigger.current?.focus();
-          setTimeout(action, 0);
-        }}
-      >
-        <DropdownMenuGroup>
-          <DropdownMenuItem
-            onSelect={() => {
-              chosen.current = onEdit;
-            }}
-          >
-            Edit
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={() => {
-              chosen.current = onDelete;
-            }}
-          >
-            Delete
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        />
+      }
+    >
+      <MenuGroup>
+        <MenuItem onSelect={onEdit}>Edit</MenuItem>
+        <MenuItem tone="danger" onSelect={onDelete}>
+          Delete
+        </MenuItem>
+      </MenuGroup>
+    </Menu>
   );
 }
 

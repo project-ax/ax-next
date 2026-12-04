@@ -663,6 +663,39 @@ describe('SkillsAppStore', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit skill' }));
     expect(await screen.findByTestId('skill-editor')).toBeTruthy();
   });
+  it('a row the person cannot change says why in its menu, and offers no action', async () => {
+    mockGetConnections.mockResolvedValue({
+      agentId: 'a1',
+      skills: [
+        { skillId: 'web-search', description: 'Search the web.', source: 'default', removable: false },
+        { skillId: 'agent-skill', description: 'Attached by admin.', source: 'agent', removable: false },
+      ],
+    });
+    mockListAgents.mockResolvedValue([]);
+    render(<SkillsAppStore isAdmin={false} agentId="a1" agentName="Alpha" />);
+    await screen.findByRole('button', { name: 'Actions for web-search' });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Actions for web-search' }), { button: 0, ctrlKey: false });
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryAllByRole('menuitem')).toHaveLength(0);
+    expect(within(menu).getByText('Search the web.')).toBeInTheDocument();
+    expect(within(menu).getByText('From workspace defaults')).toBeInTheDocument();
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Actions for agent-skill' }), { button: 0, ctrlKey: false });
+    expect(await within(await screen.findByRole('menu')).findByText('Managed by an admin')).toBeInTheDocument();
+  });
+  it('Delete skill asks first, and Cancel puts focus back on the actions button', async () => {
+    mockListAgents.mockResolvedValue([]);
+    render(<SkillsAppStore isAdmin={false} agentId="a1" agentName="Alpha" />);
+    await screen.findByText('My helper');
+    const trigger = screen.getByRole('button', { name: 'Actions for my-helper' });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete skill' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
   // A modal menu here leaves the page unclickable after its dialog removes
   // the trigger (production, 2026-10-19).
   it('the skill actions menu never locks the page', async () => {
