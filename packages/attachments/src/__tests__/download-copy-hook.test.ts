@@ -228,6 +228,7 @@ describe('attachments:download-copy', () => {
 
       // The name is the caller's, and untrusted: one that tries to end the title is text in the copy, and the copy still
       // has no script outside its frame.
+      // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- test fixture: a hostile NAME on purpose, and `bytes` is the test's own fixed page; the assertion is that the copy holds it as text
       const named = await call(ctx, { bytes, filename: 'a"></title><script>x()</script>.html' });
       expect(expectDownloadCopy(named.bytes)).toContain('<p id="t">hi</p>');
     });
