@@ -172,12 +172,17 @@ describe('download copy: the outer document', () => {
   it('the check for script in attributes reads a value as the URL parser does, and a name in any case', () => {
     const outer = parse(
       '<!doctype html><html lang="en"><body ONLOAD="0"><a href="  Java\tScript:0">x</a><a href="https://x/javascript:">y</a>' +
-        '<p title="javascript is fine in prose">z</p><img src="x" onerror="0"></body></html>',
+        '<p title="javascript is fine in prose">z</p><img src="x" onerror="0">' +
+        // The other schemes that can carry script: a data: document (an HTML or SVG one runs) and IE's vbscript:.
+        '<object data=" DATA:text/html,<script>0</script>"></object><a href="vb\nScript:0">v</a>' +
+        '<p title="a data point is fine in prose">w</p></body></html>',
     );
     expect(scriptAttributesOf(elements(outer))).toEqual([
       '<body onload="0">',
       '<a href="  Java\tScript:0">',
       '<img onerror="0">',
+      '<object data=" DATA:text/html,<script>0</script>">',
+      '<a href="vb\nScript:0">',
     ]);
   });
 

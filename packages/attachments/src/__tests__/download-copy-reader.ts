@@ -39,21 +39,31 @@ function asUrl(value: string): string {
 }
 
 /**
+ * The URL schemes whose value can carry script: `javascript:`, a `data:` document (an HTML or SVG one runs), and IE's
+ * `vbscript:`. Matched after `asUrl`'s normalisation, so case, tabs and leading spaces don't hide one.
+ */
+const SCRIPT_SCHEMES: readonly string[] = ['javascript:', 'data:', 'vbscript:'];
+
+/**
  * Every attribute in `elements` that would run script: an event handler (a name starting `on`, any case) or a value
- * that is a `javascript:` URL. The outer document of a copy must have none: its policy allows inline script, so one
- * of these would run outside the frame's sandbox. As `<tag name="value">`, for the failure to say where.
+ * that is a URL in one of SCRIPT_SCHEMES. The outer document of a copy must have none: its policy allows inline
+ * script, so one of these would run outside the frame's sandbox. As `<tag name="value">`, for the failure to say where.
  */
 export function scriptAttributesOf(elements: readonly Element[]): string[] {
   return elements.flatMap((el) =>
     el.attrs
-      .filter((a) => a.name.toLowerCase().startsWith('on') || asUrl(a.value).startsWith('javascript:'))
+      .filter((a) => {
+        if (a.name.toLowerCase().startsWith('on')) return true;
+        const url = asUrl(a.value);
+        return SCRIPT_SCHEMES.some((scheme) => url.startsWith(scheme));
+      })
       .map((a) => `<${el.tagName} ${a.name}="${a.value.slice(0, 40)}">`),
   );
 }
 
 /**
  * Asserts that `bytes` are a download copy: UTF-8; no script anywhere in the outer document, and no event handler or
- * `javascript:` URL on any of its elements; exactly one frame, sandboxed as the app's frames are (scripts and
+ * script-scheme URL (javascript:, data:, vbscript:) on any of its elements; exactly one frame, sandboxed as the app's frames are (scripts and
  * downloads, never the same origin); the policy in a meta tag in the outer document and again in the frame's; and a
  * frame read in no-quirks mode, as a browser reads every srcdoc. Returns the srcdoc as the attribute decodes, for the
  * caller to find the page in.
@@ -62,7 +72,7 @@ export function expectDownloadCopy(bytes: Uint8Array): string {
   const outer = parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   const all = elementsOf(outer);
   expect(all.filter((e) => e.tagName === 'script'), 'a script in the outer document').toHaveLength(0);
-  expect(scriptAttributesOf(all), 'an event handler or javascript: URL in the outer document').toEqual([]);
+  expect(scriptAttributesOf(all), 'an event handler or script-scheme URL in the outer document').toEqual([]);
   const frames = all.filter((e) => e.tagName === 'iframe').map(attrsOf);
   expect(frames, 'the outer document holds exactly one frame').toHaveLength(1);
   const frame = frames[0]!;
