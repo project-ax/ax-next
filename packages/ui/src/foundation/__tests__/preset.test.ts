@@ -47,6 +47,18 @@ describe('axPreset', () => {
   it('screens are md and lg only', () => {
     expect(flat).toContain('@media(min-width:768px)');
   });
+
+  // NavItem's trailing row control stays visible while it holds an open menu: Radix marks the open trigger
+  // data-state="open", and the menu itself is portaled away, so hover and focus-within have both left the row.
+  it('open-within matches an element holding an open Radix trigger, with no arbitrary variant', async () => {
+    const css = (
+      await postcss([tailwindcss({ presets: [axPreset], content: [{ raw: 'md:open-within:ax-opacity-100' }] })]).process(
+        '@tailwind utilities;',
+        { from: undefined },
+      )
+    ).css.replace(/\s+/g, '');
+    expect(css).toContain('@media(min-width:768px){.md\\:open-within\\:ax-opacity-100:has([data-state="open"]){opacity:1}}');
+  });
 });
 
 describe('renderUiCss', () => {

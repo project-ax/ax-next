@@ -1,44 +1,40 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
 import { CalendarCheck, ListTodo, MessageSquarePlus } from 'lucide-react';
 import { useState } from 'react';
-import { Stack } from '../layout/Stack.js';
-import { Button } from './Button.js';
-import { IconButton } from './IconButton.js';
+import { AppShell } from './AppShell.js';
+import { NavItem, NavSection } from './Nav.js';
 import { Sidebar } from './Sidebar.js';
 import { Text } from './Text.js';
 
-// The sidebar fills its parent's height, so give it a fixed-height column to fill.
-const column: Decorator = (Story) => (
-  <div style={{ height: 480, display: 'flex' }}>
-    <Story />
-  </div>
+// The sidebar fills its column's height, so it is shown in AppShell's frame, which gives it one.
+const inFrame: Decorator = (Story) => (
+  <AppShell sidebar={<Story />} navLabel="Navigation">
+    {null}
+  </AppShell>
 );
 
 const meta = {
   title: 'Components/Sidebar',
   component: Sidebar,
   args: { label: 'Workspace', children: 'placeholder' },
-  decorators: [column],
+  decorators: [inFrame],
+  parameters: { layout: 'fullscreen' },
 } satisfies Meta<typeof Sidebar>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+// The same NavItems draw rows when expanded and icon-only squares in the rail.
 const items = (
-  <Stack gap="xs">
-    <Button intent="quiet">New chat</Button>
-    <Button intent="quiet">Today</Button>
-    <Button intent="quiet">Tasks</Button>
-  </Stack>
-);
-
-// The same three in the rail, icon-only (NavItem takes this over in S5a-2).
-const railItems = (
-  <Stack gap="xs">
-    <IconButton intent="quiet" icon={MessageSquarePlus} label="New chat" />
-    <IconButton intent="quiet" icon={CalendarCheck} label="Today" />
-    <IconButton intent="quiet" icon={ListTodo} label="Tasks" />
-  </Stack>
+  <>
+    <NavSection label="All agents" hideLabel>
+      <NavItem label="Today" icon={CalendarCheck} current onSelect={() => {}} />
+      <NavItem label="Tasks" icon={ListTodo} onSelect={() => {}} />
+    </NavSection>
+    <NavSection label="Chat actions" hideLabel>
+      <NavItem label="New chat" icon={MessageSquarePlus} onSelect={() => {}} />
+    </NavSection>
+  </>
 );
 
 const header = <Text role="body-strong">Acme</Text>;
@@ -54,7 +50,7 @@ function Toggling({ initiallyCollapsed = false }: { initiallyCollapsed?: boolean
       collapsed={collapsed}
       onCollapsedChange={setCollapsed}
     >
-      {collapsed ? railItems : items}
+      {items}
     </Sidebar>
   );
 }
@@ -68,11 +64,15 @@ export const Collapsed: Story = {
   render: () => <Toggling initiallyCollapsed />,
 };
 
-// Settings' sidebar: a header and no collapse toggle.
+// Settings' sidebar: a header and no collapse toggle. Settings rows show no icons.
 export const NoToggle: Story = {
   render: () => (
     <Sidebar label="Settings" header={header} footer={<Text role="meta">Uma · Admin</Text>}>
-      {items}
+      <NavSection label="Your settings" hideLabel>
+        <NavItem label="Skills" current onSelect={() => {}} />
+        <NavItem label="Sites" onSelect={() => {}} />
+        <NavItem label="Agents" onSelect={() => {}} />
+      </NavSection>
     </Sidebar>
   ),
 };

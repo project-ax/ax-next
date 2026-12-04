@@ -19,6 +19,9 @@
 .ax-fixed {
     position: fixed
 }
+.ax-absolute {
+    position: absolute
+}
 .ax-relative {
     position: relative
 }
@@ -35,8 +38,14 @@
 .ax-right-lg {
     right: var(--ax-space-lg)
 }
+.ax-right-xs {
+    right: var(--ax-space-xs)
+}
 .ax-top-lg {
     top: var(--ax-space-lg)
+}
+.ax-top-xs {
+    top: var(--ax-space-xs)
 }
 .ax-isolate {
     isolation: isolate
@@ -487,6 +496,9 @@
 .ax-pb-sm {
     padding-bottom: var(--ax-space-sm)
 }
+.ax-pb-xs {
+    padding-bottom: var(--ax-space-xs)
+}
 .ax-pl-sm {
     padding-left: var(--ax-space-sm)
 }
@@ -702,6 +714,9 @@
 .focus-visible\:ax-outline-offset-2:focus-visible {
     outline-offset: 2px
 }
+.focus-visible\:ax-outline-offset-inset:focus-visible {
+    outline-offset: -2px
+}
 .focus-visible\:ax-outline-line-ring:focus-visible {
     outline-color: hsl(var(--ax-line-ring) / 1)
 }
@@ -774,6 +789,18 @@
     }
     .md\:ax-grid-cols-7 {
         grid-template-columns: repeat(7, minmax(0, 1fr))
+    }
+    .md\:ax-opacity-0 {
+        opacity: 0
+    }
+    .ax-group:focus-within .md\:group-focus-within\:ax-opacity-100 {
+        opacity: 1
+    }
+    .ax-group:hover .md\:group-hover\:ax-opacity-100 {
+        opacity: 1
+    }
+    .md\:open-within\:ax-opacity-100:has([data-state="open"]) {
+        opacity: 1
     }
 }
 @media (min-width: 1024px) {

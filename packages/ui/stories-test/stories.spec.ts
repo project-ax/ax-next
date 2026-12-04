@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 
 interface IndexEntry {
   id: string;
@@ -285,4 +285,81 @@ test('components-filetile--image-preview-phone keeps each preview inside its car
     expect(ib.y + ib.height).toBeLessThanOrEqual(pb.y + pb.height + 0.5);
   }
   expect(await container.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
+});
+
+// NavItem in the 258px Sidebar: an 80-character current label truncates (its full text in title), every row part ends
+// inside the column, the row's menu keeps its size, and nothing scrolls sideways.
+const LONG_NAV = 'Quarterly finance export for the leadership offsite, final version three, signed';
+test('components-nav--long-label stays inside the sidebar', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await page.goto('/iframe.html?id=components-nav--long-label&viewMode=story');
+  const aside = page.getByRole('complementary', { name: 'Sidebar' });
+  const list = aside.getByRole('list', { name: 'Chats' });
+  await list.waitFor();
+  const box = (await aside.boundingBox())!;
+  expect(box.width).toBe(258);
+  const right = box.x + box.width + 0.5;
+  const parts = await aside.locator('li, li button, [title]').all();
+  expect(parts.length).toBeGreaterThanOrEqual(6);
+  for (const el of parts) {
+    const b = (await el.boundingBox())!;
+    expect(b.x + b.width, await el.evaluate((n) => n.outerHTML.slice(0, 80))).toBeLessThanOrEqual(right);
+  }
+  for (const el of [aside, aside.getByRole('navigation', { name: 'Workspace' }), list]) {
+    expect(await el.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
+  }
+  expect(await aside.getByTitle(LONG_NAV).evaluate((n) => n.scrollWidth > n.clientWidth)).toBe(true);
+  const menu = (await aside.getByRole('button', { name: `Options for ${LONG_NAV}` }).boundingBox())!;
+  expect(menu.width).toBeGreaterThanOrEqual(36);
+});
+
+// A click on a row's trailing menu never selects the row; a click on the row itself does.
+test('components-nav--in-sidebar: a trailing click never selects', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await page.goto('/iframe.html?id=components-nav--in-sidebar&viewMode=story');
+  const status = page.getByText(/^Showing: /);
+  await expect(status).toHaveText('Showing: Today');
+  await page.getByRole('button', { name: 'Options for Invoice follow-ups' }).click();
+  await expect(status).toHaveText('Showing: Today');
+  await page.getByRole('button', { name: 'Invoice follow-ups', exact: true }).click();
+  await expect(status).toHaveText('Showing: Invoice follow-ups');
+});
+
+// At md+ a row's menu is transparent until its row is hovered, focus is inside the row, or the menu is open (Radix
+// marks an open trigger data-state="open"). Rows are 40px, compact rows 36px.
+test('components-nav--in-sidebar: the row menu shows on hover, focus within or an open menu', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await page.goto('/iframe.html?id=components-nav--in-sidebar&viewMode=story');
+  // The trailing slot is the menu button's parent: its opacity is what shows or hides the control.
+  const opacity = (menu: Locator) => menu.evaluate((n) => getComputedStyle(n.parentElement!).opacity);
+  const invoice = page.getByRole('button', { name: 'Options for Invoice follow-ups' });
+  const release = page.getByRole('button', { name: 'Options for Release notes draft' });
+  await invoice.waitFor();
+  expect(await opacity(invoice)).toBe('0');
+  await page.getByRole('button', { name: 'Invoice follow-ups', exact: true }).hover();
+  expect(await opacity(invoice)).toBe('1');
+  expect(await opacity(release)).toBe('0');
+
+  // Off the sidebar, with focus inside another row: that row's menu shows, the hovered one's no longer does.
+  await page.mouse.move(790, 590);
+  await page.getByRole('button', { name: 'Release notes draft', exact: true }).focus();
+  expect(await opacity(release)).toBe('1');
+  expect(await opacity(invoice)).toBe('0');
+  // An open menu keeps it shown after hover and focus have left (the menu itself is portaled out of the row).
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  expect(await opacity(release)).toBe('0');
+  await release.evaluate((n) => n.setAttribute('data-state', 'open'));
+  expect(await opacity(release)).toBe('1');
+
+  expect((await page.getByRole('button', { name: 'Tasks', exact: true }).boundingBox())!.height).toBe(40);
+  expect((await page.getByRole('button', { name: 'Quarterly planning', exact: true }).boundingBox())!.height).toBe(36);
+});
+
+// Below md the rows are 44px touch targets (here in AppShell's drawer at phone width).
+test('components-appshell--compact-open: drawer rows are 44px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto('/iframe.html?id=components-appshell--compact-open&viewMode=story');
+  const today = page.getByRole('dialog', { name: 'Navigation' }).getByRole('button', { name: 'Today', exact: true });
+  await today.waitFor();
+  expect((await today.boundingBox())!.height).toBe(44);
 });
