@@ -11,7 +11,7 @@
  */
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, isInaccessible, render, screen, waitFor, within } from '@testing-library/react';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { WorkspaceApiError, WorkspaceShapeError, workspaceApi } from '@/lib/workspace-api';
 import type { TaskStep, TaskStepsResponse } from '@/lib/workspace-types';
@@ -599,7 +599,7 @@ describe('TaskSteps: one change at a time (TASK-949)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(status.textContent).toBe(CAP_REACHED));
     expect(newInput()).toHaveAccessibleDescription(AT_CAP);
-    expect(screen.getAllByText(AT_CAP).filter((el) => !el.classList.contains('ax-sr-only'))).toHaveLength(1);
+    expect(screen.getAllByText(AT_CAP).filter((el) => !isInaccessible(el))).toHaveLength(1);
     expect(newInput()).toHaveValue('Update the sitemap');
   });
 

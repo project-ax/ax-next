@@ -53,8 +53,10 @@ export function IconButton({
           aria-label={label}
         />
       </TooltipWithReason>
+      {/* hidden, not visually hidden: aria-describedby still reads a hidden node, and a screen reader reading the page
+          line by line doesn't hear the reason again after every blocked button. The tooltip shows it on screen. */}
       {reason ? (
-        <span id={reasonId} className="ax-sr-only">
+        <span id={reasonId} hidden>
           {reason}
         </span>
       ) : null}

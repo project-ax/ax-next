@@ -13,7 +13,7 @@
  * suite runs.
  */
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, isInaccessible, render, screen, waitFor, within } from '@testing-library/react';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { routineApi, RoutineApiError, type Routine } from '@/lib/routines';
 import { workspaceApi, WorkspaceApiError } from '@/lib/workspace-api';
@@ -2740,12 +2740,15 @@ describe('TaskPage: finishing a task (TASK-950)', () => {
   });
 });
 
-/** The page's own visible note: an icon action describes itself with the same words in hidden text. */
+/**
+ * The page's note, which must reach assistive tech exactly once. A blocked icon action keeps the same words as its
+ * description in a `hidden` node (read only as that button's description, never line by line), and an open tooltip
+ * repeats them; neither counts. A second copy that assistive tech can reach fails here.
+ */
 function pageNote(text: string, options?: { exact?: boolean }): HTMLElement {
   const found = screen
     .getAllByText(text, options)
-    // Not the hidden description, and not an open tooltip's copy of it.
-    .filter((el) => !el.classList.contains('ax-sr-only') && el.closest('[data-radix-popper-content-wrapper]') === null);
+    .filter((el) => !isInaccessible(el) && el.closest('[data-radix-popper-content-wrapper]') === null);
   expect(found).toHaveLength(1);
   return found[0]!;
 }

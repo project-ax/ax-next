@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { isInaccessible } from '@testing-library/dom';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Plus } from 'lucide-react';
 import { renderToString } from 'react-dom/server';
@@ -202,6 +203,18 @@ describe('IconButton disabled reasons', () => {
     const tip = await screen.findByRole('tooltip');
     expect(tip.textContent).toContain('More actions');
     expect(tip.textContent).toContain(REASON);
+  });
+
+  it('the reason is read once, as the description: its node is hidden, so reading the page line by line skips it', () => {
+    render(<IconButton label="More actions" icon={Plus} disabled disabledReason={REASON} />);
+    // Accessible description computed the way assistive tech does (dom-accessibility-api), not by reading textContent.
+    const b = screen.getByRole('button', { name: 'More actions', description: REASON });
+    const reasonNode = document.getElementById(b.getAttribute('aria-describedby') ?? '');
+    expect(reasonNode?.textContent).toBe(REASON);
+    expect(reasonNode?.hasAttribute('hidden')).toBe(true);
+    expect(isInaccessible(reasonNode!)).toBe(true);
+    // Outside the button's description, the reason is not on the page for assistive tech at all.
+    expect(screen.getAllByText(REASON).filter((el) => !isInaccessible(el))).toHaveLength(0);
   });
 
   it("a caller's aria-describedby comes first", () => {
