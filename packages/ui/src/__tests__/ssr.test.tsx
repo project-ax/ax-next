@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Plus, Search } from 'lucide-react';
-import { Button, Divider, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
+import { Button, Divider, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -135,5 +135,24 @@ describe('SSR', () => {
     expect(out[0]).toMatch(/<label for="[^"]+"[^>]*><bdi[^>]*>Name<\/bdi><\/label>/);
     expect(out[6]).toContain('role="alert"');
     expect(out[out.length - 1]).toContain('data-lpignore="true"');
+  });
+
+  it('Select renders no inline style in any state', () => {
+    const options = [
+      { value: 'sonnet', label: 'Claude Sonnet' },
+      { value: 'retired', label: 'Retired model', disabled: true },
+    ];
+    const base = { label: 'Model', onChange: () => {}, options };
+    const out = [
+      renderToString(<Select {...base} value="sonnet" />),
+      renderToString(<Select {...base} value="" placeholder="Choose a model" required />),
+      renderToString(<Select {...base} value="anthropic/old-model" />),
+      renderToString(<Select {...base} value="sonnet" hideLabel description="Used for new chats." error="Pick a model." aria-describedby="x" />),
+      renderToString(<Select {...base} value="sonnet" invalid disabled name="model" />),
+    ];
+    for (const html of out) expect(html).not.toContain('style=');
+    // The selected option is chosen on the server too: the stand-in for a value no option holds.
+    expect(out[2]).toMatch(/<option value="anthropic\/old-model" disabled="" selected="">anthropic\/old-model<\/option>/);
+    expect(out[3]).toContain('role="alert"');
   });
 });

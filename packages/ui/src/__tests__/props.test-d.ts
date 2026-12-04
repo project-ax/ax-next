@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -494,5 +494,50 @@ describe('field props', () => {
     const a5: P<typeof TextArea> = { ...area, type: 'text' };
     const aOk: P<typeof TextArea>[] = [area, { ...area, rows: 8, code: true, description: undefined, error: 'Too long.', invalid: true }];
     void [a1, a2, a3, a4, a5, aOk];
+  });
+
+  it('Select takes no className, style or as; needs a label, a value, onChange and options', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const select = { label: 'Model', value: '', onChange: (value: string) => void value, options: [{ value: 'a', label: 'A' }] } as const;
+    const { label: _label, ...unlabelled } = select;
+    // @ts-expect-error label is required: it names the control
+    const s1: P<typeof Select> = unlabelled;
+    // @ts-expect-error className is not a prop
+    const s2: P<typeof Select> = { ...select, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const s3: P<typeof Select> = { ...select, style: {} };
+    // @ts-expect-error as is not a prop
+    const s4: P<typeof Select> = { ...select, as: 'input' };
+    // @ts-expect-error onChange gets the value, not the event
+    const s5: P<typeof Select> = { ...select, onChange: (e: { target: unknown }) => void e };
+    // @ts-expect-error a select is controlled: value is required
+    const s6: P<typeof Select> = { label: 'Model', onChange: select.onChange, options: select.options };
+    // @ts-expect-error an option needs a label
+    const s7: P<typeof Select> = { ...select, options: [{ value: 'a' }] };
+    const sOk: P<typeof Select>[] = [
+      select,
+      { ...select, placeholder: 'Choose a model', name: 'model', required: true, disabled: true, autoFocus: true },
+      { ...select, options: [{ value: 'a', label: 'A', disabled: true }], description: 'Used for new chats.', error: 'Pick one.' },
+    ];
+    void [s1, s2, s3, s4, s5, s6, s7, sOk];
+  });
+
+  it('every field takes computed base props: undefined means not set', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const cond = Math.random() > 0.5;
+    const computed = {
+      label: 'Name',
+      id: cond ? 'routine-name' : undefined,
+      hideLabel: cond ? true : undefined,
+      invalid: cond ? true : undefined,
+    };
+    const select = { value: '', onChange: (value: string) => void value, options: [] } as const;
+    const ok: [P<typeof TextField>, P<typeof TextArea>, P<typeof Select>, P<typeof Select>] = [
+      computed,
+      computed,
+      { ...computed, ...select },
+      { label: 'Model', invalid: undefined, hideLabel: undefined, id: undefined, ...select },
+    ];
+    void ok;
   });
 });

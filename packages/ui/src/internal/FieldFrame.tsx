@@ -6,15 +6,15 @@ import { Text } from '../components/Text.js';
 export interface FieldBaseProps {
   /** Names the control. Always required: `hideLabel` keeps it for screen readers only. */
   label: string;
-  hideLabel?: boolean;
+  hideLabel?: boolean | undefined;
   /** A hint below the control. It describes the control. */
   description?: string | undefined;
   /** The control's own error message: below the description, `role="alert"`, and the control is `aria-invalid`. */
   error?: string | undefined;
   /** Invalid with no message of its own: the message lives elsewhere (a form-level error the caller points at with `aria-describedby`). */
-  invalid?: boolean;
+  invalid?: boolean | undefined;
   /** Becomes the control's id. Defaults to a generated one. */
-  id?: string;
+  id?: string | undefined;
   /** More ids that describe the control. They come after the description and the error. */
   'aria-describedby'?: string | undefined;
 }

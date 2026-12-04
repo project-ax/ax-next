@@ -34,4 +34,5 @@ export { NavSection, NavItem, type NavSectionProps, type NavItemProps, type NavI
 export { DataTable, type DataTableProps, type DataTableColumn } from './components/DataTable.js';
 export { TextField, type TextFieldProps, type TextFieldAction } from './components/TextField.js';
 export { TextArea, type TextAreaProps } from './components/TextArea.js';
+export { Select, type SelectProps, type SelectOption } from './components/Select.js';
 export type { FieldBaseProps } from './internal/FieldFrame.js';

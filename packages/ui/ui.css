@@ -38,6 +38,9 @@
 .ax-right-lg {
     right: var(--ax-space-lg)
 }
+.ax-right-sm {
+    right: var(--ax-space-sm)
+}
 .ax-right-xs {
     right: var(--ax-space-xs)
 }
@@ -551,6 +554,9 @@
 }
 .ax-pr-md {
     padding-right: var(--ax-space-md)
+}
+.ax-pr-section {
+    padding-right: var(--ax-space-section)
 }
 .ax-pr-sm {
     padding-right: var(--ax-space-sm)
