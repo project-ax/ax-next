@@ -714,8 +714,10 @@ resolves them against the file's URL, so they would otherwise go nowhere. Downlo
 all zips the same copy (`artifacts:read` with `purpose: 'download'`). A page that
 can't be copied is a `204` (nothing saved, the tab stays) and is left out of a zip,
 unless it was only turned away for the moment (the host busy making copies), which
-fails the zip at once with a `503` (sent torn, like every refusal made once the zip
-has started reading files), so a zip that does arrive has every file. That busy
+fails the zip at once with a `503` (sent torn, like every refusal the zip's read loop
+answers: a busy page, the real bytes past the cap, a read hook's failure; a throw
+that is not a hook's, from the zip writer, still leaves as http-server's whole
+`500 {"error":"internal"}`), so a zip that does arrive has every file. That busy
 limit is host-wide (5 s of copying in any 10 s) and the page memory a retry would
 lean on holds 16 pages for the whole host, so for an agent with ~30 or more heavy
 pages that no preview has copied lately, asking again may fail every time, and each

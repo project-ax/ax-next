@@ -405,8 +405,12 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     // try pushes other people's previews out of that cache. Follow-up: a
     // paced, low-priority lane for bundle copies, and/or a bundle-scoped cache.
     // The codes are matched as strings: @ax/attachments is reached by the bus only.
-    // A refusal from here on is one the probe could not have given, so it
-    // goes out torn (`tornRefusals`) and is sent before the slot is let go.
+    // A refusal the loop answers (a page busy for the moment, the real bytes
+    // past the cap, a read hook's failure) is one the probe could not have
+    // given, so it goes out torn (`tornRefusals`) and is sent before the slot
+    // is let go. Not every failure from here on: a throw that is not a hook's
+    // (`writer.add`, `nextName`, `writer.finish`) leaves this handler and goes
+    // out from @ax/http-server as a whole `500 {"error":"internal"}`.
     // The refusals above stay JSON, and not because the probe covers them:
     // it never runs `agents:resolve`, and the panel's link stays a real link
     // (AgentArtifacts.tsx), so a middle-click or "Save link as" skips the
