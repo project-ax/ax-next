@@ -2,8 +2,8 @@ import * as RadixMenu from '@radix-ui/react-dropdown-menu';
 import { Check, ChevronRight, type LucideIcon } from 'lucide-react';
 import { Children, cloneElement, createContext, Fragment, isValidElement, useContext, useEffect, useId, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
-import { RemoveScroll } from 'react-remove-scroll';
 import { cx } from '../internal/cx.js';
+import { ScrollLock } from '../internal/scroll-lock.js';
 
 export interface MenuProps {
   /** A package Button or IconButton, or a component that forwards its props and ref to one <button>.
@@ -83,20 +83,6 @@ const RecordAction = createContext<(action: () => void) => void>((action) => act
 function refusesToOpen(el: HTMLElement | null): boolean {
   if (el === null) return false;
   return el.getAttribute('aria-disabled') === 'true' || el.matches(':disabled');
-}
-
-// Menu is never modal (AXWM-3: a modal menu whose trigger unmounts leaves <body> unclickable), so Radix gives it no
-// scroll lock. Inside a modal Dialog (the phone drawer) the Dialog's lock then swallows the wheel and touch over the
-// portalled content. This lock, the newest while the menu is open, lets the content scroll and holds the page still, as a
-// modal menu did. It sets no pointer-events and no inline style: forwardProps puts its capture handlers and ref on the
-// content itself, the scroll container. A submenu needs no lock of its own: it sits inside the content in the React tree,
-// so its wheel and touch events reach these capture handlers too.
-function ScrollLock({ enabled, children }: { enabled: boolean; children: ReactElement }) {
-  return (
-    <RemoveScroll enabled={enabled} forwardProps allowPinchZoom>
-      {children}
-    </RemoveScroll>
-  );
 }
 
 // Dev-only, SSR-safe, once per mount (copies useNestingGuard). Radix positions against, and returns focus to, this node.

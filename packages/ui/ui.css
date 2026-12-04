@@ -144,6 +144,9 @@
 .ax-max-h-menu {
     max-height: min(50vh, var(--radix-dropdown-menu-content-available-height))
 }
+.ax-max-h-popover {
+    max-height: min(50vh, var(--radix-popover-content-available-height))
+}
 .ax-min-h-none {
     min-height: var(--ax-space-none)
 }
@@ -194,6 +197,9 @@
 }
 .ax-min-w-none {
     min-width: var(--ax-space-none)
+}
+.ax-min-w-popover-trigger {
+    min-width: var(--radix-popover-trigger-width)
 }
 .ax-min-w-touch {
     min-width: 44px
@@ -571,6 +577,9 @@
 .ax-pr-xs {
     padding-right: var(--ax-space-xs)
 }
+.ax-pt-sm {
+    padding-top: var(--ax-space-sm)
+}
 .ax-pt-xs {
     padding-top: var(--ax-space-xs)
 }
@@ -935,6 +944,10 @@
 .aria-selected\:ax-border-action[aria-selected="true"] {
     --tw-border-opacity: 1;
     border-color: hsl(var(--ax-action) / var(--tw-border-opacity, 1))
+}
+.aria-selected\:ax-bg-accent-soft[aria-selected="true"] {
+    --tw-bg-opacity: 1;
+    background-color: hsl(var(--ax-accent-soft) / var(--tw-bg-opacity, 1))
 }
 .aria-selected\:ax-text-fg[aria-selected="true"] {
     --tw-text-opacity: 1;

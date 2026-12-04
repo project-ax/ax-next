@@ -28,6 +28,8 @@ for (const { id, tags } of stories) {
       await page.setViewportSize(tags?.includes('phone') ? PHONE : DESKTOP);
       await page.goto(`/iframe.html?id=${id}&globals=theme:${theme}&viewMode=story`);
       await page.locator('#storybook-root > *').first().waitFor();
+      // A story tagged `opens` opens its popover in its play function: check and shoot it open.
+      if (tags?.includes('opens')) await page.getByRole('dialog').waitFor();
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await page.evaluate(() => document.fonts.ready);
 
@@ -418,4 +420,59 @@ test('components-menu--inside-drawer: a long menu and its submenu scroll by whee
   await expect.poll(() => page.evaluate(() => document.body.style.pointerEvents)).not.toBe('none');
   await page.getByRole('button', { name: 'Say hi' }).click();
   await expect(page.getByText('Said hi 1 times')).toBeVisible();
+});
+
+// Combobox is never modal (AXWM-3) either, so inside a modal Dialog its content brings its own scroll lock, or the
+// dialog's lock swallows the wheel over the list. Picking closes the popover and the drawer: the page stays clickable.
+test('components-combobox--inside-dialog: the list scrolls by wheel in the drawer, and the page is clickable after', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.goto('/iframe.html?id=components-combobox--inside-dialog&viewMode=story');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  const trigger = page.getByRole('combobox', { name: 'Agent' });
+  await trigger.click();
+  const list = page.getByRole('listbox', { name: 'Agent' });
+  await list.waitFor();
+  await expect(page.getByRole('combobox', { name: 'Search agents' })).toBeFocused();
+
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+  const box = (await list.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+  // Escape closes only the popover, back to its trigger; the drawer stays.
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeVisible();
+
+  // Type to filter, pick with the keyboard: the popover and the drawer close, and the page must not be left frozen.
+  await trigger.click();
+  await page.keyboard.type('Agent 40');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await expect(page.getByText('Chosen: Agent 40')).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Navigation' })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.body.style.pointerEvents)).not.toBe('none');
+  await page.getByRole('button', { name: 'Say hi' }).click();
+  await expect(page.getByText('Said hi 1 times')).toBeVisible();
+});
+
+// Review Focus 4 at 390px: the open popover, its options and group headings end inside the screen, the long names wrap
+// (each option grows taller rather than wider), and the page never scrolls sideways.
+test('components-combobox--long-labels stays inside a 390px screen', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.goto('/iframe.html?id=components-combobox--long-labels&viewMode=story');
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  await page.getByRole('listbox').waitFor();
+  const right = PHONE.width + 0.5;
+  for (const el of [dialog, ...(await dialog.locator('[role="option"], bdi').all())]) {
+    const b = (await el.boundingBox())!;
+    expect(b.x, await el.evaluate((n) => n.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(-0.5);
+    expect(b.x + b.width, await el.evaluate((n) => n.outerHTML.slice(0, 80))).toBeLessThanOrEqual(right);
+  }
+  const long = page.getByRole('option', { name: /^An agent named x+/ });
+  expect((await long.boundingBox())!.height).toBeGreaterThan(60);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  expect(await page.locator('img').count()).toBe(0);
 });

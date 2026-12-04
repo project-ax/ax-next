@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Plus, Search } from 'lucide-react';
-import { Button, Checkbox, Divider, Fieldset, Form, FormActions, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
+import { Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -217,5 +217,50 @@ describe('SSR', () => {
     expect(out[1]).toMatch(/<form[^>]*hidden=""/);
     expect(out[2]).toContain('aria-busy="true"');
     expect(out[3]).toContain('form="rename-form"');
+  });
+
+  it('a Combobox renders only its closed trigger, with no inline style, in every state', () => {
+    const base = {
+      label: 'Model',
+      onChange: () => {},
+      placeholder: '— Select a model —',
+      searchLabel: 'Search models',
+      emptyText: 'No model matches.',
+      options: [{ value: 'a/sonnet', label: 'Claude Sonnet', description: 'Anthropic' }],
+    } as const;
+    const groups = [{ label: 'OpenRouter', options: [{ value: 'or/llama', label: 'Llama' }] }];
+    const out = [
+      renderToString(<Combobox {...base} value={null} />),
+      renderToString(<Combobox {...base} value="a/sonnet" />),
+      renderToString(<Combobox {...base} value="a/retired" description="Used for new chats." error="Pick a model." aria-describedby="x" />),
+      renderToString(<Combobox {...base} value="" hideLabel invalid disabled />),
+      renderToString(
+        <Combobox
+          {...base}
+          options={groups}
+          value={null}
+          custom={(q) => `Add “${q}”`}
+          onQueryChange={() => {}}
+          notice="Searching…"
+          searchMaxLength={64}
+          searchDisabled
+        />,
+      ),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      // Closed: no popover, no search box, no options (cmdk's styled label renders only on the client, in the portal).
+      expect(html).not.toContain('role="listbox"');
+      expect(html).not.toContain('role="option"');
+      expect(html).not.toContain('Search models');
+      expect(html).toMatch(/<button[^>]*role="combobox"/);
+      expect(html).toContain('aria-expanded="false"');
+    }
+    expect(out[0]).toContain('— Select a model —');
+    expect(out[1]).toContain('Claude Sonnet');
+    expect(out[2]).toContain('a/retired');
+    expect(out[2]).toContain('role="alert"');
+    expect(out[3]).toContain('disabled=""');
+    expect(out[3]).toContain('aria-invalid="true"');
   });
 });

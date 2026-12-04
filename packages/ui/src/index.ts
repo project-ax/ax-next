@@ -41,4 +41,5 @@ export { RadioGroup, type RadioGroupProps, type RadioOption } from './components
 export { Fieldset, type FieldsetProps } from './components/Fieldset.js';
 export { Form, type FormProps } from './components/Form.js';
 export { FormActions, type FormActionsProps } from './components/FormActions.js';
+export { Combobox, type ComboboxProps, type ComboboxOption, type ComboboxGroup } from './components/Combobox.js';
 export type { FieldBaseProps } from './internal/FieldFrame.js';

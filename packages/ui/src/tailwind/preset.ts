@@ -115,14 +115,22 @@ export const axPreset: Config = {
     },
     // Added on top of the token scales: control heights (Button, IconButton), the 44px touch target below md, the
     // skeleton block height / 90% line width, FileTile's 200px image preview, and the sidebar column (258px expanded,
-    // 56px as the icon rail; one width for the workspace and Settings sidebars and the drawer). Menu caps its height at
-    // half the viewport or the room Radix measured, whichever is smaller, and width="trigger" is at least the trigger's width.
+    // 56px as the icon rail; one width for the workspace and Settings sidebars and the drawer). Menu and Combobox cap their
+    // height at half the viewport or the room Radix measured, whichever is smaller; Menu width="trigger" and Combobox are
+    // at least as wide as their trigger. Popover publishes its own variables, so it has its own keys.
     extend: {
       height: { ...CONTROL, ...AVATAR, 'skeleton-block': '160px', 'file-preview': '200px' },
       width: { ...CONTROL, ...AVATAR, '9/10': '90%', sidebar: '258px', 'sidebar-collapsed': '56px' },
       minHeight: CONTROL,
-      minWidth: { ...CONTROL, trigger: 'var(--radix-dropdown-menu-trigger-width)' },
-      maxHeight: { menu: 'min(50vh, var(--radix-dropdown-menu-content-available-height))' },
+      minWidth: {
+        ...CONTROL,
+        trigger: 'var(--radix-dropdown-menu-trigger-width)',
+        'popover-trigger': 'var(--radix-popover-trigger-width)',
+      },
+      maxHeight: {
+        menu: 'min(50vh, var(--radix-dropdown-menu-content-available-height))',
+        popover: 'min(50vh, var(--radix-popover-content-available-height))',
+      },
       // A shrink-to-fit inline box (StatusBadge) caps at its container so its text can truncate. A file chip is inline
       // too: it hugs a short name and caps at 280px, or at its container when that is narrower.
       // A card with an image preview (FileTile) caps a little wider, at 320px.

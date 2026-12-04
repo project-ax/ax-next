@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -654,5 +654,53 @@ describe('field props', () => {
     const fa5: P<typeof FormActions> = { ...actions, children: 'x' };
     const faOk: P<typeof FormActions>[] = [actions, { ...actions, busy: true, disabled: true, onCancel: () => {}, form: 'f' }];
     void [fm1, fm2, fm3, fm4, fm5, fmOk, fa1, fa2, fa3, fa4, fa5, faOk];
+  });
+
+  it('Combobox takes no className, style or as; needs a searchLabel and an emptyText; custom may return null', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const box = {
+      label: 'Model',
+      value: null as string | null,
+      onChange: (value: string) => void value,
+      placeholder: '— Select a model —',
+      searchLabel: 'Search models',
+      emptyText: 'No model matches.',
+      options: [{ value: 'a', label: 'A', description: 'Anthropic' }],
+    };
+    const { searchLabel: _s, ...noSearchLabel } = box;
+    const { emptyText: _e, ...noEmptyText } = box;
+    // @ts-expect-error searchLabel is required: it names the search box
+    const cb1: P<typeof Combobox> = noSearchLabel;
+    // @ts-expect-error emptyText is required
+    const cb2: P<typeof Combobox> = noEmptyText;
+    // @ts-expect-error className is not a prop
+    const cb3: P<typeof Combobox> = { ...box, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const cb4: P<typeof Combobox> = { ...box, style: {} };
+    // @ts-expect-error as is not a prop
+    const cb5: P<typeof Combobox> = { ...box, as: 'div' };
+    // @ts-expect-error onChange gets the value, not the event
+    const cb6: P<typeof Combobox> = { ...box, onChange: (e: { target: unknown }) => void e };
+    // @ts-expect-error a group needs a label (its heading)
+    const cb7: P<typeof Combobox> = { ...box, options: [{ options: box.options }] };
+    // @ts-expect-error custom returns the choice's label (or null), not a node
+    const cb8: P<typeof Combobox> = { ...box, custom: () => createElement('b') };
+    const cbOk: P<typeof Combobox>[] = [
+      box,
+      { ...box, value: 'a', options: [{ label: 'Anthropic', options: box.options }], disabled: true, hideLabel: true },
+      {
+        ...box,
+        custom: (q) => (q === 'x' ? null : `Add “${q}”`),
+        onQueryChange: (q) => void q,
+        notice: undefined,
+        searchMaxLength: 64,
+        searchDisabled: true,
+        description: undefined,
+        error: 'Pick one.',
+        invalid: undefined,
+        id: undefined,
+      },
+    ];
+    void [cb1, cb2, cb3, cb4, cb5, cb6, cb7, cb8, cbOk];
   });
 });
