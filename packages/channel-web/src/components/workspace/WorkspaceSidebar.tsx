@@ -2,16 +2,13 @@ import { useEffect, useState } from 'react';
 import { Inbox, ListChecks, Plus, Search } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { UserMenu } from '@/components/UserMenu';
-import { Sidebar, StatusBadge, StatusMark } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
+import { Divider, NavItem, NavSection, Sidebar } from '@project-ax/ui';
 import { useIsCompact } from '@/lib/use-compact';
 import { useRailPreference } from '@/lib/use-rail-preference';
 import type { WorkspaceAgent } from '@/lib/workspace-api';
 import type { SidebarChatList } from '@/lib/sidebar-chats';
 import { AgentSwitcher } from './AgentSwitcher';
 import { stateWord } from './bits';
-import { IconTooltip } from './IconTooltip';
 import { SidebarChats } from './SidebarChats';
 
 interface Props {
@@ -41,7 +38,8 @@ interface Props {
 
 interface NavProps extends Props {
   collapsed?: boolean;
-  onCollapse?: (() => void) | undefined;
+  /** Asks for the rail state named: `true` collapses it, `false` expands it. */
+  onCollapse?: ((collapsed: boolean) => void) | undefined;
 }
 
 export function WorkspaceSidebarNav({
@@ -80,41 +78,27 @@ export function WorkspaceSidebarNav({
     act();
     onNavigate?.();
   };
-  const row = () =>
-    cn(
-      'h-10 w-full gap-2.5 px-2 max-md:min-h-11',
-    );
-  // Today says how many wait on you in the same words in both rail states; the
-  // diamond beside it is decorative, so the name carries it. The name starts with
-  // what the expanded row shows ("Today 2"), so voice control can say it (WCAG 2.5.3).
-  const todayName = pendingCount > 0 ? `Today ${pendingCount} ${stateWord('waiting').toLowerCase()}` : 'Today';
-  const iconRow = (
-    label: string,
-    Icon: typeof Inbox,
-    action: () => void,
-    active = false,
-    // Set when something waits on you: the control's name, and the diamond.
-    waitingName?: string,
-  ) => (
-    <IconTooltip label={label} side="right">
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label={waitingName ?? label}
-        onClick={go(action)}
-        className={cn(
-          'relative rounded-sm',
-          active && 'bg-primary-soft text-primary',
-        )}
-      >
-        <Icon aria-hidden="true" />
-        {waitingName !== undefined && (
-          <span className="absolute right-2 top-2">
-            <StatusMark tone="warning" />
-          </span>
-        )}
-      </Button>
-    </IconTooltip>
+  /*
+    Today and Tasks span every agent, so they sit ABOVE the switcher on
+    purpose: anything below it reads as belonging to the one picked. Today
+    says how many wait on you; its name starts with what the row shows
+    ("Today 2"), the same in the rail and the column.
+  */
+  const allAgents = (
+    <NavSection label="All agents" hideLabel>
+      <NavItem
+        label="Today"
+        icon={Inbox}
+        current={route === 'today'}
+        attention={
+          pendingCount > 0
+            ? { count: pendingCount, label: stateWord('waiting').toLowerCase() }
+            : undefined
+        }
+        onSelect={go(onToday)}
+      />
+      <NavItem label="Tasks" icon={ListChecks} current={route === 'tasks'} onSelect={go(onTasks)} />
+    </NavSection>
   );
   return (
     <Sidebar
@@ -122,95 +106,58 @@ export function WorkspaceSidebarNav({
       header={<BrandMark size="md" workspace />}
       footer={<UserMenu onOpenAdminSettings={onOpenAdminSettings} collapsed={collapsed} />}
       collapsed={collapsed}
-      onCollapsedChange={onCollapse ? () => onCollapse() : undefined}
+      onCollapsedChange={onCollapse}
     >
       {collapsed ? (
         <>
-          {iconRow(
-            'Today',
-            Inbox,
-            onToday,
-            route === 'today',
-            pendingCount > 0 ? todayName : undefined,
-          )}
-          {iconRow('Tasks', ListChecks, onTasks, route === 'tasks')}
-          <div className="mt-3.5 flex flex-col items-center gap-1">
-            <AgentSwitcher
-              agents={agents}
-              selected={selected}
-              onSelect={onAgent}
-              onCreateAgent={onCreateAgent}
-              collapsed
-              onNavigate={onNavigate}
-            />
-            {selected !== null && (
-              <>
-                {iconRow('New chat', Plus, onNewChat)}
-                {iconRow('Search chats', Search, () => {
+          {allAgents}
+          <AgentSwitcher
+            agents={agents}
+            selected={selected}
+            onSelect={onAgent}
+            onCreateAgent={onCreateAgent}
+            collapsed
+            onNavigate={onNavigate}
+          />
+          {selected !== null && (
+            <NavSection label="Chat actions" hideLabel>
+              <NavItem label="New chat" icon={Plus} onSelect={go(onNewChat)} />
+              <NavItem
+                label="Search chats"
+                icon={Search}
+                onSelect={go(() => {
                   setSearchOnExpand(true);
-                  onCollapse?.();
+                  onCollapse?.(false);
                 })}
-              </>
-            )}
-          </div>
+              />
+            </NavSection>
+          )}
         </>
       ) : (
         <>
-          <div className="flex shrink-0 flex-col gap-0.5">
-            <Button
-              variant="navigation"
-              onClick={go(onToday)}
-              className={row()}
-              data-active={route === 'today'}
-              aria-label={todayName}
-            >
-              <Inbox data-icon="inline-start" aria-hidden="true" />
-              Today
-              {pendingCount > 0 && (
-                <StatusBadge tone="warning" size="sm" dot>
-                  {pendingCount}
-                </StatusBadge>
-              )}
-            </Button>
-            <Button
-              variant="navigation"
-              onClick={go(onTasks)}
-              className={row()}
-              data-active={route === 'tasks'}
-            >
-              <ListChecks data-icon="inline-start" aria-hidden="true" />
-              Tasks
-            </Button>
-          </div>
-          {/*
-            Today and Tasks sit ABOVE the switcher on purpose: they span every
-            agent, and anything below it reads as belonging to the one picked.
-          */}
-          <div className="mt-3.5 shrink-0 border-t border-border pt-3.5">
-            <AgentSwitcher
-              agents={agents}
-              selected={selected}
-              onSelect={onAgent}
-              onCreateAgent={onCreateAgent}
-              onOpenSettings={onOpenAgentSettings}
-              onDeleted={onAgentDeleted}
+          {allAgents}
+          <Divider />
+          <AgentSwitcher
+            agents={agents}
+            selected={selected}
+            onSelect={onAgent}
+            onCreateAgent={onCreateAgent}
+            onOpenSettings={onOpenAgentSettings}
+            onDeleted={onAgentDeleted}
+            onNavigate={onNavigate}
+          />
+          {selected !== null && (
+            <SidebarChats
+              agentId={selected.id}
+              chats={chats}
+              error={chatsError}
+              showSelection={route === 'agent'}
+              startSearching={searchOnExpand}
+              onOpen={onOpenChat}
+              onNew={onNewChat}
+              onChanged={onChatsChanged}
               onNavigate={onNavigate}
             />
-          </div>
-          {selected !== null && (
-            <div className="mt-1 flex min-h-0 flex-1 flex-col">
-              <SidebarChats
-                agentId={selected.id}
-                chats={chats}
-                error={chatsError}
-                showSelection={route === 'agent'}
-                startSearching={searchOnExpand}
-                onOpen={onOpenChat}
-                onNew={onNewChat}
-                onChanged={onChatsChanged}
-                onNavigate={onNavigate}
-              />
-            </div>
           )}
         </>
       )}
@@ -231,7 +178,7 @@ export function WorkspaceSidebar(props: Props) {
     <WorkspaceSidebarNav
       {...props}
       collapsed={!compact && stored}
-      onCollapse={compact ? undefined : () => setStored(!stored)}
+      onCollapse={compact ? undefined : setStored}
     />
   );
 }

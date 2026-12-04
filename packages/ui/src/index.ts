@@ -27,3 +27,4 @@ export { fileIcon, formatFileSize } from './internal/file.js';
 export { CustomSection, defineComposite, type CustomSectionProps, type CompositeDefinition, type CompositeComponent, type CompositeProps } from './components/CustomSection.js';
 export { Sidebar, type SidebarProps } from './components/Sidebar.js';
 export { AppShell, NavTrigger, type AppShellProps, type NavTriggerProps } from './components/AppShell.js';
+export { NavSection, NavItem, type NavSectionProps, type NavItemProps, type NavItemAttention } from './components/Nav.js';

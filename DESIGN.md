@@ -113,7 +113,7 @@ Inter is the display, navigation, and body family, self-hosted in regular, mediu
 - Welcome title: 30px / 41px, semibold.
 - Workspace wordmark: 29px, semibold; compact settings and authentication marks retain their existing size variants.
 - Body: 15px, regular, 1.5 line-height.
-- Navigation: 14px, regular; selected rows use medium weight.
+- Navigation: labels use the `body` text role, `body-strong` when selected.
 - Section labels: 12px, regular, normal tracking and case.
 
 Use the shared label and brand components so scale changes remain consistent. Operational tables may retain their existing compact text sizes.
@@ -142,11 +142,11 @@ Use 9px control corners, 16px panel/composer corners, and 22px well corners. The
 
 ## Components
 
-**Buttons.** The shared `Button` default variant uses monochrome action tokens. `secondary` and `outline` are subtly raised. `send` uses the dedicated violet fill. `navigation` provides the selected wash through `data-active`. Preserve visible focus rings and disabled behavior.
+**Buttons.** The shared `Button` default variant uses monochrome action tokens. `secondary` and `outline` are subtly raised. `send` uses the dedicated violet fill. Preserve visible focus rings and disabled behavior.
 
 **Cards and fields.** `Card` uses the raised surface with panel corners and shadow. `Input` and `Textarea` use the card surface and input edge. Compose forms with existing shadcn field primitives.
 
-**Navigation.** Workspace rows use the shared navigation variant. Settings rows use the same selected wash and emphasis through `SidebarRow`. Sidebar section labels are quiet and readable. Existing unread/status marks keep their semantics.
+**Navigation.** Every navigation row is `NavItem` from `@project-ax/ui`: one selected style (`aria-current`, accent-soft fill), in the column, the icon rail and the drawer. Section labels come from `NavSection`. Existing unread/status marks keep their semantics.
 
 **Composer.** `ChatComposer` composes `InputGroup`, `InputGroupInput`, `InputGroupAddon`, and `Button`. The soft gradient well wraps a bordered surface with the small AX mark, attachment action, optional agent selector, and Send/Stop. Draft ownership, Enter submission, file selection, and Stop behavior stay with their existing callers.
 

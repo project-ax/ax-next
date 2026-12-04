@@ -166,8 +166,8 @@ describe('AdminShell', () => {
     expect(screen.getByRole('button', { name: 'Usage' })).toBeTruthy();
     // Skills is the default active tab for everyone.
     expect(
-      screen.getByRole('button', { name: 'Skills' }).getAttribute('data-active'),
-    ).toBeTruthy();
+      screen.getByRole('button', { name: 'Skills' }).getAttribute('aria-current'),
+    ).toBe('page');
   });
 
   it('hides admin tabs when isAdmin is false — but keeps the user Agents tab', () => {
@@ -187,8 +187,8 @@ describe('AdminShell', () => {
     renderShell();
     fireEvent.click(screen.getByRole('button', { name: 'Usage' }));
     expect(
-      screen.getByRole('button', { name: 'Usage' }).getAttribute('data-active'),
-    ).toBeTruthy();
+      screen.getByRole('button', { name: 'Usage' }).getAttribute('aria-current'),
+    ).toBe('page');
     // The nav says "Usage"; the page says what it is for.
     expect(
       screen.getByRole('heading', { level: 1, name: 'Usage and limits' }),
@@ -212,8 +212,8 @@ describe('AdminShell', () => {
     renderShell(vi.fn(), false);
     fireEvent.click(screen.getByRole('button', { name: 'Storage' }));
     expect(
-      screen.getByRole('button', { name: 'Storage' }).getAttribute('data-active'),
-    ).toBeTruthy();
+      screen.getByRole('button', { name: 'Storage' }).getAttribute('aria-current'),
+    ).toBe('page');
     expect(screen.getByRole('heading', { level: 1, name: 'Storage' })).toBeTruthy();
     // …and the tab really mounted and read their data, not just a title.
     expect(await screen.findByText('512 MB of 1 GB used')).toBeTruthy();
@@ -241,10 +241,10 @@ describe('AdminShell', () => {
     renderShell();
     fireEvent.click(screen.getByRole('button', { name: 'Helper model' }));
     expect(
-      screen.getByRole('button', { name: 'Helper model' }).getAttribute('data-active'),
-    ).toBeTruthy();
+      screen.getByRole('button', { name: 'Helper model' }).getAttribute('aria-current'),
+    ).toBe('page');
     expect(
-      screen.getByRole('button', { name: 'Skills' }).getAttribute('data-active'),
+      screen.getByRole('button', { name: 'Skills' }).getAttribute('aria-current'),
     ).toBeNull();
   });
 
@@ -268,7 +268,7 @@ describe('AdminShell', () => {
 
 describe('AdminShell — initialTab (TASK-627)', () => {
   function active(name: string): boolean {
-    return Boolean(screen.getByRole('button', { name }).getAttribute('data-active'));
+    return screen.getByRole('button', { name }).getAttribute('aria-current') === 'page';
   }
 
   it('opens on the tab it was asked for — the rail sends admins to AI model keys', () => {

@@ -46,6 +46,20 @@ describe('AdminSidebar (role-aware Settings surface)', () => {
     expect(within(nav).getByRole('button', { name: 'Skills' })).toBeInTheDocument();
   });
 
+  // The back button is the first stop in Tab order: before the Settings nav and
+  // before every item in it.
+  it('puts the back button before the Settings nav in DOM and Tab order', () => {
+    render(
+      <AdminSidebar activeTab="skills" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="workspace" />,
+    );
+    const back = screen.getByRole('button', { name: 'Back to workspace' });
+    const nav = screen.getByRole('navigation', { name: 'Settings' });
+    expect(back.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const item of within(nav).getAllByRole('button')) {
+      expect(back.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
   it('shows the user tabs (Skills, Sites, Agents) — no Connectors, no separate Credentials tab', () => {
     render(
       <AdminSidebar activeTab="skills" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="chat" />,
@@ -113,7 +127,7 @@ describe('AdminSidebar (role-aware Settings surface)', () => {
       .map((b) => b.textContent?.trim() ?? '')
       .filter((t) => t.length > 0);
     expect(items.indexOf('Usage')).toBe(items.indexOf('Branding') + 1);
-    expect(screen.getByRole('button', { name: 'Usage' }).getAttribute('data-active')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Usage' }).getAttribute('aria-current')).toBe('page');
   });
 
   // TASK-1093 — Admin › Slack sits between Teams and Branding, so Usage stays
@@ -129,7 +143,7 @@ describe('AdminSidebar (role-aware Settings surface)', () => {
     expect(items.indexOf('Slack')).toBe(items.indexOf('Teams') + 1);
     expect(items.indexOf('Branding')).toBe(items.indexOf('Slack') + 1);
     expect(items.filter((t) => t === 'Slack')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'Slack' }).getAttribute('data-active')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Slack' }).getAttribute('aria-current')).toBe('page');
     unmount();
 
     render(<AdminSidebar activeTab="skills" isAdmin={false} onTabChange={noop} onBack={noop} backLabel="chat" />);
@@ -167,7 +181,7 @@ describe('AdminSidebar (role-aware Settings surface)', () => {
     // Still in the Settings group: the Admin section starts after it.
     expect(items.indexOf('Storage')).toBeLessThan(items.indexOf('AI model keys'));
     expect(items.filter((t) => t === 'Storage')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'Storage' }).getAttribute('data-active')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Storage' }).getAttribute('aria-current')).toBe('page');
   });
 
   it('routes the Storage tab to the storage tab id', () => {

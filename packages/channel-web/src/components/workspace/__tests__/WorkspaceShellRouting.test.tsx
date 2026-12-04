@@ -187,8 +187,8 @@ describe('landing on a URL', () => {
     renderAt('/workspace/tasks');
 
     expect(await screen.findByRole('heading', { name: 'Tasks' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Tasks' })).toHaveAttribute('data-active', 'true');
-    expect(screen.getByRole('button', { name: /^Today/ })).toHaveAttribute('data-active', 'false');
+    expect(screen.getByRole('button', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: /^Today/ })).not.toHaveAttribute('aria-current');
     expect(screen.queryByRole('button', { name: 'Activity' })).toBeNull();
     await waitFor(() => expect(tasksMock).toHaveBeenCalledTimes(1));
   });
@@ -199,7 +199,7 @@ describe('landing on a URL', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Zero open support tickets' }),
     ).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Tasks' })).toHaveAttribute('data-active', 'true');
+    expect(screen.getByRole('button', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page');
     expect(taskMock).toHaveBeenCalledWith('a1', 't1');
   });
 
@@ -209,7 +209,7 @@ describe('landing on a URL', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: /^Check-in/ }),
     ).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Tasks' })).toHaveAttribute('data-active', 'true');
+    expect(screen.getByRole('button', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page');
     expect(taskCheckinMock).toHaveBeenCalledWith('a1', 't1', 'c1');
   });
 

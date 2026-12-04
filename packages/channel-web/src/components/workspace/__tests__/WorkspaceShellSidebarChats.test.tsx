@@ -124,7 +124,7 @@ function renderAt(path: string) {
 
 /** The sidebar's Chats section. */
 function chats(): HTMLElement {
-  return screen.getByRole('region', { name: 'Chats' });
+  return screen.getByRole('list', { name: 'Chats' });
 }
 
 beforeEach(() => {

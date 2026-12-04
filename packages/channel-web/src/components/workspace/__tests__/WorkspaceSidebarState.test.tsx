@@ -153,9 +153,23 @@ describe('the Tasks row (TASK-909)', () => {
   it('marks Tasks active on the Tasks page', () => {
     renderRoster(AGENTS, { route: 'tasks' });
     const nav = within(workspaceNav());
-    expect(nav.getByRole('button', { name: 'Tasks' })).toHaveAttribute('data-active', 'true');
-    expect(nav.getByRole('button', { name: 'Today' })).toHaveAttribute('data-active', 'false');
+    expect(nav.getByRole('button', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page');
+    expect(nav.getByRole('button', { name: 'Today' })).not.toHaveAttribute('aria-current');
     expect(nav.queryByRole('button', { name: 'Activity' })).toBeNull();
+  });
+
+  it('Today and Tasks say which one is current', () => {
+    // Expanded, on Today, with two things waiting: the name carries the count.
+    const { unmount } = renderRoster(AGENTS, { route: 'today', pendingCount: 2 });
+    let nav = within(workspaceNav());
+    expect(nav.getByRole('button', { name: 'Today 2 waiting on you' })).toHaveAttribute('aria-current', 'page');
+    expect(nav.getByRole('button', { name: 'Tasks' })).not.toHaveAttribute('aria-current');
+    unmount();
+    // The icon rail says the same, not by colour alone.
+    renderRoster(AGENTS, { route: 'tasks', collapsed: true });
+    nav = within(workspaceNav());
+    expect(nav.getByRole('button', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page');
+    expect(nav.getByRole('button', { name: 'Today' })).not.toHaveAttribute('aria-current');
   });
 
   it('puts Tasks between Today and the switcher in the icon rail', () => {
@@ -201,6 +215,8 @@ describe('the sidebar chat list', () => {
     const { rerender } = renderRoster(AGENTS, { chats, collapsed: true, onCollapse });
     fireEvent.click(screen.getByRole('button', { name: 'Search chats' }));
     expect(onCollapse).toHaveBeenCalledTimes(1);
+    // It asks to expand, not to flip whatever the rail happens to be.
+    expect(onCollapse).toHaveBeenCalledWith(false);
     rerender(
       <UserProvider
         value={{ id: 'u1', email: 'u@example.com', name: 'Uma', role: 'user' } as never}
@@ -224,5 +240,19 @@ describe('the sidebar chat list', () => {
       </UserProvider>,
     );
     expect(screen.getByRole('searchbox', { name: 'Search chats by title' })).toBeTruthy();
+  });
+});
+
+describe('the sidebar collapse toggle', () => {
+  it('sets the state it names rather than merely flipping', () => {
+    const onCollapse = vi.fn();
+    const { unmount } = renderRoster(AGENTS, { collapsed: true, onCollapse });
+    fireEvent.click(screen.getByRole('button', { name: 'Show sidebar' }));
+    expect(onCollapse).toHaveBeenLastCalledWith(false);
+    unmount();
+    renderRoster(AGENTS, { collapsed: false, onCollapse });
+    fireEvent.click(screen.getByRole('button', { name: 'Hide sidebar' }));
+    expect(onCollapse).toHaveBeenLastCalledWith(true);
+    expect(onCollapse).toHaveBeenCalledTimes(2);
   });
 });

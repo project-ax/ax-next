@@ -206,11 +206,6 @@ body {
 .ax-md :is(th, td) { border: 1px solid hsl(var(--rule-soft)); padding: 0.35em 0.6em; text-align: left; }
 .ax-md th { font-weight: 600; }
 
-/* Conversation names fade within their column; the date/menu slot never moves. */
-.conversation-title-fade {
-  mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);
-}
-
 /* Composer well and composer card: the shared look of the message box. */
 .ax-composer-well { padding: 10px; border-radius: var(--radius-well); background: linear-gradient(to bottom, hsl(var(--composer-start)), hsl(var(--composer-end))); box-shadow: var(--shadow-composer); }
 .ax-composer { border-color: hsl(var(--input)); border-radius: var(--radius-panel); background: hsl(var(--card)); box-shadow: none; }

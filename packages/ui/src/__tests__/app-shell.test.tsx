@@ -97,6 +97,44 @@ describe('AppShell', () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger()));
   });
 
+  it('controlled: Escape and Close return focus to the trigger', async () => {
+    function Controlled() {
+      const [open, setOpen] = useState(false);
+      return <Shell compact navOpen={open} onNavOpenChange={setOpen} />;
+    }
+    render(<Controlled />);
+    for (const close of ['Escape', 'Close'] as const) {
+      act(() => trigger().focus());
+      fireEvent.click(trigger());
+      const dialog = screen.getByRole('dialog', { name: 'Navigation' });
+      await waitFor(() => expect(document.activeElement).toBe(dialog));
+      if (close === 'Escape') fireEvent.keyDown(dialog, { key: 'Escape' });
+      else fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(trigger()));
+      expect(trigger().getAttribute('aria-expanded')).toBe('false');
+    }
+  });
+
+  it('a press on the scrim closes the drawer', async () => {
+    const onNavOpenChange = vi.fn();
+    render(<Shell compact navOpen onNavOpenChange={onNavOpenChange} />);
+    const dialog = screen.getByRole('dialog', { name: 'Navigation' });
+    // The scrim is the drawer's sibling layer in the portal: open, outside the dialog, and not a control.
+    const scrim = dialog.previousElementSibling;
+    expect(scrim?.getAttribute('data-state')).toBe('open');
+    expect(scrim?.contains(dialog)).toBe(false);
+    expect(scrim?.matches('button, [role]')).toBe(false);
+    // Radix starts listening for outside presses a tick after the layer mounts.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    fireEvent.pointerDown(scrim!);
+    expect(onNavOpenChange).toHaveBeenLastCalledWith(false);
+    // A press inside the drawer doesn't close it.
+    onNavOpenChange.mockClear();
+    fireEvent.pointerDown(screen.getByRole('navigation', { name: 'Workspace' }));
+    expect(onNavOpenChange).not.toHaveBeenCalled();
+  });
+
   it('the drawer is modal', () => {
     render(<Shell compact navOpen onNavOpenChange={() => {}} />);
     screen.getByRole('dialog', { name: 'Navigation' });

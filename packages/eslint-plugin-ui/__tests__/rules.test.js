@@ -107,6 +107,7 @@ tester.run('no-raw-elements', plugin.rules['no-raw-elements'], {
         { message: /Use Sidebar \(its footer slot\) from/ },
       ],
     },
+    { code: 'const a = <nav />;', errors: [{ message: /NavSection/ }] },
     { code: 'const a = <p>hi</p>;', errors: [{ message: /Text/ }] },
     { code: 'const a = <h2>hi</h2>;', errors: [{ message: /Section/ }] },
     { code: 'const a = <button />;', errors: [{ message: /IconButton/ }] },

@@ -83,14 +83,6 @@
       "count": 6
     }
   },
-  "packages/channel-web/src/components/SidebarRow.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/SidebarSectionLabel.tsx": {
     "ax-ui/no-classname": {
       "count": 1
@@ -162,14 +154,6 @@
       "count": 1
     }
   },
-  "packages/channel-web/src/components/admin/AdminSidebar.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 4
-    }
-  },
   "packages/channel-web/src/components/admin/AgentForm.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 1
@@ -231,17 +215,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 6
-    }
-  },
-  "packages/channel-web/src/components/admin/BundleFileView.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 3
-    },
-    "ax-ui/no-classname": {
-      "count": 5
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 4
     }
   },
   "packages/channel-web/src/components/admin/DefaultRoutinesSection.tsx": {
@@ -843,13 +816,13 @@
   },
   "packages/channel-web/src/components/workspace/AgentFiles.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 11
+      "count": 10
     },
     "ax-ui/no-classname": {
-      "count": 20
+      "count": 19
     },
     "ax-ui/no-raw-elements": {
-      "count": 19
+      "count": 18
     }
   },
   "packages/channel-web/src/components/workspace/AgentInstructions.tsx": {
@@ -890,10 +863,10 @@
       "count": 12
     },
     "ax-ui/no-classname": {
-      "count": 25
+      "count": 24
     },
     "ax-ui/no-raw-elements": {
-      "count": 22
+      "count": 20
     }
   },
   "packages/channel-web/src/components/workspace/AgentSlackBot.tsx": {
@@ -1160,13 +1133,13 @@
   },
   "packages/channel-web/src/components/workspace/SidebarChats.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 4
+      "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 9
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 8
+      "count": 1
     }
   },
   "packages/channel-web/src/components/workspace/SkippedConnectorsNotice.tsx": {
@@ -1358,14 +1331,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 7
-    }
-  },
-  "packages/channel-web/src/components/workspace/WorkspaceSidebar.tsx": {
-    "ax-ui/no-classname": {
-      "count": 5
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 5
     }
   },
   "packages/channel-web/src/components/workspace/bits.tsx": {

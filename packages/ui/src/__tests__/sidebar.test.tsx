@@ -126,6 +126,26 @@ describe('Sidebar', () => {
     expect(classes(aside)).not.toContain('ax-w-sidebar');
   });
 
+  it('an empty-string header or footer renders no row, so no empty padded box sits around the nav', () => {
+    const { rerender } = render(
+      <Sidebar label="Workspace" header="" footer="">
+        x
+      </Sidebar>,
+    );
+    const aside = screen.getByRole('complementary', { name: 'Sidebar' });
+    const nav = screen.getByRole('navigation', { name: 'Workspace' });
+    expect(Array.from(aside.children)).toEqual([nav]);
+    // With the toggle the header row stays: it holds a control.
+    rerender(
+      <Sidebar label="Workspace" header="" footer="" onCollapsedChange={() => {}}>
+        x
+      </Sidebar>,
+    );
+    expect(aside.children).toHaveLength(2);
+    expect(aside.firstElementChild?.contains(screen.getByRole('button', { name: 'Hide sidebar' }))).toBe(true);
+    expect(aside.lastElementChild).toBe(screen.getByRole('navigation', { name: 'Workspace' }));
+  });
+
   it('adds no headings', () => {
     render(
       <Sidebar label="Workspace" onCollapsedChange={() => {}} header={<span>Acme</span>} footer={<span>Uma</span>}>

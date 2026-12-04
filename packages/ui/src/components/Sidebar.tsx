@@ -3,6 +3,7 @@ import { PanelLeft, X } from 'lucide-react';
 import { useContext, type ReactNode } from 'react';
 import { cx } from '../internal/cx.js';
 import { ShellContext } from '../internal/shell.js';
+import { SidebarContext, type SidebarState } from '../internal/sidebar.js';
 import { IconButton } from './IconButton.js';
 
 export interface SidebarProps {
@@ -44,14 +45,25 @@ const FOOTER = {
 } as const;
 
 // The nav takes the remaining height and scrolls on its own (min-h-none lets a flex child shrink below its content).
+// Its gap spaces the NavSections (and anything between them), so a caller needs no wrapper: a wrapper would also cut a
+// `fill` section off from the free height.
 const NAV = {
-  expanded: 'ax-flex ax-min-h-none ax-flex-1 ax-flex-col ax-overflow-y-auto ax-px-sm',
-  collapsed: 'ax-flex ax-min-h-none ax-flex-1 ax-flex-col ax-items-center ax-overflow-y-auto ax-px-xs',
+  expanded: 'ax-flex ax-min-h-none ax-flex-1 ax-flex-col ax-gap-lg ax-overflow-y-auto ax-px-sm',
+  collapsed: 'ax-flex ax-min-h-none ax-flex-1 ax-flex-col ax-items-center ax-gap-lg ax-overflow-y-auto ax-px-xs',
 } as const;
+
+// What the nav content reads: NavSection and NavItem draw the rail while collapsed. The drawer is always expanded.
+const STATE: Record<'expanded' | 'collapsed', SidebarState> = {
+  expanded: { collapsed: false },
+  collapsed: { collapsed: true },
+};
 
 /**
  * The side column: `aside "Sidebar"`, a header row (`header` and the collapse toggle), one `nav` named by `label`
  * around `children`, then `footer`. Header and footer sit outside the nav. Sidebar adds no heading.
+ *
+ * `children` are NavSections holding NavItems: the Sidebar tells them whether it is the rail, so the same items draw
+ * rows when expanded or in the drawer and icon-only squares when collapsed.
  *
  * - `collapsed` is the icon rail: the header is not rendered, only the toggle (centred), and the nav content is centred.
  * - The toggle renders only with `onCollapsedChange`. It says "Hide sidebar" when expanded and "Show sidebar" when
@@ -109,13 +121,14 @@ interface SidebarBodyProps {
   children: ReactNode;
 }
 
-// A slot renders when it holds something React would draw (not undefined, null or a boolean).
-const present = (node: ReactNode): boolean => node !== undefined && node !== null && typeof node !== 'boolean';
+// A slot renders when it holds something React would draw (not undefined, null, a boolean or ''), so an empty slot
+// leaves no padded row behind.
+const present = (node: ReactNode): boolean => node !== undefined && node !== null && node !== '' && typeof node !== 'boolean';
 
 // Everything inside the outer element (the aside, or the drawer's fill). Not exported.
 function SidebarBody({ label, mode, header, control, footer, children }: SidebarBodyProps) {
   return (
-    <>
+    <SidebarContext.Provider value={STATE[mode]}>
       {(present(header) || present(control)) && (
         <div className={HEADER_ROW[mode]}>
           {/* The header takes the free width, so the control sits at the row's end even with no header. */}
@@ -127,6 +140,6 @@ function SidebarBody({ label, mode, header, control, footer, children }: Sidebar
         {children}
       </nav>
       {present(footer) && <div className={FOOTER[mode]}>{footer}</div>}
-    </>
+    </SidebarContext.Provider>
   );
 }

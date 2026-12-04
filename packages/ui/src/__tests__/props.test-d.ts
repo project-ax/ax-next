@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -252,5 +252,59 @@ describe('shell props', () => {
     const nt3: P<typeof NavTrigger> = {};
     const ntOk: P<typeof NavTrigger> = { label: 'Open navigation' };
     void [as1, as2, as3, as4, asOk, nt1, nt2, nt3, ntOk];
+  });
+});
+
+describe('nav props', () => {
+  it('NavSection takes no className or style, needs a label, and collapsible excludes hideLabel', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const section = { label: 'Chats', children: 'x' } as const;
+    // @ts-expect-error className is not a prop
+    const ns1: P<typeof NavSection> = { ...section, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const ns2: P<typeof NavSection> = { ...section, style: {} };
+    // @ts-expect-error a collapsible section's label is its toggle: it can't be hidden
+    const ns3: P<typeof NavSection> = { ...section, hideLabel: true, collapsible: { open: true, onOpenChange: () => {} } };
+    // @ts-expect-error label is required: it names the list or the nav
+    const ns4: P<typeof NavSection> = { children: 'x' };
+    // @ts-expect-error density is comfortable | compact
+    const ns5: P<typeof NavSection> = { ...section, density: 'dense' };
+    // @ts-expect-error collapsible is controlled: onOpenChange is required
+    const ns6: P<typeof NavSection> = { ...section, collapsible: { open: true } };
+    // @ts-expect-error as is not a prop
+    const ns7: P<typeof NavSection> = { ...section, as: 'div' };
+    const nsOk: P<typeof NavSection>[] = [
+      section,
+      { ...section, hideLabel: true, density: 'compact', fill: true },
+      { ...section, collapsible: { open: false, onOpenChange: (open: boolean) => void open } },
+    ];
+    void [ns1, ns2, ns3, ns4, ns5, ns6, ns7, nsOk];
+  });
+
+  it('NavItem takes no className or style; label and onSelect are required; attention needs its label', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const item = { label: 'Today', onSelect: () => {} };
+    // @ts-expect-error className is not a prop
+    const ni1: P<typeof NavItem> = { ...item, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const ni2: P<typeof NavItem> = { ...item, style: {} };
+    // @ts-expect-error onSelect is required
+    const ni3: P<typeof NavItem> = { label: 'Today' };
+    // @ts-expect-error attention needs its label ("waiting on you"): it is part of the name
+    const ni4: P<typeof NavItem> = { ...item, attention: { count: 2 } };
+    // @ts-expect-error label is required
+    const ni5: P<typeof NavItem> = { onSelect: () => {} };
+    // @ts-expect-error a row is a button only: no href
+    const ni6: P<typeof NavItem> = { ...item, href: '/today' };
+    // @ts-expect-error status is a count, never a color
+    const ni7: P<typeof NavItem> = { ...item, attention: { count: 2, label: 'waiting on you', tone: 'danger' } };
+    const niOk: P<typeof NavItem>[] = [
+      item,
+      { ...item, icon: Plus, current: true, attention: { count: 2, label: 'waiting on you' }, trailing: 'x', disabled: false },
+      // A caller may compute these: undefined means none.
+      { ...item, icon: undefined, attention: undefined },
+      { ...item, onSelect: (event) => void event.currentTarget.focus() },
+    ];
+    void [ni1, ni2, ni3, ni4, ni5, ni6, ni7, niOk];
   });
 });

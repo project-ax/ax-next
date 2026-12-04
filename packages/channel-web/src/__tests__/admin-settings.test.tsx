@@ -129,7 +129,7 @@ describe('AdminShell', () => {
     // Skills is the default active tab for every user (admins included).
     const skillsBtn = screen.getByRole('button', { name: /^skills$/i });
     expect(skillsBtn).toBeTruthy();
-    expect(skillsBtn.getAttribute('data-active')).toBe('true');
+    expect(skillsBtn.getAttribute('aria-current')).toBe('page');
     // AgentForm ("+ New agent") must NOT be present on the default tab.
     await waitFor(() => {
       expect(screen.queryByText(/New agent/i)).toBeNull();
@@ -140,7 +140,7 @@ describe('AdminShell', () => {
     renderShell();
     const providersBtn = screen.getByRole('button', { name: /^AI model keys$/i });
     fireEvent.click(providersBtn);
-    expect(providersBtn.getAttribute('data-active')).toBe('true');
+    expect(providersBtn.getAttribute('aria-current')).toBe('page');
     await waitFor(() => {
       expect(screen.queryByText(/New agent/i)).toBeNull();
     });

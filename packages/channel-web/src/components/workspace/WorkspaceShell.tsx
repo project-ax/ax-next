@@ -26,6 +26,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell, NavTrigger } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { useIsCompact } from '@/lib/use-compact';
+import { focusFirstWhenReady, NAV_TRIGGER_ATTR } from '@/lib/focus-when-ready';
 import {
   workspaceApi,
   WorkspaceApiError,
@@ -479,6 +480,21 @@ function Inner({
   */
   const compact = useIsCompact();
   const [navOpen, setNavOpen] = useState(false);
+  /*
+    A pick in the compact drawer closes it, and Radix hands focus back to the
+    trigger that opened it — from a timeout. Picking a chat on Today unmounts
+    that trigger (Today goes, the agent's view comes), and the agent's view
+    draws its own trigger only once its read lands. Radix finds nothing, focus
+    falls to <body>, and nothing moves it. So after a pick we wait for a
+    trigger to exist and put focus there. Only a drawer pick arms this: on
+    desktop `navOpen` never turns true, and Search keeps the drawer open.
+  */
+  const pickedFromDrawer = useRef(false);
+  useEffect(() => {
+    if (navOpen || !pickedFromDrawer.current) return;
+    pickedFromDrawer.current = false;
+    return focusFirstWhenReady([`[${NAV_TRIGGER_ATTR}]`]);
+  }, [navOpen]);
   const [version, setVersion] = useState(0);
   /**
    * A turn the home composer started. `AgentView` picks it up on mount and
@@ -951,7 +967,15 @@ function Inner({
       navOpen={navOpen}
       onNavOpenChange={setNavOpen}
       navLabel="Navigation"
-      sidebar={<WorkspaceSidebar {...navProps} onNavigate={() => setNavOpen(false)} />}
+      sidebar={
+        <WorkspaceSidebar
+          {...navProps}
+          onNavigate={() => {
+            if (navOpen) pickedFromDrawer.current = true;
+            setNavOpen(false);
+          }}
+        />
+      }
     >
       {route.kind === 'today' && (
         <>

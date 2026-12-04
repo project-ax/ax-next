@@ -30,6 +30,13 @@ describe.each(themes)('contrast (%s)', (t) => {
     check('accent.fg on accent.base', accent[t].fg, accent[t].base, 4.5);
   });
 
+  // NavItem's one active style: accent text on the accent-soft fill. Checked as its own pair, so it doesn't rest on
+  // status.info happening to alias accent. A current rail square can also carry the waiting diamond (3:1 non-text).
+  it('NavItem current: accent and the warning mark on accent.soft', () => {
+    check('accent.base on accent.soft (NavItem current)', accent[t].base, accent[t].soft, 4.5);
+    check('warning.base on accent.soft (NavItem current, attention)', status.warning[t].base, accent[t].soft, 3.0);
+  });
+
   it.each(Object.keys(status) as (keyof typeof status)[])('status %s', (tone) => {
     const s = status[tone][t];
     check(`${tone}.fg on ${tone}.base`, s.fg, s.base, 4.5);

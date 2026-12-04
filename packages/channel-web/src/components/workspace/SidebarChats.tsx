@@ -25,11 +25,10 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from '@/components/ui/input-group';
-import { AsyncState, ConfirmAction, Notice } from '@project-ax/ui';
+import { AsyncState, ConfirmAction, NavItem, NavSection, Notice } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { conversationControls } from '@/lib/conversation-controls';
 import { filterChatsByTitle, type SidebarChatList } from '@/lib/sidebar-chats';
-import { cn } from '@/lib/utils';
 
 interface Props {
   agentId: string;
@@ -47,16 +46,6 @@ interface Props {
   /** Mount with the search box already open (the collapsed rail's Search). */
   startSearching?: boolean;
 }
-
-// The right padding opens only while the row's ⋮ is showing (hover, focus,
-// always on touch), so a title is never drawn underneath it.
-/*
-  32px rows, flush — a history list is scanned as one column of titles, so the
-  rows sit on a steady pitch with no gaps between them (the Gemini/Claude
-  rhythm). Touch keeps 44px: a thumb needs the target a cursor does not.
-*/
-const ROW =
-  'h-8 w-full justify-start gap-2 rounded-sm px-2 text-[13px] font-normal group-hover:pr-8 group-focus-within:pr-8 max-md:h-11 max-md:pr-11';
 
 /** New chat, Search, and the selected agent's chats — the expanded sidebar. */
 export function SidebarChats({
@@ -82,6 +71,7 @@ export function SidebarChats({
   const [title, setTitle] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
+  const newChatRef = useRef<HTMLButtonElement>(null);
 
   // A search typed for one agent is not a search of the next one's chats.
   const searchedAgent = useRef(agentId);
@@ -127,7 +117,7 @@ export function SidebarChats({
             variant="ghost"
             size="icon"
             aria-label={`Options for ${name}`}
-            className="absolute right-0 top-0 size-8 rounded-sm text-muted-foreground opacity-0 focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 max-md:size-11 max-md:opacity-100"
+            className="size-8 rounded-sm text-muted-foreground max-md:size-11"
             disabled={actionBusy}
           >
             <EllipsisVertical aria-hidden="true" />
@@ -169,118 +159,88 @@ export function SidebarChats({
 
   return (
     <>
-      <div className="flex shrink-0 flex-col gap-0.5">
-        <Button
-          variant="navigation"
+      <NavSection label="Chat actions" hideLabel>
+        <NavItem
+          ref={newChatRef}
+          label="New chat"
+          icon={Plus}
           disabled={actionBusy}
-          data-return-focus="sidebar-chats"
-          onClick={() => {
+          onSelect={() => {
             onNew();
             onNavigate?.();
           }}
-          className="h-10 w-full gap-2.5 px-2 max-md:min-h-11"
-        >
-          <Plus data-icon="inline-start" aria-hidden="true" />
-          New chat
-        </Button>
-        {searching ? (
-          <InputGroup className="h-10 max-md:h-11">
-            <InputGroupAddon>
-              <Search aria-hidden="true" />
-            </InputGroupAddon>
-            <InputGroupInput
-              ref={searchRef}
-              // `text`, not `search`: the browser's own clear glyph would sit
-              // beside ours, two X's for one action.
-              type="text"
-              role="searchbox"
-              aria-label="Search chats by title"
-              placeholder="Search chats"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  closeSearch();
-                }
-              }}
-              className="text-[13.5px]"
-            />
-            <InputGroupAddon align="inline-end">
-              <InputGroupButton
-                size="icon-xs"
-                aria-label="Close search"
-                onClick={closeSearch}
-              >
-                <X aria-hidden="true" />
-              </InputGroupButton>
-            </InputGroupAddon>
-          </InputGroup>
-        ) : (
-          <Button
-            ref={searchButtonRef}
-            variant="navigation"
-            onClick={() => setSearching(true)}
-            className="h-10 w-full gap-2.5 px-2 max-md:min-h-11"
-          >
-            <Search data-icon="inline-start" aria-hidden="true" />
-            Search
-          </Button>
+        />
+        {!searching && (
+          <NavItem ref={searchButtonRef} label="Search" icon={Search} onSelect={() => setSearching(true)} />
         )}
-      </div>
+      </NavSection>
+      {searching && (
+        <InputGroup className="h-10 max-md:h-11">
+          <InputGroupAddon>
+            <Search aria-hidden="true" />
+          </InputGroupAddon>
+          <InputGroupInput
+            ref={searchRef}
+            // `text`, not `search`: the browser's own clear glyph would sit
+            // beside ours, two X's for one action.
+            type="text"
+            role="searchbox"
+            aria-label="Search chats by title"
+            placeholder="Search chats"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                closeSearch();
+              }
+            }}
+            className="text-[13.5px]"
+          />
+          <InputGroupAddon align="inline-end">
+            <InputGroupButton
+              size="icon-xs"
+              aria-label="Close search"
+              onClick={closeSearch}
+            >
+              <X aria-hidden="true" />
+            </InputGroupButton>
+          </InputGroupAddon>
+        </InputGroup>
+      )}
 
-      <section aria-label="Chats" className="mt-4 flex min-h-0 flex-1 flex-col">
-        <h2 className="mb-1 shrink-0 px-2 text-[11.5px] font-medium text-muted-foreground">
-          Chats
-        </h2>
-        <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 pb-3">
-          {actionError && !editing && (
-            <div className="mb-2">
-              <Notice tone="danger">{actionError}</Notice>
-            </div>
-          )}
-          {error && chats === null && (
-            // `onChanged` is the shell's re-read: it bumps the read this list is waiting on.
-            <AsyncState
-              status="error"
-              skeleton="rows"
-              loadingLabel="Loading chats"
-              error={{ message: 'We couldn’t load these chats just now.', onRetry: onChanged }}
-            />
-          )}
-          {chats !== null && (
-            <ul className="flex flex-col">
-              {shown.map((c) => (
-                <li key={c.id} className="group relative flex h-8 items-center rounded-sm max-md:h-11">
-                  <Button
-                    variant="ghost"
-                    aria-label={c.title}
-                    aria-current={openId === c.id ? 'page' : undefined}
-                    onClick={() => {
-                      onOpen(c.id);
-                      onNavigate?.();
-                    }}
-                    className={cn(ROW, openId === c.id && 'bg-primary-soft text-primary')}
-                  >
-                    <span
-                      className="conversation-title-fade min-w-0 flex-1 overflow-hidden whitespace-nowrap text-left"
-                      title={c.title}
-                    >
-                      {c.title}
-                    </span>
-                  </Button>
-                  {menu(c.id, c.title)}
-                </li>
-              ))}
-            </ul>
-          )}
-          {chats !== null && filtering && shown.length === 0 && (
-            <p role="status" className="px-2 py-1.5 text-[12.5px] text-muted-foreground">
-              No chat titles match “{query.trim()}”.
-            </p>
-          )}
-        </div>
-      </section>
+      {actionError && !editing && <Notice tone="danger">{actionError}</Notice>}
+      {error && chats === null && (
+        // `onChanged` is the shell's re-read: it bumps the read this list is waiting on.
+        <AsyncState
+          status="error"
+          skeleton="rows"
+          loadingLabel="Loading chats"
+          error={{ message: 'We couldn’t load these chats just now.', onRetry: onChanged }}
+        />
+      )}
+      {chats !== null &&
+        (filtering && shown.length === 0 ? (
+          // In the list's place: an empty `fill` section would push this line to the bottom.
+          <p role="status" className="px-2 py-1.5 text-[12.5px] text-muted-foreground">
+            No chat titles match “{query.trim()}”.
+          </p>
+        ) : (
+          <NavSection label="Chats" density="compact" fill>
+            {shown.map((c) => (
+              <NavItem
+                key={c.id}
+                label={c.title}
+                current={openId === c.id}
+                trailing={menu(c.id, c.title)}
+                onSelect={() => {
+                  onOpen(c.id);
+                  onNavigate?.();
+                }}
+              />
+            ))}
+          </NavSection>
+        ))}
 
       <Dialog
         open={editing?.kind === 'rename'}
@@ -343,7 +303,7 @@ export function SidebarChats({
           if (chats?.openId === target.id) onOpen(null);
           onChanged();
           // The row's menu is gone with it; park focus on the list's primary action.
-          focusAfterRemoval('[data-return-focus="sidebar-chats"]');
+          focusAfterRemoval(() => newChatRef.current);
         }}
       />
     </>

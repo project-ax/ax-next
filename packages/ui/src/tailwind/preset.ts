@@ -46,6 +46,16 @@ const progressVariants: { handler: PluginHandler } = {
   },
 };
 
+// `open-within`: the element holds an open Radix trigger (a menu, popover or dialog trigger marks itself
+// data-state="open"). NavItem keeps its trailing row control visible while that control's menu is open: the menu is
+// portaled out of the row, so neither hover nor focus-within still holds. A named variant, because the arbitrary
+// `has-[…]` form is banned here and its selector wouldn't start with an ax- class.
+const openWithinVariant: { handler: PluginHandler } = {
+  handler: ({ addVariant }) => {
+    addVariant('open-within', '&:has([data-state="open"])');
+  },
+};
+
 export const axPreset: Config = {
   content: [],
   prefix: 'ax-',
@@ -102,6 +112,7 @@ export const axPreset: Config = {
     // A plain { handler } object, not `tailwindcss/plugin`: the preset is a published export and must not import
     // tailwindcss at runtime.
     progressVariants,
+    openWithinVariant,
   ],
 };
 
