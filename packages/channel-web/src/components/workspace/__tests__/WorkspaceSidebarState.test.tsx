@@ -9,9 +9,10 @@
  *
  * jsdom has no CSS and no layout, so nothing here asserts what a dot LOOKS
  * like. The first block asserts the accessibility tree, which is real: each
- * row's accessible name carries the state. The second pins that the non-colour
- * channel exists at all — every state gets its own `data-shape` — which is a
- * structural claim about the markup, not a visual one.
+ * item's accessible name is the agent's name, and its leading mark, an image
+ * named with the state word, is the item's description. The second pins that
+ * the non-colour channel exists at all — every state gets its own `data-shape`
+ * — which is a structural claim about the markup, not a visual one.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';

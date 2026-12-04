@@ -441,7 +441,7 @@ describe('which account the agent uses (slice 4)', () => {
     expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).not.toContain('bob@x.com');
   });
 
-  it('a long account stays whole in the menu text, isolated', async () => {
+  it('a long account is the full account in the menu’s text, isolated (on screen it may truncate)', async () => {
     const long = 'a-very-long-service-account-name@some-really-long-company-domain.example.com';
     list([row({ id: 'gmail', name: 'Gmail', signedIn: signedIn(long) })]);
     renderTab();

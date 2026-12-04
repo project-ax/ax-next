@@ -53,7 +53,7 @@ describe('AgentSlackMenu', () => {
     expect(document.body.style.pointerEvents).not.toBe('none');
   });
 
-  it('a destructive item comes after a separator', async () => {
+  it('a destructive item comes after a separator, drawn as destructive', async () => {
     render(
       <AgentSlackMenu
         label="Actions for @quill"
@@ -67,6 +67,8 @@ describe('AgentSlackMenu', () => {
     expect(screen.getByRole('separator')).toBeInTheDocument();
     const items = screen.getAllByRole('menuitem');
     expect(items.map((i) => i.textContent)).toEqual(['Rename', 'Remove from Slack']);
+    expect(items[1]?.className).toContain('ax-text-status-danger');
+    expect(items[0]?.className).not.toContain('ax-text-status-danger');
   });
 
   it('disabled: the ⋯ is disabled', () => {
