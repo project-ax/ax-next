@@ -35,4 +35,8 @@ export { DataTable, type DataTableProps, type DataTableColumn } from './componen
 export { TextField, type TextFieldProps, type TextFieldAction } from './components/TextField.js';
 export { TextArea, type TextAreaProps } from './components/TextArea.js';
 export { Select, type SelectProps, type SelectOption } from './components/Select.js';
+export { Checkbox, type CheckboxProps } from './components/Checkbox.js';
+export { Switch, type SwitchProps } from './components/Switch.js';
+export { RadioGroup, type RadioGroupProps, type RadioOption } from './components/RadioGroup.js';
+export { Fieldset, type FieldsetProps } from './components/Fieldset.js';
 export type { FieldBaseProps } from './internal/FieldFrame.js';

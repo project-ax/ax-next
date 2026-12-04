@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Plus, Search } from 'lucide-react';
-import { Button, Divider, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
+import { Button, Checkbox, Divider, Fieldset, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -154,5 +154,43 @@ describe('SSR', () => {
     // The selected option is chosen on the server too: the stand-in for a value no option holds.
     expect(out[2]).toMatch(/<option value="anthropic\/old-model" disabled="" selected="">anthropic\/old-model<\/option>/);
     expect(out[3]).toContain('role="alert"');
+  });
+
+  it('Checkbox, Switch, RadioGroup and Fieldset render no inline style, and no hidden inputs: one <input per control', () => {
+    const options = [
+      { value: 'once', label: 'Once', description: 'Runs one time.' },
+      { value: 'schedule', label: 'On a schedule', icon: Search },
+      { value: 'webhook', label: 'From a webhook', disabled: true },
+    ] as const;
+    const radios = { label: 'Kind of task', onChange: () => {}, options };
+    const cases: [html: string, inputs: number][] = [
+      [renderToString(<Checkbox label="Remember me" checked onChange={() => {}} />), 1],
+      [renderToString(<Checkbox label="Remember me" checked={false} onChange={() => {}} hideLabel busy description="d" error="e" />), 1],
+      [renderToString(<Switch label="Active hours" checked onChange={() => {}} />), 1],
+      [renderToString(<Switch label="Active hours" checked={false} onChange={() => {}} disabled invalid />), 1],
+      [renderToString(<RadioGroup {...radios} value="schedule" />), 3],
+      [renderToString(<RadioGroup {...radios} value="schedule" appearance="segmented" />), 3],
+      [renderToString(<RadioGroup {...radios} value={null} hideLabel disabled required description="d" error="e" />), 3],
+      [
+        renderToString(
+          <Fieldset legend="When to run" description="d" error="e" disabled>
+            <Checkbox label="On a schedule" checked onChange={() => {}} />
+            <Switch label="Active hours" checked onChange={() => {}} />
+          </Fieldset>,
+        ),
+        2,
+      ],
+      [renderToString(<Fieldset legend="Connector details" hideLegend>x</Fieldset>), 0],
+    ];
+    for (const [html, inputs] of cases) {
+      expect(html).not.toContain('style=');
+      expect(html.match(/<input/g) ?? []).toHaveLength(inputs);
+    }
+    // Checked on the server too: the native attribute, no data-state.
+    expect(cases[0]![0]).toMatch(/<input[^>]*type="checkbox"[^>]*checked=""/);
+    expect(cases[2]![0]).toMatch(/<input[^>]*role="switch"[^>]*checked=""|<input[^>]*checked=""[^>]*role="switch"/);
+    expect(cases[4]![0].match(/checked=""/g)).toHaveLength(1);
+    expect(cases[4]![0]).toContain('role="radiogroup"');
+    expect(cases[6]![0]).toContain('role="alert"');
   });
 });

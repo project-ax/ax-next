@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -539,5 +539,88 @@ describe('field props', () => {
       { label: 'Model', invalid: undefined, hideLabel: undefined, id: undefined, ...select },
     ];
     void ok;
+  });
+
+  it('Checkbox and Switch take no className, style or as; need a label, checked and onChange(checked)', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const box = { label: 'Remember me', checked: false, onChange: (checked: boolean) => void checked } as const;
+    // @ts-expect-error label is required: it names the control
+    const c1: P<typeof Checkbox> = { checked: false, onChange: box.onChange };
+    // @ts-expect-error className is not a prop
+    const c2: P<typeof Checkbox> = { ...box, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const c3: P<typeof Checkbox> = { ...box, style: {} };
+    // @ts-expect-error as is not a prop
+    const c4: P<typeof Checkbox> = { ...box, as: 'button' };
+    // @ts-expect-error onChange gets the checked state, not the event
+    const c5: P<typeof Checkbox> = { ...box, onChange: (e: { target: unknown }) => void e };
+    // @ts-expect-error controlled: checked is required
+    const c6: P<typeof Checkbox> = { label: 'Remember me', onChange: box.onChange };
+    // @ts-expect-error className is not a prop
+    const w1: P<typeof Switch> = { ...box, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const w2: P<typeof Switch> = { ...box, style: {} };
+    // @ts-expect-error as is not a prop
+    const w3: P<typeof Switch> = { ...box, as: 'button' };
+    // @ts-expect-error label is required: it names the control
+    const w4: P<typeof Switch> = { checked: true, onChange: box.onChange };
+    const ok: [P<typeof Checkbox>, P<typeof Switch>, P<typeof Switch>] = [
+      { ...box, busy: true, disabled: false, name: 'remember', hideLabel: true },
+      { ...box, description: undefined, error: undefined, invalid: undefined, id: undefined, 'aria-describedby': 'x' },
+      { ...box, description: 'Only on weekdays.', error: 'Pick a day.' },
+    ];
+    void [c1, c2, c3, c4, c5, c6, w1, w2, w3, w4, ok];
+  });
+
+  it('RadioGroup takes no className, style, as or id; needs a label; appearance is list or segmented; onChange gets a value', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    type Kind = 'once' | 'schedule';
+    const group = {
+      label: 'Kind of task',
+      value: 'once' as Kind | null,
+      onChange: (value: Kind) => void value,
+      options: [
+        { value: 'once', label: 'Once' },
+        { value: 'schedule', label: 'On a schedule', icon: Plus, description: 'Every hour.', disabled: true },
+      ] as const,
+    };
+    const { label: _label, ...unlabelled } = group;
+    // @ts-expect-error label is required: it names the group
+    const r1: P<typeof RadioGroup<Kind>> = unlabelled;
+    // @ts-expect-error appearance is list or segmented
+    const r2: P<typeof RadioGroup<Kind>> = { ...group, appearance: 'pills' };
+    // @ts-expect-error className is not a prop
+    const r3: P<typeof RadioGroup<Kind>> = { ...group, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const r4: P<typeof RadioGroup<Kind>> = { ...group, style: {} };
+    // @ts-expect-error as is not a prop
+    const r5: P<typeof RadioGroup<Kind>> = { ...group, as: 'div' };
+    // @ts-expect-error a group has no single control id
+    const r6: P<typeof RadioGroup<Kind>> = { ...group, id: 'kind' };
+    // @ts-expect-error an option's value must be one of the group's values
+    const r7: P<typeof RadioGroup<Kind>> = { ...group, options: [{ value: 'webhook', label: 'Webhook' }] };
+    // @ts-expect-error onChange gets a value, not the event
+    const r8: P<typeof RadioGroup<Kind>> = { ...group, onChange: (e: { target: unknown }) => void e };
+    const rOk: P<typeof RadioGroup<Kind>>[] = [
+      group,
+      { ...group, value: null, appearance: 'segmented', disabled: true, required: true, name: 'kind', hideLabel: true },
+      { ...group, description: undefined, error: 'Pick one.', invalid: true, onKeyDown: (e) => void e.key },
+    ];
+    void [r1, r2, r3, r4, r5, r6, r7, r8, rOk];
+  });
+
+  it('Fieldset takes no className, style or as; needs a legend and children', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const set = { legend: 'When to run', children: 'x' } as const;
+    // @ts-expect-error legend is required: it names the group
+    const f1: P<typeof Fieldset> = { children: 'x' };
+    // @ts-expect-error className is not a prop
+    const f2: P<typeof Fieldset> = { ...set, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const f3: P<typeof Fieldset> = { ...set, style: {} };
+    // @ts-expect-error as is not a prop
+    const f4: P<typeof Fieldset> = { ...set, as: 'div' };
+    const fOk: P<typeof Fieldset>[] = [set, { ...set, hideLegend: true, description: undefined, error: undefined, disabled: true }];
+    void [f1, f2, f3, f4, fOk];
   });
 });

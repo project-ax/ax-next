@@ -37,6 +37,19 @@ describe.each(themes)('contrast (%s)', (t) => {
     check('warning.base on accent.soft (NavItem current, attention)', status.warning[t].base, accent[t].soft, 3.0);
   });
 
+  // Switch: the track (fg.subtle off, action on) against every surface it sits on, and the raised-surface thumb against
+  // the track, all 3:1 non-text. A checked segmented RadioGroup option: accent border (3:1) and caption text (4.5:1).
+  it('Switch track and thumb; segmented RadioGroup checked option', () => {
+    for (const s of surfaces) {
+      check(`fg.subtle on bg.${s} (Switch off)`, fg[t].subtle, bg[t][s], 3.0);
+      check(`action.base on bg.${s} (Switch on)`, action[t].base, bg[t][s], 3.0);
+      check(`accent.base on bg.${s} (segmented checked border)`, accent[t].base, bg[t][s], 3.0);
+    }
+    check('surface-raised thumb on fg.subtle (Switch off)', bg[t]['surface-raised'], fg[t].subtle, 3.0);
+    check('surface-raised thumb on action.base (Switch on)', bg[t]['surface-raised'], action[t].base, 3.0);
+    check('fg.muted on accent.soft (segmented checked description)', fg[t].muted, accent[t].soft, 4.5);
+  });
+
   it.each(Object.keys(status) as (keyof typeof status)[])('status %s', (tone) => {
     const s = status[tone][t];
     check(`${tone}.fg on ${tone}.base`, s.fg, s.base, 4.5);
