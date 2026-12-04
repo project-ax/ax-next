@@ -139,7 +139,7 @@ export function AgentSwitcher({
       <div className={cn('flex items-center gap-0.5', collapsed && 'justify-center')}>
         <DropdownMenu>
           {collapsed ? (
-            <Tooltip label="Switch agent" side="right">
+            <Tooltip label="Switch agent" side="right" repeatsName>
               <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
             </Tooltip>
           ) : (

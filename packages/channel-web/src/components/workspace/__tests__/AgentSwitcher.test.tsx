@@ -3,7 +3,7 @@
  * (settings, delete). Replaced the always-open Agents roster.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { deleteAgent } from '@/lib/admin';
 import { personLabel, SHARING_COPY } from '@/lib/sharing-copy';
 import { NEW_AGENT_OPENER_ATTR } from '@/lib/new-agent-return-focus';
@@ -43,6 +43,17 @@ async function openDelete() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+});
+
+describe('AgentSwitcher — collapsed trigger says its words once', () => {
+  it('with the tooltip open, the trigger gains no second description of "Switch agent"', async () => {
+    renderSwitcher({ collapsed: true });
+    const button = trigger();
+    act(() => button.focus());
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Switch agent');
+    expect(button).not.toHaveAttribute('aria-describedby');
+    expect(button).toHaveAccessibleDescription('');
+  });
 });
 
 describe('AgentSwitcher — picking an agent', () => {

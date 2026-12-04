@@ -484,7 +484,8 @@ describe('SkillsAppStore', () => {
     // The empty INSTALLED state explains the fix: create an agent on the Agents tab.
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Installed' }));
-    expect(screen.getAllByText(/Agents tab/i).length).toBeGreaterThan(0);
+    // The Browse panel stays mounted with its own notice, so look only inside the Installed panel.
+    expect(within(screen.getByRole('tabpanel', { name: 'Installed', hidden: true })).getByText(/Agents tab/i)).toBeInTheDocument();
   });
 
   // Delete authored drafts (fix #1) — before this, an authored draft had only an
