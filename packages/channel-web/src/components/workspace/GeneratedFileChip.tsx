@@ -149,8 +149,8 @@ export function GeneratedFileChip({ file, conversationId, recheckKey }: {
           : status === 422
             ? 'We could not make a safe copy of this page to download. Ask the agent for a simpler version, or for a PDF.'
             : status === 403
-            ? 'This account does not have access to that file.'
-            : 'We could not download this file just now. Try again.');
+              ? 'This account does not have access to that file.'
+              : 'We could not download this file just now. Try again.');
     } finally {
       if (!handedOver) inFlight.current = false;
       setBusy(false);
