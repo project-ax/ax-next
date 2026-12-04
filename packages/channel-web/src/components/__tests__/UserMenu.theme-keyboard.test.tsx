@@ -76,17 +76,16 @@ describe('UserMenu Theme control — keyboard (TASK-500)', () => {
     await pressAndExpectFocus('ArrowLeft', appearance);
   });
 
-  it('aria-checked marks the current theme (System when nothing is pinned)', async () => {
+  it('the current theme is the checked one (System when nothing is pinned)', async () => {
     await openAppearanceWithKeyboard();
     const group = screen.getByRole('group', { name: 'Theme' });
-    const checked = within(group)
-      .getAllByRole('menuitemradio')
-      .filter((el) => el.getAttribute('aria-checked') === 'true')
-      .map((el) => el.textContent?.trim());
-    expect(checked).toEqual(['System']);
+    for (const option of within(group).getAllByRole('menuitemradio')) {
+      if (option.textContent?.trim() === 'System') expect(option).toBeChecked();
+      else expect(option).not.toBeChecked();
+    }
   });
 
-  it('Enter on a focused option selects it, moves aria-checked, and keeps the menu open', async () => {
+  it('Enter on a focused option selects it, moves the check, and keeps the menu open', async () => {
     await openAppearanceWithKeyboard();
     const group = screen.getByRole('group', { name: 'Theme' });
     const light = within(group).getByRole('menuitemradio', { name: 'Light' });
@@ -96,14 +95,13 @@ describe('UserMenu Theme control — keyboard (TASK-500)', () => {
     await pressAndExpectFocus('ArrowDown', dark);
     fireEvent.keyDown(dark, { key: 'Enter' });
 
-    await waitFor(() => expect(dark.getAttribute('aria-checked')).toBe('true'));
+    await waitFor(() => expect(dark).toBeChecked());
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(localStorage.getItem('ax-theme')).toBe('dark');
-    expect(
-      within(group)
-        .getAllByRole('menuitemradio')
-        .filter((el) => el.getAttribute('aria-checked') === 'true'),
-    ).toEqual([dark]);
+    for (const option of within(group).getAllByRole('menuitemradio')) {
+      if (option === dark) expect(option).toBeChecked();
+      else expect(option).not.toBeChecked();
+    }
     // Picking a theme is a preview-and-compare action — the menu stays put so
     // the next arrow press can try another one.
     expect(screen.getAllByRole('menu')).toHaveLength(2);
