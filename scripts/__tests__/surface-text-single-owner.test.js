@@ -28,6 +28,11 @@
 //     guard would let through.
 //   - Test files. They are excluded on purpose: a test that feeds U+202E into a
 //     fence has to name it. Tests that assert on the class should import it.
+//   - Story files (`*.stories.tsx` and friends), for the same reason. Stories
+//     are visual-test fixtures: a story that proves a hostile label renders as
+//     isolated text has to feed it U+202E. They never ship —
+//     packages/ui/tsconfig.json excludes src/**/*.stories.tsx from the build,
+//     so they never reach dist or a published artefact.
 //   - Files that are not JS/TS, under packages/ and presets/.
 
 import { execFileSync } from 'node:child_process';
@@ -43,7 +48,7 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OWNER = 'packages/core/src/surface-text.ts';
 const ROOTS = ['packages', 'presets'];
 const SCRIPT = /\.(?:[cm]?[jt]sx?)$/;
-const TEST_PATH = /(?:^|\/)__tests__\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const TEST_PATH = /(?:^|\/)__tests__\/|\.(?:test|spec|stories)\.[cm]?[jt]sx?$/;
 
 // The anchor code points, as hex digits without the leading zeroes.
 const ANCHORS = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069];
@@ -124,6 +129,18 @@ describe('surface-text class has one owner (TASK-562)', () => {
     ['the literal PDI character', `const R = /[${String.fromCodePoint(0x2069)}]/;`],
   ])('reports %s', (_label, line) => {
     expect(anchorLines(`// header\n${line}\n`)).toEqual([2]);
+  });
+
+  // Which paths the walk skips: tests and stories only.
+  it.each([
+    ['packages/ui/src/components/Menu.stories.tsx', true],
+    ['packages/ui/src/__tests__/menu.test.tsx', true],
+    ['packages/channel-web/src/components/__tests__/helpers.ts', true],
+    ['packages/ui/src/components/Menu.tsx', false],
+    ['packages/ui/src/stories/Menu.tsx', false],
+    ['packages/core/src/surface-text.ts', false],
+  ])('treats %s as a test or story file: %s', (path, skipped) => {
+    expect(TEST_PATH.test(path)).toBe(skipped);
   });
 
   it.each([
