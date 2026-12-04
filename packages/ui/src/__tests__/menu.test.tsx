@@ -500,6 +500,23 @@ describe('Menu', () => {
     expect(cls).toMatch(/ax-overflow-y-auto/);
   });
 
+  it('holds its own scroll lock while open, on the menu itself, and never touches pointer-events (AXWM-3)', async () => {
+    // Never modal, so Radix gives it no lock; inside a modal Dialog the Dialog's lock would swallow its wheel and touch.
+    // The scrolling itself is checked in a real browser (stories.spec.ts, components-menu--inside-drawer).
+    renderMenu();
+    expect(document.body.hasAttribute('data-scroll-locked')).toBe(false);
+    pointerOpen(trigger());
+    const menu = await screen.findByRole('menu');
+    await waitFor(() => expect(document.body.hasAttribute('data-scroll-locked')).toBe(true));
+    // No wrapper element: the lock's handlers and ref sit on the menu, the scroll container.
+    expect(menu.parentElement?.hasAttribute('data-radix-popper-content-wrapper')).toBe(true);
+    expect(document.body.style.pointerEvents).toBe('');
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await waitFor(() => expect(document.body.hasAttribute('data-scroll-locked')).toBe(false));
+    expect(document.body.style.pointerEvents).toBe('');
+  });
+
   it("warns once when the trigger isn't a button", () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { rerender } = render(
