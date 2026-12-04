@@ -71,6 +71,7 @@ From the S4 before/after walk on kind (report kept locally; it holds dev data). 
 - **`components/ui/field.tsx:60,67` exempts `.sr-only` children of a `Field` from `[&>*]:w-full`.** A `Field` child that S2b-2 moves to `visuallyHidden` (`ax-sr-only`) loses that exemption: still clipped, but its box goes full width and fails the walk's 1×1 px check. Add `ax-sr-only` to the exemption, or let S6a's `TextField` own the hidden label. S2b-1 has no such child.
 - **`RunWarning`'s hidden "Warning: " prefix has no test of its own.** No test file renders `RunWarning`; the walk is what covers it.
 - **Colour-only and font-only strings have no prop:** `text-muted-foreground` alone ×16, `font-mono` ×10, `font-sans` ×7. Decide between a muted tone that keeps the surrounding size and picking a role per site.
+- **Walk (S2b-1, 2026-12-03): no findings.** 82 surfaces × light/dark × 1440/390 on kind: aria snapshots, hidden words, axe and 390px scroll all unchanged (one relative timestamp ticked a minute between captures). Look changes are the §5.1 type collapse, gap rounding and `Inline` centring only.
 
 ## S2c follow-ups
 
