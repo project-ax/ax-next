@@ -1936,6 +1936,9 @@ describe('the download route', () => {
     await download('report.html', d);
     expect(d.captured.statusCode).toBe(200);
     expect(d.captured.complete).toBe(false);
+    // It is the PAGE branch's head that was cut: the copy was asked for once.
+    // Without this, the same assertions hold for a plain file's download.
+    expect(copyCalls).toHaveLength(1);
     expect(logs).toEqual([
       {
         level: 'info',
