@@ -215,6 +215,16 @@ describe('makePageCopy', () => {
       'invalid-return',
     ],
     [
+      // A real guard copy is never byte-identical to its page, so an answer that is one is the stored page handed
+      // back, not a copy. Never passed through.
+      'an answer that echoes the page it was given, byte for byte',
+      (bus) =>
+        bus.registerService<{ bytes: Uint8Array }, unknown>(HOOK, 'fake-attachments', async (_ctx, input) => ({
+          bytes: new Uint8Array(input.bytes),
+        })),
+      'invalid-return',
+    ],
+    [
       'a plain Error',
       (bus) =>
         bus.registerService(HOOK, 'fake-attachments', async () => {

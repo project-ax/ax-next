@@ -120,7 +120,10 @@ function isCopy(answer: unknown): answer is DownloadCopyOutput {
  *   - the hook refuses the page              → 422 page-refused
  *   - the hook cannot copy it now            → 503 page-copy-unavailable (the hook logged it)
  *   - any other failure: a timeout, no hook,
- *     a throw, an answer without bytes       → 503 page-copy-unavailable, logged `page_download_copy_failed` by code
+ *     a throw, an answer without bytes, or
+ *     bytes identical to the page's own      → 503 page-copy-unavailable, logged `page_download_copy_failed` by code
+ *                                              (a real guard copy is never the page itself: that is the stored page
+ *                                              handed back, so it is a malformed answer, `invalid-return`)
  *
  * `bytes` on success is a Buffer view of the hook's answer, not a second copy of it.
  */
@@ -138,8 +141,12 @@ export async function makePageCopy(
       // The longest name the hook takes. It names the copy's tab, so a cut name is still a name.
       filename: page.filename.slice(0, ATTACHMENT_FILENAME_MAX),
     });
+    // A real guard copy is never byte-identical to its page. An answer that is, is the stored page handed back, so it
+    // is treated as a malformed answer: the edge's own check, whatever the hook's does.
     if (!isCopy(answer)) return copyFailed(ctx, 'invalid-return');
-    return { ok: true, bytes: Buffer.from(answer.bytes.buffer, answer.bytes.byteOffset, answer.bytes.byteLength) };
+    const copy = Buffer.from(answer.bytes.buffer, answer.bytes.byteOffset, answer.bytes.byteLength);
+    if (copy.equals(page.bytes)) return copyFailed(ctx, 'invalid-return');
+    return { ok: true, bytes: copy };
   } catch (err) {
     // The codes are matched as strings: @ax/attachments is reached by the bus only.
     const code = err instanceof PluginError ? err.code : undefined;
