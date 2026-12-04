@@ -8,7 +8,7 @@ The user's directive for this migration applies: **the functionality must stay t
 
 - **Retry drops focus (partly closed in S4).** `WorkspaceAttachmentChip`'s "Try again" now keeps focus. The package-level `AsyncState` retry is still open. Pressing "Try again" switches `AsyncState` from error to loading, so the button unmounts and keyboard focus falls to `<body>`. Fix it once in `packages/ui`, for example by focusing the status container on retry.
 - **CLOSED in S4: GeneratedFileChip stays on its own markup until S4 `FileTile`.** It now uses `FileTile`, and a busy chip keeps focus. Original note: Moving it onto the one-line ui `Button` (fixed 40px height, no wrap) made long names overflow the chip and cover the next one, checked on kind; the change was reverted in #1262. Its shadcn button still sets `disabled` while busy, which drops focus.
-- **IconAction busy sites need a disabled-reason tooltip.** The sites are TaskPage 907/971/992/1019 and TaskReplyBox 316. The package `IconButton` shows no tooltip while disabled. Do this in S6a.
+- **DONE in S6a-1: IconAction busy sites need a disabled-reason tooltip.** `IconButton` takes `disabledReason` now. Original note: The sites are TaskPage 907/971/992/1019 and TaskReplyBox 316. The package `IconButton` shows no tooltip while disabled. Do this in S6a.
 - **Delete task dialog.** It stays a `Dialog` because it offers "Pause instead". Moving it to `ConfirmAction` would drop that choice, which needs product sign-off; revisit in S6b. Pause agents also stays a `Dialog`, because it has a Reason field.
 - **Conversation welcome needs a hero treatment.** Either a title role or an `EmptyState` size variant. S5b/S7.
 - **Dialog scrim token.** `ConfirmAction` uses `canvas/80` for the scrim, which is faint in light mode. Add a dedicated `scrim` token.
@@ -83,7 +83,7 @@ What the composites escape hatch leaves open.
 - **`src/composites/` holds only `.tsx` files and `composites.css`.** `composites-css.test.ts` fails on anything else. The `ax-ui` lint blocks are `.tsx`-only, so a `.ts` file there would escape all three rules, and `custom-section` would still accept a component imported from it. Its classes would apply, too: the legacy build and `ui.css` already carry them. Widening the lint blocks to `.ts` is the larger fix; do it with lint for `.ts` files across channel-web.
 - **The hand-written `ax-*` classes in `src/index.css`** share the preset's prefix and are frozen under `composites-only-preset`. The shell part is done in S5a-1: `.ax-app-frame`, `.ax-app-panels`, `.ax-panel` and `.ax-settings-frame` are deleted. The rest leaves with S7 (composer, markdown, welcome orb).
 - **CLOSED in S2b-1:** Both take `visuallyHidden` now, and the reading composite uses it. Original note: There is no visually hidden option on `Heading` or `Text`. The reading composite keeps a raw `h2` and `p` with `ax-sr-only` because of it.
-- **The full shadcn ban in composites** will bite S7 if a chat composite still needs a primitive the package hasn't shipped (Tooltip, Menu). Either land S6a's first, or narrow the composites block deliberately, with the design owner.
+- **DONE in S6a-1 (package `Tooltip` and `Menu` exist):** **The full shadcn ban in composites** will bite S7 if a chat composite still needs a primitive the package hasn't shipped (Tooltip, Menu). Either land S6a's first, or narrow the composites block deliberately, with the design owner.
 - **`composites.css` re-emits classes `ui.css` already has, after it.** A guard test fails when a re-emitted class would override a later `ui.css` `@media` rule: `ax-grid-cols-1` beating `md:ax-grid-cols-3`, or `ax-animate-spin` beating `motion-reduce:ax-animate-none` in `Spinner` and `Skeleton`. It doesn't cover a re-emitted shorthand moving past a longhand that `ui.css` orders after it (`ax-p-md` past `ax-pt-none`). Remove the hazard structurally: one restricted build over the package's `dist` and `src/composites`, replacing the `ui.css` import, or a `composites.css` that leaves out the classes `ui.css` has.
 - **`dark:` in a composite follows the OS, not the app's theme toggle.** The preset sets no `darkMode`, so `dark:` compiles to `prefers-color-scheme`, while `theme.css` switches on `[data-theme]`. Tokens already flip with the theme, so `dark:` is never needed. Reject a `dark:` variant in composites in `composites-only-preset`, or set `darkMode` in the preset.
 - **Composites may import any channel-web module**, including un-migrated `@/components/**` UI, so a one-line wrapper around a legacy component gets the `CustomSection` seal. Restrict composite imports to `react`, `@project-ax/ui`, `lucide-react`, `@/lib/**` and `src/composites/**`, and widen the list deliberately when S7 needs more.
@@ -127,3 +127,17 @@ What the rows PR leaves open. From its before/after walk on kind (report kept lo
 - **Carried from S5a-1, still open:** the agent switcher's name mismatch, the unnamed dropdown on Settings > Skills, and Escape in the 390px drawer search closing the drawer.
 - **`nav-convention.test.ts`'s class-pair regex** can match across two separate quoted strings (a closing quote or a JSX apostrophe opens a false span). It is latent and the false positive is loud. Its comment-strip regex, `(^|\s)\/\/.*$` (nav-convention.test.ts:39), also strips a `//` inside a string literal (a URL, say) and the rest of that line with it, so it could hide a same-line violation. Also latent, and contrived. Fix both together: extract string literals first, then test each.
 - **`NavSection collapsible` inside a collapsed `Sidebar`** can't be reopened (the rail has no toggle). Nothing uses that today.
+
+## S6a follow-ups
+
+What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open.
+
+- **`no-classname`'s missing `components` option is not needed.** Banning a shadcn module through `uiModules` already stops its components carrying a `className`. The option waits for S8's partly replaced `Button`.
+- **The per-tool verdict toggles** are still hand-built controls. They need a package control.
+- **`Segmented` (S5b).** Mode switches still use hand-rolled segmented buttons.
+- **`ChatPanelToggles`** still hand-rolls its toggles.
+- **`ActiveHoursDaySelector`** still hand-rolls its day buttons.
+- **UsagePrices Remove has no confirm** (rule 5). It deletes a price on one click.
+- **RoutinesTab's admin tab is bare** (rule 9, S5b).
+- **The layout scripts have stale steps.** `scripts/check-agent-memory-layout.mjs` fails at the 390px `Agent details` rail step; `check-agent-skills-routines.mjs` and `check-routines-layout.mjs` fail at their routines halves ("My routines" tab, "Morning brief"). All fail the same way on origin/main. This is S5a's follow-up.
+- **A `Combobox` (Popover) inside a Dialog** needs the same scroll-lock pattern `Menu` uses (S6a-2).

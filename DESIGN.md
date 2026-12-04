@@ -116,7 +116,7 @@ Inter is the display, navigation, and body family, self-hosted in regular, mediu
 - Navigation: labels use the `body` text role, `body-strong` when selected.
 - Section labels: 12px, regular, normal tracking and case.
 
-Use the shared label and brand components so scale changes remain consistent. Operational tables may retain their existing compact text sizes.
+Use the shared label and brand components so scale changes remain consistent. Operational tables may retain their existing compact text sizes. Tables use the package `DataTable`; menus, tooltips and tabs use `Menu`, `Tooltip` and `Tabs` from `@project-ax/ui`.
 
 ## Layout
 
