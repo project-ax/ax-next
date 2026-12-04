@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Plus, Search } from 'lucide-react';
-import { Button, Checkbox, Divider, Fieldset, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
+import { Button, Checkbox, Divider, Fieldset, Form, FormActions, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -192,5 +192,30 @@ describe('SSR', () => {
     expect(cases[4]![0].match(/checked=""/g)).toHaveLength(1);
     expect(cases[4]![0]).toContain('role="radiogroup"');
     expect(cases[6]![0]).toContain('role="alert"');
+  });
+
+  it('Form and FormActions render no inline style in any state', () => {
+    const out = [
+      renderToString(
+        <Form onSubmit={() => {}}>
+          <TextField label="Name" required />
+          <FormActions submitLabel="Save" onCancel={() => {}} />
+        </Form>,
+      ),
+      renderToString(
+        <Form onSubmit={() => {}} id="rename-form" noValidate hidden>
+          x
+        </Form>,
+      ),
+      renderToString(<FormActions submitLabel="Save" busy />),
+      renderToString(<FormActions submitLabel="Rename" disabled onCancel={() => {}} form="rename-form" />),
+    ];
+    for (const html of out) expect(html).not.toContain('style=');
+    expect(out[0]).toMatch(/<form[^>]*>/);
+    // React writes the camelCase name; HTML attribute names are case-insensitive.
+    expect(out[1]).toMatch(/<form[^>]*novalidate=""/i);
+    expect(out[1]).toMatch(/<form[^>]*hidden=""/);
+    expect(out[2]).toContain('aria-busy="true"');
+    expect(out[3]).toContain('form="rename-form"');
   });
 });

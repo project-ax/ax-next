@@ -39,4 +39,6 @@ export { Checkbox, type CheckboxProps } from './components/Checkbox.js';
 export { Switch, type SwitchProps } from './components/Switch.js';
 export { RadioGroup, type RadioGroupProps, type RadioOption } from './components/RadioGroup.js';
 export { Fieldset, type FieldsetProps } from './components/Fieldset.js';
+export { Form, type FormProps } from './components/Form.js';
+export { FormActions, type FormActionsProps } from './components/FormActions.js';
 export type { FieldBaseProps } from './internal/FieldFrame.js';

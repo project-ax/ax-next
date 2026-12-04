@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -622,5 +622,37 @@ describe('field props', () => {
     const f4: P<typeof Fieldset> = { ...set, as: 'div' };
     const fOk: P<typeof Fieldset>[] = [set, { ...set, hideLegend: true, description: undefined, error: undefined, disabled: true }];
     void [f1, f2, f3, f4, fOk];
+  });
+
+  it('Form and FormActions take no className, style or as; FormActions needs a submitLabel', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const form = { onSubmit: () => {}, children: 'x' } as const;
+    // @ts-expect-error onSubmit is required: a Form always handles its submit
+    const fm1: P<typeof Form> = { children: 'x' };
+    // @ts-expect-error className is not a prop
+    const fm2: P<typeof Form> = { ...form, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const fm3: P<typeof Form> = { ...form, style: {} };
+    // @ts-expect-error as is not a prop
+    const fm4: P<typeof Form> = { ...form, as: 'div' };
+    // @ts-expect-error action is not a prop: a Form never navigates
+    const fm5: P<typeof Form> = { ...form, action: '/save' };
+    const fmOk: P<typeof Form>[] = [
+      form,
+      { ...form, id: 'f', noValidate: true, hidden: true, onKeyDown: (e) => void e.key, onSubmit: (e) => void e.currentTarget },
+    ];
+    const actions = { submitLabel: 'Save' } as const;
+    // @ts-expect-error submitLabel is required
+    const fa1: P<typeof FormActions> = { onCancel: () => {} };
+    // @ts-expect-error className is not a prop
+    const fa2: P<typeof FormActions> = { ...actions, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const fa3: P<typeof FormActions> = { ...actions, style: {} };
+    // @ts-expect-error as is not a prop
+    const fa4: P<typeof FormActions> = { ...actions, as: 'footer' };
+    // @ts-expect-error the actions are fixed: no extra buttons
+    const fa5: P<typeof FormActions> = { ...actions, children: 'x' };
+    const faOk: P<typeof FormActions>[] = [actions, { ...actions, busy: true, disabled: true, onCancel: () => {}, form: 'f' }];
+    void [fm1, fm2, fm3, fm4, fm5, fmOk, fa1, fa2, fa3, fa4, fa5, faOk];
   });
 });
