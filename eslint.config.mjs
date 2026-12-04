@@ -315,9 +315,10 @@ export default tseslint.config(
     // (ruling R12): className on intrinsic (lowercase) elements, and the raw
     // tags a shipped component replaces: Stack / Inline / Text / Heading
     // (S2a), List / ListRow / KeyValueList / Timestamp (S4), and Sidebar /
-    // AppShell for aside, main and footer (S5a). The element list and
-    // component className widen as replacements ship, per area in S3–S6; S8
-    // ends with the full lists. Existing violations are frozen either way.
+    // AppShell / NavSection for aside, main, footer and nav (S5a). The element
+    // list and component className widen as replacements ship, per area in
+    // S3–S6; S8 ends with the full lists. Existing violations are frozen
+    // either way.
     // no-internal-imports is on for Radix, @project-ax/ui internals and the
     // shadcn modules replaced so far (alert, skeleton, empty — S3; badge,
     // card — S4); its `uiModules` list widens per area as S5–S6 replace each
@@ -339,7 +340,7 @@ export default tseslint.config(
       'ax-ui/no-style-prop': 'error',
       // Narrowed to shipped replacements; widens per area in S3–S6 (roadmap).
       'ax-ui/no-classname': ['error', { intrinsicOnly: true }],
-      'ax-ui/no-raw-elements': ['error', { elements: ['div', 'span', 'p', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'time', 'h2', 'h3', 'h4', 'h5', 'h6', 'aside', 'main', 'footer'] }],
+      'ax-ui/no-raw-elements': ['error', { elements: ['div', 'span', 'p', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'time', 'h2', 'h3', 'h4', 'h5', 'h6', 'aside', 'main', 'footer', 'nav'] }],
       // Radix, @project-ax/ui internals, and the shadcn modules S3 and S4 replaced.
       // Widens per area in S5–S6 (spinner stays: whole-page boot + in-button).
       'ax-ui/no-internal-imports': ['error', { uiModules: ['alert', 'skeleton', 'empty', 'badge', 'card'] }],

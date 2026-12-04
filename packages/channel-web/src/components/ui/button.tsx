@@ -18,8 +18,6 @@ const buttonVariants = cva(
           "bg-secondary text-secondary-foreground shadow-key hover:bg-secondary/80",
         ghost: "hover:bg-accent hover:text-accent-foreground",
         send: "bg-send text-send-foreground shadow-key hover:bg-send-hover",
-        navigation: "justify-start font-normal text-muted-foreground hover:bg-accent hover:text-accent-foreground data-[active=true]:bg-primary-soft data-[active=true]:font-medium data-[active=true]:text-primary",
-        "settings-nav": "justify-start text-foreground hover:bg-muted data-[active=true]:bg-muted",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
