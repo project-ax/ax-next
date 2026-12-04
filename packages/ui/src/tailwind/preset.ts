@@ -56,11 +56,29 @@ const openWithinVariant: { handler: PluginHandler } = {
   },
 };
 
+// `focus-control`: the element's own input or textarea has keyboard-visible focus. TextField's box draws the field's
+// ring from it; focus-within would also light the box around its action button, which draws its own ring.
+const focusControlVariant: { handler: PluginHandler } = {
+  handler: ({ addVariant }) => {
+    addVariant('focus-control', '&:has(> :is(input, textarea):focus-visible)');
+  },
+};
+
 // break-words only wraps a word that would overflow; `anywhere` also lowers the word's min-content width, which a
 // table cell needs so a 200-character word doesn't widen the table past a phone screen.
 const wrapUtilities: { handler: PluginHandler } = {
   handler: ({ addUtilities }) => {
     addUtilities({ '.break-anywhere': { overflowWrap: 'anywhere' } });
+  },
+};
+
+// WebKit and Blink draw their own clear button in a type="search" input. A TextField's action is the one control at
+// its end (SidebarChats' "Close search"), so the native one goes: two X's side by side read as a bug.
+const searchUtilities: { handler: PluginHandler } = {
+  handler: ({ addUtilities }) => {
+    addUtilities({
+      '.search-no-cancel::-webkit-search-cancel-button': { '-webkit-appearance': 'none', appearance: 'none' },
+    });
   },
 };
 
@@ -123,7 +141,9 @@ export const axPreset: Config = {
     // tailwindcss at runtime.
     progressVariants,
     openWithinVariant,
+    focusControlVariant,
     wrapUtilities,
+    searchUtilities,
   ],
 };
 

@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
-import { Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable } from '../index.js';
+import { Copy, Plus } from 'lucide-react';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -448,5 +448,51 @@ describe('nav props', () => {
       { ...item, onSelect: (event) => void event.currentTarget.focus() },
     ];
     void [ni1, ni2, ni3, ni4, ni5, ni6, ni7, niOk];
+  });
+});
+
+describe('field props', () => {
+  it('TextField takes no className, style or as; needs a label; type is a text-like input type', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const field = { label: 'Name' } as const;
+    // @ts-expect-error label is required: it names the control
+    const t1: P<typeof TextField> = { placeholder: 'Name' };
+    // @ts-expect-error className is not a prop
+    const t2: P<typeof TextField> = { ...field, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const t3: P<typeof TextField> = { ...field, style: {} };
+    // @ts-expect-error as is not a prop
+    const t4: P<typeof TextField> = { ...field, as: 'textarea' };
+    // @ts-expect-error a color picker is not a text field
+    const t5: P<typeof TextField> = { ...field, type: 'color' };
+    // @ts-expect-error onChange gets the value first, not the event
+    const t6: P<typeof TextField> = { ...field, onChange: (e: { target: unknown }) => void e };
+    // @ts-expect-error an action needs a label: it is an icon-only button
+    const t7: P<typeof TextField> = { ...field, action: { icon: Copy } };
+    const tOk: P<typeof TextField>[] = [
+      field,
+      { ...field, hideLabel: true, type: 'search', icon: Copy, action: { label: 'Copy', icon: Copy, onClick: () => {}, type: 'submit', disabled: true } },
+      // A caller may compute these: undefined means none.
+      { ...field, description: undefined, error: undefined, 'aria-describedby': undefined },
+      { ...field, invalid: true, code: true, onChange: (value: string) => void value },
+    ];
+    void [t1, t2, t3, t4, t5, t6, t7, tOk];
+  });
+
+  it('TextArea takes no className, style or as; needs a label', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const area = { label: 'Notes' } as const;
+    // @ts-expect-error label is required: it names the control
+    const a1: P<typeof TextArea> = { rows: 4 };
+    // @ts-expect-error className is not a prop
+    const a2: P<typeof TextArea> = { ...area, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const a3: P<typeof TextArea> = { ...area, style: {} };
+    // @ts-expect-error as is not a prop
+    const a4: P<typeof TextArea> = { ...area, as: 'input' };
+    // @ts-expect-error a text area has no type
+    const a5: P<typeof TextArea> = { ...area, type: 'text' };
+    const aOk: P<typeof TextArea>[] = [area, { ...area, rows: 8, code: true, description: undefined, error: 'Too long.', invalid: true }];
+    void [a1, a2, a3, a4, a5, aOk];
   });
 });

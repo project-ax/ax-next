@@ -241,6 +241,9 @@
 .ax-select-none {
     user-select: none
 }
+.ax-resize-y {
+    resize: vertical
+}
 .ax-list-none {
     list-style-type: none
 }
@@ -406,6 +409,10 @@
     --tw-border-opacity: 1;
     border-color: hsl(var(--ax-line-border) / var(--tw-border-opacity, 1))
 }
+.ax-border-line-input {
+    --tw-border-opacity: 1;
+    border-color: hsl(var(--ax-line-input) / var(--tw-border-opacity, 1))
+}
 .ax-border-line-soft {
     --tw-border-opacity: 1;
     border-color: hsl(var(--ax-line-soft) / var(--tw-border-opacity, 1))
@@ -536,11 +543,20 @@
 .ax-pb-xs {
     padding-bottom: var(--ax-space-xs)
 }
+.ax-pl-md {
+    padding-left: var(--ax-space-md)
+}
 .ax-pl-sm {
     padding-left: var(--ax-space-sm)
 }
+.ax-pr-md {
+    padding-right: var(--ax-space-md)
+}
 .ax-pr-sm {
     padding-right: var(--ax-space-sm)
+}
+.ax-pr-xs {
+    padding-right: var(--ax-space-xs)
 }
 .ax-pt-xs {
     padding-top: var(--ax-space-xs)
@@ -708,6 +724,14 @@
 .ax-break-anywhere {
     overflow-wrap: anywhere
 }
+.ax-search-no-cancel::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    appearance: none
+}
+.placeholder\:ax-text-fg-muted::placeholder {
+    --tw-text-opacity: 1;
+    color: hsl(var(--ax-fg-muted) / var(--tw-text-opacity, 1))
+}
 .after\:ax-absolute::after {
     content: var(--tw-content);
     position: absolute
@@ -793,6 +817,12 @@
 .disabled\:ax-pointer-events-none:disabled {
     pointer-events: none
 }
+.disabled\:ax-cursor-not-allowed:disabled {
+    cursor: not-allowed
+}
+.disabled\:ax-opacity-50:disabled {
+    opacity: 0.5
+}
 .aria-disabled\:ax-pointer-events-none[aria-disabled="true"] {
     pointer-events: none
 }
@@ -829,12 +859,27 @@
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-accent) / var(--tw-bg-opacity, 1))
 }
+.focus-control\:ax-outline:has(> :is(input, textarea):focus-visible) {
+    outline-style: solid
+}
+.focus-control\:ax-outline-2:has(> :is(input, textarea):focus-visible) {
+    outline-width: 2px
+}
+.focus-control\:ax-outline-offset-2:has(> :is(input, textarea):focus-visible) {
+    outline-offset: 2px
+}
+.focus-control\:ax-outline-line-ring:has(> :is(input, textarea):focus-visible) {
+    outline-color: hsl(var(--ax-line-ring) / 1)
+}
 @media (prefers-reduced-motion: reduce) {
     .motion-reduce\:ax-animate-none {
         animation: none
     }
 }
 @media (min-width: 768px) {
+    .md\:ax-min-h-control-md {
+        min-height: 40px
+    }
     .md\:ax-min-h-control-sm {
         min-height: 36px
     }

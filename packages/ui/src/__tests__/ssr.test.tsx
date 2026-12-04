@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { Plus } from 'lucide-react';
-import { Button, Divider, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Stack, Tabs, Text, Tooltip } from '../index.js';
+import { Copy, Plus, Search } from 'lucide-react';
+import { Button, Divider, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -109,5 +109,31 @@ describe('SSR', () => {
     ];
     for (const html of out) expect(html).not.toContain('style=');
     expect(out[0]).toContain('<caption');
+  });
+
+  it('TextField and TextArea render no inline style in any state', () => {
+    const states = [
+      {},
+      { hideLabel: true },
+      { description: 'Shown to your team.' },
+      { error: 'Required.', description: 'Shown to your team.', 'aria-describedby': 'x' },
+      { invalid: true },
+      { disabled: true, value: 'v', readOnly: true },
+      { code: true, defaultValue: 'ls -la' },
+      { required: true, placeholder: 'Name' },
+    ] as const;
+    const out: string[] = [];
+    for (const s of states) {
+      out.push(renderToString(<TextField label="Name" {...s} />), renderToString(<TextArea label="Notes" {...s} />));
+    }
+    out.push(
+      renderToString(<TextField label="Search" type="search" hideLabel icon={Search} action={{ label: 'Close search', icon: Plus }} />),
+      renderToString(<TextField label="Address" readOnly icon={Search} action={{ label: 'Copy', icon: Copy, disabled: true }} />),
+      renderToString(<TextField label="Bot token" type="password" autoComplete="off" />),
+    );
+    for (const html of out) expect(html).not.toContain('style=');
+    expect(out[0]).toMatch(/<label for="[^"]+"[^>]*><bdi[^>]*>Name<\/bdi><\/label>/);
+    expect(out[6]).toContain('role="alert"');
+    expect(out[out.length - 1]).toContain('data-lpignore="true"');
   });
 });

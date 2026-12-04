@@ -59,6 +59,17 @@ describe('axPreset', () => {
     ).css.replace(/\s+/g, '');
     expect(css).toContain('@media(min-width:768px){.md\\:open-within\\:ax-opacity-100:has([data-state="open"]){opacity:1}}');
   });
+
+  // TextField's box rings only for its own input, not for the action button inside it (which rings itself).
+  it('focus-control matches a box whose direct input or textarea has visible focus, and search-no-cancel hides the native clear button', async () => {
+    const css = (
+      await postcss([
+        tailwindcss({ presets: [axPreset], content: [{ raw: 'focus-control:ax-outline ax-search-no-cancel' }] }),
+      ]).process('@tailwind utilities;', { from: undefined })
+    ).css.replace(/\s+/g, '');
+    expect(css).toContain('.focus-control\\:ax-outline:has(>:is(input,textarea):focus-visible){outline-style:solid}');
+    expect(css).toContain('.ax-search-no-cancel::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}');
+  });
 });
 
 describe('renderUiCss', () => {

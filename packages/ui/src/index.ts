@@ -32,3 +32,6 @@ export { Sidebar, type SidebarProps } from './components/Sidebar.js';
 export { AppShell, NavTrigger, type AppShellProps, type NavTriggerProps } from './components/AppShell.js';
 export { NavSection, NavItem, type NavSectionProps, type NavItemProps, type NavItemAttention } from './components/Nav.js';
 export { DataTable, type DataTableProps, type DataTableColumn } from './components/DataTable.js';
+export { TextField, type TextFieldProps, type TextFieldAction } from './components/TextField.js';
+export { TextArea, type TextAreaProps } from './components/TextArea.js';
+export type { FieldBaseProps } from './internal/FieldFrame.js';
