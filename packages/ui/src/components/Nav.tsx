@@ -1,14 +1,13 @@
 import * as Collapsible from '@radix-ui/react-collapsible';
-import * as Tooltip from '@radix-ui/react-tooltip';
 import { ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, type MouseEvent, type ReactElement, type ReactNode, type Ref } from 'react';
 import { cx } from '../internal/cx.js';
 import { SidebarContext } from '../internal/sidebar.js';
-import { TOOLTIP_CLASS } from './IconButton.js';
 import type { ListDensity } from './List.js';
 import { StatusBadge } from './StatusBadge.js';
 import { StatusMark } from './StatusMark.js';
 import { Text } from './Text.js';
+import { Tooltip } from './Tooltip.js';
 
 export type NavSectionProps = {
   // Names the list (inside a Sidebar) or the nav landmark (on its own). Shown as a quiet caption line, never a heading.
@@ -223,33 +222,25 @@ export function NavItem({ label, icon: Icon, current = false, attention, trailin
   if (rail) {
     return (
       <li className={LI}>
-        <Tooltip.Provider delayDuration={300}>
-          <Tooltip.Root>
-            <Tooltip.Trigger asChild>
-              <button
-                ref={ref}
-                type="button"
-                aria-label={name}
-                aria-current={current ? 'page' : undefined}
-                disabled={disabled}
-                onClick={onSelect}
-                className={cx(BUTTON, state, RAIL, disabled && 'ax-opacity-50')}
-              >
-                {glyph}
-                {count > 0 ? (
-                  <span className={CORNER}>
-                    <StatusMark tone="warning" />
-                  </span>
-                ) : null}
-              </button>
-            </Tooltip.Trigger>
-            <Tooltip.Portal>
-              <Tooltip.Content className={TOOLTIP_CLASS} side="right" sideOffset={4}>
-                {label}
-              </Tooltip.Content>
-            </Tooltip.Portal>
-          </Tooltip.Root>
-        </Tooltip.Provider>
+        {/* The name already starts with the label, so the tip isn't added as a description too (said once). */}
+        <Tooltip label={label} side="right" repeatsName>
+          <button
+            ref={ref}
+            type="button"
+            aria-label={name}
+            aria-current={current ? 'page' : undefined}
+            disabled={disabled}
+            onClick={onSelect}
+            className={cx(BUTTON, state, RAIL, disabled && 'ax-opacity-50')}
+          >
+            {glyph}
+            {count > 0 ? (
+              <span className={CORNER}>
+                <StatusMark tone="warning" />
+              </span>
+            ) : null}
+          </button>
+        </Tooltip>
       </li>
     );
   }
