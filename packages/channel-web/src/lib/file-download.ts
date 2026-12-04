@@ -46,7 +46,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { HttpError, logRequestFailure } from './http';
-import { workspaceApi } from './workspace-api';
+import { workspaceApi, WorkspaceApiError } from './workspace-api';
 
 /**
  * Hand a download ROUTE to the browser's own download (TASK-1022).
@@ -171,7 +171,7 @@ export function saveBlob(blob: Blob, filename: string): void {
 /**
  * What a failed download SAYS.
  *
- * Seven outcomes, seven sentences, and none of them is "something went wrong".
+ * Eight outcomes, eight sentences, and none of them is "something went wrong".
  * The one worth reading twice is the size case: it is not an error, it is a
  * limit we are being honest about. The file is over our download limit, and
  * we do not send part of it: part of a PDF is not a small PDF, it is a broken
@@ -222,14 +222,18 @@ export function downloadFailureMessage(e: unknown, agentName: string): string {
     // Nothing was saved, and retrying the same page gets the same answer.
     return `We couldn’t make a safe copy of this page, so nothing was saved. Ask ${agentName} for a simpler version, or for a PDF.`;
   }
+  if (status === 503 && e instanceof WorkspaceApiError && e.code === 'page-copy-unavailable') {
+    // The files were fine; the host's safe-copy worker could not take the
+    // page just now. Only the probe's body code tells this 503 from the next.
+    return 'We couldn’t make a safe copy of this page just now. Nothing was lost — try again in a moment.';
+  }
   if (status === 503) {
     /*
-      A 503 here is a read the storage would not answer: it failed, it timed
-      out, or this deployment cannot hand files over right now. "This server
-      keeps no files" is a 503 too, but it cannot be reached from a listed
-      file — the tab offers a download only on a file it listed, and the
-      listing 503s first. It also covers "the page's safe copy could not be
-      made just now". So this is the transient sentence.
+      Any other 503 here is a read the storage would not answer: it failed,
+      it timed out, or this deployment cannot hand files over right now.
+      "This server keeps no files" is a 503 too, but it cannot be reached
+      from a listed file — the tab offers a download only on a file it
+      listed, and the listing 503s first. So this is the transient sentence.
     */
     return `We couldn’t get to ${agentName}’s files just now. Nothing was lost — try again in a moment.`;
   }

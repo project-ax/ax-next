@@ -101,6 +101,27 @@ describe('workspaceApi.probeFileDownload', () => {
     expect((err as Error).message).not.toContain('file-too-large');
   });
 
+  it('carries the route’s error code on a refusal, read defensively', async () => {
+    // A 503 means two different things on this route (storage would not
+    // answer / the safe-copy worker was busy) and only the body's `error`
+    // tells them apart. A body that is not JSON, or whose `error` is not a
+    // string, carries no code, and parsing never throws.
+    const refusal = async (res: Response) => {
+      stubFetch(res);
+      return (await workspaceApi
+        .probeFileDownload('a1', 'page.html')
+        .catch((e: unknown) => e)) as WorkspaceApiError;
+    };
+    const named = await refusal(new Response('{"error":"page-copy-unavailable"}', { status: 503 }));
+    expect(named).toBeInstanceOf(WorkspaceApiError);
+    expect(named.status).toBe(503);
+    expect(named.code).toBe('page-copy-unavailable');
+    expect((await refusal(new Response('<html>bad gateway</html>', { status: 503 }))).code).toBeUndefined();
+    expect((await refusal(new Response('{"error":42}', { status: 503 }))).code).toBeUndefined();
+    expect((await refusal(new Response('null', { status: 503 }))).code).toBeUndefined();
+    expect((await refusal(new Response('', { status: 503 }))).code).toBeUndefined();
+  });
+
   it('keeps a hostile key inside one segment of a same-origin route', async () => {
     /*
       The key is agent-authored, and the address handed back goes into an
@@ -200,12 +221,30 @@ describe('downloadFailureMessage', () => {
     expect(msg).toContain('Nothing was lost');
   });
 
+  it('a 503 `page-copy-unavailable` names the safe copy, not the files', () => {
+    // The files were fine; the copy worker was busy. Only the code tells the
+    // two 503s apart.
+    const e = new WorkspaceApiError('/x', 503, 'page-copy-unavailable');
+    expect(downloadFailureMessage(e, AGENT)).toBe(
+      'We couldn’t make a safe copy of this page just now. Nothing was lost — try again in a moment.',
+    );
+    // Any other 503 (no code, or another code) keeps the storage sentence.
+    const storage = `We couldn’t get to ${AGENT}’s files just now. Nothing was lost — try again in a moment.`;
+    expect(downloadFailureMessage(new WorkspaceApiError('/x', 503), AGENT)).toBe(storage);
+    expect(downloadFailureMessage(new WorkspaceApiError('/x', 503, 'storage-unavailable'), AGENT)).toBe(storage);
+    // A code on another status does not borrow the sentence.
+    expect(downloadFailureMessage(new WorkspaceApiError('/x', 500, 'page-copy-unavailable'), AGENT)).toBe(
+      'That download didn’t start, so nothing was saved. Try again in a moment.',
+    );
+  });
+
   it('gives each outcome its own sentence', () => {
     const byStatus = [413, 404, 409, 422, 503, 500].map((s) =>
       downloadFailureMessage(new HttpError('/x', s), AGENT),
     );
     byStatus.push(downloadFailureMessage(new TypeError('Failed to fetch'), AGENT));
-    expect(new Set(byStatus).size).toBe(7);
+    byStatus.push(downloadFailureMessage(new WorkspaceApiError('/x', 503, 'page-copy-unavailable'), AGENT));
+    expect(new Set(byStatus).size).toBe(8);
   });
 
   it('a 422 says the page could not be copied safely, and that nothing was saved', () => {
