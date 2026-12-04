@@ -17,6 +17,20 @@
  *     re-confines the path on the provider's side, so a client that wanders
  *     off leaves no file handle behind.
  *
+ * A WEB PAGE IS THE EXCEPTION (TASK-1300). A file saved under a web-page name
+ * (`savesAsPage` in `page-download-copy.ts`: html, htm, shtml, shtm, ehtml,
+ * read off the name the header carries) is never handed out as stored. The
+ * download headers keep it from running on OUR origin, but a saved file opens
+ * by its name: from the Downloads folder, the agent's page would run as
+ * written, with nothing between it and the network. So it goes out as its
+ * guard-page copy, the one an artifact download is (TASK-1287), made by
+ * `attachments:download-copy`. The copy needs the whole page, so a page is
+ * read whole BEFORE its head: at most HTML_COPY_MAX_PAGE_BYTES (4 MiB, four
+ * ranges), every range held to the first, then the final check. Its probe
+ * makes the copy too, so a page the guard refuses is said in words before the
+ * browser's own download starts. A page that cannot be copied is refused with
+ * its own status. Never the stored bytes, on any path.
+ *
  * A FILE THAT CHANGES UNDER THE DOWNLOAD is the hard part, because the agent
  * may well still be writing it (a live log is the classic case). Every answer
  * has to be the same file as the first one: the same opaque `version`, the
@@ -26,11 +40,12 @@
  *
  * What a difference does depends on whether the head has gone out. Before
  * it, the difference is a refusal with its own status: a short first range,
- * or a one-range file whose final check differs, is a 409 `file-changed` (a
- * 404 if the file is gone), said in words to a probe and with its words torn
- * to a real download (see below). A file that fits in one range has nothing
- * left to read after its first, so its final check runs before the head for
- * exactly this.
+ * a one-range file whose final check differs, or any read of a page, is a 409
+ * `file-changed` (a 404 if the file is gone), said in words to a probe and
+ * with its words torn to a real download (see below). A file that fits in one
+ * range has nothing left to read after its first, so its final check runs
+ * before the head for exactly this. A page is read whole before its head, so
+ * every change to it is answered this way.
  * Once the head is out, a difference throws, and a throw tears the
  * connection down instead of ending it. `bodyStream()` holds the chunk that
  * completes the body until the final check has answered, so the last change
@@ -44,8 +59,8 @@
  * receives it, not our page, and Safari saves a whole refusal as the file.
  * This module answers `status().json()` either way; the routes hand a real
  * download a response whose `json()` tears (`sendTornRefusal`). The reads that
- * can still say no are the first range and, for a file that fits in one
- * range, its final check:
+ * can still say no are the first range, a one-range file's final check, and
+ * every read of a page:
  *
  *   - no range service              → 503 user-files-unavailable
  *   - no host mount (a thrown read) → 503 user-files-unavailable, logged
@@ -55,11 +70,16 @@
  *   - absent                        → 404 file-not-found
  *   - a folder                      → 400 not-a-file
  *   - over the ceiling              → 413 file-too-large, nothing more read
+ *   - a page over 4 MiB             → 413 file-too-large, nothing more read, logged
  *   - changed before the head       → 409 file-changed
+ *   - a page the guard refuses      → 422 page-refused
+ *   - a page it can't copy just now → 503 page-copy-unavailable (any failure of the copy)
  *   - a file                        → 200, streamed
+ *   - a page                        → 200, its guard-page copy
  *
  * A probe (`probe: true`, TASK-1022) gets the same answers up to the first
- * byte, then 200 { downloadable: true } instead of the bytes.
+ * byte, then 200 { downloadable: true } instead of the bytes. For a page,
+ * "up to the first byte" includes its copy.
  *
  * None of those answers carries a download header. They are all made before
  * the first download `header()`, so the agent-authored filename and the
@@ -86,6 +106,7 @@ import type {
   ReadUserFileRangeInput,
   ReadUserFileRangeOutput,
 } from '@ax/sandbox-mount-protocol';
+import { makePageCopy, pageSizeRefusal, savesAsPage } from './page-download-copy.js';
 
 /**
  * How much one range read asks for: a megabyte, the same per-request memory
@@ -119,10 +140,16 @@ const READ_FAILED = 'workspace_user_file_download_read_failed';
  * on our origin; `image/svg+xml` is the same thing wearing a picture.
  *
  * `application/octet-stream` plus `nosniff` plus `Content-Disposition:
- * attachment` is the boring combination that means "save this, do not run it".
- * The cost is that a PNG will not preview in a tab. That is the intended
- * trade: this is a download affordance, and previewing is what the Files tab
- * already does, in a renderer we control.
+ * attachment` is the boring combination that keeps a file from running HERE,
+ * on our origin: the browser saves it instead. The cost is that a PNG will not
+ * preview in a tab. That is the intended trade: this is a download affordance,
+ * and previewing is what the Files tab already does, in a renderer we control.
+ *
+ * What the three do NOT do is anything once the file is saved. A saved file
+ * opens by its name, so an agent's `report.html`, opened from the Downloads
+ * folder, would run as the agent wrote it, with nothing between it and the
+ * network. That is why a web page goes out as its guard-page copy, under these
+ * same three headers (TASK-1300, the module doc).
  */
 const DOWNLOAD_CONTENT_TYPE = 'application/octet-stream';
 
@@ -157,12 +184,17 @@ export interface SendUserFileDownloadArgs {
   owner: ReadUserFileRangeInput['owner'];
   /** Already validated by the caller (`workspaceFilePath`). */
   relPath: string;
-  /** The name to save it under, raw. Sanitized here for Content-Disposition. */
+  /**
+   * The name to save it under, raw. Sanitized here for Content-Disposition,
+   * and read the way it will be saved to decide whether it is a web page,
+   * which goes out as its guard-page copy (`savesAsPage`, TASK-1300).
+   */
   downloadName: string;
   /**
    * Ask, don't send (TASK-1022). Every read and check a download makes before
    * its head runs exactly as it would, and every refusal is the download's
-   * own. Where the download would send its head, this answers
+   * own. For a web page that includes making its copy (TASK-1300). Where the
+   * download would send its head, this answers
    * `200 { downloadable: true }` instead: none of the download's headers, and
    * `bodyStream()` is never called.
    *
@@ -180,7 +212,8 @@ type FileAnswer = Extract<ReadUserFileRangeOutput, { kind: 'file' }>;
 
 /**
  * Send one file, whole, as a download. With `probe`, say whether it would,
- * and send none of it (TASK-1022).
+ * and send none of it (TASK-1022). A web page goes out as its guard-page copy,
+ * never as stored (TASK-1300).
  *
  * The caller has ALREADY authenticated the person, ACL-resolved the agent, and
  * validated `relPath`. Never rejects: every outcome is either a response or,
@@ -189,6 +222,10 @@ type FileAnswer = Extract<ReadUserFileRangeOutput, { kind: 'file' }>;
 export async function sendUserFileDownload(args: SendUserFileDownloadArgs): Promise<void> {
   const { bus, ctx, owner, relPath, downloadName, probe, res } = args;
   const agentId = owner.agentId;
+  // A web page goes out as its guard-page copy (TASK-1300). Decided by the
+  // name the file is SAVED under, which is what a computer opens it by, before
+  // anything is read.
+  const page = savesAsPage(downloadName);
   // Every probe answer is no-store, its refusals included: an answer about
   // this moment must never come back from a cache, whoever the caller is.
   // (The routes set it too, before their ACL, for the answers made there.)
@@ -201,7 +238,7 @@ export async function sendUserFileDownload(args: SendUserFileDownloadArgs): Prom
     return;
   }
 
-  const range = (offset: number, length: number): Promise<ReadUserFileRangeOutput> =>
+  const range: RangeRead = (offset, length) =>
     bus.call<ReadUserFileRangeInput, ReadUserFileRangeOutput>('sandbox:read-user-file-range', ctx, {
       owner,
       relPath,
@@ -229,6 +266,13 @@ export async function sendUserFileDownload(args: SendUserFileDownloadArgs): Prom
     res.status(413).json({ error: 'file-too-large' });
     return;
   }
+  // A page is read whole and copied whole, so one too big to copy is refused
+  // on the size its first answer gave, with nothing more read (TASK-1300).
+  const tooBigToCopy = page ? pageSizeRefusal(ctx, first.size) : undefined;
+  if (tooBigToCopy !== undefined) {
+    res.status(tooBigToCopy.status).json({ error: tooBigToCopy.error });
+    return;
+  }
   if (first.bytes.byteLength !== Math.min(USER_FILE_DOWNLOAD_CHUNK_BYTES, first.size)) {
     // Not the bytes its own size promised: the file changed between the
     // provider's look at it and its read. Busy, not broken, so the person is
@@ -237,16 +281,18 @@ export async function sendUserFileDownload(args: SendUserFileDownloadArgs): Prom
     return;
   }
 
+  if (page) {
+    // Every answer from here on is the page's own, and none of them is the
+    // stored bytes. Nothing below this line runs for a page.
+    await sendPageCopy({ bus, range, first, downloadName, probe, beforeHead, res });
+    return;
+  }
+
   // A file that fits in one range has nothing left to read but its final
   // check, so that runs now, while a change it finds can still be answered.
   const oneRange = first.size <= USER_FILE_DOWNLOAD_CHUNK_BYTES;
-  if (oneRange) {
-    const last = await fileBeforeHead(range(first.size, 0), beforeHead);
-    if (last === undefined) return;
-    if (!isSameFile(last, first, first.size, 0)) {
-      res.status(409).json({ error: 'file-changed' });
-      return;
-    }
+  if (oneRange && (await sameFileBeforeHead(range, first, first.size, 0, beforeHead)) === undefined) {
+    return;
   }
 
   if (probe === true) {
@@ -256,6 +302,38 @@ export async function sendUserFileDownload(args: SendUserFileDownloadArgs): Prom
     return;
   }
 
+  // A one-range file's bytes are in hand and already checked. A longer file
+  // is read range by range, and a change found from here on tears it down.
+  const body = oneRange ? bytesInHand(first.bytes) : wholeFile(range, first);
+  await sendDownload(res, beforeHead, downloadName, body, first.size);
+}
+
+/** One range of the file, as `sandbox:read-user-file-range` answers it. */
+type RangeRead = (offset: number, length: number) => Promise<ReadUserFileRangeOutput>;
+
+/** What a read made before the head needs, to answer for itself. */
+interface BeforeHead {
+  ctx: AgentContext;
+  agentId: string;
+  res: Pick<StreamingDownloadResponse, 'status' | 'json'>;
+}
+
+/**
+ * The head of a download and its body: status 200, the four headers that make
+ * it a download, then exactly `contentLength` bytes from `body`. A file
+ * streamed from its ranges and a page's copy go out through here alike.
+ *
+ * Never rejects. Once the head is out there is nothing left to answer, so a
+ * body that does not finish is logged (`workspace_user_file_download_incomplete`)
+ * by its reason and codes, and the connection has already been torn down.
+ */
+async function sendDownload(
+  res: StreamingDownloadResponse,
+  { ctx, agentId }: BeforeHead,
+  downloadName: string,
+  body: AsyncIterable<Uint8Array>,
+  contentLength: number,
+): Promise<void> {
   res.status(200);
   // Stated, not defaulted. `bodyStream()` would fall back to the same value,
   // but a route that serves somebody else's bytes should say what it is
@@ -271,12 +349,8 @@ export async function sendUserFileDownload(args: SendUserFileDownloadArgs): Prom
   res.header('cache-control', 'private, no-store');
   // No `content-length` here: `bodyStream()` sends `contentLength` as it,
   // because the framing on the wire and its byte count must be one number.
-
-  // A one-range file's bytes are in hand and already checked. A longer file
-  // is read range by range, and a change found from here on tears it down.
-  const body = oneRange ? bytesInHand(first.bytes) : wholeFile(range, first);
   try {
-    await res.bodyStream(body, { contentLength: first.size });
+    await res.bodyStream(body, { contentLength });
   } catch (err) {
     const outcome = incompleteOutcome(err);
     // A storage failure, a length bug, or a failure nobody planned for
@@ -293,11 +367,113 @@ export async function sendUserFileDownload(args: SendUserFileDownloadArgs): Prom
   }
 }
 
-/** What a read made before the head needs, to answer for itself. */
-interface BeforeHead {
-  ctx: AgentContext;
-  agentId: string;
-  res: Pick<StreamingDownloadResponse, 'status' | 'json'>;
+/** What a web page's download needs: the first range, already checked, and how to read the rest. */
+interface PageDownload {
+  bus: HookBus;
+  range: RangeRead;
+  /** The first range's answer. It passed every check, the page size cap included. */
+  first: FileAnswer;
+  downloadName: string;
+  probe: boolean | undefined;
+  beforeHead: BeforeHead;
+  res: StreamingDownloadResponse;
+}
+
+/**
+ * A web page's download (TASK-1300): the page read whole and checked, then
+ * copied, all before its head; then the copy. The stored bytes never leave.
+ *
+ * Every answer is made here, and each refusal is the page's own status: a
+ * change (409) or a failed read while it is read, a page the guard refuses
+ * (422), a copy that can't be made just now or that fails in any other way
+ * (503). A probe hears its yes only once the copy exists, so a page the guard
+ * refuses is said in words, never found out from a failed download. (The hook
+ * remembers a page it prepared, so the download right after the probe does not
+ * prepare it again.)
+ */
+async function sendPageCopy({
+  bus,
+  range,
+  first,
+  downloadName,
+  probe,
+  beforeHead,
+  res,
+}: PageDownload): Promise<void> {
+  const whole = await wholePageBeforeHead(range, first, beforeHead);
+  if (whole === undefined) return;
+
+  // `makePageCopy` never throws and never hands back the page: a page it
+  // cannot copy is a refusal, and there is no fallback to the stored bytes.
+  const copy = await makePageCopy(bus, beforeHead.ctx, { bytes: whole, filename: downloadName });
+  if (!copy.ok) {
+    res.status(copy.status).json({ error: copy.error });
+    return;
+  }
+
+  if (probe === true) {
+    // The copy exists, so a download would start here.
+    res.status(200).json({ downloadable: true });
+    return;
+  }
+
+  await sendDownload(res, beforeHead, downloadName, bytesInHand(copy.bytes), copy.bytes.byteLength);
+}
+
+/**
+ * A page's stored bytes, whole, read before the head: the first range's, then
+ * every later range, each held to the first answer, then the final check.
+ * Each read is one that can still say no, and a difference is a 409; anything
+ * but a file is answered by `fileBeforeHead`. Either way it has been answered
+ * and this returns undefined.
+ *
+ * The page's size passed the copy cap, so this holds at most
+ * HTML_COPY_MAX_PAGE_BYTES. Each range is copied in as it arrives: no answer's
+ * buffer is held past its own read.
+ */
+async function wholePageBeforeHead(
+  range: RangeRead,
+  first: FileAnswer,
+  beforeHead: BeforeHead,
+): Promise<Uint8Array | undefined> {
+  const whole = new Uint8Array(first.size);
+  whole.set(first.bytes, 0);
+  for (
+    let offset = USER_FILE_DOWNLOAD_CHUNK_BYTES;
+    offset < first.size;
+    offset += USER_FILE_DOWNLOAD_CHUNK_BYTES
+  ) {
+    const bytes = await sameFileBeforeHead(range, first, offset, USER_FILE_DOWNLOAD_CHUNK_BYTES, beforeHead);
+    if (bytes === undefined) return undefined;
+    whole.set(bytes, offset);
+  }
+  // The last word, as for any download: did the page change while its last
+  // range was being read?
+  if ((await sameFileBeforeHead(range, first, first.size, 0, beforeHead)) === undefined) return undefined;
+  return whole;
+}
+
+/**
+ * One more read made before the head, held to the first answer: a later range
+ * of a page, or a final check. Its bytes when it is still the same file.
+ * Otherwise it has been answered (a 409 `file-changed`, or whatever
+ * `fileBeforeHead` answers for a read that is not a file) and this returns
+ * undefined.
+ */
+async function sameFileBeforeHead(
+  range: RangeRead,
+  first: FileAnswer,
+  offset: number,
+  length: number,
+  beforeHead: BeforeHead,
+): Promise<Uint8Array | undefined> {
+  const answer = await fileBeforeHead(range(offset, length), beforeHead);
+  if (answer === undefined) return undefined;
+  if (!isSameFile(answer, first, offset, length)) {
+    beforeHead.res.status(409).json({ error: 'file-changed' });
+    return undefined;
+  }
+  return answer.bytes;
 }
 
 /**
@@ -519,8 +695,9 @@ async function* allButTheLastByte(bytes: Uint8Array): AsyncGenerator<Uint8Array>
 }
 
 /**
- * The body of a file of one range: the bytes in hand. They passed the final
- * check before the head went out, so there is nothing left to read.
+ * A body already in hand: a one-range file's bytes, which passed the final
+ * check before the head went out, or a page's copy, made from a page that
+ * did. Either way there is nothing left to read.
  */
 async function* bytesInHand(bytes: Uint8Array): AsyncGenerator<Uint8Array, void, undefined> {
   if (bytes.byteLength > 0) yield bytes;
@@ -534,7 +711,7 @@ async function* bytesInHand(bytes: Uint8Array): AsyncGenerator<Uint8Array, void,
  * generator).
  */
 async function* wholeFile(
-  range: (offset: number, length: number) => Promise<ReadUserFileRangeOutput>,
+  range: RangeRead,
   first: FileAnswer,
 ): AsyncGenerator<Uint8Array, void, undefined> {
   let offset = 0;

@@ -8856,7 +8856,8 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
 
         // The Files tab's download, on the agent's own ctx and owner. It owns
         // every answer from here on (404 / 400 not-a-file / 409 file-changed /
-        // 413 / 503, and a probe's 200).
+        // 413 / 422 page-refused / 503, and a probe's 200), and hands a web
+        // page out as its guard-page copy (TASK-1300).
         await sendUserFileDownload({
           bus,
           ctx: agentWorkspaceCtx(agent.id, userId),
