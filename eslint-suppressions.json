@@ -83,14 +83,6 @@
       "count": 6
     }
   },
-  "packages/channel-web/src/components/SidebarSectionLabel.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/SignInAgainButton.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 1
@@ -104,13 +96,13 @@
   },
   "packages/channel-web/src/components/UserMenu.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 6
+      "count": 3
     },
     "ax-ui/no-classname": {
-      "count": 9
+      "count": 7
     },
     "ax-ui/no-raw-elements": {
-      "count": 11
+      "count": 6
     }
   },
   "packages/channel-web/src/components/admin/AddProviderForm.tsx": {
@@ -873,13 +865,13 @@
   },
   "packages/channel-web/src/components/workspace/AgentSwitcher.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 6
+      "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 5
+      "count": 3
     }
   },
   "packages/channel-web/src/components/workspace/AgentView.tsx": {
@@ -913,14 +905,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 17
-    }
-  },
-  "packages/channel-web/src/components/workspace/ArtifactOwnerMenu.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
     }
   },
   "packages/channel-web/src/components/workspace/ArtifactPreview.tsx": {
@@ -1051,7 +1035,7 @@
   },
   "packages/channel-web/src/components/workspace/HomeComposer.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 4
+      "count": 3
     },
     "ax-ui/no-classname": {
       "count": 13
