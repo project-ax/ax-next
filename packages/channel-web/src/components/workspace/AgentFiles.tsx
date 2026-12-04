@@ -36,12 +36,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
-  ChevronRight,
   Download,
   FileText,
   Folder,
 } from 'lucide-react';
-import { AsyncState, Button as AxButton, EmptyState, Notice, Text, StatusBadge } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, EmptyState, NavItem, NavSection, Notice, Text, StatusBadge } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Breadcrumb,
@@ -114,51 +113,6 @@ function FileBodyView({ file }: { file: UserFileBody }) {
         </pre>
       )}
     </>
-  );
-}
-
-/**
- * One rail row. A button because it does something; `title` carries the fenced
- * label so a truncated name is still readable on hover.
- *
- * `ref` is React 19's plain prop rather than a `forwardRef`, and only the
- * SELECTED row is ever handed one: coming back from the phone's viewer has to
- * put focus on the row it came from, and that row is the only one the list can
- * name. See the focus effect in `AgentFiles`.
- */
-function RailRow({
-  label,
-  selected,
-  kind,
-  onClick,
-  ref,
-}: {
-  label: string;
-  selected: boolean;
-  kind: 'file' | 'dir';
-  onClick: () => void;
-  ref?: React.Ref<HTMLButtonElement>;
-}) {
-  const Icon = kind === 'dir' ? Folder : FileText;
-  return (
-    <Button variant="ghost"
-      ref={ref}
-      type="button"
-      onClick={onClick}
-      title={label}
-      className={cn(
-        'h-10 justify-start gap-2 overflow-hidden rounded-sm px-2.5 text-left text-[13px] font-normal max-md:h-11',
-        selected
-          ? 'bg-primary-soft text-primary'
-          : 'text-muted-foreground hover:bg-muted',
-      )}
-    >
-      <Icon size={13} className="shrink-0" />
-      <span className="min-w-0 truncate">{label}</span>
-      {kind === 'dir' && (
-        <ChevronRight size={12} className="ml-auto shrink-0 opacity-60" />
-      )}
-    </Button>
   );
 }
 
@@ -418,18 +372,20 @@ export function AgentFiles({
               />
             ) : (
               <div className="flex flex-col gap-0.5">
-                {durable.entries.map((e) => (
-                  <RailRow
-                    key={e.path}
-                    label={e.name}
-                    kind={e.kind}
-                    selected={e.path === durableSelected}
-                    {...(e.path === durableSelected ? { ref: selectedRowRef } : {})}
-                    onClick={() =>
-                      e.kind === 'dir' ? durable.openDir(e.path) : selectDurable(e.path)
-                    }
-                  />
-                ))}
+                <NavSection label="Files and folders" hideLabel>
+                  {durable.entries.map((e) => (
+                    <NavItem
+                      key={e.path}
+                      icon={e.kind === 'dir' ? Folder : FileText}
+                      label={e.name}
+                      current={e.path === durableSelected}
+                      {...(e.path === durableSelected ? { ref: selectedRowRef } : {})}
+                      onSelect={() =>
+                        e.kind === 'dir' ? durable.openDir(e.path) : selectDurable(e.path)
+                      }
+                    />
+                  ))}
+                </NavSection>
                 {durable.truncated && (
                   <Text role="meta">
                     Showing the first {durable.entries.length}. There are more

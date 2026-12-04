@@ -176,10 +176,8 @@ describe('the Files tab below md', () => {
     // is why the control says "Back" rather than naming a destination.
     const row = await screen.findByRole('button', { name: 'q3.md' });
     expect(screen.queryByRole('button', { name: 'reports' })).toBeNull();
-    // Still selected. A class assertion, which is the one class assertion that
-    // is NOT vacuous here: this one is written by the component's own state,
-    // not by a stylesheet jsdom never loads.
-    expect(row.className).toContain('bg-primary-soft');
+    // Still selected: the row the reader came from is the current one.
+    expect(row).toHaveAttribute('aria-current', 'page');
   });
 
   it('treats a folder as navigation, not as a drill-in — even with a file still selected', async () => {

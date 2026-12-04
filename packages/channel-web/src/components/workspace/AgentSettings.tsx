@@ -16,14 +16,14 @@
  *
  *   - desktop: a back button and breadcrumb, a 200px section nav on the left,
  *     and one section in a column no wider than 720px (the admin two-pane
- *     pattern, built from the same `SidebarRow`);
+ *     pattern, built from the same `NavItem`);
  *   - below `md`: the list of sections first, a tap drills in, and
  *     "Settings" comes back out. Every target is 44px tall.
  *
  * Skills and Routines use the existing services, scoped to this agent.
  * Model selection remains a workspace-default empty state.
  */
-import { useState, type ComponentType, type ReactNode, type SVGProps } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   AppWindow,
   ArrowLeft,
@@ -35,8 +35,9 @@ import {
   ScrollText,
   Sparkles,
   Users,
+  type LucideIcon,
 } from 'lucide-react';
-import { Card, EmptyState, List, ListRow } from '@project-ax/ui';
+import { Card, EmptyState, List, ListRow, NavItem, NavSection } from '@project-ax/ui';
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -45,7 +46,6 @@ import {
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
 import { useUser } from '@/lib/user-context';
 import { SkillsAppStore } from '@/components/settings/SkillsAppStore';
 import { RoutinesTab } from '@/components/routines/RoutinesTab';
@@ -56,7 +56,6 @@ import {
   AGENT_SETTINGS_SECTIONS,
   type AgentSettingsSection,
 } from '@/lib/workspace-route';
-import { SidebarRow } from '../SidebarRow';
 import { useGrantRevoke } from './AgentRail';
 import { AgentAdvancedLimits } from './AgentAdvancedLimits';
 import { AgentApps } from './AgentApps';
@@ -64,11 +63,9 @@ import { AgentSharing } from './AgentSharing';
 import { AgentSlack } from './AgentSlack';
 import { ConnectorsTab } from './ConnectorsTab';
 
-type Icon = ComponentType<SVGProps<SVGSVGElement>>;
-
 interface SectionCopy {
   label: string;
-  Icon: Icon;
+  Icon: LucideIcon;
   /** The line under the section's heading. `null` when its content says it. */
   description: (name: string) => string | null;
   /** The one-line summary on the phone's section list. */
@@ -251,32 +248,22 @@ export function AgentSettings(props: AgentSettingsProps) {
           <p className="mt-1 text-[13.5px] text-muted-foreground">{subtitle}</p>
         </div>
         <div className="mt-6 flex flex-col gap-6 lg:flex-row lg:gap-8">
-          <nav aria-label="Settings sections" className="w-full shrink-0 lg:w-[200px]">
-            <ul className="m-0 flex list-none flex-wrap gap-px p-0 lg:flex-col">
+          <div className="w-full shrink-0 lg:w-[200px]">
+            <NavSection label="Settings sections" hideLabel>
               {AGENT_SETTINGS_SECTIONS.map((id) => {
                 const { label, Icon } = SETTINGS_SECTIONS[id];
-                const active = id === section;
                 return (
-                  <li key={id}>
-                    <SidebarRow
-                      active={active}
-                      aria-current={active ? 'page' : undefined}
-                      onClick={() => onSection(id)}
-                    >
-                      <Icon
-                        aria-hidden="true"
-                        className={cn(
-                          'size-3.5 shrink-0',
-                          active ? 'text-primary' : 'text-muted-foreground',
-                        )}
-                      />
-                      <span>{label}</span>
-                    </SidebarRow>
-                  </li>
+                  <NavItem
+                    key={id}
+                    icon={Icon}
+                    label={label}
+                    current={id === section}
+                    onSelect={() => onSection(id)}
+                  />
                 );
               })}
-            </ul>
-          </nav>
+            </NavSection>
+          </div>
           <section aria-labelledby="agent-settings-section" className="min-w-0 max-w-[720px] flex-1">
             <h2 id="agent-settings-section" className="text-[15px] font-semibold">
               {copy.label}

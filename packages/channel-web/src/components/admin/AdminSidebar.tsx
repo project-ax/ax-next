@@ -1,28 +1,7 @@
 // packages/channel-web/src/components/admin/AdminSidebar.tsx
-import {
-  ArrowLeft,
-  ChevronDown,
-  KeyRound,
-  Cpu,
-  Layers,
-  User,
-  UsersRound,
-  ShieldCheck,
-  Plug,
-  Wrench,
-  ListChecks,
-  Palette,
-  Gauge,
-  HardDrive,
-  Globe,
-  MessageSquare,
-} from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { useState } from 'react';
-import { Sidebar, Button } from '@project-ax/ui';
-import { Button as ShadButton } from '@/components/ui/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { AdminNavItem } from './AdminNavItem';
-import { cn } from '@/lib/utils';
+import { Button, NavItem, NavSection, Sidebar } from '@project-ax/ui';
 
 export type AdminTabId =
   // User tabs (every user) — the agent-centric Settings surface: Skills ·
@@ -51,29 +30,29 @@ export type AdminTabId =
   | 'branding'
   | 'usage';
 
-type NavItem = { id: AdminTabId; label: string; icon: typeof KeyRound };
+type NavEntry = { id: AdminTabId; label: string };
 
-const USER_NAV: NavItem[] = [
-  { id: 'skills', label: 'Skills', icon: Wrench },
-  { id: 'sites', label: 'Sites', icon: Globe },
-  { id: 'agents', label: 'Agents', icon: User },
-  { id: 'routines', label: 'Routines', icon: ListChecks },
-  { id: 'storage', label: 'Storage', icon: HardDrive },
+const USER_NAV: NavEntry[] = [
+  { id: 'skills', label: 'Skills' },
+  { id: 'sites', label: 'Sites' },
+  { id: 'agents', label: 'Agents' },
+  { id: 'routines', label: 'Routines' },
+  { id: 'storage', label: 'Storage' },
 ];
 
-export const ADMIN_NAV: NavItem[] = [
+export const ADMIN_NAV: NavEntry[] = [
   // Slice 2a — only admins define connectors, so it leads the Admin group.
-  { id: 'connectors', label: 'Connectors', icon: Plug },
-  { id: 'providers', label: 'AI model keys', icon: KeyRound },
-  { id: 'models', label: 'Models', icon: Layers },
-  { id: 'model-config', label: 'Helper model', icon: Cpu },
-  { id: 'auth-providers', label: 'Sign-in methods', icon: ShieldCheck },
-  { id: 'teams', label: 'Teams', icon: UsersRound },
+  { id: 'connectors', label: 'Connectors' },
+  { id: 'providers', label: 'AI model keys' },
+  { id: 'models', label: 'Models' },
+  { id: 'model-config', label: 'Helper model' },
+  { id: 'auth-providers', label: 'Sign-in methods' },
+  { id: 'teams', label: 'Teams' },
   // TASK-1093 — before Branding, so Usage stays right after Branding.
-  { id: 'slack', label: 'Slack', icon: MessageSquare },
-  { id: 'branding', label: 'Branding', icon: Palette },
+  { id: 'slack', label: 'Slack' },
+  { id: 'branding', label: 'Branding' },
   // TASK-692 — who used what, the two per-person limits, and the pause switch.
-  { id: 'usage', label: 'Usage', icon: Gauge },
+  { id: 'usage', label: 'Usage' },
 ];
 
 export interface AdminSidebarProps {
@@ -85,14 +64,12 @@ export interface AdminSidebarProps {
   backLabel: string;
 }
 
-function NavSection({ items, activeTab, onTabChange }: {
-  items: NavItem[]; activeTab: AdminTabId; onTabChange: (tab: AdminTabId) => void;
+function NavItems({ items, activeTab, onTabChange }: {
+  items: NavEntry[]; activeTab: AdminTabId; onTabChange: (tab: AdminTabId) => void;
 }) {
-  return <ul className="m-0 flex list-none flex-col gap-2 p-0">
-    {items.map((item) => <li key={item.id}>
-      <AdminNavItem icon={item.icon} label={item.label} active={activeTab === item.id} onClick={() => onTabChange(item.id)} />
-    </li>)}
-  </ul>;
+  return items.map((item) => (
+    <NavItem key={item.id} label={item.label} current={activeTab === item.id} onSelect={() => onTabChange(item.id)} />
+  ));
 }
 
 export function AdminSidebar({ activeTab, isAdmin, onTabChange, onBack, backLabel }: AdminSidebarProps) {
@@ -111,19 +88,14 @@ export function AdminSidebar({ activeTab, isAdmin, onTabChange, onBack, backLabe
       label="Settings"
       header={<Button intent="quiet" icon={ArrowLeft} aria-label={`Back to ${backLabel}`} onClick={onBack}>{backName}</Button>}
     >
-      <p className="mb-6 text-sm font-medium">Settings</p>
-      <NavSection items={USER_NAV} activeTab={activeTab} onTabChange={onTabChange} />
-      {isAdmin && <Collapsible open={expanded} onOpenChange={setExpanded} className="mt-8">
-        <CollapsibleTrigger asChild>
-          <ShadButton type="button" variant="ghost" className="group mb-2 w-full justify-between px-0">
-            <span>Administration</span>
-            <ChevronDown aria-hidden="true" className={cn('transition-transform', !expanded && '-rotate-90')} />
-          </ShadButton>
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <NavSection items={ADMIN_NAV} activeTab={activeTab} onTabChange={onTabChange} />
-        </CollapsibleContent>
-      </Collapsible>}
+      <NavSection label="Settings">
+        <NavItems items={USER_NAV} activeTab={activeTab} onTabChange={onTabChange} />
+      </NavSection>
+      {isAdmin && (
+        <NavSection label="Administration" collapsible={{ open: expanded, onOpenChange: setExpanded }}>
+          <NavItems items={ADMIN_NAV} activeTab={activeTab} onTabChange={onTabChange} />
+        </NavSection>
+      )}
     </Sidebar>
   );
 }
