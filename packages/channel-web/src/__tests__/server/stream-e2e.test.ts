@@ -82,9 +82,10 @@ const ARTIFACT_HOOKS = [
 ] as const;
 
 /**
- * Stub for `attachments:store-temp` / `:commit` / `:download`. Channel-web
- * declares all three as hard calls (Phase 3); this suite doesn't exercise
- * the attachment paths, so a no-op registration satisfies bootstrap.
+ * Stub for `attachments:store-temp` / `:commit` / `:download` /
+ * `:download-copy`. Channel-web declares all four as hard calls (Phase 3;
+ * the last since TASK-1300); this suite doesn't exercise the attachment
+ * paths, so a no-op registration satisfies bootstrap.
  */
 function attachmentsMockPlugin(): Plugin {
   return {
@@ -95,6 +96,7 @@ function attachmentsMockPlugin(): Plugin {
         'attachments:store-temp',
         'attachments:commit',
         'attachments:download',
+        'attachments:download-copy',
         'artifacts:list',
         'artifacts:get',
         'artifacts:read',
@@ -119,6 +121,7 @@ function attachmentsMockPlugin(): Plugin {
       bus.registerService('attachments:store-temp', 'mock-attachments', notImpl);
       bus.registerService('attachments:commit', 'mock-attachments', notImpl);
       bus.registerService('attachments:download', 'mock-attachments', notImpl);
+      bus.registerService('attachments:download-copy', 'mock-attachments', notImpl);
       // Agent artifacts (owner routes) — declared hard calls, not exercised here.
       for (const hook of ARTIFACT_HOOKS) bus.registerService(hook, 'mock-attachments', notImpl);
     },

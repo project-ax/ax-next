@@ -475,7 +475,8 @@ const ARTIFACT_HOOKS = [
 
 /**
  * No-op stub for `attachments:*`. Channel-web declares `attachments:store-temp`
- * / `:commit` / `:download` as hard calls (Phase 3); tests that don't load
+ * / `:commit` / `:download` / `:download-copy` as hard calls (Phase 3; the
+ * last since TASK-1300); tests that don't load
  * the real `@ax/attachments` (because they don't exercise upload/commit/
  * download) still need someone registered or bootstrap's verifyCalls walk
  * fails. The real plugin runs alongside this stub when `includeAttachments`
@@ -491,6 +492,7 @@ function attachmentsStubPlugin(): Plugin {
         'attachments:store-temp',
         'attachments:commit',
         'attachments:download',
+        'attachments:download-copy',
         'artifacts:list',
         'artifacts:get',
         'artifacts:read',
@@ -515,6 +517,7 @@ function attachmentsStubPlugin(): Plugin {
       bus.registerService('attachments:store-temp', 'mock-attachments-stub', notImpl);
       bus.registerService('attachments:commit', 'mock-attachments-stub', notImpl);
       bus.registerService('attachments:download', 'mock-attachments-stub', notImpl);
+      bus.registerService('attachments:download-copy', 'mock-attachments-stub', notImpl);
       // Agent artifacts (owner routes) — declared hard calls, not exercised here.
       for (const hook of ARTIFACT_HOOKS) bus.registerService(hook, 'mock-attachments-stub', notImpl);
     },

@@ -198,6 +198,8 @@ export function createChannelWebServerPlugin(
         'attachments:store-temp',
         'attachments:commit',
         'attachments:download',
+        // TASK-1300 — a web page a person downloads goes out as its guard-page copy (page-download-copy.ts).
+        'attachments:download-copy',
         // Agent artifacts — the owner routes (routes-artifacts.ts). Hard deps:
         // channel-web co-deploys with @ax/attachments, which registers them.
         'artifacts:list',
