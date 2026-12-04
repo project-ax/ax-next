@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { isInaccessible } from '@testing-library/dom';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Plus } from 'lucide-react';
 import { renderToString } from 'react-dom/server';
@@ -167,5 +168,113 @@ describe('IconButton', () => {
 
   it('ssr: renderToString does not throw', () => {
     expect(() => renderToString(<IconButton label="Add item" icon={Plus} />)).not.toThrow();
+  });
+});
+
+
+// jest-dom isn't a dependency of this package, so read the description the way the browser does: the text of each aria-describedby target.
+function description(el: HTMLElement): string {
+  return (el.getAttribute('aria-describedby') ?? '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((id) => document.getElementById(id)?.textContent ?? '')
+    .join(' ')
+    .trim();
+}
+
+describe('IconButton disabled reasons', () => {
+  const REASON = "Only the task's owner can change it.";
+
+  it('an IconButton that becomes disabled with a reason keeps focus and says each thing once', async () => {
+    const onClick = vi.fn();
+    const { rerender } = render(<IconButton label="More actions" icon={Plus} onClick={onClick} />);
+    const b = screen.getByRole('button', { name: 'More actions' });
+    b.focus();
+    rerender(<IconButton label="More actions" icon={Plus} onClick={onClick} disabled disabledReason={REASON} />);
+    const b2 = screen.getByRole('button', { name: 'More actions' });
+    expect(b2).toBe(b);
+    expect(document.activeElement).toBe(b);
+    expect(b.getAttribute('aria-disabled')).toBe('true');
+    expect((b as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(b);
+    expect(onClick).not.toHaveBeenCalled();
+    expect(b.getAttribute('aria-label')).toBe('More actions');
+    expect(description(b)).toBe(REASON);
+    const tip = await screen.findByRole('tooltip');
+    expect(tip.textContent).toContain('More actions');
+    expect(tip.textContent).toContain(REASON);
+  });
+
+  it('the reason is read once, as the description: its node is hidden, so reading the page line by line skips it', () => {
+    render(<IconButton label="More actions" icon={Plus} disabled disabledReason={REASON} />);
+    // Accessible description computed the way assistive tech does (dom-accessibility-api), not by reading textContent.
+    const b = screen.getByRole('button', { name: 'More actions', description: REASON });
+    const reasonNode = document.getElementById(b.getAttribute('aria-describedby') ?? '');
+    expect(reasonNode?.textContent).toBe(REASON);
+    expect(reasonNode?.hasAttribute('hidden')).toBe(true);
+    expect(isInaccessible(reasonNode!)).toBe(true);
+    // Outside the button's description, the reason is not on the page for assistive tech at all.
+    expect(screen.getAllByText(REASON).filter((el) => !isInaccessible(el))).toHaveLength(0);
+  });
+
+  it("a caller's aria-describedby comes first", () => {
+    render(
+      <>
+        <p id="hint">Owner only</p>
+        <IconButton label="More" icon={Plus} aria-describedby="hint" disabled disabledReason="Not yours." />
+      </>,
+    );
+    expect(description(screen.getByRole('button', { name: 'More' }))).toBe('Owner only Not yours.');
+  });
+
+  it('a caller cannot override aria-disabled while a reason is shown', () => {
+    render(<IconButton label="More" icon={Plus} disabled disabledReason="No." {...({ 'aria-disabled': false } as object)} />);
+    expect(screen.getByRole('button', { name: 'More' }).getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('disabled without a reason is natively disabled', () => {
+    render(<IconButton label="More" icon={Plus} disabled />);
+    expect((screen.getByRole('button', { name: 'More' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('a reason without disabled is ignored', () => {
+    render(<IconButton label="More" icon={Plus} disabledReason="No." />);
+    const b = screen.getByRole('button', { name: 'More' });
+    expect(b.hasAttribute('aria-disabled')).toBe(false);
+    expect(description(b)).toBe('');
+  });
+
+  it('type="submit" submits its form, and busy does not', () => {
+    const onSubmit = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
+    const { rerender } = render(
+      <form onSubmit={onSubmit}>
+        <IconButton label="Send" icon={Plus} type="submit" intent="primary" />
+      </form>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    rerender(
+      <form onSubmit={onSubmit}>
+        <IconButton label="Send" icon={Plus} type="submit" intent="primary" busy />
+      </form>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it('aria-expanded and aria-controls reach the button', () => {
+    render(<IconButton label="More" icon={Plus} aria-expanded={true} aria-controls="panel" />);
+    const b = screen.getByRole('button', { name: 'More' });
+    expect(b.getAttribute('aria-expanded')).toBe('true');
+    expect(b.getAttribute('aria-controls')).toBe('panel');
+  });
+
+  it('the same node survives enabled, disabled with a reason, and busy', () => {
+    const { rerender } = render(<IconButton label="More" icon={Plus} />);
+    const b = screen.getByRole('button', { name: 'More' });
+    rerender(<IconButton label="More" icon={Plus} disabled disabledReason="No." />);
+    expect(screen.getByRole('button', { name: 'More' })).toBe(b);
+    rerender(<IconButton label="More" icon={Plus} busy />);
+    expect(screen.getByRole('button', { name: 'More' })).toBe(b);
   });
 });

@@ -43,16 +43,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BotTokenReplaceDialog } from '@/components/slack/BotTokenReplaceDialog';
 import { Button } from '@/components/ui/button';
-import { AsyncState, Card, ConfirmAction, Heading, Notice, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
-import {
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import { AsyncState, Card, ConfirmAction, DataTable, Heading, Inline, Notice, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
 import { logRequestFailure } from '@/lib/http';
 import {
   disconnectTeamBot,
@@ -128,6 +119,71 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
   const bots = load.kind === 'ready' ? load.bots : [];
   const anyFormerMember = bots.some((b) => b.approver === null);
 
+  const columns: DataTableColumn<AdminSlackBot>[] = [
+    {
+      key: 'bot',
+      header: 'Bot',
+      grow: true,
+      cell: (bot) => (
+        <Stack gap="xs">
+          <Text role="body-strong">{bot.botName}</Text>
+          {bot.handle !== null && <Text role="meta">@{bot.handle}</Text>}
+        </Stack>
+      ),
+    },
+    {
+      key: 'approver',
+      header: 'Set up by',
+      cell: (bot) => (bot.approver !== null ? bot.approver : <StatusBadge tone="warning" dot>A former member</StatusBadge>),
+    },
+    { key: 'added', header: 'Added', cell: (bot) => <Timestamp value={bot.addedAt} /> },
+    {
+      key: 'status',
+      header: 'Status',
+      cell: (bot) =>
+        bot.state === 'live' ? (
+          bot.approver === null ? (
+            <StatusBadge tone="warning" dot>Needs rebuilding</StatusBadge>
+          ) : (
+            <StatusBadge tone="success" dot>Live</StatusBadge>
+          )
+        ) : (
+          <StatusBadge tone="warning" dot>Not finished</StatusBadge>
+        ),
+    },
+    {
+      key: 'actions',
+      header: 'Actions',
+      hideHeader: true,
+      align: 'end',
+      cell: (bot) => (
+        <Inline gap="sm" justify="end">
+          {bot.state === 'live' && bot.viewerIsApprover && (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={`Replace token for ${bot.botName}`}
+              onClick={() => {
+                setReplaced(null);
+                setReplacing(bot);
+              }}
+            >
+              Replace token
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={`Disconnect ${bot.botName}`}
+            onClick={() => setAsking(bot)}
+          >
+            Disconnect
+          </Button>
+        </Inline>
+      ),
+    },
+  ];
+
   return (
     <>
       {leftOver !== null && (
@@ -162,74 +218,17 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
             <Text role="meta">A team admin can give a team agent its own bot. Only the person who set one up can change its Slack app.</Text>
           </Stack>
           <Stack gap="sm">
-            <Table>
-              <TableCaption className="sr-only">Team agents&apos; own bots</TableCaption>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Bot</TableHead>
-                  <TableHead>Set up by</TableHead>
-                  <TableHead>Added</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>
-                    <span className="sr-only">Actions</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {bots.map((bot) => (
-                  <TableRow key={bot.installId}>
-                    <TableCell>
-                      <div className="flex flex-col">
-                        <span className="font-medium">{bot.botName}</span>
-                        {bot.handle !== null && (
-                          <span className="text-[12.5px] text-muted-foreground">@{bot.handle}</span>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      {bot.approver !== null ? bot.approver : <StatusBadge tone="warning" dot>A former member</StatusBadge>}
-                    </TableCell>
-                    <TableCell><Timestamp value={bot.addedAt} /></TableCell>
-                    <TableCell>
-                      {bot.state === 'live' ? (
-                        bot.approver === null ? (
-                          <StatusBadge tone="warning" dot>Needs rebuilding</StatusBadge>
-                        ) : (
-                          <StatusBadge tone="success" dot>Live</StatusBadge>
-                        )
-                      ) : (
-                        <StatusBadge tone="warning" dot>Not finished</StatusBadge>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex justify-end gap-2">
-                        {bot.state === 'live' && bot.viewerIsApprover && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            aria-label={`Replace token for ${bot.botName}`}
-                            onClick={() => {
-                              setReplaced(null);
-                              setReplacing(bot);
-                            }}
-                          >
-                            Replace token
-                          </Button>
-                        )}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          aria-label={`Disconnect ${bot.botName}`}
-                          onClick={() => setAsking(bot)}
-                        >
-                          Disconnect
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <DataTable
+              caption="Team agents' own bots"
+              hideCaption
+              columns={columns}
+              rows={bots}
+              rowKey={(bot) => bot.installId}
+              loading={false}
+              loadingLabel="Loading the team agents' own bots"
+              error={null}
+              empty={{ title: 'No team agent bots yet.' }}
+            />
             {anyFormerMember && (
               <Text role="meta">
                 When the person who set up a bot has left, nobody can replace its Slack token any more, so it needs

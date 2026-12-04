@@ -1,11 +1,10 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Info } from 'lucide-react';
-import { ListRow } from '@project-ax/ui';
+import { IconButton, ListRow } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 
 export const SettingsActionsContext = createContext<HTMLElement | null>(null);
 
@@ -18,18 +17,10 @@ export function SettingsActions({ children }: { children: ReactNode }) {
 export function SettingsHelp({ title, children }: { title: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
-    <TooltipProvider delayDuration={300}>
-      <Popover open={open} onOpenChange={setOpen}>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <PopoverTrigger asChild>
-              <Button type="button" variant="ghost" size="icon" aria-label={`About ${title}`}>
-                <Info aria-hidden="true" />
-              </Button>
-            </PopoverTrigger>
-          </TooltipTrigger>
-          {!open && <TooltipContent>{title}</TooltipContent>}
-        </Tooltip>
+    <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <IconButton icon={Info} label={`About ${title}`} intent="quiet" />
+        </PopoverTrigger>
         <PopoverContent align="start" className="w-80 max-w-[calc(100vw-3rem)]">
           <div className="flex flex-col gap-3">
             <p className="text-sm font-medium">{title}</p>
@@ -37,8 +28,7 @@ export function SettingsHelp({ title, children }: { title: string; children: Rea
             <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setOpen(false)}>Close help</Button>
           </div>
         </PopoverContent>
-      </Popover>
-    </TooltipProvider>
+    </Popover>
   );
 }
 

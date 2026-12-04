@@ -84,7 +84,7 @@
  * the minimal redesign, 2026-10-29), and each options button points at the text it opens
  * (`aria-describedby`), so fifty of them still say which is which.
  */
-import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { ListChecks, MoreHorizontal, Plus, Square, SquareCheck } from 'lucide-react';
 import {
   ROUTINE_STEP_TEXT_MAX_CHARS,
@@ -92,25 +92,16 @@ import {
   RoutineStepTextSchema,
   type RoutineStepOp,
 } from '@ax/routines-contract';
-import { Button as AxButton, Card, Notice } from '@project-ax/ui';
+import { Button as AxButton, Card, IconButton, Menu, MenuGroup, MenuItem, Notice, Tooltip } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, isSessionEnded, logRequestFailure } from '@/lib/http';
 import { registerNoticeTone, type AlertRegister } from '@/lib/read-register';
 import { cn } from '@/lib/utils';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { TaskStep, TaskStepsResponse } from '@/lib/workspace-types';
-import { IconAction } from './task-bits';
 
 /** What a step the server couldn't read says instead of its text. */
 export const STEP_CANT_SHOW = 'We can’t show this step’s text.';
@@ -121,6 +112,9 @@ const AS_WRITTEN = 'We couldn’t save that step as written. Change it and try a
 const SKIPPED = 'That step was changed or removed meanwhile, so we’ve loaded the latest.';
 const DUPLICATE = 'That step is already on the list.';
 const ALREADY_LISTED = 'That step is already on the list, so we’ve loaded the latest.';
+/** A step's text is a tab stop while it carries an "added by" tooltip, so the ring shows where focus is. */
+const AGENT_TEXT = 'rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
 const AT_CAP = `A task can have up to ${ROUTINE_STEPS_MAX} steps.`;
 /** A skipped add at the cap: the list filled meanwhile. The open add editor's note already states the cap. */
 const CAP_REACHED = `The list reached ${ROUTINE_STEPS_MAX} steps meanwhile, so we’ve loaded the latest.`;
@@ -258,7 +252,6 @@ export function TaskSteps({
 }) {
   const ids = useId();
   const headingId = `${ids}-heading`;
-  const capId = `${ids}-cap`;
   const [editor, setEditor] = useState<Editor | null>(null);
   // The change out, if any: where it came from says whose button spins (an editor's own), and a list
   // change says which step shows it on its way and keeps its control focusable.
@@ -313,7 +306,8 @@ export function TaskSteps({
   // Add a step, or the last step's box while Add a step is disabled at the cap, or the add input while it's open.
   const addOrLast = (): HTMLElement | null => {
     const add = addButton.current;
-    if (add !== null && !add.disabled) return add;
+    // An off Add a step with a reason is `aria-disabled` (focusable), not `disabled`; either way focus goes to the box.
+    if (add !== null && !add.disabled && add.getAttribute('aria-disabled') !== 'true') return add;
     const last = steps.at(-1);
     return (last === undefined ? undefined : boxes.current.get(last.id)) ?? input.current;
   };
@@ -491,15 +485,14 @@ export function TaskSteps({
             </span>
           </h2>
           {!readOnly && editor?.kind !== 'add' && (
-            <IconAction
+            <IconButton
               ref={addButton}
               icon={Plus}
               label="Add a step"
-              variant="ghost"
-              className="size-7"
-              reason={atCap ? AT_CAP : undefined}
+              intent="quiet"
+              size="sm"
+              disabledReason={atCap ? AT_CAP : undefined}
               disabled={busy !== null || atCap}
-              aria-describedby={atCap ? capId : undefined}
               onClick={() => openEditor({ kind: 'add', text: '', failure: null })}
             />
           )}
@@ -571,7 +564,7 @@ export function TaskSteps({
           />
         ) : (
           atCap && (
-            <p id={capId} className="text-[12px] text-muted-foreground">
+            <p className="text-[12px] text-muted-foreground">
               {AT_CAP}
             </p>
           )
@@ -600,7 +593,10 @@ function DoneStep({ step, agentName }: { step: TaskStep; agentName: string }) {
       <Box aria-hidden="true" className="mt-2 size-4 shrink-0 text-muted-foreground" />
       <span className="flex min-w-0 flex-1 flex-col py-1.5">
         <AddedBy by={step.byAgent ? agentName : null}>
-          <span className={cn('break-words', step.text === null && 'text-muted-foreground')}>
+          <span
+            tabIndex={step.byAgent ? 0 : undefined}
+            className={cn(AGENT_TEXT, 'break-words', step.text === null && 'text-muted-foreground')}
+          >
             <span className="sr-only">{step.done ? 'Done: ' : 'Not done: '}</span>
             {step.text ?? STEP_CANT_SHOW}
           </span>
@@ -617,17 +613,13 @@ function DoneStep({ step, agentName }: { step: TaskStep; agentName: string }) {
  * screen reader hears (the box's description), so this tooltip is only a
  * picture of them. Nothing when the person added it.
  */
-function AddedBy({ by, children }: { by: string | null; children: ReactNode }) {
+function AddedBy({ by, children }: { by: string | null; children: ReactElement }) {
   if (by === null) return <>{children}</>;
   return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip>
-        <TooltipTrigger asChild>{children}</TooltipTrigger>
-        <TooltipContent side="bottom" className="text-[12px]" aria-hidden="true">
-          {`added by ${by}`}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    // The words are already said in hidden text (the box's description), so the open tooltip adds none.
+    <Tooltip label={`added by ${by}`} side="bottom" repeatsName>
+      {children}
+    </Tooltip>
   );
 }
 
@@ -689,7 +681,8 @@ function StepRow({
         <AddedBy by={step.byAgent && !editing ? agentName : null}>
           <span
             id={textId}
-            className={cn('break-words', step.text === null && 'text-muted-foreground', editing && 'sr-only')}
+            tabIndex={step.byAgent && !editing ? 0 : undefined}
+            className={cn(AGENT_TEXT, 'break-words', step.text === null && 'text-muted-foreground', editing && 'sr-only')}
           >
             {step.text ?? STEP_CANT_SHOW}
           </span>
@@ -738,59 +731,28 @@ function StepOptions({
   onEdit: () => void;
   onDelete: () => void;
 }) {
-  const trigger = useRef<HTMLButtonElement | null>(null);
-  const chosen = useRef<(() => void) | null>(null);
-  // Controlled, so a press on the `aria-disabled` button of a step whose Delete is out opens nothing.
-  const [open, setOpen] = useState(false);
+  // Menu never opens from an aria-disabled trigger, so a press on the button of a step whose Delete is out opens nothing.
   return (
-    <DropdownMenu modal={false} open={open && !sent} onOpenChange={(next) => setOpen(next && !sent)}>
-      <DropdownMenuTrigger asChild>
-        <Button
-          ref={(el) => {
-            trigger.current = el;
-            buttonRef(el);
-          }}
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="size-8 shrink-0"
+    <Menu
+      trigger={
+        <IconButton
+          ref={buttonRef}
+          icon={MoreHorizontal}
+          label="Step options"
+          intent="quiet"
           disabled={busy && !sent}
-          aria-disabled={sent || undefined}
-          aria-label="Step options"
+          busy={sent}
           aria-describedby={textId}
-        >
-          <MoreHorizontal aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        onCloseAutoFocus={(event) => {
-          const action = chosen.current;
-          chosen.current = null;
-          if (action === null) return;
-          event.preventDefault();
-          trigger.current?.focus();
-          setTimeout(action, 0);
-        }}
-      >
-        <DropdownMenuGroup>
-          <DropdownMenuItem
-            onSelect={() => {
-              chosen.current = onEdit;
-            }}
-          >
-            Edit
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={() => {
-              chosen.current = onDelete;
-            }}
-          >
-            Delete
-          </DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        />
+      }
+    >
+      <MenuGroup>
+        <MenuItem onSelect={onEdit}>Edit</MenuItem>
+        <MenuItem tone="danger" onSelect={onDelete}>
+          Delete
+        </MenuItem>
+      </MenuGroup>
+    </Menu>
   );
 }
 

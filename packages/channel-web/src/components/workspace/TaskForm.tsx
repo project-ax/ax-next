@@ -25,7 +25,7 @@ import {
   ROUTINE_NAME_MAX_CHARS,
   type RoutineDefinition,
 } from '@ax/routines-contract';
-import { Avatar, Notice, Stack } from '@project-ax/ui';
+import { Avatar, IconButton, Notice, Stack } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
@@ -44,7 +44,7 @@ import { cn } from '@/lib/utils';
 import { ActiveHoursDaySelector } from '@/components/routines/ActiveHoursDaySelector';
 import { WebhookAddressFields } from '@/components/routines/WebhookAddressFields';
 import { useRoutineDraft } from '@/components/routines/use-routine-draft';
-import { IconAction, TASK_KIND_ICONS, TASK_KIND_SHORT } from './task-bits';
+import { TASK_KIND_ICONS, TASK_KIND_SHORT } from './task-bits';
 import {
   durationWords,
   hoursChip,
@@ -574,7 +574,7 @@ export function TaskForm({
       {!canEdit && <Notice tone="info">You don’t have permission to edit this task.</Notice>}
 
       <div className="sticky bottom-0 -mx-6 -mb-6 flex items-center gap-2 bg-background px-6 pb-6 pt-3">
-        <IconAction icon={Ellipsis} label="More options" variant="ghost" aria-expanded={more} aria-controls={`${id}-more`}
+        <IconButton icon={Ellipsis} label="More options" intent="quiet" aria-expanded={more} aria-controls={`${id}-more`}
           onClick={() => setMore(open => !open)} />
         <div className="ml-auto flex gap-2">
           <Button type="button" variant="ghost" disabled={busy || uncertain || addressBusy} onClick={onCancel}>Cancel</Button>

@@ -119,9 +119,10 @@ describe('ArtifactViewer', () => {
     expect(screen.queryByRole('button', { name: 'Restore this version' })).toBeNull();
     openMenu();
     const latest = await screen.findByRole('menuitemradio', { name: /^v3 · 2 hr ago/ });
-    expect(latest.getAttribute('aria-checked')).toBe('true');
+    expect(latest).toBeChecked();
     expect(latest.textContent).toContain('latest');
     fireEvent.keyDown(latest, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 
     await pickVersion(/^v1 · /);
     expect(await screen.findByText(/Viewing v1 · /)).toBeTruthy();

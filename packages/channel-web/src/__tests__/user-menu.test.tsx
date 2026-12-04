@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { act, render, screen, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { UserMenu } from '../components/UserMenu';
 import { UserProvider } from '../lib/user-context';
 
@@ -70,7 +70,7 @@ describe('UserMenu', () => {
     expect(screen.queryByText('My Skills')).toBeNull();
   });
 
-  it('"Settings" entry calls onOpenAdminSettings', () => {
+  it('"Settings" entry calls onOpenAdminSettings', async () => {
     const onOpenAdminSettings = vi.fn();
     render(
       <UserProvider value={adminUser}>
@@ -79,7 +79,7 @@ describe('UserMenu', () => {
     );
     openMenu(/Admin/i);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Settings' }));
-    expect(onOpenAdminSettings).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onOpenAdminSettings).toHaveBeenCalledTimes(1));
   });
 
   it('regular user DOES see the Settings entry (TASK-42 — user Settings surface)', () => {

@@ -783,7 +783,7 @@ describe('TasksPage: agent filter', () => {
       'Caveman',
       'Juniper',
     ]);
-    expect(within(menu).getByRole('menuitemradio', { name: 'All agents' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(menu).getByRole('menuitemradio', { name: 'All agents' })).toBeChecked();
     fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Juniper' }));
 
     await waitFor(() => expect(screen.queryByText('Support queue')).not.toBeInTheDocument());
@@ -802,8 +802,8 @@ describe('TasksPage: agent filter', () => {
     const again = await screen.findByRole('menu');
     const items = within(again).getAllByRole('menuitemradio');
     expect(items[0]).toHaveTextContent('All agents');
-    expect(within(again).getByRole('menuitemradio', { name: 'Juniper' })).toHaveAttribute('aria-checked', 'true');
-    expect(items[0]).toHaveAttribute('aria-checked', 'false');
+    expect(within(again).getByRole('menuitemradio', { name: 'Juniper' })).toBeChecked();
+    expect(items[0]).not.toBeChecked();
     fireEvent.click(items[0]!);
     await waitFor(() => expect(groupHeadings()).toEqual(['Needs you 1', 'On track 1']));
     expect(screen.getByRole('button', { name: 'Filter by agent' })).toBeInTheDocument();

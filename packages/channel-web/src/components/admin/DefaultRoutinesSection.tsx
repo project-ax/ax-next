@@ -1,16 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Trash2, Pencil, Plus } from 'lucide-react';
-import { AsyncState, Card, ConfirmAction, EmptyState, Inline, Notice, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
+import { AsyncState, Card, ConfirmAction, DataTable, Inline, Notice, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { Button } from '@/components/ui/button';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import {
   Dialog,
   DialogContent,
@@ -99,6 +91,53 @@ export function DefaultRoutinesSection() {
     };
   }, [editingId, editReadTick]);
 
+  const columns: DataTableColumn<DefaultRoutineSummary>[] = [
+    {
+      key: 'name',
+      header: 'Name',
+      cell: (d) => (
+        <Inline gap="xs" wrap>
+          <Text role="code" inline>{d.name}</Text>
+          {!d.enabled && <StatusBadge tone="neutral" dot>disabled</StatusBadge>}
+        </Inline>
+      ),
+    },
+    { key: 'description', header: 'Description', grow: true, cell: (d) => d.description },
+    { key: 'trigger', header: 'Trigger', cell: (d) => <StatusBadge tone="neutral">{triggerLabel(d.trigger)}</StatusBadge> },
+    { key: 'updated', header: 'Updated', cell: (d) => <Timestamp value={d.updatedAt} /> },
+    {
+      key: 'actions',
+      header: 'Actions',
+      hideHeader: true,
+      align: 'end',
+      cell: (d) => (
+        <Inline gap="xs" justify="end">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setEditingId(d.defaultRoutineId)}
+            aria-label={`Edit ${d.name}`}
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </Button>
+          <ConfirmAction
+            trigger={{ label: `Delete ${d.name}`, intent: 'quiet', size: 'sm', icon: Trash2, iconOnly: true }}
+            title="Delete default routine?"
+            description={`Delete ${d.defaultRoutineId}? This cascades to every agent that materialized this template. The next tick will not re-create them.`}
+            confirmLabel="Delete"
+            errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
+            onConfirm={async () => {
+              await deleteDefaultRoutine(d.defaultRoutineId);
+              await refresh();
+              // The row that opened this is gone; park focus on the list's primary action.
+              focusAfterRemoval('[data-return-focus="default-routines"]');
+            }}
+          />
+        </Inline>
+      ),
+    },
+  ];
+
   return (
     <Card>
       <Stack gap="lg">
@@ -136,78 +175,17 @@ export function DefaultRoutinesSection() {
         </Dialog>
       </Inline>
       <Stack gap="md">
-        {error && (
-          <Notice tone="danger" action={{ label: 'Try again', onClick: () => void refresh() }}>{error}</Notice>
-        )}
-        {defaults === null ? (
-          <AsyncState status="loading" skeleton="rows" loadingLabel="Loading default routines" />
-        ) : defaults.length === 0 ? (
-          error ? null : <EmptyState
-            title="No default routines yet."
-            description={'Click "New default routine" to add one.'}
-          />
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Description</TableHead>
-                <TableHead>Trigger</TableHead>
-                <TableHead>Updated</TableHead>
-                <TableHead className="w-[120px]">
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {defaults.map((d) => (
-                <TableRow key={d.defaultRoutineId}>
-                  <TableCell className="font-mono text-xs">
-                    {d.name}
-                    {!d.enabled && (
-                      <>
-                        {' '}
-                        <StatusBadge tone="neutral" dot>disabled</StatusBadge>
-                      </>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-sm">{d.description}</TableCell>
-                  <TableCell>
-                    <StatusBadge tone="neutral">
-                      {triggerLabel(d.trigger)}
-                    </StatusBadge>
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
-                    <Timestamp value={d.updatedAt} />
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setEditingId(d.defaultRoutineId)}
-                      aria-label={`Edit ${d.name}`}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </Button>
-                    <ConfirmAction
-                      trigger={{ label: `Delete ${d.name}`, intent: 'quiet', size: 'sm', icon: Trash2, iconOnly: true }}
-                      title="Delete default routine?"
-                      description={`Delete ${d.defaultRoutineId}? This cascades to every agent that materialized this template. The next tick will not re-create them.`}
-                      confirmLabel="Delete"
-                      errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
-                      onConfirm={async () => {
-                        await deleteDefaultRoutine(d.defaultRoutineId);
-                        await refresh();
-                        // The row that opened this is gone; park focus on the list's primary action.
-                        focusAfterRemoval('[data-return-focus="default-routines"]');
-                      }}
-                    />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
+        <DataTable
+          caption="Default Routines"
+          hideCaption
+          columns={columns}
+          rows={defaults ?? []}
+          rowKey={(d) => d.defaultRoutineId}
+          loading={defaults === null}
+          loadingLabel="Loading default routines…"
+          error={error === null ? null : { message: error, onRetry: () => void refresh() }}
+          empty={{ title: 'No default routines yet.', description: 'Click "New default routine" to add one.' }}
+        />
 
         {editingId !== null && (
           <Dialog

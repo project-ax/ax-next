@@ -38,7 +38,8 @@ describe('waiting on you is the warning diamond on every surface (rule 8)', () =
     fireEvent.pointerDown(screen.getByRole('button', { name: /Switch agent$/ }), { button: 0, ctrlKey: false });
     const item = screen.getByRole('menuitem', { name: /^Bo\b/ });
     expect(diamondIn(item)).not.toBeNull();
-    expect(item.textContent!.toLowerCase()).toContain(WORDS);
+    const lead = document.getElementById(item.getAttribute('aria-describedby') ?? '')!;
+    expect(within(lead).getByRole('img', { name: STATE_WORDS.waiting })).toBeTruthy();
   });
 
   function renderNav(collapsed: boolean, pendingCount: number) {

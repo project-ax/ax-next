@@ -210,7 +210,7 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 | `Section` | `title`, `description?`, `action?`, `collapsible?`, `scope?` (§6.3 rule 9). Replaces hand-rolled h2 blocks, settings CardHeaders, SettingsDisclosure, SectionLabel/SectionHeader variants. |
 | `List` + `ListRow` | `leading`, `title`, `meta`, `trailing`, `description`, `onOpen`, `menu`, `expandable`, `density`. List owns dividers. Replaces ~20 row implementations (DecisionRow header, TaskItem, LinkRow, ApprovalRow, ToolRow, SettingsRow, SettingsDetailRow, SkillRow, Sites rows, AuthProviders li, AgentToggleRow, RoleCard, AwaitingReview…) and three divider methods. |
 | `KeyValueList` | StorageTab/SlackTab `dl`s, DetailItem. |
-| `DataTable` | `columns`, `rows`, `loading`, `error`, `empty` required. FireRowsTable, UsagePrices, DefaultRoutines, SlackBots tables. |
+| `DataTable` | `columns`, `rows`, `loading`, `error`, `empty` required. FactsMemory, UsagePrices, SlackBots, Storage and DefaultRoutines tables. |
 | `Timeline` + `TimelineEntry` | UpdateEntry, RunRow, ReplyEntry (near byte-identical today). |
 | `AsyncState` | `status`, `skeleton: rows \| lines \| block`, `empty`, `error {onRetry}`. Replaces PaneStatus, ReadFailure, ReadError×2, LoadingRows/Loading×2, Note×2, SectionNote, three identical LoadFailures, ~15 loose "Loading…" `<p>`s. |
 | `EmptyState` | one look (today four), can reuse the page's primary action. |

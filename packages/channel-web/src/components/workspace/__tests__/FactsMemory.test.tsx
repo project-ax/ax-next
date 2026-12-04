@@ -64,13 +64,15 @@ beforeEach(() => {
   forgetMock.mockResolvedValue({ forgotten: true });
 });
 
-/** Open the real row menu before choosing its correction action. */
+/** Open the real row menu before choosing its correction action. The menu's group is named by the memory; its items by the verb. */
 async function memoryAction(label: string): Promise<HTMLElement> {
   const value = label.slice(label.indexOf(': ') + 2);
+  const verb = label.slice(0, label.indexOf(': '));
   const trigger = await screen.findByRole('button', { name: `Memory actions: ${value}` });
   trigger.focus();
   fireEvent.keyDown(trigger, { key: 'ArrowDown' });
-  return screen.findByRole('menuitem', { name: label });
+  const group = await screen.findByRole('group', { name: value });
+  return within(group).getByRole('menuitem', { name: verb });
 }
 
 afterEach(() => thawClock());
@@ -1124,7 +1126,7 @@ describe('MemorySurface — settings manager (TASK-890)', () => {
     const when = '2026-09-01T00:30:00.000Z';
     recallMock.mockResolvedValue({ statements: [fact({ id: 'm1', kind: 'world', when, whenText: 'UTC engine date' })], degraded: [] });
     render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
-    const table = await screen.findByRole('table');
+    const table = await screen.findByRole('table', { name: 'Facts' });
     expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
       'Kind', 'What Quill remembers', 'Noted', 'Actions',
     ]);
@@ -1145,7 +1147,7 @@ describe('MemorySurface — settings manager (TASK-890)', () => {
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.getByRole('list', { name: 'Memories' })).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('button', { name: 'Memory actions: Boston' }), { key: 'ArrowDown' });
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Fix: Boston' }));
+    fireEvent.click(within(await screen.findByRole('group', { name: 'Boston' })).getByRole('menuitem', { name: 'Fix' }));
     expect(await screen.findByRole('dialog', { name: 'Fix this memory' })).toBeInTheDocument();
   });
 

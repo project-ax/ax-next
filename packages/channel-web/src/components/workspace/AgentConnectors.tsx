@@ -1,5 +1,5 @@
 /** Agent connector management in Settings: list, details, sign-in, keys and removal. */
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   CircleAlert,
   KeyRound,
@@ -10,7 +10,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Card, ConfirmAction, EmptyState, List, ListRow, Notice, Stack } from '@project-ax/ui';
+import { AsyncState, Card, ConfirmAction, EmptyState, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, Text, Tooltip } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { Button } from '@/components/ui/button';
 import {
@@ -20,21 +20,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { ConnectorOAuthConnect } from '@/components/settings/ConnectorOAuthConnect';
 import { useAgentConnectors } from '@/lib/agent-connectors';
@@ -509,31 +494,15 @@ function NoConnectors({
 }
 
 /**
- * The agent's account atop a row menu: smaller and lighter than the actions,
- * since it is context, not something to pick. A long account is clipped and
- * faded out at the right edge rather than ellipsized; the fade is added only
- * when the text really overflows, so a short account keeps every letter
- * crisp. The fade matches the conversation list's (14px). The whole account
- * stays in `title`.
- * Provider text: a text node only; `bdi` keeps an RTL account from reordering.
+ * The agent's account atop a row menu: lighter than the actions, since it is
+ * context, not something to pick. Provider text: a text node only; `bdi`
+ * keeps an RTL account from reordering.
  */
 function AccountLabel({ account }: { account: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [overflow, setOverflow] = useState(false);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (el !== null) setOverflow(el.scrollWidth > el.clientWidth);
-  }, [account]);
   return (
-    <DropdownMenuLabel
-      ref={ref}
-      data-testid="row-menu-account"
-      {...(overflow ? { 'data-overflow': 'true' } : {})}
-      className="max-w-64 overflow-hidden whitespace-nowrap text-xs font-normal text-muted-foreground data-[overflow=true]:[mask-image:linear-gradient(to_right,black_calc(100%-14px),transparent)]"
-      title={account}
-    >
+    <Text role="caption" truncate>
       <bdi>{account}</bdi>
-    </DropdownMenuLabel>
+    </Text>
   );
 }
 
@@ -548,23 +517,19 @@ function AccountLabel({ account }: { account: string }) {
  */
 function HealthIcon({ reason, tone }: { reason: string; tone: 'error' | 'neutral' }) {
   return (
-    <TooltipProvider delayDuration={200}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            aria-label={reason}
-            className={cn(
-              'inline-flex shrink-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              tone === 'error' ? 'text-destructive' : 'text-muted-foreground',
-            )}
-          >
-            <CircleAlert aria-hidden="true" className="size-3.5" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="top">{reason}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    // The button's name is the reason, so the open tooltip adds no second description.
+    <Tooltip label={reason} repeatsName>
+      <button
+        type="button"
+        aria-label={reason}
+        className={cn(
+          'inline-flex shrink-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          tone === 'error' ? 'text-destructive' : 'text-muted-foreground',
+        )}
+      >
+        <CircleAlert aria-hidden="true" className="size-3.5" />
+      </button>
+    </Tooltip>
   );
 }
 
@@ -601,85 +566,43 @@ function RowMenu({
   /** TASK-798 — absent for anyone who may not remove it. */
   onRemove?: () => void;
 }) {
-  // One group per kind of action, separated — only the groups this row has.
-  const groups: { key: string; item: ReactNode }[] = [];
-  if (onSignInAgain !== undefined) {
-    groups.push({
-      key: 'sign-in',
-      item: (
-        <DropdownMenuItem onSelect={onSignInAgain}>
-          <LogIn aria-hidden="true" />
-          {signInLabel}
-        </DropdownMenuItem>
-      ),
-    });
-  }
-  if (onAddKey !== undefined) {
-    groups.push({
-      key: 'add-key',
-      item: (
-        <DropdownMenuItem onSelect={onAddKey}>
-          <KeyRound aria-hidden="true" />
-          Add key
-        </DropdownMenuItem>
-      ),
-    });
-  }
-  if (onView !== undefined) {
-    groups.push({
-      key: 'view',
-      item: (
-        <DropdownMenuItem onSelect={onView}>
-          <Pencil aria-hidden="true" />
-          Edit
-        </DropdownMenuItem>
-      ),
-    });
-  }
-  if (onRemove !== undefined) {
-    groups.push({
-      key: 'remove',
-      item: (
-        <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={onRemove}>
-          <Trash2 aria-hidden="true" />
-          Remove from {agentName}
-        </DropdownMenuItem>
-      ),
-    });
-  }
   // Nothing to offer (the details view of a row this person can only look
   // at): no `⋯` that opens onto an empty menu.
-  if (groups.length === 0) return null;
+  if (onSignInAgain === undefined && onAddKey === undefined && onView === undefined && onRemove === undefined) return null;
+  // One group per kind of action, separated — only the groups this row has.
   return (
-    <DropdownMenu
-      // Not modal: Remove's dialog removes this row; a modal menu would leave <body> unclickable.
-      modal={false}
+    <Menu
+      trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${row.name}`} intent="quiet" disabled={busy} />}
+      header={account !== undefined ? <AccountLabel account={account} /> : undefined}
     >
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-8"
-          disabled={busy}
-          aria-label={`Actions for ${row.name}`}
-        >
-          <MoreHorizontal aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={4} className="shadow-popover">
-        {account !== undefined && (
-          <>
-            <AccountLabel account={account} />
-            <DropdownMenuSeparator />
-          </>
-        )}
-        {groups.map(({ key, item }, i) => (
-          <Fragment key={key}>
-            {i > 0 && <DropdownMenuSeparator />}
-            <DropdownMenuGroup>{item}</DropdownMenuGroup>
-          </Fragment>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      {onSignInAgain !== undefined && (
+        <MenuGroup>
+          <MenuItem icon={LogIn} onSelect={onSignInAgain}>
+            {signInLabel}
+          </MenuItem>
+        </MenuGroup>
+      )}
+      {onAddKey !== undefined && (
+        <MenuGroup>
+          <MenuItem icon={KeyRound} onSelect={onAddKey}>
+            Add key
+          </MenuItem>
+        </MenuGroup>
+      )}
+      {onView !== undefined && (
+        <MenuGroup>
+          <MenuItem icon={Pencil} onSelect={onView}>
+            Edit
+          </MenuItem>
+        </MenuGroup>
+      )}
+      {onRemove !== undefined && (
+        <MenuGroup>
+          <MenuItem icon={Trash2} tone="danger" onSelect={onRemove}>
+            {`Remove from ${agentName}`}
+          </MenuItem>
+        </MenuGroup>
+      )}
+    </Menu>
   );
 }

@@ -19,7 +19,7 @@
  */
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, isInaccessible, render, screen, waitFor } from '@testing-library/react';
 import { ROUTINE_FINISH_BY_LATEST } from '@ax/routines-contract';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { finishByLine } from '@/lib/task-finish-by';
@@ -333,8 +333,12 @@ describe('TaskFinishDate — when the host says no', () => {
     fireEvent.click(button('Save'));
     await screen.findByText(NOT_FOUND);
     fireEvent.click(button('Cancel'));
-    expect(screen.getByText(NOT_FOUND)).toBeTruthy();
-    expect(button('Add a finish date').disabled).toBe(true);
+    // The page's own message stays, and is the only copy assistive tech meets on the page: the icon's copy of the
+    // same words is `hidden`, read only as its description.
+    expect(screen.getAllByText(NOT_FOUND).filter((el) => !isInaccessible(el))).toHaveLength(1);
+    const add = button('Add a finish date');
+    expect(add).toHaveAttribute('aria-disabled', 'true');
+    expect(add).toHaveAccessibleDescription(NOT_FOUND);
   });
 
   it('drops a refusal that pressing again could fix when the field is cancelled', async () => {

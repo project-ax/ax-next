@@ -1,5 +1,5 @@
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { IconTooltip } from './IconTooltip';
+import { Tooltip } from '@project-ax/ui';
 import { RAIL_PANELS, isRailPanel, type RailPanel } from './AgentRail';
 
 interface Props {
@@ -36,7 +36,7 @@ export function ChatPanelToggles({ panels, value, onValueChange, labels, dots }:
       {panels.map((id) => {
         const { label, Icon } = RAIL_PANELS[id];
         return (
-          <IconTooltip key={id} label={label} side="bottom">
+          <Tooltip key={id} label={label} side="bottom" repeatsName>
             <ToggleGroupItem
               value={id}
               aria-label={labels?.[id] ?? label}
@@ -50,7 +50,7 @@ export function ChatPanelToggles({ panels, value, onValueChange, labels, dots }:
                 />
               )}
             </ToggleGroupItem>
-          </IconTooltip>
+          </Tooltip>
         );
       })}
     </ToggleGroup>

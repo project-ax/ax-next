@@ -30,21 +30,13 @@
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Bot, ChevronDown, ListChecks, MessageSquare, Plus, Repeat2 } from 'lucide-react';
-import { AsyncState, Avatar, Card, EmptyState, List, ListRow, Notice, Stack, StatusBadge, StatusMark, Text } from '@project-ax/ui';
+import { AsyncState, Avatar, Button as AxButton, Card, EmptyState, IconButton, List, ListRow, Menu, MenuRadioGroup, Notice, Stack, StatusBadge, StatusMark, Text, Tooltip } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { readNoticeTone } from '@/lib/read-register';
 import { routeLinkProps } from '@/lib/route-link';
@@ -56,7 +48,6 @@ import type { TasksReadError, TasksState } from '@/lib/workspace-tasks';
 import type { TaskRow, UnavailableAgent } from '@/lib/workspace-types';
 import { STATE_TONE } from './bits';
 import { TASK_KIND_LABELS } from '@/lib/task-kinds';
-import { IconAction } from './task-bits';
 import { TaskDialog } from './TaskDialog';
 
 /** How often "checked 4 min ago" is recomputed, as `LearnedInChat` does. */
@@ -189,35 +180,27 @@ function AgentFilter({
   onValueChange: (agentId: string) => void;
 }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        {agent === null ? (
-          <IconAction icon={Bot} label="Filter by agent" />
+    <Menu
+      trigger={
+        agent === null ? (
+          <IconButton icon={Bot} label="Filter by agent" intent="secondary" />
         ) : (
-          <IconAction
-            icon={Bot}
-            label={`Showing ${agent.agentName}’s tasks. Change filter`}
-            busy={<Avatar name={agent.agentName} size="sm" />}
-            className="bg-primary-soft ring-2 ring-primary-soft"
-          />
-        )}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-44">
-        <DropdownMenuRadioGroup
-          aria-label="Show tasks from"
-          value={agent?.agentId ?? ALL_AGENTS}
-          onValueChange={onValueChange}
-        >
-          <DropdownMenuRadioItem value={ALL_AGENTS}>All agents</DropdownMenuRadioItem>
-          <DropdownMenuSeparator />
-          {agents.map((a) => (
-            <DropdownMenuRadioItem key={a.agentId} value={a.agentId}>
-              <span className="truncate" title={a.agentName}>{a.agentName}</span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          // The agent's avatar stands for the filter; IconButton only draws an icon.
+          <Tooltip label={`Showing ${agent.agentName}’s tasks. Change filter`} repeatsName>
+            <AxButton intent="secondary" aria-label={`Showing ${agent.agentName}’s tasks. Change filter`}>
+              <Avatar name={agent.agentName} size="sm" />
+            </AxButton>
+          </Tooltip>
+        )
+      }
+    >
+      <MenuRadioGroup
+        label="Show tasks from"
+        value={agent?.agentId ?? ALL_AGENTS}
+        onValueChange={onValueChange}
+        options={[{ value: ALL_AGENTS, label: 'All agents' }, ...agents.map((a) => ({ value: a.agentId, label: a.agentName }))]}
+      />
+    </Menu>
   );
 }
 
@@ -558,9 +541,10 @@ function TaskItem({
               <span id={nameId} hidden>
                 {row.name}
               </span>
-              <IconAction
+              <IconButton
                 icon={MessageSquare}
                 label="Reply"
+                intent="secondary"
                 aria-describedby={nameId}
                 onClick={() => (onReply ?? onNavigate)(route)}
               />

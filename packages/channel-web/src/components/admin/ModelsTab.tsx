@@ -10,8 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { FieldSet } from '@/components/ui/field';
 import { SettingsActions } from '../settings/SettingsLayout';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { AsyncState, Notice } from '@project-ax/ui';
+import { AsyncState, Notice, Tabs } from '@project-ax/ui';
 import {
   fetchCatalog,
   fetchImpact,
@@ -195,34 +194,40 @@ export function ModelsTab({ onOpenKeys }: { onOpenKeys?: () => void }) {
         </Notice>
       )}
 
-      <Tabs value={category} onValueChange={setCategory} className="settings-tabs">
-        <TabsList aria-label="Model categories"><TabsTrigger value="enabled">Enabled</TabsTrigger><TabsTrigger value="catalog">Catalog</TabsTrigger></TabsList>
-      <FieldSet disabled={checking || saving || confirm !== null}>
-        <TabsContent value="catalog" forceMount hidden={category !== 'catalog'}>
-        <ModelCatalogPane
-          providers={providers}
-          shown={filterProviders(providers, query)}
-          selected={new Set(current.allowed)}
-          query={query}
-          onQueryChange={setQuery}
-          onToggle={(ref) => setDraft((d) => toggleModel(d ?? current, ref))}
-          onSelectAllShown={(refs) => setDraft((d) => addModels(d ?? current, refs))}
-          onRetry={() => void retryCatalog()}
-          retrying={retrying}
-          {...(onOpenKeys !== undefined ? { onOpenKeys } : {})}
-          nowMs={Date.now()}
-        />
-        </TabsContent>
-        <TabsContent value="enabled" forceMount hidden={category !== 'enabled'}>
-        <SelectedModelsPane
-          draft={current}
-          providers={providers}
-          onSetDefault={(ref) => setDraft((d) => setDefault(d ?? current, ref))}
-          onRemove={(ref) => setDraft((d) => removeModel(d ?? current, ref))}
-        />
-        </TabsContent>
-      </FieldSet>
-      </Tabs>
+      <Tabs
+        label="Model categories"
+        value={category}
+        onChange={setCategory}
+        tabs={[
+          { value: 'enabled', label: 'Enabled', panel: (
+            <FieldSet disabled={checking || saving || confirm !== null}>
+              <SelectedModelsPane
+                draft={current}
+                providers={providers}
+                onSetDefault={(ref) => setDraft((d) => setDefault(d ?? current, ref))}
+                onRemove={(ref) => setDraft((d) => removeModel(d ?? current, ref))}
+              />
+            </FieldSet>
+          ) },
+          { value: 'catalog', label: 'Catalog', panel: (
+            <FieldSet disabled={checking || saving || confirm !== null}>
+              <ModelCatalogPane
+                providers={providers}
+                shown={filterProviders(providers, query)}
+                selected={new Set(current.allowed)}
+                query={query}
+                onQueryChange={setQuery}
+                onToggle={(ref) => setDraft((d) => toggleModel(d ?? current, ref))}
+                onSelectAllShown={(refs) => setDraft((d) => addModels(d ?? current, refs))}
+                onRetry={() => void retryCatalog()}
+                retrying={retrying}
+                {...(onOpenKeys !== undefined ? { onOpenKeys } : {})}
+                nowMs={Date.now()}
+              />
+            </FieldSet>
+          ) },
+        ]}
+      />
 
       {saveError !== null && (
         <Notice

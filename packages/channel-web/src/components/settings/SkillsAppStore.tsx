@@ -36,7 +36,7 @@
  * shadcn primitives + semantic tokens only (invariant #6).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AsyncState, ConfirmAction, EmptyState, List, ListRow, Notice, StatusBadge } from '@project-ax/ui';
+import { AsyncState, ConfirmAction, EmptyState, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, StatusBadge, Tabs } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   Trash2,
@@ -54,7 +54,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -65,12 +64,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
 import { listChatAgents, type ChatAgentSummary } from '@/lib/agents';
 import {
   attachConnectionSkill,
@@ -98,7 +91,6 @@ import {
 import { listAdminAgents, patchAgentSkillAttachments } from '@/lib/admin';
 import type { SkillSummary, AuthoredSkillListing } from '@ax/skills';
 import { SkillForm } from './SkillForm';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { SettingsActions, SheetRow } from './SettingsLayout';
 import { DialogDescription } from '@/components/ui/dialog';
 import { humanizeId } from '@/lib/humanize';
@@ -501,69 +493,8 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
           );
   }
 
-  return (
-    <TooltipProvider>
-      <Tabs value={tab} onValueChange={setTab} className={fixedAgentId ? 'agent-settings-content flex flex-col gap-5' : 'settings-tabs flex min-w-0 flex-col gap-6'}>
-        {fixedAgentId ? (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <TabsList variant="quiet" aria-label="Skills views">
-              <TabsTrigger variant="quiet" value="installed">Installed</TabsTrigger>
-              <TabsTrigger variant="quiet" value="browse">Browse</TabsTrigger>
-              <TabsTrigger variant="quiet" value="review">Review</TabsTrigger>
-            </TabsList>
-            <Button data-return-focus="skills-create" onClick={() => setEditor({ mode: 'create-user' })}>Create</Button>
-          </div>
-        ) : (
-          <>
-            <SettingsActions><Button data-return-focus="skills-create" onClick={() => setEditor({ mode: 'create-user' })}>Create</Button></SettingsActions>
-            {agents.length > 1 && (
-              <div className="flex items-center justify-end gap-3">
-                <Select value={agentId} onValueChange={setAgentId}>
-                  <SelectTrigger className="w-[200px]"><SelectValue placeholder="Select an agent" /></SelectTrigger>
-                  <SelectContent><SelectGroup>{agents.map((a) => <SelectItem key={a.agentId} value={a.agentId}>{a.displayName}</SelectItem>)}</SelectGroup></SelectContent>
-                </Select>
-              </div>
-            )}
-            <TabsList aria-label="Skill categories">
-              <TabsTrigger value="installed">Installed</TabsTrigger>
-              <TabsTrigger value="browse">Browse</TabsTrigger>
-              {(isAdmin || hasPendingAuthored) && <TabsTrigger value="review">Review</TabsTrigger>}
-            </TabsList>
-          </>
-        )}
-
-        {readError && (
-          <Notice tone="danger" action={{ label: 'Try again', busy: retryingReads, onClick: retryReads }}>
-            {readError}
-          </Notice>
-        )}
-
-        {error && <Notice tone="danger">{error}</Notice>}
-
-        {shareResult && (
-          <Notice tone="info">
-            {shareResult.kind === 'submitted' ? (
-              <>
-                <code className="font-mono">{shareResult.skillId}</code> was
-                submitted for admin review. Once admitted, it ships to everyone
-                and your editable copy is retired.
-              </>
-            ) : (
-              <>
-                <code className="font-mono">{shareResult.skillId}</code> is
-                already submitted and pending admin review.
-              </>
-            )}
-          </Notice>
-        )}
-
-        {/* ============================ INSTALLED =========================
-            `h2`, not the `h3` this shelf used to be (TASK-446). The Settings
-            surface's `h1` is the pane title above ("Skills"), so a shelf that
-            opened at `h3` skipped a level in the outline; the shelves ARE the
-            first division under the title, and their own sub-lists below step
-            down to `h3`. */}
-        <TabsContent value="installed" {...(!fixedAgentId ? { forceMount: true as const, hidden: tab !== 'installed' } : {})} className="flex flex-col gap-3">
+  const installedPanel = (
+    <Stack gap="md">
           {!fixedAgentId && <h2 className="sr-only">Installed{installedCount > 0 ? ` (${installedCount})` : ''}</h2>}
 
           {readError ? null : !fixedAgentId && agentsLoaded && agents.length === 0 ? (
@@ -640,15 +571,21 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                   title={humanizeId(s.skillId)}
                   meta="Enabled"
                   trailing={
-                  /* Not modal: Delete skill's dialog removes this row; a modal menu would leave <body> unclickable. */
-                  <DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={`Actions for ${s.skillId}`}><ChevronRight /></Button></DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuLabel className="max-w-64 whitespace-normal font-normal text-muted-foreground">{s.description}</DropdownMenuLabel>
-                      {isOwn && <><DropdownMenuItem onSelect={() => setEditor({ mode: 'edit-user', skillId: s.skillId })}>Edit skill</DropdownMenuItem><DropdownMenuItem onSelect={() => { setShareResult(null); setPendingShare(s.skillId); }}>Submit to workspace</DropdownMenuItem><DropdownMenuItem onSelect={() => setPendingDelete({ skillId: s.skillId, scope: 'user' })}>Delete skill</DropdownMenuItem></>}
-                      {!isOwn && isAdmin && <DropdownMenuItem onSelect={() => setEditor({ mode: 'edit-admin', skillId: s.skillId })}>Edit workspace skill</DropdownMenuItem>}
-                      {s.removable ? <DropdownMenuItem onSelect={() => void handleRemove(s.skillId)}>Remove from this agent</DropdownMenuItem> : isAdmin && s.source === 'default' ? <DropdownMenuItem onSelect={() => void handleSetDefault(s.skillId, false)}>Unset workspace default</DropdownMenuItem> : isAdmin && s.source === 'agent' ? <DropdownMenuItem onSelect={() => void handleRemoveAgentSkill(s.skillId)}>Remove from this agent</DropdownMenuItem> : <DropdownMenuLabel className="font-normal text-muted-foreground">{s.source === 'default' ? 'From workspace defaults' : 'Managed by an admin'}</DropdownMenuLabel>}
-                    </DropdownMenuContent>
-                  </DropdownMenu>}
+                  /* Menu is never modal: Delete skill's dialog removes this row, and a modal menu would leave <body> unclickable. */
+                  <Menu
+                    trigger={<IconButton icon={ChevronRight} label={`Actions for ${s.skillId}`} intent="quiet" />}
+                    note={s.removable || (isAdmin && (s.source === 'default' || s.source === 'agent')) ? undefined : s.source === 'default' ? 'From workspace defaults' : 'Managed by an admin'}
+                  >
+                    <MenuGroup label={s.description}>
+                      {isOwn && <>
+                        <MenuItem onSelect={() => setEditor({ mode: 'edit-user', skillId: s.skillId })}>Edit skill</MenuItem>
+                        <MenuItem onSelect={() => { setShareResult(null); setPendingShare(s.skillId); }}>Submit to workspace</MenuItem>
+                        <MenuItem tone="danger" onSelect={() => setPendingDelete({ skillId: s.skillId, scope: 'user' })}>Delete skill</MenuItem>
+                      </>}
+                      {!isOwn && isAdmin && <MenuItem onSelect={() => setEditor({ mode: 'edit-admin', skillId: s.skillId })}>Edit workspace skill</MenuItem>}
+                      {s.removable ? <MenuItem onSelect={() => void handleRemove(s.skillId)}>Remove from this agent</MenuItem> : isAdmin && s.source === 'default' ? <MenuItem onSelect={() => void handleSetDefault(s.skillId, false)}>Unset workspace default</MenuItem> : isAdmin && s.source === 'agent' ? <MenuItem onSelect={() => void handleRemoveAgentSkill(s.skillId)}>Remove from this agent</MenuItem> : null}
+                    </MenuGroup>
+                  </Menu>}
                 />;
                 return (
                   <SkillListRow
@@ -738,8 +675,10 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
               (manifest + body + files) into your installed skills and opens the
               editor on the copy. */}
           {renderAuthored(visibleAuthored.filter((a) => a.status === 'active'))}
-        </TabsContent>
-        <TabsContent value="review" {...(!fixedAgentId ? { forceMount: true as const, hidden: tab !== 'review' } : {})} className="flex flex-col gap-4">
+    </Stack>
+  );
+  const reviewPanel = (
+    <Stack gap="lg">
           {renderAuthored(visibleAuthored.filter((a) => a.status !== 'active'))}
           {fixedAgentId && !visibleAuthored.some((a) => a.status !== 'active') && !isAdmin && <p className="text-sm text-muted-foreground">No skills awaiting review.</p>}
           {isAdmin && (
@@ -749,10 +688,10 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
               }}
             />
           )}
-        </TabsContent>
-
-        {/* ========================= NOT INSTALLED ======================= */}
-        <TabsContent value="browse" {...(!fixedAgentId ? { forceMount: true as const, hidden: tab !== 'browse' } : {})} className="flex flex-col gap-3">
+    </Stack>
+  );
+  const browsePanel = (
+    <Stack gap="md">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-sm font-medium text-foreground">
               {catalog !== null &&
@@ -784,6 +723,13 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
               aria-label="Search the workspace catalog"
             />
           </div>
+
+          {/* No agent → install is impossible. Say why and where to fix it, once, above the list. */}
+          {!readError && agentsLoaded && agentId === '' && (
+            <Notice tone="info">
+              Create an assistant on the Agents tab first, then install skills onto it.
+            </Notice>
+          )}
 
           {readError ? null : catalog === null ||
           !agentsLoaded ||
@@ -869,30 +815,10 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                         </Button>
                       </>
                     )}
-                    {agentId === '' ? (
-                      // No agent → install is impossible. Explain why and where to
-                      // fix it instead of a dead, unexplained button. A disabled
-                      // <button> swallows pointer events, so the Tooltip trigger
-                      // wraps a focusable <span> (the radix pattern for disabled
-                      // triggers).
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span tabIndex={0}>
-                            <Button size="sm" disabled>
-                              Install
-                            </Button>
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          Create an assistant on the Agents tab first, then install
-                          skills onto it.
-                        </TooltipContent>
-                      </Tooltip>
-                    ) : (
-                      <Button variant="outline" size="sm" onClick={() => setInstalling(c)}>
-                        Install
-                      </Button>
-                    )}
+                    {/* No agent yet: Install is off, and the notice above the list says why. */}
+                    <Button variant="outline" size="sm" disabled={agentId === ''} onClick={() => setInstalling(c)}>
+                      Install
+                    </Button>
                   </>}
                 />
               ))}
@@ -902,8 +828,68 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
           {/* Admin-only: the folded admit queue (the old "Skills awaiting
               review" surface, now an inline affordance). */}
 
-        </TabsContent>
-      </Tabs>
+    </Stack>
+  );
+
+  // A tab that is not rendered (Review, once nothing awaits review) can't stay selected: the package Tabs hides every
+  // panel whose tab isn't the value. The fallback is computed for this render and then stored, so a later re-read that
+  // brings Review back doesn't switch the page to it by itself.
+  const reviewShown = Boolean(fixedAgentId) || isAdmin || hasPendingAuthored;
+  const activeTab = tab === 'review' && !reviewShown ? 'installed' : tab;
+  useEffect(() => {
+    if (activeTab !== tab) setTab(activeTab);
+  }, [activeTab, tab]);
+  // Agent settings mounts only the active panel (lazy); the workspace surface keeps every panel mounted.
+  const panelFor = (name: string, panel: ReactNode) => (fixedAgentId && activeTab !== name ? null : panel);
+  const createButton = <Button data-return-focus="skills-create" onClick={() => setEditor({ mode: 'create-user' })}>Create</Button>;
+  const agentPicker = agents.length > 1 ? (
+    <Select value={agentId} onValueChange={setAgentId}>
+      <SelectTrigger className="w-[200px]"><SelectValue placeholder="Select an agent" /></SelectTrigger>
+      <SelectContent><SelectGroup>{agents.map((a) => <SelectItem key={a.agentId} value={a.agentId}>{a.displayName}</SelectItem>)}</SelectGroup></SelectContent>
+    </Select>
+  ) : undefined;
+
+  return (
+    <>
+      <Stack gap={fixedAgentId ? 'lg' : 'xl'}>
+        {!fixedAgentId && <SettingsActions>{createButton}</SettingsActions>}
+        {readError && (
+          <Notice tone="danger" action={{ label: 'Try again', busy: retryingReads, onClick: retryReads }}>
+            {readError}
+          </Notice>
+        )}
+
+        {error && <Notice tone="danger">{error}</Notice>}
+
+        {shareResult && (
+          <Notice tone="info">
+            {shareResult.kind === 'submitted' ? (
+              <>
+                <code className="font-mono">{shareResult.skillId}</code> was
+                submitted for admin review. Once admitted, it ships to everyone
+                and your editable copy is retired.
+              </>
+            ) : (
+              <>
+                <code className="font-mono">{shareResult.skillId}</code> is
+                already submitted and pending admin review.
+              </>
+            )}
+          </Notice>
+        )}
+
+        <Tabs
+          label={fixedAgentId ? 'Skills views' : 'Skill categories'}
+          value={activeTab}
+          onChange={setTab}
+          {...(fixedAgentId ? { action: createButton } : agentPicker ? { action: agentPicker } : {})}
+          tabs={[
+            { value: 'installed', label: 'Installed', panel: panelFor('installed', installedPanel) },
+            { value: 'browse', label: 'Browse', panel: panelFor('browse', browsePanel) },
+            ...(reviewShown ? [{ value: 'review', label: 'Review', panel: panelFor('review', reviewPanel) }] : []),
+          ]}
+        />
+      </Stack>
 
       {/* ---------------------------- dialogs --------------------------- */}
 
@@ -1020,6 +1006,6 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
           }}
         />
       )}
-    </TooltipProvider>
+    </>
   );
 }

@@ -1,6 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { Divider, Grid, Heading, Inline, Stack, Text } from '../index.js';
+import { Plus } from 'lucide-react';
+import { Button, Divider, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Stack, Tabs, Text, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -27,5 +28,86 @@ describe('SSR', () => {
   it('visuallyHidden renders the bare ax-sr-only class on the server', () => {
     expect(renderToString(<Text visuallyHidden>x</Text>)).toBe('<p class="ax-sr-only">x</p>');
     expect(renderToString(<Heading visuallyHidden>x</Heading>)).toBe('<h2 class="ax-sr-only">x</h2>');
+  });
+
+  it('Tooltip and IconButton states emit no inline style', () => {
+    const out = [
+      renderToString(<Tooltip label="x"><button>Go</button></Tooltip>),
+      renderToString(<IconButton label="More" icon={Plus} disabled disabledReason="Not yours." />),
+      renderToString(<IconButton label="Send" icon={Plus} intent="primary" />),
+      renderToString(<IconButton label="Send" icon={Plus} busy />),
+    ];
+    for (const html of out) expect(html).not.toContain('style=');
+    expect(out[1]).toContain('Not yours.');
+  });
+
+  it('a Menu renders only its trigger, with no inline style, closed or open', () => {
+    const items = (
+      <>
+        <MenuGroup label="Task">
+          <MenuItem icon={Plus} description="d" current onSelect={() => {}}>
+            Edit
+          </MenuItem>
+          <MenuItem tone="danger" disabled onSelect={() => {}}>
+            Delete
+          </MenuItem>
+        </MenuGroup>
+        <MenuRadioGroup label="Theme" value="a" options={[{ value: 'a', label: 'A' }]} onValueChange={() => {}} />
+        <MenuSub label="More">
+          <MenuItem onSelect={() => {}}>Inner</MenuItem>
+        </MenuSub>
+      </>
+    );
+    const out = [
+      renderToString(<Menu trigger={<Button>Options</Button>}>{items}</Menu>),
+      renderToString(<Menu trigger={<IconButton label="More" icon={Plus} disabled disabledReason="Not yours." />} width="trigger" header="h" note="n">{items}</Menu>),
+      renderToString(<Menu trigger={<Button>Options</Button>} open onOpenChange={() => {}}>{items}</Menu>),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      expect(html).not.toContain('role="menu"');
+      expect(html).not.toContain('Edit');
+    }
+    expect(out[0]).toContain('aria-haspopup="menu"');
+    expect(out[0]).toContain('>Options</button>');
+  });
+
+  it('Tabs render their own panels, with no inline style and exactly one visible panel', () => {
+    const tabs = [
+      { value: 'a', label: 'Skills', panel: 'Skill list' },
+      { value: 'b', label: 'Models', panel: 'Model list' },
+      { value: 'c', label: 'Routines', panel: 'Routine list' },
+    ] as const;
+    const out = [
+      renderToString(<Tabs label="Sections" value="b" onChange={() => {}} tabs={tabs} />),
+      renderToString(<Tabs label="Sections" value="a" onChange={() => {}} tabs={tabs} action={<Button>Pick</Button>} />),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      expect(html.match(/role="tabpanel"/g)).toHaveLength(3);
+      // Every panel is in the server HTML; all but the selected one carry `hidden`.
+      expect(html.match(/<div role="tabpanel"[^>]*\shidden=""/g)).toHaveLength(2);
+      expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
+      for (const text of ['Skill list', 'Model list', 'Routine list']) expect(html).toContain(text);
+    }
+    expect(out[0]).toMatch(/aria-selected="true"[^>]*>(<!-- -->)?<bdi[^>]*>Models<\/bdi>/);
+    expect(out[1]).toContain('>Pick</button>');
+  });
+  it('DataTable renders no inline style in any state', () => {
+    const cols = [
+      { key: 'n', header: 'Name', cell: (r: { n: string }) => r.n, grow: true },
+      { key: 'a', header: 'Actions', cell: () => 'x', hideHeader: true, align: 'end' as const },
+    ];
+    const base = { caption: 'Facts', columns: cols, rowKey: (r: { n: string }) => r.n, loadingLabel: 'Loading', empty: { title: 'None' } };
+    const rows = [{ n: 'A' }];
+    const out = [
+      renderToString(<DataTable {...base} rows={rows} loading={false} error={null} />),
+      renderToString(<DataTable {...base} rows={rows} loading error={null} hideCaption />),
+      renderToString(<DataTable {...base} rows={[]} loading error={null} />),
+      renderToString(<DataTable {...base} rows={[]} loading={false} error={null} />),
+      renderToString(<DataTable {...base} rows={rows} loading={false} error={{ message: 'Bad', onRetry: () => {} }} />),
+    ];
+    for (const html of out) expect(html).not.toContain('style=');
+    expect(out[0]).toContain('<caption');
   });
 });

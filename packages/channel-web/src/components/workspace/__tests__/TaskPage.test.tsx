@@ -13,7 +13,7 @@
  * suite runs.
  */
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, isInaccessible, render, screen, waitFor, within } from '@testing-library/react';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { routineApi, RoutineApiError, type Routine } from '@/lib/routines';
 import { workspaceApi, WorkspaceApiError } from '@/lib/workspace-api';
@@ -679,7 +679,7 @@ describe('TaskPage (TASK-910)', () => {
     fireEvent.click(check);
     dropFocusOnBody();
 
-    const note = await screen.findByText(NO_MANAGE_NOTE);
+    const note = await waitFor(() => pageNote(NO_MANAGE_NOTE));
     await waitFor(() => expect(document.activeElement).toBe(note));
     // Focus reads it; a live region as well would say it twice (TASK-651).
     expect(note.closest('[role="status"], [aria-live]')).toBeNull();
@@ -706,9 +706,9 @@ describe('TaskPage (TASK-910)', () => {
     taskMock.mockResolvedValue(detail({ enabled: false, nextCheckAt: null }));
     await renderReady();
     const check = screen.getByRole('button', { name: 'Check now' });
-    expect(check).toBeDisabled();
+    expect(check).toHaveAttribute('aria-disabled', 'true');
     expect(check).toHaveAccessibleDescription(PAUSED_NOTE);
-    expect(screen.getByText(PAUSED_NOTE)).toBeInTheDocument();
+    expect(pageNote(PAUSED_NOTE)).toBeInTheDocument();
     const resume = screen.getByRole('button', { name: 'Resume' });
     expect(resume).toBeEnabled();
     expect(resume).not.toHaveAttribute('aria-describedby');
@@ -735,10 +735,12 @@ describe('TaskPage (TASK-910)', () => {
         detail({ ...over, permissions: { fire: false, stop: false, edit: false } }),
       );
       await renderReady();
-      expect(screen.getByText(note)).toBeInTheDocument();
+      expect(pageNote(note)).toBeInTheDocument();
       for (const name of buttons) {
         const button = screen.getByRole('button', { name });
-        expect(button).toBeDisabled();
+        // A text button is natively disabled; an icon action stays focusable and says why itself.
+        if (name === 'Resume') expect(button).toBeDisabled();
+        else expect(button).toHaveAttribute('aria-disabled', 'true');
         expect(button).toHaveAccessibleDescription(note);
       }
     },
@@ -756,7 +758,7 @@ describe('TaskPage (TASK-910)', () => {
     const resume = screen.getByRole('button', { name: 'Resume' });
     expect(resume).toBeDisabled();
     expect(resume).toHaveAccessibleDescription(PAUSED_NO_EDIT_NOTE);
-    expect(screen.getByRole('button', { name: 'Check now' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Check now' })).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('a task that can be started and paused needs no note', async () => {
@@ -1497,13 +1499,12 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
     );
     await renderReady();
     const note = `${AUTO_PAUSED} Fix what’s below, then Resume.`;
-    expect(screen.getByText(note)).toBeInTheDocument();
+    expect(pageNote(note)).toBeInTheDocument();
     expect(screen.queryByText(PAUSED_NOTE)).toBeNull();
     expect(screen.getByRole('button', { name: 'Check now' })).toHaveAccessibleDescription(note);
     expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled();
     // Not the plain paused line: this one is shown, since the pill can't say why.
-    expect(screen.getByText(note)).not.toHaveClass('sr-only');
-    expect(screen.getByText(note)).not.toHaveClass('ax-sr-only');
+    expect(pageNote(note)).not.toHaveClass('sr-only');
     expect(
       within(missBanner('Needs you')).getByText(
         'Its last 5 check-ins didn’t leave an update. It checked in but didn’t say how it went.',
@@ -1522,7 +1523,7 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
     );
     await renderReady();
     const note = `${AUTO_PAUSED} Only someone who manages this agent’s tasks can resume or copy it.`;
-    expect(screen.getByText(note)).toBeInTheDocument();
+    expect(pageNote(note)).toBeInTheDocument();
     const resume = screen.getByRole('button', { name: 'Resume' });
     expect(resume).toBeDisabled();
     expect(resume).toHaveAccessibleDescription(note);
@@ -1533,7 +1534,7 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
       detail({ enabled: false, nextCheckAt: null, noRecentUpdate: missed({ inARow: 2 }) }),
     );
     await renderReady();
-    expect(screen.getByText(PAUSED_NOTE)).toBeInTheDocument();
+    expect(pageNote(PAUSED_NOTE)).toBeInTheDocument();
   });
 
   it('Resume on an auto-paused task sends enabled true and reads the task again', async () => {
@@ -1549,7 +1550,7 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
       .mockResolvedValue(detail({ revision: 'rev-10' }));
     updateMock.mockResolvedValue(ROUTINE);
     await renderReady();
-    expect(screen.getByText(AUTO_PAUSED, { exact: false })).toBeInTheDocument();
+    expect(pageNote(AUTO_PAUSED, { exact: false })).toBeInTheDocument();
     expect(within(missBanner('Needs you')).getByText(/didn’t leave an update/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
     await screen.findByRole('button', { name: 'Pause' });
@@ -1663,7 +1664,7 @@ describe('TaskPage: replies and checking in now (TASK-931)', () => {
     expect(helper).toHaveClass('sr-only');
     expect(box).toHaveAccessibleDescription(helper.textContent!);
     // Send is an icon, named and in a tooltip.
-    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('opened by the list’s Reply, the page puts the cursor in the reply box once, when the task is ready', async () => {
@@ -2069,6 +2070,7 @@ describe('TaskPage: finishing a task (TASK-950)', () => {
     const primary = screen
       .getAllByRole('button')
       .filter((b) => b.className.includes('bg-action'))  // matches both shadcn and ax- primary
+      .filter((b) => b.getAttribute('aria-label') !== 'Send')  // the reply box's icon Send is primary too (look only)
       .map((b) => b.textContent);
     expect(primary).toEqual(['Mark done']);
     expect(screen.getByRole('button', { name: 'Check now' })).not.toHaveClass('bg-action');
@@ -2714,12 +2716,42 @@ describe('TaskPage: finishing a task (TASK-950)', () => {
     const reopen = screen.getByRole('button', { name: 'Reopen' });
     const more = screen.getByRole('button', { name: 'More actions' });
     expect(reopen).toBeDisabled();
-    expect(more).toBeDisabled();
-    const note = screen.getByText('Done. Only someone who manages this agent’s tasks can reopen or copy it.');
+    expect(more).toHaveAttribute('aria-disabled', 'true');
+    const note = pageNote('Done. Only someone who manages this agent’s tasks can reopen or copy it.');
     expect(reopen).toHaveAttribute('aria-describedby', note.id);
-    expect(more).toHaveAttribute('aria-describedby', note.id);
+    // The icon action describes itself with the same words, once, and no longer points at the page note.
+    expect(more).toHaveAccessibleDescription(note.textContent!);
+    expect(more).not.toHaveAttribute('aria-describedby', note.id);
+  });
+
+  it('a blocked ⋯ shows its label and the note in its tooltip, and its menu will not open', async () => {
+    taskMock.mockResolvedValue(doneTask({ permissions: { fire: false, stop: false, edit: false } }));
+    await renderReady();
+    const more = screen.getByRole('button', { name: 'More actions' });
+    act(() => more.focus());
+    const tip = await screen.findByRole('tooltip');
+    expect(tip).toHaveTextContent('More actions');
+    expect(tip).toHaveTextContent('Done. Only someone who manages this agent’s tasks can reopen or copy it.');
+    expect(more).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.keyDown(more, { key: 'ArrowDown' });
+    fireEvent.pointerDown(more, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+    fireEvent.click(more);
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 });
+
+/**
+ * The page's note, which must reach assistive tech exactly once. A blocked icon action keeps the same words as its
+ * description in a `hidden` node (read only as that button's description, never line by line), and an open tooltip
+ * repeats them; neither counts. A second copy that assistive tech can reach fails here.
+ */
+function pageNote(text: string, options?: { exact?: boolean }): HTMLElement {
+  const found = screen
+    .getAllByText(text, options)
+    .filter((el) => !isInaccessible(el) && el.closest('[data-radix-popper-content-wrapper]') === null);
+  expect(found).toHaveLength(1);
+  return found[0]!;
+}
 
 describe('TaskPage: ⋯ › Duplicate and the paused copy (TASK-953)', () => {
   const NOT_CONFIRMED = 'We couldn’t confirm the copy was made. Try again, and it won’t be made twice.';
@@ -2906,7 +2938,7 @@ describe('TaskPage: ⋯ › Duplicate and the paused copy (TASK-953)', () => {
   it('without edit but able to start check-ins, only the ⋯ is off, and the note says why', async () => {
     taskMock.mockResolvedValue(detail({ permissions: { fire: true, stop: true, edit: false } }));
     await renderReady();
-    expect(more()).toBeDisabled();
+    expect(more()).toHaveAttribute('aria-disabled', 'true');
     expect(more()).toHaveAccessibleDescription(COPY_NOT_ALLOWED);
     for (const name of ['Check now', 'Pause']) {
       const button = screen.getByRole('button', { name });
@@ -3194,13 +3226,14 @@ describe('TaskPage: the minimal header and the ⋯ menu (2026-10-29)', () => {
       name: 'Duplicate',
       why: 'Done. Only someone who manages this agent’s tasks can reopen or copy it.',
     },
-  ])('a disabled icon still says what it is and why, in a tooltip its wrapper opens: $what', async ({ over, name, why }) => {
+  ])('a disabled icon still says what it is and why, in a tooltip it opens itself: $what', async ({ over, name, why }) => {
     taskMock.mockResolvedValue(detail(over));
     await renderReady();
     const button = screen.getByRole('button', { name });
-    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('aria-disabled', 'true');
     expect(button).toHaveAccessibleDescription(why);
-    act(() => button.parentElement!.focus());
+    act(() => button.focus());
+    expect(document.activeElement).toBe(button);
     const tip = await screen.findByRole('tooltip');
     expect(tip).toHaveTextContent(name);
     expect(tip).toHaveTextContent(why);
@@ -3214,7 +3247,7 @@ describe('TaskPage: the minimal header and the ⋯ menu (2026-10-29)', () => {
     expect(resume).toHaveClass('ax-bg-action');
     expect(screen.getByRole('button', { name: 'Check now' })).not.toHaveClass('ax-bg-action');
     expect(screen.getByRole('heading', { level: 1 }).parentElement).toHaveTextContent('Paused');
-    expect(screen.getByText(PAUSED_NOTE)).toHaveClass('sr-only');
+    expect(pageNote(PAUSED_NOTE)).toHaveClass('sr-only');
   });
 
   it('a Repeat job’s pill says Scheduled, or Paused, and its runs past the newest four wait behind N earlier', async () => {

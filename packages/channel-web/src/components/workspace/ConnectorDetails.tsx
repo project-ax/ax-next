@@ -35,15 +35,9 @@ import {
   LogIn,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Card, formatTimestamp, List, ListRow, Notice, Stack, Timestamp } from '@project-ax/ui';
+import { AsyncState, Card, formatTimestamp, List, ListRow, Notice, Stack, Timestamp, Tooltip } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
 import { TOOL_VERDICT_OPTIONS } from '@/components/settings/ConnectorToolPermissions';
 import {
   ceilingReason,
@@ -545,7 +539,6 @@ function ToolList({
       )}
       </Stack>
 
-      <TooltipProvider delayDuration={200}>
         <ToolGroup
           label="Looks things up"
           tools={groups.looksUp}
@@ -563,7 +556,6 @@ function ToolList({
           pending={state.pending}
           onChange={change}
         />
-      </TooltipProvider>
     </>
   );
 }
@@ -658,9 +650,8 @@ function VerdictToggle({
           );
           if (reason === null) return item;
           return (
-            <Tooltip key={value}>
-              <TooltipTrigger asChild>{item}</TooltipTrigger>
-              <TooltipContent side="top">{reason}</TooltipContent>
+            <Tooltip key={value} label={reason}>
+              {item}
             </Tooltip>
           );
         })}

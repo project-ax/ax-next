@@ -1,24 +1,14 @@
 import { useContext, useEffect, useRef, useState } from 'react';
-import { AsyncState, Card, EmptyState, formatTimestamp, Inline, Notice, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { AsyncState, Card, DataTable, EmptyState, formatTimestamp, IconButton, Inline, Menu, MenuGroup, MenuItem, Notice, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
 import {
   Field,
   FieldGroup,
   FieldLabel,
 } from '@/components/ui/field';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { MoreHorizontal, Search } from 'lucide-react';
 import { MemoryFixesContext } from '@/lib/use-conversation-memory';
 import { Switch } from '@/components/ui/switch';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { useIsCompact } from '@/lib/use-compact';
 import { cn } from '@/lib/utils';
 import {
@@ -48,8 +38,6 @@ import {
   MEMORY_SHARED_BADGE_HINT,
   MEMORY_KIND_PREFERENCE,
   memoryListFooter,
-  memoryFixLabel,
-  memoryForgetLabel,
   memoryReplacedBy,
   memorySubjectText,
   memorySlotText,
@@ -285,31 +273,15 @@ function MemoryActions({ row, onFix, onForget }: {
   onFix: (row: FactMemoryStatement) => void;
   onForget: (row: FactMemoryStatement) => void;
 }) {
-  const trigger = useRef<HTMLButtonElement>(null);
-  const selection = useRef<((row: FactMemoryStatement) => void) | null>(null);
-  // Open the dialog after the menu's focus scope closes. Cancel can then
-  // return to the persistent trigger rather than an unmounted menu item.
+  // Menu runs the choice once it has closed and focus is back on the trigger, so Cancel in the dialog returns here.
+  // The group is named by the memory it acts on (the items used to carry that in their own labels).
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button ref={trigger} type="button" variant="ghost" size="icon" className="size-11 md:size-8" aria-label={`Memory actions: ${row.value}`}>
-          <MoreHorizontal aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" onCloseAutoFocus={(e) => {
-        const action = selection.current;
-        selection.current = null;
-        if (action === null) return;
-        e.preventDefault();
-        trigger.current?.focus();
-        setTimeout(() => action(row), 0);
-      }}>
-        <DropdownMenuGroup>
-          <DropdownMenuItem aria-label={memoryFixLabel(row.value)} onSelect={() => { selection.current = onFix; }}>{MEMORY_FIX}</DropdownMenuItem>
-          <DropdownMenuItem aria-label={memoryForgetLabel(row.value)} onSelect={() => { selection.current = onForget; }}>{MEMORY_FORGET}</DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Menu trigger={<IconButton icon={MoreHorizontal} label={`Memory actions: ${row.value}`} intent="quiet" />}>
+      <MenuGroup label={row.value}>
+        <MenuItem onSelect={() => onFix(row)}>{MEMORY_FIX}</MenuItem>
+        <MenuItem onSelect={() => onForget(row)}>{MEMORY_FORGET}</MenuItem>
+      </MenuGroup>
+    </Menu>
   );
 }
 
@@ -364,6 +336,18 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
       </div>
     );
   }
+
+  const columns: DataTableColumn<FactMemoryStatement>[] = [
+    { key: 'kind', header: 'Kind', cell: (row) => <RowBadges row={row} /> },
+    { key: 'statement', header: `What ${agentName} remembers`, grow: true, cell: (row) => statement(row) },
+    { key: 'noted', header: 'Noted', cell: (row) => <NotedDate when={row.when} /> },
+    {
+      key: 'actions',
+      header: 'Actions',
+      hideHeader: true,
+      cell: (row) => isCurrent(row) && <MemoryActions row={row} onFix={onFix} onForget={onForget} />,
+    },
+  ];
 
   return (
     <section {...memoryHeadingLanding} role="region" aria-label="Memories" className={cn(memoryHeadingLanding.className, 'flex min-w-0 flex-col gap-4')}>
@@ -432,22 +416,17 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
           </ul>
         ) : (
           <Card flush>
-            <Table className="min-w-[30rem] table-fixed">
-              <TableHeader className="bg-muted">
-                <TableRow className="border-border">
-                  <TableHead className="h-9 w-32 text-xs">Kind</TableHead>
-                  <TableHead className="h-9 text-xs">What {agentName} remembers</TableHead>
-                  <TableHead className="h-9 w-28 text-xs">Noted</TableHead>
-                  <TableHead className="h-9 w-16"><span className="sr-only">Actions</span></TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>{rows.map((row) => <TableRow key={row.id} className="border-border">
-                <TableCell className="py-3"><RowBadges row={row} /></TableCell>
-                <TableCell className="py-3">{statement(row)}</TableCell>
-                <TableCell className="py-3 text-muted-foreground"><NotedDate when={row.when} /></TableCell>
-                <TableCell className="py-3">{isCurrent(row) && <MemoryActions row={row} onFix={onFix} onForget={onForget} />}</TableCell>
-              </TableRow>)}</TableBody>
-            </Table>
+            <DataTable
+              caption="Facts"
+              hideCaption
+              columns={columns}
+              rows={rows}
+              rowKey={(row) => row.id}
+              loading={false}
+              loadingLabel="Loading facts…"
+              error={null}
+              empty={{ title: 'No memories yet.' }}
+            />
           </Card>
         )}
         {query && rows.length > 0 && <Text role="meta">Best matches first.</Text>}

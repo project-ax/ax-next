@@ -52,6 +52,7 @@ import {
   listAuthoredSkills,
   adoptAuthoredSkill,
   deleteAuthoredSkill,
+  deleteUserSkill,
 } from '@/lib/user-skills';
 import { setSkillDefaultAttached } from '@/lib/skills';
 import { listCatalogRequests } from '@/lib/catalog';
@@ -68,6 +69,7 @@ const mockSetDefault = vi.mocked(setSkillDefaultAttached);
 const mockListAdminAgents = vi.mocked(listAdminAgents);
 const mockPatchAgentSkills = vi.mocked(patchAgentSkillAttachments);
 const mockDeleteAuthored = vi.mocked(deleteAuthoredSkill);
+const mockDeleteUserSkill = vi.mocked(deleteUserSkill);
 
 const INSTALLED: ConnectionSkill[] = [
   { skillId: 'web-search', description: 'Search the web.', source: 'default', removable: false },
@@ -479,10 +481,13 @@ describe('SkillsAppStore', () => {
     const installButtons = screen.getAllByRole('button', { name: /^Install$/i });
     expect(installButtons.length).toBeGreaterThan(0);
     for (const b of installButtons) expect(b).toBeDisabled();
+    // One notice above the list says why; no per-button tooltip.
+    expect(screen.getByText('Create an assistant on the Agents tab first, then install skills onto it.')).toBeInTheDocument();
     // The empty INSTALLED state explains the fix: create an agent on the Agents tab.
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Installed' }));
-    expect(screen.getByText(/Agents tab/i)).toBeInTheDocument();
+    // The Browse panel stays mounted with its own notice, so look only inside the Installed panel.
+    expect(within(screen.getByRole('tabpanel', { name: 'Installed', hidden: true })).getByText(/Agents tab/i)).toBeInTheDocument();
   });
 
   // Delete authored drafts (fix #1) — before this, an authored draft had only an
@@ -519,6 +524,36 @@ describe('SkillsAppStore', () => {
     await waitFor(() =>
       expect(queryRow('authored-drafted')).toBeNull(),
     );
+  });
+
+  it('when the selected Review tab goes away, Installed takes over, and stays selected when Review comes back', async () => {
+    mockListAuthored.mockResolvedValueOnce([{ ...AUTHORED[0]!, status: 'pending' }]);
+    mockDeleteAuthored.mockResolvedValue(undefined);
+    mockListAuthored.mockResolvedValue([]);
+    render(<SkillsAppStore isAdmin={false} />);
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Review' }));
+    expect(screen.getByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(within(await findRow('authored-drafted')).getByRole('button'));
+    fireEvent.click(await screen.findByRole('button', { name: /Delete drafted/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete$/ }));
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Review' })).toBeNull());
+    expect(screen.getByRole('tab', { name: 'Installed' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: 'Installed' })).toBeVisible();
+
+    // Installed stays the person's choice: when a later re-read brings a pending draft back (here, deleting one of
+    // their own skills re-reads the lists), Review returns as a tab but the page does not jump to it.
+    mockListAuthored.mockResolvedValue([{ ...AUTHORED[0]!, status: 'pending' }]);
+    mockDeleteUserSkill.mockResolvedValue(undefined);
+    mockListUserSkills.mockResolvedValue([]);
+    mockGetConnections.mockResolvedValue({ agentId: 'a1', skills: INSTALLED.filter((sk) => sk.skillId !== 'my-helper') });
+    await openSkillDetails('installed-my-helper');
+    fireEvent.click(screen.getByRole('button', { name: /Delete my-helper/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete$/ }));
+    await waitFor(() => expect(mockDeleteUserSkill).toHaveBeenCalledWith('my-helper'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await screen.findByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('tab', { name: 'Installed' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: 'Installed' })).toBeVisible();
   });
 
   it('a failed delete surfaces an error and leaves the draft visible', async () => {
@@ -659,6 +694,39 @@ describe('SkillsAppStore', () => {
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Actions for my-helper' }), { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit skill' }));
     expect(await screen.findByTestId('skill-editor')).toBeTruthy();
+  });
+  it('a row the person cannot change says why in its menu, and offers no action', async () => {
+    mockGetConnections.mockResolvedValue({
+      agentId: 'a1',
+      skills: [
+        { skillId: 'web-search', description: 'Search the web.', source: 'default', removable: false },
+        { skillId: 'agent-skill', description: 'Attached by admin.', source: 'agent', removable: false },
+      ],
+    });
+    mockListAgents.mockResolvedValue([]);
+    render(<SkillsAppStore isAdmin={false} agentId="a1" agentName="Alpha" />);
+    await screen.findByRole('button', { name: 'Actions for web-search' });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Actions for web-search' }), { button: 0, ctrlKey: false });
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryAllByRole('menuitem')).toHaveLength(0);
+    expect(within(menu).getByText('Search the web.')).toBeInTheDocument();
+    expect(within(menu).getByText('From workspace defaults')).toBeInTheDocument();
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Actions for agent-skill' }), { button: 0, ctrlKey: false });
+    expect(await within(await screen.findByRole('menu')).findByText('Managed by an admin')).toBeInTheDocument();
+  });
+  it('Delete skill asks first, and Cancel puts focus back on the actions button', async () => {
+    mockListAgents.mockResolvedValue([]);
+    render(<SkillsAppStore isAdmin={false} agentId="a1" agentName="Alpha" />);
+    await screen.findByText('My helper');
+    const trigger = screen.getByRole('button', { name: 'Actions for my-helper' });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete skill' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
   // A modal menu here leaves the page unclickable after its dialog removes
   // the trigger (production, 2026-10-19).

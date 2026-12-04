@@ -22,14 +22,8 @@ import {
   ChevronDown,
   Zap,
 } from 'lucide-react';
-import { Avatar, Notice } from '@project-ax/ui';
+import { Avatar, Button as UiButton, Menu, MenuItem, Notice } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { StorageFullError } from '@/lib/storage-full';
 import { workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
 import {
@@ -236,31 +230,30 @@ export function HomeComposer({
             >
               Send to {proposal.agentName}
             </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="sm" variant="secondary">
+            {/*
+              Held for the same reason "Send to X" beside it is: `dispatch`
+              already refuses while `blocked` stands, so an enabled item
+              here would be a live-looking control whose only answer is
+              nothing happening. The sentence above the field says why.
+            */}
+            <Menu
+              trigger={
+                <UiButton size="sm" intent="secondary">
                   Someone else
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {/*
-                  Held for the same reason "Send to X" beside it is: `dispatch`
-                  already refuses while `blocked` stands, so an enabled item
-                  here would be a live-looking control whose only answer is
-                  nothing happening. The sentence above the field says why.
-                */}
-                {agents.map((a) => (
-                  <DropdownMenuItem
-                    key={a.id}
-                    disabled={blocked !== null}
-                    onClick={() => confirm(a.id)}
-                  >
-                    <Avatar name={a.name} size="xs" />
-                    {a.name}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+                </UiButton>
+              }
+            >
+              {agents.map((a) => (
+                <MenuItem
+                  key={a.id}
+                  leading={<Avatar name={a.name} size="xs" />}
+                  disabled={blocked !== null}
+                  onSelect={() => confirm(a.id)}
+                >
+                  {a.name}
+                </MenuItem>
+              ))}
+            </Menu>
             <Button
               size="sm"
               variant="ghost"
@@ -326,36 +319,24 @@ export function HomeComposer({
               {sole.name}
             </span>
           ) : (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  type="button"
-                  className="flex h-8 shrink-0 max-md:h-11 items-center gap-1.5 rounded-md bg-muted px-2.5 text-[12.5px] font-medium"
-                >
-                  {picked ? (
-                    <Avatar name={picked.name} size="xs" />
-                  ) : (
-                    <Zap size={11} className="text-primary" />
-                  )}
+            <Menu
+              trigger={
+                <UiButton size="sm" intent="secondary">
+                  {picked ? <Avatar name={picked.name} size="xs" /> : <Zap size={11} aria-hidden="true" />}
                   {picked ? picked.name : 'Auto'}
-                  <ChevronDown size={11} className="text-muted-foreground" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={() => setPick('auto')}>
-                  <Zap size={13} className="text-primary" />
-                  Anyone — pick for me
-                </DropdownMenuItem>
-                {agents.map((a) => (
-                  <DropdownMenuItem key={a.id} onClick={() => setPick(a.id)}>
-                    <Avatar name={a.name} size="xs" />
-                    {a.name}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  <ChevronDown size={11} aria-hidden="true" />
+                </UiButton>
+              }
+            >
+              <MenuItem icon={Zap} onSelect={() => setPick('auto')}>
+                Anyone — pick for me
+              </MenuItem>
+              {agents.map((a) => (
+                <MenuItem key={a.id} leading={<Avatar name={a.name} size="xs" />} onSelect={() => setPick(a.id)}>
+                  {a.name}
+                </MenuItem>
+              ))}
+            </Menu>
           )
         }
       />

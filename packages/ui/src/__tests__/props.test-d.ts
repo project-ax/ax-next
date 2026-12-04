@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -63,8 +63,22 @@ describe('props', () => {
     const ib1: P<typeof IconButton> = { label: 'x', icon: Plus, className: 'x' };
     // @ts-expect-error label required
     const ib2: P<typeof IconButton> = { icon: Plus };
-    // @ts-expect-error primary is not an IconButton intent
-    const ib3: P<typeof IconButton> = { label: 'x', icon: Plus, intent: 'primary' };
+    // @ts-expect-error danger is not an IconButton intent
+    const ib3: P<typeof IconButton> = { label: 'x', icon: Plus, intent: 'danger' };
+    // @ts-expect-error style is not a prop
+    const ibs: P<typeof IconButton> = { label: 'x', icon: Plus, style: {} };
+    // @ts-expect-error as is not a prop
+    const iba: P<typeof IconButton> = { label: 'x', icon: Plus, as: 'a' };
+    // @ts-expect-error label required
+    const tt1: P<typeof Tooltip> = { children: createElement('button') };
+    // @ts-expect-error className is not a prop
+    const tt2: P<typeof Tooltip> = { label: 'x', children: createElement('button'), className: 'x' };
+    // @ts-expect-error style is not a prop
+    const tt3: P<typeof Tooltip> = { label: 'x', children: createElement('button'), style: {} };
+    // @ts-expect-error as is not a prop
+    const tt4: P<typeof Tooltip> = { label: 'x', children: createElement('button'), as: 'a' };
+    // @ts-expect-error reason is internal to IconButton
+    const tt5: P<typeof Tooltip> = { label: 'x', children: createElement('button'), reason: 'x' };
     // @ts-expect-error className is not a prop
     const n1: P<typeof Notice> = { tone: 'info', className: 'x' };
     // @ts-expect-error error is not a tone (use danger)
@@ -174,7 +188,7 @@ describe('props', () => {
     ];
     void [ft1, ft2, ft3, ft4, ft5, ftOk];
     void [l1, l2, l3, lr1, lr2, lr3, lr4, lr5, lr6, lr7, lr8, lr9, lr10, lrOk];
-    void [ts1, ts2, ts3, av1, av2, av3, kv1, kv2, cd1, cd2, ib4, ib5, sm1, sm2, sb1, sb2, sb3, b1, b2, b3, ib1, ib2, ib3, n1, n2, e1, a1, a2, c1, c2, c3, c4, c5, c6, c7, ok1, ok2];
+    void [ts1, ts2, ts3, av1, av2, av3, kv1, kv2, cd1, cd2, ib4, ib5, sm1, sm2, sb1, sb2, sb3, b1, b2, b3, ib1, ib2, ib3, ibs, iba, tt1, tt2, tt3, tt4, tt5, n1, n2, e1, a1, a2, c1, c2, c3, c4, c5, c6, c7, ok1, ok2];
     void [bad, i1, i2, i3, i4, g1, g2, g3, g4, d1, d2, d3, t1, t2, t3, t4, h1, h2, h3];
   });
 });
@@ -252,6 +266,134 @@ describe('shell props', () => {
     const nt3: P<typeof NavTrigger> = {};
     const ntOk: P<typeof NavTrigger> = { label: 'Open navigation' };
     void [as1, as2, as3, as4, asOk, nt1, nt2, nt3, ntOk];
+  });
+
+  it('Menu parts take no className, style or as; an item takes icon or leading, and a string label', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const trigger = createElement('button');
+    const menu = { trigger, children: 'x' } as const;
+    // @ts-expect-error className is not a prop
+    const m1: P<typeof Menu> = { ...menu, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const m2: P<typeof Menu> = { ...menu, style: {} };
+    // @ts-expect-error as is not a prop
+    const m3: P<typeof Menu> = { ...menu, as: 'nav' };
+    // @ts-expect-error trigger is required
+    const m4: P<typeof Menu> = { children: 'x' };
+    // @ts-expect-error align is start or end
+    const m5: P<typeof Menu> = { ...menu, align: 'center' };
+    // @ts-expect-error note is a string, not markup
+    const m6: P<typeof Menu> = { ...menu, note: createElement('b') };
+    const mOk: P<typeof Menu>[] = [
+      menu,
+      { ...menu, align: 'start', width: 'trigger', header: createElement('div'), note: 'Managed by an admin' },
+      // A caller may compute these: undefined leaves the menu to its own state.
+      { ...menu, open: undefined, onOpenChange: undefined, align: undefined, width: undefined, note: undefined },
+    ];
+    const item = { onSelect: () => {}, children: 'Edit' } as const;
+    // @ts-expect-error icon and leading are exclusive
+    const i1: P<typeof MenuItem> = { ...item, icon: Plus, leading: createElement('span') };
+    // @ts-expect-error the label is a string, not markup
+    const i2: P<typeof MenuItem> = { onSelect: () => {}, children: createElement('b') };
+    // @ts-expect-error className is not a prop
+    const i3: P<typeof MenuItem> = { ...item, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const i4: P<typeof MenuItem> = { ...item, style: {} };
+    // @ts-expect-error as is not a prop
+    const i5: P<typeof MenuItem> = { ...item, as: 'a' };
+    // @ts-expect-error onSelect is required
+    const i6: P<typeof MenuItem> = { children: 'Edit' };
+    // @ts-expect-error danger is the only tone
+    const i7: P<typeof MenuItem> = { ...item, tone: 'warning' };
+    const iOk: P<typeof MenuItem>[] = [
+      item,
+      { ...item, icon: Plus, description: 'd', tone: 'danger', current: true, disabled: false },
+      { ...item, leading: createElement('span') },
+      { ...item, icon: undefined, description: undefined, tone: undefined, current: undefined, disabled: undefined },
+    ];
+    // @ts-expect-error className is not a prop
+    const g1: P<typeof MenuGroup> = { children: 'x', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const g2: P<typeof MenuGroup> = { children: 'x', style: {} };
+    // @ts-expect-error as is not a prop
+    const g3: P<typeof MenuGroup> = { children: 'x', as: 'ul' };
+    const radio = { value: 'a', onValueChange: (v: 'a' | 'b') => void v, options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }] } as const;
+    // @ts-expect-error className is not a prop
+    const r1 = createElement(MenuRadioGroup<'a' | 'b'>, { ...radio, className: 'x' });
+    // @ts-expect-error style is not a prop
+    const r2 = createElement(MenuRadioGroup<'a' | 'b'>, { ...radio, style: {} });
+    // @ts-expect-error as is not a prop
+    const r3 = createElement(MenuRadioGroup<'a' | 'b'>, { ...radio, as: 'div' });
+    // @ts-expect-error the value must be one of the options' values
+    const r4 = createElement(MenuRadioGroup<'a' | 'b'>, { ...radio, value: 'c' });
+    const rOk = createElement(MenuRadioGroup<'a' | 'b'>, { ...radio, label: 'Theme', keepOpen: true });
+    // @ts-expect-error className is not a prop
+    const s1: P<typeof MenuSub> = { label: 'More', children: 'x', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const s2: P<typeof MenuSub> = { label: 'More', children: 'x', style: {} };
+    // @ts-expect-error as is not a prop
+    const s3: P<typeof MenuSub> = { label: 'More', children: 'x', as: 'div' };
+    // @ts-expect-error label is required: it names the submenu
+    const s4: P<typeof MenuSub> = { children: 'x' };
+    void [m1, m2, m3, m4, m5, m6, mOk, i1, i2, i3, i4, i5, i6, i7, iOk, g1, g2, g3, r1, r2, r3, r4, rOk, s1, s2, s3, s4];
+  });
+
+  it('Tabs take no className, style or as; values are the tabs\' values; labels are strings', () => {
+    type V = 'a' | 'b';
+    const tabs = [
+      { value: 'a', label: 'A', panel: 'x' },
+      { value: 'b', label: 'B', panel: createElement('p') },
+    ] as const;
+    const base = { label: 'Sections', value: 'a', onChange: (v: V) => void v, tabs } as const;
+    // @ts-expect-error className is not a prop
+    const t1 = createElement(Tabs<V>, { ...base, className: 'x' });
+    // @ts-expect-error style is not a prop
+    const t2 = createElement(Tabs<V>, { ...base, style: {} });
+    // @ts-expect-error as is not a prop
+    const t3 = createElement(Tabs<V>, { ...base, as: 'nav' });
+    // @ts-expect-error the value must be one of the tabs' values
+    const t4 = createElement(Tabs<V>, { ...base, value: 'c' });
+    // @ts-expect-error label is required: it names the tab list
+    const t5 = createElement(Tabs<V>, { value: 'a', onChange: base.onChange, tabs });
+    // @ts-expect-error a tab label is a string, not markup
+    const t6 = createElement(Tabs<V>, { ...base, tabs: [{ value: 'a', label: createElement('b'), panel: 'x' }] });
+    // @ts-expect-error onChange is required
+    const t7 = createElement(Tabs<V>, { label: 'Sections', value: 'a', tabs });
+    const tOk = [
+      createElement(Tabs<V>, base),
+      createElement(Tabs<V>, { ...base, action: createElement('button') }),
+      createElement(Tabs<V>, { ...base, action: undefined }),
+    ];
+    void [t1, t2, t3, t4, t5, t6, t7, tOk];
+  });
+  it('DataTable takes no className, style or as; empty and error are required', () => {
+    type R = { id: string };
+    const base = {
+      caption: 'Facts',
+      columns: [{ key: 'id', header: 'Id', cell: (r: R) => r.id }],
+      rows: [{ id: '1' }],
+      rowKey: (r: R) => r.id,
+      loading: false,
+      loadingLabel: 'Loading',
+      error: null,
+      empty: { title: 'None' },
+    } as const;
+    // @ts-expect-error className is not a prop
+    const d1 = createElement(DataTable<R>, { ...base, className: 'x' });
+    // @ts-expect-error style is not a prop
+    const d2 = createElement(DataTable<R>, { ...base, style: {} });
+    // @ts-expect-error as is not a prop
+    const d3 = createElement(DataTable<R>, { ...base, as: 'div' });
+    const { empty: _empty, ...noEmpty } = base;
+    // @ts-expect-error empty is required
+    const d4 = createElement(DataTable<R>, noEmpty);
+    const { error: _error, ...noError } = base;
+    // @ts-expect-error error is required (null when there is none)
+    const d5 = createElement(DataTable<R>, noError);
+    // @ts-expect-error a header is a string, not markup
+    const d6 = createElement(DataTable<R>, { ...base, columns: [{ key: 'id', header: createElement('b'), cell: (r: R) => r.id }] });
+    const dOk = [createElement(DataTable<R>, base), createElement(DataTable<R>, { ...base, hideCaption: true, error: { message: 'x', onRetry: () => {} } })];
+    void [d1, d2, d3, d4, d5, d6, dOk, _empty, _error];
   });
 });
 

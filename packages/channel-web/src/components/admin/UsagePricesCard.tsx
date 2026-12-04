@@ -2,17 +2,9 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { putModelPrices, type ModelPrice } from '@/lib/usage-admin';
 import { failureMessage } from '@/lib/usage-copy';
-import { Card, Heading, Notice, Stack, Text } from '@project-ax/ui';
+import { Card, DataTable, Heading, Inline, Notice, Stack, Text, type DataTableColumn } from '@project-ax/ui';
 
 const rates = [
   ['inputUsdPerMillion', 'Input'],
@@ -68,6 +60,37 @@ export function UsagePricesCard({
       setBusy(false);
     }
   };
+  const columns: DataTableColumn<ModelPrice>[] = [
+    { key: 'model', header: 'Model', grow: true, cell: (p) => p.model },
+    ...rates.map(([key, label]): DataTableColumn<ModelPrice> => ({ key, header: label, cell: (p) => p[key] })),
+    {
+      key: 'actions',
+      header: 'Actions',
+      hideHeader: true,
+      cell: (p) => (
+        <Inline gap="sm">
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            aria-label={`Edit price for ${p.model}`}
+            onClick={() => { setEditingModel(p.model); setDraft({ ...p }); }}
+          >
+            Edit
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            aria-label={`Remove price for ${p.model}`}
+            onClick={() => void save(prices.filter((x) => x.model !== p.model))}
+          >
+            Remove
+          </Button>
+        </Inline>
+      ),
+    },
+  ];
   return (
     <Card>
       <Stack gap="lg">
@@ -79,51 +102,17 @@ export function UsagePricesCard({
       </Stack>
       <Stack gap="md">
         {prices.length > 0 && (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Model</TableHead>
-                {rates.map(([, label]) => (
-                  <TableHead key={label}>{label}</TableHead>
-                ))}
-                <TableHead>
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {prices.map((p) => (
-                <TableRow key={p.model}>
-                  <TableCell className="max-w-64 break-words">{p.model}</TableCell>
-                  {rates.map(([key]) => (
-                    <TableCell key={key}>{p[key]}</TableCell>
-                  ))}
-                  <TableCell>
-                    <div className="flex gap-2">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={busy}
-                        aria-label={`Edit price for ${p.model}`}
-                        onClick={() => { setEditingModel(p.model); setDraft({ ...p }); }}
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={busy}
-                        aria-label={`Remove price for ${p.model}`}
-                        onClick={() => void save(prices.filter((x) => x.model !== p.model))}
-                      >
-                        Remove
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <DataTable
+            caption="Model prices"
+            hideCaption
+            columns={columns}
+            rows={prices}
+            rowKey={(p) => p.model}
+            loading={false}
+            loadingLabel="Loading model prices…"
+            error={null}
+            empty={{ title: 'No model prices yet.' }}
+          />
         )}
         {error && (
           <Notice tone="danger">{error}</Notice>

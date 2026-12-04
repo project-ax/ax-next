@@ -1,15 +1,7 @@
 import { useState } from 'react';
-import { Check, ChevronsUpDown, EllipsisVertical, Plus, Settings, Trash2 } from 'lucide-react';
-import { Avatar, ConfirmAction, Stack, StatusMark, Text } from '@project-ax/ui';
+import { ChevronsUpDown, EllipsisVertical, Plus, Settings, Trash2 } from 'lucide-react';
+import { Avatar, ConfirmAction, IconButton, Menu, MenuGroup, MenuItem, StatusMark, Tooltip } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { deleteAgent } from '@/lib/admin';
 import { canDeleteAgent, canManageAgent } from '@/lib/agent-sharing';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
@@ -18,7 +10,6 @@ import { NEW_AGENT_OPENER_ATTR } from '@/lib/new-agent-return-focus';
 import { cn } from '@/lib/utils';
 import type { WorkspaceAgent } from '@/lib/workspace-api';
 import { STATE_TONE, stateWord } from './bits';
-import { IconTooltip } from './IconTooltip';
 
 interface Props {
   agents: WorkspaceAgent[];
@@ -65,17 +56,14 @@ export function AgentSwitcher({
     // one action that is actually available.
     if (!onCreateAgent) return null;
     return collapsed ? (
-      <IconTooltip label="New agent" side="right">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="New agent"
-          onClick={go(onCreateAgent)}
-          {...{ [NEW_AGENT_OPENER_ATTR]: '' }}
-        >
-          <Plus aria-hidden="true" />
-        </Button>
-      </IconTooltip>
+      <IconButton
+        icon={Plus}
+        label="New agent"
+        intent="quiet"
+        tooltipSide="right"
+        onClick={go(onCreateAgent)}
+        {...{ [NEW_AGENT_OPENER_ATTR]: '' }}
+      />
     ) : (
       <Button
         variant="outline"
@@ -141,102 +129,71 @@ export function AgentSwitcher({
   return (
     <>
       <div className={cn('flex items-center gap-0.5', collapsed && 'justify-center')}>
-        <DropdownMenu>
-          {collapsed ? (
-            <IconTooltip label="Switch agent" side="right">
-              <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-            </IconTooltip>
-          ) : (
-            <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+        <Menu
+          align="start"
+          width="trigger"
+          trigger={
+            collapsed ? (
+              <Tooltip label="Switch agent" side="right" repeatsName>
+                {trigger}
+              </Tooltip>
+            ) : (
+              trigger
+            )
+          }
+        >
+          <MenuGroup>
+            {agents.map((a) => (
+              <MenuItem
+                key={a.id}
+                leading={<StatusMark tone={STATE_TONE[a.state]} label={stateWord(a.state)} />}
+                // Who shared it, so two agents with one name aren't a guess.
+                // `null` reads as "Shared with you".
+                {...(a.sharedBy === undefined
+                  ? {}
+                  : { description: SHARING_COPY.sharedBy(a.sharedBy === null ? null : personLabel(a.sharedBy)) })}
+                current={a.id === selected.id}
+                onSelect={go(() => onSelect(a.id))}
+              >
+                {a.name}
+              </MenuItem>
+            ))}
+          </MenuGroup>
+          {onCreateAgent && (
+            <MenuGroup>
+              <MenuItem icon={Plus} onSelect={go(onCreateAgent)}>
+                New agent
+              </MenuItem>
+            </MenuGroup>
           )}
-          <DropdownMenuContent
-            align="start"
-            side={collapsed ? 'right' : 'bottom'}
-            sideOffset={4}
-            className="w-[var(--radix-dropdown-menu-trigger-width)] min-w-56 max-w-72 p-1.5 shadow-popover"
-          >
-            <DropdownMenuGroup className="max-h-[50vh] overflow-y-auto">
-              {agents.map((a) => (
-                <DropdownMenuItem
-                  key={a.id}
-                  onSelect={go(() => onSelect(a.id))}
-                  className="min-h-9 gap-2.5 px-2 text-[13.5px]"
-                >
-                  <StatusMark tone={STATE_TONE[a.state]} />
-                  {/* A div, not a span: the shared-by row stacks block elements inside it. */}
-                  <div className="min-w-0 flex-1 truncate" title={a.name}>
-                    {a.sharedBy === undefined ? (
-                      a.name
-                    ) : (
-                      // Who shared it, so two agents with one name aren't a
-                      // guess. The name is fenced; `null` reads as "Shared
-                      // with you".
-                      <Stack gap="none">
-                        <Text truncate>{a.name}</Text>
-                        <Text role="caption" truncate>
-                          {SHARING_COPY.sharedBy(a.sharedBy === null ? null : personLabel(a.sharedBy))}
-                        </Text>
-                      </Stack>
-                    )}
-                  </div>
-                  <span className="sr-only">, {stateWord(a.state).toLowerCase()}</span>
-                  {a.id === selected.id && (
-                    <Check aria-hidden="true" className="size-4 shrink-0 text-primary" />
-                  )}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
-            {onCreateAgent && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onSelect={go(onCreateAgent)}
-                  className="min-h-9 gap-2.5 px-2 text-[13.5px]"
-                >
-                  <Plus aria-hidden="true" />
-                  New agent
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        </Menu>
         {!collapsed && (canSettings || canDelete) && (
-          // Not modal: Delete opens a dialog, and a modal menu closing into a
-          // modal dialog leaves <body> unclickable (same as the chat rows).
-          <DropdownMenu modal={false}>
-            <IconTooltip label={`${selected.name} options`} side="bottom">
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`Options for ${selected.name}`}
-                  className="size-8 shrink-0 rounded-sm text-muted-foreground data-[state=open]:bg-accent max-md:size-11"
-                >
-                  <EllipsisVertical aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-            </IconTooltip>
-            <DropdownMenuContent align="end" sideOffset={4} className="min-w-48 shadow-popover">
-              {canSettings && (
-                <DropdownMenuItem onSelect={go(() => onOpenSettings(selected.id))}>
-                  <Settings aria-hidden="true" />
+          <Menu
+            trigger={
+              <IconButton
+                icon={EllipsisVertical}
+                label={`Options for ${selected.name}`}
+                intent="quiet"
+                size="sm"
+                tooltipSide="bottom"
+              />
+            }
+          >
+            {canSettings && (
+              <MenuGroup>
+                <MenuItem icon={Settings} onSelect={go(() => onOpenSettings(selected.id))}>
                   Agent settings
-                </DropdownMenuItem>
-              )}
-              {canSettings && canDelete && <DropdownMenuSeparator />}
-              {canDelete && (
-                <DropdownMenuItem
-                  className="text-destructive focus:text-destructive"
-                  onSelect={() => {
-                    setPendingDelete(selected);
-                  }}
-                >
-                  <Trash2 aria-hidden="true" />
+                </MenuItem>
+              </MenuGroup>
+            )}
+            {canDelete && (
+              <MenuGroup>
+                <MenuItem icon={Trash2} tone="danger" onSelect={() => setPendingDelete(selected)}>
                   Delete agent…
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                </MenuItem>
+              </MenuGroup>
+            )}
+          </Menu>
         )}
       </div>
       {/* Same claim as the admin list's dialog (TASK-718): every item

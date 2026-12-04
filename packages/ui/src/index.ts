@@ -6,6 +6,9 @@ export { Divider, type DividerProps } from './layout/Divider.js';
 export { Text, type TextProps, type TextRoleName } from './components/Text.js';
 export { Heading, type HeadingProps, type HeadingRole } from './components/Heading.js';
 export { Button, type ButtonProps, type ButtonIntent, type ButtonSize } from './components/Button.js';
+export { Tooltip, type TooltipProps } from './components/Tooltip.js';
+export { Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, type MenuProps, type MenuItemProps, type MenuGroupProps, type MenuRadioGroupProps, type MenuSubProps } from './components/Menu.js';
+export { Tabs, type TabsProps } from './components/Tabs.js';
 export { IconButton, type IconButtonProps } from './components/IconButton.js';
 export { Notice, type NoticeProps, type NoticeTone } from './components/Notice.js';
 export { EmptyState, type EmptyStateProps } from './components/EmptyState.js';
@@ -28,3 +31,4 @@ export { CustomSection, defineComposite, type CustomSectionProps, type Composite
 export { Sidebar, type SidebarProps } from './components/Sidebar.js';
 export { AppShell, NavTrigger, type AppShellProps, type NavTriggerProps } from './components/AppShell.js';
 export { NavSection, NavItem, type NavSectionProps, type NavItemProps, type NavItemAttention } from './components/Nav.js';
+export { DataTable, type DataTableProps, type DataTableColumn } from './components/DataTable.js';

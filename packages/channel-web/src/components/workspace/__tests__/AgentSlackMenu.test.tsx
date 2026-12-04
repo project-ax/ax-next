@@ -67,8 +67,8 @@ describe('AgentSlackMenu', () => {
     expect(screen.getByRole('separator')).toBeInTheDocument();
     const items = screen.getAllByRole('menuitem');
     expect(items.map((i) => i.textContent)).toEqual(['Rename', 'Remove from Slack']);
-    expect(items[1]?.className).toContain('text-destructive');
-    expect(items[0]?.className).not.toContain('text-destructive');
+    expect(items[1]?.className).toContain('ax-text-status-danger');
+    expect(items[0]?.className).not.toContain('ax-text-status-danger');
   });
 
   it('disabled: the ⋯ is disabled', () => {

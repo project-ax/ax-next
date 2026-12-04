@@ -28,6 +28,13 @@
 //     guard would let through.
 //   - Test files. They are excluded on purpose: a test that feeds U+202E into a
 //     fence has to name it. Tests that assert on the class should import it.
+//   - The ui package's story files, packages/ui/src/**/*.stories.tsx, for the
+//     same reason. Stories are visual-test fixtures: a story that proves a
+//     hostile label renders as isolated text has to feed it U+202E. They never
+//     ship — packages/ui/tsconfig.json excludes src/**/*.stories.tsx from the
+//     build, so they never reach dist or a published artefact. Only that exact
+//     shape is skipped: a .stories file in any other package, or with any other
+//     extension, is not excluded from a build and is scanned like source.
 //   - Files that are not JS/TS, under packages/ and presets/.
 
 import { execFileSync } from 'node:child_process';
@@ -44,6 +51,13 @@ const OWNER = 'packages/core/src/surface-text.ts';
 const ROOTS = ['packages', 'presets'];
 const SCRIPT = /\.(?:[cm]?[jt]sx?)$/;
 const TEST_PATH = /(?:^|\/)__tests__\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
+// Exactly what packages/ui/tsconfig.json leaves out of the ui build (src/**/*.stories.tsx), and nothing wider.
+const UI_STORY_PATH = /^packages\/ui\/src\/.+\.stories\.tsx$/;
+
+/** Whether the walk skips `path` (a repo-relative path from git ls-files). */
+export function isSkipped(path) {
+  return TEST_PATH.test(path) || UI_STORY_PATH.test(path);
+}
 
 // The anchor code points, as hex digits without the leading zeroes.
 const ANCHORS = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069];
@@ -75,7 +89,7 @@ function productionSources() {
   });
   return listed
     .split('\0')
-    .filter((p) => p.length > 0 && SCRIPT.test(p) && !TEST_PATH.test(p));
+    .filter((p) => p.length > 0 && SCRIPT.test(p) && !isSkipped(p));
 }
 
 describe('surface-text class has one owner (TASK-562)', () => {
@@ -124,6 +138,23 @@ describe('surface-text class has one owner (TASK-562)', () => {
     ['the literal PDI character', `const R = /[${String.fromCodePoint(0x2069)}]/;`],
   ])('reports %s', (_label, line) => {
     expect(anchorLines(`// header\n${line}\n`)).toEqual([2]);
+  });
+
+  // Which paths the walk skips: tests anywhere, and only the ui package's own .stories.tsx files.
+  it.each([
+    ['packages/ui/src/components/Menu.stories.tsx', true],
+    ['packages/ui/src/__tests__/menu.test.tsx', true],
+    ['packages/channel-web/src/components/__tests__/helpers.ts', true],
+    ['packages/ui/src/components/Menu.tsx', false],
+    ['packages/ui/src/stories/Menu.tsx', false],
+    ['packages/core/src/surface-text.ts', false],
+    // A story file anywhere but packages/ui/src, or any other spelling, is scanned: only the ui build excludes stories.
+    ['packages/core/src/x.stories.ts', false],
+    ['packages/channel-web/src/x.stories.tsx', false],
+    ['packages/ui/src/foo.stories.tsx.ts', false],
+    ['packages/ui/src/x.stories.tsx/foo.ts', false],
+  ])('skips %s: %s', (path, skipped) => {
+    expect(isSkipped(path)).toBe(skipped);
   });
 
   it.each([

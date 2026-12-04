@@ -11,23 +11,14 @@
  * non-technical people the redesign is for.
  *
  * SAID ONCE. A screen reader hears the name (or hidden text), never the open
- * tooltip as well: Radix points a trigger's `aria-describedby` at its open
- * tooltip, which would read the same words again, so `Tip` switches that off.
- * A caller's own `aria-describedby` (a disabled button's reason) still stands.
- *
- * A DISABLED ACTION STILL SAYS WHAT IT IS, AND WHY. A disabled `Button` takes
- * no pointer events and no focus, so a tooltip on it could never open. An
- * `IconAction` sits in a span that is the tooltip's trigger, focusable while
- * the button is disabled (Radix's documented pattern for disabled triggers),
- * and its tooltip then adds `reason` under the label. The button keeps its `aria-describedby`, so
- * a screen reader hears the reason from the page's own line as before.
+ * tooltip as well: `Tooltip repeatsName` keeps the open tooltip from adding the
+ * same words as a description.
  */
-import type { ComponentProps, ReactNode, Ref } from 'react';
+import type { ComponentProps } from 'react';
 import { ListChecks, RefreshCw, Repeat2, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { TASK_KIND_LABELS } from '@/lib/task-kinds';
-import { Text } from '@project-ax/ui';
+import { Text, Tooltip } from '@project-ax/ui';
 import { cn } from '@/lib/utils';
 
 type Kind = keyof typeof TASK_KIND_LABELS;
@@ -45,23 +36,6 @@ export const TASK_KIND_SHORT: Record<Kind, string> = {
   'get-done': 'Get done',
   repeat: 'Repeat',
 };
-
-function Tip({ label, reason, children }: { label: string; reason?: string | undefined; children: ReactNode }) {
-  return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip>
-        {/* SAID ONCE: the trigger's own words are its name; the open tooltip adds no description. */}
-        <TooltipTrigger asChild aria-describedby={undefined}>
-          {children}
-        </TooltipTrigger>
-        <TooltipContent side="bottom" className="max-w-xs text-[12px]">
-          {label}
-          {reason !== undefined && <span className="block text-muted-foreground">{reason}</span>}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  );
-}
 
 /**
  * An icon and at most a couple of words (“20 min”, “Nov 3”), with the whole
@@ -83,7 +57,7 @@ export function MetaChip({
   className?: string;
 }) {
   return (
-    <Tip label={description}>
+    <Tooltip label={description} repeatsName>
       <span
         tabIndex={0}
         className={cn(
@@ -96,54 +70,7 @@ export function MetaChip({
         {label !== undefined && <span aria-hidden="true">{label}</span>}
         <Text inline visuallyHidden>{description}</Text>
       </span>
-    </Tip>
-  );
-}
-
-/**
- * An icon-only button: `label` is its accessible name and its tooltip. Takes
- * every `Button` prop, so callers keep their refs, `aria-describedby` and
- * disabled reasons. Disabled, it sits in a focusable span that opens the
- * tooltip, with `reason` under the label (see A DISABLED ACTION, above).
- * The span is always there and only focusable while disabled, so a margin
- * meant to push the button belongs on its neighbour or a wrapper.
- */
-export function IconAction({
-  icon: Icon,
-  label,
-  reason,
-  variant = 'outline',
-  busy,
-  ref,
-  children,
-  ...props
-}: Omit<ComponentProps<typeof Button>, 'size' | 'aria-label'> & {
-  icon: LucideIcon;
-  label: string;
-  /** Why it's disabled, shown in its tooltip under the label. Only while disabled. */
-  reason?: string | undefined;
-  /** A spinner (or anything) shown in place of the icon while a press is on its way. */
-  busy?: ReactNode;
-  ref?: Ref<HTMLButtonElement>;
-}) {
-  const button = (
-    <Button ref={ref} type="button" size="icon" variant={variant} aria-label={label} {...props}>
-      {busy ?? <Icon aria-hidden="true" />}
-      {children}
-    </Button>
-  );
-  const disabled = props.disabled === true;
-  // Always the same span, so the button's node (and the focus and place a screen reader keeps on
-  // it) survives going disabled and back; the span only takes focus while the button can't.
-  return (
-    <Tip label={label} reason={disabled ? reason : undefined}>
-      <span
-        tabIndex={disabled ? 0 : undefined}
-        className="inline-flex shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        {button}
-      </span>
-    </Tip>
+    </Tooltip>
   );
 }
 
@@ -166,7 +93,7 @@ export function IconLink({
   ...props
 }: Omit<ComponentProps<'a'>, 'aria-label'> & { icon: LucideIcon; label: string }) {
   return (
-    <Tip label={label}>
+    <Tooltip label={label} repeatsName>
       <Button asChild variant="ghost" size="icon" className={cn('size-7 shrink-0 text-muted-foreground', className)}>
         <a {...props}>
           <Icon aria-hidden="true" />
@@ -174,6 +101,6 @@ export function IconLink({
           {children}
         </a>
       </Button>
-    </Tip>
+    </Tooltip>
   );
 }

@@ -43,7 +43,7 @@ try {
         assert.deepEqual(await page.getByRole('columnheader').allTextContents(), ['Kind', 'What Quill remembers', 'Noted', 'Actions']);
         const statementWidth = await page.getByRole('row').nth(1).getByRole('cell').nth(1).evaluate((el) => el.getBoundingClientRect().width);
         assert(statementWidth >= 140, `${width}px: memory statement column is unreadable (${statementWidth}px)`);
-        const textWidth = await page.getByRole('row').nth(1).getByRole('cell').nth(1).locator('div').evaluate((el) => el.getBoundingClientRect().width);
+        const textWidth = await page.getByRole('row').nth(1).getByRole('cell').nth(1).locator(':scope > *').first().evaluate((el) => el.getBoundingClientRect().width);
         assert(textWidth >= 110, `${width}px: statement text is squeezed by cell padding (${textWidth}px)`);
       }
       const searchWidth = await page.getByLabel('Search memories', { exact: true }).evaluate((el) => el.getBoundingClientRect().width);

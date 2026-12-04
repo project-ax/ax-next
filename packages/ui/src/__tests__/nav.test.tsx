@@ -4,7 +4,7 @@ import { CalendarCheck, EllipsisVertical, ListTodo, MessageSquarePlus } from 'lu
 import { createRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { AppShell, IconButton, NavItem, NavSection, Sidebar, type NavItemProps } from '../index.js';
+import { AppShell, IconButton, Menu, MenuItem, NavItem, NavSection, Sidebar, type NavItemProps } from '../index.js';
 
 afterEach(() => {
   cleanup();
@@ -322,6 +322,29 @@ describe('NavItem', () => {
     expect(slot.filter((c) => !c.startsWith('md:'))).not.toContain('ax-opacity-0');
   });
 
+  it('trailing: a package Menu marks its IconButton trigger data-state="open" while open, which open-within reads', () => {
+    (window as unknown as { PointerEvent: unknown }).PointerEvent ??= window.MouseEvent;
+    render(
+      <NavSection label="Chats">
+        <NavItem
+          label="Plan"
+          onSelect={noop}
+          trailing={
+            <Menu trigger={<IconButton label="Options for Plan" icon={EllipsisVertical} size="sm" />}>
+              <MenuItem onSelect={noop}>Rename</MenuItem>
+            </Menu>
+          }
+        />
+      </NavSection>,
+    );
+    const trigger = screen.getByRole('button', { name: 'Options for Plan' });
+    // The trigger also carries the IconButton's tooltip; the menu's state must win the shared data-state.
+    expect(trigger.getAttribute('data-state')).not.toBe('open');
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    expect(screen.getByRole('menu')).toBeTruthy();
+    expect(trigger.getAttribute('data-state')).toBe('open');
+  });
+
   it('collapsed Sidebar: icon-only named buttons, no trailing, no section labels', () => {
     render(<Workspace collapsed />);
     const buttons = within(screen.getByRole('navigation', { name: 'Workspace' })).getAllByRole('button');
@@ -334,6 +357,15 @@ describe('NavItem', () => {
     expect(screen.queryByRole('button', { name: /^Options for/ })).toBeNull();
     expect(screen.queryByText('Chats')).toBeNull();
     expect(screen.getByRole('list', { name: 'Chats' })).toBeTruthy();
+  });
+
+  it('collapsed Sidebar: the tooltip shows the label on focus and is not read again as a description', async () => {
+    render(<Workspace collapsed />);
+    const today = screen.getByRole('button', { name: 'Today 2 waiting on you' });
+    today.focus();
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Today');
+    // The name already starts with the label (said once).
+    expect(today.getAttribute('aria-describedby')).toBeNull();
   });
 
   it('collapsed Sidebar: a missing icon logs once in development, and it still renders', () => {
