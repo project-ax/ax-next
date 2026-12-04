@@ -53,13 +53,18 @@ export const ARTIFACTS_ZIP_MAX_ENTRIES = 500;
 /** Bundles being built at once on this host (each holds up to ARTIFACTS_ZIP_MAX_BYTES). One per person on top. */
 export const ARTIFACTS_ZIP_MAX_CONCURRENT = 2;
 /**
- * What the list's size check counts an HTML page as, times its stored size. The zip holds the page's guard-page
- * copy (TASK-1287), which is bigger than the stored page: measured 1.09× for prose, 1.80× for a table, 1.94× for
- * SVG plus JSON (TASK-1287 review). Counting the stored size let an agent near the cap pass the probe and then hit
- * the torn mid-bundle 413 on every try. Conservative, not a bound: a copy can grow up to ~6× (quote-heavy text, every
- * `"` escaped into the srcdoc), so the real-bytes check in the loop still stands behind it.
+ * What the list's size check counts an HTML page as: HTML_COPY_SIZE_FACTOR times its stored size plus
+ * HTML_COPY_PAGE_BYTES. The zip holds the page's guard-page copy (TASK-1287), which is bigger than the stored page in
+ * two ways: about 15.7 KB of shell on every copy (the frame guard's script, ~13.2 KB, plus the prefix and the outer
+ * page, escaped) and the page itself escaped into the srcdoc. So small pages grow far past 2×. Measured (TASK-1287
+ * review): 9 B → 15,674 B, 1.1 KB → 15×, 5.3 KB → 4.16×, 10.5 KB → 2.71×, 31 KB → 1.72×, 104 KB → 1.38×,
+ * 1 MiB → 1.24×. Counting the stored size let an agent near the cap pass the probe and then hit the torn mid-bundle
+ * 413 on every try. Conservative, not a bound: text that is all `"` grows ~6× (each one escaped), so the real-bytes
+ * check in the loop still stands behind it.
  */
 export const HTML_COPY_SIZE_FACTOR = 2;
+/** The shell part of that count, per HTML page: twice the ~15.7 KB measured, so the frame guard has room to grow. */
+export const HTML_COPY_PAGE_BYTES = 32 * 1024;
 
 const ONE_AT_A_TIME_MESSAGE = 'One download at a time, please — try again in a moment.';
 const HOST_BUSY_MESSAGE = "We're bundling a few downloads already — try again in a moment.";
@@ -332,7 +337,8 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
    * The list is the access check (members only) and the size check: both
    * happen before a single byte is read. Answers 413 itself (and returns
    * undefined) for a bundle over the caps. An HTML page counts at
-   * HTML_COPY_SIZE_FACTOR times its stored size: the zip holds its bigger copy.
+   * HTML_COPY_SIZE_FACTOR times its stored size plus HTML_COPY_PAGE_BYTES: the
+   * zip holds its bigger copy.
    */
   async function listWithinCaps(
     res: RouteResponse,
@@ -348,7 +354,7 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     if (listed === undefined) return undefined;
     const summaries = listed.artifacts;
     const expected = summaries.reduce(
-      (n, a) => n + (a.preview === 'html' ? a.sizeBytes * HTML_COPY_SIZE_FACTOR : a.sizeBytes),
+      (n, a) => n + (a.preview === 'html' ? a.sizeBytes * HTML_COPY_SIZE_FACTOR + HTML_COPY_PAGE_BYTES : a.sizeBytes),
       0,
     );
     if (summaries.length > ARTIFACTS_ZIP_MAX_ENTRIES || expected > ARTIFACTS_ZIP_MAX_BYTES) {
@@ -447,8 +453,8 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
         }
         total += read.bytes.byteLength;
         // The cap holds on the real bytes too, and they can pass it with no
-        // race: an HTML copy can grow past HTML_COPY_SIZE_FACTOR (up to ~6×
-        // for quote-heavy text), and an entry can be re-published bigger since
+        // race: an HTML copy can grow past what the list counts it as (~6× for
+        // quote-heavy text), and an entry can be re-published bigger since
         // the list. The probe can't see either, so the log says it, by codes.
         if (total > ARTIFACTS_ZIP_MAX_BYTES) {
           initCtx.logger.warn('artifacts_bundle_too_large', { hook: 'artifacts:read', code: 'too-large' });

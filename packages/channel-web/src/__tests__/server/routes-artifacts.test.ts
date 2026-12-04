@@ -7,6 +7,7 @@ import {
   ARTIFACTS_ZIP_MAX_ENTRIES,
   ARTIFACT_TEXT_PREVIEW_MAX_BYTES,
   artifactRoutes,
+  HTML_COPY_PAGE_BYTES,
   HTML_COPY_SIZE_FACTOR,
   createArtifactsRouteHandlers,
   registerArtifactsRoutes,
@@ -702,8 +703,8 @@ describe('Download all', () => {
     expect(got.stream).toEqual({ contentLength: Buffer.byteLength(whole), text: whole.slice(0, -1) });
   }
 
-  // The list's sizes are the stored ones, and an HTML page goes in as its guard-page copy, which can grow past the
-  // HTML_COPY_SIZE_FACTOR the list allows for (quote-heavy text, up to ~6×); an entry can also have been re-published
+  // The list's sizes are the stored ones, and an HTML page goes in as its guard-page copy, which can grow past what
+  // the list allows for (quote-heavy text, up to ~6× plus the shell); an entry can also have been re-published
   // bigger since the list. So the real bytes can pass the cap with no race needed, and the log says so (TASK-1287).
   it('an entry whose real bytes pass the cap mid-bundle (an HTML copy past the factor) is a torn 413 and a codes-only warn', async () => {
     const { bus, read } = mixedBus({
@@ -785,35 +786,54 @@ describe('Download all', () => {
     });
   });
 
-  // An HTML page goes into the zip as its guard-page copy, which is bigger than the stored page (measured 1.09× prose,
-  // 1.80× a table, 1.94× SVG+JSON), so the list counts it at HTML_COPY_SIZE_FACTOR. Without that, an agent near the cap
-  // got a probe "yes" and then the torn mid-bundle 413 on every try (TASK-1287 review).
-  it('counts an HTML page at twice its stored size: a stored total under the cap is the JSON 413 if its pages ×2 pass it', async () => {
-    const half = ARTIFACTS_ZIP_MAX_BYTES / HTML_COPY_SIZE_FACTOR;
-    const artifacts = [summary({ artifactId: 'a1', preview: 'html', sizeBytes: half }), summary({ artifactId: 'a2', sizeBytes: 1 })];
+  // An HTML page goes into the zip as its guard-page copy, which is bigger than the stored page: about 15.7 KB of
+  // shell on every copy (the frame guard, the prefix, the outer page) plus the page itself escaped, so 9 B → 15,674 B,
+  // 1.1 KB → 15×, 10.5 KB → 2.71×, 104 KB → 1.38×, 1 MiB → 1.24× (TASK-1287 review). The list counts each page at
+  // HTML_COPY_SIZE_FACTOR × its stored size + HTML_COPY_PAGE_BYTES. Without that, an agent near the cap got a probe
+  // "yes" and then the torn mid-bundle 413 on every try.
+  const TOO_LARGE = { error: 'too-large', message: "That's too much to bundle at once — download them one at a time." };
+  const html = (i: number, sizeBytes: number) => summary({ artifactId: `h${i}`, preview: 'html', sizeBytes });
+  const pages = (n: number, sizeBytes: number) => Array.from({ length: n }, (_, i) => html(i, sizeBytes));
+  const other = (sizeBytes: number) => summary({ artifactId: 'other', preview: 'text', sizeBytes });
+
+  async function expectListRefusal(artifacts: Array<ReturnType<typeof summary>>): Promise<void> {
     for (const req of [mkReq({ agentId: 'agent-1' }), probeReq()]) {
       const { bus, call } = downloadBus({ artifacts });
       const { res, got } = mkRes();
       await createArtifactsRouteHandlers({ bus, initCtx: mkInitCtx().ctx }).downloadAll(req, res);
-      expect({ status: got.status, body: got.json, stream: got.stream }).toEqual({
-        status: 413,
-        body: { error: 'too-large', message: "That's too much to bundle at once — download them one at a time." },
-        stream: undefined,
-      });
+      expect({ status: got.status, body: got.json, stream: got.stream }).toEqual({ status: 413, body: TOO_LARGE, stream: undefined });
       expect(call.mock.calls.map(([hook]) => hook)).toEqual(['auth:require-user', 'artifacts:list']);
     }
+  }
+
+  async function probeStatus(artifacts: Array<ReturnType<typeof summary>>): Promise<number | undefined> {
+    const { bus } = downloadBus({ artifacts });
+    const { res, got } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: mkInitCtx().ctx }).downloadAll(probeReq(), res);
+    return got.status;
+  }
+
+  it('counts an HTML page at twice its stored size: a stored total under the cap is the JSON 413 if its pages ×2 pass it', async () => {
+    // 40 MiB of pages + 21 MiB of text is 61 MiB stored; counted, 80 MiB + 21 MiB passes 100 MiB before any shell.
+    await expectListRefusal([...pages(10, 4 * 1024 * 1024), other(21 * 1024 * 1024)]);
   });
 
-  it('an HTML page at exactly half the cap passes the list, and only HTML is counted twice', async () => {
-    for (const artifacts of [
-      [summary({ artifactId: 'a1', preview: 'html', sizeBytes: ARTIFACTS_ZIP_MAX_BYTES / HTML_COPY_SIZE_FACTOR })],
-      [summary({ artifactId: 'a1', preview: 'text', sizeBytes: ARTIFACTS_ZIP_MAX_BYTES })],
-    ]) {
-      const { bus } = downloadBus({ artifacts });
-      const { res, got } = mkRes();
-      await createArtifactsRouteHandlers({ bus, initCtx: mkInitCtx().ctx }).downloadAll(probeReq(), res);
-      expect(got.status).toBe(204);
-    }
+  it('counts each HTML page’s fixed shell: many tiny pages that fit at ×2 are the JSON 413 once each adds HTML_COPY_PAGE_BYTES', async () => {
+    const n = 100;
+    const tiny = 1024;
+    // ×2 alone leaves 1 MiB spare; n shells (3.125 MiB) do not fit in it.
+    const rest = ARTIFACTS_ZIP_MAX_BYTES - n * tiny * HTML_COPY_SIZE_FACTOR - 1024 * 1024;
+    expect(n * HTML_COPY_PAGE_BYTES).toBeGreaterThan(1024 * 1024);
+    await expectListRefusal([...pages(n, tiny), other(rest)]);
+  });
+
+  it('a bundle counted exactly at the cap passes the list, a byte over does not, and only HTML is counted up', async () => {
+    const n = 10;
+    const page = 1024 * 1024;
+    const counted = n * (page * HTML_COPY_SIZE_FACTOR + HTML_COPY_PAGE_BYTES);
+    expect(await probeStatus([...pages(n, page), other(ARTIFACTS_ZIP_MAX_BYTES - counted)])).toBe(204);
+    expect(await probeStatus([...pages(n, page), other(ARTIFACTS_ZIP_MAX_BYTES - counted + 1)])).toBe(413);
+    expect(await probeStatus([other(ARTIFACTS_ZIP_MAX_BYTES)])).toBe(204);
   });
 
   it('exactly at the caps still bundles', async () => {
@@ -826,13 +846,14 @@ describe('Download all', () => {
     expect(zipEntries(got.body!)).toHaveLength(ARTIFACTS_ZIP_MAX_ENTRIES);
   });
 
-  it('caps a bundle at 100 MiB, 500 files and 2 at once on the host, counting an HTML page twice', () => {
-    expect([ARTIFACTS_ZIP_MAX_BYTES, ARTIFACTS_ZIP_MAX_ENTRIES, ARTIFACTS_ZIP_MAX_CONCURRENT, HTML_COPY_SIZE_FACTOR]).toEqual([
-      100 * 1024 * 1024,
-      500,
-      2,
-      2,
-    ]);
+  it('caps a bundle at 100 MiB, 500 files and 2 at once on the host, counting an HTML page twice plus 32 KiB', () => {
+    expect([
+      ARTIFACTS_ZIP_MAX_BYTES,
+      ARTIFACTS_ZIP_MAX_ENTRIES,
+      ARTIFACTS_ZIP_MAX_CONCURRENT,
+      HTML_COPY_SIZE_FACTOR,
+      HTML_COPY_PAGE_BYTES,
+    ]).toEqual([100 * 1024 * 1024, 500, 2, 2, 32 * 1024]);
   });
 });
 
