@@ -73,12 +73,22 @@ export const HTML_COPY_PAGE_BYTES = 32 * 1024;
 export const HTML_COPY_MAX_PAGE_BYTES = 4 * 1024 * 1024;
 
 /**
+ * An HTML page too big to be copied, by the list's word: Download all leaves it out WITHOUT reading it. Counting it
+ * 0 is only true if it is never read too: `artifacts:read` loads the whole blob before the copy step refuses it on
+ * size, so reading it anyway would let a list of huge pages make one bundle read gigabytes for nothing (TASK-1287
+ * review). A page re-published under the cap since the list was read is left out this time; the next try has it.
+ */
+function neverCopied(a: { preview: string; sizeBytes: number }): boolean {
+  return a.preview === 'html' && a.sizeBytes > HTML_COPY_MAX_PAGE_BYTES;
+}
+
+/**
  * What an entry is counted as toward the bundle's size: an HTML page as its guard-page copy (or 0 if it is too big
- * to be copied, so left out), anything else as stored.
+ * to be copied: it is left out unread, `neverCopied`), anything else as stored.
  */
 function bundleBytes(a: { preview: string; sizeBytes: number }): number {
   if (a.preview !== 'html') return a.sizeBytes;
-  if (a.sizeBytes > HTML_COPY_MAX_PAGE_BYTES) return 0;
+  if (neverCopied(a)) return 0;
   return a.sizeBytes * HTML_COPY_SIZE_FACTOR + HTML_COPY_PAGE_BYTES;
 }
 
@@ -358,7 +368,8 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
    * The list is the access check (members only) and the size check: both
    * happen before a single byte is read. Answers 413 itself (and returns
    * undefined) for a bundle over the caps. An HTML page counts as its bigger
-   * copy, or 0 if it is too big to copy (`bundleBytes`).
+   * copy, or 0 if it is too big to copy (`bundleBytes`) — and then the loop
+   * never reads it (`neverCopied`), so the count bounds what is read too.
    */
   async function listWithinCaps(
     res: RouteResponse,
@@ -445,6 +456,11 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     const refusing = tornRefusals(res, initCtx.logger);
     try {
       for (const summary of summaries) {
+        // Too big to copy: left out unread (it counted 0), as a refused page is.
+        if (neverCopied(summary)) {
+          initCtx.logger.warn('artifacts_bundle_left_out', { hook: 'artifacts:read', code: 'refused' });
+          continue;
+        }
         let read: ArtifactReadWire;
         try {
           read = await bus.call<{ artifactId: string; purpose: 'download' }, ArtifactReadWire>(

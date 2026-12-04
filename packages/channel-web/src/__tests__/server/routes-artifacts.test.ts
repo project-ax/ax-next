@@ -847,6 +847,26 @@ describe('Download all', () => {
     expect(await probeStatus([html(0, HTML_COPY_MAX_PAGE_BYTES + 1), other(rest)])).toBe(204);
   });
 
+  // Counting such a page 0 is only true if it is never read either: `artifacts:read` loads the whole blob before the
+  // copy step refuses it on size, so a list of huge pages would otherwise make one bundle read gigabytes for a zip
+  // that holds none of them (TASK-1287 review).
+  it('leaves an HTML page over HTML_COPY_MAX_PAGE_BYTES out WITHOUT reading it, logged like a refused page', async () => {
+    const n = 3;
+    const huge = Array.from({ length: n }, (_, i) => html(i, 100 * 1024 * 1024));
+    const { bus, read } = downloadBus({ artifacts: [...huge, other(1)] });
+    read.mockImplementation(() => readOut(new TextEncoder().encode('k'), { filename: 'Keep.txt' }));
+    const { ctx, warns, errors } = warnCtx();
+    const { res, got } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    expect(got.status).toBe(200);
+    expect(zipEntries(got.body!)).toEqual([{ name: 'Keep.txt', data: 'k' }]);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(warns).toEqual(
+      Array.from({ length: n }, () => ({ event: 'artifacts_bundle_left_out', fields: { hook: 'artifacts:read', code: 'refused' } })),
+    );
+    expect(errors).toEqual([]);
+  });
+
   // The zip buffer is sized from what the list counted, not the stored sizes, so a copy within that count goes in
   // without the buffer doubling (and copying the archive so far) on the way.
   it('sizes the zip buffer from the counted bytes: an HTML copy within the count never grows it', async () => {
