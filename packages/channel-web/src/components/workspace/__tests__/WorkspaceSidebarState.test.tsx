@@ -14,7 +14,7 @@
  * structural claim about the markup, not a visual one.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { UserProvider } from '@/lib/user-context';
 import type { WorkspaceAgent } from '@/lib/workspace-api';
 import { WorkspaceSidebarNav } from '../WorkspaceSidebar';
@@ -65,19 +65,24 @@ function openSwitcher() {
   });
 }
 
-/** "Ada , working" → "Ada, working": jsdom spaces flex children in names. */
-const folded = (want: string) => (n: string) => n.replace(/\s+,/g, ',') === want;
+/** The state word an item carries: its leading mark, an image named with the word, is the item's description. */
+function stateOf(item: HTMLElement): string | null {
+  const lead = document.getElementById(item.getAttribute('aria-describedby') ?? '');
+  return lead?.querySelector('[role="img"]')?.getAttribute('aria-label') ?? null;
+}
 
 describe('WorkspaceSidebar switcher — agent state is not colour-only (TASK-485)', () => {
+  // A menu item's name is the agent's; its mark's word is the item's description.
   it.each([
-    ['Ada', 'Ada, working'],
-    ['Bo', 'Bo, waiting on you'],
-    ['Cy', 'Cy, resting'],
-    ['Di', 'Di, stopped'],
-  ])('names the %s menu item with its state', (_who, name) => {
+    ['Ada', 'Working'],
+    ['Bo', 'Waiting on you'],
+    ['Cy', 'Resting'],
+    ['Di', 'Stopped'],
+  ])('names the %s menu item and gives it its state word', (who, state) => {
     renderRoster();
     openSwitcher();
-    expect(screen.getByRole('menuitem', { name: folded(name) })).toBeTruthy();
+    const item = screen.getByRole('menuitem', { name: who });
+    expect(stateOf(item)).toBe(state);
   });
 
   it('names the selected agent and its state on the trigger', () => {
@@ -93,7 +98,7 @@ describe('WorkspaceSidebar switcher — agent state is not colour-only (TASK-485
       selectedAgentId: 'a9',
     });
     openSwitcher();
-    expect(screen.getByRole('menuitem', { name: folded('Ez, resting') })).toBeTruthy();
+    expect(stateOf(screen.getByRole('menuitem', { name: 'Ez' }))).toBe('Resting');
   });
 
   it('gives each state its own shape, not just its own colour', () => {
@@ -124,12 +129,12 @@ describe('WorkspaceSidebar switcher — agent state is not colour-only (TASK-485
     }
   });
 
-  it('switches agents from the menu', () => {
+  it('switches agents from the menu', async () => {
     const onAgent = vi.fn();
     renderRoster(AGENTS, { onAgent });
     openSwitcher();
-    fireEvent.click(screen.getByRole('menuitem', { name: folded('Cy, resting') }));
-    expect(onAgent).toHaveBeenCalledWith('a3');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cy' }));
+    await waitFor(() => expect(onAgent).toHaveBeenCalledWith('a3'));
   });
 });
 

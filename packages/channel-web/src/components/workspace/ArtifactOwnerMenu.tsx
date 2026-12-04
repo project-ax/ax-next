@@ -16,22 +16,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { copyLinkFrom } from '@/lib/copy-share-link';
 import { HttpError, logRequestFailure } from '@/lib/http';
-import { ConfirmAction, toast } from '@project-ax/ui';
+import { ConfirmAction, IconButton, Menu, MenuGroup, MenuItem, MenuRadioGroup, toast } from '@project-ax/ui';
 import { workspaceApi } from '@/lib/workspace-api';
 import { versionLabel } from '@/lib/artifact-labels';
 import type { ArtifactDetail, ArtifactSummary } from '@/lib/workspace-types';
@@ -139,52 +128,35 @@ export function ArtifactOwnerMenu({
 
   return (
     <>
-      {/* Not modal: the dialogs it opens may remove what the menu sits on. */}
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon" aria-label="More actions">
-            <Ellipsis aria-hidden />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" sideOffset={4}>
-          {artifact.versions.length > 1 && (
+      <Menu trigger={<IconButton icon={Ellipsis} label="More actions" intent="quiet" />}>
+        {artifact.versions.length > 1 && (
+          <MenuRadioGroup
+            label="Versions"
+            value={String(version)}
+            onValueChange={(v) => onPickVersion(Number(v))}
+            options={[...artifact.versions]
+              .sort((a, b) => b.version - a.version)
+              .map((v) => ({
+                value: String(v.version),
+                label: v.version === artifact.currentVersion ? `${versionLabel(v)} (latest)` : versionLabel(v),
+              }))}
+          />
+        )}
+        <MenuGroup>
+          <MenuItem onSelect={() => open('rename')}>Rename…</MenuItem>
+          {artifact.linkOn && (
             <>
-              <DropdownMenuLabel>Versions</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={String(version)} onValueChange={(v) => onPickVersion(Number(v))}>
-                {[...artifact.versions]
-                  .sort((a, b) => b.version - a.version)
-                  .map((v) => (
-                    <DropdownMenuRadioItem key={v.version} value={String(v.version)}>
-                      {versionLabel(v)}
-                      {v.version === artifact.currentVersion && (
-                        <span className="ml-2 text-xs text-muted-foreground">latest</span>
-                      )}
-                    </DropdownMenuRadioItem>
-                  ))}
-              </DropdownMenuRadioGroup>
-              <DropdownMenuSeparator />
+              <MenuItem onSelect={() => open('link-off')}>Turn off link…</MenuItem>
+              <MenuItem onSelect={() => open('link-new')}>Get a new link…</MenuItem>
             </>
           )}
-          <DropdownMenuGroup>
-            <DropdownMenuItem onSelect={() => open('rename')}>Rename…</DropdownMenuItem>
-            {artifact.linkOn && (
-              <>
-                <DropdownMenuItem onSelect={() => open('link-off')}>Turn off link…</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => open('link-new')}>Get a new link…</DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuGroup>
-            <DropdownMenuItem
-              className="text-destructive focus:text-destructive"
-              onSelect={() => open('delete')}
-            >
-              Delete artifact…
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+        </MenuGroup>
+        <MenuGroup>
+          <MenuItem tone="danger" onSelect={() => open('delete')}>
+            Delete artifact…
+          </MenuItem>
+        </MenuGroup>
+      </Menu>
 
       <Dialog
         open={pending === 'rename'}

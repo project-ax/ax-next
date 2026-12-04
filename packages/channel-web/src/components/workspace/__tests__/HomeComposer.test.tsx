@@ -198,6 +198,12 @@ beforeEach(() => {
   upload.mockReset();
 });
 
+/** Choose Scheduler in the open selector; its action runs after the menu closes, so wait for the trigger to say so. */
+async function pickScheduler() {
+  fireEvent.click(await screen.findByRole('menuitem', { name: /Scheduler/ }));
+  await waitFor(() => expect(screen.getByRole('button', { name: /Scheduler/ })).toBeInTheDocument());
+}
+
 describe('Auto routing', () => {
   it('confirms before dispatching, however confident the route is', async () => {
     // No opt-out: a confident route is still a routing decision the human gets
@@ -264,7 +270,7 @@ describe('Auto routing', () => {
     const { onSend } = setup();
 
     openMenu(screen.getByRole('button', { name: /Auto/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Scheduler/ }));
+    await pickScheduler();
     ask('keep Thursdays clear');
 
     await waitFor(() =>
@@ -353,7 +359,7 @@ describe('when the send does not go through', () => {
 
     // Pick the agent explicitly so the send is the only call in play.
     openMenu(screen.getByRole('button', { name: /Auto/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Scheduler/ }));
+    await pickScheduler();
     ask('draft the reply to Dana');
 
     expect(await screen.findByText(/could not get that to/i)).toBeTruthy();
@@ -417,7 +423,7 @@ describe('when the send does not go through', () => {
     render(<HomeComposer agents={twoAgents} onSend={onSend} />);
 
     openMenu(screen.getByRole('button', { name: /Auto/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Scheduler/ }));
+    await pickScheduler();
     ask('keep Thursdays clear');
 
     await waitFor(() => expect((composer() as HTMLInputElement).value).toBe(''));
@@ -452,7 +458,7 @@ describe('attaching a file', () => {
     await screen.findByText('Ready to send');
 
     openMenu(screen.getByRole('button', { name: /Auto/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Scheduler/ }));
+    await pickScheduler();
     ask('have a look at this');
 
     await waitFor(() =>
@@ -508,7 +514,7 @@ describe('attaching a file', () => {
     // Explicit agent, so an unheld send would reach `onSend` directly rather
     // than stopping at the Auto proposal for unrelated reasons.
     openMenu(screen.getByRole('button', { name: /Auto/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Scheduler/ }));
+    await pickScheduler();
     fireEvent.change(composer(), { target: { value: 'have a look at this' } });
 
     saysOnceVisibly(ATTACHMENT_SEND_BLOCKED_FAILED);
@@ -534,7 +540,7 @@ describe('attaching a file', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove notes.pdf' }));
 
     openMenu(screen.getByRole('button', { name: /Auto/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Scheduler/ }));
+    await pickScheduler();
     ask('never mind the file');
 
     await waitFor(() =>

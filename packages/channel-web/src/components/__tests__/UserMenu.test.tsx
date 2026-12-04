@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import type { AuthUser } from '../../lib/auth';
 
 // Mock the user-context module so we can drive role. Hoisted by vitest.
@@ -25,7 +25,7 @@ describe('UserMenu Settings entry (TASK-42)', () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it('shows the Settings entry to NON-admin users', () => {
+  it('shows the Settings entry to NON-admin users', async () => {
     const onOpen = vi.fn();
     render(<UserMenu onOpenAdminSettings={onOpen} />);
     // Open the popover (the avatar/user row button).
@@ -33,7 +33,7 @@ describe('UserMenu Settings entry (TASK-42)', () => {
     const settings = screen.getByText('Settings');
     expect(settings).toBeInTheDocument();
     fireEvent.click(settings);
-    expect(onOpen).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1));
   });
 
   it('still shows Settings to admins', () => {

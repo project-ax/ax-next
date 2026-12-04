@@ -9,14 +9,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import {
@@ -25,7 +17,7 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from '@/components/ui/input-group';
-import { AsyncState, ConfirmAction, NavItem, NavSection, Notice } from '@project-ax/ui';
+import { AsyncState, ConfirmAction, IconButton, Menu, MenuGroup, MenuItem, NavItem, NavSection, Notice } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { conversationControls } from '@/lib/conversation-controls';
 import { filterChatsByTitle, type SidebarChatList } from '@/lib/sidebar-chats';
@@ -109,51 +101,44 @@ export function SidebarChats({
 
   function menu(id: string, name: string) {
     return (
-      // Not modal: Delete opens a dialog whose action removes this row, and the
-      // menu with it; a modal menu would leave <body> unclickable.
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={`Options for ${name}`}
-            className="size-8 rounded-sm text-muted-foreground max-md:size-11"
+      <Menu
+        trigger={
+          <IconButton
+            icon={EllipsisVertical}
+            label={`Options for ${name}`}
+            intent="quiet"
+            size="sm"
+            tooltipSide="bottom"
             disabled={actionBusy}
+          />
+        }
+      >
+        <MenuGroup>
+          <MenuItem
+            onSelect={() => {
+              setEditing({ id, title: name, kind: 'rename' });
+              setTitle(name);
+              setActionError(null);
+            }}
           >
-            <EllipsisVertical aria-hidden="true" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" sideOffset={4} className="shadow-popover">
-          <DropdownMenuGroup>
-            <DropdownMenuItem
-              onSelect={() => {
-                setEditing({ id, title: name, kind: 'rename' });
-                setTitle(name);
-                setActionError(null);
-              }}
-            >
-              Rename
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => void act(() => conversationControls.export(agentId, id))}
-            >
-              Export as text
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-          <DropdownMenuSeparator />
-          <DropdownMenuGroup>
-            <DropdownMenuItem
-              className="text-destructive focus:text-destructive"
-              onSelect={() => {
-                setEditing({ id, title: name, kind: 'delete' });
-                setActionError(null);
-              }}
-            >
-              Delete
-            </DropdownMenuItem>
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            Rename
+          </MenuItem>
+          <MenuItem onSelect={() => void act(() => conversationControls.export(agentId, id))}>
+            Export as text
+          </MenuItem>
+        </MenuGroup>
+        <MenuGroup>
+          <MenuItem
+            tone="danger"
+            onSelect={() => {
+              setEditing({ id, title: name, kind: 'delete' });
+              setActionError(null);
+            }}
+          >
+            Delete
+          </MenuItem>
+        </MenuGroup>
+      </Menu>
     );
   }
 

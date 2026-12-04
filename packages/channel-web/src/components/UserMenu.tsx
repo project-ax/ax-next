@@ -14,25 +14,11 @@ import { PersonalUsageLine } from './PersonalUsageLine';
  * or the shell shows, and the user-scoped Settings routes server-force the
  * caller's own id (a user can only ever read/change their own data).
  */
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuPortal,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { SETTINGS_OPENER_ATTR } from '../lib/settings-return-focus';
 import { useUser } from '../lib/user-context';
 import { signOut } from '../lib/auth';
 import { useTheme, setTheme, type Theme } from '../lib/theme';
-import { SidebarSectionLabel } from './SidebarSectionLabel';
-import { Avatar, Tooltip } from '@project-ax/ui';
+import { Avatar, Menu, MenuItem, MenuRadioGroup, MenuSub, Text, Tooltip } from '@project-ax/ui';
 import { Button } from './ui/button';
 
 interface ThemeOption {
@@ -60,9 +46,11 @@ export function UserMenu({
 
   return (
     <div className="user-row-wrap relative">
-      <DropdownMenu>
-        <Tooltip label={`${user.name}, account menu`} side="right" repeatsName={collapsed}>
-        <DropdownMenuTrigger asChild>
+      <Menu
+        width="trigger"
+        align="start"
+        trigger={
+          <Tooltip label={`${user.name}, account menu`} side="right" repeatsName={collapsed}>
       <Button variant="ghost"
         type="button"
         aria-label={collapsed ? `${user.name}, account menu` : undefined}
@@ -119,81 +107,34 @@ export function UserMenu({
           />
         </svg>}
       </Button>
-        </DropdownMenuTrigger>
-        </Tooltip>
-        <DropdownMenuContent
-          side="top"
-          align="start"
-          sideOffset={4}
-          // Match the trigger's width so the menu keeps its old full-width
-          // look in the expanded sidebar, with a floor for the collapsed rail
-          // (where the trigger is only an avatar).
-          className="w-[var(--radix-dropdown-menu-trigger-width)] min-w-60 p-1.5 rounded-[10px] bg-card shadow-popover"
-        >
-          <div className="flex items-center gap-2.5 px-2.5 pb-2 mb-1 border-b border-border">
-            <Avatar name={user.name} size="lg" shape="round" tone="neutral" />
-            <div className="min-w-0">
-              <div className="text-[14px] tracking-[-0.01em] leading-[1.1] text-foreground truncate">
-                {user.name}
-              </div>
-              <div className="text-[11px] leading-[1.2] text-muted-foreground truncate">
-                {user.email}
+          </Tooltip>
+        }
+        header={
+          <>
+            <div className="flex items-center gap-2.5">
+              <Avatar name={user.name} size="lg" shape="round" tone="neutral" />
+              <div className="min-w-0">
+                <Text role="body-strong" truncate>{user.name}</Text>
+                <Text role="caption" truncate>{user.email}</Text>
               </div>
             </div>
-          </div>
-          <PersonalUsageLine />
-          <DropdownMenuItem
-            className="min-h-10 px-3 text-sm"
-            onSelect={() => onOpenAdminSettings?.()}
-            data-action="settings"
-          >
-            <span>Settings</span>
-          </DropdownMenuItem>
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger className="min-h-10 px-3 text-sm">Appearance</DropdownMenuSubTrigger>
-            <DropdownMenuPortal>
-              <DropdownMenuSubContent className="min-w-44 p-1">
-          <DropdownMenuRadioGroup
-            aria-label="Theme"
-            data-action="theme"
+            <PersonalUsageLine />
+            <Text role="caption">ax v0.3</Text>
+          </>
+        }
+      >
+        <MenuItem onSelect={() => onOpenAdminSettings?.()}>Settings</MenuItem>
+        <MenuSub label="Appearance">
+          <MenuRadioGroup
+            label="Theme"
+            keepOpen
             value={theme}
-            onValueChange={(v) => {
-              // Radix hands back a bare string; only a value we rendered is a Theme.
-              const next = THEME_OPTIONS.find((o) => o.value === v)?.value;
-              if (next) setTheme(next);
-            }}
-          >
-            {THEME_OPTIONS.map(({ value, label }) => (
-              <DropdownMenuRadioItem
-                key={value}
-                value={value}
-                data-value={value}
-                // Picking a theme is try-and-compare: keep the menu open so the
-                // next arrow press can preview another one. Radix still fires
-                // `onValueChange` — its handler ignores `defaultPrevented`.
-                onSelect={(event) => event.preventDefault()}
-                className="min-h-10 py-2 pr-3 text-sm"
-              >
-                <span>{label}</span>
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-              </DropdownMenuSubContent>
-            </DropdownMenuPortal>
-          </DropdownMenuSub>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            className="min-h-10 px-3 text-sm"
-            onSelect={() => signOut()}
-            data-action="sign-out"
-          >
-            <span>Sign out</span>
-          </DropdownMenuItem>
-          <SidebarSectionLabel className="px-2.5 pt-2 pb-1 mt-1 border-t border-border">
-            ax v0.3
-          </SidebarSectionLabel>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            options={THEME_OPTIONS}
+            onValueChange={setTheme}
+          />
+        </MenuSub>
+        <MenuItem onSelect={() => signOut()}>Sign out</MenuItem>
+      </Menu>
     </div>
   );
 }

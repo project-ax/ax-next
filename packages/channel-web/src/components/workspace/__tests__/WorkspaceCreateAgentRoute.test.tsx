@@ -148,7 +148,8 @@ describe('workspace create-agent door', () => {
    * exercising the wiring rather than a row that shows up regardless.
    */
   it('with agents, "New agent" is the switcher menu\'s last item and reaches the app', async () => {
-    boardMock.mockResolvedValue({ agents: [agentDetailFixture('a-quill').agent] });
+    // Not named "New agent": the item for that agent would share the name of the create item.
+    boardMock.mockResolvedValue({ agents: [{ ...agentDetailFixture('a-quill').agent, name: 'Quill' }] });
     const onCreateAgent = vi.fn();
     renderShell({ onCreateAgent });
 

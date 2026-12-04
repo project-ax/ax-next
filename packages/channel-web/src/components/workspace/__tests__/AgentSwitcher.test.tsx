@@ -32,6 +32,12 @@ function renderSwitcher(over: Partial<React.ComponentProps<typeof AgentSwitcher>
   return { ...render(<AgentSwitcher {...props} />), props };
 }
 
+/** The state word an item carries: its leading mark, an image named with the word, is the item's description. */
+function stateOf(item: HTMLElement): string | null {
+  const lead = document.getElementById(item.getAttribute('aria-describedby') ?? '');
+  return lead?.querySelector('[role="img"]')?.getAttribute('aria-label') ?? null;
+}
+
 const press = (el: HTMLElement) => fireEvent.pointerDown(el, { button: 0, ctrlKey: false });
 const trigger = () => screen.getByRole('button', { name: /Switch agent$/ });
 
@@ -61,19 +67,22 @@ describe('AgentSwitcher — picking an agent', () => {
     const { props } = renderSwitcher();
     press(trigger());
     const items = await screen.findAllByRole('menuitem');
-    expect(items.map((i) => i.textContent)).toEqual(['Ada, resting', 'Bo, resting', 'New agent']);
+    expect(items.map((i) => i.textContent)).toEqual(['Ada', 'Bo', 'New agent']);
     const [ada, bo] = items as [HTMLElement, HTMLElement, HTMLElement];
-    expect(ada.querySelector('.lucide-check')).toBeTruthy();
-    expect(bo.querySelector('.lucide-check')).toBeNull();
+    // The state is the item's description (its mark's word); the chosen agent is the current one.
+    expect(ada).toHaveAccessibleName('Ada');
+    expect(stateOf(ada)).toBe('Resting');
+    expect(ada).toHaveAttribute('aria-current', 'true');
+    expect(bo).not.toHaveAttribute('aria-current');
     fireEvent.click(bo);
-    expect(props.onSelect).toHaveBeenCalledWith('a2');
+    await waitFor(() => expect(props.onSelect).toHaveBeenCalledWith('a2'));
   });
 
   it('starts a new agent from the menu', async () => {
     const { props } = renderSwitcher();
     press(trigger());
     fireEvent.click(await screen.findByRole('menuitem', { name: 'New agent' }));
-    expect(props.onCreateAgent).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(props.onCreateAgent).toHaveBeenCalledTimes(1));
   });
 
   it('marks the trigger as where focus returns after the new-agent flow (TASK-510)', () => {
@@ -175,7 +184,7 @@ describe('AgentSwitcher — the ⋮ agent menu', () => {
     const { props } = renderSwitcher();
     press(screen.getByRole('button', { name: 'Options for Ada' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Agent settings' }));
-    expect(props.onOpenSettings).toHaveBeenCalledWith('a1');
+    await waitFor(() => expect(props.onOpenSettings).toHaveBeenCalledWith('a1'));
   });
 
   it('never locks the page (it opens a dialog)', async () => {

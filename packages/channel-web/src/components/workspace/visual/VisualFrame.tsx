@@ -14,15 +14,7 @@
 import type React from 'react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { AsyncState, Card, Inline, Stack, Text } from '@project-ax/ui';
+import { AsyncState, Card, IconButton, Inline, Menu, MenuItem, Stack, Text } from '@project-ax/ui';
 import { saveBlob } from '@/lib/file-download';
 import { useResolvedTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
@@ -228,23 +220,14 @@ export function VisualFrame(props: { conversationId: string; visual: ThreadVisua
       <Stack gap="sm">
       <Inline justify="between">
         <Text role="body-strong" truncate>{title}</Text>
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" aria-label="Download visual">
-              <Download />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuGroup>
-              <DropdownMenuItem disabled={!ready || failed} onSelect={downloadPng}>
-                Download as PNG
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={!loaded} onSelect={downloadHtml}>
-                Download as HTML
-              </DropdownMenuItem>
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Menu trigger={<IconButton icon={Download} label="Download visual" intent="quiet" />}>
+          <MenuItem disabled={!ready || failed} onSelect={downloadPng}>
+            Download as PNG
+          </MenuItem>
+          <MenuItem disabled={!loaded} onSelect={downloadHtml}>
+            Download as HTML
+          </MenuItem>
+        </Menu>
       </Inline>
         {failed ? (
           <Stack gap="xs">

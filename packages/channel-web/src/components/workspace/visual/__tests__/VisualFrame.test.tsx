@@ -383,7 +383,7 @@ describe('VisualFrame', () => {
     await frameWindow();
     await openMenu();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Download as HTML' }));
-    expect(saveMock).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(saveMock).toHaveBeenCalledTimes(1));
     const [blob, name] = saveMock.mock.calls[0]!;
     expect(name).toBe('Issues per cycle.html');
     expect(blob.type).toBe('text/html');
@@ -410,10 +410,10 @@ describe('VisualFrame', () => {
       postSpy.mockClear();
       await openMenu();
       fireEvent.click(screen.getByRole('menuitem', { name: 'Download as PNG' }));
-      const call = postSpy.mock.calls.find(([m]) => (m as { type?: string }).type === 'ax-visual:export');
-      expect(call).toBeDefined();
-      expect(call![1]).toBe('*');
-      const msg = call![0] as { requestId: string; format: string };
+      await waitFor(() => expect(postSpy.mock.calls.some(([m]) => (m as { type?: string }).type === 'ax-visual:export')).toBe(true));
+      const call = postSpy.mock.calls.find(([m]) => (m as { type?: string }).type === 'ax-visual:export')!;
+      expect(call[1]).toBe('*');
+      const msg = call[0] as { requestId: string; format: string };
       expect(msg.format).toBe('png');
       return msg.requestId;
     };

@@ -22,7 +22,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
-import { Inline, List, ListRow, Notice, Stack, Text } from '@project-ax/ui';
+import { Button as UiButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, Text } from '@project-ax/ui';
 import type { SharingView } from '@ax/agents';
 import { Button } from '@/components/ui/button';
 import {
@@ -32,13 +32,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Spinner } from '@/components/ui/spinner';
 import { getAdminAgent, listAdminAgents, type AdminAgent } from '@/lib/admin';
 import {
@@ -271,24 +264,22 @@ function OpenAudienceDialog({
           {atCap && <Text role="meta">{SHARING_COPY.picker.peopleCap}</Text>}
           {choices.length > 0 && (
             <Inline justify="end">
-              {/* Not modal: a modal menu inside a dialog can leave the page unclickable. */}
-              <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <Button type="button" variant="outline" size="sm" disabled={saving}>
+              <Menu
+                trigger={
+                  <UiButton size="sm" intent="secondary" disabled={saving}>
                     {SHARING_COPY.picker.sameAs}
-                    <ChevronDown data-icon="inline-end" aria-hidden="true" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuGroup>
-                    {choices.map((a) => (
-                      <DropdownMenuItem key={a.id} onSelect={() => void copyFrom(a)}>
-                        {SHARING_COPY.picker.sameAsItem(personLabel(a.displayName))}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
+                    <ChevronDown aria-hidden="true" />
+                  </UiButton>
+                }
+              >
+                <MenuGroup>
+                  {choices.map((a) => (
+                    <MenuItem key={a.id} onSelect={() => void copyFrom(a)}>
+                      {SHARING_COPY.picker.sameAsItem(personLabel(a.displayName))}
+                    </MenuItem>
+                  ))}
+                </MenuGroup>
+              </Menu>
             </Inline>
           )}
           <DraftRows

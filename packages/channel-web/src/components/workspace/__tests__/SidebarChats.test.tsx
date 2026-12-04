@@ -21,6 +21,7 @@ vi.mock('@/lib/conversation-controls', () => ({
 
 const renameMock = vi.mocked(conversationControls.rename);
 const deleteMock = vi.mocked(conversationControls.delete);
+const exportMock = vi.mocked(conversationControls.export);
 
 const recent = new Date().toISOString();
 function chats(over: Partial<SidebarChatList> = {}): SidebarChatList {
@@ -204,6 +205,29 @@ describe('SidebarChats — each chat’s ⋮ menu', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(renameMock).toHaveBeenCalledWith('c-vendor', 'Vendor review v2'));
     await waitFor(() => expect(props.onChanged).toHaveBeenCalledTimes(1));
+  });
+
+  it('the rename dialog returns focus to the row’s menu button when it closes', async () => {
+    renderChats();
+    openRowMenu('Vendor review');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    await screen.findByRole('dialog', { name: 'Rename conversation' });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Options for Vendor review' })).toHaveFocus());
+  });
+
+  it('the ⋮ buttons do not open while an action is running', async () => {
+    let release: () => void = () => {};
+    exportMock.mockReturnValueOnce(new Promise<void>((resolve) => (release = resolve)));
+    renderChats();
+    openRowMenu('Vendor review');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Export as text' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Options for Launch checklist' })).toBeDisabled());
+    openRowMenu('Launch checklist');
+    expect(screen.queryByRole('menu')).toBeNull();
+    release();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Options for Launch checklist' })).toBeEnabled());
   });
 
   it('deleting the open chat sends the view to the latest one left', async () => {
