@@ -61,3 +61,35 @@ export const LongText: Story = {
     />
   ),
 };
+
+interface Order {
+  id: string;
+  date: string;
+  qty: string;
+  note: string;
+}
+
+// Phone width: short tokens (a date, a number) stay whole beside a grow column holding one 200-character word; the
+// word wraps in its own column and the page never scrolls sideways.
+export const ShortTokensBesideLongWord: Story = {
+  tags: ['phone'],
+  render: () => (
+    <DataTable<Order>
+      caption="Orders"
+      columns={[
+        { key: 'date', header: 'Date', cell: (o) => o.date },
+        { key: 'qty', header: 'Qty', align: 'end', cell: (o) => o.qty },
+        { key: 'note', header: 'Note', grow: true, cell: (o) => o.note },
+      ]}
+      rows={[
+        { id: '1', date: '2026-12-03', qty: '1,204', note: 'W'.repeat(200) },
+        { id: '2', date: '2026-12-04', qty: '7', note: 'Short note' },
+      ]}
+      rowKey={(o) => o.id}
+      loading={false}
+      loadingLabel="Loading orders…"
+      error={null}
+      empty={{ title: 'No orders' }}
+    />
+  ),
+};

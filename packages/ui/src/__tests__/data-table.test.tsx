@@ -111,8 +111,19 @@ describe('DataTable', () => {
     expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeTruthy();
     expect(screen.getByRole('table').parentElement!.className).toContain('ax-overflow-x-auto');
     expect(cell.className).toContain('ax-align-top');
-    // break-anywhere lowers min-content, so the word wraps rather than widening the table.
-    expect(cell.className).toContain('ax-break-anywhere');
+  });
+
+  it('only the grow column breaks anywhere; other cells and headers keep words whole', () => {
+    table();
+    const cells = (name: string) => {
+      const idx = ['Name', 'Note', 'Actions'].indexOf(name);
+      return [screen.getAllByRole('columnheader')[idx]!, ...screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[idx]!)];
+    };
+    for (const el of cells('Note')) expect(el.className).toContain('ax-break-anywhere');
+    for (const el of [...cells('Name'), ...cells('Actions')]) {
+      expect(el.className).not.toContain('ax-break-anywhere');
+      expect(el.className).toContain('ax-break-words');
+    }
   });
 
   it('the caption and column headers are bdi-isolated and wrap', () => {
