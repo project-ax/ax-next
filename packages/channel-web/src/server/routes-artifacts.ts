@@ -381,9 +381,11 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     // One buffer for the whole archive, sized from the list. Each version's
     // bytes are copied in as they arrive and then let go, so no file is held
     // twice. The list's sizes can be short (an HTML page goes in as its
-    // bigger download copy), so the buffer may double past them: the peak is
-    // then up to about twice the archive while one doubling copies, capped by
-    // what the 413 below already allows.
+    // bigger download copy), so the buffer may double past them. While one
+    // doubling copies, the old buffer, the new one and the entry being added
+    // (`read.bytes`) are all alive: up to about three times the archive in the
+    // worst case (as exact growth was before), each buffer capped by what the
+    // 413 below already allows.
     const perEntry = summaries.length * zipEntryOverhead(ZIP_ENTRY_NAME_MAX_BYTES) + ZIP_END_OVERHEAD;
     const writer = new StoreZipWriter(declared + perEntry, ARTIFACTS_ZIP_MAX_BYTES + perEntry);
     const nextName = createNameDeduper();
