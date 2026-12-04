@@ -115,11 +115,11 @@ describe('workspaceApi.probeFileDownload', () => {
     const named = await refusal(new Response('{"error":"page-copy-unavailable"}', { status: 503 }));
     expect(named).toBeInstanceOf(WorkspaceApiError);
     expect(named.status).toBe(503);
-    expect(named.code).toBe('page-copy-unavailable');
-    expect((await refusal(new Response('<html>bad gateway</html>', { status: 503 }))).code).toBeUndefined();
-    expect((await refusal(new Response('{"error":42}', { status: 503 }))).code).toBeUndefined();
-    expect((await refusal(new Response('null', { status: 503 }))).code).toBeUndefined();
-    expect((await refusal(new Response('', { status: 503 }))).code).toBeUndefined();
+    expect(named.errorCode).toBe('page-copy-unavailable');
+    expect((await refusal(new Response('<html>bad gateway</html>', { status: 503 }))).errorCode).toBeUndefined();
+    expect((await refusal(new Response('{"error":42}', { status: 503 }))).errorCode).toBeUndefined();
+    expect((await refusal(new Response('null', { status: 503 }))).errorCode).toBeUndefined();
+    expect((await refusal(new Response('', { status: 503 }))).errorCode).toBeUndefined();
   });
 
   it('keeps a hostile key inside one segment of a same-origin route', async () => {

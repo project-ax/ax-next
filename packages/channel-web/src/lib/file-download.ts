@@ -222,7 +222,7 @@ export function downloadFailureMessage(e: unknown, agentName: string): string {
     // Nothing was saved, and retrying the same page gets the same answer.
     return `We couldn’t make a safe copy of this page, so nothing was saved. Ask ${agentName} for a simpler version, or for a PDF.`;
   }
-  if (status === 503 && e instanceof WorkspaceApiError && e.code === 'page-copy-unavailable') {
+  if (status === 503 && e instanceof WorkspaceApiError && e.errorCode === 'page-copy-unavailable') {
     // The files were fine; the host's safe-copy worker could not take the
     // page just now. Only the probe's body code tells this 503 from the next.
     return 'We couldn’t make a safe copy of this page just now. Nothing was lost — try again in a moment.';

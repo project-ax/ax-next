@@ -370,11 +370,11 @@ export class WorkspaceApiError extends HttpError {
    * `probeFileDownload`, whose 503 is two different things). For choosing a
    * sentence, never for rendering.
    */
-  readonly code: string | undefined;
+  readonly errorCode: string | undefined;
   constructor(path: string, status: number, code?: string) {
     super(`workspace ${path}`, status);
     this.name = 'WorkspaceApiError';
-    this.code = code;
+    this.errorCode = code;
   }
 }
 
