@@ -79,6 +79,31 @@ describe('ui lint wiring', () => {
     }
   });
 
+  // S6a-1: Menu, Tooltip, Tabs and DataTable replace the shadcn modules and the raw table parts.
+  it('a new channel-web file importing the shadcn menu, tooltip, tabs or table errors', async () => {
+    for (const mod of ['dropdown-menu', 'tooltip', 'tabs', 'table']) {
+      const messages = await lint(
+        `import * as M from '@/components/ui/${mod}';\nexport const X = M;\n`,
+        'packages/channel-web/src/components/NewThing.tsx',
+      );
+      const hit = messages.find((m) => m.ruleId === 'ax-ui/no-internal-imports');
+      expect(hit, mod).toBeDefined();
+      expect(hit.severity).toBe(2);
+    }
+  });
+
+  it('a new channel-web file with a raw <table>, <tr> or <td> errors', async () => {
+    const messages = await lint(
+      'export const X = () => <table><tbody><tr><td /></tr></tbody></table>;',
+      'packages/channel-web/src/components/NewThing.tsx',
+    );
+    for (const tag of ['table', 'tr', 'td']) {
+      const hit = messages.find((m) => m.ruleId === 'ax-ui/no-raw-elements' && m.message.includes(`<${tag}>`));
+      expect(hit, tag).toBeDefined();
+      expect(hit.severity).toBe(2);
+    }
+  });
+
   it('shadcn internals are exempt', async () => {
     const messages = await lint(
       'export const X = () => <div className="p-[3px]"/>;',
