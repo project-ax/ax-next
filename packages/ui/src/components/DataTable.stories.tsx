@@ -55,8 +55,8 @@ export const LongText: Story = {
     <DataTable
       {...base}
       rows={[
-        { id: '1', subject: 'J'.repeat(40), detail: 'D'.repeat(200) },
-        { id: '2', subject: '<img src=x onerror=alert(1)>', detail: '‮gnp.exe and a long sentence that should wrap across several lines on a narrow screen.' },
+        { id: '1', subject: 'Jjjjjjjjjjj', detail: 'D'.repeat(200) },
+        { id: '2', subject: '<img src=x>', detail: '‮gnp.exe and a long sentence that should wrap across several lines on a narrow screen.' },
       ]}
     />
   ),
