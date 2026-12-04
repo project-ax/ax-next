@@ -38,7 +38,8 @@ interface Props {
 
 interface NavProps extends Props {
   collapsed?: boolean;
-  onCollapse?: (() => void) | undefined;
+  /** Asks for the rail state named: `true` collapses it, `false` expands it. */
+  onCollapse?: ((collapsed: boolean) => void) | undefined;
 }
 
 export function WorkspaceSidebarNav({
@@ -105,7 +106,7 @@ export function WorkspaceSidebarNav({
       header={<BrandMark size="md" workspace />}
       footer={<UserMenu onOpenAdminSettings={onOpenAdminSettings} collapsed={collapsed} />}
       collapsed={collapsed}
-      onCollapsedChange={onCollapse ? () => onCollapse() : undefined}
+      onCollapsedChange={onCollapse}
     >
       {collapsed ? (
         <>
@@ -126,7 +127,7 @@ export function WorkspaceSidebarNav({
                 icon={Search}
                 onSelect={go(() => {
                   setSearchOnExpand(true);
-                  onCollapse?.();
+                  onCollapse?.(false);
                 })}
               />
             </NavSection>
@@ -177,7 +178,7 @@ export function WorkspaceSidebar(props: Props) {
     <WorkspaceSidebarNav
       {...props}
       collapsed={!compact && stored}
-      onCollapse={compact ? undefined : () => setStored(!stored)}
+      onCollapse={compact ? undefined : setStored}
     />
   );
 }

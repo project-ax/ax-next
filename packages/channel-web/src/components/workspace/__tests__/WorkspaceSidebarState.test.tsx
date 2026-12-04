@@ -215,6 +215,8 @@ describe('the sidebar chat list', () => {
     const { rerender } = renderRoster(AGENTS, { chats, collapsed: true, onCollapse });
     fireEvent.click(screen.getByRole('button', { name: 'Search chats' }));
     expect(onCollapse).toHaveBeenCalledTimes(1);
+    // It asks to expand, not to flip whatever the rail happens to be.
+    expect(onCollapse).toHaveBeenCalledWith(false);
     rerender(
       <UserProvider
         value={{ id: 'u1', email: 'u@example.com', name: 'Uma', role: 'user' } as never}
@@ -238,5 +240,19 @@ describe('the sidebar chat list', () => {
       </UserProvider>,
     );
     expect(screen.getByRole('searchbox', { name: 'Search chats by title' })).toBeTruthy();
+  });
+});
+
+describe('the sidebar collapse toggle', () => {
+  it('sets the state it names rather than merely flipping', () => {
+    const onCollapse = vi.fn();
+    const { unmount } = renderRoster(AGENTS, { collapsed: true, onCollapse });
+    fireEvent.click(screen.getByRole('button', { name: 'Show sidebar' }));
+    expect(onCollapse).toHaveBeenLastCalledWith(false);
+    unmount();
+    renderRoster(AGENTS, { collapsed: false, onCollapse });
+    fireEvent.click(screen.getByRole('button', { name: 'Hide sidebar' }));
+    expect(onCollapse).toHaveBeenLastCalledWith(true);
+    expect(onCollapse).toHaveBeenCalledTimes(2);
   });
 });
