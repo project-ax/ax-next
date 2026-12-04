@@ -369,6 +369,9 @@
 .ax-rounded-md {
     border-radius: var(--ax-radius-md)
 }
+.ax-rounded-none {
+    border-radius: var(--ax-radius-none)
+}
 .ax-rounded-sm {
     border-radius: var(--ax-radius-sm)
 }
@@ -377,6 +380,12 @@
 }
 .ax-border-0 {
     border-width: 0px
+}
+.ax-border-b {
+    border-bottom-width: 1px
+}
+.ax-border-b-2 {
+    border-bottom-width: 2px
 }
 .ax-border-l {
     border-left-width: 1px
@@ -778,6 +787,14 @@
 .aria-expanded\:ax-bg-muted[aria-expanded="true"] {
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-bg-muted) / var(--tw-bg-opacity, 1))
+}
+.aria-selected\:ax-border-action[aria-selected="true"] {
+    --tw-border-opacity: 1;
+    border-color: hsl(var(--ax-action) / var(--tw-border-opacity, 1))
+}
+.aria-selected\:ax-text-fg[aria-selected="true"] {
+    --tw-text-opacity: 1;
+    color: hsl(var(--ax-fg-default) / var(--tw-text-opacity, 1))
 }
 .progress-track\:ax-bg-muted::-webkit-progress-bar {
     --tw-bg-opacity: 1;

@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -336,6 +336,35 @@ describe('shell props', () => {
     // @ts-expect-error label is required: it names the submenu
     const s4: P<typeof MenuSub> = { children: 'x' };
     void [m1, m2, m3, m4, m5, m6, mOk, i1, i2, i3, i4, i5, i6, i7, iOk, g1, g2, g3, r1, r2, r3, r4, rOk, s1, s2, s3, s4];
+  });
+
+  it('Tabs take no className, style or as; values are the tabs\' values; labels are strings', () => {
+    type V = 'a' | 'b';
+    const tabs = [
+      { value: 'a', label: 'A', panel: 'x' },
+      { value: 'b', label: 'B', panel: createElement('p') },
+    ] as const;
+    const base = { label: 'Sections', value: 'a', onChange: (v: V) => void v, tabs } as const;
+    // @ts-expect-error className is not a prop
+    const t1 = createElement(Tabs<V>, { ...base, className: 'x' });
+    // @ts-expect-error style is not a prop
+    const t2 = createElement(Tabs<V>, { ...base, style: {} });
+    // @ts-expect-error as is not a prop
+    const t3 = createElement(Tabs<V>, { ...base, as: 'nav' });
+    // @ts-expect-error the value must be one of the tabs' values
+    const t4 = createElement(Tabs<V>, { ...base, value: 'c' });
+    // @ts-expect-error label is required: it names the tab list
+    const t5 = createElement(Tabs<V>, { value: 'a', onChange: base.onChange, tabs });
+    // @ts-expect-error a tab label is a string, not markup
+    const t6 = createElement(Tabs<V>, { ...base, tabs: [{ value: 'a', label: createElement('b'), panel: 'x' }] });
+    // @ts-expect-error onChange is required
+    const t7 = createElement(Tabs<V>, { label: 'Sections', value: 'a', tabs });
+    const tOk = [
+      createElement(Tabs<V>, base),
+      createElement(Tabs<V>, { ...base, action: createElement('button') }),
+      createElement(Tabs<V>, { ...base, action: undefined }),
+    ];
+    void [t1, t2, t3, t4, t5, t6, t7, tOk];
   });
 });
 

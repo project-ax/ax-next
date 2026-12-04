@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Plus } from 'lucide-react';
-import { Button, Divider, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, Stack, Text, Tooltip } from '../index.js';
+import { Button, Divider, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, Stack, Tabs, Text, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -70,5 +70,27 @@ describe('SSR', () => {
     }
     expect(out[0]).toContain('aria-haspopup="menu"');
     expect(out[0]).toContain('>Options</button>');
+  });
+
+  it('Tabs render their own panels, with no inline style and exactly one visible panel', () => {
+    const tabs = [
+      { value: 'a', label: 'Skills', panel: 'Skill list' },
+      { value: 'b', label: 'Models', panel: 'Model list' },
+      { value: 'c', label: 'Routines', panel: 'Routine list' },
+    ] as const;
+    const out = [
+      renderToString(<Tabs label="Sections" value="b" onChange={() => {}} tabs={tabs} />),
+      renderToString(<Tabs label="Sections" value="a" onChange={() => {}} tabs={tabs} action={<Button>Pick</Button>} />),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      expect(html.match(/role="tabpanel"/g)).toHaveLength(3);
+      // Every panel is in the server HTML; all but the selected one carry `hidden`.
+      expect(html.match(/<div role="tabpanel"[^>]*\shidden=""/g)).toHaveLength(2);
+      expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
+      for (const text of ['Skill list', 'Model list', 'Routine list']) expect(html).toContain(text);
+    }
+    expect(out[0]).toMatch(/aria-selected="true"[^>]*>(<!-- -->)?<bdi[^>]*>Models<\/bdi>/);
+    expect(out[1]).toContain('>Pick</button>');
   });
 });
