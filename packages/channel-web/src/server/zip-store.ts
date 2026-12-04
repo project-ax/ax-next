@@ -81,8 +81,8 @@ interface CentralRecord {
  * the entry being added (and, for the moment a growth copies, the old buffer
  * too), never every entry plus a second full copy.
  *
- * The up-front size can be short: Download all sizes it from the stored
- * sizes, and an HTML page's download copy is bigger than the page. When the
+ * The up-front size can be short: Download all sizes it from the list's
+ * count, which an HTML page's download copy can outrun. When the
  * room runs out the buffer at least doubles (one copy each time), so a long
  * run of entries past the first allocation costs O(log n) copies, not one per
  * entry. `maxCapacity` stops a doubling from overshooting a cap the caller

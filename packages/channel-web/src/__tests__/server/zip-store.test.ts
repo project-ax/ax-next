@@ -102,8 +102,8 @@ describe('buildStoreZip', () => {
   });
 
   it('entries bigger than the first allocation grow the buffer a logarithmic number of times, not once per entry (TASK-1287)', () => {
-    // Download all sizes the writer from the stored sizes; an HTML page's
-    // download copy is bigger, so the real bytes outrun the first allocation.
+    // Download all sizes the writer from the list's count, which an HTML
+    // page's download copy can outrun, so the real bytes can pass the first allocation.
     const entries = Array.from({ length: 500 }, (_, i) => ({
       name: `f${i}.html`,
       bytes: new Uint8Array(1024).fill(i % 251),

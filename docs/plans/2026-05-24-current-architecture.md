@@ -418,7 +418,8 @@ and consumer. Treat their *shape* as a contract; changing it is a boundary revie
     every copy carries ~15.7 KB of shell (frame guard, prefix, outer page), so
     a 1.1 KB page grows 15×, a 10.5 KB one 2.71×, a 1 MiB one 1.24×. A page
     over 4 MiB counts 0 (`HTML_COPY_MAX_PAGE_BYTES`, mirroring
-    `MAX_HTML_TRANSFORM_BYTES`): it is never copied, so it is left out. The
+    `MAX_HTML_TRANSFORM_BYTES`): it is never copied, so it is left out without
+    being read (the read hook would load the whole blob first). The
     client asks `?probe=1` first (the same checks, no zip built, no slot held:
     204 or the 429/413 JSON), then hands the URL to a plain `<a download>` so
     the browser streams it. The real bytes are capped too: a copy that grows
