@@ -36,7 +36,12 @@ import { linkBindingFor, verifyViewToken, type ViewTokenClaims } from './view-to
  *   the rewrite cannot handle safely (or one over MAX_HTML_TRANSFORM_BYTES) is a
  *   422 with one fixed line of text; HTML is never served untransformed. Images
  *   get the sandboxing CSP, so an SVG opened on its own runs no script.
- *   Downloads are always octet-stream attachments.
+ *   Downloads are octet-stream attachments, and an HTML download is not the
+ *   page as stored but its guard-page copy (TASK-1287, `downloadCopy`): one file
+ *   whose outer document has the download policy in a CSP meta tag and no
+ *   script, and holds the prepared page in a sandboxed srcdoc frame whose own
+ *   head carries the guard, the same CSP and the prefetch meta. A page that
+ *   can't be made into one is a bare 204, never its bytes.
  * - HTML is only ever shown in a frame (TASK-1084). A document can always
  *   navigate itself (meta refresh, `location =`): there is no `navigate-to`, and
  *   the page's scripts must run, so no header on its own response stops that.
@@ -66,10 +71,15 @@ import { linkBindingFor, verifyViewToken, type ViewTokenClaims } from './view-to
  *   download CSP: the requester holds a valid token for it, so that tells them
  *   nothing they could not already see, and without it a page that rendered
  *   before would read as "not found". There are three lines, one for a page that
- *   is too big or too heavy to preview (which can be downloaded instead), one for
- *   a page that was turned away unseen (busy, or the worker failed: try again) and
- *   one for the rest, each the same whatever the cause within its kind. The reason
- *   goes to the log (warn, as a code) and nowhere else.
+ *   is too big or too heavy to preview (or to download: its copy meets the same
+ *   caps), one for a page that was turned away unseen (busy, or the worker
+ *   failed: try again) and one for the rest, each the same whatever the cause
+ *   within its kind. A refused download is the bare 204 above, with no line: it
+ *   saves nothing and says nothing at click time, and the preview may well have
+ *   shown the page (a copy can be refused where the preview was not: a busy
+ *   moment, or a page at a cap its copy's few more bytes cross). Telling the
+ *   person is a follow-up (F4 in the TASK-1287 plan). The reason goes to the log
+ *   (warn, as a code) and nowhere else.
  */
 
 export interface ServedArtifact {
@@ -102,7 +112,7 @@ export interface ContentOriginOptions {
    * Bounds of the prepared-HTML cache, and of the refusals kept beside it. A knob
    * for tests: a byte bound is only visible with pages that add up to it (the real
    * one is 32 MiB), and the clock the minute `worker_timeout` is remembered for is
-   * measured on is something a test has to be able to move.
+   * measured on is something a test has to be able to move. Not with `htmlPages`.
    */
   htmlCache?: { maxEntries?: number; maxBytes?: number; maxRefusals?: number; now?: () => number };
   /**
@@ -110,9 +120,14 @@ export interface ContentOriginOptions {
    * the origin, so a page that costs the transform seconds, or all of its memory,
    * costs them there and not on the thread that serves every request, and a page
    * that needs more memory than the worker is given ends the worker and nothing
-   * else. A test can pass its own (which it then closes itself).
+   * else. A test can pass its own (which it then closes itself). Not with `htmlPages`.
    */
   htmlPreparer?: HtmlPreparer;
+  /**
+   * The plugin's page memory (`createHtmlPages`), shared with `artifacts:read`; not closed by the origin. Exclusive
+   * with `htmlPreparer` and `htmlCache`, which make the memory the origin makes for itself when this is not given.
+   */
+  htmlPages?: HtmlPages;
 }
 
 export interface ContentOriginHandle {
@@ -197,6 +212,124 @@ export function topLevelWrapper(contentOrigin: string, token: string): { csp: st
 }
 
 /**
+ * The policy both documents of a downloaded page carry (TASK-1287): the hosted page's (htmlCsp) less every 'self'
+ * (a file on disk has no origin worth allowing) and less what only a header can say (frame-ancestors; sandbox is
+ * the frame's attribute), plus base-uri 'none'. The srcdoc inherits the outer document's policy, and the OUTER
+ * policy's frame-src (default-src) is what refuses the frame's own navigation, so the outer must allow what the
+ * page needs and nothing more. No `"`, `&`, `<` or `>`: it goes into attributes unescaped.
+ */
+export const DOWNLOAD_PAGE_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'";
+
+/**
+ * In-page links in a downloaded page (`<a href="#s2">`: a table of contents, a footnote, "back to the top"). A srcdoc
+ * document resolves them against its parent's URL, the file's, so a click is a navigation to the file that the outer
+ * policy refuses, and nothing happens (measured in Chromium, Firefox and WebKit). This does in place what following the
+ * link would have done: it scrolls to the element the fragment names (by id, else an `<a name>`; the fragment as
+ * written, then decoded), or to the top for `#` and `#top`. It never navigates and changes no URL (so `:target` and
+ * `hashchange` don't follow), and it reaches nothing outside the frame. It answers last: on the window, bubbling, and
+ * moved to the end of the window's listeners as each click starts (a capturing listener re-adds it; a listener added
+ * during the capture phase runs in that event's bubble phase), so it runs after every listener the page has, even one
+ * on the window added after this script, and a page that answers the click itself (`preventDefault`) is left to it.
+ * A page that stops the click before it bubbles to the window gets no scroll, as it asked. A link is found from
+ * `event.target`: no link is ever inside a shadow root here, because the guard refuses `attachShadow` and the
+ * transform drops declarative ones. It has no `<`, so the HTML parser hands it over exactly as written, and no `"`,
+ * `&` or `>` either.
+ */
+export const DOWNLOAD_PAGE_LINKS_SCRIPT = [
+  '(function () {',
+  '  function named(name) {',
+  '    return document.getElementById(name) || Array.prototype.find.call(document.getElementsByName(name), function (el) {',
+  "      return el.localName === 'a';",
+  '    });',
+  '  }',
+  "  window.addEventListener('click', function () {",
+  "    window.removeEventListener('click', answer);",
+  "    window.addEventListener('click', answer);",
+  '  }, true);',
+  '  function answer(event) {',
+  '    if (event.defaultPrevented) return;',
+  "    var link = event.target instanceof Element ? event.target.closest('a[href], area[href]') : null;",
+  "    var href = link === null ? '' : link.getAttribute('href').trim();",
+  "    if (href.charAt(0) !== '#') return;",
+  '    event.preventDefault();',
+  '    var fragment = href.slice(1);',
+  '    var decoded = fragment;',
+  '    try {',
+  '      decoded = decodeURIComponent(fragment);',
+  '    } catch (error) {}',
+  "    var spot = fragment === '' ? null : named(fragment) || named(decoded);",
+  '    if (spot) spot.scrollIntoView();',
+  "    else if (fragment === '' || decoded.toLowerCase() === 'top') window.scrollTo(0, 0);",
+  '  }',
+  '})();',
+].join('\n');
+
+/**
+ * Put before the page, ahead of the transform. The doctype makes the transform parse the page as a browser parses a
+ * srcdoc document (always no-quirks: the page's own doctype then falls in <head> and is ignored), so the tree the
+ * transform verifies is the tree the browser builds (TASK-1084's objection to a srcdoc wrapper). The guard still goes
+ * first in <head>; these follow it: the policy (first, so it governs everything after it), prefetch off, and the
+ * in-page links script, which runs before the page's own scripts and so listens before any of them.
+ */
+export const DOWNLOAD_PAGE_PREFIX =
+  '<!DOCTYPE html>' +
+  `<meta http-equiv="Content-Security-Policy" content="${DOWNLOAD_PAGE_CSP}">` +
+  '<meta http-equiv="x-dns-prefetch-control" content="off">' +
+  `<script>${DOWNLOAD_PAGE_LINKS_SCRIPT}</script>`;
+
+/** Text made safe for a double-quoted attribute value, or for a `<title>`: the same four characters as visual-doc.ts's `escapeAttr`. */
+export function escapeAttr(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** escapeAttr's four replacements, as their (ASCII) bytes. */
+const AMP_BYTES = Buffer.from('&amp;', 'latin1');
+const QUOT_BYTES = Buffer.from('&quot;', 'latin1');
+const LT_BYTES = Buffer.from('&lt;', 'latin1');
+const GT_BYTES = Buffer.from('&gt;', 'latin1');
+
+/**
+ * escapeAttr on UTF-8 bytes: each of the four is one ASCII byte, never inside a multi-byte sequence. Two passes, no
+ * decode. It runs on the thread that serves every request, so it writes the replacements' bytes itself: a call per
+ * character (`Buffer.write`) made a 4 MiB page of `"` cost about 110 ms there, this about 40 (measured, TASK-1287).
+ */
+export function escapeAttrBytes(src: Uint8Array): Buffer {
+  let extra = 0;
+  for (let i = 0; i < src.length; i++) {
+    const b = src[i]!;
+    extra += b === 0x26 ? 4 : b === 0x22 ? 5 : b === 0x3c || b === 0x3e ? 3 : 0;
+  }
+  const out = Buffer.allocUnsafe(src.length + extra);
+  let j = 0;
+  for (let i = 0; i < src.length; i++) {
+    const b = src[i]!;
+    const entity = b === 0x26 ? AMP_BYTES : b === 0x22 ? QUOT_BYTES : b === 0x3c ? LT_BYTES : b === 0x3e ? GT_BYTES : undefined;
+    if (entity === undefined) out[j++] = b;
+    else for (let k = 0; k < entity.length; k++) out[j++] = entity[k]!;
+  }
+  // Every byte of `out` was written (it was allocated without being cleared), or this is a bug: nothing goes out.
+  if (j !== out.length) throw new Error('content origin: escaped length mismatch');
+  return out;
+}
+
+/**
+ * A downloaded page (TASK-1287): one file, no script of its own, the prepared page in a sandboxed srcdoc frame. The
+ * file has no HTTP headers, so the charset comes first (inside the first 1024 bytes) and the policy is a meta tag.
+ * `inner` is the page prepared in its download form (DOWNLOAD_PAGE_PREFIX in front), as UTF-8.
+ */
+export function downloadPage(inner: Uint8Array, filename: string): Buffer {
+  const title = escapeAttr(filename);
+  const head =
+    '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+    `<meta http-equiv="Content-Security-Policy" content="${DOWNLOAD_PAGE_CSP}">` +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    `<title>${title}</title><style>${WRAPPER_CSS}</style></head><body>` +
+    `<iframe sandbox="${WRAPPER_FRAME_SANDBOX}" allow="${WRAPPER_FRAME_ALLOW}" title="${title}" srcdoc="`;
+  return Buffer.concat([Buffer.from(head, 'utf8'), escapeAttrBytes(inner), Buffer.from('"></iframe></body></html>', 'utf8')]);
+}
+
+/**
  * The most HTML the transform is handed. An artifact can be up to 100 MiB
  * (`MAX_ARTIFACT_BYTES` in @ax/tool-artifact-publish, checked where the file is
  * read; the 25 MiB `DEFAULT_MAX_FILE_BYTES` is the attachments UPLOAD cap and
@@ -236,10 +369,14 @@ export const HTML_REFUSED_BODY = "AX can't show this page safely.";
 
 /**
  * The second line, for a page too big or too heavy to preview: it does not say
- * which limit, and a download of the same page is its bytes (a refusal is about
- * what renders), so it says where to go.
+ * which limit. A download of the same page is that page guarded (its copy goes
+ * through the same transform, TASK-1287), so it meets the same caps and is
+ * refused alike, or all but alike (the copy is a few bytes and nodes more), and
+ * the line sends nobody anywhere: there is no other way to take the page away.
+ * The line is the preview's: a refused download itself says nothing at click
+ * time (follow-up F4 in the TASK-1287 plan).
  */
-export const HTML_TOO_LARGE_BODY = 'This page is too large to preview here. Download it instead.';
+export const HTML_TOO_LARGE_BODY = 'This page is too large to preview or download here.';
 
 /**
  * The third, for a page that was turned away without being looked at (the worker
@@ -249,7 +386,7 @@ export const HTML_TOO_LARGE_BODY = 'This page is too large to preview here. Down
 export const HTML_TRY_AGAIN_BODY = "AX can't show this page right now. Try again in a moment.";
 
 /** Why a page was not served as HTML. The origin's own cap, the transform's reasons, and the worker's. */
-type RefusalCode = 'html_too_large' | PrepareRefusal | PoolRefusal;
+export type RefusalCode = 'html_too_large' | PrepareRefusal | PoolRefusal;
 
 /**
  * For each reason: which line the viewer is told, and how long the refusal is
@@ -314,7 +451,8 @@ class HtmlRefusal extends Error {
   }
 }
 
-type PreparedHtml = { html: Buffer } | { refusal: RefusalCode };
+/** A page made safe to serve (UTF-8), or why it was not. */
+export type PreparedHtml = { html: Buffer } | { refusal: RefusalCode };
 
 /**
  * The text of an HTML page's bytes, as a browser reads it for `charset=utf-8`:
@@ -326,6 +464,181 @@ function decodePage(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
   return new TextDecoder().decode(bytes);
+}
+
+/** A page as the memory sees it: its bytes, and (optional) the content hash that names them for the cache. */
+export interface PageBytes {
+  bytes: Uint8Array;
+  contentKey?: string;
+}
+
+/**
+ * Which form of a page to prepare. `'view'`: the page as the content origin serves it to a frame. `'download'`: the
+ * page behind DOWNLOAD_PAGE_PREFIX, the inner document of its download copy (`downloadCopy`). Each form is cached,
+ * and its refusals remembered, under a key of its own.
+ */
+export type HtmlForm = 'view' | 'download';
+
+/**
+ * The prepared-page memory: what prepares pages, the pages it prepared, the refusals kept beside them, and the pages
+ * being prepared now. A page is prepared once per form and content key, wherever it is asked for.
+ */
+export interface HtmlPages {
+  prepare(page: PageBytes, form: HtmlForm): Promise<PreparedHtml>;
+  /** Closes the preparer if this memory made it; a given one stays the caller's. */
+  close(): Promise<void>;
+}
+
+export interface HtmlPagesOptions {
+  /**
+   * What prepares HTML pages. Default: a worker process of its own, closed with the memory, so a page that costs the
+   * transform seconds, or all of its memory, costs them there and not on the thread that serves every request, and a
+   * page that needs more memory than the worker is given ends the worker and nothing else. A test can pass its own
+   * (which it then closes itself).
+   */
+  preparer?: HtmlPreparer;
+  /** Where a worker fault is logged (`artifacts_content_origin_worker_failed`). Defaults to stderr. */
+  logger?: Logger;
+  /**
+   * Bounds of the prepared-HTML cache, and of the refusals kept beside it. A knob
+   * for tests: a byte bound is only visible with pages that add up to it (the real
+   * one is 32 MiB), and the clock the minute `worker_timeout` is remembered for is
+   * measured on is something a test has to be able to move.
+   */
+  cache?: { maxEntries?: number; maxBytes?: number; maxRefusals?: number; now?: () => number };
+}
+
+export function createHtmlPages(o: HtmlPagesOptions = {}): HtmlPages {
+  // A fault of the worker that prepares pages (it crashed, it could not start), not of a page: an error, with
+  // the codes of the failure and nothing else. What the viewer gets for it is the page's refusal. The one that is
+  // not an error is the pool's own design at work: a page that needs more heap than the worker has ends it at the
+  // limit (V8 aborts it), the pool says so, and the refusal that goes with it is a warning like every other. Any
+  // page can do that, so an error line for it would let a page make an alert page someone. The pool says which
+  // (`faultSeverity`); a fault that says nothing is an error.
+  const logWorkerFault = (err: unknown): void => {
+    const fields = { ...faultLogFields(err) };
+    const level = faultSeverity(err);
+    if (o.logger !== undefined) o.logger[level]('artifacts_content_origin_worker_failed', fields);
+    else process.stderr.write(`[ax/attachments] content origin html worker ${level === 'warn' ? 'aborted' : 'failed'} ${JSON.stringify(fields)}\n`);
+  };
+  const ownsPreparer = o.preparer === undefined;
+  const preparer = o.preparer ?? createHtmlPreparer({ onFault: logWorkerFault });
+
+  // Keyed by content hash: the same bytes always prepare the same way, so no
+  // version or artifact id is needed (and none can be stale). Pages and refusals
+  // are kept apart. A refusal is remembered (so a hostile page can't be retried
+  // to burn the worker's time, whatever its size or the reason: out of time, out
+  // of memory, too deep) but in a place of its own, much bigger, because a
+  // refusal costs nothing against the byte bound and must never push a page
+  // someone is reading out of the sixteen. Map order is recency: a hit is
+  // re-inserted last, the oldest goes first.
+  const htmlCache = new Map<string, PreparedHtml>();
+  let htmlCacheBytes = 0;
+  const refusals = new Map<string, { code: RefusalCode; until: number }>();
+  const maxEntries = o.cache?.maxEntries ?? HTML_CACHE_MAX_ENTRIES;
+  const maxBytes = o.cache?.maxBytes ?? HTML_CACHE_MAX_BYTES;
+  const maxRefusals = o.cache?.maxRefusals ?? REFUSALS_MAX_ENTRIES;
+  // A monotonic clock: the minute a refusal is remembered for is not moved by the system clock being set.
+  const now = o.cache?.now ?? ((): number => performance.now());
+  const cost = (p: PreparedHtml): number => ('html' in p ? p.html.byteLength : 0);
+  /** Pages being prepared now, by key: a view of the same bytes while one is going waits for it, and does not start another. */
+  const preparing = new Map<string, Promise<PreparedHtml>>();
+
+  /** Only after a miss, and only by the one view preparing that key (`preparing`), so the key is not in either place already. */
+  function remember(key: string, out: PreparedHtml): void {
+    if ('refusal' in out) {
+      const how = REFUSALS[out.refusal].remembered;
+      if (how === 'never') return;
+      refusals.set(key, { code: out.refusal, until: how === 'always' ? Infinity : now() + BRIEFLY_MS });
+      for (const oldest of refusals.keys()) {
+        if (refusals.size <= maxRefusals) break;
+        refusals.delete(oldest);
+      }
+      return;
+    }
+    if (cost(out) > maxBytes) return;
+    htmlCache.set(key, out);
+    htmlCacheBytes += cost(out);
+    for (const [k, v] of htmlCache) {
+      if (htmlCache.size <= maxEntries && htmlCacheBytes <= maxBytes) break;
+      htmlCache.delete(k);
+      htmlCacheBytes -= cost(v);
+    }
+  }
+
+  /** What is remembered of a key: its page, or its refusal if it has not run out. */
+  function recall(key: string): PreparedHtml | undefined {
+    const page = htmlCache.get(key);
+    if (page !== undefined) {
+      htmlCache.delete(key);
+      htmlCache.set(key, page);
+      return page;
+    }
+    const known = refusals.get(key);
+    if (known === undefined) return undefined;
+    refusals.delete(key);
+    if (known.until <= now()) return undefined;
+    refusals.set(key, known);
+    return { refusal: known.code };
+  }
+
+  async function prepareFresh(page: PageBytes, form: HtmlForm): Promise<PreparedHtml> {
+    // The cap is on the page as it is stored, whichever the form: the prefix of a download is a few hundred bytes of ours.
+    if (page.bytes.byteLength > MAX_HTML_TRANSFORM_BYTES) return { refusal: 'html_too_large' };
+    const text = decodePage(page.bytes);
+    const prepared = await preparer.prepare(form === 'download' ? DOWNLOAD_PAGE_PREFIX + text : text);
+    if (!prepared.ok) return { refusal: prepared.reason };
+    // The worker handed its buffer over: this is a view of it, not a copy.
+    return { html: Buffer.from(prepared.bytes.buffer, prepared.bytes.byteOffset, prepared.bytes.byteLength) };
+  }
+
+  async function prepareHtml(page: PageBytes, form: HtmlForm): Promise<PreparedHtml> {
+    // Each form under its own key: a download never answers for a view, nor a view for a download (a content key is a
+    // bare sha256, so it never starts `download:`).
+    const key = page.contentKey === undefined ? undefined : form === 'download' ? `download:${page.contentKey}` : page.contentKey;
+    if (key === undefined) return prepareFresh(page, form);
+    const hit = recall(key);
+    if (hit !== undefined) return hit;
+    let pending = preparing.get(key);
+    if (pending === undefined) {
+      pending = prepareFresh(page, form)
+        .then((out) => {
+          remember(key, out);
+          return out;
+        })
+        .finally(() => preparing.delete(key));
+      preparing.set(key, pending);
+    }
+    return pending;
+  }
+
+  return {
+    prepare: (page, form) => prepareHtml(page, form),
+    close: async () => {
+      if (ownsPreparer) await preparer.close();
+    },
+  };
+}
+
+/**
+ * An artifact page's download copy, or why there is none. `kind` says whose the refusal is: `'page'` for a reason
+ * remembered at all, for good or for a minute (asking again while it is remembered gets the same answer, so waiting
+ * on it is no use), `'moment'` only for one about the moment and never remembered (the host busy, a worker that can't
+ * be started): asking again may work.
+ */
+export type DownloadCopy = { ok: true; bytes: Buffer } | { ok: false; refusal: RefusalCode; kind: 'page' | 'moment' };
+
+/**
+ * The one definition of an artifact page's download form (TASK-1287): `/d/` and `artifacts:read` both come here. A
+ * page that can't be made into a copy is refused, never handed out as it was: its size and its refusal are the
+ * author's to choose.
+ */
+export async function downloadCopy(pages: HtmlPages, page: PageBytes & { filename: string }): Promise<DownloadCopy> {
+  const prepared = await pages.prepare(page, 'download');
+  if ('refusal' in prepared) {
+    return { ok: false, refusal: prepared.refusal, kind: REFUSALS[prepared.refusal].remembered === 'never' ? 'moment' : 'page' };
+  }
+  return { ok: true, bytes: downloadPage(prepared.html, page.filename) };
 }
 
 /** An origin, and nothing that could end the CSP directive or the header: no path, quote, `;`, `,` or space. */
@@ -413,6 +726,10 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
   if (o.publicOrigin !== undefined && !ORIGIN_RE.test(o.publicOrigin.replace(/\/$/, ''))) {
     throw new Error('content origin: publicOrigin must be a bare origin (scheme://host[:port])');
   }
+  if (o.htmlPages !== undefined && (o.htmlPreparer !== undefined || o.htmlCache !== undefined)) {
+    const other = o.htmlPreparer !== undefined ? 'htmlPreparer' : 'htmlCache';
+    throw new Error(`content origin: htmlPages and ${other} are exclusive (a page memory brings its own; give ${other} to createHtmlPages)`);
+  }
   const csp = htmlCsp(o.frameAncestors);
 
   const logFailure = (route: Route | '*', status: number, err: unknown): void => {
@@ -422,112 +739,25 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
   };
 
   // A refusal of a page is the origin's answer, not a fault: a warning with the
-  // reason code, never the error level an alert would page on. Route and a
-  // fixed code only: nothing of the path, the token or the page.
-  const logRefusal = (route: Route, refusal: HtmlRefusal): void => {
-    const fields = { route, status: 422, ...faultLogFields(refusal) };
+  // reason code, never the error level an alert would page on. Route, the status
+  // it was answered with (a view's 422, a download's 204) and a fixed code only:
+  // nothing of the path, the token or the page.
+  const logRefusal = (route: Route, status: 204 | 422, refusal: HtmlRefusal): void => {
+    const fields = { route, status, ...faultLogFields(refusal) };
     if (o.logger !== undefined) o.logger.warn('artifacts_content_origin_refused', fields);
-    else process.stderr.write(`[ax/attachments] content origin ${route} 422 ${JSON.stringify(fields)}\n`);
+    else process.stderr.write(`[ax/attachments] content origin ${route} ${status} ${JSON.stringify(fields)}\n`);
   };
 
-  // A fault of the worker that prepares pages (it crashed, it could not start), not of a page: an error, with
-  // the codes of the failure and nothing else. What the viewer gets for it is the refusal below. The one that is
-  // not an error is the pool's own design at work: a page that needs more heap than the worker has ends it at the
-  // limit (V8 aborts it), the pool says so, and the refusal that goes with it is a warning like every other. Any
-  // page can do that, so an error line for it would let a page make an alert page someone. The pool says which
-  // (`faultSeverity`); a fault that says nothing is an error.
-  const logWorkerFault = (err: unknown): void => {
-    const fields = { ...faultLogFields(err) };
-    const level = faultSeverity(err);
-    if (o.logger !== undefined) o.logger[level]('artifacts_content_origin_worker_failed', fields);
-    else process.stderr.write(`[ax/attachments] content origin html worker ${level === 'warn' ? 'aborted' : 'failed'} ${JSON.stringify(fields)}\n`);
-  };
-  const ownsPreparer = o.htmlPreparer === undefined;
-  const preparer = o.htmlPreparer ?? createHtmlPreparer({ onFault: logWorkerFault });
-
-  // Keyed by content hash: the same bytes always prepare the same way, so no
-  // version or artifact id is needed (and none can be stale). Pages and refusals
-  // are kept apart. A refusal is remembered (so a hostile page can't be retried
-  // to burn the worker's time, whatever its size or the reason: out of time, out
-  // of memory, too deep) but in a place of its own, much bigger, because a
-  // refusal costs nothing against the byte bound and must never push a page
-  // someone is reading out of the sixteen. Map order is recency: a hit is
-  // re-inserted last, the oldest goes first.
-  const htmlCache = new Map<string, PreparedHtml>();
-  let htmlCacheBytes = 0;
-  const refusals = new Map<string, { code: RefusalCode; until: number }>();
-  const maxEntries = o.htmlCache?.maxEntries ?? HTML_CACHE_MAX_ENTRIES;
-  const maxBytes = o.htmlCache?.maxBytes ?? HTML_CACHE_MAX_BYTES;
-  const maxRefusals = o.htmlCache?.maxRefusals ?? REFUSALS_MAX_ENTRIES;
-  // A monotonic clock: the minute a refusal is remembered for is not moved by the system clock being set.
-  const now = o.htmlCache?.now ?? ((): number => performance.now());
-  const cost = (p: PreparedHtml): number => ('html' in p ? p.html.byteLength : 0);
-  /** Pages being prepared now, by key: a view of the same bytes while one is going waits for it, and does not start another. */
-  const preparing = new Map<string, Promise<PreparedHtml>>();
-
-  /** Only after a miss, and only by the one view preparing that key (`preparing`), so the key is not in either place already. */
-  function remember(key: string, out: PreparedHtml): void {
-    if ('refusal' in out) {
-      const how = REFUSALS[out.refusal].remembered;
-      if (how === 'never') return;
-      refusals.set(key, { code: out.refusal, until: how === 'always' ? Infinity : now() + BRIEFLY_MS });
-      for (const oldest of refusals.keys()) {
-        if (refusals.size <= maxRefusals) break;
-        refusals.delete(oldest);
-      }
-      return;
-    }
-    if (cost(out) > maxBytes) return;
-    htmlCache.set(key, out);
-    htmlCacheBytes += cost(out);
-    for (const [k, v] of htmlCache) {
-      if (htmlCache.size <= maxEntries && htmlCacheBytes <= maxBytes) break;
-      htmlCache.delete(k);
-      htmlCacheBytes -= cost(v);
-    }
-  }
-
-  /** What is remembered of a key: its page, or its refusal if it has not run out. */
-  function recall(key: string): PreparedHtml | undefined {
-    const page = htmlCache.get(key);
-    if (page !== undefined) {
-      htmlCache.delete(key);
-      htmlCache.set(key, page);
-      return page;
-    }
-    const known = refusals.get(key);
-    if (known === undefined) return undefined;
-    refusals.delete(key);
-    if (known.until <= now()) return undefined;
-    refusals.set(key, known);
-    return { refusal: known.code };
-  }
-
-  async function prepareFresh(served: ServedArtifact): Promise<PreparedHtml> {
-    if (served.bytes.byteLength > MAX_HTML_TRANSFORM_BYTES) return { refusal: 'html_too_large' };
-    const prepared = await preparer.prepare(decodePage(served.bytes));
-    if (!prepared.ok) return { refusal: prepared.reason };
-    // The worker handed its buffer over: this is a view of it, not a copy.
-    return { html: Buffer.from(prepared.bytes.buffer, prepared.bytes.byteOffset, prepared.bytes.byteLength) };
-  }
-
-  async function prepareHtml(served: ServedArtifact): Promise<PreparedHtml> {
-    const key = served.contentKey;
-    if (key === undefined) return prepareFresh(served);
-    const hit = recall(key);
-    if (hit !== undefined) return hit;
-    let pending = preparing.get(key);
-    if (pending === undefined) {
-      pending = prepareFresh(served)
-        .then((out) => {
-          remember(key, out);
-          return out;
-        })
-        .finally(() => preparing.delete(key));
-      preparing.set(key, pending);
-    }
-    return pending;
-  }
+  // The prepared-page memory. One the caller shares (the plugin's) is the caller's to close; otherwise the origin
+  // makes its own, of the preparer and bounds it was given, and closes it with itself.
+  const ownsPages = o.htmlPages === undefined;
+  const pages =
+    o.htmlPages ??
+    createHtmlPages({
+      ...(o.htmlPreparer !== undefined ? { preparer: o.htmlPreparer } : {}),
+      ...(o.logger !== undefined ? { logger: o.logger } : {}),
+      ...(o.htmlCache !== undefined ? { cache: o.htmlCache } : {}),
+    });
 
   /**
    * This origin's URL, as minted URLs name it: what the wrapper page's `frame-src` allows. Set once the
@@ -561,6 +791,25 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
     if (served === null) return notFound(res);
 
     if (purpose === 'download') {
+      let body: Uint8Array = served.bytes;
+      if (served.preview === 'html') {
+        // A web page downloads as its guard-page copy (TASK-1287), the one definition `artifacts:read` uses too.
+        const copy = await downloadCopy(pages, served);
+        if (!copy.ok) {
+          logRefusal(matched.route, 204, new HtmlRefusal(copy.refusal));
+          // Never the page's bytes (its size and its refusal are the author's to choose), and never a 4xx: the app
+          // saves with a cross-site link click, and for any non-2xx Chromium replaces the app's tab with an error page
+          // (measured, TASK-1287). A 204 saves nothing and leaves the tab where it is in Chromium, Firefox and WebKit;
+          // with a Content-Disposition WebKit reports a saved file, so it has none, and no Content-Length either: a
+          // 204 has no body. So it says nothing at click time: no file, no line, and the preview may well have shown
+          // the page (a copy can be refused where the preview was not). Telling the person is follow-up F4 in the
+          // TASK-1287 plan; until then the reason is in the log alone.
+          res.writeHead(204, BASE_HEADERS);
+          res.end();
+          return;
+        }
+        body = copy.bytes;
+      }
       const filename = sanitizeContentDispositionFilename(served.filename);
       send(
         res,
@@ -570,7 +819,7 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
           'content-disposition': `attachment; filename="${filename}"`,
           'content-security-policy': DOWNLOAD_CSP,
         },
-        served.bytes,
+        body,
       );
       return;
     }
@@ -602,9 +851,9 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
         );
         return;
       }
-      const prepared = await prepareHtml(served);
+      const prepared = await pages.prepare(served, 'view');
       if ('refusal' in prepared) {
-        logRefusal(matched.route, new HtmlRefusal(prepared.refusal));
+        logRefusal(matched.route, 422, new HtmlRefusal(prepared.refusal));
         // The download CSP (no script, sandboxed) though the body is plain text: belt and braces.
         sendText(res, 422, REFUSAL_BODIES[REFUSALS[prepared.refusal].line], {
           'content-security-policy': DOWNLOAD_CSP,
@@ -697,7 +946,7 @@ export async function startContentOrigin(o: ContentOriginOptions): Promise<Conte
         srv.close(() => resolve());
         srv.closeAllConnections();
       });
-      if (ownsPreparer) await preparer.close();
+      if (ownsPages) await pages.close();
     },
   };
 }

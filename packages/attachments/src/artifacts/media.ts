@@ -101,11 +101,58 @@ export function describeMediaType(mediaType: string): {
 }
 
 /**
+ * The extensions a file of a type we don't know keeps (see downloadFilename),
+ * lowercase: `.bin` itself, and what people open with a media player, a slide
+ * format that can't hold macros (pptm can), or an editor or a data tool.
+ * Nothing here runs script or macros when it is opened. Keep it that way:
+ * anything else is `.bin`. That includes archives (zip, tar, gz...): opening
+ * one extracts files the agent named and wrote, an `.html`, a `.command` or an
+ * app among them, and Safari opens a downloaded zip by itself. It includes
+ * notebooks (ipynb) too: they carry HTML and script outputs, and not every
+ * viewer holds those back. A type that should keep its name for real belongs
+ * in TABLE, with a media type of its own.
+ *
+ * "Inert" means no script and no macros, not "never reaches the network": a
+ * .mov, an .mp4 or a .pptx can name remote content that its player or viewer
+ * fetches when it is opened, the same reach a .pdf or a .docx has (and those
+ * keep their names already).
+ */
+const INERT_EXTENSIONS: ReadonlySet<string> = new Set([
+  'bin',
+  'pptx',
+  'mp4',
+  'm4a',
+  'mp3',
+  'wav',
+  'ogg',
+  'webm',
+  'mov',
+  'go',
+  'rs',
+  'parquet',
+]);
+
+/**
  * The name a download is saved under: the title, plus the extension unless
  * the title already ends with it (any case).
+ *
+ * A type we don't know (`application/octet-stream`) has no extension of ours,
+ * so the title alone would name the file, and the title is the agent's to
+ * choose. So is any extension it ends in, and a file system opens a file by
+ * its extension: `Q3 report.html` would run from disk as the agent wrote it,
+ * past the guard-page copy an HTML artifact downloads as (TASK-1287), and
+ * `.hta`, `.url` or `.exe` would do worse. A list of the dangerous ones is
+ * never complete, so a title that ends in any extension gets `.bin` (default
+ * deny), unless it is one of the few in INERT_EXTENSIONS. An extension is what
+ * follows the last dot, if it is not empty and holds no space or slash. The
+ * name is read as a file system keeps it: in any case, and without the
+ * trailing dots and spaces Windows, and a browser saving the file, drop.
  */
 export function downloadFilename(title: string, extension: string): string {
-  if (extension === '') return title;
+  if (extension === '') {
+    const named = /\.([^./\s]+)$/.exec(title.replace(/[.\s]+$/, ''))?.[1];
+    return named === undefined || INERT_EXTENSIONS.has(named.toLowerCase()) ? title : `${title}.bin`;
+  }
   const suffix = `.${extension.toLowerCase()}`;
   if (title.toLowerCase().endsWith(suffix)) return title;
   return `${title}${suffix}`;

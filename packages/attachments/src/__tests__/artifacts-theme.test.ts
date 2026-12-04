@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { startContentOrigin, type ServedArtifact } from '../artifacts/content-origin.js';
 import { ARTIFACT_PALETTE, injectTheme, themeStyleElement, type ArtifactTheme } from '../artifacts/theme.js';
 import { signViewToken, verifyViewToken } from '../artifacts/view-token.js';
+import { expectDownloadCopy } from './download-copy-reader.js';
 import { AS_FRAME } from './frame-request.js';
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -184,8 +185,17 @@ describe('content origin', () => {
     expect(body).toContain('hi');
   });
 
-  it('a download is never changed, theme or not', async () => {
+  it('a download is the page\'s guard-page copy (TASK-1287), and a theme is never applied to it', async () => {
     const url = await start();
-    expect(await (await fetch(`${url}/d/${tokenFor('download', 'dark')}`)).text()).toBe(PAGE);
+    const download = async (theme?: ArtifactTheme): Promise<Uint8Array> => {
+      const r = await fetch(`${url}/d/${tokenFor('download', theme)}`);
+      expect(r.status).toBe(200);
+      return new Uint8Array(await r.arrayBuffer());
+    };
+    const themed = await download('dark');
+    expect(expectDownloadCopy(themed)).toContain('<title>t</title></head><body>hi</body>');
+    expect(dec(themed)).not.toContain('--ax-');
+    expect(dec(themed)).not.toContain(themeStyleElement('dark'));
+    expect(Buffer.from(themed).equals(Buffer.from(await download()))).toBe(true);
   });
 });

@@ -1,12 +1,15 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { PluginError, type HookBus } from '@ax/core';
+import { makeAgentContext, PluginError, type AgentContext, type HookBus } from '@ax/core';
 import {
   ARTIFACTS_ZIP_MAX_BYTES,
   ARTIFACTS_ZIP_MAX_CONCURRENT,
   ARTIFACTS_ZIP_MAX_ENTRIES,
   ARTIFACT_TEXT_PREVIEW_MAX_BYTES,
   artifactRoutes,
+  HTML_COPY_MAX_PAGE_BYTES,
+  HTML_COPY_PAGE_BYTES,
+  HTML_COPY_SIZE_FACTOR,
   createArtifactsRouteHandlers,
   registerArtifactsRoutes,
 } from '../../server/routes-artifacts.js';
@@ -42,10 +45,34 @@ interface Captured {
   json?: unknown;
   body?: Buffer;
   ended: boolean;
+  /** What `bodyStream` was handed: the length it promised and the bytes it got before the source ended or failed. */
+  stream?: { contentLength: number; text: string };
 }
-function mkRes(): { res: RouteResponse; got: Captured } {
+type StreamingRes = RouteResponse & {
+  bodyStream(source: AsyncIterable<Uint8Array>, opts: { contentLength: number }): Promise<void>;
+};
+/**
+ * A response that records what it is sent. `bodyStream` drains its source and
+ * fails as `@ax/http-server`'s does (`source-failed`, the cause attached), or
+ * with what `streamFail` makes of the cause.
+ */
+function mkRes(streamFail?: (cause: unknown) => unknown): { res: StreamingRes; got: Captured } {
   const got: Captured = { status: 0, headers: {}, ended: false };
-  const res: RouteResponse = {
+  const res: StreamingRes = {
+    async bodyStream(source, opts) {
+      const bytes: number[] = [];
+      const seen = { contentLength: opts.contentLength, text: '' };
+      got.stream = seen;
+      try {
+        for await (const chunk of source) bytes.push(...chunk);
+      } catch (cause) {
+        throw streamFail !== undefined
+          ? streamFail(cause)
+          : Object.assign(new Error('the body source failed', { cause }), { code: 'source-failed' });
+      } finally {
+        seen.text = Buffer.from(bytes).toString('utf8');
+      }
+    },
     status(n) {
       got.status = n;
       return res;
@@ -477,8 +504,12 @@ describe('Download all', () => {
       'x-content-type-options': 'nosniff',
       'cache-control': 'private, no-store',
     });
-    // The current version: read by id with no version.
-    expect(read.mock.calls.map(([i]) => i)).toEqual([{ artifactId: 'a1' }, { artifactId: 'a2' }, { artifactId: 'a3' }]);
+    // The current version: read by id with no version, as its download form (TASK-1287).
+    expect(read.mock.calls.map(([i]) => i)).toEqual([
+      { artifactId: 'a1', purpose: 'download' },
+      { artifactId: 'a2', purpose: 'download' },
+      { artifactId: 'a3', purpose: 'download' },
+    ]);
     expect(resolve).toHaveBeenCalledWith({ agentId: 'agent-1', userId: 'u1' });
     expect(zipEntries(got.body!)).toEqual([
       { name: 'Report.pdf', data: 'one' },
@@ -529,6 +560,207 @@ describe('Download all', () => {
     }
   });
 
+  interface Logged {
+    event: string;
+    fields: Record<string, unknown> | undefined;
+  }
+
+  /** An init ctx whose logger records `info`, `warn` and `error` calls. */
+  function warnCtx(): { ctx: AgentContext; infos: Logged[]; warns: Logged[]; errors: string[] } {
+    const infos: Logged[] = [];
+    const warns: Logged[] = [];
+    const errors: string[] = [];
+    const logger = {
+      debug: () => {},
+      info: (event: string, fields?: Record<string, unknown>) => {
+        infos.push({ event, fields });
+      },
+      warn: (event: string, fields?: Record<string, unknown>) => {
+        warns.push({ event, fields });
+      },
+      error: (event: string) => {
+        errors.push(event);
+      },
+      child: () => logger,
+    };
+    return { ctx: makeAgentContext({ sessionId: 'init', agentId: 'test', userId: 'system', logger }), infos, warns, errors };
+  }
+
+  /**
+   * A bus whose read answers per id: bytes (after `busyFor` answers of `unavailable`, if given), or a PluginError code
+   * to throw every time.
+   */
+  function mixedBus(
+    reads: Record<string, { filename: string; text: string; busyFor?: number; preview?: string } | { throws: string }>,
+  ) {
+    const asked = new Map<string, number>();
+    const read = vi.fn((input: unknown) => {
+      const id = (input as { artifactId: string }).artifactId;
+      const r = reads[id]!;
+      const n = (asked.get(id) ?? 0) + 1;
+      asked.set(id, n);
+      if ('throws' in r) {
+        throw new PluginError({ code: r.throws, plugin: '@ax/attachments', message: 'secret title and path' });
+      }
+      if (n <= (r.busyFor ?? 0)) {
+        throw new PluginError({ code: 'unavailable', plugin: '@ax/attachments', message: 'secret title and path' });
+      }
+      return readOut(new TextEncoder().encode(r.text), { filename: r.filename });
+    });
+    const { bus } = fakeBus({
+      ...AUTH_OK,
+      'artifacts:list': () => ({
+        artifacts: Object.entries(reads).map(([id, r]) =>
+          summary({ artifactId: id, ...('preview' in r && r.preview !== undefined ? { preview: r.preview } : {}) }),
+        ),
+      }),
+      'artifacts:read': read,
+      'agents:resolve': () => ({ agent: { id: 'agent-1', displayName: 'Ada' } }),
+    });
+    return { bus, read };
+  }
+
+  it('asks for the download form of every entry, and the text preview asks for none', async () => {
+    const { bus, read } = mixedBus({ a1: { filename: 'p.html', text: '<p>' }, a2: { filename: 'n.txt', text: 'n' } });
+    const { res } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: mkInitCtx().ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    expect(read.mock.calls.map(([i]) => i)).toEqual([
+      { artifactId: 'a1', purpose: 'download' },
+      { artifactId: 'a2', purpose: 'download' },
+    ]);
+    // The text route's read carries no purpose (a preview wants the stored bytes).
+    const textRead = vi.fn((_input: unknown) => readOut(new TextEncoder().encode('# Hi'), { preview: 'markdown' }));
+    const { bus: textBus } = fakeBus({ ...AUTH_OK, 'artifacts:read': textRead });
+    const { res: res2 } = mkRes();
+    await createArtifactsRouteHandlers({ bus: textBus, initCtx: mkInitCtx().ctx }).text(
+      mkReq({ artifactId: 'art-1', version: '3' }),
+      res2,
+    );
+    expect(textRead.mock.calls[0]).toEqual([{ artifactId: 'art-1', version: 3 }]);
+  });
+
+  it('leaves out an entry whose page cannot be copied (refused), keeps the rest, and logs no id or title', async () => {
+    const { bus } = mixedBus({
+      a1: { filename: 'Keep.txt', text: 'k' },
+      bad: { throws: 'refused' },
+      a3: { filename: 'Also.txt', text: 'a' },
+    });
+    const { ctx, warns, errors } = warnCtx();
+    const { res, got } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    expect(got.status).toBe(200);
+    expect(zipEntries(got.body!)).toEqual([
+      { name: 'Keep.txt', data: 'k' },
+      { name: 'Also.txt', data: 'a' },
+    ]);
+    expect(warns).toEqual([{ event: 'artifacts_bundle_left_out', fields: { hook: 'artifacts:read', code: 'refused' } }]);
+    expect(errors).toEqual([]);
+  });
+
+  // A page turned away for the moment (`unavailable`: the host is busy making page copies) fails the bundle at once.
+  // It is not waited for: a bundle that slept would hold one of the host's ARTIFACTS_ZIP_MAX_CONCURRENT slots while it
+  // did, so two of them could hold Download all up for everyone (TASK-1287 review). The person asks again, and the
+  // bundle they get is complete.
+  it('an entry turned away for the moment (unavailable) fails the bundle at once with a 503 and no zip: asked for once, never waited for', async () => {
+    const { bus, read } = mixedBus({
+      a1: { filename: 'Keep.txt', text: 'k' },
+      'art-busy': { filename: 'Busy.txt', text: 'b', busyFor: 1 },
+      a3: { filename: 'Also.txt', text: 'a' },
+    });
+    const { ctx, warns, errors } = warnCtx();
+    const h = createArtifactsRouteHandlers({ bus, initCtx: ctx });
+    const { res, got } = mkRes();
+    await h.downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    // The click already went to the browser's own download, so the refusal goes out torn (TASK-1287 review): its
+    // status, then a body cut short, which a browser fails rather than saves as a file.
+    expect({ status: got.status, json: got.json, zip: got.body, cache: got.headers['cache-control'] }).toEqual({
+      status: 503,
+      json: undefined,
+      zip: undefined,
+      cache: 'private, no-store',
+    });
+    expectTorn(got, { error: 'busy', message: "We couldn't bundle everything just now — try again in a moment." });
+    // The busy page is asked for once, and nothing after it is.
+    expect(read.mock.calls.map(([i]) => (i as { artifactId: string }).artifactId)).toEqual(['a1', 'art-busy']);
+    expect(warns).toEqual([{ event: 'artifacts_bundle_unavailable', fields: { hook: 'artifacts:read', code: 'unavailable' } }]);
+    expect(JSON.stringify(warns)).not.toMatch(/art-busy|Busy|Keep|secret/);
+    expect(errors).toEqual([]);
+
+    // The bundle's slot is let go: the same person asking again at once is not told to wait (429), and gets everything.
+    const again = mkRes();
+    await h.downloadAll(mkReq({ agentId: 'agent-1' }), again.res);
+    expect(again.got.status).toBe(200);
+    expect(zipEntries(again.got.body!)).toEqual([
+      { name: 'Keep.txt', data: 'k' },
+      { name: 'Busy.txt', data: 'b' },
+      { name: 'Also.txt', data: 'a' },
+    ]);
+  });
+
+  /** A torn refusal: the JSON type, the promised length of the whole body, and all of it but the last byte. */
+  function expectTorn(got: Captured, body: unknown): void {
+    const whole = JSON.stringify(body);
+    expect(got.headers['content-type']).toBe('application/json; charset=utf-8');
+    expect(got.stream).toEqual({ contentLength: Buffer.byteLength(whole), text: whole.slice(0, -1) });
+  }
+
+  // The list's sizes are the stored ones, and an HTML page goes in as its guard-page copy, which can grow past what
+  // the list allows for (quote-heavy text, up to ~6× plus the shell); an entry can also have been re-published
+  // bigger since the list. So the real bytes can pass the cap with no race needed, and the log says so (TASK-1287).
+  it('an entry whose real bytes pass the cap mid-bundle (an HTML copy past the factor) is a torn 413 and a codes-only warn', async () => {
+    const { bus, read } = mixedBus({
+      a1: { filename: 'Keep.txt', text: 'k' },
+      big: { filename: 'Big.html', text: '', preview: 'html' },
+    });
+    read.mockImplementation((input: unknown) =>
+      (input as { artifactId: string }).artifactId === 'big'
+        ? readOut(new Uint8Array(ARTIFACTS_ZIP_MAX_BYTES), { filename: 'Big.html' })
+        : readOut(new TextEncoder().encode('k'), { filename: 'Keep.txt' }),
+    );
+    const { ctx, warns, errors } = warnCtx();
+    const { res, got } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    expect({ status: got.status, json: got.json, zip: got.body }).toEqual({ status: 413, json: undefined, zip: undefined });
+    expectTorn(got, { error: 'too-large', message: "That's too much to bundle at once — download them one at a time." });
+    expect(warns).toEqual([{ event: 'artifacts_bundle_too_large', fields: { hook: 'artifacts:read', code: 'too-large' } }]);
+    expect(JSON.stringify(warns)).not.toMatch(/big|Big|Keep/);
+    expect(errors).toEqual([]);
+  });
+
+  it('an entry read that faults mid-bundle is a torn 500', async () => {
+    const { bus } = mixedBus({ a1: { filename: 'Keep.txt', text: 'k' }, bad: { throws: 'boom' } });
+    const { ctx, errors } = warnCtx();
+    const { res, got } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    expect({ status: got.status, json: got.json }).toEqual({ status: 500, json: undefined });
+    expectTorn(got, { error: 'internal' });
+    expect(errors).toEqual(['artifacts_route_failed']);
+  });
+
+  it('a torn refusal whose cut was not its own is said by codes (warn); a client that left or stalled is said at info', async () => {
+    const { bus } = mixedBus({ 'art-busy': { filename: 'Busy.txt', text: 'b', busyFor: 1 } });
+    const odd = warnCtx();
+    const plain = mkRes(() => new Error('plain'));
+    await createArtifactsRouteHandlers({ bus, initCtx: odd.ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), plain.res);
+    expect(odd.warns).toEqual([
+      { event: 'artifacts_bundle_unavailable', fields: { hook: 'artifacts:read', code: 'unavailable' } },
+      { event: 'artifacts_bundle_refusal_not_torn', fields: { status: 503, reason: 'busy', code: 'uncoded' } },
+    ]);
+    expect(odd.infos).toEqual([]);
+
+    for (const code of ['client-gone', 'client-stalled']) {
+      const { bus: bus2 } = mixedBus({ 'art-busy': { filename: 'Busy.txt', text: 'b', busyFor: 1 } });
+      const quiet = warnCtx();
+      const cut = mkRes(() => Object.assign(new Error('cut'), { code }));
+      await createArtifactsRouteHandlers({ bus: bus2, initCtx: quiet.ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), cut.res);
+      expect({ code, warns: quiet.warns.map((w) => w.event), infos: quiet.infos }).toEqual({
+        code,
+        warns: ['artifacts_bundle_unavailable'],
+        infos: [{ event: 'artifacts_bundle_refusal_not_torn', fields: { status: 503, reason: 'busy', code } }],
+      });
+    }
+  });
+
   const probeReq = (): RouteRequest => ({ ...mkReq({ agentId: 'agent-1' }), query: { probe: '1' } });
 
   it('?probe=1 answers 204 after the same list checks, building no zip', async () => {
@@ -555,6 +787,108 @@ describe('Download all', () => {
     });
   });
 
+  // An HTML page goes into the zip as its guard-page copy, which is bigger than the stored page: about 15.7 KB of
+  // shell on every copy (the frame guard, the prefix, the outer page) plus the page itself escaped, so 9 B → 15,674 B,
+  // 1.1 KB → 15×, 10.5 KB → 2.71×, 104 KB → 1.38×, 1 MiB → 1.24× (TASK-1287 review). The list counts each page at
+  // HTML_COPY_SIZE_FACTOR × its stored size + HTML_COPY_PAGE_BYTES. Without that, an agent near the cap got a probe
+  // "yes" and then the torn mid-bundle 413 on every try.
+  const TOO_LARGE = { error: 'too-large', message: "That's too much to bundle at once — download them one at a time." };
+  const html = (i: number, sizeBytes: number) => summary({ artifactId: `h${i}`, preview: 'html', sizeBytes });
+  const pages = (n: number, sizeBytes: number) => Array.from({ length: n }, (_, i) => html(i, sizeBytes));
+  const other = (sizeBytes: number) => summary({ artifactId: 'other', preview: 'text', sizeBytes });
+
+  async function expectListRefusal(artifacts: Array<ReturnType<typeof summary>>): Promise<void> {
+    for (const req of [mkReq({ agentId: 'agent-1' }), probeReq()]) {
+      const { bus, call } = downloadBus({ artifacts });
+      const { res, got } = mkRes();
+      await createArtifactsRouteHandlers({ bus, initCtx: mkInitCtx().ctx }).downloadAll(req, res);
+      expect({ status: got.status, body: got.json, stream: got.stream }).toEqual({ status: 413, body: TOO_LARGE, stream: undefined });
+      expect(call.mock.calls.map(([hook]) => hook)).toEqual(['auth:require-user', 'artifacts:list']);
+    }
+  }
+
+  async function probeStatus(artifacts: Array<ReturnType<typeof summary>>): Promise<number | undefined> {
+    const { bus } = downloadBus({ artifacts });
+    const { res, got } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: mkInitCtx().ctx }).downloadAll(probeReq(), res);
+    return got.status;
+  }
+
+  it('counts an HTML page at twice its stored size: a stored total under the cap is the JSON 413 if its pages ×2 pass it', async () => {
+    // 40 MiB of pages + 21 MiB of text is 61 MiB stored; counted, 80 MiB + 21 MiB passes 100 MiB before any shell.
+    await expectListRefusal([...pages(10, 4 * 1024 * 1024), other(21 * 1024 * 1024)]);
+  });
+
+  it('counts each HTML page’s fixed shell: many tiny pages that fit at ×2 are the JSON 413 once each adds HTML_COPY_PAGE_BYTES', async () => {
+    const n = 100;
+    const tiny = 1024;
+    // ×2 alone leaves 1 MiB spare; n shells (3.125 MiB) do not fit in it.
+    const rest = ARTIFACTS_ZIP_MAX_BYTES - n * tiny * HTML_COPY_SIZE_FACTOR - 1024 * 1024;
+    expect(n * HTML_COPY_PAGE_BYTES).toBeGreaterThan(1024 * 1024);
+    await expectListRefusal([...pages(n, tiny), other(rest)]);
+  });
+
+  it('a bundle counted exactly at the cap passes the list, a byte over does not, and only HTML is counted up', async () => {
+    const n = 10;
+    const page = 1024 * 1024;
+    const counted = n * (page * HTML_COPY_SIZE_FACTOR + HTML_COPY_PAGE_BYTES);
+    expect(await probeStatus([...pages(n, page), other(ARTIFACTS_ZIP_MAX_BYTES - counted)])).toBe(204);
+    expect(await probeStatus([...pages(n, page), other(ARTIFACTS_ZIP_MAX_BYTES - counted + 1)])).toBe(413);
+    expect(await probeStatus([other(ARTIFACTS_ZIP_MAX_BYTES)])).toBe(204);
+  });
+
+  // A page over the 4 MiB transform cap is never copied (@ax/attachments would refuse it, `html_too_large`), so the
+  // bundle leaves it out without reading it (next test). So it counts 0, not ×2.
+  it('an HTML page over HTML_COPY_MAX_PAGE_BYTES counts 0 (it is left out, not copied); one at the limit is counted', async () => {
+    expect(await probeStatus([html(0, 30 * 1024 * 1024), other(45 * 1024 * 1024)])).toBe(204);
+    const atLimit = HTML_COPY_MAX_PAGE_BYTES * HTML_COPY_SIZE_FACTOR + HTML_COPY_PAGE_BYTES;
+    const rest = ARTIFACTS_ZIP_MAX_BYTES - atLimit + 1;
+    expect(await probeStatus([html(0, HTML_COPY_MAX_PAGE_BYTES), other(rest)])).toBe(413);
+    expect(await probeStatus([html(0, HTML_COPY_MAX_PAGE_BYTES + 1), other(rest)])).toBe(204);
+  });
+
+  // Counting such a page 0 is only true if it is never read either: `artifacts:read` loads the whole blob before the
+  // copy step refuses it on size, so a list of huge pages would otherwise make one bundle read gigabytes for a zip
+  // that holds none of them (TASK-1287 review).
+  it('leaves an HTML page over HTML_COPY_MAX_PAGE_BYTES out WITHOUT reading it, logged with its code', async () => {
+    const n = 3;
+    const huge = Array.from({ length: n }, (_, i) => html(i, 100 * 1024 * 1024));
+    const { bus, read } = downloadBus({ artifacts: [...huge, other(1)] });
+    read.mockImplementation(() => readOut(new TextEncoder().encode('k'), { filename: 'Keep.txt' }));
+    const { ctx, warns, errors } = warnCtx();
+    const { res, got } = mkRes();
+    await createArtifactsRouteHandlers({ bus, initCtx: ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+    expect(got.status).toBe(200);
+    expect(zipEntries(got.body!)).toEqual([{ name: 'Keep.txt', data: 'k' }]);
+    // The line doing the work: had the huge pages been read (and refused, as the real hook does), the zip, warns and
+    // errors could look the same; only the reads tell the bundle skipped them.
+    expect(read.mock.calls.map(([i]) => (i as { artifactId: string }).artifactId)).toEqual(['other']);
+    expect(warns).toEqual(
+      Array.from({ length: n }, () => ({ event: 'artifacts_bundle_left_out', fields: { code: 'html_too_large' } })),
+    );
+    expect(errors).toEqual([]);
+  });
+
+  // The zip buffer is sized from what the list counted, not the stored sizes, so a copy within that count goes in
+  // without the buffer doubling (and copying the archive so far) on the way.
+  it('sizes the zip buffer from the counted bytes: an HTML copy within the count never grows it', async () => {
+    const copy = new Uint8Array(20_000).fill(0x61); // a 1,000-byte page's copy: past 2×, within 2× + the shell
+    const { bus, read } = downloadBus({ artifacts: [html(0, 1000)] });
+    read.mockImplementation(() => readOut(copy, { filename: 'Page.html' }));
+    const alloc = vi.spyOn(Buffer, 'alloc');
+    try {
+      const { res, got } = mkRes();
+      await createArtifactsRouteHandlers({ bus, initCtx: mkInitCtx().ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+      expect(got.status).toBe(200);
+      expect(zipEntries(got.body!)).toEqual([{ name: 'Page.html', data: 'a'.repeat(20_000) }]);
+      const big = alloc.mock.calls.map(([size]) => size).filter((size) => size >= copy.byteLength);
+      expect(big).toHaveLength(1);
+      expect(big[0]).toBeGreaterThanOrEqual(1000 * HTML_COPY_SIZE_FACTOR + HTML_COPY_PAGE_BYTES);
+    } finally {
+      alloc.mockRestore();
+    }
+  });
+
   it('exactly at the caps still bundles', async () => {
     const atCap = Array.from({ length: ARTIFACTS_ZIP_MAX_ENTRIES }, (_, i) => summary({ artifactId: `a${i}`, sizeBytes: 0 }));
     const files = Object.fromEntries(atCap.map((a) => [a.artifactId as string, { filename: 'f.txt', text: '' }]));
@@ -565,12 +899,15 @@ describe('Download all', () => {
     expect(zipEntries(got.body!)).toHaveLength(ARTIFACTS_ZIP_MAX_ENTRIES);
   });
 
-  it('caps a bundle at 100 MiB, 500 files and 2 at once on the host', () => {
-    expect([ARTIFACTS_ZIP_MAX_BYTES, ARTIFACTS_ZIP_MAX_ENTRIES, ARTIFACTS_ZIP_MAX_CONCURRENT]).toEqual([
-      100 * 1024 * 1024,
-      500,
-      2,
-    ]);
+  it('caps a bundle at 100 MiB, 500 files and 2 at once on the host, counting an HTML page up to 4 MiB twice plus 32 KiB', () => {
+    expect([
+      ARTIFACTS_ZIP_MAX_BYTES,
+      ARTIFACTS_ZIP_MAX_ENTRIES,
+      ARTIFACTS_ZIP_MAX_CONCURRENT,
+      HTML_COPY_SIZE_FACTOR,
+      HTML_COPY_PAGE_BYTES,
+      HTML_COPY_MAX_PAGE_BYTES,
+    ]).toEqual([100 * 1024 * 1024, 500, 2, 2, 32 * 1024, 4 * 1024 * 1024]);
   });
 });
 

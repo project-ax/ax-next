@@ -77,17 +77,26 @@ interface CentralRecord {
  * Writes a STORE zip into ONE buffer, allocated up front from a size the
  * caller knows (entry sizes plus `zipEntryOverhead` each plus
  * `ZIP_END_OVERHEAD`). Each entry's bytes are copied in as they are added, so
- * the caller can let go of them straight away: peak memory is the archive plus
- * the entry being added, never every entry plus a second full copy. If an
- * entry turns out bigger than the room left, the buffer grows (one copy) — a
- * correctness fallback, not the expected path.
+ * the caller can let go of them straight away: peak memory is the buffer plus
+ * the entry being added (and, for the moment a growth copies, the old buffer
+ * too), never every entry plus a second full copy.
+ *
+ * The up-front size can be short: Download all sizes it from the list's
+ * count, which an HTML page's download copy can outrun. When the
+ * room runs out the buffer at least doubles (one copy each time), so a long
+ * run of entries past the first allocation costs O(log n) copies, not one per
+ * entry. `maxCapacity` stops a doubling from overshooting a cap the caller
+ * already enforces (it never stops an entry that fits from being added).
  */
 export class StoreZipWriter {
   private buf: Buffer;
   private used = 0;
   private readonly central: CentralRecord[] = [];
 
-  constructor(capacity: number) {
+  constructor(
+    capacity: number,
+    private readonly maxCapacity = Number.POSITIVE_INFINITY,
+  ) {
     this.buf = Buffer.alloc(Math.max(capacity, EOCD_LEN));
   }
 
@@ -99,7 +108,7 @@ export class StoreZipWriter {
   private ensure(more: number): void {
     const need = this.used + more;
     if (need <= this.buf.length) return;
-    const grown = Buffer.alloc(need);
+    const grown = Buffer.alloc(Math.max(need, Math.min(2 * this.buf.length, this.maxCapacity)));
     this.buf.copy(grown, 0, 0, this.used);
     this.buf = grown;
   }
