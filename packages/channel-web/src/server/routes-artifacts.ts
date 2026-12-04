@@ -405,6 +405,13 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     // The codes are matched as strings: @ax/attachments is reached by the bus only.
     // A refusal from here on is one the probe could not have given, so it
     // goes out torn (`tornRefusals`) and is sent before the slot is let go.
+    // The refusals above stay JSON, and not because the probe covers them:
+    // it never runs `agents:resolve`, and the panel's link stays a real link
+    // (AgentArtifacts.tsx), so a middle-click or "Save link as" skips the
+    // probe altogether. On those paths Safari can save the JSON of a 401, a
+    // 429, the list's 413 or a list/resolve failure as a file, as it could on
+    // main before TASK-1287. Follow-up: tear every non-probe refusal, as
+    // `realDownloadResponse` in routes-workspace.ts does.
     const refusing = tornRefusals(res, initCtx.logger);
     try {
       for (const summary of summaries) {
