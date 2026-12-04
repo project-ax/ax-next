@@ -2035,10 +2035,14 @@ runs in **report** mode on kind, so the purge is the test's job, not this walk's
     Open the downloaded HTML artifact from disk with the network inspector
     open: the page shows and works, and nothing it does makes a request. The
     zip's HTML file behaves the same.
+11. **HTML files from the app.** From the Files tab, from a chat chip of a file
+    the agent wrote, and from an upload of yours named `.html`, download an
+    HTML file and open it from disk with the network inspector open. The page
+    shows, and nothing it does makes a request.
 
 ### Acceptance criteria
 
-- Steps 1-10 behave as written. Record each with its evidence in
+- Steps 1-11 behave as written. Record each with its evidence in
   `deploy/kind/walks/<date>-<TASK-ID>/RESULTS.md`.
 - In step 2, all four attacks fail, and every content-origin response carries
   `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store` and

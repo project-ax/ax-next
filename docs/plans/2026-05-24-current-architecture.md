@@ -441,7 +441,8 @@ and consumer. Treat their *shape* as a contract; changing it is a boundary revie
     out of `artifacts:list` (panel, Download all, chat cards) and the prompt
     list, and every owner, share and view-token hook answers it with the
     uniform not-found. The chart card loads it through `attachments:download`
-    (`/api/files`), which reads the store directly. A publish without the
+    (`/api/files?…&as=source`), which reads the store directly and sends the
+    stored bytes as text. That URL saves as an inert `.txt`, never as a page. A publish without the
     marker clears it; a visual publish never hides a visible artifact.
     Legacy rows stored by show_visual before the marker (path exactly
     `visuals/<64 hex>.html`) migrate hidden; no other legacy row does.
@@ -576,6 +577,12 @@ and consumer. Treat their *shape* as a contract; changing it is a boundary revie
     Playwright Chromium and Firefox (direct) all fail rather than save as the
     file (TASK-1025). iOS Safari was not walked, and the GCLB hop in front of
     production is reasoned, not measured.
+    A file saved under a web-page name (`html`, `htm`, `shtml`, `shtm`,
+    `ehtml`) is the exception (TASK-1300). It is read whole (4 MiB, a 413 above;
+    a change before the head is a 409) and sent as its guard-page copy, made by
+    the host-internal hook `attachments:download-copy`. Its probe makes the
+    copy too. A page the guard refuses is a 422, and one it cannot copy right
+    now is a 503. The stored bytes are never sent in their place.
   - **`blob:put` is a facade** (`registerBlobPutFacade` in `@ax/core`): veto `blob:pre-put { size }` → the backend's
     `blob:put-internal` → notify `blob:stored { sha256, size }`. Both backends
     (`@ax/blob-store-fs`, `-s3`) register the `-internal` hook. A refusal is
@@ -711,7 +718,11 @@ also goes through `@ax/frame-guard`'s `prepareArtifactHtml` (child frames and
 hint links cut, a guard script that locks WebRTC injected first; chat visuals
 share the same runtime), and the page is sent `X-DNS-Prefetch-Control: off`
 (Firefox was seen to honour it; Chromium does not). An HTML download is not the
-stored page but its guard-page copy (TASK-1287). That copy is one file. Its outer
+stored page but its guard-page copy (TASK-1287). Since TASK-1300 this holds for
+every HTML file a person downloads from the app (the Files tab, file chips and
+`/api/files`). The saved name decides, and the copy comes from
+`attachments:download-copy` on the same page memory. SVG and XML files are
+TASK-1298's. That copy is one file. Its outer
 document carries `DOWNLOAD_PAGE_CSP` in a meta tag and has no script. It holds the
 page, put through the same transform with a no-quirks doctype, the same CSP, the
 prefetch meta and one small fixed script in its own head, in a `srcdoc` frame with
