@@ -7,6 +7,7 @@ import {
   ARTIFACTS_ZIP_MAX_ENTRIES,
   ARTIFACT_TEXT_PREVIEW_MAX_BYTES,
   artifactRoutes,
+  HTML_COPY_MAX_PAGE_BYTES,
   HTML_COPY_PAGE_BYTES,
   HTML_COPY_SIZE_FACTOR,
   createArtifactsRouteHandlers,
@@ -836,6 +837,16 @@ describe('Download all', () => {
     expect(await probeStatus([other(ARTIFACTS_ZIP_MAX_BYTES)])).toBe(204);
   });
 
+  // A page over the 4 MiB transform cap is never copied: @ax/attachments refuses it (`html_too_large`), the read
+  // answers `refused`, and the bundle leaves it out. So it counts 0, not ×2.
+  it('an HTML page over HTML_COPY_MAX_PAGE_BYTES counts 0 (it is left out, not copied); one at the limit is counted', async () => {
+    expect(await probeStatus([html(0, 30 * 1024 * 1024), other(45 * 1024 * 1024)])).toBe(204);
+    const atLimit = HTML_COPY_MAX_PAGE_BYTES * HTML_COPY_SIZE_FACTOR + HTML_COPY_PAGE_BYTES;
+    const rest = ARTIFACTS_ZIP_MAX_BYTES - atLimit + 1;
+    expect(await probeStatus([html(0, HTML_COPY_MAX_PAGE_BYTES), other(rest)])).toBe(413);
+    expect(await probeStatus([html(0, HTML_COPY_MAX_PAGE_BYTES + 1), other(rest)])).toBe(204);
+  });
+
   it('exactly at the caps still bundles', async () => {
     const atCap = Array.from({ length: ARTIFACTS_ZIP_MAX_ENTRIES }, (_, i) => summary({ artifactId: `a${i}`, sizeBytes: 0 }));
     const files = Object.fromEntries(atCap.map((a) => [a.artifactId as string, { filename: 'f.txt', text: '' }]));
@@ -846,14 +857,15 @@ describe('Download all', () => {
     expect(zipEntries(got.body!)).toHaveLength(ARTIFACTS_ZIP_MAX_ENTRIES);
   });
 
-  it('caps a bundle at 100 MiB, 500 files and 2 at once on the host, counting an HTML page twice plus 32 KiB', () => {
+  it('caps a bundle at 100 MiB, 500 files and 2 at once on the host, counting an HTML page up to 4 MiB twice plus 32 KiB', () => {
     expect([
       ARTIFACTS_ZIP_MAX_BYTES,
       ARTIFACTS_ZIP_MAX_ENTRIES,
       ARTIFACTS_ZIP_MAX_CONCURRENT,
       HTML_COPY_SIZE_FACTOR,
       HTML_COPY_PAGE_BYTES,
-    ]).toEqual([100 * 1024 * 1024, 500, 2, 2, 32 * 1024]);
+      HTML_COPY_MAX_PAGE_BYTES,
+    ]).toEqual([100 * 1024 * 1024, 500, 2, 2, 32 * 1024, 4 * 1024 * 1024]);
   });
 });
 

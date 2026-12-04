@@ -65,6 +65,22 @@ export const ARTIFACTS_ZIP_MAX_CONCURRENT = 2;
 export const HTML_COPY_SIZE_FACTOR = 2;
 /** The shell part of that count, per HTML page: twice the ~15.7 KB measured, so the frame guard has room to grow. */
 export const HTML_COPY_PAGE_BYTES = 32 * 1024;
+/**
+ * An HTML page stored bigger than this is never copied: it is refused (`html_too_large`), so Download all leaves it
+ * out and the list counts it 0. Mirrors MAX_HTML_TRANSFORM_BYTES in @ax/attachments artifacts/content-origin.ts, not
+ * imported (I2: no cross-plugin imports); scripts/__tests__/artifact-frame-strings-drift.test.js keeps the two equal.
+ */
+export const HTML_COPY_MAX_PAGE_BYTES = 4 * 1024 * 1024;
+
+/**
+ * What an entry is counted as toward the bundle's size: an HTML page as its guard-page copy (or 0 if it is too big
+ * to be copied, so left out), anything else as stored.
+ */
+function bundleBytes(a: { preview: string; sizeBytes: number }): number {
+  if (a.preview !== 'html') return a.sizeBytes;
+  if (a.sizeBytes > HTML_COPY_MAX_PAGE_BYTES) return 0;
+  return a.sizeBytes * HTML_COPY_SIZE_FACTOR + HTML_COPY_PAGE_BYTES;
+}
 
 const ONE_AT_A_TIME_MESSAGE = 'One download at a time, please — try again in a moment.';
 const HOST_BUSY_MESSAGE = "We're bundling a few downloads already — try again in a moment.";
@@ -336,9 +352,8 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
   /**
    * The list is the access check (members only) and the size check: both
    * happen before a single byte is read. Answers 413 itself (and returns
-   * undefined) for a bundle over the caps. An HTML page counts at
-   * HTML_COPY_SIZE_FACTOR times its stored size plus HTML_COPY_PAGE_BYTES: the
-   * zip holds its bigger copy.
+   * undefined) for a bundle over the caps. An HTML page counts as its bigger
+   * copy, or 0 if it is too big to copy (`bundleBytes`).
    */
   async function listWithinCaps(
     res: RouteResponse,
@@ -353,10 +368,7 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     );
     if (listed === undefined) return undefined;
     const summaries = listed.artifacts;
-    const expected = summaries.reduce(
-      (n, a) => n + (a.preview === 'html' ? a.sizeBytes * HTML_COPY_SIZE_FACTOR + HTML_COPY_PAGE_BYTES : a.sizeBytes),
-      0,
-    );
+    const expected = summaries.reduce((n, a) => n + bundleBytes(a), 0);
     if (summaries.length > ARTIFACTS_ZIP_MAX_ENTRIES || expected > ARTIFACTS_ZIP_MAX_BYTES) {
       res.status(413).json({ error: 'too-large', message: TOO_LARGE_MESSAGE });
       return undefined;
