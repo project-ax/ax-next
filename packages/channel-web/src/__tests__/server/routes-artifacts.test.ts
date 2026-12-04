@@ -837,8 +837,8 @@ describe('Download all', () => {
     expect(await probeStatus([other(ARTIFACTS_ZIP_MAX_BYTES)])).toBe(204);
   });
 
-  // A page over the 4 MiB transform cap is never copied: @ax/attachments refuses it (`html_too_large`), the read
-  // answers `refused`, and the bundle leaves it out. So it counts 0, not ×2.
+  // A page over the 4 MiB transform cap is never copied (@ax/attachments would refuse it, `html_too_large`), so the
+  // bundle leaves it out without reading it (next test). So it counts 0, not ×2.
   it('an HTML page over HTML_COPY_MAX_PAGE_BYTES counts 0 (it is left out, not copied); one at the limit is counted', async () => {
     expect(await probeStatus([html(0, 30 * 1024 * 1024), other(45 * 1024 * 1024)])).toBe(204);
     const atLimit = HTML_COPY_MAX_PAGE_BYTES * HTML_COPY_SIZE_FACTOR + HTML_COPY_PAGE_BYTES;
@@ -850,7 +850,7 @@ describe('Download all', () => {
   // Counting such a page 0 is only true if it is never read either: `artifacts:read` loads the whole blob before the
   // copy step refuses it on size, so a list of huge pages would otherwise make one bundle read gigabytes for a zip
   // that holds none of them (TASK-1287 review).
-  it('leaves an HTML page over HTML_COPY_MAX_PAGE_BYTES out WITHOUT reading it, logged like a refused page', async () => {
+  it('leaves an HTML page over HTML_COPY_MAX_PAGE_BYTES out WITHOUT reading it, logged with its code', async () => {
     const n = 3;
     const huge = Array.from({ length: n }, (_, i) => html(i, 100 * 1024 * 1024));
     const { bus, read } = downloadBus({ artifacts: [...huge, other(1)] });
@@ -860,9 +860,11 @@ describe('Download all', () => {
     await createArtifactsRouteHandlers({ bus, initCtx: ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
     expect(got.status).toBe(200);
     expect(zipEntries(got.body!)).toEqual([{ name: 'Keep.txt', data: 'k' }]);
-    expect(read).toHaveBeenCalledTimes(1);
+    // The line doing the work: had the huge pages been read (and refused, as the real hook does), the zip, warns and
+    // errors could look the same; only the reads tell the bundle skipped them.
+    expect(read.mock.calls.map(([i]) => (i as { artifactId: string }).artifactId)).toEqual(['other']);
     expect(warns).toEqual(
-      Array.from({ length: n }, () => ({ event: 'artifacts_bundle_left_out', fields: { hook: 'artifacts:read', code: 'refused' } })),
+      Array.from({ length: n }, () => ({ event: 'artifacts_bundle_left_out', fields: { code: 'html_too_large' } })),
     );
     expect(errors).toEqual([]);
   });

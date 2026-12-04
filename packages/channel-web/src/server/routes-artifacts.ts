@@ -369,7 +369,9 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
    * happen before a single byte is read. Answers 413 itself (and returns
    * undefined) for a bundle over the caps. An HTML page counts as its bigger
    * copy, or 0 if it is too big to copy (`bundleBytes`) — and then the loop
-   * never reads it (`neverCopied`), so the count bounds what is read too.
+   * never reads it (`neverCopied`), so the count bounds what is read too —
+   * unless an entry is re-published as a bigger page after the list was read
+   * (follow-up: refuse such a page in the read hook before loading it).
    */
   async function listWithinCaps(
     res: RouteResponse,
@@ -456,9 +458,10 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     const refusing = tornRefusals(res, initCtx.logger);
     try {
       for (const summary of summaries) {
-        // Too big to copy: left out unread (it counted 0), as a refused page is.
+        // Too big to copy: left out unread (it counted 0).
         if (neverCopied(summary)) {
-          initCtx.logger.warn('artifacts_bundle_left_out', { hook: 'artifacts:read', code: 'refused' });
+          // No hook ran, so none is named; the code says why (the read hook would have logged it, had it run).
+          initCtx.logger.warn('artifacts_bundle_left_out', { code: 'html_too_large' });
           continue;
         }
         let read: ArtifactReadWire;
