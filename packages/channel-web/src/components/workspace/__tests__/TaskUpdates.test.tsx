@@ -168,7 +168,6 @@ describe('TaskUpdates (TASK-910)', () => {
   it('says when there are no check-ins yet', () => {
     renderThread([]);
     expect(screen.getByRole('heading', { level: 2, name: 'Updates' })).toBeInTheDocument();
-    expect(screen.getByText('No check-ins yet.')).toHaveClass('text-muted-foreground');
     expect(screen.queryByRole('list')).toBeNull();
   });
 

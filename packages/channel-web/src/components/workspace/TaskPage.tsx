@@ -183,7 +183,7 @@ import {
   Target,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Avatar, Button as AxButton, Card, CustomSection, formatTimestamp, Grid, List, ListRow, Notice, Stack, StatusBadge, StatusMark, Timestamp } from '@project-ax/ui';
+import { AsyncState, Avatar, Button as AxButton, Card, CustomSection, formatTimestamp, Grid, Heading, List, ListRow, Notice, Stack, StatusBadge, StatusMark, Text, Timestamp } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -738,7 +738,7 @@ export function TaskPage({
               </h1>
               {detail !== null && <StatusPill {...pillOf(detail)} />}
             </div>
-            <div className="flex flex-col gap-2">
+            <Stack gap="sm">
               {detail !== null && (
                 <MetaRow
                   detail={detail}
@@ -768,7 +768,7 @@ export function TaskPage({
                   <PollLine poll={poll} agentName={detail.agentName} repeat={detail.kind === 'repeat'} />
                 )}
               </p>
-            </div>
+            </Stack>
           </header>
           <div className="flex min-w-0 flex-col gap-4 md:col-span-2 md:row-start-3 md:mt-2">
             {state.kind === 'loading' && (
@@ -1145,7 +1145,7 @@ function Columns({ main, side }: { main: ReactNode; side: ReactNode }) {
   return (
     <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_290px] lg:items-start">
       <div className="flex min-w-0 flex-col gap-4">{main}</div>
-      <div className="flex flex-col gap-4">{side}</div>
+      <Stack gap="lg">{side}</Stack>
     </div>
   );
 }
@@ -1472,7 +1472,7 @@ function WhenLine({ at, now, full }: { at: string; now: Date; full: string | nul
       <span aria-hidden="true">
         <Timestamp value={at} now={now} />
       </span>
-      {full !== null && <span className="sr-only">{full}</span>}
+      {full !== null && <Text inline visuallyHidden>{full}</Text>}
     </span>
   );
 }
@@ -1524,9 +1524,9 @@ function LatestUpdate({
   const banner = bannerOf(detail);
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2">
-      <h2 id={headingId} className="sr-only">
+      <Heading id={headingId} visuallyHidden>
         Latest update
-      </h2>
+      </Heading>
       {missLine !== null && <div className="text-muted-foreground">{missLine}</div>}
       {task === null ? (
         <p className="flex items-center gap-2 text-[14px] text-muted-foreground">
@@ -1629,9 +1629,9 @@ function MissLine({
         <span className="flex h-6 items-center">
           <StatusMark tone={STATE_TONE[group]} />
         </span>
-        <h2 id={headingId} className="sr-only">
+        <Heading id={headingId} visuallyHidden>
           {TASK_GROUP_LABELS[group]}
-        </h2>
+        </Heading>
         <p className="min-w-0 flex-1 break-words text-[14px] leading-6">{missSummary(miss)}</p>
         <WhenLine at={miss.at} now={now} full={checkedSentence('Last check-in', miss.at, enabled, next, now)} />
         {missed !== null && (
@@ -1644,7 +1644,7 @@ function MissLine({
       </div>
       <div className="pl-[18px]">
         {fix === null ? (
-          <p className="text-[13px] text-muted-foreground">{words.fix}</p>
+          <Text role="meta">{words.fix}</Text>
         ) : (
           <Button
             type="button"
@@ -1727,7 +1727,7 @@ function aboutMeta(meta: string | undefined, metaWords?: string): ReactNode {
   return (
     <>
       <span aria-hidden={metaWords !== undefined || undefined}>{meta}</span>
-      {metaWords !== undefined && <span className="sr-only">{metaWords}</span>}
+      {metaWords !== undefined && <Text inline visuallyHidden>{metaWords}</Text>}
     </>
   );
 }
@@ -1770,9 +1770,9 @@ function AboutList({
   return (
     <Card flush>
       <section aria-labelledby={headingId} className="p-1.5">
-        <h2 id={headingId} className="sr-only">
+        <Heading id={headingId} visuallyHidden>
           About this task
-        </h2>
+        </Heading>
         <List label="About this task">
           {!repeat &&
             (brief.goodWhen !== null ? (
@@ -1782,7 +1782,7 @@ function AboutList({
                 expandable={{
                   content: (
                     <>
-                      <p className="text-[12px] text-muted-foreground">Going well when</p>
+                      <Text role="meta">Going well when</Text>
                       <p className={text}>{brief.goodWhen}</p>
                     </>
                   ),
@@ -1839,7 +1839,7 @@ function AboutList({
             meta={aboutMeta(appOn ? 'On' : 'Off')}
             expandable={{
               content: !appOn ? (
-                <p className="text-[13px] text-muted-foreground">
+                <Text role="meta">
                   {permissions.edit ? (
                     <>
                       Off. Turn it on in Edit task. {editLink}
@@ -1847,13 +1847,13 @@ function AboutList({
                   ) : (
                     'Off.'
                   )}
-                </p>
+                </Text>
               ) : permissions.edit ? (
                 <TaskAppUpdates key={`${agentId}/${routineId}/${detail.revision}`} agentId={agentId} routineId={routineId} onEdit={onEdit} />
               ) : (
-                <p className="text-[13px] text-muted-foreground">
+                <Text role="meta">
                   On. Only someone who manages this agent’s tasks can see its setup.
-                </p>
+                </Text>
               ),
             }}
           />
@@ -1864,7 +1864,7 @@ function AboutList({
               meta={aboutMeta(detail.repeat?.sharedThread ? 'One thread' : 'Fresh')}
               expandable={{
                 content: (
-                  <p className="text-[13px] text-muted-foreground">
+                  <Text role="meta">
                     {detail.repeat?.sharedThread
                       ? 'This job uses a shared thread. A transcript can include several runs.'
                       : 'Each run starts fresh.'}
@@ -1874,7 +1874,7 @@ function AboutList({
                         {editLink}
                       </>
                     )}
-                  </p>
+                  </Text>
                 ),
               }}
             />
@@ -1975,17 +1975,17 @@ function MarkDoneControls({
             {button}
           </div>
           {!canEdit && (
-            <p id={whyId} className="text-[12px] text-muted-foreground">
+            <Text id={whyId} role="meta">
               {MARK_DONE_NOT_ALLOWED}
-            </p>
+            </Text>
           )}
         </>
       ) : (
         <div className="flex flex-col items-start gap-2">
           {button}
-          <p id={whyId} className="text-[12px] text-muted-foreground">
+          <Text id={whyId} role="meta">
             {footerLine}
-          </p>
+          </Text>
         </div>
       )}
       {markDone.failure !== null && (

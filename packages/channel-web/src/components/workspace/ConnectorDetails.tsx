@@ -178,7 +178,7 @@ export function ConnectorDetails({
     onHealthStale?.();
   }, [data, row.health, onHealthStale]);
   return (
-    <div className="flex flex-col">
+    <Stack gap="none">
       <div className="-ml-2 mb-3 flex items-center justify-between gap-2">
         <Button
           type="button"
@@ -258,7 +258,7 @@ export function ConnectorDetails({
         )}
       </div>
       )}
-    </div>
+    </Stack>
   );
 }
 

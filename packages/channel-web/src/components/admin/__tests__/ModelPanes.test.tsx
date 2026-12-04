@@ -91,7 +91,7 @@ describe('ModelCatalogPane', () => {
   it('ticking a model selects it and the right pane shows it', () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('checkbox', { name: /Kimi K3/ }));
-    expect(screen.getByRole('heading', { name: 'Available to users (2)' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Available to users (2)' })).toHaveClass('ax-sr-only');
     expect(screen.getByRole('button', { name: 'Kimi K3' })).toBeInTheDocument();
   });
 

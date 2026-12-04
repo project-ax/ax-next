@@ -160,7 +160,7 @@ describe('TaskCheckinPage (TASK-911)', () => {
     const s = await ready();
     expect(
       within(s).getByRole('heading', { level: 2, name: 'How this check-in went' }),
-    ).toHaveClass('sr-only');
+    ).toHaveClass('ax-sr-only');
     expect(within(s).getByText('Needs you')).toBeInTheDocument();
     expect(within(s).getByText(UPDATE)).toBeInTheDocument();
     expect(within(s).getByText('Caveman · On its schedule · read-only')).toBeInTheDocument();

@@ -8,7 +8,7 @@
  */
 import { useState } from 'react';
 import { AlertTriangle, Ban, Check, Hand, type LucideIcon } from 'lucide-react';
-import { Button as AxButton, ConfirmAction, formatTimestamp, InsetBlock, StatusBadge, type StatusTone, Timestamp } from '@project-ax/ui';
+import { Button as AxButton, ConfirmAction, formatTimestamp, InsetBlock, StatusBadge, type StatusTone, Text, Timestamp } from '@project-ax/ui';
 import {
   Popover,
   PopoverContent,
@@ -138,10 +138,10 @@ function TheirDescription({ row }: { row: PermissionRow }) {
         <p className="text-[11.5px] font-medium text-muted-foreground">
           {who} describes this tool as:
         </p>
-        <p className="sr-only">
+        <Text visuallyHidden>
           This description was written by {who}, not by us, and we have not
           checked it.
-        </p>
+        </Text>
         <InsetBlock>
           <blockquote className="m-0 text-[12.5px] italic text-muted-foreground">
             {row.theirDescription}
@@ -203,7 +203,7 @@ function EffectMark({ effect }: { effect: CapabilityEffect }) {
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72">
-        <p className="text-[12.5px] text-muted-foreground">{d.detail}</p>
+        <Text role="meta">{d.detail}</Text>
       </PopoverContent>
     </Popover>
   );

@@ -79,7 +79,7 @@ describe('IconAction', () => {
 describe('MetaChip', () => {
   it('says its sentence once: its hidden text, not again as its open tooltip’s description', async () => {
     render(<MetaChip icon={Clock} label="1 hr" description="Quill checks in every hour." />);
-    const chip = screen.getByText('Quill checks in every hour.', { selector: '.sr-only' }).parentElement!;
+    const chip = screen.getByText('Quill checks in every hour.', { selector: '.ax-sr-only' }).parentElement!;
     act(() => chip.focus());
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Quill checks in every hour.');
     expect(chip).not.toHaveAttribute('aria-describedby');

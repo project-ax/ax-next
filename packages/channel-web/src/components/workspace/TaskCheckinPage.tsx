@@ -32,7 +32,7 @@
  * browser fetch, and it leaves file links out of prose.
  */
 import { useId, useLayoutEffect, useState, type ReactNode } from 'react';
-import { AsyncState, Notice, StatusMark } from '@project-ax/ui';
+import { AsyncState, Heading, Notice, StatusMark } from '@project-ax/ui';
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -267,9 +267,9 @@ function CheckinSummary({ page }: { page: TaskCheckin }) {
       aria-labelledby={headingId}
       className="flex shrink-0 flex-col gap-1 border-b border-border bg-muted px-6 py-3"
     >
-      <h2 id={headingId} className="sr-only">
+      <Heading id={headingId} visuallyHidden>
         How this check-in went
-      </h2>
+      </Heading>
       {report !== null ? (
         <>
           <p className="flex items-center gap-2 text-[12.5px] font-medium">

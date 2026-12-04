@@ -508,8 +508,8 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
       expect(callsTo('GET', '/admin/storage/cleanup')).toHaveLength(1);
       // A small muted aside at the foot of the card, not a heading or an alert.
       expect(document.body).toContainElement(line);
-      expect(line).toHaveClass('text-sm', 'text-muted-foreground');
       expect(line.tagName).toBe('P');
+      expect(line).toHaveClass('ax-text-fg-muted');
       expect(within(everyoneCard()).queryByRole('alert')).toBeNull();
     });
 
@@ -578,7 +578,6 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
       await renderAdmin();
 
       const sentence = await screen.findByText(FAILED);
-      expect(sentence).toHaveClass('text-sm', 'text-muted-foreground');
       // Quiet: no alert, no retry button, no code, no reason.
       expect(sentence.closest('[role="alert"]')).toBeNull();
       expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();

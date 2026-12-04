@@ -275,9 +275,9 @@ export function VisualFrame(props: { conversationId: string; visual: ThreadVisua
                 )}
               />
             )}
-            <p id={descriptionId} className="sr-only">
+            <Text id={descriptionId} visuallyHidden>
               {summary}
-            </p>
+            </Text>
           </div>
         )}
         {exportFailed && (

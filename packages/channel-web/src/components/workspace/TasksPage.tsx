@@ -30,7 +30,7 @@
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Bot, ChevronDown, ListChecks, MessageSquare, Plus, Repeat2 } from 'lucide-react';
-import { AsyncState, Avatar, Card, EmptyState, List, ListRow, Notice, StatusBadge, StatusMark, Text } from '@project-ax/ui';
+import { AsyncState, Avatar, Card, EmptyState, List, ListRow, Notice, Stack, StatusBadge, StatusMark, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
@@ -326,7 +326,7 @@ function TaskBoard({
         </p>
       )}
       {(paused.length > 0 || doneAll.length > 0) && (
-        <div className="flex flex-col gap-1">
+        <Stack gap="xs">
           {paused.length > 0 && (
             <RowsToggle
               state="paused"
@@ -342,7 +342,7 @@ function TaskBoard({
           {doneAll.length > 0 && (
             <DoneToggle rows={doneAll} now={now} onNavigate={onNavigate} />
           )}
-        </div>
+        </Stack>
       )}
     </>
   );
@@ -449,7 +449,7 @@ function RowsToggle({
           <StatusMark tone={STATE_TONE[state]} />
           <span>
             {`${count} ${word}`}
-            <span className="sr-only">{` ${noun}`}</span>
+            <Text inline visuallyHidden>{` ${noun}`}</Text>
           </span>
           <ChevronDown
             data-icon="inline-end"
@@ -520,7 +520,7 @@ function TaskItem({
     fact === null ? null : (
       <span title={fact.full}>
         <span aria-hidden="true">{fact.short}</span>
-        <span className="sr-only">{fact.full}</span>
+        <Text inline visuallyHidden>{fact.full}</Text>
       </span>
     );
   return (

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { Heading, Text } from '../index.js';
 import { HeadingLevelContext } from '../internal/heading-level.js';
@@ -77,5 +77,41 @@ describe('Heading', () => {
       <HeadingLevelContext.Provider value={3}><Heading>x</Heading></HeadingLevelContext.Provider>,
     );
     expect(container.firstElementChild!.className).toContain('ax-text-subheading');
+  });
+});
+
+describe('visuallyHidden', () => {
+  it('Text keeps its tag and id, and its only class is ax-sr-only', () => {
+    const a = render(<Text id="t" role="meta" truncate visuallyHidden>x</Text>);
+    const pEl = a.container.firstElementChild!;
+    expect(pEl.tagName).toBe('P');
+    expect(pEl.id).toBe('t');
+    expect(pEl.className).toBe('ax-sr-only');
+    a.unmount();
+    const b = render(<Text id="t" inline visuallyHidden>x</Text>);
+    const spanEl = b.container.firstElementChild!;
+    expect(spanEl.tagName).toBe('SPAN');
+    expect(spanEl.id).toBe('t');
+    expect(spanEl.className).toBe('ax-sr-only');
+    b.unmount();
+    const c = render(<Text id="t" role="code" visuallyHidden>x</Text>);
+    const codeEl = c.container.firstElementChild!;
+    expect(codeEl.tagName).toBe('CODE');
+    expect(codeEl.id).toBe('t');
+    expect(codeEl.className).toBe('ax-sr-only');
+  });
+  it('Heading keeps its level, name and id, and its only class is ax-sr-only', () => {
+    render(<Heading id="h" visuallyHidden>Latest update</Heading>);
+    const h = screen.getByRole('heading', { level: 2, name: 'Latest update' });
+    expect(h.id).toBe('h');
+    expect(h.className).toBe('ax-sr-only');
+  });
+  it('a hidden Heading still takes its level from context', () => {
+    const { container } = render(
+      <HeadingLevelContext.Provider value={3}><Heading visuallyHidden>x</Heading></HeadingLevelContext.Provider>,
+    );
+    const el = container.firstElementChild!;
+    expect(el.tagName).toBe('H3');
+    expect(el.className).toBe('ax-sr-only');
   });
 });

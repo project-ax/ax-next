@@ -11,7 +11,7 @@
  * (the loading face unmounts it), so a stale page never lingers.
  */
 import { Hash } from 'lucide-react';
-import { Card, List, ListRow } from '@project-ax/ui';
+import { Card, List, ListRow, Stack, Text } from '@project-ax/ui';
 import { AGENT_SLACK_CARD_COPY, botWho, type BotChannelRow, type InviteTarget } from '@/lib/agent-slack';
 
 export interface AgentSlackBotChannelsProps {
@@ -24,8 +24,8 @@ export function AgentSlackBotChannels({ invite, channels }: AgentSlackBotChannel
   if (channels.length === 0) return null;
   const who = botWho(invite);
   return (
-    <div className="flex flex-col gap-3">
-      <p className="text-[13px] text-muted-foreground">{AGENT_SLACK_CARD_COPY.channelsLead(invite)}</p>
+    <Stack gap="md">
+      <Text role="meta">{AGENT_SLACK_CARD_COPY.channelsLead(invite)}</Text>
       <Card flush>
         <List label={`Channels ${who} has answered in`}>
           {channels.map((row) => (
@@ -33,6 +33,6 @@ export function AgentSlackBotChannels({ invite, channels }: AgentSlackBotChannel
           ))}
         </List>
       </Card>
-    </div>
+    </Stack>
   );
 }

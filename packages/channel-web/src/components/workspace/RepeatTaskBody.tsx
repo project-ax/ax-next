@@ -20,7 +20,7 @@
  */
 import { useEffect, useId, useState } from 'react';
 import { History } from 'lucide-react';
-import { Card, StatusMark, Timeline, TimelineEntry } from '@project-ax/ui';
+import { Card, Heading, StatusMark, Text, Timeline, TimelineEntry } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { momentWords } from '@/lib/moment-words';
 import { routeLinkProps } from '@/lib/route-link';
@@ -86,14 +86,14 @@ export function RepeatTaskBody({
   return (
     <Card>
       <section aria-labelledby={headingId} className="flex flex-col gap-1">
-        <h2 id={headingId} className="sr-only">
+        <Heading id={headingId} visuallyHidden>
           Run history
-        </h2>
+        </Heading>
         <p role="status" aria-live={quiet ? 'off' : undefined} className="text-[13px] text-muted-foreground">
           {repeatStatusLine(detail.repeat, detail.enabled)}
         </p>
         {runs.length === 0 ? (
-          <p className="text-[13px] text-muted-foreground">No runs yet.</p>
+          <Text role="meta">No runs yet.</Text>
         ) : (
           <Timeline label="Runs">{keyed(head).map(row)}</Timeline>
         )}

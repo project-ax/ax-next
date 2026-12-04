@@ -49,7 +49,7 @@
  * only (invariant #6).
  */
 import { useCallback, useEffect, useState } from 'react';
-import { AsyncState, ConfirmAction, EmptyState, List, Notice, Timestamp } from '@project-ax/ui';
+import { AsyncState, ConfirmAction, EmptyState, Heading, List, Notice, Stack, Text, Timestamp } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   listConnectors,
@@ -267,8 +267,8 @@ export function ConnectorsTab() {
     const canEdit = c.canEdit ?? true;
     return (
       <SheetRow key={c.id} title={c.name} meta={needsCaption(c.keyMode)}>
-          <p className="text-sm text-muted-foreground">People sign in from each agent’s Connectors tab.</p>
-          <div className="flex flex-col gap-3">
+          <Text role="meta">People sign in from each agent’s Connectors tab.</Text>
+          <Stack gap="md">
             {canEdit && (
               <div className="flex flex-wrap items-center justify-end gap-2">
                 <Button variant="outline" size="sm" onClick={() => setEditing(c)}>
@@ -283,7 +283,7 @@ export function ConnectorsTab() {
                 </Button>
               </div>
             )}
-          </div>
+          </Stack>
       </SheetRow>
     );
   };
@@ -353,9 +353,9 @@ export function ConnectorsTab() {
               when there is at least one. */}
           {groups.length > 0 && (
             <section className="flex flex-col gap-3.5">
-              <h2 className="text-sm font-medium">
+              <Heading>
                 Awaiting approval ({groups.length})
-              </h2>
+              </Heading>
               {groups.map((g) => {
                 const r = g.newest;
                 const reach = proposalReach(r.proposal);
@@ -369,12 +369,12 @@ export function ConnectorsTab() {
                       title={r.name}
                       caption={askedByCaption(g)}
                     >
-                      <div className="flex flex-col gap-3">
+                      <Stack gap="md">
                         {/* Requests from before an upgrade surface too, so the
                             age helps an admin spot (and Dismiss) a stale one. */}
-                        <p className="text-xs text-muted-foreground">
+                        <Text role="meta">
                           Requested <Timestamp value={r.updatedAt} />
-                        </p>
+                        </Text>
                         {reach.length > 0 && (
                           <p className="break-words text-sm text-muted-foreground">
                             {`Would reach ${reach.join(', ')}`}
@@ -398,7 +398,7 @@ export function ConnectorsTab() {
                             Set it up
                           </Button>
                         </div>
-                      </div>
+                      </Stack>
                     </RoleCard>
                   </div>
                 );

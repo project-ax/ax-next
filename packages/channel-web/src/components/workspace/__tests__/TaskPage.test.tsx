@@ -188,7 +188,7 @@ function openAboutRow(name: string | RegExp): HTMLElement {
 
 /** A meta chip's whole sentence (its hidden words, also its tooltip). */
 function chip(sentence: string | RegExp): HTMLElement {
-  return screen.getByText(sentence, { selector: '.sr-only' });
+  return screen.getByText(sentence, { selector: '.ax-sr-only' });
 }
 
 /** The page's own live line. The reply box has one too, later in the document (TASK-931). */
@@ -286,7 +286,7 @@ describe('TaskPage (TASK-910)', () => {
     await renderReady();
     const latest = latestUpdate();
     expect(within(latest).getByRole('heading', { level: 2, name: 'Latest update' })).toHaveClass(
-      'sr-only',
+      'ax-sr-only',
     );
     // The status is the header's pill now: the list's own group.
     expect(screen.getByRole('heading', { level: 1 }).parentElement).toHaveTextContent('Needs you');
@@ -299,7 +299,7 @@ describe('TaskPage (TASK-910)', () => {
       within(latest).getByText(
         `Checked ${REPORTED_WORDS} · Next check ${NEXT_WORDS}`,
       ),
-    ).toHaveClass('sr-only');
+    ).toHaveClass('ax-sr-only');
     // The ask is the banner, in the agent's own words, with the reply box inside it.
     const ask = askBanner();
     expect(
@@ -347,7 +347,7 @@ describe('TaskPage (TASK-910)', () => {
     expect(link).toHaveAttribute('href', '/workspace/tasks/a1/t1/checkins/c1');
     // An icon: its words are its name and its tooltip.
     expect(link.textContent).toBe('See what it did');
-    expect(within(link).getByText('See what it did')).toHaveClass('sr-only');
+    expect(within(link).getByText('See what it did')).toHaveClass('ax-sr-only');
     fireEvent.click(link);
     expect(onNavigate).toHaveBeenCalledWith({
       kind: 'task-checkin',
@@ -1323,7 +1323,7 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
     const latest = latestUpdate();
     expect(banner.compareDocumentPosition(latest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(latest).getByText(LAST_UPDATE)).toBeInTheDocument();
-    expect(within(latest).getByText(`Checked ${REPORTED_WORDS} · Next check ${NEXT_WORDS}`)).toHaveClass('sr-only');
+    expect(within(latest).getByText(`Checked ${REPORTED_WORDS} · Next check ${NEXT_WORDS}`)).toHaveClass('ax-sr-only');
     // The stale status is not drawn as if it were current: the pill says the miss.
     expect(screen.queryByText('On track')).toBeNull();
     // The fix is a button that does it.
@@ -1503,6 +1503,7 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
     expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled();
     // Not the plain paused line: this one is shown, since the pill can't say why.
     expect(screen.getByText(note)).not.toHaveClass('sr-only');
+    expect(screen.getByText(note)).not.toHaveClass('ax-sr-only');
     expect(
       within(missBanner('Needs you')).getByText(
         'Its last 5 check-ins didn’t leave an update. It checked in but didn’t say how it went.',
@@ -1713,6 +1714,9 @@ describe('TaskPage: replies and checking in now (TASK-931)', () => {
     expect(
       screen.getByText('It’s paused, so Quill will read this once you resume it.'),
     ).not.toHaveClass('sr-only');
+    expect(
+      screen.getByText('It’s paused, so Quill will read this once you resume it.'),
+    ).not.toHaveClass('ax-sr-only');
   });
 
   it('an owner who can’t manage the agent’s tasks isn’t promised a check-in', async () => {
@@ -2577,7 +2581,7 @@ describe('TaskPage: finishing a task (TASK-950)', () => {
     await renderReady();
     expect(
       within(latestUpdate()).getByText(`Checked ${REPORTED_WORDS} · Next check Thu, Oct 29, 2026, 9:00 AM`),
-    ).toHaveClass('sr-only');
+    ).toHaveClass('ax-sr-only');
   });
 
   it('a Done task: Reopen and ⋯ (TASK-953), the Done line, its steps as they are, no reply box', async () => {
@@ -2600,7 +2604,7 @@ describe('TaskPage: finishing a task (TASK-950)', () => {
     expect(
       within(latestUpdate()).getByText('3 open. I’m answering #4411 and #4412 now.'),
     ).toBeInTheDocument();
-    expect(within(latestUpdate()).getByText(`Last update ${REPORTED_WORDS}`)).toHaveClass('sr-only');
+    expect(within(latestUpdate()).getByText(`Last update ${REPORTED_WORDS}`)).toHaveClass('ax-sr-only');
     // Every check-in, one click down.
     const all = screen.getByRole('button', { name: '1 check-in' });
     expect(all).toHaveAttribute('aria-expanded', 'false');

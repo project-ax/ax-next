@@ -18,7 +18,7 @@
  * of showing an error it can't fix.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Notice } from '@project-ax/ui';
+import { Notice, Stack, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { AGENT_SLACK_DM_COPY as COPY, agentSlackBotStale, chooseSlackDmAgent } from '@/lib/agent-slack';
 import { logRequestFailure } from '@/lib/http';
@@ -74,16 +74,16 @@ export function AgentSlackDms({
 
   if (answersDms) {
     return (
-      <div className="flex flex-col gap-3">
+      <Stack gap="md">
         {switched !== null && <AgentSlackDmsSwitched botName={botName} switched={switched} />}
-        <p className="text-[13px] text-muted-foreground">{COPY.answersHere(agentName, botName)}</p>
-      </div>
+        <Text role="meta">{COPY.answersHere(agentName, botName)}</Text>
+      </Stack>
     );
   }
 
   // Anything but a non-empty string is "no name" here too: a test mock can bypass the parser.
   if (typeof dmAgentName !== 'string' || dmAgentName.trim() === '') {
-    return <p className="text-[13px] text-muted-foreground">{COPY.goesElsewhere(agentName, botName)}</p>;
+    return <Text role="meta">{COPY.goesElsewhere(agentName, botName)}</Text>;
   }
 
   const same = sameName(agentName, dmAgentName);
@@ -113,7 +113,7 @@ export function AgentSlackDms({
 
   return (
     <div className="flex flex-col items-start gap-3">
-      <p className="text-[13px] text-muted-foreground">{COPY.goesTo(botName, other)}</p>
+      <Text role="meta">{COPY.goesTo(botName, other)}</Text>
       {failed && <Notice tone="danger">{COPY.notSwitched}</Notice>}
       <Button variant="outline" size="sm" disabled={busy} onClick={() => void choose()}>
         {busy ? COPY.switching : COPY.useInstead(self)}

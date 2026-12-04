@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Notice } from '@project-ax/ui';
+import { Inline, Notice, Stack, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { SetupShell } from '../setup/SetupShell';
 import {
@@ -254,7 +254,7 @@ export function FirstRunAutoCreate({
             : "We're setting up your first agent so you can start chatting."
         }
       >
-        <div className="flex flex-col gap-4">
+        <Stack gap="lg">
           <Notice tone="danger">{err}</Notice>
           {/* TASK-689: the card used to offer only "Try again". When the
               failure is not a blip that is a trap, and here `App.tsx`'s gate
@@ -262,11 +262,11 @@ export function FirstRunAutoCreate({
           {/* TASK-791: Cancel deletes the agent once one exists, so say so
               BEFORE the click rather than surprising anyone after it. */}
           {isAdd && hasCreatedAgent && (
-            <p className="text-sm text-muted-foreground">
+            <Text role="meta">
               Cancel removes {agentName}, so you won't be left with a half-finished agent.
-            </p>
+            </Text>
           )}
-          <div className="flex justify-end gap-2">
+          <Inline gap="sm" justify="end">
             <Button
               type="button"
               variant="outline"
@@ -286,8 +286,8 @@ export function FirstRunAutoCreate({
             >
               Try again
             </Button>
-          </div>
-        </div>
+          </Inline>
+        </Stack>
       </SetupShell>
     );
   }
