@@ -28,17 +28,8 @@
  * to ask an admin for more room (the sentences live in `lib/storage-copy.ts`).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AsyncState, Card, EmptyState, formatFileSize, Heading, KeyValueList, List, ListRow, Notice, Stack, StatusBadge, type StatusTone, Text } from '@project-ax/ui';
+import { AsyncState, Card, DataTable, formatFileSize, Heading, Inline, KeyValueList, List, ListRow, Notice, Stack, StatusBadge, type DataTableColumn, type StatusTone, Text } from '@project-ax/ui';
 import { Progress } from '@/components/ui/progress';
-import {
-  Table,
-  TableBody,
-  TableCaption,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import {
   BYTES_PER_MB,
   fetchAdminStorage,
@@ -216,32 +207,49 @@ function MyStorageCard({ read }: { read: Read<MyStorage> }) {
 // The admin half
 // ---------------------------------------------------------------------------
 
-function OwnerRow({ owner, limitBytes }: { owner: StorageOwner; limitBytes: number }) {
-  const subline = ownerSubline(owner);
-  const share = shareOfLimit(owner.usedBytes, limitBytes);
-  return (
-    <TableRow>
-      <TableCell className="align-top">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium break-words">{ownerLabel(owner)}</span>
-          {owner.kind === 'team' && <StatusBadge tone="neutral">Team</StatusBadge>}
-        </div>
-        {subline !== null && (
-          <div className="text-xs text-muted-foreground break-words">{subline}</div>
-        )}
-      </TableCell>
-      <TableCell className="align-top">
-        <div>{formatFileSize(owner.usedBytes)}</div>
-        {share !== null && <div className="text-xs text-muted-foreground">{share}</div>}
-        <div className="text-xs text-muted-foreground">{ownerBreakdown(owner)}</div>
-      </TableCell>
-      <TableCell className="align-top">
+function ownerColumns(limitBytes: number): DataTableColumn<StorageOwner>[] {
+  return [
+    {
+      key: 'owner',
+      header: 'Person or team',
+      grow: true,
+      cell: (owner) => {
+        const subline = ownerSubline(owner);
+        return (
+          <Stack gap="xs">
+            <Inline gap="sm" wrap>
+              <Text role="body-strong">{ownerLabel(owner)}</Text>
+              {owner.kind === 'team' && <StatusBadge tone="neutral">Team</StatusBadge>}
+            </Inline>
+            {subline !== null && <Text role="meta">{subline}</Text>}
+          </Stack>
+        );
+      },
+    },
+    {
+      key: 'used',
+      header: 'Storage used',
+      cell: (owner) => {
+        const share = shareOfLimit(owner.usedBytes, limitBytes);
+        return (
+          <Stack gap="xs">
+            <Text>{formatFileSize(owner.usedBytes)}</Text>
+            {share !== null && <Text role="meta">{share}</Text>}
+            <Text role="meta">{ownerBreakdown(owner)}</Text>
+          </Stack>
+        );
+      },
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      cell: (owner) => (
         <StatusBadge tone={STATUS_TONE.get(owner.status) ?? 'neutral'} dot>
           {statusLabel(owner.status)}
         </StatusBadge>
-      </TableCell>
-    </TableRow>
-  );
+      ),
+    },
+  ];
 }
 
 /**
@@ -280,38 +288,24 @@ function EveryoneCard({ admin }: { admin: AdminStorage | null }) {
         )}
       </Stack>
       <Stack gap="md">
-        {admin === null ? (
-          <AsyncState status="loading" skeleton="rows" loadingLabel="Loading everyone's storage…" />
-        ) : admin.owners.length === 0 ? (
-          <EmptyState
-            title="No storage used yet"
-            description="When people start saving files and uploads, they'll show up here."
-          />
-        ) : (
-          <>
-            <Table>
-              <TableCaption className="sr-only">
-                Storage used by each person or team, biggest first
-              </TableCaption>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Person or team</TableHead>
-                  <TableHead>Storage used</TableHead>
-                  <TableHead>Status</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {admin.owners.map((o) => (
-                  <OwnerRow key={o.ownerId} owner={o} limitBytes={limitBytes} />
-                ))}
-              </TableBody>
-            </Table>
-            {admin.ownerCount > admin.owners.length && (
-              <Text role="meta">
-                {`Showing the ${admin.owners.length.toLocaleString('en-US')} biggest of ${admin.ownerCount.toLocaleString('en-US')}.`}
-              </Text>
-            )}
-          </>
+        <DataTable
+          caption="Storage used by each person or team, biggest first"
+          hideCaption
+          columns={ownerColumns(limitBytes)}
+          rows={admin?.owners ?? []}
+          rowKey={(o) => o.ownerId}
+          loading={admin === null}
+          loadingLabel="Loading everyone's storage…"
+          error={null}
+          empty={{
+            title: 'No storage used yet',
+            description: "When people start saving files and uploads, they'll show up here.",
+          }}
+        />
+        {admin !== null && admin.owners.length > 0 && admin.ownerCount > admin.owners.length && (
+          <Text role="meta">
+            {`Showing the ${admin.owners.length.toLocaleString('en-US')} biggest of ${admin.ownerCount.toLocaleString('en-US')}.`}
+          </Text>
         )}
       </Stack>
     </Stack>

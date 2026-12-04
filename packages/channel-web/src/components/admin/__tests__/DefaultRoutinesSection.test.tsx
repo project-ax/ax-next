@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { DefaultRoutinesSection } from '../DefaultRoutinesSection';
 import type { DefaultRoutineSummary } from '@/lib/default-routines';
 
@@ -67,6 +67,7 @@ describe('DefaultRoutinesSection', () => {
       expect(screen.getByText('hourly-poll')).toBeTruthy();
     });
 
+    expect(within(screen.getByRole('table', { name: 'Default Routines' })).getAllByRole('row').slice(1)).toHaveLength(2);
     expect(screen.getByText('Daily check-in.')).toBeTruthy();
     expect(screen.getByText('Hourly poll.')).toBeTruthy();
     expect(screen.getByText('interval 1d')).toBeTruthy();
@@ -100,7 +101,7 @@ describe('DefaultRoutinesSection', () => {
     mockList.mockReturnValueOnce(new Promise(() => {}));
     render(<DefaultRoutinesSection />);
 
-    expect(screen.getByText('Loading default routines')).toBeTruthy();
+    expect(screen.getByText('Loading default routines…')).toBeTruthy();
   });
 
   it('shows error alert when fetch fails', async () => {

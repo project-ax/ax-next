@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { UsagePricesCard } from '../UsagePricesCard';
 import { UsageOverrideEditor } from '../UsageOverrideEditor';
 import { PersonalUsageLine } from '../../PersonalUsageLine';
@@ -74,6 +74,17 @@ describe('Usage follow-ups', () => {
     expect(model).toHaveAttribute('aria-invalid', 'true');
     fireEvent.change(model, { target: { value: '' } });
     expect(model).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('lists the prices in a table named by its caption, all six columns, each row with its own Edit and Remove', () => {
+    const price = { model: 'vendor/old', inputUsdPerMillion: 1, outputUsdPerMillion: 2, cacheReadUsdPerMillion: 0.5, cacheWriteUsdPerMillion: 3 };
+    render(<UsagePricesCard prices={[price]} onSaved={vi.fn()} />);
+    const table = screen.getByRole('table', { name: 'Model prices' });
+    expect(within(table).getAllByRole('columnheader')).toHaveLength(6);
+    const row = within(table).getAllByRole('row').slice(1)[0]!;
+    expect(within(row).getByText('vendor/old')).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Edit price for vendor/old' })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Remove price for vendor/old' })).toBeInTheDocument();
   });
 
   it('renaming an edited price replaces its previous model entry', async () => {

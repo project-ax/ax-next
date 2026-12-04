@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
-import { AsyncState, Card, EmptyState, formatTimestamp, IconButton, Inline, Menu, MenuGroup, MenuItem, Notice, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
+import { AsyncState, Card, DataTable, EmptyState, formatTimestamp, IconButton, Inline, Menu, MenuGroup, MenuItem, Notice, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
 import {
   Field,
   FieldGroup,
@@ -9,14 +9,6 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '
 import { MoreHorizontal, Search } from 'lucide-react';
 import { MemoryFixesContext } from '@/lib/use-conversation-memory';
 import { Switch } from '@/components/ui/switch';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { useIsCompact } from '@/lib/use-compact';
 import { cn } from '@/lib/utils';
 import {
@@ -345,6 +337,18 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
     );
   }
 
+  const columns: DataTableColumn<FactMemoryStatement>[] = [
+    { key: 'kind', header: 'Kind', cell: (row) => <RowBadges row={row} /> },
+    { key: 'statement', header: `What ${agentName} remembers`, grow: true, cell: (row) => statement(row) },
+    { key: 'noted', header: 'Noted', cell: (row) => <NotedDate when={row.when} /> },
+    {
+      key: 'actions',
+      header: 'Actions',
+      hideHeader: true,
+      cell: (row) => isCurrent(row) && <MemoryActions row={row} onFix={onFix} onForget={onForget} />,
+    },
+  ];
+
   return (
     <section {...memoryHeadingLanding} role="region" aria-label="Memories" className={cn(memoryHeadingLanding.className, 'flex min-w-0 flex-col gap-4')}>
       <form onSubmit={(e) => {
@@ -412,22 +416,17 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
           </ul>
         ) : (
           <Card flush>
-            <Table className="min-w-[30rem] table-fixed">
-              <TableHeader className="bg-muted">
-                <TableRow className="border-border">
-                  <TableHead className="h-9 w-32 text-xs">Kind</TableHead>
-                  <TableHead className="h-9 text-xs">What {agentName} remembers</TableHead>
-                  <TableHead className="h-9 w-28 text-xs">Noted</TableHead>
-                  <TableHead className="h-9 w-16"><span className="sr-only">Actions</span></TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>{rows.map((row) => <TableRow key={row.id} className="border-border">
-                <TableCell className="py-3"><RowBadges row={row} /></TableCell>
-                <TableCell className="py-3">{statement(row)}</TableCell>
-                <TableCell className="py-3 text-muted-foreground"><NotedDate when={row.when} /></TableCell>
-                <TableCell className="py-3">{isCurrent(row) && <MemoryActions row={row} onFix={onFix} onForget={onForget} />}</TableCell>
-              </TableRow>)}</TableBody>
-            </Table>
+            <DataTable
+              caption="Facts"
+              hideCaption
+              columns={columns}
+              rows={rows}
+              rowKey={(row) => row.id}
+              loading={false}
+              loadingLabel="Loading facts…"
+              error={null}
+              empty={{ title: 'No memories yet.' }}
+            />
           </Card>
         )}
         {query && rows.length > 0 && <Text role="meta">Best matches first.</Text>}

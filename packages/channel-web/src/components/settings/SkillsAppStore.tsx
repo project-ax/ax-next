@@ -36,7 +36,7 @@
  * shadcn primitives + semantic tokens only (invariant #6).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AsyncState, ConfirmAction, EmptyState, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, StatusBadge } from '@project-ax/ui';
+import { AsyncState, ConfirmAction, EmptyState, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, StatusBadge, Tabs } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   Trash2,
@@ -91,7 +91,6 @@ import {
 import { listAdminAgents, patchAgentSkillAttachments } from '@/lib/admin';
 import type { SkillSummary, AuthoredSkillListing } from '@ax/skills';
 import { SkillForm } from './SkillForm';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { SettingsActions, SheetRow } from './SettingsLayout';
 import { DialogDescription } from '@/components/ui/dialog';
 import { humanizeId } from '@/lib/humanize';
@@ -494,69 +493,8 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
           );
   }
 
-  return (
-    <>
-      <Tabs value={tab} onValueChange={setTab} className={fixedAgentId ? 'agent-settings-content flex flex-col gap-5' : 'settings-tabs flex min-w-0 flex-col gap-6'}>
-        {fixedAgentId ? (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <TabsList variant="quiet" aria-label="Skills views">
-              <TabsTrigger variant="quiet" value="installed">Installed</TabsTrigger>
-              <TabsTrigger variant="quiet" value="browse">Browse</TabsTrigger>
-              <TabsTrigger variant="quiet" value="review">Review</TabsTrigger>
-            </TabsList>
-            <Button data-return-focus="skills-create" onClick={() => setEditor({ mode: 'create-user' })}>Create</Button>
-          </div>
-        ) : (
-          <>
-            <SettingsActions><Button data-return-focus="skills-create" onClick={() => setEditor({ mode: 'create-user' })}>Create</Button></SettingsActions>
-            {agents.length > 1 && (
-              <div className="flex items-center justify-end gap-3">
-                <Select value={agentId} onValueChange={setAgentId}>
-                  <SelectTrigger className="w-[200px]"><SelectValue placeholder="Select an agent" /></SelectTrigger>
-                  <SelectContent><SelectGroup>{agents.map((a) => <SelectItem key={a.agentId} value={a.agentId}>{a.displayName}</SelectItem>)}</SelectGroup></SelectContent>
-                </Select>
-              </div>
-            )}
-            <TabsList aria-label="Skill categories">
-              <TabsTrigger value="installed">Installed</TabsTrigger>
-              <TabsTrigger value="browse">Browse</TabsTrigger>
-              {(isAdmin || hasPendingAuthored) && <TabsTrigger value="review">Review</TabsTrigger>}
-            </TabsList>
-          </>
-        )}
-
-        {readError && (
-          <Notice tone="danger" action={{ label: 'Try again', busy: retryingReads, onClick: retryReads }}>
-            {readError}
-          </Notice>
-        )}
-
-        {error && <Notice tone="danger">{error}</Notice>}
-
-        {shareResult && (
-          <Notice tone="info">
-            {shareResult.kind === 'submitted' ? (
-              <>
-                <code className="font-mono">{shareResult.skillId}</code> was
-                submitted for admin review. Once admitted, it ships to everyone
-                and your editable copy is retired.
-              </>
-            ) : (
-              <>
-                <code className="font-mono">{shareResult.skillId}</code> is
-                already submitted and pending admin review.
-              </>
-            )}
-          </Notice>
-        )}
-
-        {/* ============================ INSTALLED =========================
-            `h2`, not the `h3` this shelf used to be (TASK-446). The Settings
-            surface's `h1` is the pane title above ("Skills"), so a shelf that
-            opened at `h3` skipped a level in the outline; the shelves ARE the
-            first division under the title, and their own sub-lists below step
-            down to `h3`. */}
-        <TabsContent value="installed" {...(!fixedAgentId ? { forceMount: true as const, hidden: tab !== 'installed' } : {})} className="flex flex-col gap-3">
+  const installedPanel = (
+    <Stack gap="md">
           {!fixedAgentId && <h2 className="sr-only">Installed{installedCount > 0 ? ` (${installedCount})` : ''}</h2>}
 
           {readError ? null : !fixedAgentId && agentsLoaded && agents.length === 0 ? (
@@ -737,8 +675,10 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
               (manifest + body + files) into your installed skills and opens the
               editor on the copy. */}
           {renderAuthored(visibleAuthored.filter((a) => a.status === 'active'))}
-        </TabsContent>
-        <TabsContent value="review" {...(!fixedAgentId ? { forceMount: true as const, hidden: tab !== 'review' } : {})} className="flex flex-col gap-4">
+    </Stack>
+  );
+  const reviewPanel = (
+    <Stack gap="lg">
           {renderAuthored(visibleAuthored.filter((a) => a.status !== 'active'))}
           {fixedAgentId && !visibleAuthored.some((a) => a.status !== 'active') && !isAdmin && <p className="text-sm text-muted-foreground">No skills awaiting review.</p>}
           {isAdmin && (
@@ -748,10 +688,10 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
               }}
             />
           )}
-        </TabsContent>
-
-        {/* ========================= NOT INSTALLED ======================= */}
-        <TabsContent value="browse" {...(!fixedAgentId ? { forceMount: true as const, hidden: tab !== 'browse' } : {})} className="flex flex-col gap-3">
+    </Stack>
+  );
+  const browsePanel = (
+    <Stack gap="md">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-sm font-medium text-foreground">
               {catalog !== null &&
@@ -888,8 +828,64 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
           {/* Admin-only: the folded admit queue (the old "Skills awaiting
               review" surface, now an inline affordance). */}
 
-        </TabsContent>
-      </Tabs>
+    </Stack>
+  );
+
+  // A tab that is not rendered (Review, once nothing awaits review) can't stay selected: the package Tabs hides every
+  // panel whose tab isn't the value.
+  const reviewShown = fixedAgentId !== undefined || isAdmin || hasPendingAuthored;
+  const activeTab = tab === 'review' && !reviewShown ? 'installed' : tab;
+  // Agent settings mounts only the active panel (lazy); the workspace surface keeps every panel mounted.
+  const panelFor = (name: string, panel: ReactNode) => (fixedAgentId && activeTab !== name ? null : panel);
+  const createButton = <Button data-return-focus="skills-create" onClick={() => setEditor({ mode: 'create-user' })}>Create</Button>;
+  const agentPicker = agents.length > 1 ? (
+    <Select value={agentId} onValueChange={setAgentId}>
+      <SelectTrigger className="w-[200px]"><SelectValue placeholder="Select an agent" /></SelectTrigger>
+      <SelectContent><SelectGroup>{agents.map((a) => <SelectItem key={a.agentId} value={a.agentId}>{a.displayName}</SelectItem>)}</SelectGroup></SelectContent>
+    </Select>
+  ) : undefined;
+
+  return (
+    <>
+      <Stack gap={fixedAgentId ? 'lg' : 'xl'}>
+        {!fixedAgentId && <SettingsActions>{createButton}</SettingsActions>}
+        {readError && (
+          <Notice tone="danger" action={{ label: 'Try again', busy: retryingReads, onClick: retryReads }}>
+            {readError}
+          </Notice>
+        )}
+
+        {error && <Notice tone="danger">{error}</Notice>}
+
+        {shareResult && (
+          <Notice tone="info">
+            {shareResult.kind === 'submitted' ? (
+              <>
+                <code className="font-mono">{shareResult.skillId}</code> was
+                submitted for admin review. Once admitted, it ships to everyone
+                and your editable copy is retired.
+              </>
+            ) : (
+              <>
+                <code className="font-mono">{shareResult.skillId}</code> is
+                already submitted and pending admin review.
+              </>
+            )}
+          </Notice>
+        )}
+
+        <Tabs
+          label={fixedAgentId ? 'Skills views' : 'Skill categories'}
+          value={activeTab}
+          onChange={setTab}
+          {...(fixedAgentId ? { action: createButton } : agentPicker ? { action: agentPicker } : {})}
+          tabs={[
+            { value: 'installed', label: 'Installed', panel: panelFor('installed', installedPanel) },
+            { value: 'browse', label: 'Browse', panel: panelFor('browse', browsePanel) },
+            ...(reviewShown ? [{ value: 'review', label: 'Review', panel: panelFor('review', reviewPanel) }] : []),
+          ]}
+        />
+      </Stack>
 
       {/* ---------------------------- dialogs --------------------------- */}
 

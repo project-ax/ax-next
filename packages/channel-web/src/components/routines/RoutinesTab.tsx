@@ -1,13 +1,12 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { RoutinesList } from './RoutinesList';
 import {
   AgentSelfImprovementSection,
   AgentDefaultControls,
 } from './AgentSelfImprovementSection';
 import { RoutineConsentSection } from './RoutineConsentSection';
-import { Stack, Text } from '@project-ax/ui';
+import { Stack, Tabs, Text } from '@project-ax/ui';
 import { DefaultRoutinesSection } from '@/components/admin/DefaultRoutinesSection';
 
 export function RoutinesTab({
@@ -26,24 +25,16 @@ export function RoutinesTab({
   const refresh = () => setRefreshKey((n) => n + 1);
   if (!agentId) {
     return (
-      <Tabs value={category} onValueChange={setCategory} className="settings-tabs">
-        <TabsList aria-label="Routine categories">
-          <TabsTrigger value="scheduled">Scheduled</TabsTrigger>
-          <TabsTrigger value="self-improvement">Self-improvement</TabsTrigger>
-          {isAdmin && <TabsTrigger value="defaults">Workspace defaults</TabsTrigger>}
-        </TabsList>
-        <TabsContent value="scheduled" forceMount hidden={category !== 'scheduled'}>
-          <RoutinesList refreshKey={refreshKey} isAdmin={isAdmin} onFired={refresh} />
-        </TabsContent>
-        <TabsContent value="self-improvement" forceMount hidden={category !== 'self-improvement'}>
-          <AgentSelfImprovementSection onChanged={refresh} />
-        </TabsContent>
-        {isAdmin && (
-          <TabsContent value="defaults" forceMount hidden={category !== 'defaults'}>
-            <DefaultRoutinesSection />
-          </TabsContent>
-        )}
-      </Tabs>
+      <Tabs
+        label="Routine categories"
+        value={category}
+        onChange={setCategory}
+        tabs={[
+          { value: 'scheduled', label: 'Scheduled', panel: <RoutinesList refreshKey={refreshKey} isAdmin={isAdmin} onFired={refresh} /> },
+          { value: 'self-improvement', label: 'Self-improvement', panel: <AgentSelfImprovementSection onChanged={refresh} /> },
+          ...(isAdmin ? [{ value: 'defaults', label: 'Workspace defaults', panel: <DefaultRoutinesSection /> }] : []),
+        ]}
+      />
     );
   }
   return (

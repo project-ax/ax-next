@@ -524,6 +524,21 @@ describe('SkillsAppStore', () => {
     );
   });
 
+  it('when the selected Review tab goes away, a rendered tab takes over instead of leaving every panel hidden', async () => {
+    mockListAuthored.mockResolvedValueOnce([{ ...AUTHORED[0]!, status: 'pending' }]);
+    mockDeleteAuthored.mockResolvedValue(undefined);
+    mockListAuthored.mockResolvedValue([]);
+    render(<SkillsAppStore isAdmin={false} />);
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Review' }));
+    expect(screen.getByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(within(await findRow('authored-drafted')).getByRole('button'));
+    fireEvent.click(await screen.findByRole('button', { name: /Delete drafted/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete$/ }));
+    await waitFor(() => expect(screen.queryByRole('tab', { name: 'Review' })).toBeNull());
+    expect(screen.getByRole('tab', { name: 'Installed' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: 'Installed' })).toBeVisible();
+  });
+
   it('a failed delete surfaces an error and leaves the draft visible', async () => {
     mockListAuthored.mockResolvedValue(AUTHORED);
     mockDeleteAuthored.mockRejectedValue(
