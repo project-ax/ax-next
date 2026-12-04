@@ -87,7 +87,7 @@ describe('workspaceApi.probeFileDownload', () => {
     );
   });
 
-  it('turns a refusal into an error that carries its status, never its body', async () => {
+  it('turns a refusal into an error that carries its status, and never renders its body', async () => {
     // The status is the whole point: 413 and 404 get DIFFERENT sentences, and
     // a flattened `Error('download failed')` could not tell them apart. The
     // body is not a sentence: `{"error":"file-too-large"}` is what
@@ -116,10 +116,15 @@ describe('workspaceApi.probeFileDownload', () => {
     expect(named).toBeInstanceOf(WorkspaceApiError);
     expect(named.status).toBe(503);
     expect(named.errorCode).toBe('page-copy-unavailable');
-    expect((await refusal(new Response('<html>bad gateway</html>', { status: 503 }))).errorCode).toBeUndefined();
-    expect((await refusal(new Response('{"error":42}', { status: 503 }))).errorCode).toBeUndefined();
-    expect((await refusal(new Response('null', { status: 503 }))).errorCode).toBeUndefined();
-    expect((await refusal(new Response('', { status: 503 }))).errorCode).toBeUndefined();
+    // Each unreadable body is still the route's refusal, with its status: a
+    // parse error must never escape in its place (that would lose the status,
+    // and with it the sentence).
+    for (const body of ['<html>bad gateway</html>', '{"error":42}', 'null', '']) {
+      const err = await refusal(new Response(body, { status: 503 }));
+      expect(err, body).toBeInstanceOf(WorkspaceApiError);
+      expect(err.status, body).toBe(503);
+      expect(err.errorCode, body).toBeUndefined();
+    }
   });
 
   it('keeps a hostile key inside one segment of a same-origin route', async () => {
