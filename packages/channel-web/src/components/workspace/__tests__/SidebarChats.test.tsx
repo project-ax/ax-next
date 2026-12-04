@@ -3,8 +3,10 @@
  * menu. Moved here from the agent's right-hand rail.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { conversationControls } from '@/lib/conversation-controls';
+import type { ReactNode } from 'react';
+import { Sidebar } from '@project-ax/ui';
 import type { SidebarChatList } from '@/lib/sidebar-chats';
 import { SidebarChats } from '../SidebarChats';
 
@@ -34,6 +36,11 @@ function chats(over: Partial<SidebarChatList> = {}): SidebarChatList {
   };
 }
 
+// Where it always renders: inside the workspace Sidebar, whose nav is the one landmark and names each section's list.
+function InSidebar({ children }: { children: ReactNode }) {
+  return <Sidebar label="Workspace">{children}</Sidebar>;
+}
+
 function renderChats(over: Partial<React.ComponentProps<typeof SidebarChats>> = {}) {
   const props = {
     agentId: 'a1',
@@ -45,7 +52,7 @@ function renderChats(over: Partial<React.ComponentProps<typeof SidebarChats>> = 
     onChanged: vi.fn(),
     ...over,
   };
-  return { ...render(<SidebarChats {...props} />), props };
+  return { ...render(<SidebarChats {...props} />, { wrapper: InSidebar }), props };
 }
 
 function openRowMenu(title: string) {
@@ -63,7 +70,10 @@ describe('SidebarChats — the list', () => {
   it('names every chat by its title — the latest one too — and opens them', () => {
     const { props } = renderChats();
     expect(screen.queryByText(/Current conversation/)).toBeNull();
-    const names = screen.getAllByRole('listitem').map((li) => li.querySelector('button')?.textContent);
+    // New chat and Search are list items too (the actions' own list), so read only the chats' list.
+    const names = within(screen.getByRole('list', { name: 'Chats' }))
+      .getAllByRole('listitem')
+      .map((li) => li.querySelector('button')?.textContent);
     expect(names).toEqual(['Plan the offsite', 'Launch checklist', 'Vendor review']);
     fireEvent.click(screen.getByRole('button', { name: 'Plan the offsite' }));
     expect(props.onOpen).toHaveBeenLastCalledWith('c-live');
@@ -73,7 +83,7 @@ describe('SidebarChats — the list', () => {
 
   it('draws titles only — no dates and no "Now" beside them', () => {
     renderChats();
-    const list = screen.getByRole('list');
+    const list = screen.getByRole('list', { name: 'Chats' });
     for (const title of ['Launch checklist', 'Vendor review']) {
       const row = screen.getByRole('button', { name: title });
       expect(row).not.toHaveAttribute('aria-describedby');
@@ -214,6 +224,24 @@ describe('SidebarChats — each chat’s ⋮ menu', () => {
     await waitFor(() => expect(deleteMock).toHaveBeenCalledWith('c-launch'));
     await waitFor(() => expect(props.onChanged).toHaveBeenCalledTimes(1));
     expect(props.onOpen).not.toHaveBeenCalled();
+  });
+
+  it('deleting a chat parks focus on New chat', async () => {
+    // The re-read the shell runs after a delete drops the row, and its ⋮ with it.
+    const onChanged = vi.fn(() => {
+      rerender(
+        <SidebarChats
+          {...props}
+          chats={chats({ chats: chats().chats.filter((c) => c.id !== 'c-launch') })}
+        />,
+      );
+    });
+    const { props, rerender } = renderChats({ onChanged });
+    openRowMenu('Launch checklist');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(deleteMock).toHaveBeenCalledWith('c-launch'));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New chat' })));
   });
 
   it('keeps the dialog open with the reason when the delete fails', async () => {

@@ -86,4 +86,18 @@ describe('focusAfterRemoval', () => {
     await settle();
     expect(document.activeElement).toBe(document.getElementById('keep'));
   });
+
+  it('a finder target is focused after the opener leaves', async () => {
+    // A ref the caller holds, not a selector: nothing to spell, nothing to collide.
+    mount('<button id="keep">New</button><button id="opener">Delete</button>');
+    const keep = document.getElementById('keep')!;
+    const opener = document.getElementById('opener')!;
+    opener.focus();
+    focusAfterRemoval(() => keep);
+    await settle();
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+    await settle();
+    expect(document.activeElement).toBe(keep);
+  });
 });

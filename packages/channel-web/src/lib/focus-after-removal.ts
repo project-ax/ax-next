@@ -1,4 +1,4 @@
-import { focusFirst, keyboardIsClaimed } from './focus-when-ready';
+import { focusFirst, keyboardIsClaimed, type FocusTarget } from './focus-when-ready';
 
 /**
  * Run `fn` once a confirmation dialog that has just resolved has finished closing.
@@ -24,8 +24,9 @@ export const REMOVAL_WINDOW_MS = 3_000;
  * element is still in the document. A removal takes the row (or menu) with it,
  * so there is nothing left to return to and focus would fall to `<body>`. The
  * caller names a stand-in instead: the next control up the page that survives
- * (a list's "New ..." button, a heading with `tabIndex={-1}`). Selectors are
- * tried in order, as in {@link focusFirst}.
+ * (a list's "New ..." button, a heading with `tabIndex={-1}`). Targets are
+ * tried in order, as in {@link focusFirst}: a selector, or a finder such as
+ * `() => ref.current` for a control the caller already holds.
  *
  * Some callers resolve before the row is gone (a re-read they do not await), so
  * when the dialog has closed and focus is still on a live element (the opener,
@@ -35,10 +36,10 @@ export const REMOVAL_WINDOW_MS = 3_000;
  * so a failed removal that keeps its opener is never touched. Focus falling to `<body>` is not enough on its
  * own: the stand-in is only focused once the opener has left the document.
  */
-export function focusAfterRemoval(...selectors: readonly string[]): void {
+export function focusAfterRemoval(...targets: readonly FocusTarget[]): void {
   afterDialogCloses(() => {
     if (!keyboardIsClaimed(document)) {
-      focusFirst(selectors);
+      focusFirst(targets);
       return;
     }
     const holder = document.activeElement;
@@ -49,7 +50,7 @@ export function focusAfterRemoval(...selectors: readonly string[]): void {
         // would pull the person somewhere they didn't ask to go. Wait for the opener to actually leave.
         if (holder === null || !holder.isConnected) {
           stop();
-          focusFirst(selectors);
+          focusFirst(targets);
         }
       } else if (now !== holder) {
         stop();

@@ -153,9 +153,23 @@ describe('the Tasks row (TASK-909)', () => {
   it('marks Tasks active on the Tasks page', () => {
     renderRoster(AGENTS, { route: 'tasks' });
     const nav = within(workspaceNav());
-    expect(nav.getByRole('button', { name: 'Tasks' })).toHaveAttribute('data-active', 'true');
-    expect(nav.getByRole('button', { name: 'Today' })).toHaveAttribute('data-active', 'false');
+    expect(nav.getByRole('button', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page');
+    expect(nav.getByRole('button', { name: 'Today' })).not.toHaveAttribute('aria-current');
     expect(nav.queryByRole('button', { name: 'Activity' })).toBeNull();
+  });
+
+  it('Today and Tasks say which one is current', () => {
+    // Expanded, on Today, with two things waiting: the name carries the count.
+    const { unmount } = renderRoster(AGENTS, { route: 'today', pendingCount: 2 });
+    let nav = within(workspaceNav());
+    expect(nav.getByRole('button', { name: 'Today 2 waiting on you' })).toHaveAttribute('aria-current', 'page');
+    expect(nav.getByRole('button', { name: 'Tasks' })).not.toHaveAttribute('aria-current');
+    unmount();
+    // The icon rail says the same, not by colour alone.
+    renderRoster(AGENTS, { route: 'tasks', collapsed: true });
+    nav = within(workspaceNav());
+    expect(nav.getByRole('button', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page');
+    expect(nav.getByRole('button', { name: 'Today' })).not.toHaveAttribute('aria-current');
   });
 
   it('puts Tasks between Today and the switcher in the icon rail', () => {
