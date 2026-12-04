@@ -114,9 +114,9 @@ What the frame PR (S5a-1) leaves open. From its before/after walk on kind (repor
 What the rows PR leaves open. From its before/after walk on kind (report kept locally; it holds dev data): 35 checks, 29 same, 5 better, 1 changed by an earlier decision (the "Chats" label is a caption, not a heading), 0 lost. axe: 0 new, 1 fixed.
 
 - **`NavItem` as a link (`href`).** Workspace destinations have URLs, but rows are buttons that set state. Real links would also open in a new tab on middle-click. That is a behaviour change, so it needs its own card.
-- **`SidebarSectionLabel`** now only labels `UserMenu`'s version footer. It goes with S6a's `Menu`.
+- **CLOSED in S6a-1: `SidebarSectionLabel`** is deleted; `UserMenu` is a package `Menu`. Original note: it only labelled `UserMenu`'s version footer, and went with S6a's `Menu`.
 - **`BrandMark`** (inline `style`, `ax-brand`) sits in the sidebar header. It wants to be a composite, or a package `Brand` alongside S5b's `FocusPage`.
-- **`AgentSwitcher`, `UserMenu` and the chat search box** wait for S6a.
+- **`AgentSwitcher`, `UserMenu` and the chat search box** wait for S6a. Partly done in S6a-1: both menus are the package `Menu`. The chat search box is a field, so it waits for S6a-2.
 - **The agent settings section nav at 768-1023px** stacks above the section and pushes it down (~290px at 900px). S5b's `DetailPage` is the place to fix it.
 - **`no-classname` has no `components` option.** The ratchet already reads one.
 - **The four `scripts/check-*-layout.mjs` smoke scripts** all fail on main and on this branch, identically. They need channel-web's mock-mode dev server (`vite` with `AX_BACKEND_URL` unset); against a kind preview they land on sign-in. Their headers should say so.
