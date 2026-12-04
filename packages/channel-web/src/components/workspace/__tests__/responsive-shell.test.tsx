@@ -234,20 +234,43 @@ describe('the workspace shell below md', () => {
       The drawer is gone once you pick, and with it everything that was focused
       inside it. The keyboard lands on the control that opens it again, not on
       <body> (S5a-1's walk saw this on kind; this pins it).
+
+      THE READS AFTER THE PICK ARE HELD OPEN. Picking a chat swaps Today for
+      the agent's view, and that view draws no header — so no menu button —
+      until its read of the agent resolves. Radix puts focus back on the
+      trigger that opened the drawer from a timeout; that trigger left with
+      Today, so on a real network focus fell to <body> and stayed there. A mock
+      that answers at once hides this: the new trigger is already mounted when
+      Radix looks. So every agent read made after the pick waits until the
+      drawer is gone, the way a slow connection leaves it.
     */
     setViewport(true);
-    agentMock.mockResolvedValue(
-      detail({ past: [{ id: 'c-old', title: 'March', lastActivityAt: TEN_DAYS_AGO }] }),
-    );
+    const withMarch = detail({
+      past: [{ id: 'c-old', title: 'March', lastActivityAt: TEN_DAYS_AGO }],
+    });
+    let picked = false;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    agentMock.mockImplementation(async () => {
+      if (picked) await gate;
+      return withMarch;
+    });
     renderShell();
     expect(await screen.findByText('Nothing is waiting on you.')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }));
     const drawer = await screen.findByRole('dialog', { name: 'Navigation' });
 
-    fireEvent.click(await within(drawer).findByRole('button', { name }));
+    const row = await within(drawer).findByRole('button', { name });
+    picked = true;
+    fireEvent.click(row);
 
     await waitFor(() => expect(drawer.isConnected).toBe(false));
+    // Radix's own restore (a 0 ms timeout) has had its turn by now.
+    await new Promise((r) => setTimeout(r, 50));
+    release();
     await waitFor(() => expect(document.activeElement?.matches(`[${NAV_TRIGGER_ATTR}]`)).toBe(true));
   });
 
