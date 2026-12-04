@@ -52,6 +52,14 @@ export const ARTIFACTS_ZIP_MAX_BYTES = 100 * 1024 * 1024;
 export const ARTIFACTS_ZIP_MAX_ENTRIES = 500;
 /** Bundles being built at once on this host (each holds up to ARTIFACTS_ZIP_MAX_BYTES). One per person on top. */
 export const ARTIFACTS_ZIP_MAX_CONCURRENT = 2;
+/**
+ * What the list's size check counts an HTML page as, times its stored size. The zip holds the page's guard-page
+ * copy (TASK-1287), which is bigger than the stored page: measured 1.09× for prose, 1.80× for a table, 1.94× for
+ * SVG plus JSON (TASK-1287 review). Counting the stored size let an agent near the cap pass the probe and then hit
+ * the torn mid-bundle 413 on every try. Conservative, not a bound: a copy can grow up to ~6× (quote-heavy text, every
+ * `"` escaped into the srcdoc), so the real-bytes check in the loop still stands behind it.
+ */
+export const HTML_COPY_SIZE_FACTOR = 2;
 
 const ONE_AT_A_TIME_MESSAGE = 'One download at a time, please — try again in a moment.';
 const HOST_BUSY_MESSAGE = "We're bundling a few downloads already — try again in a moment.";
@@ -246,7 +254,7 @@ const BUNDLE_REFUSAL_NOT_TORN = 'artifacts_bundle_refusal_not_torn';
 /**
  * The response a real Download all answers on once it has started reading
  * files (TASK-1287 review). The probe can't see what those reads find (a page
- * busy for the moment, one re-published past the cap, a fault), so a refusal
+ * busy for the moment, real bytes past the cap, a fault), so a refusal
  * from here lands in the browser's own download, where Safari would save its
  * JSON as a file. `json` therefore goes out torn (`sendTornRefusal`, as the
  * Files tab's real downloads do): its status, then a body cut short. A cut
@@ -323,7 +331,8 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
   /**
    * The list is the access check (members only) and the size check: both
    * happen before a single byte is read. Answers 413 itself (and returns
-   * undefined) for a bundle over the caps.
+   * undefined) for a bundle over the caps. An HTML page counts at
+   * HTML_COPY_SIZE_FACTOR times its stored size: the zip holds its bigger copy.
    */
   async function listWithinCaps(
     res: RouteResponse,
@@ -338,8 +347,11 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     );
     if (listed === undefined) return undefined;
     const summaries = listed.artifacts;
-    const declared = summaries.reduce((n, a) => n + a.sizeBytes, 0);
-    if (summaries.length > ARTIFACTS_ZIP_MAX_ENTRIES || declared > ARTIFACTS_ZIP_MAX_BYTES) {
+    const expected = summaries.reduce(
+      (n, a) => n + (a.preview === 'html' ? a.sizeBytes * HTML_COPY_SIZE_FACTOR : a.sizeBytes),
+      0,
+    );
+    if (summaries.length > ARTIFACTS_ZIP_MAX_ENTRIES || expected > ARTIFACTS_ZIP_MAX_BYTES) {
       res.status(413).json({ error: 'too-large', message: TOO_LARGE_MESSAGE });
       return undefined;
     }
@@ -421,8 +433,12 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
           return;
         }
         total += read.bytes.byteLength;
-        // Re-published bigger since the list: the cap holds on the real bytes too.
+        // The cap holds on the real bytes too, and they can pass it with no
+        // race: an HTML copy can grow past HTML_COPY_SIZE_FACTOR (up to ~6×
+        // for quote-heavy text), and an entry can be re-published bigger since
+        // the list. The probe can't see either, so the log says it, by codes.
         if (total > ARTIFACTS_ZIP_MAX_BYTES) {
+          initCtx.logger.warn('artifacts_bundle_too_large', { hook: 'artifacts:read', code: 'too-large' });
           refusing.res.status(413).json({ error: 'too-large', message: TOO_LARGE_MESSAGE });
           return;
         }
