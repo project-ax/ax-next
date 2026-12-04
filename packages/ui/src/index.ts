@@ -31,3 +31,4 @@ export { CustomSection, defineComposite, type CustomSectionProps, type Composite
 export { Sidebar, type SidebarProps } from './components/Sidebar.js';
 export { AppShell, NavTrigger, type AppShellProps, type NavTriggerProps } from './components/AppShell.js';
 export { NavSection, NavItem, type NavSectionProps, type NavItemProps, type NavItemAttention } from './components/Nav.js';
+export { DataTable, type DataTableProps, type DataTableColumn } from './components/DataTable.js';

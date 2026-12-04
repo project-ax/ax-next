@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -365,6 +365,35 @@ describe('shell props', () => {
       createElement(Tabs<V>, { ...base, action: undefined }),
     ];
     void [t1, t2, t3, t4, t5, t6, t7, tOk];
+  });
+  it('DataTable takes no className, style or as; empty and error are required', () => {
+    type R = { id: string };
+    const base = {
+      caption: 'Facts',
+      columns: [{ key: 'id', header: 'Id', cell: (r: R) => r.id }],
+      rows: [{ id: '1' }],
+      rowKey: (r: R) => r.id,
+      loading: false,
+      loadingLabel: 'Loading',
+      error: null,
+      empty: { title: 'None' },
+    } as const;
+    // @ts-expect-error className is not a prop
+    const d1 = createElement(DataTable<R>, { ...base, className: 'x' });
+    // @ts-expect-error style is not a prop
+    const d2 = createElement(DataTable<R>, { ...base, style: {} });
+    // @ts-expect-error as is not a prop
+    const d3 = createElement(DataTable<R>, { ...base, as: 'div' });
+    const { empty: _empty, ...noEmpty } = base;
+    // @ts-expect-error empty is required
+    const d4 = createElement(DataTable<R>, noEmpty);
+    const { error: _error, ...noError } = base;
+    // @ts-expect-error error is required (null when there is none)
+    const d5 = createElement(DataTable<R>, noError);
+    // @ts-expect-error a header is a string, not markup
+    const d6 = createElement(DataTable<R>, { ...base, columns: [{ key: 'id', header: createElement('b'), cell: (r: R) => r.id }] });
+    const dOk = [createElement(DataTable<R>, base), createElement(DataTable<R>, { ...base, hideCaption: true, error: { message: 'x', onRetry: () => {} } })];
+    void [d1, d2, d3, d4, d5, d6, dOk, _empty, _error];
   });
 });
 

@@ -213,6 +213,9 @@
 .ax-shrink-0 {
     flex-shrink: 0
 }
+.ax-border-collapse {
+    border-collapse: collapse
+}
 @keyframes ax-pulse {
     50% {
         opacity: 0.5
@@ -339,6 +342,9 @@
 }
 .ax-overflow-hidden {
     overflow: hidden
+}
+.ax-overflow-x-auto {
+    overflow-x: auto
 }
 .ax-overflow-y-auto {
     overflow-y: auto
@@ -548,6 +554,9 @@
 .ax-text-right {
     text-align: right
 }
+.ax-align-top {
+    vertical-align: top
+}
 .ax-align-middle {
     vertical-align: middle
 }
@@ -621,6 +630,9 @@
     font-size: var(--ax-text-title-size);
     line-height: var(--ax-text-title-line);
     font-weight: var(--ax-text-title-weight)
+}
+.ax-font-normal {
+    font-weight: 400
 }
 .ax-text-accent {
     --tw-text-opacity: 1;

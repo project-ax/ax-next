@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Plus } from 'lucide-react';
-import { Button, Divider, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, Stack, Tabs, Text, Tooltip } from '../index.js';
+import { Button, Divider, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Stack, Tabs, Text, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -92,5 +92,22 @@ describe('SSR', () => {
     }
     expect(out[0]).toMatch(/aria-selected="true"[^>]*>(<!-- -->)?<bdi[^>]*>Models<\/bdi>/);
     expect(out[1]).toContain('>Pick</button>');
+  });
+  it('DataTable renders no inline style in any state', () => {
+    const cols = [
+      { key: 'n', header: 'Name', cell: (r: { n: string }) => r.n, grow: true },
+      { key: 'a', header: 'Actions', cell: () => 'x', hideHeader: true, align: 'end' as const },
+    ];
+    const base = { caption: 'Facts', columns: cols, rowKey: (r: { n: string }) => r.n, loadingLabel: 'Loading', empty: { title: 'None' } };
+    const rows = [{ n: 'A' }];
+    const out = [
+      renderToString(<DataTable {...base} rows={rows} loading={false} error={null} />),
+      renderToString(<DataTable {...base} rows={rows} loading error={null} hideCaption />),
+      renderToString(<DataTable {...base} rows={[]} loading error={null} />),
+      renderToString(<DataTable {...base} rows={[]} loading={false} error={null} />),
+      renderToString(<DataTable {...base} rows={rows} loading={false} error={{ message: 'Bad', onRetry: () => {} }} />),
+    ];
+    for (const html of out) expect(html).not.toContain('style=');
+    expect(out[0]).toContain('<caption');
   });
 });
