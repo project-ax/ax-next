@@ -17,6 +17,9 @@
 //      `allow="${WRAPPER_FRAME_ALLOW}"`.
 //   4. The download page (`downloadPage`, TASK-1287) puts the same two constants in its frame and carries
 //      `<style>${WRAPPER_CSS}</style>`, and `WRAPPER_CSS` equals the visual's `STANDALONE_PAGE_CSS`.
+//   5. Download all's size check (`HTML_COPY_MAX_PAGE_BYTES` in channel-web routes-artifacts.ts, TASK-1287) counts a
+//      page over the content origin's transform cap (`MAX_HTML_TRANSFORM_BYTES`) as 0, since such a page is left out;
+//      the two caps are the same number, written as a product of integers.
 // A pattern that stops matching is a problem, never a pass: a source that moved shape is reported as such.
 //
 // `checkDrift(sources)` is pure, and the cases below feed it drifted copies of the real sources, so the guard
@@ -33,12 +36,19 @@ const FILES = {
   preview: 'packages/channel-web/src/components/workspace/ArtifactPreview.tsx',
   visualDoc: 'packages/channel-web/src/components/workspace/visual/visual-doc.ts',
   origin: 'packages/attachments/src/artifacts/content-origin.ts',
+  routes: 'packages/channel-web/src/server/routes-artifacts.ts',
 };
 
 /** The value of `const <name> = '<literal>'` or `"<literal>"` (exported or not), or null if it is not that shape. */
 function literalOf(source, name) {
   const m = new RegExp(`^(?:export )?const ${name} =\\s*(?:'([^']*)'|"([^"]*)");`, 'm').exec(source);
   return m === null ? null : (m[1] ?? m[2] ?? '');
+}
+
+/** The value of `const <name> = <int> * <int> ...;` (exported or not), or null if it is not that shape. */
+function productOf(source, name) {
+  const m = new RegExp(`^(?:export )?const ${name} = (\\d+(?: \\* \\d+)*);`, 'm').exec(source);
+  return m === null ? null : m[1].split(' * ').reduce((n, f) => n * Number(f), 1);
 }
 
 /** The opening `<iframe ...>` tag of the app's preview, as written, or null. */
@@ -65,7 +75,7 @@ function downloadPageSource(source) {
 
 /**
  * Every way the three sources disagree, as readable lines; empty means they are in step.
- * @param {{ preview: string; visualDoc: string; origin: string }} src
+ * @param {{ preview: string; visualDoc: string; origin: string; routes: string }} src
  * @returns {string[]}
  */
 export function checkDrift(src) {
@@ -126,10 +136,22 @@ export function checkDrift(src) {
   if (wrapCss !== null && visualCss !== null && wrapCss !== visualCss) {
     problems.push(`page CSS differs: wrapper ${JSON.stringify(wrapCss)} vs visual ${JSON.stringify(visualCss)}`);
   }
+
+  // Download all's size check leaves out the pages the content origin will not copy, at the same size.
+  const transformCap = need('content-origin.ts MAX_HTML_TRANSFORM_BYTES', productOf(src.origin, 'MAX_HTML_TRANSFORM_BYTES'));
+  const copyCap = need('routes-artifacts.ts HTML_COPY_MAX_PAGE_BYTES', productOf(src.routes, 'HTML_COPY_MAX_PAGE_BYTES'));
+  if (transformCap !== null && copyCap !== null && transformCap !== copyCap) {
+    problems.push(`HTML copy cap differs: content origin ${transformCap} vs Download all ${copyCap}`);
+  }
   return problems;
 }
 
-const real = () => ({ preview: read(FILES.preview), visualDoc: read(FILES.visualDoc), origin: read(FILES.origin) });
+const real = () => ({
+  preview: read(FILES.preview),
+  visualDoc: read(FILES.visualDoc),
+  origin: read(FILES.origin),
+  routes: read(FILES.routes),
+});
 
 describe('the wrapper page frames an artifact the way the app does', () => {
   it('the app and the wrapper agree, and each really uses its strings', () => {
@@ -183,6 +205,17 @@ describe('the wrapper page frames an artifact the way the app does', () => {
     it("the visual's page CSS changes", () => {
       expect(drift('visualDoc', 'iframe{display:block;border:0;', 'iframe{display:inline;border:0;')).toEqual([
         expect.stringContaining('page CSS differs'),
+      ]);
+    });
+    it("Download all's HTML copy cap and the content origin's transform cap differ", () => {
+      expect(drift('origin', 'MAX_HTML_TRANSFORM_BYTES = 4 * 1024 * 1024;', 'MAX_HTML_TRANSFORM_BYTES = 8 * 1024 * 1024;')).toEqual([
+        expect.stringContaining('HTML copy cap differs'),
+      ]);
+      expect(drift('routes', 'HTML_COPY_MAX_PAGE_BYTES = 4 * 1024 * 1024;', 'HTML_COPY_MAX_PAGE_BYTES = 2 * 1024 * 1024;')).toEqual([
+        expect.stringContaining('HTML copy cap differs'),
+      ]);
+      expect(drift('routes', 'HTML_COPY_MAX_PAGE_BYTES = 4 * 1024 * 1024;', 'HTML_COPY_MAX_PAGE_BYTES = MAX;')).toEqual([
+        expect.stringContaining('HTML_COPY_MAX_PAGE_BYTES: no longer matches'),
       ]);
     });
     it('a source that moved shape is reported, not passed', () => {
