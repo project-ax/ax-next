@@ -203,8 +203,9 @@ const ARTIFACT_HOOKS = [
 ] as const;
 
 /**
- * Stub for `attachments:store-temp` / `attachments:commit` / `attachments:download`.
- * Channel-web declares all three as hard calls (Phase 3). This suite doesn't
+ * Stub for `attachments:store-temp` / `attachments:commit` / `attachments:download`
+ * / `attachments:download-copy`. Channel-web declares all four as hard calls
+ * (Phase 3; the last since TASK-1300). This suite doesn't
  * exercise the attachment paths — a no-op registration satisfies the
  * bootstrap verifyCalls walk. The real plugin (`@ax/attachments`) needs a
  * postgres testcontainer + workspace registration; using a stub keeps the
@@ -219,6 +220,7 @@ function attachmentsMockPlugin(): Plugin {
         'attachments:store-temp',
         'attachments:commit',
         'attachments:download',
+        'attachments:download-copy',
         'artifacts:list',
         'artifacts:get',
         'artifacts:read',
@@ -252,6 +254,13 @@ function attachmentsMockPlugin(): Plugin {
           code: 'not-implemented',
           plugin: 'mock-attachments',
           message: 'attachments:download stub (not exercised by this suite)',
+        });
+      });
+      bus.registerService('attachments:download-copy', 'mock-attachments', async () => {
+        throw new PluginError({
+          code: 'not-implemented',
+          plugin: 'mock-attachments',
+          message: 'attachments:download-copy stub (not exercised by this suite)',
         });
       });
       // Agent artifacts (owner routes) — declared hard calls, not exercised here.
@@ -757,6 +766,7 @@ describe('@ax/channel-web server plugin (integration)', () => {
         'attachments:store-temp',
         'attachments:commit',
         'attachments:download',
+        'attachments:download-copy',
         'artifacts:list',
         'artifacts:get',
         'artifacts:read',
@@ -1753,6 +1763,7 @@ describe('@ax/channel-web server plugin (integration)', () => {
       expect(plugin.manifest.calls).toContain('attachments:store-temp');
       expect(plugin.manifest.calls).toContain('attachments:commit');
       expect(plugin.manifest.calls).toContain('attachments:download');
+      expect(plugin.manifest.calls).toContain('attachments:download-copy');
     });
 
     it('registers POST /api/attachments and GET /api/files at boot', async () => {

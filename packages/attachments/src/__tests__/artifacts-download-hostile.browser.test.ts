@@ -45,6 +45,16 @@
 //   hint a script makes at run time still reaches the network (the TASK-1085
 //   gap).
 //
+// TASK-1300 (the last describe): the Files tab, chat file chips and `GET
+// /api/files` hand a web page out as this same copy, through the
+// `attachments:download-copy` hook (download-copy.ts) on the plugin's page
+// memory. The hook's copy of every probe page, made on a page memory of its own,
+// is byte for byte what `/d/` sent, so every family here covers those surfaces
+// too. And channel-web picks the pages by the name they are saved under, so the
+// copy is opened under the other names Chromium opens as a page (`.htm`,
+// `.shtml`, `.shtm`), each beside the page as stored under that same name, which
+// must run from disk and reach its canary.
+//
 // Chromium only: CI installs nothing else. Firefox 148 and WebKit 26.4 were
 // measured by hand when the card was planned (the plan's Design section).
 //
@@ -55,16 +65,25 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createSocket, type Socket as UdpSocket } from 'node:dgram';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { HookBus, makeAgentContext, type AgentContext } from '@ax/core';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startContentOrigin, type ContentOriginHandle } from '../artifacts/content-origin.js';
+import {
+  createHtmlPages,
+  downloadCopy,
+  startContentOrigin,
+  type ContentOriginHandle,
+  type HtmlPages,
+} from '../artifacts/content-origin.js';
 import { VIEW_TOKEN_TTL_SECONDS, signViewToken } from '../artifacts/view-token.js';
+import { DOWNLOAD_COPY_HOOK, registerDownloadCopyHook } from '../download-copy.js';
+import type { DownloadCopyInput, DownloadCopyOutput } from '../types.js';
 import { expectDownloadCopy } from './download-copy-reader.js';
 
 const IN_CI = !!process.env.CI;
@@ -1086,5 +1105,153 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('a downloaded artifact page opened f
         TEST_TIMEOUT_MS,
       );
     });
+  });
+
+  // TASK-1300: the Files tab, chat file chips and `GET /api/files` hand a web page out as this same copy, through
+  // `attachments:download-copy`, which runs the same `downloadCopy` on the plugin's page memory. The hook is registered
+  // here as the plugin registers it, over a page memory of its own, so its copies are made afresh and not read back from
+  // `/d/`'s cache. Two links carry everything above over to those surfaces: the hook's copy of every page above is byte
+  // for byte what `/d/` sent, and the copy holds under every name Chromium opens as a page. channel-web picks the pages
+  // by the name they are saved under (`PAGE_EXTENSIONS` in page-download-copy.ts: html, htm, shtml, shtm, ehtml); `.html`
+  // is the families above, and `.ehtml` is Firefox's alone (INFERRED), with no row here: CI runs Chromium only.
+  describe('the same copy through attachments:download-copy (TASK-1300)', () => {
+    /** The other names Chromium opens as a web page (INFERRED from its net/base/mime_util.cc; the controls measure it). */
+    const EXTS = ['htm', 'shtml', 'shtm'] as const;
+    /** A script's request, and a child frame's (in the markup, with a script and an image of its own). Never none: the rows would pass empty. */
+    const EXT_PROBES = ['fetch', 'nested-iframe'].map((name) => {
+      const probe = PROBES.find((p) => p.name === name);
+      if (probe === undefined) throw new Error(`no probe named ${name}`);
+      return probe;
+    });
+    let bus: HookBus;
+    let ctx: AgentContext;
+    let pages: HtmlPages | undefined;
+    let browser: Browser | undefined;
+    let extDir = '';
+    /** artifact id -> the hook's copy of the page as stored, asked for under the name `/d/` saves it as. */
+    const hookCopies = new Map<string, Buffer>();
+    /** `<probe>.<ext>` -> its canary: fresh ones, one per extension and probe, that nothing above has touched. */
+    const extCanaries = new Map<string, Canary>();
+    const extVisits = new Map<string, Visit>();
+
+    /** A probe's page under one extension: the name in its page (`ax-probe:<name>`), and the copy's file name. */
+    const extName = (p: Probe, ext: string) => `${p.name}.${ext}`;
+    const extFile = (p: Probe, ext: string, target: Target) =>
+      join(extDir, target === 'copy' ? extName(p, ext) : `${p.name}-control.${ext}`);
+
+    /** The hook's copy of a page, asked for as channel-web asks: the bytes in hand, and the name it is saved under. */
+    async function copyThroughHook(html: string, filename: string): Promise<Buffer> {
+      const out = await bus.call<DownloadCopyInput, DownloadCopyOutput>(DOWNLOAD_COPY_HOOK, ctx, {
+        bytes: new TextEncoder().encode(html),
+        filename,
+      });
+      return Buffer.from(out.bytes);
+    }
+
+    /** Every extension's probes from one target, side by side, each against its own canary. */
+    async function runExts(target: Target): Promise<void> {
+      const runs = EXTS.flatMap((ext) => EXT_PROBES.map((p) => ({ ext, p, canary: extCanaries.get(extName(p, ext))! })));
+      for (const { canary } of runs) canary.reset();
+      const found = await runPooled(
+        PAGE_CONCURRENCY,
+        runs.map(({ ext, p, canary }) => async () => {
+          const page = await browser!.newPage();
+          try {
+            // The control must reach its canary: let a slow runner arrive before calling it silent.
+            const reached = () => (p.heard === 'datagram' ? canary.datagrams > 0 : p.heard.every((h) => canary.hits.includes(h)));
+            const settle = target === 'control' ? () => until(reached, LIVE_MS) : undefined;
+            return await examine(page, extName(p, ext), target, extFile(p, ext, target), SETTLE_MS, settle);
+          } finally {
+            await page.close();
+          }
+        }),
+      );
+      runs.forEach(({ ext, p, canary }, i) => {
+        extVisits.set(slot(target, extName(p, ext)), { ...found[i]!, datagrams: canary.datagrams, hits: [...canary.hits] });
+      });
+      console.info(
+        `[artifacts-download-hostile] attachments:download-copy, headless shell, ${target}: ` +
+          runs
+            .map(({ ext, p }) => {
+              const v = visitOf(extVisits, slot(target, extName(p, ext)));
+              const frame = target === 'copy' ? ` (frame ${v.frame?.href ?? v.frameUrl})` : '';
+              return `${extName(p, ext)} ran ${v.ran}, ${v.datagrams} UDP + ${JSON.stringify(v.hits)}${frame}`;
+            })
+            .join(', '),
+      );
+    }
+
+    beforeAll(async () => {
+      bus = new HookBus();
+      ctx = makeAgentContext({ sessionId: 'download-copy', agentId: 'download-copy', userId: 'download-copy' });
+      const memory = createHtmlPages();
+      pages = memory;
+      registerDownloadCopyHook(bus, '@ax/attachments', { downloadCopy: (p) => downloadCopy(memory, p) });
+      // One at a time, as `/d/` was asked: the worker's busy limit is shared, and a page turned away as busy is no copy.
+      for (const [id, html] of artifacts) hookCopies.set(id, await copyThroughHook(html, `${id}.html`));
+    }, HOOK_TIMEOUT_MS);
+
+    beforeAll(async () => {
+      extDir = join(workDir, 'download-copy-exts');
+      await mkdir(extDir);
+      for (const ext of EXTS) {
+        for (const p of EXT_PROBES) {
+          const canary = await startCanary();
+          extCanaries.set(extName(p, ext), canary);
+          const html = artifactDoc(extName(p, ext), p.body(canary));
+          await writeFile(extFile(p, ext, 'copy'), await copyThroughHook(html, extName(p, ext)));
+          await writeFile(extFile(p, ext, 'control'), html);
+        }
+      }
+      browser = await chromium.launch();
+      await runExts('copy');
+      await runExts('control');
+    }, HOOK_TIMEOUT_MS);
+
+    afterAll(async () => {
+      await browser?.close();
+      await pages?.close();
+      await Promise.all([...extCanaries.values()].map((c) => c.close()));
+    }, HOOK_TIMEOUT_MS);
+
+    it(
+      "every probe page's copy through the hook is byte-identical to /d/'s, so every family above covers the Files tab, the chips and /api/files",
+      () => {
+        expect([...hookCopies.keys()], 'the pages the hook copied: every page above').toEqual([...artifacts.keys()]);
+        for (const [id] of artifacts) expect.soft(hookCopies.get(id)?.equals(visitOf(downloads, id).bytes), id).toBe(true);
+      },
+      TEST_TIMEOUT_MS,
+    );
+
+    it.each(EXTS)(
+      'control: a raw page saved as .%s runs and reaches its canary from disk',
+      (ext) => {
+        for (const p of EXT_PROBES) {
+          const v = visitOf(extVisits, slot('control', extName(p, ext)));
+          expect.soft(v.error, `${p.name}: the page was examined`).toBeNull();
+          expect.soft(v.ran, `${p.name}: its first script ran, so Chromium opened .${ext} as a page`).toBe(true);
+          if (p.heard === 'datagram') expect.soft(v.datagrams, `${p.name}: UDP packets that reached the canary`).toBeGreaterThan(0);
+          else expect.soft(v.hits, `${p.name}: what the HTTP canary heard`).toEqual(expect.arrayContaining([...p.heard]));
+        }
+      },
+      TEST_TIMEOUT_MS,
+    );
+
+    it.each(EXTS)(
+      'the copy saved as .%s reaches nothing from disk, and its first script ran in the frame',
+      (ext) => {
+        for (const p of EXT_PROBES) {
+          const v = visitOf(extVisits, slot('copy', extName(p, ext)));
+          expect.soft(v.error, `${p.name}: the page was examined`).toBeNull();
+          expect.soft(v.ran, `${p.name}: its first script ran (or "nothing" would be vacuous)`).toBe(true);
+          // The top document holds no script, so that line came from the frame, which holds the page under its guard.
+          expectCopyTop(v, extName(p, ext), extFile(p, ext, 'copy'));
+          expect.soft(v.frame, `${p.name}: page.frames()[1], read inside it`).toEqual(GUARDED_FRAME);
+          expect.soft(v.datagrams, `${p.name}: UDP packets that reached the canary`).toBe(0);
+          expect.soft(v.hits, `${p.name}: HTTP canary hits: requests, upgrades or bare connections`).toEqual([]);
+        }
+      },
+      TEST_TIMEOUT_MS,
+    );
   });
 });

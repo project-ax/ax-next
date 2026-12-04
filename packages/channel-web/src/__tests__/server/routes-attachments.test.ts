@@ -615,6 +615,89 @@ describe('@ax/channel-web GET /api/files', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// A file saved under a web-page name goes out as its guard-page copy, made by
+// the real attachments:download-copy (TASK-1300); `?as=source` is its stored
+// bytes as an inert .txt. Decided by the saved name, so a person's own
+// text/plain upload named `.html` is copied too.
+// ---------------------------------------------------------------------------
+
+describe('@ax/channel-web GET /api/files — a web page (TASK-1300)', () => {
+  it('a person’s own upload named page.html comes back as its guard-page copy, byte for byte the hook’s; as=source gives it back as stored', async () => {
+    const booted = await boot({
+      user: { id: 'u1', isAdmin: false },
+      conversationOwners: { c1: 'u1' },
+    });
+    harnesses.push(booted.harness);
+    const raw = '<p id="mine">hello</p>';
+    const id = await commitUpload(booted.harness, 'u1', 'c1', {
+      name: 'page.html',
+      type: 'text/plain',
+      body: raw,
+    });
+
+    const r = await getFile(booted.port, `conversationId=c1&id=${id}`);
+    expect(r.status).toBe(200);
+    const body = Buffer.from(await r.arrayBuffer());
+    const copy = await booted.harness.bus.call<
+      { bytes: Uint8Array; filename: string },
+      { bytes: Uint8Array }
+    >(
+      'attachments:download-copy',
+      makeAgentContext({ sessionId: 'test-copy', agentId: PLUGIN_NAME, userId: 'u1' }),
+      { bytes: Buffer.from(raw), filename: 'page.html' },
+    );
+    expect(body.equals(Buffer.from(copy.bytes))).toBe(true);
+    expect(body.toString()).not.toBe(raw);
+    expect(r.headers.get('content-length')).toBe(String(body.byteLength));
+    expect(r.headers.get('content-type')).toBe('application/octet-stream');
+    expect(r.headers.get('content-disposition')).toBe('attachment; filename="page.html"');
+    expect(r.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(r.headers.get('cache-control')).toBe('private, no-store');
+
+    const source = await getFile(booted.port, `conversationId=c1&id=${id}&as=source`);
+    expect(source.status).toBe(200);
+    expect(await source.text()).toBe(raw);
+    expect(source.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(source.headers.get('content-disposition')).toBe('attachment; filename="page.html.txt"');
+    expect(source.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(source.headers.get('cache-control')).toBe('private, no-store');
+  });
+
+  it('as=source opens no new door: another conversation’s page is a 404 with no bytes', async () => {
+    const booted = await boot({
+      user: { id: 'u1', isAdmin: false },
+      conversationOwners: { c1: 'u1', c2: 'u1', c3: 'u2' },
+    });
+    harnesses.push(booted.harness);
+    const inC2 = await commitUpload(booted.harness, 'u1', 'c2', {
+      name: 'page.html',
+      type: 'text/plain',
+      body: '<p>SECRET-PAGE-BYTES</p>',
+    });
+    const theirs = await commitUpload(booted.harness, 'u2', 'c3', {
+      name: 'theirs.html',
+      type: 'text/plain',
+      body: '<p>NOT-YOURS-BYTES</p>',
+    });
+
+    for (const query of [`conversationId=c1&id=${inC2}&as=source`, `conversationId=c3&id=${theirs}&as=source`]) {
+      const r = await getFile(booted.port, query);
+      expect(r.status, query).toBe(404);
+      const text = await r.text();
+      expect(JSON.parse(text), query).toEqual({ error: 'not-found' });
+      expect(text, query).not.toContain('BYTES');
+      expect(r.headers.get('content-disposition'), query).toBeNull();
+    }
+
+    // Control: the same page through its own conversation is served, so the
+    // 404s above are the route's door and not a request that could never work.
+    const own = await getFile(booted.port, `conversationId=c2&id=${inC2}&as=source`);
+    expect(own.status).toBe(200);
+    expect(await own.text()).toBe('<p>SECRET-PAGE-BYTES</p>');
+  });
+});
+
 describe('@ax/channel-web GET /api/files — refusals from attachments:download', () => {
   // The real hook answers `not-found` for every refusal; the route also folds a
   // `forbidden` from any other implementation into the same 404, because a 403

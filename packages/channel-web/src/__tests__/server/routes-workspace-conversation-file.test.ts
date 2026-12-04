@@ -23,6 +23,8 @@
  *      a 503, never a 500. The real HookBus hands over a provider's plain throw
  *      as `PluginError{code:'unknown'}`, so the failure tests throw plain
  *      errors through a real bus.
+ *   5. A WEB PAGE IS ITS GUARD-PAGE COPY (TASK-1300), through this route as
+ *      through the Files tab's, and a page the guard refuses is a 422.
  *
  * The chip's STATUS route (TASK-1017),
  * `GET /api/workspace/conversations/:conversationId/status/user-files/*`, is
@@ -611,6 +613,84 @@ describe('the chat file chip download route', () => {
     const d = await download({ conversationId: 'c1', '*': SPLAT });
     expect(d.captured.statusCode).toBe(503);
     expectTorn(d, 503, 'file-read-failed');
+  });
+
+  // --- a web page (TASK-1300) ----------------------------------------------
+  //
+  // A page the agent wrote opens from the person's Downloads folder by its
+  // name, and runs as written there. So the chip hands it out as the guard-page
+  // copy @ax/attachments makes, exactly as the Files tab does (same helper;
+  // `routes-workspace-download.test.ts` pins it in depth).
+
+  /** `attachments:download-copy`, as a fake that notes what it was asked and answers `copy:` + the page. */
+  function registerCopy(fails?: 'refused'): Array<{ agentId: string; filename: string; bytes: string }> {
+    const asked: Array<{ agentId: string; filename: string; bytes: string }> = [];
+    bus.registerService<{ bytes: Uint8Array; filename: string }, { bytes: Uint8Array }>(
+      'attachments:download-copy',
+      '@ax/attachments',
+      async (ctx, input) => {
+        asked.push({ agentId: ctx.agentId, filename: input.filename, bytes: Buffer.from(input.bytes).toString('utf-8') });
+        if (fails !== undefined) {
+          throw new PluginError({
+            code: fails,
+            plugin: '@ax/attachments',
+            hookName: 'attachments:download-copy',
+            message: 'no copy of this page',
+          });
+        }
+        return { bytes: Buffer.concat([Buffer.from('copy:'), input.bytes]) };
+      },
+    );
+    return asked;
+  }
+
+  const PAGE_KEY = 'site/Q3 report.html';
+  const PAGE = '<p>Q3</p><script>fetch("https://elsewhere.example/")</script>';
+
+  it('a chip’s web page downloads as its guard-page copy', async () => {
+    standardBus();
+    const asked = registerCopy();
+    files.set(PAGE_KEY, { bytes: Buffer.from(PAGE), version: 'v1' });
+    const d = await download({ conversationId: 'c1', '*': encodeURIComponent(PAGE_KEY) });
+
+    expect(d.captured.statusCode).toBe(200);
+    expect(d.captured.complete).toBe(true);
+    expect(d.body().toString('utf-8')).toBe(`copy:${PAGE}`);
+    expect(d.captured.contentLength).toBe(Buffer.byteLength(`copy:${PAGE}`));
+    expect(d.captured.headers).toEqual({
+      'content-type': 'application/octet-stream',
+      'content-disposition': 'attachment; filename="Q3 report.html"',
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'private, no-store',
+    });
+    // The whole page and the name it is saved under, asked on the agent THE
+    // CONVERSATION names.
+    expect(asked).toEqual([{ agentId: 'a1', filename: 'Q3 report.html', bytes: PAGE }]);
+
+    // The chip's PDF is still the PDF, as stored, and never reaches the hook.
+    const pdf = await download({ conversationId: 'c1', '*': SPLAT });
+    expect(pdf.body().equals(Buffer.from(PDF))).toBe(true);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('a chip’s web page the guard refuses is a 422 page-refused: torn to the real download, in words to a probe, never the page', async () => {
+    standardBus();
+    const asked = registerCopy('refused');
+    files.set(PAGE_KEY, { bytes: Buffer.from(PAGE), version: 'v1' });
+    const info = vi.spyOn(initCtx.logger, 'info').mockImplementation(() => undefined);
+
+    const d = await download({ conversationId: 'c1', '*': encodeURIComponent(PAGE_KEY) });
+    expectTorn(d, 422, 'page-refused');
+    expect(info.mock.calls).toEqual([
+      ['workspace_user_file_download_refused', { status: 422, reason: 'page-refused' }],
+    ]);
+
+    const probed = await download({ conversationId: 'c1', '*': encodeURIComponent(PAGE_KEY) }, { probe: '1' });
+    expect(probed.captured).toMatchObject({ statusCode: 422, json: { error: 'page-refused' } });
+    expect(probed.captured.headers).toEqual({ 'cache-control': 'private, no-store' });
+    expect(probed.captured.contentLength).toBeNull();
+    // Each asked the hook once, after reading the page whole.
+    expect(asked).toHaveLength(2);
   });
 
   // --- the probe (TASK-1022) -----------------------------------------------

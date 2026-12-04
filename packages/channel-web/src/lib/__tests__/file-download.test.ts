@@ -87,7 +87,7 @@ describe('workspaceApi.probeFileDownload', () => {
     );
   });
 
-  it('turns a refusal into an error that carries its status, never its body', async () => {
+  it('turns a refusal into an error that carries its status, and never renders its body', async () => {
     // The status is the whole point: 413 and 404 get DIFFERENT sentences, and
     // a flattened `Error('download failed')` could not tell them apart. The
     // body is not a sentence: `{"error":"file-too-large"}` is what
@@ -99,6 +99,32 @@ describe('workspaceApi.probeFileDownload', () => {
     expect(err).toBeInstanceOf(WorkspaceApiError);
     expect(err).toMatchObject({ name: 'WorkspaceApiError', status: 413 });
     expect((err as Error).message).not.toContain('file-too-large');
+  });
+
+  it('carries the route’s error code on a refusal, read defensively', async () => {
+    // A 503 means two different things on this route (storage would not
+    // answer / the safe-copy worker was busy) and only the body's `error`
+    // tells them apart. A body that is not JSON, or whose `error` is not a
+    // string, carries no code, and parsing never throws.
+    const refusal = async (res: Response) => {
+      stubFetch(res);
+      return (await workspaceApi
+        .probeFileDownload('a1', 'page.html')
+        .catch((e: unknown) => e)) as WorkspaceApiError;
+    };
+    const named = await refusal(new Response('{"error":"page-copy-unavailable"}', { status: 503 }));
+    expect(named).toBeInstanceOf(WorkspaceApiError);
+    expect(named.status).toBe(503);
+    expect(named.errorCode).toBe('page-copy-unavailable');
+    // Each unreadable body is still the route's refusal, with its status: a
+    // parse error must never escape in its place (that would lose the status,
+    // and with it the sentence).
+    for (const body of ['<html>bad gateway</html>', '{"error":42}', 'null', '']) {
+      const err = await refusal(new Response(body, { status: 503 }));
+      expect(err, body).toBeInstanceOf(WorkspaceApiError);
+      expect(err.status, body).toBe(503);
+      expect(err.errorCode, body).toBeUndefined();
+    }
   });
 
   it('keeps a hostile key inside one segment of a same-origin route', async () => {
@@ -200,12 +226,36 @@ describe('downloadFailureMessage', () => {
     expect(msg).toContain('Nothing was lost');
   });
 
+  it('a 503 `page-copy-unavailable` names the safe copy, not the files', () => {
+    // The files were fine; the copy worker was busy. Only the code tells the
+    // two 503s apart.
+    const e = new WorkspaceApiError('/x', 503, 'page-copy-unavailable');
+    expect(downloadFailureMessage(e, AGENT)).toBe(
+      'We couldn’t make a safe copy of this page just now. Nothing was lost — try again in a moment.',
+    );
+    // Any other 503 (no code, or another code) keeps the storage sentence.
+    const storage = `We couldn’t get to ${AGENT}’s files just now. Nothing was lost — try again in a moment.`;
+    expect(downloadFailureMessage(new WorkspaceApiError('/x', 503), AGENT)).toBe(storage);
+    expect(downloadFailureMessage(new WorkspaceApiError('/x', 503, 'storage-unavailable'), AGENT)).toBe(storage);
+    // A code on another status does not borrow the sentence.
+    expect(downloadFailureMessage(new WorkspaceApiError('/x', 500, 'page-copy-unavailable'), AGENT)).toBe(
+      'That download didn’t start, so nothing was saved. Try again in a moment.',
+    );
+  });
+
   it('gives each outcome its own sentence', () => {
-    const byStatus = [413, 404, 409, 503, 500].map((s) =>
+    const byStatus = [413, 404, 409, 422, 503, 500].map((s) =>
       downloadFailureMessage(new HttpError('/x', s), AGENT),
     );
     byStatus.push(downloadFailureMessage(new TypeError('Failed to fetch'), AGENT));
-    expect(new Set(byStatus).size).toBe(6);
+    byStatus.push(downloadFailureMessage(new WorkspaceApiError('/x', 503, 'page-copy-unavailable'), AGENT));
+    expect(new Set(byStatus).size).toBe(8);
+  });
+
+  it('a 422 says the page could not be copied safely, and that nothing was saved', () => {
+    expect(downloadFailureMessage(new HttpError('/x', 422), AGENT)).toBe(
+      `We couldn’t make a safe copy of this page, so nothing was saved. Ask ${AGENT} for a simpler version, or for a PDF.`,
+    );
   });
 
   it('a 409 says the file changed while we were getting it, and to try again', () => {

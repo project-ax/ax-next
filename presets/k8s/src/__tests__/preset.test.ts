@@ -1944,6 +1944,25 @@ describe('@ax/preset-k8s — agent artifacts (half-wired window closed)', () => 
     expect(callsOf(ipc!.manifest)).toContain('artifacts:publish');
   });
 
+  it('attachments:download-copy (TASK-1300) has one owner, @ax/attachments, and its caller channel-web', () => {
+    // A web page a person downloads is sent as its guard-page copy. The hook
+    // sits on the plugin's one page memory (I4); channel-web decides which
+    // downloads are pages and calls it over the bus (I2).
+    const plugins = createK8sPlugins(stubConfig);
+    const registrants = plugins
+      .filter((p) => p.manifest.registers.includes('attachments:download-copy'))
+      .map((p) => p.manifest.name);
+    expect(registrants).toEqual(['@ax/attachments']);
+    const cw = plugins.find((p) => p.manifest.name === '@ax/channel-web')!;
+    expect(cw.manifest.calls).toContain('attachments:download-copy');
+    // Host-only: no IPC action reaches it, so a runner cannot call it.
+    const dispatcherHooks = [
+      ...DISPATCHER_DEPENDENCIES.requiredCalls,
+      ...DISPATCHER_DEPENDENCIES.optionalCalls.map((c) => c.hook),
+    ];
+    expect(dispatcherHooks).not.toContain('attachments:download-copy');
+  });
+
   it('conversations:agent-ids and agents:get-display-name have their one caller and are not IPC actions', () => {
     // Ruling P4: the dispatcher's ACTIONS map is private, so the pin is its
     // published dependency list. Neither host-only lookup is a hook the runner

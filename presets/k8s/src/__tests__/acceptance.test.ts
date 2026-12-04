@@ -2729,10 +2729,40 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
         });
         const visualResp = await download(visual.artifactId, conversationId);
         expect(visualResp.status).toBe(200);
-        expect(await visualResp.text()).toBe(VISUAL_HTML);
+        // TASK-1300: a web page a person downloads is its guard-page copy, never
+        // the stored page. `/api/files` sends exactly what `attachments:download-copy`
+        // makes for the same bytes and name, through the real assembly.
+        const visualCopy = await bus.call<
+          { bytes: Uint8Array; filename: string },
+          { bytes: Uint8Array }
+        >('attachments:download-copy', seedCtx, {
+          bytes: Buffer.from(VISUAL_HTML),
+          filename: 'Brooklyn.html',
+        });
+        const visualBody = Buffer.from(await visualResp.arrayBuffer());
+        expect(visualBody.equals(Buffer.from(visualCopy.bytes))).toBe(true);
+        expect(visualBody.toString('utf-8')).not.toBe(VISUAL_HTML);
+        expect(visualResp.headers.get('content-length')).toBe(String(visualCopy.bytes.byteLength));
         expect(visualResp.headers.get('content-type')).toMatch(/^application\/octet-stream/);
-        expect(visualResp.headers.get('content-disposition')).toMatch(/^attachment;/);
+        expect(visualResp.headers.get('content-disposition')).toBe('attachment; filename="Brooklyn.html"');
         expect(visualResp.headers.get('x-content-type-options')).toBe('nosniff');
+        // The chat visual's own renderer asks for the stored bytes as an inert text download.
+        const visualSourceResp = await fetch(
+          `http://127.0.0.1:${port}/api/files?` +
+            new URLSearchParams({
+              id: visual.artifactId,
+              conversationId,
+              as: 'source',
+            }).toString(),
+          { method: 'GET', headers: { 'x-test-user': USER } },
+        );
+        expect(visualSourceResp.status).toBe(200);
+        expect(await visualSourceResp.text()).toBe(VISUAL_HTML);
+        expect(visualSourceResp.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+        expect(visualSourceResp.headers.get('content-disposition')).toBe(
+          'attachment; filename="Brooklyn.html.txt"',
+        );
+        expect(visualSourceResp.headers.get('x-content-type-options')).toBe('nosniff');
         expect((await download(visual.artifactId, otherConversationId)).status).toBe(200);
         expect(
           (await download(visual.artifactId, conversationId, 'phase-3-artifact-other-user')).status,
@@ -3481,6 +3511,68 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
         expect(midStream.complete).toBe(false);
         expect(midStream.received).toBeLessThan(BIG_BYTES);
 
+        // 10b. A WEB PAGE (TASK-1300). A file saved under a page name (`.html`,
+        //      by the name the header carries) is read whole and sent as its
+        //      guard-page copy, never the stored bytes: byte-identical to
+        //      `attachments:download-copy` for the same bytes and name, through
+        //      the real assembly. Its probe makes the copy first. A page over
+        //      4 MiB is 413, and one the guard refuses is 422, said in words by
+        //      the probe. The non-page `big.bin` above is unchanged.
+        const copyCtx = makeAgentContext({
+          sessionId: 'task-1300-canary',
+          agentId: AGENT,
+          userId: USER,
+          workspace: { rootPath: workspaceRoot },
+        });
+        const copyOf = async (bytes: Buffer, filename: string): Promise<Buffer> =>
+          Buffer.from(
+            (
+              await bus.call<
+                { bytes: Uint8Array; filename: string },
+                { bytes: Uint8Array }
+              >('attachments:download-copy', copyCtx, { bytes, filename })
+            ).bytes,
+          );
+        const PAGE_STATUS_HTML = Buffer.from('<h1 id="s">Status</h1><p>All systems go.</p>', 'utf-8');
+        await fs.writeFile(path.join(agentDir, 'reports', 'status.html'), PAGE_STATUS_HTML);
+        const pageStatusUrl = `${downloadBase}/${encodeURIComponent('reports/status.html')}`;
+        const pageStatusProbe = await fetch(`${pageStatusUrl}?probe=1`, asUser(USER));
+        expect(pageStatusProbe.status).toBe(200);
+        expect(await pageStatusProbe.json()).toEqual({ downloadable: true });
+        const pageStatusResp = await fetch(pageStatusUrl, asUser(USER));
+        expect(pageStatusResp.status).toBe(200);
+        const pageStatusCopy = await copyOf(PAGE_STATUS_HTML, 'status.html');
+        expect(pageStatusResp.headers.get('content-disposition')).toBe('attachment; filename="status.html"');
+        expect(pageStatusResp.headers.get('content-length')).toBe(String(pageStatusCopy.length));
+        const pageStatusBody = Buffer.from(await pageStatusResp.arrayBuffer());
+        expect(pageStatusBody.equals(pageStatusCopy)).toBe(true);
+        expect(pageStatusBody.equals(PAGE_STATUS_HTML)).toBe(false);
+
+        // One byte over the 4 MiB cap: 413, and nothing past the limit is read.
+        await fs.writeFile(
+          path.join(agentDir, 'reports', 'too-big.html'),
+          Buffer.alloc(4 * 1024 * 1024 + 1, 0x61),
+        );
+        await expectRefused(
+          `${downloadBase}/${encodeURIComponent('reports/too-big.html')}`,
+          asUser(USER),
+          413,
+          'file-too-large',
+        );
+
+        // The transform's real refusal: `<plaintext>` turns the rest of the
+        // page into text the guard cannot keep apart from its own markup.
+        await fs.writeFile(
+          path.join(agentDir, 'reports', 'refused.html'),
+          '<p>before</p><plaintext><p>after',
+        );
+        await expectRefused(
+          `${downloadBase}/${encodeURIComponent('reports/refused.html')}`,
+          asUser(USER),
+          422,
+          'page-refused',
+        );
+
         // 11. A GENERATED-FILE CHIP (TASK-1012). The agent leaves a file in its
         //     home; the turn stores an `agent_file` block naming it by its key
         //     there; the thread draws a chip from that block; and the chip
@@ -3572,6 +3664,27 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
         expect(chipResp.headers.get('cache-control')).toBe('private, no-store');
         expect(chipResp.headers.get('content-length')).toBe(String(CHIP_BYTES.length));
         expect(Buffer.from(await chipResp.arrayBuffer()).equals(CHIP_BYTES)).toBe(true);
+
+        // 11b-page (TASK-1300). A chip for a web page the agent wrote downloads
+        //      as its guard-page copy, through the conversation route and by the
+        //      name it is saved under, never the stored page.
+        const CHIP_PAGE_KEY = 'reports/Q3 summary.html';
+        const CHIP_PAGE = Buffer.from('<h1>Q3</h1><p>Up and to the right.</p>', 'utf-8');
+        await fs.writeFile(path.join(agentDir, ...CHIP_PAGE_KEY.split('/')), CHIP_PAGE);
+        const chipPageUrl = `${chipBase}/${encodeURIComponent(CHIP_PAGE_KEY)}`;
+        const chipPageProbe = await fetch(`${chipPageUrl}?probe=1`, asUser(USER));
+        expect(chipPageProbe.status).toBe(200);
+        expect(await chipPageProbe.json()).toEqual({ downloadable: true });
+        const chipPageResp = await fetch(chipPageUrl, asUser(USER));
+        expect(chipPageResp.status).toBe(200);
+        expect(chipPageResp.headers.get('content-disposition')).toBe(
+          'attachment; filename="Q3 summary.html"',
+        );
+        const chipPageCopy = await copyOf(CHIP_PAGE, 'Q3 summary.html');
+        expect(chipPageResp.headers.get('content-length')).toBe(String(chipPageCopy.length));
+        const chipPageBody = Buffer.from(await chipPageResp.arrayBuffer());
+        expect(chipPageBody.equals(chipPageCopy)).toBe(true);
+        expect(chipPageBody.equals(CHIP_PAGE)).toBe(false);
 
         // 11c. Someone else's conversation: 404 for the real key and the same
         //      404 for a malformed one (the ACL runs before the path is read),

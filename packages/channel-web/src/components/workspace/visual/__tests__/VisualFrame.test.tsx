@@ -31,8 +31,9 @@ function nextArtifactId(): string {
   return seq.toString(16).padStart(32, '0');
 }
 
+// The visual's stored HTML as `/api/files?…&as=source` sends it: as text.
 function htmlResponse(body = '<p>chart</p>', init: ResponseInit = {}): Response {
-  return new Response(body, { status: 200, headers: { 'content-type': 'application/octet-stream' }, ...init });
+  return new Response(body, { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' }, ...init });
 }
 
 function mount(artifactId = nextArtifactId()) {
@@ -94,7 +95,7 @@ describe('VisualFrame', () => {
     expect(f.getAttribute('srcdoc')).toContain('<p>chart</p>');
     expect(document.getElementById(f.getAttribute('aria-describedby')!)?.textContent).toBe('Down 12%.');
     expect(document.getElementById(f.getAttribute('aria-describedby')!)).toHaveClass('ax-sr-only');
-    expect(httpFetch).toHaveBeenCalledWith('/api/files?conversationId=c1&id=0123456789abcdef0123456789abcdef', {
+    expect(httpFetch).toHaveBeenCalledWith('/api/files?conversationId=c1&id=0123456789abcdef0123456789abcdef&as=source', {
       signal: expect.any(AbortSignal),
     });
     expect(f.className).toContain('opacity-0');

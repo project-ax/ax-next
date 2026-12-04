@@ -1,9 +1,12 @@
 // Where a visual's HTML comes from, and what we remember about it.
 //
-// The HTML is a text/html artifact served by /api/files (as an octet-stream,
-// so the browser never renders it on its own). We only ever read it as text
-// and hand it to buildVisualDocument. Both caches are module-level so a thread
-// re-render or a remount (scrolling, switching chats) doesn't refetch or jump.
+// The HTML is a text/html artifact. A plain /api/files download of it is its
+// guard-page copy (TASK-1300), so we ask for the stored bytes with
+// `&as=source`: text/plain + nosniff, saved as a `.txt` if anyone opens the
+// URL, so the browser never renders it on its own. We only ever read it as
+// text and hand it to buildVisualDocument. Both caches are module-level so a
+// thread re-render or a remount (scrolling, switching chats) doesn't refetch
+// or jump.
 
 import { HttpError, httpFetch } from '@/lib/http';
 
@@ -32,7 +35,7 @@ function evictOldest<K, V>(map: Map<K, V>, max: number): void {
 }
 
 async function fetchVisualHtml(conversationId: string, artifactId: string): Promise<string> {
-  const url = `/api/files?conversationId=${encodeURIComponent(conversationId)}&id=${encodeURIComponent(artifactId)}`;
+  const url = `/api/files?conversationId=${encodeURIComponent(conversationId)}&id=${encodeURIComponent(artifactId)}&as=source`;
   // A plain timer rather than AbortSignal.timeout: it covers the body read
   // too, and it's cleared the moment we're done.
   const ac = new AbortController();

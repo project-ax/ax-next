@@ -12,6 +12,7 @@ import {
   type ArtifactsReadOutput,
   AttachmentsListForConversationOutputSchema,
   CommitOutputSchema,
+  DownloadCopyOutputSchema,
   DownloadOutputSchema,
   StoreTempOutputSchema,
   type AttachmentsListForConversationOutput,
@@ -70,6 +71,19 @@ describe('attachments return schemas', () => {
     const parsed = DownloadOutputSchema.parse(full);
     expect(parsed.bytes).toBe(bytes);
     expect(parsed).toEqual(full);
+  });
+
+  // TASK-1300: the copy is up to a few tens of MiB, and rides through by reference.
+  it('attachments:download-copy keeps the copy by reference', () => {
+    const bytes = Buffer.from('<!doctype html><title>the copy</title>');
+    const parsed = DownloadCopyOutputSchema.parse({ bytes });
+    expect(parsed.bytes).toBe(bytes);
+    expect(parsed).toEqual({ bytes });
+  });
+
+  it('attachments:download-copy rejects anything but bytes', () => {
+    expect(DownloadCopyOutputSchema.safeParse({ bytes: 'not-bytes' }).success).toBe(false);
+    expect(DownloadCopyOutputSchema.safeParse({}).success).toBe(false);
   });
 
   it('attachments:store-temp rejects a non-string expiresAt', () => {

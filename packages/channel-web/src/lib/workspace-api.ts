@@ -365,9 +365,31 @@ const writeHeaders = {
  * leaking to every other route in the app.
  */
 export class WorkspaceApiError extends HttpError {
-  constructor(path: string, status: number) {
+  /**
+   * The route's own `error` code, when the caller read one (today only
+   * `probeFileDownload`, whose 503 is two different things). For choosing a
+   * sentence, never for rendering.
+   */
+  readonly errorCode: string | undefined;
+  constructor(path: string, status: number, code?: string) {
     super(`workspace ${path}`, status);
     this.name = 'WorkspaceApiError';
+    this.errorCode = code;
+  }
+}
+
+/**
+ * The route's `error` code from a refusal's body, or `undefined`. Defensive:
+ * a body that is not JSON, or whose `error` is not a string, carries none,
+ * and this never throws.
+ */
+async function refusalCode(res: Response): Promise<string | undefined> {
+  try {
+    const body: unknown = await res.json();
+    const code = (body as { error?: unknown } | null)?.error;
+    return typeof code === 'string' ? code : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -1670,8 +1692,10 @@ export const workspaceApi = {
    * different sentence for each, in the page, where the browser's download
    * bar could only have said that it failed.
    *
-   * The answer's body is never read. The status is all we need, and nothing
-   * of the file comes into the tab.
+   * A yes's body is never read: nothing of the file comes into the tab. A
+   * refusal's small JSON body is read for its `error` code alone, because a
+   * 503 can be the storage or the safe-copy worker and only the code says
+   * which; the body is never shown (`refusalCode`).
    *
    * `path` is encoded WHOLE — slashes included — for exactly the reason
    * `userFiles` gives: the server receives one splat segment and decodes it
@@ -1685,7 +1709,7 @@ export const workspaceApi = {
       `/agents/${encodeURIComponent(agentId)}/download/user-files/` +
       encodeURIComponent(path);
     const res = await httpFetch(`/api/workspace${route}?probe=1`);
-    if (!res.ok) throw new WorkspaceApiError(route, res.status);
+    if (!res.ok) throw new WorkspaceApiError(route, res.status, await refusalCode(res));
     // The yes is all we need. Cancel the rest: a host too old to know
     // `?probe` would be sending the whole file into a body nobody reads.
     void res.body?.cancel().catch(() => undefined);

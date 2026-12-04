@@ -6,6 +6,7 @@ import {
   type AgentContext,
   type HookBus,
 } from '@ax/core';
+import { HTML_COPY_MAX_PAGE_BYTES } from './page-download-copy.js';
 import type { RouteRequest, RouteResponse } from './routes-attachments.js';
 import { errorCodes, sendTornRefusal, type StreamingDownloadResponse } from './user-file-download.js';
 import {
@@ -65,12 +66,9 @@ export const ARTIFACTS_ZIP_MAX_CONCURRENT = 2;
 export const HTML_COPY_SIZE_FACTOR = 2;
 /** The shell part of that count, per HTML page: twice the ~15.7 KB measured, so the frame guard has room to grow. */
 export const HTML_COPY_PAGE_BYTES = 32 * 1024;
-/**
- * An HTML page stored bigger than this is never copied: it is refused (`html_too_large`), so Download all leaves it
- * out and the list counts it 0. Mirrors MAX_HTML_TRANSFORM_BYTES in @ax/attachments artifacts/content-origin.ts, not
- * imported (I2: no cross-plugin imports); scripts/__tests__/artifact-frame-strings-drift.test.js keeps the two equal.
- */
-export const HTML_COPY_MAX_PAGE_BYTES = 4 * 1024 * 1024;
+// HTML_COPY_MAX_PAGE_BYTES is defined in page-download-copy.ts, beside the page rule the Files tab's downloads use
+// (TASK-1300). Defined here, it would close an import cycle through user-file-download.ts. Re-exported for the tests.
+export { HTML_COPY_MAX_PAGE_BYTES };
 
 /**
  * An HTML page too big to be copied, by the list's word: Download all leaves it out WITHOUT reading it. Counting it
