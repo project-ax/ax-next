@@ -847,6 +847,26 @@ describe('Download all', () => {
     expect(await probeStatus([html(0, HTML_COPY_MAX_PAGE_BYTES + 1), other(rest)])).toBe(204);
   });
 
+  // The zip buffer is sized from what the list counted, not the stored sizes, so a copy within that count goes in
+  // without the buffer doubling (and copying the archive so far) on the way.
+  it('sizes the zip buffer from the counted bytes: an HTML copy within the count never grows it', async () => {
+    const copy = new Uint8Array(20_000).fill(0x61); // a 1,000-byte page's copy: past 2×, within 2× + the shell
+    const { bus, read } = downloadBus({ artifacts: [html(0, 1000)] });
+    read.mockImplementation(() => readOut(copy, { filename: 'Page.html' }));
+    const alloc = vi.spyOn(Buffer, 'alloc');
+    try {
+      const { res, got } = mkRes();
+      await createArtifactsRouteHandlers({ bus, initCtx: mkInitCtx().ctx }).downloadAll(mkReq({ agentId: 'agent-1' }), res);
+      expect(got.status).toBe(200);
+      expect(zipEntries(got.body!)).toEqual([{ name: 'Page.html', data: 'a'.repeat(20_000) }]);
+      const big = alloc.mock.calls.map(([size]) => size).filter((size) => size >= copy.byteLength);
+      expect(big).toHaveLength(1);
+      expect(big[0]).toBeGreaterThanOrEqual(1000 * HTML_COPY_SIZE_FACTOR + HTML_COPY_PAGE_BYTES);
+    } finally {
+      alloc.mockRestore();
+    }
+  });
+
   it('exactly at the caps still bundles', async () => {
     const atCap = Array.from({ length: ARTIFACTS_ZIP_MAX_ENTRIES }, (_, i) => summary({ artifactId: `a${i}`, sizeBytes: 0 }));
     const files = Object.fromEntries(atCap.map((a) => [a.artifactId as string, { filename: 'f.txt', text: '' }]));

@@ -82,6 +82,11 @@ function bundleBytes(a: { preview: string; sizeBytes: number }): number {
   return a.sizeBytes * HTML_COPY_SIZE_FACTOR + HTML_COPY_PAGE_BYTES;
 }
 
+/** The bundle's size as the list counts it (`bundleBytes` per entry). */
+function bundleEstimate(summaries: ReadonlyArray<{ preview: string; sizeBytes: number }>): number {
+  return summaries.reduce((n, a) => n + bundleBytes(a), 0);
+}
+
 const ONE_AT_A_TIME_MESSAGE = 'One download at a time, please — try again in a moment.';
 const HOST_BUSY_MESSAGE = "We're bundling a few downloads already — try again in a moment.";
 const TOO_LARGE_MESSAGE = "That's too much to bundle at once — download them one at a time.";
@@ -368,7 +373,7 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     );
     if (listed === undefined) return undefined;
     const summaries = listed.artifacts;
-    const expected = summaries.reduce((n, a) => n + bundleBytes(a), 0);
+    const expected = bundleEstimate(summaries);
     if (summaries.length > ARTIFACTS_ZIP_MAX_ENTRIES || expected > ARTIFACTS_ZIP_MAX_BYTES) {
       res.status(413).json({ error: 'too-large', message: TOO_LARGE_MESSAGE });
       return undefined;
@@ -383,7 +388,6 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
 
     const summaries = await listWithinCaps(res, ctx, agentId);
     if (summaries === undefined) return;
-    const declared = summaries.reduce((n, a) => n + a.sizeBytes, 0);
 
     // The agent's name, for the zip's file name. The person wrote it, so it
     // goes through the header sanitizer like any other download name.
@@ -396,16 +400,18 @@ export function createArtifactsRouteHandlers(deps: ArtifactsRouteDeps) {
     if (resolved === undefined) return;
     const agentName = typeof resolved.agent.displayName === 'string' ? resolved.agent.displayName : 'Agent';
 
-    // One buffer for the whole archive, sized from the list. Each version's
-    // bytes are copied in as they arrive and then let go, so no file is held
-    // twice. The list's sizes can be short (an HTML page goes in as its
-    // bigger download copy), so the buffer may double past them. While one
-    // doubling copies, the old buffer, the new one and the entry being added
-    // (`read.bytes`) are all alive: up to about three times the archive in the
-    // worst case (as exact growth was before), each buffer capped by what the
-    // 413 below already allows.
+    // One buffer for the whole archive, sized from what the list counted
+    // (`bundleEstimate`: an HTML page as its bigger download copy), which the
+    // 413 above already held to the cap; the `min` only restates that. Each
+    // version's bytes are copied in as they arrive and then let go, so no file
+    // is held twice. A copy can still grow past its count (quote-heavy text),
+    // so the buffer may double past it. While one doubling copies, the old
+    // buffer, the new one and the entry being added (`read.bytes`) are all
+    // alive: up to about three times the archive in the worst case (as exact
+    // growth was before), each buffer capped by what the 413 below allows.
     const perEntry = summaries.length * zipEntryOverhead(ZIP_ENTRY_NAME_MAX_BYTES) + ZIP_END_OVERHEAD;
-    const writer = new StoreZipWriter(declared + perEntry, ARTIFACTS_ZIP_MAX_BYTES + perEntry);
+    const counted = Math.min(bundleEstimate(summaries), ARTIFACTS_ZIP_MAX_BYTES);
+    const writer = new StoreZipWriter(counted + perEntry, ARTIFACTS_ZIP_MAX_BYTES + perEntry);
     const nextName = createNameDeduper();
     let total = 0;
     // An HTML file goes in as its guard-page copy (TASK-1287). A page that
