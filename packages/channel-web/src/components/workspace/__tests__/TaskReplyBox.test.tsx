@@ -587,7 +587,9 @@ describe('TaskReplyBox — compact, on the task page (2026-10-29)', () => {
     expect(box()).toHaveAttribute('placeholder', 'Reply…');
     expect(screen.getByText('Reply to Quill about this task')).toHaveClass('sr-only');
     expect(sendButton()).toHaveAttribute('aria-label', 'Send');
-    expect(sendButton()).toBeDisabled();
+    // With nothing typed, Send stays focusable, says why once, and doesn't send.
+    expect(sendButton()).toHaveAttribute('aria-disabled', 'true');
+    expect(sendButton()).toHaveAccessibleDescription('Write a reply first.');
     const helper = screen.getByText(
       'Quill reads your replies every time it checks in. Sending one starts a check-in, or queues it if one is running.',
     );
@@ -597,7 +599,7 @@ describe('TaskReplyBox — compact, on the task page (2026-10-29)', () => {
 
   it('an empty box’s Send says why it can’t send, in a tooltip', async () => {
     renderCompact();
-    act(() => sendButton().parentElement!.focus());
+    act(() => sendButton().focus());
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Write a reply first.');
   });
 

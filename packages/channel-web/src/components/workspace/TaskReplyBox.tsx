@@ -55,7 +55,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type Ref } from 'react';
 import { RoutineReplyTextSchema } from '@ax/routines-contract';
 import { SendHorizontal } from 'lucide-react';
-import { Button as AxButton } from '@project-ax/ui';
+import { Button as AxButton, IconButton } from '@project-ax/ui';
 import {
   Field,
   FieldDescription,
@@ -64,13 +64,11 @@ import {
   FieldLabel,
 } from '@/components/ui/field';
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from '@/components/ui/input-group';
-import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
 import { workspaceApi } from '@/lib/workspace-api';
 import { cn } from '@/lib/utils';
 import type { TaskReplyCheckIn } from '@/lib/workspace-types';
-import { IconAction } from './task-bits';
 
 const UNCONFIRMED =
   'We couldn’t confirm your reply was sent. Try again, and it won’t be sent twice.';
@@ -304,16 +302,15 @@ export function TaskReplyBox({
             onKeyDown={onKeyDown}
           />
           <InputGroupAddon align="inline-end" className="self-end pb-1.5">
-            <IconAction
+            <IconButton
               ref={sendButton}
               type="submit"
               icon={SendHorizontal}
               label="Send"
-              variant="send"
-              className="size-8"
+              intent="primary"
               disabled={sending || text.trim() === ''}
-              reason={sending ? undefined : 'Write a reply first.'}
-              busy={sending ? <Spinner aria-hidden="true" /> : undefined}
+              disabledReason={sending ? undefined : 'Write a reply first.'}
+              busy={sending}
             />
           </InputGroupAddon>
         </InputGroup>

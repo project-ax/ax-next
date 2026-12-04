@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Check, ChevronsUpDown, EllipsisVertical, Plus, Settings, Trash2 } from 'lucide-react';
-import { Avatar, ConfirmAction, Stack, StatusMark, Text } from '@project-ax/ui';
+import { Avatar, ConfirmAction, IconButton, Stack, StatusMark, Text, Tooltip } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -18,7 +18,6 @@ import { NEW_AGENT_OPENER_ATTR } from '@/lib/new-agent-return-focus';
 import { cn } from '@/lib/utils';
 import type { WorkspaceAgent } from '@/lib/workspace-api';
 import { STATE_TONE, stateWord } from './bits';
-import { IconTooltip } from './IconTooltip';
 
 interface Props {
   agents: WorkspaceAgent[];
@@ -65,17 +64,14 @@ export function AgentSwitcher({
     // one action that is actually available.
     if (!onCreateAgent) return null;
     return collapsed ? (
-      <IconTooltip label="New agent" side="right">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="New agent"
-          onClick={go(onCreateAgent)}
-          {...{ [NEW_AGENT_OPENER_ATTR]: '' }}
-        >
-          <Plus aria-hidden="true" />
-        </Button>
-      </IconTooltip>
+      <IconButton
+        icon={Plus}
+        label="New agent"
+        intent="quiet"
+        tooltipSide="right"
+        onClick={go(onCreateAgent)}
+        {...{ [NEW_AGENT_OPENER_ATTR]: '' }}
+      />
     ) : (
       <Button
         variant="outline"
@@ -143,9 +139,9 @@ export function AgentSwitcher({
       <div className={cn('flex items-center gap-0.5', collapsed && 'justify-center')}>
         <DropdownMenu>
           {collapsed ? (
-            <IconTooltip label="Switch agent" side="right">
+            <Tooltip label="Switch agent" side="right">
               <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-            </IconTooltip>
+            </Tooltip>
           ) : (
             <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
           )}
@@ -204,18 +200,15 @@ export function AgentSwitcher({
           // Not modal: Delete opens a dialog, and a modal menu closing into a
           // modal dialog leaves <body> unclickable (same as the chat rows).
           <DropdownMenu modal={false}>
-            <IconTooltip label={`${selected.name} options`} side="bottom">
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`Options for ${selected.name}`}
-                  className="size-8 shrink-0 rounded-sm text-muted-foreground data-[state=open]:bg-accent max-md:size-11"
-                >
-                  <EllipsisVertical aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-            </IconTooltip>
+            <DropdownMenuTrigger asChild>
+              <IconButton
+                icon={EllipsisVertical}
+                label={`Options for ${selected.name}`}
+                intent="quiet"
+                size="sm"
+                tooltipSide="bottom"
+              />
+            </DropdownMenuTrigger>
             <DropdownMenuContent align="end" sideOffset={4} className="min-w-48 shadow-popover">
               {canSettings && (
                 <DropdownMenuItem onSelect={go(() => onOpenSettings(selected.id))}>

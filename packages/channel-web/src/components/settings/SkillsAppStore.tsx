@@ -65,12 +65,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
 import { listChatAgents, type ChatAgentSummary } from '@/lib/agents';
 import {
   attachConnectionSkill,
@@ -502,7 +496,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   }
 
   return (
-    <TooltipProvider>
+    <>
       <Tabs value={tab} onValueChange={setTab} className={fixedAgentId ? 'agent-settings-content flex flex-col gap-5' : 'settings-tabs flex min-w-0 flex-col gap-6'}>
         {fixedAgentId ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -785,6 +779,13 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
             />
           </div>
 
+          {/* No agent → install is impossible. Say why and where to fix it, once, above the list. */}
+          {!readError && agentsLoaded && agentId === '' && (
+            <Notice tone="info">
+              Create an assistant on the Agents tab first, then install skills onto it.
+            </Notice>
+          )}
+
           {readError ? null : catalog === null ||
           !agentsLoaded ||
           ((fixedAgentId || agents.length > 0) && installed === null) ? (
@@ -869,30 +870,10 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                         </Button>
                       </>
                     )}
-                    {agentId === '' ? (
-                      // No agent → install is impossible. Explain why and where to
-                      // fix it instead of a dead, unexplained button. A disabled
-                      // <button> swallows pointer events, so the Tooltip trigger
-                      // wraps a focusable <span> (the radix pattern for disabled
-                      // triggers).
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span tabIndex={0}>
-                            <Button size="sm" disabled>
-                              Install
-                            </Button>
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          Create an assistant on the Agents tab first, then install
-                          skills onto it.
-                        </TooltipContent>
-                      </Tooltip>
-                    ) : (
-                      <Button variant="outline" size="sm" onClick={() => setInstalling(c)}>
-                        Install
-                      </Button>
-                    )}
+                    {/* No agent yet: Install is off, and the notice above the list says why. */}
+                    <Button variant="outline" size="sm" disabled={agentId === ''} onClick={() => setInstalling(c)}>
+                      Install
+                    </Button>
                   </>}
                 />
               ))}
@@ -1020,6 +1001,6 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
           }}
         />
       )}
-    </TooltipProvider>
+    </>
   );
 }

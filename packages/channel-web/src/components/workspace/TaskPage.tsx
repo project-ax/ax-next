@@ -88,9 +88,10 @@
  * request the same way.
  *
  * WHY A BUTTON IS OFF is one line under the meta chips (`actionNote`), which
- * every disabled button points at (`aria-describedby`), and which a disabled
- * icon's tooltip shows under its name (`IconAction`'s `reason`; its wrapper
- * opens it, since a disabled button can't). The plain paused line is already
+ * every disabled text button points at (`aria-describedby`). A disabled icon
+ * action says the same words itself (`IconButton`'s `disabledReason`: its
+ * description and the second line of its tooltip, and it stays focusable so
+ * the tooltip opens). The plain paused line is already
  * the pill, so it is hidden text there, shown only when focus lands on it;
  * the others (no longer allowed, or auto-paused) are shown.
  *
@@ -183,7 +184,7 @@ import {
   Target,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Avatar, Button as AxButton, Card, CustomSection, formatTimestamp, Grid, Heading, List, ListRow, Notice, Stack, StatusBadge, StatusMark, Text, Timestamp } from '@project-ax/ui';
+import { AsyncState, Avatar, Button as AxButton, Card, CustomSection, formatTimestamp, Grid, Heading, IconButton, List, ListRow, Notice, Stack, StatusBadge, StatusMark, Text, Timestamp } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -193,7 +194,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Spinner } from '@/components/ui/spinner';
 import { TaskReadingBlock } from '@/composites/TaskReadingBlock';
 import { RESOLUTION_FOCUS_RING, takeResolutionFocus } from '@/lib/consent-focus';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
@@ -213,7 +213,7 @@ import { useTask, type TaskReadError } from '@/lib/workspace-task';
 import type { TaskDetail, TaskFinishBy, TaskReplyCheckIn, TaskStep } from '@/lib/workspace-types';
 import { STATE_TONE } from './bits';
 import { momentWords } from '@/lib/moment-words';
-import { IconAction, IconLink, MetaChip, TASK_KIND_ICONS, TASK_KIND_SHORT } from './task-bits';
+import { IconLink, MetaChip, TASK_KIND_ICONS, TASK_KIND_SHORT } from './task-bits';
 import { TaskFinishDate } from './TaskFinishDate';
 import {
   MARK_DONE_NOT_ALLOWED,
@@ -515,8 +515,11 @@ function useFocusAfterPress(
     const candidates = [pressedButton, ...inOrder.filter((b) => b !== pressedButton)];
     const at = document.activeElement;
     if (at !== null && at !== document.body && !inOrder.includes(at as HTMLButtonElement)) return;
+    // A blocked icon (`aria-disabled`, kept focusable for its reason) is no more a place to land than a `disabled` one.
     const target =
-      candidates.find((b): b is HTMLButtonElement => b !== null && !b.disabled) ?? note.current;
+      candidates.find(
+        (b): b is HTMLButtonElement => b !== null && !b.disabled && b.getAttribute('aria-disabled') !== 'true',
+      ) ?? note.current;
     if (target !== null && target !== at) takeResolutionFocus(target);
   }, [busy, pressed, refs, note]);
 }
@@ -891,7 +894,10 @@ function TaskActions({
 }) {
   // The chosen action runs once the menu has handed focus back to the ⋯ (TaskSteps' way).
   const chosen = useRef<(() => void) | null>(null);
+  // Controlled, so a press on the `aria-disabled` ⋯ (blocked, with its reason) opens nothing: Radix ignores aria-disabled.
+  const [menuOpen, setMenuOpen] = useState(false);
   const { enabled, permissions } = detail;
+  const menuBlocked = !permissions.edit || busy;
   const done = detail.doneAt !== null;
   const note = actionNote(detail);
   // Only a button the note explains points at it, and shows it in its tooltip; one that's only
@@ -899,17 +905,16 @@ function TaskActions({
   const describedBy = (blocked: boolean) => (blocked && note !== null ? noteId : undefined);
   const why = (blocked: boolean) => (blocked && note !== null ? note : undefined);
   const more = (
-    <DropdownMenu modal={false}>
+    <DropdownMenu modal={false} open={menuOpen && !menuBlocked} onOpenChange={(next) => setMenuOpen(next && !menuBlocked)}>
       <DropdownMenuTrigger asChild>
-        <IconAction
+        <IconButton
           ref={refs.more}
           icon={MoreHorizontal}
           label="More actions"
-          variant="ghost"
+          intent="quiet"
           disabled={!permissions.edit || busy}
-          aria-describedby={describedBy(!permissions.edit)}
-          reason={why(!permissions.edit)}
-          busy={acting === 'duplicate' && !done ? <Spinner aria-hidden="true" /> : undefined}
+          disabledReason={why(!permissions.edit)}
+          busy={acting === 'duplicate' && !done}
         />
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -966,14 +971,14 @@ function TaskActions({
         >
           Reopen
         </Button>
-        <IconAction
+        <IconButton
           ref={refs.copy}
           icon={Copy}
           label="Duplicate"
+          intent="secondary"
           disabled={!permissions.edit || busy}
-          aria-describedby={describedBy(!permissions.edit)}
-          reason={why(!permissions.edit)}
-          busy={acting === 'duplicate' ? <Spinner aria-hidden="true" /> : undefined}
+          disabledReason={why(!permissions.edit)}
+          busy={acting === 'duplicate'}
           onClick={() => onPress('duplicate', 'copy')}
         />
         {more}
@@ -987,14 +992,14 @@ function TaskActions({
   const toggling = acting === 'pause' || acting === 'resume';
   return (
     <>
-      <IconAction
+      <IconButton
         ref={refs.check}
         icon={repeat ? Play : RefreshCw}
         label={repeat ? 'Run now' : 'Check now'}
+        intent="secondary"
         disabled={checkBlocked || busy}
-        aria-describedby={describedBy(checkBlocked)}
-        reason={why(checkBlocked)}
-        busy={acting === 'check' ? <Spinner aria-hidden="true" /> : undefined}
+        disabledReason={why(checkBlocked)}
+        busy={acting === 'check'}
         onClick={() => onPress('check')}
       />
       {!enabled && !claimed ? (
@@ -1012,14 +1017,14 @@ function TaskActions({
           Resume
         </AxButton>
       ) : (
-        <IconAction
+        <IconButton
           ref={refs.toggle}
           icon={enabled ? Pause : Play}
           label={enabled ? 'Pause' : 'Resume'}
+          intent="secondary"
           disabled={toggleBlocked || busy}
-          aria-describedby={describedBy(toggleBlocked)}
-          reason={why(toggleBlocked)}
-          busy={toggling ? <Spinner aria-hidden="true" /> : undefined}
+          disabledReason={why(toggleBlocked)}
+          busy={toggling}
           onClick={() => onPress(enabled ? 'pause' : 'resume')}
         />
       )}
@@ -1563,7 +1568,7 @@ function LatestUpdate({
           <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] leading-6 text-muted-foreground">
             {`${agentName} asks: ${task.ask}`}
           </p>
-          <IconAction icon={MessageSquare} label="Reply" variant="ghost" className="size-7" onClick={onReply} />
+          <IconButton icon={MessageSquare} label="Reply" intent="quiet" size="sm" onClick={onReply} />
         </div>
       )}
     </section>

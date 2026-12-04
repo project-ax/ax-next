@@ -16,7 +16,7 @@ import { artifactTypeLine, versionLabel } from '@/lib/artifact-labels';
 import { copyShareLink } from '@/lib/copy-share-link';
 import { saveFromContentOrigin } from '@/lib/file-download';
 import { logRequestFailure } from '@/lib/http';
-import { AsyncState, Button as AxButton, InsetBlock, toast } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, IconButton, InsetBlock, toast } from '@project-ax/ui';
 import { useResolvedTheme } from '@/lib/theme';
 import { useArtifact } from '@/lib/use-artifact';
 import { workspaceApi } from '@/lib/workspace-api';
@@ -24,7 +24,6 @@ import { artifactPreviewKind, type ArtifactTokenPurpose } from '@/lib/workspace-
 import { ArtifactOwnerMenu } from './ArtifactOwnerMenu';
 import { ArtifactPreview } from './ArtifactPreview';
 import { ShareLinkDialog } from './ShareLinkDialog';
-import { IconAction } from './task-bits';
 
 export const DOWNLOAD_FAILED = 'That download didn’t start, so nothing was saved. Try again in a moment.';
 const RESTORE_FAILED = 'We couldn’t restore that version just now. Nothing changed.';
@@ -121,8 +120,8 @@ export function ArtifactViewer({
     }
   }
 
-  const back = <IconAction icon={ChevronLeft} label="Back" variant="ghost" onClick={onBack} className="-ml-1.5 shrink-0" />;
-  const close = <IconAction icon={X} label="Close" variant="ghost" onClick={onClose} />;
+  const back = <IconButton icon={ChevronLeft} label="Back" intent="quiet" onClick={onBack} />;
+  const close = <IconButton icon={X} label="Close" intent="quiet" onClick={onClose} />;
 
   if (status !== 'ready' || artifact === null) {
     return (
@@ -169,20 +168,20 @@ export function ArtifactViewer({
           </h3>
           <span className="truncate text-[12px] text-muted-foreground">{artifactTypeLine(artifact)}</span>
         </div>
-        <IconAction
+        <IconButton
           icon={Download}
           label="Download"
-          variant="ghost"
+          intent="quiet"
           disabled={downloading}
-          reason="Getting your download ready…"
+          disabledReason="Getting your download ready…"
           onClick={download}
         />
-        <IconAction
+        <IconButton
           icon={LinkIcon}
           label="Copy link"
-          variant="ghost"
+          intent="quiet"
           disabled={copying}
-          reason="Copying the link…"
+          disabledReason="Copying the link…"
           onClick={() => void copyLink()}
         />
         <ArtifactOwnerMenu

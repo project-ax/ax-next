@@ -10,7 +10,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Card, ConfirmAction, EmptyState, List, ListRow, Notice, Stack } from '@project-ax/ui';
+import { AsyncState, Card, ConfirmAction, EmptyState, List, ListRow, Notice, Stack, Tooltip } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { Button } from '@/components/ui/button';
 import {
@@ -29,12 +29,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { ConnectorOAuthConnect } from '@/components/settings/ConnectorOAuthConnect';
 import { useAgentConnectors } from '@/lib/agent-connectors';
@@ -548,23 +542,19 @@ function AccountLabel({ account }: { account: string }) {
  */
 function HealthIcon({ reason, tone }: { reason: string; tone: 'error' | 'neutral' }) {
   return (
-    <TooltipProvider delayDuration={200}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            aria-label={reason}
-            className={cn(
-              'inline-flex shrink-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              tone === 'error' ? 'text-destructive' : 'text-muted-foreground',
-            )}
-          >
-            <CircleAlert aria-hidden="true" className="size-3.5" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="top">{reason}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    // The button's name is the reason, so the open tooltip adds no second description.
+    <Tooltip label={reason} repeatsName>
+      <button
+        type="button"
+        aria-label={reason}
+        className={cn(
+          'inline-flex shrink-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          tone === 'error' ? 'text-destructive' : 'text-muted-foreground',
+        )}
+      >
+        <CircleAlert aria-hidden="true" className="size-3.5" />
+      </button>
+    </Tooltip>
   );
 }
 

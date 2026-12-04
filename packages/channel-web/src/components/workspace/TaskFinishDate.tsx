@@ -44,7 +44,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 import { CalendarDays, CalendarPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Button as AxButton } from '@project-ax/ui';
+import { Button as AxButton, IconButton, Tooltip } from '@project-ax/ui';
 import {
   Field,
   FieldDescription,
@@ -54,14 +54,12 @@ import {
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { ROUTINE_FINISH_BY_LATEST } from '@ax/routines-contract';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
 import { browserTimeZone, browserToday, finishByLine, finishByPickIssue } from '@/lib/task-finish-by';
 import { finishByShort } from '@/lib/task-meta';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { TaskFinishBy } from '@/lib/workspace-types';
-import { IconAction } from './task-bits';
 
 const UNCONFIRMED = 'We couldn’t save that date. Try again.';
 const NOT_FOUND = 'We couldn’t find this task any more. It may have been deleted.';
@@ -214,15 +212,14 @@ export function TaskFinishDate({
       <Popover open={editing} onOpenChange={(next) => (next ? open() : dismiss())}>
         <PopoverTrigger asChild>
           {finishBy === null ? (
-            <IconAction
+            <IconButton
               ref={trigger}
               icon={CalendarPlus}
               label="Add a finish date"
-              variant="ghost"
-              className="size-7 text-muted-foreground"
+              intent="quiet"
+              size="sm"
               disabled={stuck !== null}
-              aria-describedby={describedBy}
-              reason={stuck?.line}
+              disabledReason={stuck?.line}
             />
           ) : (
             <ChipTip line={line ?? ''}>
@@ -334,16 +331,10 @@ export function TaskFinishDate({
  * screen reader hears.
  */
 function ChipTip({ line, children, ...props }: { line: string; children: ReactElement }) {
+  // The chip's own description already holds the line, so the open tooltip adds none.
   return (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip>
-        <TooltipTrigger asChild {...props}>
-          {children}
-        </TooltipTrigger>
-        <TooltipContent side="bottom" className="text-[12px]" aria-hidden="true">
-          {line}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <Tooltip label={line} side="bottom" repeatsName {...props}>
+      {children}
+    </Tooltip>
   );
 }

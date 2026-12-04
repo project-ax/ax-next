@@ -32,9 +32,8 @@ import { useUser } from '../lib/user-context';
 import { signOut } from '../lib/auth';
 import { useTheme, setTheme, type Theme } from '../lib/theme';
 import { SidebarSectionLabel } from './SidebarSectionLabel';
-import { Avatar } from '@project-ax/ui';
+import { Avatar, Tooltip } from '@project-ax/ui';
 import { Button } from './ui/button';
-import { IconTooltip } from './workspace/IconTooltip';
 
 interface ThemeOption {
   value: Theme;
@@ -62,7 +61,7 @@ export function UserMenu({
   return (
     <div className="user-row-wrap relative">
       <DropdownMenu>
-        <IconTooltip label={`${user.name}, account menu`} side="right" className="w-full">
+        <Tooltip label={`${user.name}, account menu`} side="right" repeatsName={collapsed}>
         <DropdownMenuTrigger asChild>
       <Button variant="ghost"
         type="button"
@@ -121,7 +120,7 @@ export function UserMenu({
         </svg>}
       </Button>
         </DropdownMenuTrigger>
-        </IconTooltip>
+        </Tooltip>
         <DropdownMenuContent
           side="top"
           align="start"

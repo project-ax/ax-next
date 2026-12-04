@@ -479,10 +479,12 @@ describe('SkillsAppStore', () => {
     const installButtons = screen.getAllByRole('button', { name: /^Install$/i });
     expect(installButtons.length).toBeGreaterThan(0);
     for (const b of installButtons) expect(b).toBeDisabled();
+    // One notice above the list says why; no per-button tooltip.
+    expect(screen.getByText('Create an assistant on the Agents tab first, then install skills onto it.')).toBeInTheDocument();
     // The empty INSTALLED state explains the fix: create an agent on the Agents tab.
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Installed' }));
-    expect(screen.getByText(/Agents tab/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Agents tab/i).length).toBeGreaterThan(0);
   });
 
   // Delete authored drafts (fix #1) — before this, an authored draft had only an

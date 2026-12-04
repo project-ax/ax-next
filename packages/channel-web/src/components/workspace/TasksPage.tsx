@@ -30,7 +30,7 @@
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Bot, ChevronDown, ListChecks, MessageSquare, Plus, Repeat2 } from 'lucide-react';
-import { AsyncState, Avatar, Card, EmptyState, List, ListRow, Notice, Stack, StatusBadge, StatusMark, Text } from '@project-ax/ui';
+import { AsyncState, Avatar, Button as AxButton, Card, EmptyState, IconButton, List, ListRow, Notice, Stack, StatusBadge, StatusMark, Text, Tooltip } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
@@ -56,7 +56,6 @@ import type { TasksReadError, TasksState } from '@/lib/workspace-tasks';
 import type { TaskRow, UnavailableAgent } from '@/lib/workspace-types';
 import { STATE_TONE } from './bits';
 import { TASK_KIND_LABELS } from '@/lib/task-kinds';
-import { IconAction } from './task-bits';
 import { TaskDialog } from './TaskDialog';
 
 /** How often "checked 4 min ago" is recomputed, as `LearnedInChat` does. */
@@ -192,14 +191,14 @@ function AgentFilter({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         {agent === null ? (
-          <IconAction icon={Bot} label="Filter by agent" />
+          <IconButton icon={Bot} label="Filter by agent" intent="secondary" />
         ) : (
-          <IconAction
-            icon={Bot}
-            label={`Showing ${agent.agentName}’s tasks. Change filter`}
-            busy={<Avatar name={agent.agentName} size="sm" />}
-            className="bg-primary-soft ring-2 ring-primary-soft"
-          />
+          // The agent's avatar stands for the filter; IconButton only draws an icon.
+          <Tooltip label={`Showing ${agent.agentName}’s tasks. Change filter`} repeatsName>
+            <AxButton intent="secondary" aria-label={`Showing ${agent.agentName}’s tasks. Change filter`}>
+              <Avatar name={agent.agentName} size="sm" />
+            </AxButton>
+          </Tooltip>
         )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-44">
@@ -558,9 +557,10 @@ function TaskItem({
               <span id={nameId} hidden>
                 {row.name}
               </span>
-              <IconAction
+              <IconButton
                 icon={MessageSquare}
                 label="Reply"
+                intent="secondary"
                 aria-describedby={nameId}
                 onClick={() => (onReply ?? onNavigate)(route)}
               />

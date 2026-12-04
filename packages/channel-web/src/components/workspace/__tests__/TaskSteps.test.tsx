@@ -457,7 +457,7 @@ describe('TaskSteps: adding (TASK-949)', () => {
     expect(screen.queryByRole('alert')).toBeNull();
 
     fireEvent.keyDown(newInput(), { key: 'Escape' });
-    expect(addStep()).toBeDisabled();
+    expect(addStep()).toHaveAttribute('aria-disabled', 'true');
     expect(addStep()).toHaveAccessibleDescription(AT_CAP);
     // Add a step can't take focus, so the last step's box does.
     expect(document.activeElement).toBe(box('Step 50'));
@@ -599,7 +599,7 @@ describe('TaskSteps: one change at a time (TASK-949)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(status.textContent).toBe(CAP_REACHED));
     expect(newInput()).toHaveAccessibleDescription(AT_CAP);
-    expect(screen.getAllByText(AT_CAP)).toHaveLength(1);
+    expect(screen.getAllByText(AT_CAP).filter((el) => !el.classList.contains('ax-sr-only'))).toHaveLength(1);
     expect(newInput()).toHaveValue('Update the sitemap');
   });
 

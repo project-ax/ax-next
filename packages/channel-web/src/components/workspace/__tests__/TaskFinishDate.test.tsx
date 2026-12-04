@@ -333,8 +333,11 @@ describe('TaskFinishDate — when the host says no', () => {
     fireEvent.click(button('Save'));
     await screen.findByText(NOT_FOUND);
     fireEvent.click(button('Cancel'));
-    expect(screen.getByText(NOT_FOUND)).toBeTruthy();
-    expect(button('Add a finish date').disabled).toBe(true);
+    // The page's own message stays; the icon says the same words itself, in hidden text.
+    expect(screen.getAllByText(NOT_FOUND).filter((el) => !el.classList.contains('ax-sr-only'))).toHaveLength(1);
+    const add = button('Add a finish date');
+    expect(add).toHaveAttribute('aria-disabled', 'true');
+    expect(add).toHaveAccessibleDescription(NOT_FOUND);
   });
 
   it('drops a refusal that pressing again could fix when the field is cancelled', async () => {
