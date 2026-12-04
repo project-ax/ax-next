@@ -832,9 +832,13 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   );
 
   // A tab that is not rendered (Review, once nothing awaits review) can't stay selected: the package Tabs hides every
-  // panel whose tab isn't the value.
-  const reviewShown = fixedAgentId !== undefined || isAdmin || hasPendingAuthored;
+  // panel whose tab isn't the value. The fallback is computed for this render and then stored, so a later re-read that
+  // brings Review back doesn't switch the page to it by itself.
+  const reviewShown = Boolean(fixedAgentId) || isAdmin || hasPendingAuthored;
   const activeTab = tab === 'review' && !reviewShown ? 'installed' : tab;
+  useEffect(() => {
+    if (activeTab !== tab) setTab(activeTab);
+  }, [activeTab, tab]);
   // Agent settings mounts only the active panel (lazy); the workspace surface keeps every panel mounted.
   const panelFor = (name: string, panel: ReactNode) => (fixedAgentId && activeTab !== name ? null : panel);
   const createButton = <Button data-return-focus="skills-create" onClick={() => setEditor({ mode: 'create-user' })}>Create</Button>;

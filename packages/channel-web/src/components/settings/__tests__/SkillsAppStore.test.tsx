@@ -52,6 +52,7 @@ import {
   listAuthoredSkills,
   adoptAuthoredSkill,
   deleteAuthoredSkill,
+  deleteUserSkill,
 } from '@/lib/user-skills';
 import { setSkillDefaultAttached } from '@/lib/skills';
 import { listCatalogRequests } from '@/lib/catalog';
@@ -68,6 +69,7 @@ const mockSetDefault = vi.mocked(setSkillDefaultAttached);
 const mockListAdminAgents = vi.mocked(listAdminAgents);
 const mockPatchAgentSkills = vi.mocked(patchAgentSkillAttachments);
 const mockDeleteAuthored = vi.mocked(deleteAuthoredSkill);
+const mockDeleteUserSkill = vi.mocked(deleteUserSkill);
 
 const INSTALLED: ConnectionSkill[] = [
   { skillId: 'web-search', description: 'Search the web.', source: 'default', removable: false },
@@ -524,7 +526,7 @@ describe('SkillsAppStore', () => {
     );
   });
 
-  it('when the selected Review tab goes away, a rendered tab takes over instead of leaving every panel hidden', async () => {
+  it('when the selected Review tab goes away, Installed takes over, and stays selected when Review comes back', async () => {
     mockListAuthored.mockResolvedValueOnce([{ ...AUTHORED[0]!, status: 'pending' }]);
     mockDeleteAuthored.mockResolvedValue(undefined);
     mockListAuthored.mockResolvedValue([]);
@@ -535,6 +537,21 @@ describe('SkillsAppStore', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Delete drafted/i }));
     fireEvent.click(await screen.findByRole('button', { name: /^Delete$/ }));
     await waitFor(() => expect(screen.queryByRole('tab', { name: 'Review' })).toBeNull());
+    expect(screen.getByRole('tab', { name: 'Installed' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: 'Installed' })).toBeVisible();
+
+    // Installed stays the person's choice: when a later re-read brings a pending draft back (here, deleting one of
+    // their own skills re-reads the lists), Review returns as a tab but the page does not jump to it.
+    mockListAuthored.mockResolvedValue([{ ...AUTHORED[0]!, status: 'pending' }]);
+    mockDeleteUserSkill.mockResolvedValue(undefined);
+    mockListUserSkills.mockResolvedValue([]);
+    mockGetConnections.mockResolvedValue({ agentId: 'a1', skills: INSTALLED.filter((sk) => sk.skillId !== 'my-helper') });
+    await openSkillDetails('installed-my-helper');
+    fireEvent.click(screen.getByRole('button', { name: /Delete my-helper/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete$/ }));
+    await waitFor(() => expect(mockDeleteUserSkill).toHaveBeenCalledWith('my-helper'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await screen.findByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'false');
     expect(screen.getByRole('tab', { name: 'Installed' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tabpanel', { name: 'Installed' })).toBeVisible();
   });
