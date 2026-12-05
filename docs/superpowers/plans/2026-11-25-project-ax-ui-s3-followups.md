@@ -150,6 +150,18 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **Three file inputs stay raw and frozen.** Branding's file picker, the Slack bot-changes file input and ChatComposer's hidden input. A package `FilePicker` would replace them.
 - **ChatComposer's input is named only by its placeholder** (S7). Its hidden file input is `aria-hidden` and `tabIndex=-1`, not labelled.
 - **TaskReplyBox's compact composer stays on shadcn `field` and `input-group`** (frozen, S7). That is why `field.tsx`, `label.tsx` and `@radix-ui/react-label` stay in channel-web.
-- **Footers left for S6b.** `RoutineEditor`, `SiteAgentsDialog`, `SkillForm`, `RemoteMcp` and `CredentialSlotForm` still hand-build their footers; they are not an exact submit + Cancel. `AgentForm`, `AddProviderForm` and the `TaskSteps` step editor use `FormActions` but are Save then Cancel, with stale code comments about the order.
+- **Footers left for S6b.** `RoutineEditor`, `SiteAgentsDialog`, `SkillForm`, `RemoteMcp` and `CredentialSlotForm` still hand-build their footers; they are not an exact submit + Cancel. `AgentForm` and `AddProviderForm` are on `FormActions`. The `TaskSteps` step editor is the remaining hand-built Save/Cancel footer (a small secondary package `Button` and a shadcn ghost Cancel).
 - **Two secret-ish fields lack password-manager ignore attributes.** The setup `StepModel` Anthropic API key and the connector Environment textarea have no `autoComplete="off"`, `data-1p-ignore`, `data-lpignore` or `data-bwignore`. Pre-existing (walk row 23); real password-manager extensions weren't run.
 - **Step options ⋯ shows a spinner while its change is out** (`TaskSteps`, `busy={sent}`), on top of the row's own `aria-busy`. Consider `aria-disabled` only.
+- **`Select` has no test for a disabled real option as the current value.** (S6a-2 final review.)
+- **`Combobox` has no dev guard for duplicate option values.** cmdk keys its options by value.
+- **cmdk's `aria-activedescendant` on open.** Check that the highlighted option is announced when the `Combobox` opens.
+- **`ModelConfigTab`'s raw ref for a catalog-but-disabled model.** Check where focus-the-first-invalid lands.
+- **Focus falls to `<body>` after attaching a skill.**
+- **`RoutinesList`'s On/Off word isn't a click target** for its switch.
+- **`RemoteMcp`'s key header is announced twice** by a screen reader.
+- **`BotTokenReplaceDialog`'s footer at 390px** is side by side now (walk row 37); decide how it stacks (S6b).
+- **A saved cron value vs ArrowDown on Windows and Linux.** A native select fires `change` on arrow keys there; the interval select wasn't walked on those platforms.
+- **`SkillsAppStore`'s Delete has no busy-state test.**
+- **`ConnectorsTab`'s `Switch` doesn't use `busy`** while its change is out.
+- **`RadioGroup`'s blank option-label guard runs only in the `list` appearance**, not `segmented`.
