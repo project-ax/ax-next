@@ -9,6 +9,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ApprovalPrompt } from '@ax/apps-bridge-contract';
+import { REWRITES_THE_SURFACE } from '@ax/core/surface-text';
 import { APP_NAMED_ITSELF, AppsApprovePage, ARM_DELAY_MS, TOOLS_ASKED, TOOLS_NEED_ALLOW } from '../AppsApprovePage';
 
 const APP = 'app_01JDZ8M5Q4X7RT3VKF0N2C9H6B';
@@ -94,18 +95,27 @@ describe('AppsApprovePage', () => {
     expect(screen.getByText('<b>x</b>')).toBeTruthy();
   });
 
-  it('the agent choice is a group named for the connector, whose name is isolated inside the sentence', async () => {
-    // A right-to-left override in the connector's name must not reorder the
-    // consent sentence around it: the name sits between FSI and PDI (U+2068,
-    // U+2069), which close the override before " from".
-    const hostile = '\u202Eraenil';
+  it('the agent choice is a group named for the connector, whose name cannot reorder the sentence', async () => {
+    // A right-to-left override or an isolate in the connector's name must not
+    // reorder the consent sentence around it: the shared surface-text class
+    // turns each run of them into a space, so the name reads as plain words.
+    const hostile = '\u202Elin\u2066ear\u2069';
     const agent = '\u202E<img src=x>'.padEnd(200, 'x');
     fetchMock.mockResolvedValueOnce(
       json(200, prompt({ connectorName: hostile, agents: [{ agentId: 'agt_1', displayName: agent }] })),
     );
     const { container } = render(<AppsApprovePage {...IDS} />);
-    const group = await screen.findByRole('radiogroup', { name: `Use \u2068${hostile}\u2069 from` });
-    // Each agent's name is its own isolated run too, and text, never markup.
+    const names: string[] = [];
+    const group = await screen.findByRole('radiogroup', {
+      name: (name) => {
+        names.push(name);
+        return name.startsWith('Use ');
+      },
+    });
+    const groupName = names.find((n) => n.startsWith('Use '));
+    expect(groupName).toBe('Use lin ear from');
+    expect(REWRITES_THE_SURFACE.test(groupName ?? '')).toBe(false);
+    // Each agent's name is its own isolated run, and text, never markup.
     const radio = within(group).getByRole('radio', { name: agent });
     expect(radio).toBeChecked();
     expect(within(group).getByText(agent).tagName).toBe('BDI');

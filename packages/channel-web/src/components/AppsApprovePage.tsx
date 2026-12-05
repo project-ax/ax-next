@@ -36,6 +36,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApprovalPrompt, ApprovePageIds } from '@ax/apps-bridge-contract';
+import { replaceSurfaceRewriters } from '@ax/core/surface-text';
 import {
   AsyncState,
   Button as AxButton,
@@ -221,11 +222,12 @@ function Approve({
                 ))}
               </ul>
             </Stack>
-            {/* The legend is one string, so the connector's name can't sit in a <bdi> of its own: FSI and PDI isolate
-                it instead, so a right-to-left run inside it can't reorder the sentence. Agent names are each a
-                radio's label, in a <bdi> of their own. */}
+            {/* The legend is one string, so the connector's name can't sit in a <bdi> of its own. The shared
+                surface-text class (one owner, @ax/core/surface-text) turns its bidi overrides and isolates into
+                spaces, so nothing in the name can reorder the sentence; the package wraps the whole legend in a
+                <bdi>. Agent names are each a radio's label, in a <bdi> of their own. */}
             <RadioGroup
-              label={`Use \u2068${prompt.connectorName}\u2069 from`}
+              label={`Use ${replaceSurfaceRewriters(prompt.connectorName)} from`}
               value={choice}
               onChange={setChoice}
               options={prompt.agents.map((agent) => ({ value: agent.agentId, label: agent.displayName }))}
