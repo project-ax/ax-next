@@ -40,20 +40,21 @@ describe('LegacyConnectorEditDialog — whose key (TASK-827)', () => {
     render(
       <LegacyConnectorEditDialog target={SUMMARY} open onOpenChange={() => {}} onSaved={() => {}} />,
     );
-    const trigger = await screen.findByLabelText('Whose key');
-    await waitFor(() => expect(trigger).toHaveTextContent(/One shared key for everyone/));
-    expect(trigger).toBeDisabled();
+    const select = await screen.findByLabelText('Whose key');
+    await waitFor(() => expect(select).toHaveDisplayValue('One shared key for everyone'));
+    expect(select).toBeDisabled();
     expect(screen.getByText(LOCKED)).toBeInTheDocument();
+    expect(select).toHaveAccessibleDescription(LOCKED);
   });
 
   it('a new connector can still pick whose key', async () => {
     render(
       <LegacyConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />,
     );
-    const trigger = await screen.findByLabelText('Whose key');
-    expect(trigger).toBeEnabled();
+    const select = await screen.findByLabelText('Whose key');
+    expect(select).toBeEnabled();
     expect(screen.queryByText(LOCKED)).not.toBeInTheDocument();
     // Slice 5 — a per-agent key is the default, and the words say whose.
-    expect(trigger).toHaveTextContent('Each agent adds its own key');
+    expect(select).toHaveDisplayValue('Each agent adds its own key');
   });
 });

@@ -58,7 +58,7 @@ describe('independent routine methods in the existing editor', () => {
     await edit();
     expect(screen.getByRole('checkbox', { name: 'On a schedule' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'When another app sends an update' })).toBeChecked();
-    fireEvent.change(screen.getByLabelText('Interval'), { target: { value: '2h' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Interval' }), { target: { value: '2h' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ patch: { schedule: { kind: 'interval', every: '2h' } } })));
   });
@@ -184,6 +184,18 @@ describe('private task address controls', () => {
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith({ agentId: 'a', routineId: routineFixture.routineId }, 'a'.repeat(64)));
     await waitFor(() => expect(screen.getByLabelText('Webhook URL')).toHaveValue(`${window.location.origin}/webhooks/new-bearer/original`));
     expect(screen.queryByText(/Existing app addresses still work/)).not.toBeInTheDocument();
+  });
+  it('while the address is being replaced, the confirm button keeps its name and says it is busy', async () => {
+    let finish!: (value: { url: string; version: string; legacyActive: boolean }) => void;
+    mocks.replace.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    await edit();
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace address' }));
+    const dialog = screen.getByRole('dialog', { name: 'Replace this task’s address?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Replace address' }));
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Replace address' })).toHaveAttribute('aria-busy', 'true'));
+    expect(within(dialog).getByRole('button', { name: 'Keep address' })).toBeDisabled();
+    finish({ url: '/webhooks/new-bearer', version: 'b'.repeat(64), legacyActive: false });
+    await waitFor(() => expect(screen.getByLabelText('Webhook URL')).toHaveValue(`${window.location.origin}/webhooks/new-bearer/original`));
   });
   it('hides a possibly replaced address after a lost response and reads current state before another replacement', async () => {
     mocks.replace.mockRejectedValue(new Error('response lost'));

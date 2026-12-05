@@ -194,6 +194,20 @@ describe('AllowedSitesPanel', () => {
       );
     });
 
+    it('while a new site saves, Add keeps its name and says it is busy, and Cancel waits', async () => {
+      vi.spyOn(agentsLib, 'listChatAgents').mockResolvedValue(WITH_TEAM);
+      let finish!: () => void;
+      vi.spyOn(connLib, 'setSiteAgents').mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+      render(<AllowedSitesPanel />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Add a site' }));
+      fireEvent.change(await screen.findByLabelText('Site'), { target: { value: 'new.example.com' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Add' })).toHaveAttribute('aria-busy', 'true'));
+      expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+      finish();
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Add' })).toBeNull());
+    });
+
     it('when the only agents are team agents, says where their sites are; Add is disabled', async () => {
       vi.spyOn(agentsLib, 'listChatAgents').mockResolvedValue([WITH_TEAM[2]!]);
       // The team agent has a site. It is still not this panel's to show.

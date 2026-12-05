@@ -68,7 +68,7 @@ describe('AgentSelfImprovementSection', () => {
     const sw = await screen.findByRole('switch', {
       name: 'Skill self-improvement for Research Bot',
     });
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'));
+    await waitFor(() => expect(sw).toBeChecked());
   });
 
   it('reflects a per-agent disabled override (switch OFF)', async () => {
@@ -82,7 +82,7 @@ describe('AgentSelfImprovementSection', () => {
     const sw = await screen.findByRole('switch', {
       name: 'Skill self-improvement for Research Bot',
     });
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'false'));
+    await waitFor(() => expect(sw).not.toBeChecked());
   });
 
   it('flips the toggle off via setAgentDefaultEnabled', async () => {
@@ -96,7 +96,7 @@ describe('AgentSelfImprovementSection', () => {
     const sw = await screen.findByRole('switch', {
       name: 'Skill self-improvement for Research Bot',
     });
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'));
+    await waitFor(() => expect(sw).toBeChecked());
 
     fireEvent.click(sw);
 
@@ -107,7 +107,7 @@ describe('AgentSelfImprovementSection', () => {
         enabled: false,
       }),
     );
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'false'));
+    await waitFor(() => expect(sw).not.toBeChecked());
   });
 
   it('rolls the switch back and shows an error when the save fails', async () => {
@@ -121,13 +121,13 @@ describe('AgentSelfImprovementSection', () => {
     const sw = await screen.findByRole('switch', {
       name: 'Skill self-improvement for Research Bot',
     });
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'));
+    await waitFor(() => expect(sw).toBeChecked());
 
     fireEvent.click(sw);
 
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save: forbidden");
     // Rolled back to ON after the failure.
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'));
+    await waitFor(() => expect(sw).toBeChecked());
   });
 
   it('renders no row for an agent whose catalog lacks skill-reflection', async () => {
@@ -166,7 +166,7 @@ describe('AgentSelfImprovementSection', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     const sw = await screen.findByRole('switch', { name: 'Skill self-improvement for Research Bot' });
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'));
+    await waitFor(() => expect(sw).toBeChecked());
     expect(listAgentDefaults).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -179,7 +179,7 @@ describe('AgentSelfImprovementSection', () => {
     seedAgents([{ id: 'a1', name: 'Research Bot' }]);
     render(<AgentSelfImprovementSection />);
     const sw = await screen.findByRole('switch', { name: 'Skill self-improvement for Research Bot' });
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'));
+    await waitFor(() => expect(sw).toBeChecked());
     fireEvent.click(sw);
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save: forbidden");
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
@@ -233,12 +233,12 @@ describe('AgentSelfImprovementSection list', () => {
     seedAgents([{ id: 'a1', name: 'Research Bot' }]);
     render(<AgentSelfImprovementSection />);
     const sw = await screen.findByRole('switch', { name: 'Skill self-improvement for Research Bot' });
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'));
+    await waitFor(() => expect(sw).toBeChecked());
     fireEvent.click(sw);
     const row = sw.closest('li') as HTMLElement;
     // The alert is inside the agent's own list item, and the list still has one item per agent.
     expect(await within(row).findByRole('alert')).toHaveTextContent("Couldn't save: nope");
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
-    await waitFor(() => expect(sw).toHaveAttribute('aria-checked', 'true'));
+    await waitFor(() => expect(sw).toBeChecked());
   });
 });

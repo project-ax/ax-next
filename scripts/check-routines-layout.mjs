@@ -209,19 +209,20 @@ try {
       path: `${evidence}/${label}-${theme}-schedule-test-data.png`,
       fullPage: true,
     });
-    await dialog.getByRole('radio', { name: 'Webhook', exact: true }).click();
+    // Segmented radios are visually hidden inputs under their label: check(), not click().
+    await dialog.getByRole('radio', { name: 'Webhook', exact: true }).check();
     assert.equal(
       await dialog
         .getByRole('radio', { name: 'Webhook', exact: true })
-        .getAttribute('data-state'),
-      'on',
+        .evaluate((el) => el.checked),
+      true,
     );
     for (const name of ['Schedule', 'Interval'])
       assert.equal(
         await dialog
           .getByRole('radio', { name, exact: true })
-          .getAttribute('data-state'),
-        'off',
+          .evaluate((el) => el.checked),
+        false,
       );
     await settle(page);
     await dialog
@@ -313,7 +314,7 @@ try {
     );
     for (const name of ['Skill self-improvement for Caveman', 'Heartbeat']) {
       await page.waitForFunction(
-        (el) => !el.disabled && el.getAttribute('aria-checked') === 'true',
+        (el) => !el.disabled && el.checked,
         await page.getByRole('switch', { name, exact: true }).elementHandle(),
       );
     }

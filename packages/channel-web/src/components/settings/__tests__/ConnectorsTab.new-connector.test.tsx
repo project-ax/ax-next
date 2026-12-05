@@ -60,8 +60,9 @@ describe('New connector asks what kind (TASK-1239)', () => {
     fireEvent.change(within(editor).getByLabelText(/paste a docker-compose/i), { target: { value: COMPOSE } });
     fireEvent.click(within(editor).getByRole('button', { name: /add services from this file/i }));
     await within(editor).findByText(/pick a group to bring in services/i);
-    fireEvent.click(document.getElementById('connector-compose-profile')!);
-    fireEvent.click(await screen.findByRole('option', { name: 'e2e' }));
+    const group = within(editor).getByLabelText('Which set of services should we bring in?');
+    fireEvent.change(group, { target: { value: 'e2e' } });
+    expect(group).toHaveDisplayValue('e2e');
     await within(editor).findByText(/we locked these to exact versions/i);
     expect([...pin.mock.calls.at(-1)![0]].sort()).toEqual(['postgres:16', 'redis:7']);
     fireEvent.click(within(editor).getByRole('switch', { name: /start only when needed/i }));

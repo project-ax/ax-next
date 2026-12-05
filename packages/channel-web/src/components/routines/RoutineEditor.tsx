@@ -11,20 +11,6 @@ import {
   type RoutineUpsertDefaultInput,
 } from '@ax/routines-contract';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
-import { Switch } from '@/components/ui/switch';
-import { Checkbox } from '@/components/ui/checkbox';
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-  FieldSet,
-  FieldLegend,
-} from '@/components/ui/field';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import {
   Collapsible,
   CollapsibleContent,
@@ -39,7 +25,22 @@ import { TaskForm, type TaskAgentChoice } from '@/components/workspace/TaskForm'
 import { ActiveHoursDaySelector } from './ActiveHoursDaySelector';
 import { WebhookAddressFields } from './WebhookAddressFields';
 import { changed, useRoutineDraft } from './use-routine-draft';
-import { AsyncState, Notice, Stack } from '@project-ax/ui';
+import {
+  AsyncState,
+  Button as AxButton,
+  Checkbox,
+  Fieldset,
+  Form,
+  Grid,
+  Inline,
+  Notice,
+  RadioGroup,
+  Stack,
+  Switch,
+  Text,
+  TextArea,
+  TextField,
+} from '@project-ax/ui';
 
 interface Props {
   mode: 'create' | 'edit';
@@ -198,31 +199,29 @@ function RoutineForm({
     !validation.success && (dirty || activeHoursWriteIssue(draftDefinition.activeHours) !== null) ? validation.error.issues[0] : undefined;
   const goodWhenInvalid = firstIssue?.path[0] === 'goodWhen';
   const activeDaysInvalid = (firstIssue?.path[0] === 'activeHours' && firstIssue?.path[1] === 'days') || invalidField === 'activeHours.days';
+  // The form-level issue line below names what's wrong; a field it's about is invalid and points at it.
+  const issueShown = !validation.success && firstIssue !== undefined && !activeDaysInvalid;
   function textField(
     label: string,
     value: string | number,
     field: string,
     onChange: (value: string) => void,
-    options: { type?: string; maxLength?: number; disabled?: boolean } = {},
+    options: { type?: 'number'; maxLength?: number; disabled?: boolean } = {},
   ) {
-    const invalid =
-      invalidField === field || invalidField?.startsWith(`${field}.`) === true ||
-      firstIssue?.path.join('.') === field || firstIssue?.path.join('.').startsWith(`${field}.`) === true;
+    const issue = firstIssue?.path.join('.') === field || firstIssue?.path.join('.').startsWith(`${field}.`) === true;
+    const invalid = invalidField === field || invalidField?.startsWith(`${field}.`) === true || issue;
     return (
-      <Field
-        data-invalid={invalid || undefined}
-        data-disabled={disabled || options.disabled || undefined}
-      >
-        <FieldLabel htmlFor={`${id}-${field}`}>{label}</FieldLabel>
-        <Input
-          id={`${id}-${field}`}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          aria-invalid={invalid || undefined}
-          {...options}
-          disabled={disabled || options.disabled}
-        />
-      </Field>
+      <TextField
+        id={`${id}-${field}`}
+        label={label}
+        value={String(value)}
+        onChange={onChange}
+        invalid={invalid}
+        aria-describedby={issue && issueShown ? `${id}-issue` : undefined}
+        {...(options.type ? { type: options.type } : {})}
+        {...(options.maxLength !== undefined ? { maxLength: options.maxLength } : {})}
+        disabled={disabled || options.disabled === true}
+      />
     );
   }
   const savedWebhook =
@@ -231,84 +230,83 @@ function RoutineForm({
     mode === 'edit';
   const scheduleFields = (form.schedule !== null && (
           <>
-            <Field>
-              <FieldLabel>Schedule</FieldLabel>
-              <ToggleGroup type="single" aria-label="Schedule" value={form.schedule.kind} disabled={disabled} onValueChange={value => {
+            <RadioGroup
+              label="Schedule"
+              appearance="segmented"
+              value={form.schedule.kind}
+              disabled={disabled}
+              onChange={value => {
                 if (value === 'interval') update('schedule', { kind: 'interval', every: '1h' });
                 if (value === 'cron' && !defaults) update('schedule', { kind: 'cron', expr: '0 8 * * 1-5', tz: browserTimeZone() ?? 'UTC' });
-              }} className="justify-start flex-wrap">
-                <ToggleGroupItem value="interval">Interval</ToggleGroupItem>
-                {!defaults && <ToggleGroupItem value="cron">Custom schedule</ToggleGroupItem>}
-              </ToggleGroup>
-            </Field>
+              }}
+              options={[
+                { value: 'interval', label: 'Interval' },
+                ...(defaults ? [] : [{ value: 'cron' as const, label: 'Custom schedule' }]),
+              ]}
+            />
             {form.schedule.kind === 'interval' && textField('Interval', form.schedule.every, 'schedule.every', value => update('schedule', { kind: 'interval', every: value }))}
             {form.schedule.kind === 'cron' && (
               <>
-                <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Grid columns={{ base: 1, md: 2 }} gap="md">
                   {textField('Cron expression', form.schedule.expr, 'schedule.expr', value => { if (form.schedule?.kind === 'cron') update('schedule', { ...form.schedule, expr: value }); })}
                   {textField('Time zone', form.schedule.tz, 'schedule.tz', value => { if (form.schedule?.kind === 'cron') update('schedule', { ...form.schedule, tz: value }); })}
-                </FieldGroup>
-                <FieldDescription>{describeCron(form.schedule.expr).kind === 'described' ? (describeCron(form.schedule.expr) as { text: string }).text : 'Custom schedule'} · {form.schedule.tz}</FieldDescription>
+                </Grid>
+                <Text role="caption">{describeCron(form.schedule.expr).kind === 'described' ? (describeCron(form.schedule.expr) as { text: string }).text : 'Custom schedule'} · {form.schedule.tz}</Text>
               </>
             )}
           </>
         ));
-  const conversationFields = (<Field>
-          <FieldLabel>Conversation</FieldLabel>
-          <ToggleGroup
-            type="single"
-            aria-label="Conversation"
+  const conversationFields = (
+          <RadioGroup
+            label="Conversation"
+            appearance="segmented"
             value={form.conversation}
             disabled={disabled}
-            onValueChange={(v) => {
-              if (v === 'per-fire' || v === 'shared') update('conversation', v);
-            }}
-            className="justify-start flex-wrap"
-          >
-            <ToggleGroupItem value="per-fire">New each run</ToggleGroupItem>
-            <ToggleGroupItem value="shared">One ongoing thread</ToggleGroupItem>
-          </ToggleGroup>
-          <FieldDescription>
-            {form.conversation === 'per-fire'
-              ? 'Each run starts in a fresh conversation.'
-              : 'Runs continue in one ongoing conversation.'}
-          </FieldDescription>
-        </Field>);
-  const hoursFields = (<><Field orientation="horizontal">
-                <FieldLabel htmlFor={`${id}-hours`}>Active hours</FieldLabel>
-                <Switch
-                  id={`${id}-hours`}
-                  checked={form.activeHours !== null}
-                  disabled={disabled || form.schedule === null}
-                  onCheckedChange={(v) =>
-                    update(
-                      'activeHours',
-                      v
-                        ? {
-                            start: '09:00',
-                            end: '17:00',
-                            tz: browserTimeZone() ?? 'UTC',
-                          }
-                        : null,
-                    )
-                  }
-                />
-              </Field>
-              {form.webhook !== null && <FieldDescription>{isTaskKind(form.kind) ? 'Updates received outside active hours wait for the next active window.' : 'App updates run when received. Active hours apply to the schedule.'}</FieldDescription>}
+            onChange={(v) => update('conversation', v)}
+            options={[
+              { value: 'per-fire', label: 'New each run' },
+              { value: 'shared', label: 'One ongoing thread' },
+            ]}
+            description={
+              form.conversation === 'per-fire'
+                ? 'Each run starts in a fresh conversation.'
+                : 'Runs continue in one ongoing conversation.'
+            }
+          />);
+  const hoursFields = (<>
+              <Switch
+                id={`${id}-hours`}
+                label="Active hours"
+                checked={form.activeHours !== null}
+                disabled={disabled || form.schedule === null}
+                description={form.webhook !== null ? (isTaskKind(form.kind) ? 'Updates received outside active hours wait for the next active window.' : 'App updates run when received. Active hours apply to the schedule.') : undefined}
+                onChange={(v) =>
+                  update(
+                    'activeHours',
+                    v
+                      ? {
+                          start: '09:00',
+                          end: '17:00',
+                          tz: browserTimeZone() ?? 'UTC',
+                        }
+                      : null,
+                  )
+                }
+              />
               {form.activeHours && (
                 <>
-                <Field data-invalid={activeDaysInvalid || undefined}>
-                  <FieldLabel>Active days</FieldLabel>
+                {/* The Fieldset names the day buttons and carries their help and error. */}
+                <Fieldset
+                  legend="Active days"
+                  description="Selected days name when the window starts. Overnight hours continue into the next morning."
+                  error={activeDaysInvalid ? 'Choose at least one active day.' : undefined}
+                >
                   <ActiveHoursDaySelector value={form.activeHours.days} disabled={disabled}
                     invalid={activeDaysInvalid}
-                    describedBy={activeDaysInvalid ? `${id}-days-error ${id}-days-help` : `${id}-days-help`}
+                    inFieldset
                     onChange={days => { if (form.activeHours) update('activeHours', { ...form.activeHours, days }); }} />
-                  <FieldDescription id={`${id}-days-help`}>
-                    Selected days name when the window starts. Overnight hours continue into the next morning.
-                  </FieldDescription>
-                  {activeDaysInvalid && <FieldError id={`${id}-days-error`}>Choose at least one active day.</FieldError>}
-                </Field>
-                <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                </Fieldset>
+                <Grid columns={{ base: 1, md: 3 }} gap="md">
                   {textField(
                     'Start',
                     form.activeHours.start,
@@ -339,17 +337,11 @@ function RoutineForm({
                         update('activeHours', { ...form.activeHours, tz: v });
                     },
                   )}
-                </FieldGroup>
+                </Grid>
                 </>
               )}</>);
   return (
-    <form
-      className="flex flex-col gap-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
-    >
+    <Form onSubmit={() => void submit()}>
       {isTaskKind(form.kind) && (
         <p className="text-sm text-muted-foreground">
           {TASK_KIND_LABELS[form.kind]}
@@ -358,8 +350,8 @@ function RoutineForm({
       <p className="text-sm text-muted-foreground">
         {isTaskKind(form.kind) ? `${agentName} checks in on schedule and batches updates from connected apps.` : `${agentName} runs this work on its schedule or when an app sends an update.`}
       </p>
-      <FieldGroup className="gap-4">
-        <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <Stack>
+        <Grid columns={{ base: 1, md: 2 }} gap="md">
           {textField('Name', form.name, 'name', (v) => update('name', v), {
             maxLength: 128,
             disabled: defaults && mode === 'edit',
@@ -371,47 +363,47 @@ function RoutineForm({
             (v) => update('description', v),
             { maxLength: 2048 },
           )}
-        </FieldGroup>
-        <Field data-invalid={invalidField === 'promptBody' || undefined}>
-          <FieldLabel htmlFor={`${id}-promptBody`}>
-            What should {agentName} do?
-          </FieldLabel>
-          <Textarea
-            id={`${id}-promptBody`}
-            rows={3}
-            value={form.promptBody}
-            onChange={(e) => update('promptBody', e.target.value)}
-            disabled={disabled}
-            aria-invalid={invalidField === 'promptBody' || undefined}
-          />
-        </Field>
+        </Grid>
+        <TextArea
+          id={`${id}-promptBody`}
+          label={`What should ${agentName} do?`}
+          rows={3}
+          value={form.promptBody}
+          onChange={(v) => update('promptBody', v)}
+          disabled={disabled}
+          invalid={invalidField === 'promptBody'}
+        />
         {isTaskKind(form.kind) && (
-          <Field data-invalid={goodWhenInvalid || undefined}>
-            <FieldLabel htmlFor={`${id}-goodWhen`}>Going well when</FieldLabel>
-            <Textarea
-              id={`${id}-goodWhen`}
-              rows={2}
-              maxLength={ROUTINE_GOOD_WHEN_MAX_CHARS}
-              value={form.goodWhen ?? ''}
-              onChange={(e) => update('goodWhen', e.target.value)}
-              disabled={disabled}
-              aria-invalid={goodWhenInvalid || undefined}
-            />
-          </Field>
+          <TextArea
+            id={`${id}-goodWhen`}
+            label="Going well when"
+            rows={2}
+            maxLength={ROUTINE_GOOD_WHEN_MAX_CHARS}
+            value={form.goodWhen ?? ''}
+            onChange={(v) => update('goodWhen', v)}
+            disabled={disabled}
+            invalid={goodWhenInvalid}
+            aria-describedby={goodWhenInvalid && issueShown ? `${id}-issue` : undefined}
+          />
         )}
         {!defaults && (
-          <FieldSet className="gap-3">
-            <FieldLegend variant="label">When to run</FieldLegend>
-            <Field orientation="horizontal">
-              <Checkbox id={`${id}-scheduled`} checked={form.schedule !== null} disabled={disabled || isTaskKind(form.kind)} onCheckedChange={value => toggleSchedule(value === true)} />
-              <FieldLabel htmlFor={`${id}-scheduled`}>On a schedule</FieldLabel>
-            </Field>
-            {isTaskKind(form.kind) && <FieldDescription>The schedule stays on for full check-ins, even if an app misses an update.</FieldDescription>}
-            <Field orientation="horizontal">
-              <Checkbox id={`${id}-updates`} checked={form.webhook !== null} disabled={disabled} onCheckedChange={value => toggleWebhook(value === true)} />
-              <FieldLabel htmlFor={`${id}-updates`}>When another app sends an update</FieldLabel>
-            </Field>
-          </FieldSet>
+          <Fieldset legend="When to run">
+            <Checkbox
+              id={`${id}-scheduled`}
+              label="On a schedule"
+              checked={form.schedule !== null}
+              disabled={disabled || isTaskKind(form.kind)}
+              description={isTaskKind(form.kind) ? 'The schedule stays on for full check-ins, even if an app misses an update.' : undefined}
+              onChange={toggleSchedule}
+            />
+            <Checkbox
+              id={`${id}-updates`}
+              label="When another app sends an update"
+              checked={form.webhook !== null}
+              disabled={disabled}
+              onChange={toggleWebhook}
+            />
+          </Fieldset>
         )}
         {scheduleFields}
         {form.webhook !== null && (
@@ -420,9 +412,9 @@ function RoutineForm({
               {textField('Respond within', form.webhook.respondWithin ?? '5m', 'webhook.respondWithin', value => {
                 if (form.webhook !== null) update('webhook', { ...form.webhook, respondWithin: value });
               }, { maxLength: 32 })}
-              <FieldDescription>Batch app updates into one check-in. Use 1m to 24h; 5m means fewer check-ins on a busy day. Extra waiting batches follow after the current check-in.</FieldDescription>
+              <Text role="caption">Batch app updates into one check-in. Use 1m to 24h; 5m means fewer check-ins on a busy day. Extra waiting batches follow after the current check-in.</Text>
             </>}
-            <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Grid columns={{ base: 1, md: 2 }} gap="md">
               {textField(
                 'Webhook path',
                 form.webhook.path,
@@ -439,9 +431,9 @@ function RoutineForm({
                 'webhook.events',
                 editEvents,
               )}
-            </FieldGroup>
+            </Grid>
             {/* The secret row lives on the saved routine in the list (RoutinesList), shown once it's opened there, not in this form. */}
-            <FieldDescription>If the app signs its updates, open the routine in the list after saving and paste its signing secret there.</FieldDescription>
+            <Text role="caption">If the app signs its updates, open the routine in the list after saving and paste its signing secret there.</Text>
             {agentId && canEdit && <WebhookAddressFields key={`${agentId}/${routineId ?? 'create'}`} agentId={agentId} routineId={initial.webhook === null ? undefined : routineId}
               path={form.webhook.path} saved={savedWebhook} disabled={disabled} onPendingChange={setAddressBusy} />}
           </>
@@ -459,7 +451,7 @@ function RoutineForm({
             </Button>
           </CollapsibleTrigger>
           <CollapsibleContent className="pt-3">
-            <FieldGroup className="gap-4">
+            <Stack>
               {hoursFields}
               {textField(
                 'Silence token',
@@ -475,10 +467,10 @@ function RoutineForm({
                 (v) => update('silenceMaxChars', Number(v)),
                 { type: 'number' },
               )}
-            </FieldGroup>
+            </Stack>
           </CollapsibleContent>
         </Collapsible>
-      </FieldGroup>
+      </Stack>
       {/* TASK-1037. This form makes the same save as the Tasks form, so the same changes cancel a saved
           Repeat's waiting app updates, and it says so by Save too. It has no kind control. */}
       {cancelsWaitingUpdates && (
@@ -499,8 +491,8 @@ function RoutineForm({
           )}
         </Notice>
       )}
-      {!validation.success && firstIssue && !activeDaysInvalid && (
-        <p className="text-sm text-destructive" role="status">
+      {!validation.success && issueShown && (
+        <p id={`${id}-issue`} className="text-sm text-destructive" role="status">
           {validation.error.issues[0]?.message}
         </p>
       )}
@@ -508,45 +500,42 @@ function RoutineForm({
         <Notice tone="info">You don’t have permission to edit this task.</Notice>
       )}
       <Separator />
-      <div className="flex flex-wrap items-center gap-2">
-        <Field orientation="horizontal" className="w-auto">
-          <FieldLabel htmlFor={`${id}-enabled`}>Enabled</FieldLabel>
-          <Switch
-            id={`${id}-enabled`}
-            checked={form.enabled}
-            disabled={disabled}
-            onCheckedChange={(v) => update('enabled', v)}
-          />
-        </Field>
-        <div className="ml-auto flex gap-2">
-          <Button
-            type="button"
-            variant="outline"
+      {/* Not FormActions: Enabled sits beside Cancel and Save (S6b). */}
+      <Inline justify="between" wrap>
+        <Switch
+          id={`${id}-enabled`}
+          label="Enabled"
+          checked={form.enabled}
+          disabled={disabled}
+          onChange={(v) => update('enabled', v)}
+        />
+        <Inline>
+          <AxButton
             disabled={busy || uncertain || addressBusy}
             onClick={onCancel}
           >
             Cancel
-          </Button>
-          <Button
+          </AxButton>
+          <AxButton
+            intent="primary"
             type="submit"
+            busy={busy}
             aria-describedby={cancelsWaitingUpdates ? `${id}-save-waiting` : undefined}
             disabled={
-              busy || addressBusy ||
+              addressBusy ||
               !canEdit ||
               (!uncertain &&
                 (!validation.success || (mode === 'edit' && !dirty)))
             }
           >
-            {busy
-              ? 'Saving…'
-              : uncertain
-                ? 'Try again'
-                : mode === 'create'
-                  ? 'Create routine'
-                  : 'Save'}
-          </Button>
-        </div>
-      </div>
-    </form>
+            {uncertain
+              ? 'Try again'
+              : mode === 'create'
+                ? 'Create routine'
+                : 'Save'}
+          </AxButton>
+        </Inline>
+      </Inline>
+    </Form>
   );
 }

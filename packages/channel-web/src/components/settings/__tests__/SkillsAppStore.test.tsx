@@ -745,7 +745,7 @@ describe('SkillsAppStore', () => {
     expect(screen.queryByText('My helper')).toBeNull();
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Browse' }), { button: 0, ctrlKey: false });
     expect(await screen.findByText('My helper')).toBeTruthy();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Search the workspace catalog' }), { target: { value: 'pdf' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search the workspace catalog' }), { target: { value: 'pdf' } });
     expect(screen.queryByText('My helper')).toBeNull();
     // In the agent's own page the row has no sheet: its title is plain text, not a button.
     expect(within(screen.getByRole('list', { name: 'Available in your workspace' })).getByText('PDF tools')).toBeTruthy();

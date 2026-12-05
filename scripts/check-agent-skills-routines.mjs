@@ -118,7 +118,7 @@ try {
   await page.getByRole('switch').waitFor();
   await shot('self-improvement-enabled');
   await page.getByRole('switch').click();
-  await page.waitForFunction(() => document.querySelector('[role=switch]').getAttribute('aria-checked') === 'false');
+  await page.waitForFunction(() => document.querySelector('[role=switch]').checked === false);
   await shot('self-improvement-disabled');
   await page.getByRole('button', { name: 'View skills', exact: true }).click();
   await page.getByRole('tab', { name: 'Installed', exact: true }).waitFor();

@@ -64,6 +64,21 @@ describe('ConnectorEditDialog', () => {
     fireEvent.change(screen.getByLabelText(/^url$/i), { target: { value: url } });
   }
 
+  it('while it saves, Save keeps its name and says it is busy, and Cancel waits', async () => {
+    let finish!: (connector: Connector) => void;
+    vi.mocked(connectorsLib.createConnector).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const onSaved = vi.fn();
+    render(<ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={onSaved} />);
+    fireEvent.change(await screen.findByLabelText(/service name/i), { target: { value: 'Stripe' } });
+    fireEvent.click(screen.getByRole('radio', { name: /direct api/i }));
+    fireEvent.change(screen.getByLabelText(/allowed hosts/i), { target: { value: 'api.stripe.com' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^save$/i })).toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await act(async () => finish(FULL));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  });
+
   it('shows discovered Gmail hosts before saving, then merges them with manual hosts without duplicates', async () => {
     vi.mocked(oauthLib.discoverOAuthHosts).mockResolvedValue(oauthResult(gmailHosts));
     await httpDraft();
@@ -580,10 +595,10 @@ describe('ConnectorEditDialog', () => {
     await openAndPaste(yaml);
     // Both profiles exist, none auto-picked: choose "one", then "two".
     await screen.findByText(/pick a group to bring in services/i);
-    const trigger = document.getElementById('connector-compose-profile')!;
+    const select = screen.getByLabelText('Which set of services should we bring in?');
     const pick = async (name: string) => {
-      fireEvent.click(trigger);
-      fireEvent.click(await screen.findByRole('option', { name }));
+      fireEvent.change(select, { target: { value: name } });
+      expect(select).toHaveDisplayValue(name);
     };
     await pick('one');
     await waitFor(() => expect(pending).toHaveLength(1));
@@ -622,8 +637,10 @@ describe('ConnectorEditDialog', () => {
     const OTHER = `postgres@sha256:${'e'.repeat(64)}`;
     await openAndPaste(`services:\n  a:\n    image: ${PINNED}\n    profiles: [only]\n  b:\n    image: ${OTHER}\n`);
     await screen.findByDisplayValue(PINNED); // auto-picked "only": a and b
-    fireEvent.click(document.getElementById('connector-compose-profile')!);
-    fireEvent.click(await screen.findByRole('option', { name: /services that aren.t in a group/i }));
+    const select = screen.getByLabelText('Which set of services should we bring in?');
+    const ungrouped = within(select).getByRole('option', { name: /services that aren.t in a group/i }) as HTMLOptionElement;
+    fireEvent.change(select, { target: { value: ungrouped.value } });
+    expect(select).toHaveDisplayValue(/services that aren.t in a group/i);
     await waitFor(() => expect(screen.queryByDisplayValue(PINNED)).toBeNull());
     expect(screen.getByDisplayValue(OTHER)).toBeInTheDocument();
   });
@@ -922,14 +939,12 @@ describe('ConnectorEditDialog', () => {
       target: { value: 'GDRIVE_OAUTH' },
     });
 
-    // Pick the server from the select.
-    // The select has a trigger with the placeholder "Pick a server".
-    const serverTrigger = screen.getByRole('combobox', { name: /mcp server/i });
-    fireEvent.click(serverTrigger);
-    await waitFor(() =>
-      expect(screen.getByRole('option', { name: 'gdrive' })).toBeInTheDocument(),
-    );
-    fireEvent.click(screen.getByRole('option', { name: 'gdrive' }));
+    // Pick the server from the select (it shows "Pick a server" until then).
+    const server = screen.getByRole('combobox', { name: /mcp server/i });
+    expect(server).toHaveDisplayValue('Pick a server');
+    expect(within(server).getByRole('option', { name: 'gdrive' })).toBeInTheDocument();
+    fireEvent.change(server, { target: { value: 'gdrive' } });
+    expect(server).toHaveDisplayValue('gdrive');
 
     // Fill scopes.
     fireEvent.change(screen.getByLabelText(/scopes/i), {
@@ -979,13 +994,11 @@ describe('ConnectorEditDialog', () => {
 
     // Pick a server from the select so the oauth slot is not dropped (rowsToSlots
     // drops an oauth row where server is empty).
-    const serverTrigger2 = screen.getByRole('combobox', { name: /mcp server/i });
-    fireEvent.click(serverTrigger2);
-    await waitFor(() =>
-      // The derived server name from the connector name "My OAuth Svc".
-      expect(screen.getByRole('option', { name: 'my-oauth-svc' })).toBeInTheDocument(),
-    );
-    fireEvent.click(screen.getByRole('option', { name: 'my-oauth-svc' }));
+    const server2 = screen.getByRole('combobox', { name: /mcp server/i });
+    // The derived server name from the connector name "My OAuth Svc".
+    expect(within(server2).getByRole('option', { name: 'my-oauth-svc' })).toBeInTheDocument();
+    fireEvent.change(server2, { target: { value: 'my-oauth-svc' } });
+    expect(server2).toHaveDisplayValue('my-oauth-svc');
 
     // Open Advanced and fill the client_secret.
     fireEvent.click(

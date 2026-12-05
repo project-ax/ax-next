@@ -6,11 +6,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Notice } from '@project-ax/ui';
+import { Button, Checkbox, Fieldset, Inline, Notice, Stack, TextField } from '@project-ax/ui';
 import { setSiteAgents } from '@/lib/connections';
 import type { ChatAgentSummary } from '@/lib/agents';
 
@@ -25,7 +21,7 @@ import type { ChatAgentSummary } from '@/lib/agents';
  *
  * The typed host is UNTRUSTED — the server (@ax/host-grants) is the authoritative
  * validator + cap; this field only relays it and surfaces the rejection inline.
- * shadcn primitives + semantic tokens only (invariant #6).
+ * @project-ax/ui components only (invariant #6).
  */
 export function SiteAgentsDialog({
   mode,
@@ -76,8 +72,8 @@ export function SiteAgentsDialog({
   }
 
   const trimmedHost = host.trim();
-  const canSave =
-    !busy && selected.size > 0 && (mode === 'edit' || trimmedHost.length > 0);
+  const ready = selected.size > 0 && (mode === 'edit' || trimmedHost.length > 0);
+  const canSave = !busy && ready;
 
   async function save(): Promise<void> {
     if (!canSave) return;
@@ -107,61 +103,44 @@ export function SiteAgentsDialog({
             agents” covers every personal agent you have now.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-4">
+        <Stack>
           {mode === 'add' && (
-            <div className="grid gap-1.5">
-              <Label htmlFor="allowed-site-host">Site</Label>
-              <Input
-                id="allowed-site-host"
-                value={host}
-                onChange={(e) => setHost(e.target.value)}
-                placeholder="example.com"
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </div>
+            <TextField
+              id="allowed-site-host"
+              label="Site"
+              value={host}
+              onChange={setHost}
+              placeholder="example.com"
+              autoComplete="off"
+              spellCheck={false}
+            />
           )}
 
-          <div className="flex flex-col gap-2">
-            <span className="text-xs text-muted-foreground">Applies to</span>
-            <label className="flex items-center gap-2 text-sm text-foreground">
+          <Fieldset legend="Applies to">
+            <Checkbox label="All agents" checked={allChecked} onChange={() => toggleAll()} />
+            {agents.map((a) => (
               <Checkbox
-                aria-label="All agents"
-                checked={allChecked}
-                onCheckedChange={() => toggleAll()}
+                key={a.agentId}
+                label={a.displayName}
+                checked={selected.has(a.agentId)}
+                onChange={() => toggleAgent(a.agentId)}
               />
-              All agents
-            </label>
-            <div className="flex flex-col gap-2 border-t border-border pt-2">
-              {agents.map((a) => (
-                <label
-                  key={a.agentId}
-                  className="flex items-center gap-2 text-sm text-foreground"
-                >
-                  <Checkbox
-                    aria-label={a.displayName}
-                    checked={selected.has(a.agentId)}
-                    onCheckedChange={() => toggleAgent(a.agentId)}
-                  />
-                  {a.displayName}
-                </label>
-              ))}
-            </div>
-          </div>
+            ))}
+          </Fieldset>
 
           {error !== null && (
             <Notice tone="danger">{error}</Notice>
           )}
 
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" disabled={busy} onClick={() => onOpenChange(false)}>
+          <Inline justify="end">
+            <Button intent="quiet" disabled={busy} onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button disabled={!canSave} onClick={() => void save()}>
-              {busy ? 'Saving…' : mode === 'add' ? 'Add' : 'Save'}
+            <Button intent="primary" busy={busy} disabled={!ready} onClick={() => void save()}>
+              {mode === 'add' ? 'Add' : 'Save'}
             </Button>
-          </div>
-        </div>
+          </Inline>
+        </Stack>
       </DialogContent>
     </Dialog>
   );

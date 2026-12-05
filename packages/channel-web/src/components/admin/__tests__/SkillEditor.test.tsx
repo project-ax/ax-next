@@ -131,6 +131,36 @@ describe('SkillEditor (form-first)', () => {
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
+  it('while it saves, Create skill keeps its name and says it is busy, and Cancel waits', async () => {
+    let finish!: (value: { skillId: string; created: boolean }) => void;
+    mockUpsertSkill.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const onSaved = vi.fn();
+    render(<SkillEditor onSaved={onSaved} onCancel={vi.fn()} />);
+    await fillValidForm();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create skill' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Create skill' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create skill' })).toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    finish({ skillId: 'my-skill', created: true });
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+  });
+
+  it('arrowing through the connector picker adds nothing; only a pick adds that connector', async () => {
+    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    await fillValidForm();
+    const trigger = screen.getByRole('combobox', { name: 'Add a connector' });
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    expect(screen.queryByLabelText(/^Remove connector/)).toBeNull();
+    fireEvent.click(trigger);
+    const search = await screen.findByRole('combobox', { name: 'Search or type a connector id…' });
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'ArrowUp' });
+    expect(screen.queryByLabelText(/^Remove connector/)).toBeNull();
+    fireEvent.click(await screen.findByRole('option', { name: 'salesforce' }));
+    expect(await screen.findByLabelText('Remove connector salesforce')).toBeTruthy();
+    expect(screen.queryByLabelText('Remove connector github')).toBeNull();
+  });
+
   it('adds a connector via the multi-select and writes it into connectors: []', async () => {
     render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm();
