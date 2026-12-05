@@ -147,6 +147,25 @@ describe('Checkbox and Switch', () => {
     expect(box('Active hours').checked).toBe(false);
   });
 
+  // A disabled ancestor fieldset disables its controls without setting their own `disabled`: the guard must see it too.
+  it('a checkbox or switch inside a disabled Fieldset ignores a change', () => {
+    const onBox = vi.fn();
+    const onSwitch = vi.fn();
+    render(
+      <Fieldset legend="Options" disabled>
+        <Checkbox label="Remember me" checked={false} onChange={onBox} />
+        <Switch label="Active hours" checked={false} onChange={onSwitch} />
+      </Fieldset>,
+    );
+    expect(box('Remember me').disabled).toBe(false);
+    fireEvent.click(box('Remember me'));
+    fireEvent.click(box('Active hours'));
+    expect(onBox).not.toHaveBeenCalled();
+    expect(onSwitch).not.toHaveBeenCalled();
+    expect(box('Remember me').checked).toBe(false);
+    expect(box('Active hours').checked).toBe(false);
+  });
+
   it('the ref is the input', () => {
     const ref = createRef<HTMLInputElement>();
     render(<Checkbox label="Remember me" checked={false} onChange={() => {}} ref={ref} />);
@@ -190,6 +209,25 @@ describe('RadioGroup', () => {
     expect(radio('Once').name).toBe('kind');
     // Something checked: the ref lands on it.
     expect(ref.current).toBe(radio('On a schedule'));
+  });
+
+  // Focus-the-first-invalid: the ref must land on a radio that can take focus.
+  it('the ref skips a disabled first option when nothing is checked, and a disabled checked option', () => {
+    const options: readonly RadioOption<Kind>[] = [
+      { value: 'once', label: 'Once', disabled: true },
+      { value: 'schedule', label: 'On a schedule' },
+      { value: 'webhook', label: 'From a webhook' },
+    ];
+    const ref = createRef<HTMLInputElement>();
+    const { rerender } = render(<RadioGroup label="Kind of task" value={null} onChange={() => {}} options={options} ref={ref} />);
+    expect(ref.current).toBe(radio('On a schedule'));
+    // The checked option is disabled: the ref goes to the first enabled radio instead.
+    rerender(<RadioGroup label="Kind of task" value="once" onChange={() => {}} options={options} ref={ref} />);
+    expect(radio('Once').checked).toBe(true);
+    expect(ref.current).toBe(radio('On a schedule'));
+    // An enabled checked option keeps it.
+    rerender(<RadioGroup label="Kind of task" value="webhook" onChange={() => {}} options={options} ref={ref} />);
+    expect(ref.current).toBe(radio('From a webhook'));
   });
 
   it("invalid={false} keeps an error that isn't about the choice off the radiogroup's aria-invalid; it still describes it", () => {

@@ -27,6 +27,17 @@ function colorEntries(): Record<string, string> {
   return out;
 }
 
+// CSS system colours, for forced-colors: variants only. Under forced colours (Windows High Contrast) the browser repaints
+// author fills as Canvas and author borders and outlines as CanvasText, but keeps a system colour an author names; a
+// state drawn only with a fill (a switch's track, a checked segment) needs one of these to survive. Outside that mode they
+// would ignore the theme, so nothing uses them unprefixed.
+const SYSTEM = {
+  'system-canvas': 'Canvas',
+  'system-text': 'CanvasText',
+  'system-highlight': 'Highlight',
+  'system-highlight-text': 'HighlightText',
+};
+
 // Control sizes: not part of the spacing scale, so they get their own keys (md control 40px, sm 36px, touch target 44px).
 const CONTROL = { 'control-sm': '36px', 'control-md': '40px', touch: '44px' };
 
@@ -89,7 +100,7 @@ export const axPreset: Config = {
   theme: {
     screens: { md: '768px', lg: '1024px' },
     spacing: keyed(space, (k) => v(`space-${k}`)),
-    colors: { transparent: 'transparent', current: 'currentColor', ...colorEntries() },
+    colors: { transparent: 'transparent', current: 'currentColor', ...colorEntries(), ...SYSTEM },
     fontSize: {
       ...Object.fromEntries(
         Object.keys(text).map((role) => [

@@ -32,7 +32,7 @@ export interface RadioGroupProps<V extends string> extends Omit<FieldBaseProps, 
   name?: string;
   /** Every radio's keydown, after Enter's default is prevented (TaskForm's agent picker closes on Enter). */
   onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
-  /** Lands on the checked radio, or the first one when nothing is checked (focus-the-first-invalid). */
+  /** Lands on the checked radio, or the first enabled one when nothing (or a disabled option) is checked (focus-the-first-invalid). */
   ref?: Ref<HTMLInputElement>;
 }
 
@@ -42,12 +42,14 @@ const SEGMENTS = 'ax-flex ax-min-w-none ax-flex-wrap ax-gap-xs';
 // inside the option (no scroll jump on focus).
 const SEGMENT_LABEL = 'ax-relative ax-flex ax-min-w-none ax-max-w-full';
 // The look follows the radio's own state (peer-*), so it never drifts from it: checked is the accent-soft fill with an
-// accent border and text, focus is the ring, disabled dims.
+// accent border and text, focus is the ring, disabled dims. Forced colours repaint the fill and both borders alike, so
+// there the checked option's border is 2px and Highlight.
 const SEGMENT =
   'ax-box-border ax-flex ax-min-w-none ax-items-center ax-gap-sm ax-rounded-md ax-border ax-border-solid ax-border-line-border ' +
   'ax-bg-surface-raised ax-px-md ax-py-xs ax-min-h-touch md:ax-min-h-control-sm ax-cursor-pointer ax-font-sans ax-text-body ax-text-fg ' +
   'ax-transition-colors ax-duration-fast hover:ax-bg-muted ' +
   'peer-checked:ax-border-accent peer-checked:ax-bg-accent-soft peer-checked:ax-text-accent ' +
+  'forced-colors:peer-checked:ax-border-2 forced-colors:peer-checked:ax-border-system-highlight ' +
   'peer-focus-visible:ax-outline peer-focus-visible:ax-outline-2 peer-focus-visible:ax-outline-offset-2 peer-focus-visible:ax-outline-line-ring ' +
   'peer-disabled:ax-cursor-not-allowed peer-disabled:ax-opacity-50';
 const SEGMENT_TEXT = 'ax-flex ax-min-w-none ax-flex-col';
@@ -77,8 +79,10 @@ export function RadioGroup<V extends string>({
   const auto = useId();
   const group = name ?? auto;
   const checkedIndex = options.findIndex((o) => o.value === value);
-  // Focus-the-first-invalid: the checked radio, else the first one that can take focus.
-  const refIndex = checkedIndex >= 0 ? checkedIndex : Math.max(0, options.findIndex((o) => !o.disabled));
+  // Focus-the-first-invalid: the checked radio, else (nothing checked, or the checked one is disabled) the first one
+  // that can take focus.
+  const refIndex =
+    checkedIndex >= 0 && !options[checkedIndex]?.disabled ? checkedIndex : Math.max(0, options.findIndex((o) => !o.disabled));
   const keyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     preventEnter(e);
     onKeyDown?.(e);

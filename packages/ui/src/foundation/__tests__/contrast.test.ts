@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { contrastRatio } from '../contrast.js';
-import { accent, action, bg, fg, status } from '../tokens.js';
+import { accent, action, bg, fg, line, status } from '../tokens.js';
 
 describe('contrastRatio', () => {
   it('black on white is 21, identical is 1', () => {
@@ -86,9 +86,14 @@ const distance = (x: string, y: string): number => {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 };
 
+// The highlighted item also carries an inset ring (the fill alone is hue-only in dark, and forced colours repaint it).
+const RING_CLASS = /\b(?:focus|aria-selected):ax-outline-((?:accent|line|fg|action|status)[\w-]*)/g;
+
 // A bg-* color key (the preset's naming) to its token, per theme.
 function fill(theme: 'light' | 'dark', key: string): string {
   if (key in bg[theme]) return bg[theme][key as keyof (typeof bg)['light']];
+  const lineKey = /^line-(.+)$/.exec(key)?.[1];
+  if (lineKey && lineKey in line[theme]) return line[theme][lineKey as keyof (typeof line)['light']];
   if (key === 'accent') return accent[theme].base;
   const soft = /^accent-(.+)$/.exec(key)?.[1];
   if (soft && soft in accent[theme]) return accent[theme][soft as keyof (typeof accent)['light']];
@@ -101,14 +106,31 @@ describe('the highlighted item in an overlay (Menu, Combobox)', () => {
     return [...text.matchAll(HIGHLIGHT_CLASS)].map((m) => ({ file, key: m[1]! }));
   });
 
+  const rings = HIGHLIGHT_SOURCES.flatMap((file) => {
+    const text = readFileSync(new URL(`../../components/${file}`, import.meta.url), 'utf8');
+    return [...text.matchAll(RING_CLASS)].map((m) => ({ file, key: m[1]! }));
+  });
+
   it('every overlay component has a highlight fill', () => {
     expect(new Set(found.map((f) => f.file))).toEqual(new Set(HIGHLIGHT_SOURCES));
+  });
+
+  it('every overlay component rings its highlighted item', () => {
+    expect(new Set(rings.map((f) => f.file))).toEqual(new Set(HIGHLIGHT_SOURCES));
   });
 
   describe.each(themes)('%s', (t) => {
     it.each(found.map((f) => [f.file, f.key] as const))('%s ax-bg-%s is a different colour from the overlay', (_file, key) => {
       const d = distance(fill(t, key), bg[t].overlay);
       expect(d, `ax-bg-${key} vs bg.overlay = ${d.toFixed(1)} (< ${MIN_HIGHLIGHT_DISTANCE})`).toBeGreaterThanOrEqual(MIN_HIGHLIGHT_DISTANCE);
+    });
+
+    // The ring is a non-text indicator: 3:1 against the overlay around the item and the highlight fill inside it.
+    it.each(rings.map((f) => [f.file, f.key] as const))('%s ax-outline-%s meets 3:1 on the overlay and the highlight', (_file, key) => {
+      for (const [name, on] of [['bg.overlay', bg[t].overlay] as const, ...found.map((f) => [`ax-bg-${f.key}`, fill(t, f.key)] as const)]) {
+        const r = contrastRatio(fill(t, key), on);
+        expect(r, `ax-outline-${key} on ${name} = ${r.toFixed(2)}`).toBeGreaterThanOrEqual(3);
+      }
     });
 
     // On the highlight: labels (fg.default), descriptions and group/quiet lines (fg.muted), and a danger item's label.

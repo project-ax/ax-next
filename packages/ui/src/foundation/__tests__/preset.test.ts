@@ -72,6 +72,21 @@ describe('axPreset', () => {
   });
 });
 
+// Forced colours repaint author fills and borders; a system colour an author names survives. The system keys exist for
+// forced-colors: variants (Switch, segmented RadioGroup), and the variant is Tailwind's own media query.
+describe('system colours under forced-colors', () => {
+  it('forced-colors:ax-bg-system-highlight is a Highlight fill inside the forced-colors media query', async () => {
+    const css = (
+      await postcss([
+        tailwindcss({ presets: [axPreset], content: [{ raw: 'forced-colors:ax-bg-system-highlight forced-colors:ax-border-system-text' }] }),
+      ]).process('@tailwind utilities;', { from: undefined })
+    ).css.replace(/\s+/g, '');
+    expect(css).toMatch(/^@media\(forced-colors:active\)\{[^@]*\}$/);
+    expect(css).toContain('.forced-colors\\:ax-bg-system-highlight{background-color:Highlight}');
+    expect(css).toContain('.forced-colors\\:ax-border-system-text{border-color:CanvasText}');
+  });
+});
+
 describe('renderUiCss', () => {
   it('committed file is current', async () => {
     const file = readFileSync(fileURLToPath(new URL('../../../ui.css', import.meta.url)), 'utf8');

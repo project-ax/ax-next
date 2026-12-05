@@ -14,11 +14,19 @@ export const RADIO = NATIVE;
 // A native checkbox drawn as a switch: the input is the 36x24 track, its ::before the 16px thumb, 4px in from the
 // start (inline-start, so it mirrors right to left), 16px in when checked. Off: a 3:1 grey track; on: the action
 // color. The thumb is the raised surface.
+// Forced colours repaint both fills as Canvas, so the switch would vanish. The track carries a 2px transparent border
+// (the fill paints under it, so the normal look is the same) that the browser draws in CanvasText, and the thumb is a
+// 16px fill inside its own 2px transparent border (background clipped to the content box): 2px + 2px = the same 4px
+// inset, with the thumb's box at the padding edge off and 12px in on. In that mode the thumb takes CanvasText inside a
+// Canvas ring; on, the track fills with Highlight and the thumb with HighlightText.
 export const SWITCH =
   `ax-relative ax-m-none ax-box-border ax-h-xl ax-w-control-sm ax-shrink-0 ax-cursor-pointer ax-appearance-none ax-rounded-full ` +
-  `ax-border-0 ax-bg-fg-subtle ax-transition-colors ax-duration-fast checked:ax-bg-action ${RING} ` +
-  'before:ax-content-empty before:ax-absolute before:ax-start-xs before:ax-top-xs before:ax-h-lg before:ax-w-lg ' +
-  'before:ax-rounded-full before:ax-bg-surface-raised before:ax-transition-all before:ax-duration-fast checked:before:ax-start-lg ' +
+  `ax-border-2 ax-border-solid ax-border-transparent ax-bg-fg-subtle ax-transition-colors ax-duration-fast checked:ax-bg-action ${RING} ` +
+  'before:ax-content-empty before:ax-absolute before:ax-start-none before:ax-top-none before:ax-box-content before:ax-h-lg before:ax-w-lg ' +
+  'before:ax-border-2 before:ax-border-solid before:ax-border-transparent before:ax-bg-clip-content ' +
+  'before:ax-rounded-full before:ax-bg-surface-raised before:ax-transition-all before:ax-duration-fast checked:before:ax-start-md ' +
+  'forced-colors:before:ax-border-system-canvas forced-colors:before:ax-bg-system-text forced-colors:checked:ax-bg-system-highlight ' +
+  'forced-colors:checked:before:ax-border-system-highlight forced-colors:checked:before:ax-bg-system-highlight-text ' +
   'motion-reduce:ax-transition-none motion-reduce:before:ax-transition-none ' +
   'disabled:ax-cursor-not-allowed disabled:ax-opacity-50 aria-disabled:ax-cursor-wait';
 
@@ -39,9 +47,10 @@ export function checkableProps({ checked, onChange, busy, toggleOnEnter }: Check
   return {
     'aria-disabled': busy ? (true as const) : undefined,
     checked,
-    // Disabled too: a browser sends a disabled input no click, but jsdom (and a scripted click) still toggles it.
+    // Disabled too, by its own attribute or a disabled ancestor fieldset (:disabled covers both): a browser sends a
+    // disabled input no click, but jsdom (and a scripted click) still toggles it.
     onChange: (e: ChangeEvent<HTMLInputElement>) => {
-      if (!busy && !e.target.disabled) onChange(e.target.checked);
+      if (!busy && !e.target.matches(':disabled')) onChange(e.target.checked);
     },
     onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
       if (e.key !== 'Enter') return;

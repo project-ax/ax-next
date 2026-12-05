@@ -402,6 +402,9 @@
 .ax-border-0 {
     border-width: 0px
 }
+.ax-border-2 {
+    border-width: 2px
+}
 .ax-border-b {
     border-bottom-width: 1px
 }
@@ -761,13 +764,17 @@
     content: var(--tw-content);
     position: absolute
 }
-.before\:ax-start-xs::before {
+.before\:ax-start-none::before {
     content: var(--tw-content);
-    inset-inline-start: var(--ax-space-xs)
+    inset-inline-start: var(--ax-space-none)
 }
-.before\:ax-top-xs::before {
+.before\:ax-top-none::before {
     content: var(--tw-content);
-    top: var(--ax-space-xs)
+    top: var(--ax-space-none)
+}
+.before\:ax-box-content::before {
+    content: var(--tw-content);
+    box-sizing: content-box
 }
 .before\:ax-h-lg::before {
     content: var(--tw-content);
@@ -781,10 +788,26 @@
     content: var(--tw-content);
     border-radius: var(--ax-radius-full)
 }
+.before\:ax-border-2::before {
+    content: var(--tw-content);
+    border-width: 2px
+}
+.before\:ax-border-solid::before {
+    content: var(--tw-content);
+    border-style: solid
+}
+.before\:ax-border-transparent::before {
+    content: var(--tw-content);
+    border-color: transparent
+}
 .before\:ax-bg-surface-raised::before {
     content: var(--tw-content);
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-bg-surface-raised) / var(--tw-bg-opacity, 1))
+}
+.before\:ax-bg-clip-content::before {
+    content: var(--tw-content);
+    background-clip: content-box
 }
 .before\:ax-transition-all::before {
     content: var(--tw-content);
@@ -823,9 +846,9 @@
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-action) / var(--tw-bg-opacity, 1))
 }
-.checked\:before\:ax-start-lg:checked::before {
+.checked\:before\:ax-start-md:checked::before {
     content: var(--tw-content);
-    inset-inline-start: var(--ax-space-lg)
+    inset-inline-start: var(--ax-space-md)
 }
 .hover\:ax-bg-action-hover:hover {
     --tw-bg-opacity: 1;
@@ -853,6 +876,18 @@
 .focus\:ax-outline-none:focus {
     outline: 2px solid transparent;
     outline-offset: 2px
+}
+.focus\:ax-outline:focus {
+    outline-style: solid
+}
+.focus\:ax-outline-2:focus {
+    outline-width: 2px
+}
+.focus\:ax-outline-offset-inset:focus {
+    outline-offset: -2px
+}
+.focus\:ax-outline-line-ring:focus {
+    outline-color: hsl(var(--ax-line-ring) / 1)
 }
 .focus-visible\:ax-outline-none:focus-visible {
     outline: 2px solid transparent;
@@ -952,6 +987,18 @@
 .aria-selected\:ax-text-fg[aria-selected="true"] {
     --tw-text-opacity: 1;
     color: hsl(var(--ax-fg-default) / var(--tw-text-opacity, 1))
+}
+.aria-selected\:ax-outline[aria-selected="true"] {
+    outline-style: solid
+}
+.aria-selected\:ax-outline-2[aria-selected="true"] {
+    outline-width: 2px
+}
+.aria-selected\:ax-outline-offset-inset[aria-selected="true"] {
+    outline-offset: -2px
+}
+.aria-selected\:ax-outline-line-ring[aria-selected="true"] {
+    outline-color: hsl(var(--ax-line-ring) / 1)
 }
 .progress-track\:ax-bg-muted::-webkit-progress-bar {
     --tw-bg-opacity: 1;
@@ -1063,5 +1110,32 @@
     }
     .lg\:ax-grid-cols-7 {
         grid-template-columns: repeat(7, minmax(0, 1fr))
+    }
+}
+@media (forced-colors: active) {
+    .forced-colors\:before\:ax-border-system-canvas::before {
+        content: var(--tw-content);
+        border-color: Canvas
+    }
+    .forced-colors\:before\:ax-bg-system-text::before {
+        content: var(--tw-content);
+        background-color: CanvasText
+    }
+    .forced-colors\:checked\:ax-bg-system-highlight:checked {
+        background-color: Highlight
+    }
+    .forced-colors\:checked\:before\:ax-border-system-highlight:checked::before {
+        content: var(--tw-content);
+        border-color: Highlight
+    }
+    .forced-colors\:checked\:before\:ax-bg-system-highlight-text:checked::before {
+        content: var(--tw-content);
+        background-color: HighlightText
+    }
+    .ax-peer:checked ~ .forced-colors\:peer-checked\:ax-border-2 {
+        border-width: 2px
+    }
+    .ax-peer:checked ~ .forced-colors\:peer-checked\:ax-border-system-highlight {
+        border-color: Highlight
     }
 }
