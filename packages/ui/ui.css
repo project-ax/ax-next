@@ -846,9 +846,9 @@
 .hover\:ax-underline:hover {
     text-decoration-line: underline
 }
-.focus\:ax-bg-muted:focus {
+.focus\:ax-bg-accent-soft:focus {
     --tw-bg-opacity: 1;
-    background-color: hsl(var(--ax-bg-muted) / var(--tw-bg-opacity, 1))
+    background-color: hsl(var(--ax-accent-soft) / var(--tw-bg-opacity, 1))
 }
 .focus\:ax-outline-none:focus {
     outline: 2px solid transparent;
@@ -937,9 +937,9 @@
 .aria-disabled\:ax-opacity-50[aria-disabled="true"] {
     opacity: 0.5
 }
-.aria-expanded\:ax-bg-muted[aria-expanded="true"] {
+.aria-expanded\:ax-bg-accent-soft[aria-expanded="true"] {
     --tw-bg-opacity: 1;
-    background-color: hsl(var(--ax-bg-muted) / var(--tw-bg-opacity, 1))
+    background-color: hsl(var(--ax-accent-soft) / var(--tw-bg-opacity, 1))
 }
 .aria-selected\:ax-border-action[aria-selected="true"] {
     --tw-border-opacity: 1;

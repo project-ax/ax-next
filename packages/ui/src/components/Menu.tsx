@@ -60,9 +60,10 @@ const CONTENT =
   'ax-z-50 ax-box-border ax-max-h-menu ax-max-w-narrow ax-overflow-y-auto ax-overflow-x-hidden ax-rounded-md ax-border ax-border-solid ax-border-line-border ' +
   'ax-bg-overlay ax-p-xs ax-shadow-overlay ax-font-sans ax-text-fg focus:ax-outline-none';
 // Radix moves focus to the highlighted item, so focus: is the highlight. aria-expanded: is an open submenu's trigger.
+// accent-soft, as shadcn's menus had: bg-muted is the overlay's own colour in dark (contrast.test checks).
 const ITEM =
   'ax-relative ax-box-border ax-flex ax-cursor-default ax-select-none ax-items-center ax-gap-sm ax-rounded-sm ax-px-sm ax-py-xs ' +
-  'ax-min-h-touch md:ax-min-h-control-sm ax-text-body ax-outline-none focus:ax-bg-muted aria-expanded:ax-bg-muted ' +
+  'ax-min-h-touch md:ax-min-h-control-sm ax-text-body ax-outline-none focus:ax-bg-accent-soft aria-expanded:ax-bg-accent-soft ' +
   'aria-disabled:ax-pointer-events-none aria-disabled:ax-opacity-50';
 const ITEM_TONE = { default: 'ax-text-fg', danger: 'ax-text-status-danger' } as const;
 // Every package-rendered string: isolated (bdi) and allowed to wrap.
