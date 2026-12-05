@@ -155,6 +155,7 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **Step options ⋯ shows a spinner while its change is out** (`TaskSteps`, `busy={sent}`), on top of the row's own `aria-busy`. Consider `aria-disabled` only.
 - **`Select` has no test for a disabled real option as the current value.** (S6a-2 final review.)
 - **`Combobox` has no dev guard for duplicate option values.** cmdk keys its options by value.
+- **The preset's `system-*` colours have no guard.** `system-canvas`, `system-text`, `system-highlight` and `system-highlight-text` are meant only under `forced-colors:`. A test that fails on an unprefixed `ax-*-system-*` class in `packages/ui/src` would enforce it.
 - **cmdk's `aria-activedescendant` on open.** Check that the highlighted option is announced when the `Combobox` opens.
 - **`ModelConfigTab`'s raw ref for a catalog-but-disabled model.** Check where focus-the-first-invalid lands.
 - **Focus falls to `<body>` after attaching a skill.**
