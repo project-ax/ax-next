@@ -81,6 +81,15 @@ describe('shared task dialog', () => {
     await waitFor(() => expect(screen.queryByRole('radio', { name: 'Pip' })).not.toBeInTheDocument());
     expect(screen.getByLabelText('What should Pip do?')).toHaveValue('Answer easy questions.');
   });
+  it('caps the agent picker’s height, so many agents scroll and Done stays reachable', async () => {
+    vi.mocked(workspaceApi.taskAgents).mockResolvedValue({ agents: Array.from({ length: 30 }, (_, i) => ({ agentId: `a${i}`, agentName: `Agent ${i}` })) });
+    show(); await screen.findByLabelText('What should Agent 0 do?');
+    fireEvent.click(screen.getByRole('button', { name: 'Agent: Agent 0' }));
+    // The picker's own popover (the nearest dialog): a shadcn element, so its classes are the cap.
+    const popover = (await screen.findByRole('radiogroup', { name: 'Agent' })).closest('[role="dialog"]');
+    expect(popover).toHaveClass('max-h-80', 'overflow-y-auto');
+    expect(popover).toContainElement(screen.getByRole('button', { name: 'Done' }));
+  });
   it('keeps an uncertain retry on one logical request and freezes dialog dismissal', async () => {
     vi.mocked(routineApi.create).mockRejectedValueOnce(new RoutineApiError(500, 'unavailable')).mockResolvedValue(saved);
     const h = show(); await fill(); fireEvent.click(screen.getByRole('button', { name: 'Start task' }));

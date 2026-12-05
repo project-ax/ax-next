@@ -164,7 +164,9 @@ describe('task form validation', () => {
     await edit({ ...routineFixture, goodWhen: 'Left over.' });
     fill('What should Caveman do?', 'Changed.');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    const problem = await screen.findByText('Only a task can say when it’s going well.');
+    // A danger notice: the alert itself takes focus.
+    const problem = (await screen.findByText('Only a task can say when it’s going well.')).closest('[role="alert"]');
+    expect(problem).not.toBeNull();
     await waitFor(() => expect(problem).toHaveFocus());
     expect(routineApi.update).not.toHaveBeenCalled();
   });
@@ -227,6 +229,29 @@ describe('task form validation', () => {
     create();
     expect(fireEvent.keyDown(screen.getByRole('radio', { name: 'Get done' }), { key: 'Enter' })).toBe(false);
     expect(fireEvent.keyDown(screen.getByLabelText('Name'), { key: 'Enter' })).toBe(true);
+  });
+
+  it('keeps Start task’s name while it saves, says it is busy, and sends once however often it is pressed', async () => {
+    vi.mocked(routineApi.create).mockReturnValue(new Promise(() => {}));
+    create();
+    fill('Name', 'Queue'); fill('What should Caveman do?', 'Answer.'); fill('Going well when', 'Calm.');
+    start();
+    const button = await screen.findByRole('button', { name: 'Start task' });
+    await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'));
+    start();
+    fireEvent.submit(button.closest('form')!);
+    expect(routineApi.create).toHaveBeenCalledOnce();
+  });
+
+  it('keeps Save’s name while it saves, says it is busy, and sends once', async () => {
+    vi.mocked(routineApi.update).mockReturnValue(new Promise(() => {}));
+    await edit(task);
+    fill('What should Caveman do?', 'Changed.');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const button = screen.getByRole('button', { name: 'Save' });
+    await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'));
+    fireEvent.click(button);
+    expect(routineApi.update).toHaveBeenCalledOnce();
   });
 
   it('closes without a write when Save has nothing to send', async () => {

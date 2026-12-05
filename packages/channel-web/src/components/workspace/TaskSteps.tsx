@@ -686,7 +686,8 @@ function StepRow({
         onChange={onTick}
       />
       <div className="flex min-w-0 flex-1 flex-col py-1.5">
-        {/* While the step is reworded its text stays, unseen, so its box keeps its name. */}
+        {/* While the step is reworded its editor takes the text's place. The text stays, unseen, for a screen
+            reader reading the row; the box is named by its own hidden label, not by this text. */}
         <AddedBy by={step.byAgent && !editing ? agentName : null}>
           <span
             id={textId}
@@ -795,11 +796,8 @@ function StepEditor({
   onSubmit: () => void;
   onCancel: () => void;
 }) {
-  const ids = useId();
-  const errorId = `${ids}-error`;
   // A text the rule refuses is the field's own problem; a send that failed isn't the text's fault, so it is
-  // said under the field without marking it invalid.
-  const own = failure?.invalid === true;
+  // said as the field's error without marking it invalid.
   return (
     <Form onSubmit={onSubmit}>
       <TextField
@@ -810,8 +808,8 @@ function StepEditor({
         maxLength={ROUTINE_STEP_TEXT_MAX_CHARS}
         readOnly={busy}
         description={note ?? undefined}
-        error={own ? failure.line : undefined}
-        aria-describedby={failure !== null && !own ? errorId : undefined}
+        error={failure?.line}
+        invalid={failure?.invalid}
         onChange={onText}
         onKeyDown={(e) => {
           if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
@@ -820,11 +818,6 @@ function StepEditor({
           onCancel();
         }}
       />
-      {failure !== null && !own && (
-        <p id={errorId} role="alert" className="text-sm text-destructive">
-          {failure.line}
-        </p>
-      )}
       <Inline gap="sm">
         <AxButton type="submit" size="sm" intent="secondary" busy={sending} disabled={(busy && !sending) || !canSubmit}>
           {submit}

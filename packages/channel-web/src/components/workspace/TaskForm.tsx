@@ -88,7 +88,7 @@ const CUSTOM = '__custom';
 type Chip = 'agent' | 'schedule' | 'hours' | 'updates';
 
 /** A pill that opens a small popover. Its name carries its current value. */
-function SettingChip({ icon: Icon, leading, label, name, open, onOpenChange, invalid, describedBy, disabled, buttonRef, children }: {
+function SettingChip({ icon: Icon, leading, label, name, open, onOpenChange, invalid, describedBy, disabled, buttonRef, scroll, children }: {
   icon?: LucideIcon;
   leading?: ReactNode;
   label: string;
@@ -99,6 +99,8 @@ function SettingChip({ icon: Icon, leading, label, name, open, onOpenChange, inv
   describedBy?: string | undefined;
   disabled?: boolean;
   buttonRef?: Ref<HTMLButtonElement>;
+  /** A popover whose content can run long (one radio per agent): capped, and it scrolls. */
+  scroll?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -112,7 +114,7 @@ function SettingChip({ icon: Icon, leading, label, name, open, onOpenChange, inv
           <ChevronDown aria-hidden="true" data-icon="inline-end" className="text-muted-foreground" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-4">
+      <PopoverContent align="start" className={cn('flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-4', scroll && 'max-h-80 overflow-y-auto')}>
         {children}
       </PopoverContent>
     </Popover>
@@ -236,15 +238,16 @@ export function TaskForm({
   // elsewhere (under the chip row, or under a custom schedule's two inputs) and pointed at.
   const describedBy = (field: TaskField) => invalid(field) ? errorId(field) : undefined;
   const fieldError = (field: TaskField) => shown.get(field);
-  // A problem said once, for a chip or for more than one input. The form's own one takes focus.
+  // A problem said once, for a chip or for more than one input: a danger notice the controls point at. The form's
+  // own one takes focus (focus-the-first-problem).
   const errorLine = (field: TaskField) => shown.has(field)
-    ? <p key={field} id={errorId(field)} role="alert" ref={field === 'form' ? register('form') : undefined}
-      tabIndex={field === 'form' ? -1 : undefined} className="text-sm text-destructive">{shown.get(field)}</p>
+    ? <Notice key={field} tone="danger" id={errorId(field)}
+      {...(field === 'form' ? { ref: register('form'), tabIndex: -1 as const } : {})}>{shown.get(field)}</Notice>
     : null;
-  // A popover's own copy of its chip's problem, so it reads there too.
+  // A popover's own copy of its chip's problem, so it reads there too. Not announced: the chip row's copy is.
   const popoverErrorId = (field: TaskField) => `${errorId(field)}-popover`;
   const popoverError = (field: TaskField) => shown.has(field)
-    ? <p id={popoverErrorId(field)} className="text-sm text-destructive">{shown.get(field)}</p> : null;
+    ? <Notice tone="danger" announce={false} id={popoverErrorId(field)}>{shown.get(field)}</Notice> : null;
   const openChip = (name: Chip) => (open: boolean) => setChip(open ? name : null);
 
   function textInput(label: string, field: TaskField, value: string | number, onChange: (value: string) => void,
@@ -330,7 +333,7 @@ export function TaskForm({
           {mode === 'create' && agentChoices !== undefined && agentChoices.agents.length > 1 && chosenAgent && (
             <SettingChip leading={<Avatar name={chosenAgent.agentName} size="xs" />}
               label={chosenAgent.agentName} name={`Agent: ${chosenAgent.agentName}`}
-              open={chip === 'agent'} onOpenChange={openChip('agent')} disabled={disabled}>
+              open={chip === 'agent'} onOpenChange={openChip('agent')} disabled={disabled} scroll>
               {/* Arrow keys check as they move, so a change alone never closes the picker; Enter does. */}
               <RadioGroup label="Agent" hideLabel value={agentChoices.selected} disabled={disabled}
                 onChange={agentChoices.onSelect}
@@ -507,10 +510,11 @@ export function TaskForm({
           onClick={() => setMore(open => !open)} />
         <div className="ml-auto flex gap-2">
           <Button type="button" variant="ghost" disabled={busy || uncertain || addressBusy} onClick={onCancel}>Cancel</Button>
-          <Button type="submit" disabled={busy || addressBusy || !canEdit}
+          {/* Busy keeps its name and its focus, and swallows presses: one save at a time. */}
+          <AxButton type="submit" intent="primary" busy={busy} disabled={addressBusy || !canEdit}
             aria-describedby={editDropsWaiting ? `${id}-save-waiting` : kindDropsWaiting ? `${id}-kind-switch` : undefined}>
-            {busy ? 'Saving…' : uncertain ? 'Try again' : mode === 'create' ? 'Start task' : 'Save'}
-          </Button>
+            {uncertain ? 'Try again' : mode === 'create' ? 'Start task' : 'Save'}
+          </AxButton>
         </div>
       </div>
     </Form>

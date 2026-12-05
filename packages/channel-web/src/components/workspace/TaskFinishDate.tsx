@@ -44,7 +44,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 import { CalendarDays, CalendarPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Button as AxButton, Form, IconButton, Inline, Text, TextField, Tooltip } from '@project-ax/ui';
+import { Button as AxButton, Form, IconButton, Inline, Notice, Text, TextField, Tooltip } from '@project-ax/ui';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ROUTINE_FINISH_BY_LATEST } from '@ax/routines-contract';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
@@ -103,7 +103,7 @@ export function TaskFinishDate({
   const input = useRef<HTMLInputElement | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   // The closed view's kept refusal, there only while the task is gone or the session ended.
-  const stuckMessage = useRef<HTMLParagraphElement | null>(null);
+  const stuckMessage = useRef<HTMLDivElement | null>(null);
   const focusTrigger = useRef(false);
 
   // Opening focuses the field; closing hands focus to the button that replaces it. A save closes
@@ -247,7 +247,7 @@ export function TaskFinishDate({
           {/* The browser's own "value must be later" bubble would stop Save and speak in its own words. */}
           <Form ref={form} noValidate onSubmit={() => void save(value)} onKeyDown={onKeyDown}>
             {/* A date the host or the rule refused is the field's own problem; any other failure isn't the
-                date's fault, so it is said under the field without marking it invalid. */}
+                date's fault, so it is said as the field's error without marking it invalid. */}
             <TextField
               label="Finish by"
               ref={input}
@@ -257,18 +257,13 @@ export function TaskFinishDate({
               value={value}
               readOnly={saving}
               description={`${agentName} will tell you if the steps left won’t fit.`}
-              error={failure?.rule === true ? failure.line : undefined}
-              aria-describedby={failure !== null && !failure.rule ? errorId : undefined}
+              error={failure?.line}
+              invalid={failure?.rule}
               onChange={(next) => {
                 setValue(next);
                 setFailure((f) => (f?.dead === true ? f : null));
               }}
             />
-            {failure !== null && !failure.rule && (
-              <p id={errorId} role="alert" className="text-sm text-destructive">
-                {failure.line}
-              </p>
-            )}
             <Inline gap="md" wrap>
               <AxButton type="submit" intent="secondary" busy={saving} disabled={dead}>
                 Save
@@ -297,9 +292,9 @@ export function TaskFinishDate({
         </span>
       )}
       {stuck !== null && (
-        <p id={errorId} ref={stuckMessage} tabIndex={-1} role="alert" className="basis-full text-[13px] text-destructive">
+        <Notice tone="danger" id={errorId} ref={stuckMessage} tabIndex={-1}>
           {stuck.line}
-        </p>
+        </Notice>
       )}
     </>
   );

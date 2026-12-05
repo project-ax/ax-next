@@ -312,7 +312,7 @@ export function TaskReplyBox({
   ) : (
     <Form hidden={formHidden} onSubmit={() => void send()}>
       {/* A reply the rule refuses is the box's own problem; a send that failed isn't the text's fault, so it
-          is said under the box without marking it invalid. */}
+          is said as the box's error without marking it invalid. */}
       <TextArea
         label={label}
         ref={setTextarea}
@@ -320,16 +320,11 @@ export function TaskReplyBox({
         value={text}
         readOnly={sending}
         description={helperLine(agentName, enabled, canStart, mode)}
-        error={failure?.rule === true ? failure.line : undefined}
-        aria-describedby={failure !== null && !failure.rule ? errorId : undefined}
+        error={failure?.line}
+        invalid={failure?.rule}
         onChange={onChange}
         onKeyDown={onKeyDown}
       />
-      {failure !== null && !failure.rule && (
-        <p id={errorId} role="alert" className="text-sm text-destructive">
-          {failure.line}
-        </p>
-      )}
       <Inline gap="md" wrap>
         <AxButton
           ref={sendButton}

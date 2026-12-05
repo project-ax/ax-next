@@ -44,7 +44,7 @@
  * itself.
  */
 import { useState } from 'react';
-import { Card, InsetBlock, Notice, Stack, StatusBadge, TextArea } from '@project-ax/ui';
+import { Card, Form, FormActions, InsetBlock, Notice, Stack, StatusBadge, TextArea } from '@project-ax/ui';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -381,13 +381,17 @@ export function ApprovalCard({
       <Dialog open={editing} onOpenChange={open => { if (!editBusy) setEditing(open); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Edit the draft</DialogTitle><DialogDescription>We’ll cancel the current draft and ask the agent to prepare this version. It will ask again before sending.</DialogDescription></DialogHeader>
-          <TextArea label="Draft" value={draft} maxLength={8000} onChange={setDraft} rows={5} />
-          {editError && <Notice tone="danger">{editError}</Notice>}
-          <DialogFooter><Button variant="outline" disabled={editBusy} onClick={() => setEditing(false)}>Cancel</Button><Button disabled={editBusy || !draft.trim()} onClick={() => {
-            if (!onEdit) return;
+          <Form onSubmit={() => {
+            // FormActions' busy submit swallows a second press; this guards a second submit by other means.
+            if (!onEdit || editBusy || !draft.trim()) return;
             setEditBusy(true); setEditError(null);
             void onEdit(draft.trim()).then(() => setEditing(false)).catch(() => setEditError('We couldn’t ask for that edit just now. Please try again.')).finally(() => setEditBusy(false));
-          }}>{editBusy ? 'Asking…' : 'Ask for this version'}</Button></DialogFooter>
+          }}>
+            <TextArea label="Draft" value={draft} maxLength={8000} onChange={setDraft} rows={5} />
+            {editError && <Notice tone="danger">{editError}</Notice>}
+            {/* FormActions' Cancel is disabled while the edit is being asked for. */}
+            <DialogFooter><FormActions submitLabel="Ask for this version" busy={editBusy} disabled={!draft.trim()} onCancel={() => setEditing(false)} /></DialogFooter>
+          </Form>
         </DialogContent>
       </Dialog>
     </>

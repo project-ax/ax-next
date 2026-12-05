@@ -309,7 +309,7 @@ describe('TaskFinishDate — when the host says no', () => {
     expect(screen.getByText(line)).toBeTruthy();
     expect(button('Change finish date').disabled).toBe(true);
     // A disabled button can't take focus, so the message does.
-    expect(document.activeElement).toBe(screen.getByText(line));
+    expect(document.activeElement).toBe(screen.getByText(line).closest('[role="alert"]'));
   });
 
   it.each<[number, string]>([
@@ -323,7 +323,7 @@ describe('TaskFinishDate — when the host says no', () => {
     await screen.findByText(line);
     fireEvent.keyDown(field(), { key: 'Escape' });
     expect(screen.queryByLabelText('Finish by')).toBeNull();
-    expect(document.activeElement).toBe(screen.getByText(line));
+    expect(document.activeElement).toBe(screen.getByText(line).closest('[role="alert"]'));
   });
 
   it('keeps a gone task gone when the date was never set: Add a finish date goes disabled too', async () => {
