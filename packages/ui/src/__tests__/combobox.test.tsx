@@ -286,19 +286,42 @@ describe('Combobox', () => {
     render(<Combobox {...base} searchDisabled onChange={onChange} />);
     await open();
     expect(search().disabled).toBe(true);
-    // Focus sits in the picker, so the arrows and Enter still work.
-    await waitFor(() => expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true));
-    const focused = document.activeElement as HTMLElement;
+    // Focus sits on the listbox: named by the field's label, it carries aria-activedescendant, so a screen reader hears
+    // each option the arrows reach; its keys reach cmdk's handler, so the arrows and Enter still work.
+    const listbox = screen.getByRole('listbox', { name: 'Model' });
+    await waitFor(() => expect(document.activeElement).toBe(listbox));
+    const active = () => document.getElementById(listbox.getAttribute('aria-activedescendant') ?? '');
     await waitFor(() => expect(highlighted()?.textContent).toBe('Claude Sonnet Anthropic'));
-    fireEvent.keyDown(focused, { key: 'ArrowDown' });
+    // cmdk 1.1.1 sets aria-activedescendant from the first move on (the option highlighted on open isn't one yet, on
+    // the search box either); from then on it names the highlighted option.
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
     await waitFor(() => expect(highlighted()?.textContent).toBe('Claude Opus Anthropic'));
-    fireEvent.keyDown(focused, { key: 'Enter' });
+    await waitFor(() => expect(active()).toBe(highlighted()));
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+    await waitFor(() => expect(active()?.textContent).toBe('GPT-5 OpenAI'));
+    fireEvent.keyDown(listbox, { key: 'ArrowUp' });
+    await waitFor(() => expect(active()?.textContent).toBe('Claude Opus Anthropic'));
+    expect(active()).toBe(highlighted());
+    expect(document.activeElement).toBe(listbox);
+    fireEvent.keyDown(listbox, { key: 'Enter' });
     expect(onChange).toHaveBeenCalledWith('anthropic/claude-opus');
     await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
 
     await open();
     fireEvent.click(screen.getByRole('option', { name: 'GPT-5 OpenAI' }));
     expect(onChange).toHaveBeenLastCalledWith('openai/gpt-5');
+  });
+
+  it('searchDisabled with nothing to pick: focus lands on the popover, named by the field label, and its status says why', async () => {
+    render(<Combobox {...base} searchDisabled options={[]} onQueryChange={() => {}} />);
+    fireEvent.click(trigger());
+    const dialog = await screen.findByRole('dialog', { name: 'Model' });
+    await waitFor(() => expect(document.activeElement).toBe(dialog));
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(within(dialog).getByRole('status').textContent).toBe('No model matches.');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger()));
   });
 
   it('disabled: the trigger is disabled and never opens', () => {

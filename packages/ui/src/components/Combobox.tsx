@@ -2,7 +2,7 @@ import * as Popover from '@radix-ui/react-popover';
 import { Command, useCommandState } from 'cmdk';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { cx } from '../internal/cx.js';
 import { controlBorder, FieldFrame } from '../internal/FieldFrame.js';
 import type { FieldBaseProps } from '../internal/FieldFrame.js';
@@ -65,7 +65,7 @@ const CONTENT =
   'ax-z-50 ax-box-border ax-flex ax-max-h-popover ax-min-w-popover-trigger ax-max-w-narrow ax-flex-col ax-overflow-hidden ' +
   'ax-rounded-md ax-border ax-border-solid ax-border-line-border ax-bg-overlay ax-shadow-overlay ax-font-sans ax-text-fg ' +
   'focus:ax-outline-none';
-// relative: holds cmdk's visually hidden label. It takes focus itself only while the search box is off.
+// relative: holds cmdk's visually hidden label.
 const ROOT = 'ax-relative ax-flex ax-min-h-none ax-flex-1 ax-flex-col ax-outline-none';
 const SEARCH_ROW =
   'ax-box-border ax-flex ax-shrink-0 ax-items-center ax-gap-sm ax-border-0 ax-border-b ax-border-solid ax-border-line-border ' +
@@ -141,13 +141,14 @@ interface ResultsProps {
   emptyText: string;
   /** The custom choice is on offer: cmdk doesn't count it, but the list isn't empty. */
   offersCustom: boolean;
+  listRef: Ref<HTMLDivElement>;
   children: ReactNode;
 }
 
 // The status line, then the list. A listbox with nothing in it is no listbox (axe aria-required-children), so it hides
 // while empty and the status says why: the notice ("Searching…"), or else the empty text. Either is a status message,
 // announced politely as the user types.
-function Results({ label, notice, emptyText, offersCustom, children }: ResultsProps) {
+function Results({ label, notice, emptyText, offersCustom, listRef, children }: ResultsProps) {
   const empty = useCommandState((state) => state.filtered.count === 0) && !offersCustom;
   const status = notice || (empty ? emptyText : '');
   return (
@@ -160,7 +161,7 @@ function Results({ label, notice, emptyText, offersCustom, children }: ResultsPr
           </p>
         ) : null}
       </div>
-      <Command.List label={label} className={LIST} hidden={empty}>
+      <Command.List ref={listRef} label={label} className={LIST} hidden={empty}>
         {children}
       </Command.List>
     </>
@@ -200,7 +201,8 @@ export function Combobox({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLElement>(null);
   // The custom choice's cmdk value: generated, so it can't collide with an option's value.
   const customValue = `${useId()}custom`;
 
@@ -228,10 +230,14 @@ export function Combobox({
     onChange(next);
     handleOpenChange(false);
   };
-  // Focus the search box, or with it off, the picker itself: cmdk's arrows and Enter are handled on its root.
+  // Focus the search box. With it off, the listbox: named by the label and carrying aria-activedescendant, so a screen
+  // reader hears each option the arrows reach, and its keys bubble to cmdk's handler on the root. With nothing to pick
+  // (the listbox is hidden), the popover itself: a dialog named by the label, whose status says why it's empty. The
+  // search can't change while it's off, so the options as given decide which.
   const focusPicker = (event: Event) => {
     event.preventDefault();
-    (searchDisabled ? rootRef.current : inputRef.current)?.focus();
+    if (!searchDisabled) inputRef.current?.focus();
+    else (flat.length > 0 ? listRef.current : contentRef.current)?.focus();
   };
 
   const item = (option: ComboboxOption, group?: string) => (
@@ -263,10 +269,15 @@ export function Combobox({
             </button>
           </Popover.Trigger>
           <Popover.Portal>
-            <ScrollLock enabled={open}>
-              <Popover.Content align="start" sideOffset={4} aria-label={label} className={CONTENT} onOpenAutoFocus={focusPicker}>
+            <ScrollLock enabled={open} ref={contentRef}>
+              <Popover.Content
+                align="start"
+                sideOffset={4}
+                aria-label={label}
+                className={CONTENT}
+                onOpenAutoFocus={focusPicker}
+              >
                 <Command
-                  ref={rootRef}
                   label={searchLabel}
                   shouldFilter={onQueryChange === undefined}
                   className={ROOT}
@@ -285,7 +296,13 @@ export function Combobox({
                       className={INPUT}
                     />
                   </div>
-                  <Results label={label} notice={notice} emptyText={emptyText} offersCustom={customLabel !== null}>
+                  <Results
+                    label={label}
+                    notice={notice}
+                    emptyText={emptyText}
+                    offersCustom={customLabel !== null}
+                    listRef={listRef}
+                  >
                     {groups
                       ? groups.map((group, i) => (
                           <Command.Group
