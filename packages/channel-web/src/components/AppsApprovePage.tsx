@@ -10,7 +10,8 @@
  *
  *   - Everything the app or a connector says about itself (the app's name,
  *     the connector's name, tool names) is untrusted (I5). It is React text,
- *     never markup, and never a link; each one sits in a `<bdi>` so a
+ *     never markup, and never a link; each one sits in a `<bdi>` (or, in
+ *     the agent choice's one-string legend, between FSI and PDI) so a
  *     right-to-left run inside it can't reorder the sentence around it.
  *   - Allow sends exactly the tool names this page showed (`approveApp`
  *     echoes them), and the server approves only those, so the yes matches
@@ -35,10 +36,18 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApprovalPrompt, ApprovePageIds } from '@ax/apps-bridge-contract';
-import { AsyncState, Button as AxButton, Card, EmptyState, Inline, Notice, Stack, Text } from '@project-ax/ui';
+import {
+  AsyncState,
+  Button as AxButton,
+  Card,
+  EmptyState,
+  Inline,
+  Notice,
+  RadioGroup,
+  Stack,
+  Text,
+} from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { WORKSPACE_ROOT_PATH } from '@/lib/workspace-route';
 import {
   AgentAppsError,
@@ -212,22 +221,17 @@ function Approve({
                 ))}
               </ul>
             </Stack>
-            <FieldSet disabled={sending || refreshing}>
-              <FieldLegend variant="label">
-                Use <bdi>{prompt.connectorName}</bdi> from
-              </FieldLegend>
-              <RadioGroup value={choice ?? ''} onValueChange={setChoice}>
-                {prompt.agents.map((agent, i) => (
-                  <Field key={agent.agentId} orientation="horizontal">
-                    <RadioGroupItem value={agent.agentId} id={`apps-approve-agent-${i}`} />
-                    <FieldLabel htmlFor={`apps-approve-agent-${i}`} className="break-words font-normal">
-                      <bdi>{agent.displayName}</bdi>
-                    </FieldLabel>
-                  </Field>
-                ))}
-              </RadioGroup>
-              <FieldDescription>{TOOLS_NEED_ALLOW}</FieldDescription>
-            </FieldSet>
+            {/* The legend is one string, so the connector's name can't sit in a <bdi> of its own: FSI and PDI isolate
+                it instead, so a right-to-left run inside it can't reorder the sentence. Agent names are each a
+                radio's label, in a <bdi> of their own. */}
+            <RadioGroup
+              label={`Use \u2068${prompt.connectorName}\u2069 from`}
+              value={choice}
+              onChange={setChoice}
+              options={prompt.agents.map((agent) => ({ value: agent.agentId, label: agent.displayName }))}
+              description={TOOLS_NEED_ALLOW}
+              disabled={sending || refreshing}
+            />
           </>
         )}
         {message !== null && (

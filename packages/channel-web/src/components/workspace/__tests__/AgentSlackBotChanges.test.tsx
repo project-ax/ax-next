@@ -378,7 +378,17 @@ describe('ReconnectDialog (TASK-1173, TASK-1187)', () => {
       const dialog = openReplace();
       pasteAndSubmit(dialog);
       const shown = await within(dialog).findByText(line);
-      expect(shown.closest(where === 'field' ? '[data-slot="field-error"]' : '[role="alert"]')).not.toBeNull();
+      expect(shown.closest('[role="alert"]')).not.toBeNull();
+      // A refusal about the token is the field's own error: it marks the field and describes it. Any other is the
+      // form's, and leaves the field alone.
+      const field = within(dialog).getByLabelText('Refresh token');
+      if (where === 'field') {
+        expect(field).toHaveAttribute('aria-invalid', 'true');
+        expect(field).toHaveAccessibleDescription(expect.stringContaining(line));
+      } else {
+        expect(field).not.toHaveAttribute('aria-invalid');
+        expect(field).not.toHaveAccessibleDescription(expect.stringContaining(line));
+      }
       expect(screen.getByRole('dialog', { name: 'Replace your Slack token' })).toBeInTheDocument();
       expect(document.body.textContent).not.toContain(code);
       expect(document.body.textContent).not.toMatch(/\bAX\b/);

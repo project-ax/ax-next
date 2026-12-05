@@ -35,6 +35,36 @@ describe('CredentialSlotForm', () => {
     );
   });
 
+  it('asks for the key in a secret field password managers leave alone, and Save keeps its name while it saves', async () => {
+    let answer!: (r: Response) => void;
+    vi.spyOn(globalThis, 'fetch').mockReturnValue(new Promise<Response>((resolve) => (answer = resolve)));
+    const onSaved = vi.fn();
+    render(
+      <CredentialSlotForm
+        destination={{ kind: 'provider', provider: 'anthropic' }}
+        slot={{ label: 'ANTHROPIC_API_KEY', kind: 'api-key' }}
+        scope={{ scope: 'user', ownerId: 'alice' }}
+        current={{ set: false }}
+        onSaved={onSaved}
+      />,
+    );
+    const field = screen.getByLabelText('API key');
+    expect(field).toHaveAttribute('type', 'password');
+    expect(field).toHaveAttribute('autocomplete', 'off');
+    // autocomplete="off" alone doesn't stop 1Password, LastPass or Bitwarden offering to save it.
+    expect(field).toHaveAttribute('data-1p-ignore');
+    expect(field).toHaveAttribute('data-lpignore', 'true');
+    expect(field).toHaveAttribute('data-bwignore');
+    expect(field).toBeRequired();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.change(field, { target: { value: 'sk-test' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-busy', 'true'));
+    answer(new Response(null, { status: 204 }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('button', { name: 'Save' })).not.toHaveAttribute('aria-busy');
+  });
+
   it('routes user-scope to /settings/destinations/...', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(null, { status: 204 }),

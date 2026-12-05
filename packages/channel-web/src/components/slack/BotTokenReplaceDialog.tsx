@@ -18,8 +18,8 @@
  * every opening (an empty field, no old error), and the dialog closes itself
  * before it calls back.
  */
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Button, Notice } from '@project-ax/ui';
+import { useEffect, useRef, useState } from 'react';
+import { Form, FormActions, Notice } from '@project-ax/ui';
 import {
   Dialog,
   DialogContent,
@@ -28,7 +28,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { FieldGroup } from '@/components/ui/field';
 import { SlackAppsLink, TokenField } from './SlackConfigToken';
 
 /** What a refusal says, and whether it belongs under the token field. */
@@ -121,8 +120,7 @@ function ReplaceForm({
     if (error !== null) inputRef.current?.focus();
   }, [error]);
 
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  async function submit() {
     if (busy) return;
     const refreshToken = (inputRef.current?.value ?? '').trim();
     // Write-only: the token leaves the page with this request, whatever Slack says.
@@ -146,7 +144,7 @@ function ReplaceForm({
   const tokenError = error !== null && error.field === 'refreshToken' ? error.message : null;
 
   return (
-    <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+    <Form onSubmit={() => void submit()}>
       <DialogHeader>
         <DialogTitle>Replace your Slack token</DialogTitle>
         <DialogDescription>
@@ -162,25 +160,19 @@ function ReplaceForm({
         </li>
         <li>Paste its refresh token below. We keep it encrypted, and nobody can read it back.</li>
       </ol>
-      <FieldGroup>
-        <TokenField
-          id="slack-bot-replace-refresh-token"
-          label="Refresh token"
-          hint="Starts with xoxe-"
-          inputRef={inputRef}
-          error={tokenError}
-          disabled={busy}
-        />
-      </FieldGroup>
+      <TokenField
+        id="slack-bot-replace-refresh-token"
+        label="Refresh token"
+        hint="Starts with xoxe-"
+        inputRef={inputRef}
+        error={tokenError}
+        disabled={busy}
+      />
       {error !== null && error.field === null && <Notice tone="danger">{error.message}</Notice>}
-      <DialogFooter className="gap-2">
-        <Button type="button" intent="secondary" onClick={onCancel} disabled={busy}>
-          Cancel
-        </Button>
-        <Button type="submit" intent="primary" busy={busy}>
-          Replace token
-        </Button>
+      <DialogFooter>
+        {/* FormActions' Cancel is disabled while Slack answers. */}
+        <FormActions submitLabel="Replace token" busy={busy} onCancel={onCancel} />
       </DialogFooter>
-    </form>
+    </Form>
   );
 }

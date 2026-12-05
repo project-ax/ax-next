@@ -332,10 +332,10 @@
   },
   "packages/channel-web/src/components/credentials/CredentialSlotForm.tsx": {
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 2
     }
   },
   "packages/channel-web/src/components/credentials/CredentialSlotRow.tsx": {
@@ -352,14 +352,6 @@
     },
     "ax-ui/no-classname": {
       "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
-  "packages/channel-web/src/components/onboard/NewAgentCard.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
     },
     "ax-ui/no-raw-elements": {
       "count": 1
@@ -599,33 +591,9 @@
       "count": 1
     }
   },
-  "packages/channel-web/src/components/setup/StepAdmin.tsx": {
-    "ax-ui/no-classname": {
-      "count": 3
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
-  "packages/channel-web/src/components/setup/StepGate.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
-  "packages/channel-web/src/components/setup/StepModel.tsx": {
-    "ax-ui/no-classname": {
-      "count": 4
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 3
-    }
-  },
   "packages/channel-web/src/components/slack/BotTokenReplaceDialog.tsx": {
     "ax-ui/no-classname": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
       "count": 3
