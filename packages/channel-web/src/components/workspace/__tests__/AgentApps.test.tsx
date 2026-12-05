@@ -247,6 +247,9 @@ describe('AgentApps', () => {
     await renderApps();
     fireEvent.click(screen.getByRole('button', { name: 'Edit Linear for Sprint board' }));
     const dialog = await screen.findByRole('dialog');
+    // The tools are named once, by their Fieldset's legend: the list inside it carries no second "Tools".
+    const tools = within(dialog).getByRole('group', { name: 'Tools' });
+    expect(within(tools).getByRole('list')).not.toHaveAccessibleName();
 
     const allowed = within(dialog).getByRole('checkbox', { name: 'search_issues' });
     const asks = within(dialog).getByRole('checkbox', { name: 'create_issue' });

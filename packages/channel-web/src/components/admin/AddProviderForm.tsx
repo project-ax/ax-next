@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { upsertAuthProvider, type AuthProviderKind } from '@/lib/auth-providers';
-import { Button as AxButton, Form, Inline, InsetBlock, Notice, Select, TextField } from '@project-ax/ui';
+import { Form, FormActions, InsetBlock, Notice, Select, TextField } from '@project-ax/ui';
 
 export interface AddProviderFormProps {
   onSaved: () => void;
@@ -97,20 +97,12 @@ export function AddProviderForm({ onSaved, onCancel }: AddProviderFormProps) {
           <Notice tone="danger">{error}</Notice>
         )}
 
-        {/* Cancel is off while a save is in flight, so this footer stays two Buttons: FormActions' Cancel always works. */}
-        <Inline>
-          <AxButton
-            intent="primary"
-            type="submit"
-            busy={saving}
-            disabled={clientId.trim().length === 0 || clientSecret.trim().length === 0}
-          >
-            {error ? 'Try again' : 'Save'}
-          </AxButton>
-          <AxButton intent="quiet" onClick={onCancel} disabled={saving}>
-            Cancel
-          </AxButton>
-        </Inline>
+        <FormActions
+          submitLabel={error ? 'Try again' : 'Save'}
+          busy={saving}
+          disabled={clientId.trim().length === 0 || clientSecret.trim().length === 0}
+          onCancel={onCancel}
+        />
       </Form>
     </InsetBlock>
   );

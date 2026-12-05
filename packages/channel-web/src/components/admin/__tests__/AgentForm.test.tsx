@@ -569,7 +569,8 @@ describe('AgentForm — tool picker (TASK-1214)', () => {
     await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>('Model').value).not.toBe(''));
     save();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-busy', 'true'));
-    // Cancel does nothing while the save is in flight: the form stays open.
+    // Cancel is off while the save is in flight: the form stays open.
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.getByRole('heading', { name: 'New agent' })).toBeInTheDocument();
     finish(AGENT);

@@ -276,7 +276,7 @@ function ToolPicker({
       ) : tools.length === 0 && gone.length === 0 ? (
         <Text role="meta">This connector doesn&apos;t offer any tools right now.</Text>
       ) : (
-        <ul aria-label="Tools" className="m-0 flex list-none flex-col gap-3 p-0">
+        <ul className="m-0 flex list-none flex-col gap-3 p-0">
           {tools.map((t) => {
             const name = toolNameOf(t.toolKey);
             // Why it can't be (re-)ticked: its own line, and part of the checkbox's description.

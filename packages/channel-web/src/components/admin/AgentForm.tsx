@@ -49,12 +49,11 @@ import { AuthoredSkillsSection } from './AuthoredSkillsSection';
 import { AgentToolPicker } from './AgentToolPicker';
 import { Button } from '@/components/ui/button';
 import {
-  Button as AxButton,
   Card,
   ConfirmAction,
   EmptyState,
   Form,
-  Inline,
+  FormActions,
   List,
   Notice,
   RadioGroup,
@@ -707,16 +706,7 @@ if (base.model !== editing.model) patch.model = base.model;
             <Notice tone="danger">{error}</Notice>
           )}
 
-          {/* Save and Cancel, Cancel held while a save is in flight: FormActions'
-              Cancel always works, so this footer stays two package Buttons. */}
-          <Inline>
-            <AxButton intent="primary" type="submit" busy={busy}>
-              Save
-            </AxButton>
-            <AxButton intent="quiet" onClick={cancelForm} disabled={busy}>
-              Cancel
-            </AxButton>
-          </Inline>
+          <FormActions submitLabel="Save" busy={busy} onCancel={cancelForm} />
         </Form>
       </Card>
 

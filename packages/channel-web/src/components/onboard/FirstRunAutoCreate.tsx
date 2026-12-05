@@ -126,7 +126,7 @@ export function FirstRunAutoCreate({
     }
     // The create may have put it in the agent list; take it back out. The
     // delete already worked, so a failed refresh must not strand the person
-    // on a disabled "Removing…" card.
+    // on a card whose Cancel is still busy and Try again disabled.
     try {
       await hydrateAgentsOnce();
     } catch (e) {

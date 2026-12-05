@@ -10,9 +10,11 @@
  *
  *   - Everything the app or a connector says about itself (the app's name,
  *     the connector's name, tool names) is untrusted (I5). It is React text,
- *     never markup, and never a link; each one sits in a `<bdi>` (or, in
- *     the agent choice's one-string legend, between FSI and PDI) so a
- *     right-to-left run inside it can't reorder the sentence around it.
+ *     never markup, and never a link; each one sits in a `<bdi>` so a
+ *     right-to-left run inside it can't reorder the sentence around it. The
+ *     agent choice's legend is one string, so the connector's name in it
+ *     goes through `replaceSurfaceRewriters` (bidi overrides and isolates
+ *     become spaces) and the package wraps the whole legend in a `<bdi>`.
  *   - Allow sends exactly the tool names this page showed (`approveApp`
  *     echoes them), and the server approves only those, so the yes matches
  *     what was on screen.

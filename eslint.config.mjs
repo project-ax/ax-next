@@ -345,7 +345,9 @@ export default tseslint.config(
     rules: {
       'ax-ui/no-arbitrary-values': 'error',
       'ax-ui/no-style-prop': 'error',
-      // Narrowed to shipped replacements; widens per area in S5b–S6 (roadmap).
+      // Intrinsic elements only: a banned module's components can't be imported, so
+      // they carry no className. S8 adds `components` for the partly replaced
+      // modules (shadcn Button) and ends with the full list (roadmap).
       'ax-ui/no-classname': ['error', { intrinsicOnly: true }],
       // Banned so far: div, span, p, h2–h6 (S2a); ul, ol, li, dl, dt, dd, time
       // (S4); aside, main, footer, nav (S5a); table, thead, tbody, tr, td, th
