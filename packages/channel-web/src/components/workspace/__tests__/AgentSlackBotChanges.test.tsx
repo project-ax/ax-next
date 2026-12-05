@@ -179,8 +179,9 @@ describe('Rename', () => {
       const input = nameInput();
       typeName(input, 'Other');
       fireEvent.submit(input.closest('form')!);
-      const error = await screen.findByText(line as string);
-      expect(error.closest('[data-slot="field-error"]')).not.toBeNull();
+      expect(await screen.findByRole('alert')).toHaveTextContent(line as string);
+      // The field's own error: it describes the field, after the field's hint.
+      expect(input).toHaveAccessibleDescription(`The name people see in Slack. ${line as string}`);
       expect(screen.getByRole('dialog')).toBeInTheDocument();
       await waitFor(() => expect(input).toHaveFocus());
       expect(input).toHaveAttribute('aria-invalid', 'true');

@@ -9,15 +9,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
 import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from '@/components/ui/input-group';
-import { AsyncState, ConfirmAction, IconButton, Menu, MenuGroup, MenuItem, NavItem, NavSection, Notice } from '@project-ax/ui';
+  AsyncState,
+  Button as AxButton,
+  ConfirmAction,
+  IconButton,
+  Menu,
+  MenuGroup,
+  MenuItem,
+  NavItem,
+  NavSection,
+  Notice,
+  TextField,
+} from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { conversationControls } from '@/lib/conversation-controls';
 import { filterChatsByTitle, type SidebarChatList } from '@/lib/sidebar-chats';
@@ -160,38 +164,24 @@ export function SidebarChats({
         )}
       </NavSection>
       {searching && (
-        <InputGroup className="h-10 max-md:h-11">
-          <InputGroupAddon>
-            <Search aria-hidden="true" />
-          </InputGroupAddon>
-          <InputGroupInput
-            ref={searchRef}
-            // `text`, not `search`: the browser's own clear glyph would sit
-            // beside ours, two X's for one action.
-            type="text"
-            role="searchbox"
-            aria-label="Search chats by title"
-            placeholder="Search chats"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                closeSearch();
-              }
-            }}
-            className="text-[13.5px]"
-          />
-          <InputGroupAddon align="inline-end">
-            <InputGroupButton
-              size="icon-xs"
-              aria-label="Close search"
-              onClick={closeSearch}
-            >
-              <X aria-hidden="true" />
-            </InputGroupButton>
-          </InputGroupAddon>
-        </InputGroup>
+        <TextField
+          ref={searchRef}
+          // A search field: the package hides the browser's own clear glyph, so Close search is the one X.
+          type="search"
+          icon={Search}
+          label="Search chats by title"
+          hideLabel
+          placeholder="Search chats"
+          value={query}
+          onChange={setQuery}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              closeSearch();
+            }
+          }}
+          action={{ label: 'Close search', icon: X, onClick: closeSearch }}
+        />
       )}
 
       {actionError && !editing && <Notice tone="danger">{actionError}</Notice>}
@@ -238,24 +228,16 @@ export function SidebarChats({
             <DialogTitle>Rename conversation</DialogTitle>
             <DialogDescription>Give it a name that’s easy to find later.</DialogDescription>
           </DialogHeader>
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="conversation-title">Name</FieldLabel>
-              <Input
-                id="conversation-title"
-                value={title}
-                maxLength={256}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </Field>
-          </FieldGroup>
+          <TextField id="conversation-title" label="Name" value={title} maxLength={256} onChange={setTitle} />
           {actionError && <Notice tone="danger">{actionError}</Notice>}
           <DialogFooter>
             <Button variant="outline" disabled={actionBusy} onClick={() => setEditing(null)}>
               Cancel
             </Button>
-            <Button
-              disabled={actionBusy || !title.trim()}
+            <AxButton
+              intent="primary"
+              busy={actionBusy}
+              disabled={!title.trim()}
               onClick={() => {
                 if (!editing) return;
                 const target = editing;
@@ -266,8 +248,8 @@ export function SidebarChats({
                 });
               }}
             >
-              {actionBusy ? 'Saving…' : 'Save'}
-            </Button>
+              Save
+            </AxButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>

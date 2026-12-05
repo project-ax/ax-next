@@ -19,7 +19,7 @@ import { UsageOverrideEditor } from './UsageOverrideEditor';
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { AsyncState, Card, EmptyState, Heading, Inline, List, ListRow, Notice, Stack, StatusBadge, type StatusTone, Text, toast } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, Card, EmptyState, Heading, Inline, List, ListRow, Notice, Stack, StatusBadge, type StatusTone, Text, toast } from '@project-ax/ui';
 import {
   fetchUsage,
   resumeUser,
@@ -253,17 +253,18 @@ export function UsageTab() {
               <Text role="meta">{summaryLine(report.totals)}</Text>
             )}
           </Stack>
-          <Button
-            variant="ghost"
+          <AxButton
+            intent="quiet"
             size="sm"
-            disabled={report === null || refreshing}
+            busy={refreshing}
+            disabled={report === null}
             onClick={() => {
               setActionError(null);
               void load('again');
             }}
           >
-            {refreshing ? 'Refreshing…' : 'Refresh'}
-          </Button>
+            Refresh
+          </AxButton>
         </Inline>
         <Stack gap="md">
           {refreshError !== null && (
@@ -368,15 +369,14 @@ function UsageRow({ user, limits, busy, onPause, onResume, onEditLimits }: Usage
             Edit limits
           </Button>
           {paused ? (
-            <Button
-              variant="outline"
+            <AxButton
               size="sm"
-              disabled={busy}
+              busy={busy}
               aria-label={`Resume agents for ${label}`}
               onClick={async () => { await onResume(); close(); }}
             >
-              {busy ? 'Resuming…' : 'Resume'}
-            </Button>
+              Resume
+            </AxButton>
           ) : (
             <Button
               variant="outline"

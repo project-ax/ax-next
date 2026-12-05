@@ -466,7 +466,6 @@ export const AGENT_SLACK_DM_COPY = Object.freeze({
   goesElsewhere: (agent: string, bot: string): string =>
     `${agent} is a personal agent, so it can't join channels, and it doesn't answer direct messages to ${bot} in Slack right now.`,
   useInstead: (self: string): string => `Use ${self} instead`,
-  switching: 'Switching…',
   switched: (bot: string, self: string, from: string): string =>
     `Done. Direct messages to ${bot} now go to ${self}. Anything already in progress finishes with ${from}. Replies in older threads go to ${self} too, and it won't see what another agent was told there.`,
   notSwitched: "We couldn't switch your direct messages, so nothing changed. Try again in a minute.",

@@ -615,11 +615,6 @@
       "count": 10
     }
   },
-  "packages/channel-web/src/components/workspace/AddKeyDialog.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/workspace/AgentActivity.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 7
@@ -702,7 +697,7 @@
   },
   "packages/channel-web/src/components/workspace/AgentInstructions.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-classname": {
       "count": 5
@@ -757,7 +752,7 @@
   },
   "packages/channel-web/src/components/workspace/AgentSlackBotChanges.tsx": {
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
       "count": 1
@@ -992,7 +987,7 @@
   },
   "packages/channel-web/src/components/workspace/SidebarChats.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-classname": {
       "count": 1

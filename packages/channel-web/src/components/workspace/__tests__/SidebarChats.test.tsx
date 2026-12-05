@@ -158,11 +158,22 @@ describe('SidebarChats — Search (titles only)', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Search' })).toHaveFocus());
   });
 
-  it('the close button does the same', () => {
+  it('the close button does the same', async () => {
     renderChats();
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'vendor' } });
     fireEvent.click(screen.getByRole('button', { name: 'Close search' }));
     expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Launch checklist' })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Search' })).toHaveFocus());
+  });
+
+  it('the box is a native search field, named for what it searches (the package hides the browser’s own clear glyph)', () => {
+    renderChats();
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    const box = screen.getByRole('searchbox', { name: 'Search chats by title' });
+    expect(box).toHaveAttribute('type', 'search');
+    expect(box).toHaveAttribute('placeholder', 'Search chats');
   });
 
   it('starts already open when asked (the collapsed rail’s Search)', () => {
@@ -205,6 +216,23 @@ describe('SidebarChats — each chat’s ⋮ menu', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(renameMock).toHaveBeenCalledWith('c-vendor', 'Vendor review v2'));
     await waitFor(() => expect(props.onChanged).toHaveBeenCalledTimes(1));
+  });
+
+  it('Save keeps its name while the rename runs, and a second press sends nothing', async () => {
+    let release: () => void = () => {};
+    renameMock.mockReturnValueOnce(new Promise<void>((resolve) => (release = resolve)));
+    renderChats();
+    openRowMenu('Vendor review');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Vendor v2' } });
+    const save = screen.getByRole('button', { name: 'Save' });
+    fireEvent.click(save);
+    await waitFor(() => expect(save).toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByRole('button', { name: 'Save' })).toBe(save);
+    fireEvent.click(save);
+    expect(renameMock).toHaveBeenCalledTimes(1);
+    release();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('the rename dialog returns focus to the row’s menu button when it closes', async () => {

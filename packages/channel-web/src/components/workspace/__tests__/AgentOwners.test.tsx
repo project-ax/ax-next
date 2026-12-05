@@ -75,7 +75,7 @@ async function openAddOwner(): Promise<HTMLElement> {
 
 function search(dialog: HTMLElement, query: string) {
   fireEvent.click(within(dialog).getByRole('combobox', { name: SHARING_COPY.owners.fieldLabel }));
-  fireEvent.change(screen.getByPlaceholderText(SHARING_COPY.owners.placeholder), {
+  fireEvent.change(screen.getByRole('combobox', { name: SHARING_COPY.owners.placeholder }), {
     target: { value: query },
   });
 }

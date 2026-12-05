@@ -36,17 +36,14 @@
  */
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BotTokenReplaceDialog } from '@/components/slack/BotTokenReplaceDialog';
-import { Button, Notice } from '@project-ax/ui';
+import { Button, Form, FormActions, Notice, TextField } from '@project-ax/ui';
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
 import {
   AGENT_SLACK_BOT_CHANGE_COPY,
   agentSlackBotChangeErrorCopy,
@@ -202,45 +199,27 @@ function RenameForm({
   const nameError = error !== null && error.field === 'botName' ? error.message : null;
 
   return (
-    <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+    <Form onSubmit={(e) => void submit(e)}>
       <DialogHeader>
         <DialogTitle>Rename the bot</DialogTitle>
         <DialogDescription>
           Only the name changes. It stays in the channels it&apos;s in, and nobody has to invite it again.
         </DialogDescription>
       </DialogHeader>
-      <FieldGroup>
-        <Field data-invalid={nameError !== null || undefined}>
-          <FieldLabel htmlFor="slack-agent-bot-rename">Bot name</FieldLabel>
-          <Input
-            id="slack-agent-bot-rename"
-            ref={inputRef}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            disabled={busy}
-            aria-invalid={nameError !== null || undefined}
-            aria-describedby={
-              nameError !== null
-                ? 'slack-agent-bot-rename-hint slack-agent-bot-rename-error'
-                : 'slack-agent-bot-rename-hint'
-            }
-          />
-          <FieldDescription id="slack-agent-bot-rename-hint">The name people see in Slack.</FieldDescription>
-          {nameError !== null && <FieldError id="slack-agent-bot-rename-error">{nameError}</FieldError>}
-        </Field>
-      </FieldGroup>
+      <TextField
+        ref={inputRef}
+        label="Bot name"
+        description="The name people see in Slack."
+        value={name}
+        onChange={setName}
+        disabled={busy}
+        error={nameError ?? undefined}
+      />
       {error !== null && error.field === null && (
         <Notice tone="danger">{error.message}</Notice>
       )}
-      <DialogFooter className="gap-2">
-        <Button type="button" intent="secondary" onClick={onCancel} disabled={busy}>
-          Cancel
-        </Button>
-        <Button type="submit" intent="primary" busy={busy}>
-          Rename
-        </Button>
-      </DialogFooter>
-    </form>
+      <FormActions submitLabel="Rename" busy={busy} onCancel={onCancel} />
+    </Form>
   );
 }
 
@@ -343,7 +322,7 @@ function PictureForm({
   }
 
   return (
-    <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+    <Form onSubmit={(e) => void submit(e)}>
       <DialogHeader>
         <DialogTitle>Change the bot&apos;s picture</DialogTitle>
         <DialogDescription>
@@ -378,14 +357,7 @@ function PictureForm({
       {(png === null || error !== null) && (
         <Notice tone="danger">{error !== null ? error.message : AGENT_SLACK_BOT_CHANGE_COPY.badPicture}</Notice>
       )}
-      <DialogFooter className="gap-2">
-        <Button type="button" intent="secondary" onClick={onCancel} disabled={busy}>
-          Cancel
-        </Button>
-        <Button type="submit" intent="primary" busy={busy} disabled={typeof png !== 'string'}>
-          Save picture
-        </Button>
-      </DialogFooter>
-    </form>
+      <FormActions submitLabel="Save picture" busy={busy} disabled={typeof png !== 'string'} onCancel={onCancel} />
+    </Form>
   );
 }

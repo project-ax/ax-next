@@ -73,9 +73,18 @@
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
-import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
-import { Button as AxButton, Card, ConfirmAction, formatTimestamp, Inline, Notice, Stack, Text } from '@project-ax/ui';
+import {
+  Button as AxButton,
+  Card,
+  ConfirmAction,
+  Form,
+  formatTimestamp,
+  Inline,
+  Notice,
+  Stack,
+  Text,
+  TextField,
+} from '@project-ax/ui';
 import { SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
 import { AgentSlackMenu } from './AgentSlackMenu';
 import { AgentSlackBotChannels } from './AgentSlackBotChannels';
@@ -364,23 +373,18 @@ function RequestForm({
   const formError = error !== null && error.field === null ? error.message : null;
 
   return (
-    <form onSubmit={(e) => void submit(e)}>
+    <Form onSubmit={(e) => void submit(e)}>
       <SlackCard title={AGENT_SLACK_CARD_COPY.notInSlack(agentName)} description={AGENT_SLACK_CARD_COPY.addItLead}>
         {notice}
-        <FieldGroup className="gap-4">
-          <Field data-invalid={nameError !== null || undefined}>
-            <FieldLabel htmlFor="slack-agent-bot-name">Bot name</FieldLabel>
-            <Input
-              id="slack-agent-bot-name"
-              value={botName}
-              onChange={(e) => setBotName(e.target.value)}
-              disabled={busy}
-              autoComplete="off"
-              aria-invalid={nameError !== null || undefined}
-              aria-describedby={nameError !== null ? 'slack-agent-bot-name-error' : undefined}
-            />
-            {nameError !== null && <FieldError id="slack-agent-bot-name-error">{nameError}</FieldError>}
-          </Field>
+        <Stack>
+          <TextField
+            label="Bot name"
+            value={botName}
+            onChange={setBotName}
+            disabled={busy}
+            autoComplete="off"
+            error={nameError ?? undefined}
+          />
           {/* The install-it-myself path: the one place on the card the token words belong. */}
           {way === 'self' &&
             (showToken ? (
@@ -411,7 +415,7 @@ function RequestForm({
               </p>
             ))}
           {way === 'self' && <p className="text-sm text-muted-foreground">{AGENT_SLACK_CARD_COPY.slackHasFinalSay}</p>}
-        </FieldGroup>
+        </Stack>
         {formError !== null && (
           <Notice tone="danger">{formError}</Notice>
         )}
@@ -440,7 +444,7 @@ function RequestForm({
         <p className="text-sm text-muted-foreground">{AGENT_SLACK_CARD_COPY.outsidersUseYourAccess}</p>
         <p className="text-[12.5px] text-muted-foreground">{AGENT_SLACK_CARD_COPY.helpLine(agentName)}</p>
       </SlackCard>
-    </form>
+    </Form>
   );
 }
 

@@ -662,7 +662,7 @@ describe('AgentSettings — rules are disclosed behind "See everything it can do
 
   it('reveals every rule only once the permissions dialog opens in settings', async () => {
     renderConnectorsSettings();
-    await screen.findByText('What Quill can do');
+    await screen.findByRole('heading', { name: 'What Quill can do' });
     expect(screen.queryByRole('tab', { name: 'Connectors' })).toBeNull();
     expect(document.body.textContent).not.toContain(rows[0]!.source);
     await openPermissions();

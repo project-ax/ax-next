@@ -1,3 +1,4 @@
+import { Button as AxButton } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -44,9 +45,9 @@ export function SaveImpactDialog({ open, lines, defaultLabel, saving, onConfirm,
           <Button type="button" variant="outline" onClick={onCancel} disabled={saving}>
             Go back
           </Button>
-          <Button type="button" onClick={onConfirm} disabled={saving}>
-            {saving ? 'Saving…' : 'Save and move them'}
-          </Button>
+          <AxButton intent="primary" busy={saving} onClick={onConfirm}>
+            Save and move them
+          </AxButton>
         </DialogFooter>
       </DialogContent>
     </Dialog>

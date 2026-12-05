@@ -378,9 +378,14 @@ describe('UsageTab — who used what', () => {
 
     let release: (r: Response) => void = () => {};
     handler = () => new Promise<Response>((resolve) => (release = resolve));
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    const refresh = screen.getByRole('button', { name: 'Refresh' });
+    fireEvent.click(refresh);
 
-    expect(await screen.findByRole('button', { name: 'Refreshing…' })).toBeDisabled();
+    // Keeps its name while it works, and a second press reads nothing more.
+    await waitFor(() => expect(refresh).toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBe(refresh);
+    fireEvent.click(refresh);
+    expect(callsTo('GET', '/admin/usage')).toHaveLength(2);
     expect(screen.getByRole('list', { name: 'Estimated usage per person, last 24 hours' })).toBeInTheDocument();
 
     release(json(200, { ...report, totals: { turns: 151, spendUsd: 12.9, users: 5 } }));
@@ -829,7 +834,7 @@ describe('UsageTab — resuming someone', () => {
     expect(callsTo('GET', '/admin/usage')).toHaveLength(2);
   });
 
-  it('disables the button while it works so it cannot be sent twice', async () => {
+  it('keeps the button busy, and its name, while it works so it cannot be sent twice', async () => {
     let release: (r: Response) => void = () => {};
     handler = (call) =>
       call.method === 'DELETE'
@@ -840,8 +845,10 @@ describe('UsageTab — resuming someone', () => {
     openUsageDetails('Casey Lee');
     fireEvent.click(screen.getByRole('button', { name: 'Resume agents for Casey Lee' }));
     const busy = await screen.findByRole('button', { name: 'Resume agents for Casey Lee' });
-    expect(busy).toBeDisabled();
-    expect(busy).toHaveTextContent('Resuming…');
+    await waitFor(() => expect(busy).toHaveAttribute('aria-busy', 'true'));
+    expect(busy).toHaveTextContent('Resume');
+    fireEvent.click(busy);
+    expect(callsTo('DELETE', '/admin/usage/users/u-casey/suspension')).toHaveLength(1);
 
     release(json(200, { suspended: null }));
     await waitFor(() => expect(showToast).toHaveBeenCalled());

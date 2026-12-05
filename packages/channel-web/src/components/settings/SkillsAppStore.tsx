@@ -36,7 +36,7 @@
  * shadcn primitives + semantic tokens only (invariant #6).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AsyncState, ConfirmAction, EmptyState, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Select, Stack, StatusBadge, Tabs, TextField } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Select, Stack, StatusBadge, Tabs, TextField } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   Trash2,
@@ -457,24 +457,25 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                         <StatusBadge tone={a.status === 'active' ? 'success' : 'neutral'} dot>
                           {a.status === 'active' ? 'active' : 'pending review'}
                         </StatusBadge>
-                        <Button
-                          variant="outline"
+                        <AxButton
                           size="sm"
-                          disabled={busy}
+                          busy={isAdopting}
+                          disabled={busy && !isAdopting}
                           onClick={() => void handleAdopt(a)}
                           aria-label={`Edit ${a.skillId}`}
                         >
-                          {isAdopting ? 'Adopting…' : 'Edit'}
-                        </Button>
-                        <Button
-                          variant="ghost"
+                          Edit
+                        </AxButton>
+                        <AxButton
+                          intent="quiet"
                           size="sm"
-                          disabled={busy}
+                          busy={isDismissing}
+                          disabled={busy && !isDismissing}
                           onClick={() => setPendingDismiss(a)}
                           aria-label={`Delete ${a.skillId}`}
                         >
-                          {isDismissing ? 'Deleting…' : 'Delete'}
-                        </Button>
+                          Delete
+                        </AxButton>
                       </>}
                     />
                   );
@@ -978,9 +979,9 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
               >
                 Cancel
               </Button>
-              <Button onClick={() => void handleShare(pendingShare)} disabled={sharing}>
-                {sharing ? 'Submitting…' : 'Submit'}
-              </Button>
+              <AxButton intent="primary" busy={sharing} onClick={() => void handleShare(pendingShare)}>
+                Submit
+              </AxButton>
             </div>
           </DialogContent>
         </Dialog>

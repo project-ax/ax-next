@@ -206,6 +206,7 @@ describe('AgentApps', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Copy' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(CODE));
+    expect(await within(dialog).findByRole('button', { name: 'Copied' })).toBeTruthy();
 
     api.fetchAgentApps.mockClear();
     fireEvent.click(within(dialog).getAllByRole('button', { name: 'Done' })[0]!);
@@ -213,6 +214,23 @@ describe('AgentApps', () => {
     expect(api.fetchAgentApps).toHaveBeenCalledWith('a1');
     // Shown once: gone from the page once the dialog closes.
     expect(screen.queryByDisplayValue(CODE)).toBeNull();
+  });
+
+  it('a copy the browser refuses says to copy it by hand, without marking the code wrong', async () => {
+    const writeText = vi.fn(async () => {
+      throw new Error('denied');
+    });
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    api.mintLinkCode.mockResolvedValue({ code: CODE, expiresAt: beforeNoon(-10 * 60_000) });
+    await renderApps(read({ links: [] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Link an app' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Copy' }));
+    const line = "We couldn't copy it. Select the code and copy it yourself.";
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(line);
+    const code = within(dialog).getByRole('textbox', { name: 'Link code' });
+    expect(code).not.toHaveAttribute('aria-invalid');
+    expect(code).toHaveAccessibleDescription(line);
   });
 
   it('a refused mint says so and opens no dialog', async () => {
@@ -246,8 +264,16 @@ describe('AgentApps', () => {
     // Untrusted tool descriptions are text.
     expect(within(dialog).getByText('What search_issues does')).toBeTruthy();
 
-    // The connector is fixed while editing.
+    // The connector is fixed while editing, and shows the grant's own name.
     expect(within(dialog).getByRole('combobox', { name: 'Connector' })).toBeDisabled();
+    expect(within(dialog).getByRole('combobox', { name: 'Connector' })).toHaveDisplayValue('Linear');
+    // The two ways it can sign in are one named group.
+    expect(within(dialog).getByRole('radiogroup', { name: 'Whose sign-in it uses' })).toBeTruthy();
+    // A tool that can't be granted says why as part of its checkbox's description.
+    expect(asks).toHaveAccessibleDescription(
+      expect.stringContaining("Asks first, so apps can't use it. Set it to Allow under Connectors."),
+    );
+    expect(allowed).toHaveAccessibleDescription(expect.stringContaining('What search_issues does'));
 
     fireEvent.click(within(dialog).getByRole('radio', { name: "Each viewer's own sign-in, after they say yes" }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
@@ -271,10 +297,17 @@ describe('AgentApps', () => {
     expect(within(dialog).queryAllByRole('checkbox')).toHaveLength(0);
     expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
 
-    fireEvent.keyDown(within(dialog).getByRole('combobox', { name: 'Connector' }), { key: 'ArrowDown' });
-    // Linear is already granted to this app: Edit is the way to change it.
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['GitHub']);
-    fireEvent.click(screen.getByRole('option', { name: 'GitHub' }));
+    const connector = within(dialog).getByRole('combobox', { name: 'Connector' });
+    expect(connector).toHaveDisplayValue('Choose a connector');
+    // Linear is already granted to this app: Edit is the way to change it. (The first, disabled option is the prompt.)
+    expect(
+      within(connector)
+        .getAllByRole('option')
+        .filter((o) => !(o as HTMLOptionElement).disabled)
+        .map((o) => o.textContent),
+    ).toEqual(['GitHub']);
+    fireEvent.change(connector, { target: { value: 'github' } });
+    expect(connector).toHaveDisplayValue('GitHub');
 
     const box = within(dialog).getByRole('checkbox', { name: 'search_issues' });
     expect(box).not.toBeChecked();

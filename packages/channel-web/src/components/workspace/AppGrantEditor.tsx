@@ -22,9 +22,18 @@
 import { useEffect, useState } from 'react';
 import type { AppGrant, AppLink, AppMode } from '@ax/apps-bridge-contract';
 import { TOOL_KEY_RE } from '@ax/apps-bridge-contract';
-import { AsyncState, Button as AxButton, Notice } from '@project-ax/ui';
+import {
+  AsyncState,
+  Button as AxButton,
+  Checkbox,
+  Fieldset,
+  Notice,
+  RadioGroup,
+  Select,
+  Stack,
+  Text,
+} from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -33,17 +42,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from '@/components/ui/field';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useHeldThroughClose } from './use-held-through-close';
 import { agentAppsErrorCopy, agentAppsStale, saveGrant } from '@/lib/agent-apps';
 import { useAgentConnectors } from '@/lib/agent-connectors';
@@ -163,58 +161,40 @@ function EditorBody({
           What <span className="font-medium text-foreground">{link.appName}</span> can use, and whose sign-in it uses.
         </DialogDescription>
       </DialogHeader>
-      <FieldGroup>
-        <Field>
-          <FieldLabel htmlFor="app-grant-connector">Connector</FieldLabel>
+      <Stack>
+        <Stack gap="sm">
           <Select
+            label="Connector"
             value={connectorId ?? ''}
             disabled={grant !== null || saving}
-            onValueChange={(next) => {
+            placeholder={connectors.status === 'loading' ? 'Loading connectors…' : 'Choose a connector'}
+            // Editing: the connector is fixed, and shown by the grant's own name whether or not the list has loaded.
+            options={
+              grant !== null
+                ? [{ value: grant.connectorId, label: grant.connectorName }]
+                : options.map((c) => ({ value: c.id, label: c.name }))
+            }
+            {...(connectors.status === 'ok' && options.length === 0 && grant === null
+              ? { description: 'Every connector on this agent is already given to this app.' }
+              : {})}
+            onChange={(next) => {
               setConnectorId(next);
               setPicked(new Set());
             }}
-          >
-            <SelectTrigger id="app-grant-connector">
-              <SelectValue placeholder={connectors.status === 'loading' ? 'Loading connectors…' : 'Choose a connector'}>
-                {grant !== null ? grant.connectorName : undefined}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {options.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.name}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          {connectors.status === 'ok' && options.length === 0 && grant === null && (
-            <FieldDescription>Every connector on this agent is already given to this app.</FieldDescription>
-          )}
+          />
           {connectorsFailed && grant === null && (
             <Notice tone="danger" action={{ label: 'Try again', onClick: () => void connectors.refresh() }}>
               We couldn&apos;t load this agent&apos;s connectors.
             </Notice>
           )}
-        </Field>
-        <FieldSet>
-          <FieldLegend variant="label">Whose sign-in it uses</FieldLegend>
-          <RadioGroup
-            value={mode}
-            disabled={saving}
-            onValueChange={(v) => {
-              if (v === 'builder' || v === 'viewer') setMode(v);
-            }}
-          >
-            {(['builder', 'viewer'] as const).map((m) => (
-              <Field key={m} orientation="horizontal">
-                <RadioGroupItem value={m} id={`app-grant-mode-${m}`} />
-                <FieldLabel htmlFor={`app-grant-mode-${m}`}>{APP_MODE_COPY[m].choice}</FieldLabel>
-              </Field>
-            ))}
-          </RadioGroup>
-        </FieldSet>
+        </Stack>
+        <RadioGroup
+          label="Whose sign-in it uses"
+          value={mode}
+          disabled={saving}
+          onChange={setMode}
+          options={(['builder', 'viewer'] as const).map((m) => ({ value: m, label: APP_MODE_COPY[m].choice }))}
+        />
         {connectorId !== null && (
           <ToolPicker
             agentId={agentId}
@@ -233,7 +213,7 @@ function EditorBody({
             }
           />
         )}
-      </FieldGroup>
+      </Stack>
       {error !== null && <Notice tone="danger">{error}</Notice>}
       <DialogFooter>
         <Button variant="outline" onClick={onClose} disabled={saving}>
@@ -285,8 +265,7 @@ function ToolPicker({
   const gone = granted.filter((t) => !offered.has(t.toolKey));
 
   return (
-    <FieldSet>
-      <FieldLegend variant="label">Tools</FieldLegend>
+    <Fieldset legend="Tools">
       {status !== 'ok' ? (
         <AsyncState
           status={status === 'loading' ? 'loading' : 'error'}
@@ -295,37 +274,32 @@ function ToolPicker({
           error={{ message: "We couldn't list this connector's tools just now.", onRetry: () => reload() }}
         />
       ) : tools.length === 0 && gone.length === 0 ? (
-        <FieldDescription>This connector doesn&apos;t offer any tools right now.</FieldDescription>
+        <Text role="meta">This connector doesn&apos;t offer any tools right now.</Text>
       ) : (
         <ul aria-label="Tools" className="m-0 flex list-none flex-col gap-3 p-0">
           {tools.map((t) => {
             const name = toolNameOf(t.toolKey);
-            const id = `app-grant-tool-${t.toolKey}`;
+            // Why it can't be (re-)ticked: its own line, and part of the checkbox's description.
+            const whyId = `app-grant-tool-${t.toolKey}-why`;
             const can = t.verdict === 'allow';
             const on = picked.has(t.toolKey);
             // A ticked tool that isn't Allow is one the grant already holds: it can be unticked, never re-ticked.
             const locked = disabled || (!can && !on);
             return (
               <li key={t.toolKey}>
-                <Field orientation="horizontal" data-disabled={locked || undefined}>
-                  <Checkbox
-                    id={id}
-                    checked={on}
-                    disabled={locked}
-                    onCheckedChange={(on) => onToggle(t.toolKey, on === true)}
-                  />
-                  <FieldContent className="min-w-0">
-                    <FieldLabel htmlFor={id} className="break-all font-mono">
-                      {name}
-                    </FieldLabel>
-                    {t.description !== '' && (
-                      <FieldDescription className="line-clamp-2">{t.description}</FieldDescription>
-                    )}
-                    {t.verdict !== 'allow' && (
-                      <FieldDescription>{on ? STILL_GIVEN : WHY_NOT[t.verdict]}</FieldDescription>
-                    )}
-                  </FieldContent>
-                </Field>
+                <Checkbox
+                  label={name}
+                  checked={on}
+                  disabled={locked}
+                  onChange={(next) => onToggle(t.toolKey, next)}
+                  {...(t.description !== '' ? { description: t.description } : {})}
+                  {...(t.verdict !== 'allow' ? { 'aria-describedby': whyId } : {})}
+                />
+                {t.verdict !== 'allow' && (
+                  <Text role="meta" id={whyId}>
+                    {on ? STILL_GIVEN : WHY_NOT[t.verdict]}
+                  </Text>
+                )}
               </li>
             );
           })}
@@ -337,6 +311,6 @@ function ToolPicker({
           ))}
         </ul>
       )}
-    </FieldSet>
+    </Fieldset>
   );
 }
