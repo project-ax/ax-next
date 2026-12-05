@@ -42,23 +42,24 @@ async function openPicker() {
   fireEvent.click(trigger);
   await waitFor(() => expect(screen.getAllByRole('option').length).toBeGreaterThan(0));
 }
-async function choose(label: string) {
+// An option is named by its label, then its provider: two models with one label stay apart.
+async function choose(label: string, provider: string) {
   await openPicker();
-  fireEvent.click(screen.getByRole('option', { name: label }));
+  fireEvent.click(screen.getByRole('option', { name: `${label} ${provider}` }));
 }
 
 describe('ModelConfigTab enabled models', () => {
   it('offers only enabled models with the same labels as Settings → Models', async () => {
     script(); render(<ModelConfigTab />); await openPicker();
-    expect(screen.getByRole('option', { name: 'Claude Sonnet 4.6' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Grok 4.6' })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: 'Gemini 3.7 Flash' })).toBeNull();
+    expect(screen.getByRole('option', { name: 'Claude Sonnet 4.6 Anthropic' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Grok 4.6 OpenRouter' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Gemini 3\.7 Flash/ })).toBeNull();
     expect(screen.queryByText('old-seed-model')).toBeNull();
     expect(fetchMock.mock.calls.some(([url]) => url === '/admin/models/policy')).toBe(true);
   });
 
   it('saves the exact canonical ref, including an OpenRouter vendor segment', async () => {
-    script(); render(<ModelConfigTab />); await choose('Grok 4.6');
+    script(); render(<ModelConfigTab />); await choose('Grok 4.6', 'OpenRouter');
     expect(puts()).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(puts()).toHaveLength(1));
@@ -80,7 +81,7 @@ describe('ModelConfigTab enabled models', () => {
       { id: 'openrouter', name: 'OpenRouter', status: 'live', models: [{ ref: second, label: 'Shared model' }] },
     ] });
     render(<ModelConfigTab />); await openPicker();
-    fireEvent.click(screen.getAllByRole('option', { name: 'Shared model' })[1]!);
+    fireEvent.click(screen.getByRole('option', { name: /Shared model.*OpenRouter/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(puts()).toHaveLength(1));
     expect(JSON.parse(puts()[0]![1].body).value).toBe(second);
@@ -91,15 +92,15 @@ describe('ModelConfigTab enabled models', () => {
     expect(await screen.findByText(/saved helper model.*isn.t enabled/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
     expect(puts()).toHaveLength(0);
-    await choose('Grok 4.6');
+    await choose('Grok 4.6', 'OpenRouter');
     expect(screen.queryByText(/saved helper model.*isn.t enabled/i)).toBeNull();
     expect(screen.getByRole('button', { name: 'Save changes' })).not.toBeDisabled();
   });
 
   it('retains enabled refs even if catalog labels cannot be fetched', async () => {
     script({ catalogStatus: 500 }); render(<ModelConfigTab />); await openPicker();
-    expect(screen.getByRole('option', { name: SONNET })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: GROK })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: `${SONNET} anthropic` })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: `${GROK} openrouter` })).toBeInTheDocument();
     expect(screen.queryByText(DISABLED)).toBeNull();
   });
 
@@ -118,7 +119,7 @@ describe('ModelConfigTab enabled models', () => {
   });
 
   it('shows a save error without losing the selected model', async () => {
-    script({ saveStatus: 500 }); render(<ModelConfigTab />); await choose('Grok 4.6');
+    script({ saveStatus: 500 }); render(<ModelConfigTab />); await choose('Grok 4.6', 'OpenRouter');
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t save/i);
     expect(screen.getByRole('combobox')).toHaveTextContent('Grok 4.6');
@@ -128,5 +129,50 @@ describe('ModelConfigTab enabled models', () => {
     script(); render(<ModelConfigTab />);
     await screen.findByRole('combobox');
     expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+  });
+});
+
+// Was ModelCombobox.test: the picker is the package Combobox, called straight from ModelConfigTab.
+describe('ModelConfigTab model picker', () => {
+  const search = () => screen.getByRole('combobox', { name: 'Search or pick a model…' });
+
+  it('says what to do while nothing is chosen', async () => {
+    script(); render(<ModelConfigTab />);
+    expect(await screen.findByRole('combobox', { name: 'Helper model' })).toHaveTextContent('— Select a model —');
+  });
+
+  it('says to enable a model first when none is enabled', async () => {
+    script({ allowed: [] }); render(<ModelConfigTab />);
+    expect(await screen.findByRole('combobox', { name: 'Helper model' })).toHaveTextContent('— Enable a model first —');
+  });
+
+  it('a saved model that is no longer enabled shows itself, not another option (#401)', async () => {
+    script({ current: DISABLED }); render(<ModelConfigTab />);
+    expect(await screen.findByRole('combobox', { name: 'Helper model' })).toHaveTextContent(DISABLED);
+  });
+
+  it('finds a model by its provider', async () => {
+    script(); render(<ModelConfigTab />); await openPicker();
+    fireEvent.change(search(), { target: { value: 'anthropic' } });
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'Grok 4.6 OpenRouter' })).toBeNull());
+    expect(screen.getByRole('option', { name: 'Claude Sonnet 4.6 Anthropic' })).toBeInTheDocument();
+  });
+
+  it('finds a model by its ref', async () => {
+    script(); render(<ModelConfigTab />); await openPicker();
+    fireEvent.change(search(), { target: { value: 'x-ai/grok' } });
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'Claude Sonnet 4.6 Anthropic' })).toBeNull());
+    expect(screen.getByRole('option', { name: 'Grok 4.6 OpenRouter' })).toBeInTheDocument();
+  });
+
+  it('says so when nothing matches', async () => {
+    script(); render(<ModelConfigTab />); await openPicker();
+    fireEvent.change(search(), { target: { value: 'no such model' } });
+    expect(await screen.findByRole('status')).toHaveTextContent('No model matches.');
+  });
+
+  it('marks the chosen model', async () => {
+    script({ current: GROK }); render(<ModelConfigTab />); await openPicker();
+    expect(screen.getByRole('option', { name: 'Grok 4.6 OpenRouter' })).toBeChecked();
   });
 });

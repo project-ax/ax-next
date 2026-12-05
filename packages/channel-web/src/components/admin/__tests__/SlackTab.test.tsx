@@ -792,7 +792,8 @@ describe('Rename', () => {
     fireEvent.click(busy);
     fireEvent.click(busy);
     expect(rename).toHaveBeenCalledTimes(1);
-    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    // FormActions' Cancel stays enabled; pressed while Slack answers, it does nothing.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(screen.getByRole('dialog', { name: 'Rename the bot' })).toBeInTheDocument();
     finish({ botName: 'Ada Helper' });
@@ -972,7 +973,8 @@ describe('Replace the configuration token', () => {
     fireEvent.click(busy);
     fireEvent.click(busy);
     expect(replace).toHaveBeenCalledTimes(1);
-    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    // FormActions' Cancel stays enabled; pressed while Slack answers, it does nothing.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(screen.getByRole('dialog', { name: 'Replace the configuration token' })).toBeInTheDocument();
     finish();

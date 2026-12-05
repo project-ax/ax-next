@@ -140,6 +140,12 @@ describe('SkillAttachmentsSection', () => {
     await waitFor(() => {
       expect(screen.getByText('Cancel')).toBeTruthy();
     });
+    // The picker is named, offers only what isn't attached, and picking attaches it.
+    const picker = screen.getByRole('combobox', { name: 'Skill to attach' });
+    expect(within(picker).queryByRole('option', { name: 'github-api' })).toBeNull();
+    fireEvent.change(picker, { target: { value: 'slack-notify' } });
+    expect(await screen.findByRole('button', { name: 'Detach slack-notify' })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Skill to attach' })).toBeNull();
   });
 
   it('TASK-100: clicking Save attachments calls patchAgentSkillAttachments with EMPTY bindings', async () => {

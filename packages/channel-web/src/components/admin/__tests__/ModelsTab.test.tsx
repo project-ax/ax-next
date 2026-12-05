@@ -300,6 +300,8 @@ describe('ModelsTab — pending save', () => {
     removeSelectedModel('Kimi K3');
     fireEvent.click(save());
     await waitFor(() => expect(callsTo('POST', '/admin/agents/models/impact')).toHaveLength(1));
+    // Keeps its name while it works, and says it is busy.
+    expect(save()).toHaveAttribute('aria-busy', 'true');
     catalogTab();
     expect(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();

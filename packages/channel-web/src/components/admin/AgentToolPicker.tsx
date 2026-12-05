@@ -5,17 +5,7 @@
  * Remove button; a plain save keeps it, because a successful read only proves
  * it is missing from this boot. Names are the host's own words; rendered as text.
  */
-import { useId } from 'react';
-import { AsyncState, Notice } from '@project-ax/ui';
-import { Checkbox } from '@/components/ui/checkbox';
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from '@/components/ui/field';
+import { AsyncState, Checkbox, Fieldset, Notice, Stack, Text } from '@project-ax/ui';
 import {
   AUTOMATIC_TOOLS,
   groupAgentTools,
@@ -48,20 +38,18 @@ export function AgentToolPicker({
   unrestricted,
   onRetry,
 }: AgentToolPickerProps) {
-  const baseId = useId();
   // Display only: the tools AX adds itself are plumbing, so the failed-read
   // line leaves them out. The saved list still carries them unchanged.
   const kept = selected.filter((n) => !AUTOMATIC_TOOLS.has(n));
 
   return (
-    <FieldSet>
-      <FieldLegend variant="label">Allowed tools</FieldLegend>
-      <FieldDescription>Pick what this agent can use.</FieldDescription>
+    <Fieldset legend="Allowed tools">
+      <Text role="caption">Pick what this agent can use.</Text>
       {unrestricted && (
-        <FieldDescription>
+        <Text role="caption">
           Right now this agent can use every tool, because none are picked. Picking any limits it
           to just those.
-        </FieldDescription>
+        </Text>
       )}
       {catalog.status === 'loading' ? (
         <AsyncState status="loading" skeleton="lines" loadingLabel="Loading the list of tools…" />
@@ -79,14 +67,9 @@ export function AgentToolPicker({
           }}
         />
       ) : (
-        <PickerBody
-          catalog={catalog}
-          selected={selected}
-          onChange={onChange}
-          baseId={baseId}
-        />
+        <PickerBody catalog={catalog} selected={selected} onChange={onChange} />
       )}
-    </FieldSet>
+    </Fieldset>
   );
 }
 
@@ -94,12 +77,10 @@ function PickerBody({
   catalog,
   selected,
   onChange,
-  baseId,
 }: {
   catalog: Extract<ToolCatalogState, { status: 'ok' }>;
   selected: readonly string[];
   onChange: (next: string[]) => void;
-  baseId: string;
 }) {
   const unknown = unknownTools(selected, catalog);
   const areas = groupAgentTools(catalog);
@@ -119,49 +100,32 @@ function PickerBody({
       {areas.map((area) => {
         const picked = area.tools.filter((t) => selected.includes(t)).length;
         const allOn = picked === area.tools.length;
-        const areaId = `${baseId}-area-${area.id}`;
         return (
-          <div key={area.id} className="flex flex-col gap-2">
-            <Field orientation="horizontal">
-              <Checkbox
-                id={areaId}
-                checked={allOn}
-                onCheckedChange={() => onChange(setTools(selected, area.tools, !allOn))}
-              />
-              <FieldContent>
-                <FieldLabel htmlFor={areaId}>{area.label}</FieldLabel>
-                <FieldDescription>{area.hint}</FieldDescription>
-                {picked > 0 && !allOn && (
-                  <FieldDescription>{`${picked} of ${area.tools.length} picked`}</FieldDescription>
-                )}
-              </FieldContent>
-            </Field>
+          <Stack key={area.id} gap="sm">
+            <Checkbox
+              label={area.label}
+              description={area.hint}
+              checked={allOn}
+              onChange={() => onChange(setTools(selected, area.tools, !allOn))}
+            />
+            {picked > 0 && !allOn && (
+              <Text role="caption">{`${picked} of ${area.tools.length} picked`}</Text>
+            )}
             <ul
               aria-label={`${area.label} tools`}
               className="m-0 grid list-none grid-cols-2 gap-2 p-0 pl-6 sm:grid-cols-3"
             >
-              {area.tools.map((name) => {
-                const id = `${baseId}-tool-${name}`;
-                return (
-                  <li key={name}>
-                    <Field orientation="horizontal">
-                      <Checkbox
-                        id={id}
-                        checked={selected.includes(name)}
-                        onCheckedChange={(on) => onChange(setTools(selected, [name], on === true))}
-                      />
-                      <FieldLabel
-                        htmlFor={id}
-                        className="break-all font-mono text-xs text-muted-foreground"
-                      >
-                        {name}
-                      </FieldLabel>
-                    </Field>
-                  </li>
-                );
-              })}
+              {area.tools.map((name) => (
+                <li key={name}>
+                  <Checkbox
+                    label={name}
+                    checked={selected.includes(name)}
+                    onChange={(on) => onChange(setTools(selected, [name], on))}
+                  />
+                </li>
+              ))}
             </ul>
-          </div>
+          </Stack>
         );
       })}
     </>

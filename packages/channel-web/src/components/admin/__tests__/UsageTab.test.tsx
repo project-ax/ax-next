@@ -422,6 +422,25 @@ describe('UsageTab — the two limits', () => {
     expect(save).toBeDisabled();
   });
 
+  it('Save limits keeps its name and says it is busy while it saves', async () => {
+    let release: (r: Response) => void = () => {};
+    handler = (call) =>
+      call.method === 'PUT' && call.path === '/admin/usage/limits'
+        ? new Promise<Response>((resolve) => (release = resolve))
+        : defaultHandler(call);
+    await renderLoaded();
+    fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save limits' })).toHaveAttribute('aria-busy', 'true'),
+    );
+    // A second press sends nothing.
+    fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+    expect(callsTo('PUT', '/admin/usage/limits')).toHaveLength(1);
+    release(json(200, { limits: { ...report.limits, dailySpendUsd: 10 } }));
+    await waitFor(() => expect(showToast).toHaveBeenCalled());
+  });
+
   it('saves both limits as numbers and confirms', async () => {
     handler = (call) => {
       if (call.method === 'PUT' && call.path === '/admin/usage/limits') {
@@ -477,7 +496,6 @@ describe('UsageTab — the two limits', () => {
       fireEvent.change(input, { target: { value: bad } });
 
       expect(input).toHaveAttribute('aria-invalid', 'true');
-      expect(input.closest('[data-slot="field"]')).toHaveAttribute('data-invalid', 'true');
       expect(screen.getByText('Enter an amount between $0.01 and $10,000.')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Save limits' })).toBeDisabled();
     },
@@ -491,7 +509,6 @@ describe('UsageTab — the two limits', () => {
       fireEvent.change(input, { target: { value: bad } });
 
       expect(input).toHaveAttribute('aria-invalid', 'true');
-      expect(input.closest('[data-slot="field"]')).toHaveAttribute('data-invalid', 'true');
       expect(
         screen.getByText('Enter a whole number between 1 and 100,000.'),
       ).toBeInTheDocument();
@@ -511,9 +528,9 @@ describe('UsageTab — the two limits', () => {
     await renderLoaded();
     const input = screen.getByLabelText(dailyLabel);
     fireEvent.change(input, { target: { value: '0' } });
-    const error = screen.getByText('Enter an amount between $0.01 and $10,000.');
-    expect(input.getAttribute('aria-describedby') ?? '').toContain(error.id);
-    expect(error.id).not.toBe('');
+    expect(input).toHaveAccessibleDescription(
+      expect.stringContaining('Enter an amount between $0.01 and $10,000.'),
+    );
   });
 
   it('shows the server\'s reason when a save is refused, and keeps what was typed', async () => {
@@ -621,6 +638,25 @@ describe('UsageTab — pausing someone', () => {
     expect(screen.queryByRole('button', { name: 'Pause agents for Sam Chen' })).toBeNull();
 
     expect(lastToast().title).toBe('Paused. Stopped 2 running tasks.');
+  });
+
+  it('while it pauses, Pause agents keeps its name and says it is busy, and Cancel waits', async () => {
+    let release: (r: Response) => void = () => {};
+    handler = (call) =>
+      call.method === 'PUT' && call.path === '/admin/usage/users/u-sam/suspension'
+        ? new Promise<Response>((resolve) => (release = resolve))
+        : defaultHandler(call);
+    await renderLoaded();
+    const dialog = await openPauseDialog('Sam Chen');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Pause agents' }));
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Pause agents' })).toHaveAttribute('aria-busy', 'true'),
+    );
+    // A slow request can't be dismissed out from under itself.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    release(suspendedReply(0, null));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('sends no note when the reason is left blank', async () => {

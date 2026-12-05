@@ -48,10 +48,22 @@ import { SkillAttachmentsSection } from './SkillAttachmentsSection';
 import { AuthoredSkillsSection } from './AuthoredSkillsSection';
 import { AgentToolPicker } from './AgentToolPicker';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { Card, ConfirmAction, EmptyState, List, Notice, Stack } from '@project-ax/ui';
+import {
+  Button as AxButton,
+  Card,
+  ConfirmAction,
+  EmptyState,
+  Form,
+  Inline,
+  List,
+  Notice,
+  RadioGroup,
+  Select,
+  Stack,
+  Text,
+  TextArea,
+  TextField,
+} from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { SettingsActions, SheetRow } from '../settings/SettingsLayout';
 
@@ -329,8 +341,8 @@ export function AgentForm({ isAdmin }: { isAdmin: boolean }) {
 
   // What the picker renders: the fetched options, plus the agent's CURRENT
   // model when the list no longer carries it (allow-list changed, provider
-  // swapped). Without that fallback a `<select>` whose value matches no option
-  // renders blank and quietly implies a model the agent isn't using.
+  // swapped), labelled "(not available)". The package Select would show a bare
+  // ref for a value no option holds (#401); this fallback says why it's there.
   const fetchedModels = models ?? [];
   const currentModelMissing =
     form.model !== '' && !fetchedModels.some((m) => m.id === form.model);
@@ -549,95 +561,52 @@ if (base.model !== editing.model) patch.model = base.model;
       </div>
 
       <Card>
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={(e) => void submit(e)}
-        >
+        <Form onSubmit={(e) => void submit(e)}>
           {/* Name */}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="agent-name">Name</Label>
-            <Input
-              id="agent-name"
-              value={form.displayName}
-              onChange={(e) =>
-                setForm((f) => ({ ...f, displayName: e.target.value }))
-              }
-              required
-            />
-          </div>
+          <TextField
+            id="agent-name"
+            label="Name"
+            value={form.displayName}
+            onChange={(value) => setForm((f) => ({ ...f, displayName: value }))}
+            required
+          />
 
-          {/* Visibility */}
-          <div className="flex flex-col gap-2">
-            <span className="text-sm font-medium leading-none">
-              Visibility
-            </span>
-            <div className="flex items-center gap-4">
-              <label className="flex items-center gap-1.5 text-sm">
-                <input
-                  type="radio"
-                  name="visibility"
-                  value="personal"
-                  checked={form.visibility === 'personal'}
-                  disabled={editing !== 'new'}
-                  onChange={() =>
-                    setForm((f) => ({
-                      ...f,
-                      visibility: 'personal',
-                      teamId: '',
-                    }))
-                  }
-                />
-                personal
-              </label>
-              <label className="flex items-center gap-1.5 text-sm">
-                <input
-                  type="radio"
-                  name="visibility"
-                  value="team"
-                  checked={form.visibility === 'team'}
-                  // Disable until teams are loaded — flipping to `team`
-                  // before then would write an empty teamId and the
-                  // server would reject the submit. Also disabled for
-                  // edits: the backend rejects visibility changes.
-                  disabled={editing !== 'new' || teams === null}
-                  onChange={() =>
-                    setForm((f) => ({
-                      ...f,
-                      visibility: 'team',
-                      teamId: teams?.[0]?.id ?? '',
-                    }))
-                  }
-                />
-                team
-                {editing === 'new' && teams === null && (
-                  <span className="text-xs text-muted-foreground ml-1">
-                    (loading teams…)
-                  </span>
-                )}
-              </label>
-            </div>
-          </div>
+          {/* Visibility — disabled for edits: the backend rejects visibility
+              changes. `team` also waits for the teams to load: flipping to it
+              before then would write an empty teamId and the server would
+              reject the submit. */}
+          <RadioGroup
+            label="Visibility"
+            name="visibility"
+            value={form.visibility}
+            onChange={(visibility) =>
+              setForm((f) => ({
+                ...f,
+                visibility,
+                teamId: visibility === 'team' ? (teams?.[0]?.id ?? '') : '',
+              }))
+            }
+            options={[
+              { value: 'personal', label: 'personal', disabled: editing !== 'new' },
+              {
+                value: 'team',
+                label: 'team',
+                disabled: editing !== 'new' || teams === null,
+                ...(editing === 'new' && teams === null ? { description: 'loading teams…' } : {}),
+              },
+            ]}
+          />
 
           {/* Team picker (conditional) */}
           {form.visibility === 'team' && (
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="agent-team">Team</Label>
-              <select
-                id="agent-team"
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                value={form.teamId}
-                disabled={editing !== 'new'}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, teamId: e.target.value }))
-                }
-              >
-                {(teams ?? []).map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.displayName}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <Select
+              id="agent-team"
+              label="Team"
+              value={form.teamId}
+              disabled={editing !== 'new'}
+              onChange={(teamId) => setForm((f) => ({ ...f, teamId }))}
+              options={(teams ?? []).map((t) => ({ value: t.id, label: t.displayName }))}
+            />
           )}
 
           {/* Model — the options are whatever THIS deployment allows
@@ -645,12 +614,12 @@ if (base.model !== editing.model) patch.model = base.model;
               with labels from whichever `models:list-supported:<provider>`
               registrants are loaded), never a list baked into the SPA.
               Values are `provider/model-id` refs. */}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="agent-model">Model</Label>
-            {editing !== null && editing !== 'new' && editing.requestedModel !== undefined && (
-              <Notice tone="info">{movedNotice(modelOptions.find((o) => o.id === editing.model)?.label ?? editing.model)}</Notice>
-            )}
-            {models !== null && modelOptions.length === 0 ? (
+          {editing !== null && editing !== 'new' && editing.requestedModel !== undefined && (
+            <Notice tone="info">{movedNotice(modelOptions.find((o) => o.id === editing.model)?.label ?? editing.model)}</Notice>
+          )}
+          {models !== null && modelOptions.length === 0 ? (
+            <Stack gap="sm">
+              <Text role="body-strong">Model</Text>
               <Notice
                 tone="danger"
                 {...(modelsError === null
@@ -661,42 +630,39 @@ if (base.model !== editing.model) patch.model = base.model;
                   ? 'No models are available yet. That usually means no model provider is configured — add a provider key on the Model config tab, then reopen this form.'
                   : `We couldn’t load the model list (${modelsError}).`}
               </Notice>
-            ) : (
-              <select
-                id="agent-model"
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                value={selectedModel}
-                disabled={models === null}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, model: e.target.value }))
-                }
-              >
-                {models === null ? (
-                  <option value="">Loading models…</option>
-                ) : (
-                  modelOptions.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))
-                )}
-              </select>
-            )}
-          </div>
+            </Stack>
+          ) : (
+            <Select
+              id="agent-model"
+              label="Model"
+              // While the list loads the picker is disabled and says so (its
+              // placeholder), whatever the agent's stored model is.
+              value={models === null ? '' : selectedModel}
+              placeholder="Loading models…"
+              disabled={models === null}
+              onChange={(model) => setForm((f) => ({ ...f, model }))}
+              options={(models === null ? [] : modelOptions).map((m) => ({ value: m.id, label: m.label }))}
+            />
+          )}
 
           {/* Identity and soul (TASK-142; `@ax/agents` rows since TASK-989).
               The people's Instructions are edited on the agent's settings
               page, not here. */}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="agent-identity">Identity</Label>
-            <Textarea
+          <Stack gap="sm">
+            <TextArea
               id="agent-identity"
+              label="Identity"
               rows={4}
               placeholder="Who this agent is — name, what it is, how it presents itself."
               value={form.identity}
               disabled={identityFieldsLocked}
-              onChange={(e) =>
-                setForm((f) => ({ ...f, identity: e.target.value }))
+              onChange={(identity) => setForm((f) => ({ ...f, identity }))}
+              description={
+                editing !== 'new' && identityLoadFailed
+                  ? undefined
+                  : editing !== 'new' && identityLoading
+                    ? 'Loading the agent’s identity…'
+                    : 'How this agent describes itself. It can update this as it grows.'
               }
             />
             {editing !== 'new' && identityLoadFailed ? (
@@ -706,32 +672,20 @@ if (base.model !== editing.model) patch.model = base.model;
               >
                 We couldn’t load this agent’s identity, so saving leaves it as it is.
               </Notice>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                {editing !== 'new' && identityLoading
-                  ? 'Loading the agent’s identity…'
-                  : 'How this agent describes itself. It can update this as it grows.'}
-              </p>
-            )}
-          </div>
+            ) : null}
+          </Stack>
 
           {/* Soul */}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="agent-soul">Soul</Label>
-            <Textarea
-              id="agent-soul"
-              rows={5}
-              placeholder="This agent’s values, voice, and the boundaries it holds."
-              value={form.soul}
-              disabled={identityFieldsLocked}
-              onChange={(e) =>
-                setForm((f) => ({ ...f, soul: e.target.value }))
-              }
-            />
-            <p className="text-xs text-muted-foreground">
-              Its values and the boundaries it holds. It can update this too.
-            </p>
-          </div>
+          <TextArea
+            id="agent-soul"
+            label="Soul"
+            rows={5}
+            placeholder="This agent’s values, voice, and the boundaries it holds."
+            value={form.soul}
+            disabled={identityFieldsLocked}
+            onChange={(soul) => setForm((f) => ({ ...f, soul }))}
+            description="Its values and the boundaries it holds. It can update this too."
+          />
 
           {/* Allowed tools (TASK-1214) — ticked from the names this
               deployment really has. `unrestricted`: an existing agent saved
@@ -753,20 +707,17 @@ if (base.model !== editing.model) patch.model = base.model;
             <Notice tone="danger">{error}</Notice>
           )}
 
-          <div className="flex items-center gap-2">
-            <Button type="submit" disabled={!!busy}>
-              {busy ? 'Saving…' : 'Save'}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={cancelForm}
-              disabled={!!busy}
-            >
+          {/* Save and Cancel, Cancel held while a save is in flight: FormActions'
+              Cancel always works, so this footer stays two package Buttons. */}
+          <Inline>
+            <AxButton intent="primary" type="submit" busy={busy}>
+              Save
+            </AxButton>
+            <AxButton intent="quiet" onClick={cancelForm} disabled={busy}>
               Cancel
-            </Button>
-          </div>
-        </form>
+            </AxButton>
+          </Inline>
+        </Form>
       </Card>
 
       {/* Skill attachments — only available when editing an existing agent.

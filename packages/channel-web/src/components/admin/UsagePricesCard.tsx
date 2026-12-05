@@ -1,10 +1,21 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
 import { putModelPrices, type ModelPrice } from '@/lib/usage-admin';
 import { failureMessage } from '@/lib/usage-copy';
-import { Card, DataTable, Heading, Inline, Notice, Stack, Text, type DataTableColumn } from '@project-ax/ui';
+import {
+  Card,
+  DataTable,
+  Form,
+  FormActions,
+  Grid,
+  Heading,
+  Inline,
+  Notice,
+  Stack,
+  Text,
+  TextField,
+  type DataTableColumn,
+} from '@project-ax/ui';
 
 const rates = [
   ['inputUsdPerMillion', 'Input'],
@@ -12,6 +23,7 @@ const rates = [
   ['cacheReadUsdPerMillion', 'Cache read'],
   ['cacheWriteUsdPerMillion', 'Cache write'],
 ] as const;
+type RateKey = (typeof rates)[number][0];
 const blank: ModelPrice = {
   model: '',
   inputUsdPerMillion: 0,
@@ -30,6 +42,10 @@ export function UsagePricesCard({
   onSaved: (prices: ModelPrice[]) => void;
 }) {
   const [draft, setDraft] = useState<ModelPrice | null>(null);
+  // What was typed in each rate box, kept as typed: the draft holds numbers, and "1." or "2.50" must not be rewritten
+  // under the cursor. Cleared whenever a new draft starts.
+  const [typed, setTyped] = useState<Partial<Record<RateKey, string>>>({});
+  const ratesHintId = `price-rates-hint-${useId()}`;
   const [editingModel, setEditingModel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -74,7 +90,7 @@ export function UsagePricesCard({
             size="sm"
             disabled={busy}
             aria-label={`Edit price for ${p.model}`}
-            onClick={() => { setEditingModel(p.model); setDraft({ ...p }); }}
+            onClick={() => { setEditingModel(p.model); setTyped({}); setDraft({ ...p }); }}
           >
             Edit
           </Button>
@@ -125,17 +141,16 @@ export function UsagePricesCard({
             onClick={() => {
               setError(null);
               setEditingModel(null);
+              setTyped({});
               setDraft({ ...blank });
             }}
           >
             Add model price
           </Button>
         ) : (
-          <form
-            className="flex flex-col gap-4"
+          <Form
             noValidate
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={() => {
               if (validModel && validRates)
                 void save([
                   ...prices.filter((p) => p.model !== editingModel && id(p.model) !== id(draft.model)),
@@ -143,58 +158,49 @@ export function UsagePricesCard({
                 ]);
             }}
           >
-            <FieldGroup>
-              <Field data-invalid={modelInvalid || undefined}>
-                <FieldLabel htmlFor="price-model">Model reference</FieldLabel>
-                <Input
-                  id="price-model"
-                  value={draft.model}
-                  onChange={(e) => setDraft({ ...draft, model: e.target.value })}
-                  aria-invalid={modelInvalid || undefined}
-                  aria-describedby="price-model-help"
+            <TextField
+              id="price-model"
+              label="Model reference"
+              value={draft.model}
+              onChange={(model) => setDraft({ ...draft, model })}
+              invalid={modelInvalid}
+              description="Use the exact model reference from Models and keys, for example openrouter/vendor/model-name."
+            />
+            <Grid columns={{ base: 2, md: 4 }}>
+              {rates.map(([key, label]) => (
+                <TextField
+                  key={key}
+                  id={`price-${key}`}
+                  label={`${label} (USD/M)`}
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  max={10000}
+                  step="0.01"
+                  value={typed[key] ?? (Number.isNaN(draft[key]) ? '' : String(draft[key]))}
+                  onChange={(text) => {
+                    setTyped({ ...typed, [key]: text });
+                    setDraft({ ...draft, [key]: text === '' ? NaN : Number(text) });
+                  }}
+                  invalid={!validRates}
+                  aria-describedby={ratesHintId}
                 />
-                <FieldDescription id="price-model-help">
-                  Use the exact model reference from Models and keys, for example
-                  openrouter/vendor/model-name.
-                </FieldDescription>
-              </Field>
-              <FieldGroup className="grid grid-cols-2 md:grid-cols-4">
-                {rates.map(([key, label]) => (
-                  <Field key={key} data-invalid={!validRates || undefined}>
-                    <FieldLabel htmlFor={`price-${key}`}>{label} (USD/M)</FieldLabel>
-                    <Input
-                      id={`price-${key}`}
-                      type="number"
-                      inputMode="decimal"
-                      min={0}
-                      max={10000}
-                      step="0.01"
-                      value={Number.isNaN(draft[key]) ? '' : draft[key]}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          [key]: e.target.value === '' ? NaN : Number(e.target.value),
-                        })
-                      }
-                      aria-invalid={!validRates || undefined}
-                    />
-                  </Field>
-                ))}
-              </FieldGroup>
-              <FieldDescription>
-                Enter non-negative prices up to $10,000, with at most two decimal places. Zero means
-                those tokens are free.
-              </FieldDescription>
-            </FieldGroup>
-            <div className="flex gap-2">
-              <Button type="submit" disabled={busy || !validModel || !validRates}>
-                {busy ? 'Saving…' : 'Save model price'}
-              </Button>
-              <Button type="button" variant="ghost" disabled={busy} onClick={() => setDraft(null)}>
-                Cancel
-              </Button>
-            </div>
-          </form>
+              ))}
+            </Grid>
+            <Text role="caption" id={ratesHintId}>
+              Enter non-negative prices up to $10,000, with at most two decimal places. Zero means those tokens are
+              free.
+            </Text>
+            {/* Cancel waits while a save is in flight, as it always has. */}
+            <FormActions
+              submitLabel="Save model price"
+              busy={busy}
+              disabled={!validModel || !validRates}
+              onCancel={() => {
+                if (!busy) setDraft(null);
+              }}
+            />
+          </Form>
         )}
       </Stack>
     </Stack>

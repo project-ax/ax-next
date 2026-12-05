@@ -1,10 +1,7 @@
-import { useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
+import { useId, useState } from 'react';
 import { putUserLimits, type UsageUser } from '@/lib/usage-admin';
 import { failureMessage, personLabel } from '@/lib/usage-copy';
-import { Notice } from '@project-ax/ui';
+import { Form, FormActions, Grid, Notice, Text, TextField } from '@project-ax/ui';
 
 export function UsageOverrideEditor({
   user,
@@ -19,6 +16,7 @@ export function UsageOverrideEditor({
   const [turns, setTurns] = useState(String(user.overrides?.turnsPerHour ?? ''));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hintId = `limits-hint-${useId()}`;
   const dailyValid =
     daily.trim() === '' ||
     (Number.isFinite(Number(daily)) && Number(daily) >= 0.01 && Number(daily) <= 10_000);
@@ -43,57 +41,49 @@ export function UsageOverrideEditor({
     }
   };
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
-      className="flex flex-col gap-4"
-      noValidate
-    >
-      <p className="text-sm font-medium">Limits for {personLabel(user)}</p>
-      <FieldGroup className="md:flex-row">
-        <Field data-invalid={!dailyValid || undefined}>
-          <FieldLabel htmlFor={`daily-${user.userId}`}>Daily spend (USD)</FieldLabel>
-          <Input
-            id={`daily-${user.userId}`}
-            type="number"
-            min={0.01}
-            max={10000}
-            step="0.01"
-            value={daily}
-            onChange={(e) => setDaily(e.target.value)}
-            aria-invalid={!dailyValid || undefined}
-          />
-        </Field>
-        <Field data-invalid={!turnsValid || undefined}>
-          <FieldLabel htmlFor={`turns-${user.userId}`}>Messages per hour</FieldLabel>
-          <Input
-            id={`turns-${user.userId}`}
-            type="number"
-            min={1}
-            max={100000}
-            step="1"
-            value={turns}
-            onChange={(e) => setTurns(e.target.value)}
-            aria-invalid={!turnsValid || undefined}
-          />
-        </Field>
-      </FieldGroup>
-      <FieldDescription>
+    <Form onSubmit={() => void save()} noValidate>
+      <Text role="body-strong">Limits for {personLabel(user)}</Text>
+      <Grid columns={{ base: 1, md: 2 }}>
+        <TextField
+          id={`daily-${user.userId}`}
+          label="Daily spend (USD)"
+          type="number"
+          min={0.01}
+          max={10000}
+          step="0.01"
+          value={daily}
+          onChange={setDaily}
+          invalid={!dailyValid}
+          aria-describedby={hintId}
+        />
+        <TextField
+          id={`turns-${user.userId}`}
+          label="Messages per hour"
+          type="number"
+          min={1}
+          max={100000}
+          step="1"
+          value={turns}
+          onChange={setTurns}
+          invalid={!turnsValid}
+          aria-describedby={hintId}
+        />
+      </Grid>
+      <Text role="caption" id={hintId}>
         Leave a field empty to use the workspace default. The workspace spend limit always applies.
-      </FieldDescription>
+      </Text>
       {error && (
         <Notice tone="danger">{error}</Notice>
       )}
-      <div className="flex gap-2">
-        <Button type="submit" disabled={busy || !dailyValid || !turnsValid}>
-          {busy ? 'Saving…' : 'Save person’s limits'}
-        </Button>
-        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-    </form>
+      {/* Cancel waits while a save is in flight, as it always has. */}
+      <FormActions
+        submitLabel="Save person’s limits"
+        busy={busy}
+        disabled={!dailyValid || !turnsValid}
+        onCancel={() => {
+          if (!busy) onCancel();
+        }}
+      />
+    </Form>
   );
 }

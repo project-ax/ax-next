@@ -1,18 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Trash2, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { listSkills, listUserSkills } from '@/lib/skills';
 import { humanizeId } from '@/lib/humanize';
 import { patchAgentSkillAttachments } from '@/lib/admin';
 import type { SkillSummary } from '@ax/skills';
-import { List, ListRow, Notice } from '@project-ax/ui';
+import { Button as AxButton, Inline, List, ListRow, Notice, Select } from '@project-ax/ui';
 
 interface Attachment {
   skillId: string;
@@ -124,9 +117,9 @@ export function SkillAttachmentsSection({
     <div className="space-y-3 border-t border-border pt-4">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium">Skills</h3>
-        <Button size="sm" onClick={() => void save()} disabled={saving}>
-          {saving ? 'Saving…' : 'Save attachments'}
-        </Button>
+        <AxButton intent="primary" size="sm" onClick={() => void save()} busy={saving}>
+          Save attachments
+        </AxButton>
       </div>
 
       {readError && (
@@ -184,22 +177,17 @@ export function SkillAttachmentsSection({
           </Button>
         )
       ) : (
-        <div className="flex gap-2 items-center">
+        <Inline gap="sm" align="end">
           <Select
+            label="Skill to attach"
+            hideLabel
             value={addingSkillId}
-            onValueChange={(v) => v && attachSkill(v)}
-          >
-            <SelectTrigger className="text-xs">
-              <SelectValue placeholder="Pick a skill…" />
-            </SelectTrigger>
-            <SelectContent>
-              {availableToAttach.map((s) => (
-                <SelectItem key={s.id} value={s.id}>
-                  {s.id}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            placeholder="Pick a skill…"
+            onChange={(v) => {
+              if (v) attachSkill(v);
+            }}
+            options={availableToAttach.map((s) => ({ value: s.id, label: s.id }))}
+          />
           <Button
             variant="ghost"
             size="sm"
@@ -207,7 +195,7 @@ export function SkillAttachmentsSection({
           >
             Cancel
           </Button>
-        </div>
+        </Inline>
       )}
     </div>
   );

@@ -45,7 +45,7 @@ describe('BrandingTab', () => {
 
   it('uploads a chosen light logo as base64', async () => {
     render(<BrandingTab />);
-    const input = screen.getByTestId('light-logo-input') as HTMLInputElement;
+    const input = screen.getByLabelText('Light logo file');
     fireEvent.change(input, { target: { files: [pngFile()] } });
     await waitFor(() => expect(screen.getByText(/logo\.png/i)).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
@@ -58,9 +58,33 @@ describe('BrandingTab', () => {
     expect((arg.light?.dataBase64.length ?? 0) > 0).toBe(true);
   });
 
+  it('the light logo has one named Upload button that opens the hidden file picker', async () => {
+    render(<BrandingTab />);
+    const input = screen.getByLabelText('Light logo file');
+    // The picker's plumbing is not a tab stop: the labelled button is.
+    expect(input).toHaveAttribute('tabindex', '-1');
+    const picked = vi.spyOn(input as HTMLInputElement, 'click');
+    fireEvent.click(screen.getByRole('button', { name: 'Upload light logo' }));
+    expect(picked).toHaveBeenCalledTimes(1);
+    fireEvent.change(input, { target: { files: [pngFile()] } });
+    // Staged: the same button now replaces it, and Remove names the logo too.
+    expect(await screen.findByRole('button', { name: 'Replace light logo' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove light logo' })).toBeInTheDocument();
+  });
+
+  it('saves the chosen logo style', async () => {
+    render(<BrandingTab />);
+    const style = screen.getByLabelText('Logo style');
+    fireEvent.change(style, { target: { value: 'icon' } });
+    expect(style).toHaveDisplayValue('Icon and name');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
+    expect(putSpy.mock.calls[0]?.[0]).toMatchObject({ logoType: 'icon' });
+  });
+
   it('rejects a disallowed file type and does not stage it', async () => {
     render(<BrandingTab />);
-    const input = screen.getByTestId('light-logo-input') as HTMLInputElement;
+    const input = screen.getByLabelText('Light logo file');
     const pdf = new File([new Uint8Array([1, 2, 3])], 'bad.pdf', {
       type: 'application/pdf',
     });

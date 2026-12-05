@@ -14,13 +14,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchCatalog, fetchPolicy, type CatalogProvider } from '@/lib/models-admin';
 import { labelFor } from '@/lib/models-picker';
-import { AsyncState, Notice, Stack } from '@project-ax/ui';
+import {
+  AsyncState,
+  Button as AxButton,
+  Combobox,
+  Inline,
+  Notice,
+  Stack,
+  Text,
+  type ComboboxGroup,
+} from '@project-ax/ui';
 import { getAdminSetting, putAdminSetting } from '@/lib/admin-settings';
-import { Button } from '@/components/ui/button';
-import { Field, FieldContent, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Separator } from '@/components/ui/separator';
 import { SettingsHelp } from '../settings/SettingsLayout';
-import { ModelCombobox, type ModelComboboxGroup } from './ModelCombobox';
 
 interface RoleMeta {
   id: 'fast-model';
@@ -100,14 +106,17 @@ export function ModelConfigTab() {
     refs.push(ref);
     byProvider.set(id, refs);
   }
-  const groups: ModelComboboxGroup[] = [...byProvider].map(([id, refs]) => ({
-    providerName: providers.find((p) => p.id === id)?.name ?? id,
-    models: refs,
-    labels: new Map(refs.map((ref) => [ref, labelFor(ref, providers)])),
-  }));
+  // One group per provider. Each option also carries its provider as its second line, so two providers' models with
+  // one label stay apart by name, and a search for the provider finds its models (the ref is searched too).
+  const groups: ComboboxGroup[] = [...byProvider].map(([id, refs]) => {
+    const providerName = providers.find((p) => p.id === id)?.name ?? id;
+    return {
+      label: providerName,
+      options: refs.map((ref) => ({ value: ref, label: labelFor(ref, providers), description: providerName })),
+    };
+  });
   const noModels = enabledModels.length === 0;
   const selectedEnabled = enabledModels.includes(selectedModel);
-  const selectedLabel = labelFor(selectedModel, providers);
 
   const handleSave = async () => {
     if (!selectedEnabled) return;
@@ -157,38 +166,38 @@ export function ModelConfigTab() {
             The saved helper model isn’t enabled in Settings → Models. Choose an enabled model to change it.
           </Notice>
         )}
-        <FieldGroup>
-          <Field orientation="horizontal" className="min-h-16 flex-wrap py-3">
-            <FieldContent><FieldLabel>Model</FieldLabel></FieldContent>
+        <Stack gap="sm">
+          <Inline gap="sm">
+            <Text role="body-strong">Model</Text>
             <SettingsHelp title="Model">{ROLE.description}</SettingsHelp>
-            <div className="w-full md:w-[280px]">
-            <ModelCombobox
-              ariaLabel={ROLE.label}
-              groups={groups}
-              value={selectedModel}
-              valueLabel={selectedLabel}
-              onChange={setSelectedModel}
-              disabled={noModels || saving}
-              placeholder={
-                noModels ? '— Enable a model first —' : '— Select a model —'
-              }
-            />
-            </div>
-          </Field>
-        </FieldGroup>
+          </Inline>
+          {/* A saved model that's no longer enabled shows its ref: never another option (#401). */}
+          <Combobox
+            label={ROLE.label}
+            hideLabel
+            value={selectedModel}
+            onChange={setSelectedModel}
+            options={groups}
+            disabled={noModels || saving}
+            placeholder={noModels ? '— Enable a model first —' : '— Select a model —'}
+            searchLabel="Search or pick a model…"
+            emptyText="No model matches."
+          />
+        </Stack>
       </Stack>
       <Separator />
 
       {(selectedModel !== originalModel || savedOk || saveError) &&
       <div className="mt-6 pt-4 border-t border-rule-soft flex items-center gap-3">
-        <Button
-          type="button"
+        <AxButton
+          intent="primary"
           onClick={() => void handleSave()}
-          disabled={saving || !selectedEnabled}
+          busy={saving}
+          disabled={!selectedEnabled}
         >
-          {saving ? 'Saving…' : savedOk ? '✓ Saved' : 'Save changes'}
-        </Button>
-        {selectedModel !== originalModel && <Button type="button" variant="ghost" disabled={saving} onClick={() => { setSelectedModel(originalModel); setSaveError(false); }}>Cancel</Button>}
+          {savedOk ? '✓ Saved' : 'Save changes'}
+        </AxButton>
+        {selectedModel !== originalModel && <AxButton intent="quiet" disabled={saving} onClick={() => { setSelectedModel(originalModel); setSaveError(false); }}>Cancel</AxButton>}
         {savedOk && (
           <span className="text-[12.5px] text-muted-foreground">
             Changes apply on the next chat turn.

@@ -23,7 +23,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
-import { Button as AxButton, Card, formatTimestamp, Heading, List, ListRow, Notice, Stack, Text } from '@project-ax/ui';
+import { Button as AxButton, Card, Form, FormActions, formatTimestamp, Heading, List, ListRow, Notice, Stack, Text } from '@project-ax/ui';
 import {
   Dialog,
   DialogContent,
@@ -32,7 +32,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { FieldGroup } from '@/components/ui/field';
 import { SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
 import { logRequestFailure } from '@/lib/http';
 import { goToSlack } from '@/lib/slack-admin';
@@ -291,7 +290,7 @@ function ApproveForm({
   const formError = error !== null && error.field === null ? error.message : null;
 
   return (
-    <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+    <Form onSubmit={(e) => void submit(e)}>
       <DialogHeader>
         <DialogTitle>{`Approve ${request.botName}`}</DialogTitle>
         <DialogDescription>
@@ -312,29 +311,23 @@ function ApproveForm({
         <p className="text-sm text-muted-foreground">{COPY['storedToken']}</p>
       )}
       {showToken && (
-        <FieldGroup>
-          <TokenField
-            id="slack-approve-refresh-token"
-            label="Refresh token"
-            hint="Starts with xoxe-"
-            inputRef={tokenRef}
-            error={tokenError}
-            disabled={busy}
-            required
-          />
-        </FieldGroup>
+        <TokenField
+          id="slack-approve-refresh-token"
+          label="Refresh token"
+          hint="Starts with xoxe-"
+          inputRef={tokenRef}
+          error={tokenError}
+          disabled={busy}
+          required
+        />
       )}
       {formError !== null && (
         <Notice tone="danger">{formError}</Notice>
       )}
-      <DialogFooter className="gap-2">
-        <AxButton type="button" intent="secondary" onClick={onCancel} disabled={busy}>
-          {COPY['cancel']}
-        </AxButton>
-        <AxButton type="submit" intent="primary" busy={busy}>
-          {COPY['approve']}
-        </AxButton>
+      <DialogFooter>
+        {/* FormActions' Cancel; it waits while Slack answers (the dialog's close does). */}
+        <FormActions submitLabel={COPY['approve'] ?? 'Approve and open Slack'} busy={busy} onCancel={onCancel} />
       </DialogFooter>
-    </form>
+    </Form>
   );
 }
