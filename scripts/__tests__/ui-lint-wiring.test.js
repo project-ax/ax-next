@@ -104,6 +104,29 @@ describe('ui lint wiring', () => {
     }
   });
 
+  // S6a-2: the field components, Form and Fieldset replace the shadcn field modules and the raw form tags.
+  it('a new channel-web file importing the shadcn input, field or command errors', async () => {
+    for (const mod of ['input', 'field', 'command']) {
+      const messages = await lint(
+        `import * as M from '@/components/ui/${mod}';\nexport const X = M;\n`,
+        'packages/channel-web/src/components/NewThing.tsx',
+      );
+      const hit = messages.find((m) => m.ruleId === 'ax-ui/no-internal-imports');
+      expect(hit, mod).toBeDefined();
+      expect(hit.severity).toBe(2);
+    }
+  });
+
+  it('a new channel-web file with a raw <form> errors', async () => {
+    const messages = await lint(
+      'export const X = () => <form />;',
+      'packages/channel-web/src/components/NewThing.tsx',
+    );
+    const hit = messages.find((m) => m.ruleId === 'ax-ui/no-raw-elements' && m.message.includes('<form>'));
+    expect(hit).toBeDefined();
+    expect(hit.severity).toBe(2);
+  });
+
   it('shadcn internals are exempt', async () => {
     const messages = await lint(
       'export const X = () => <div className="p-[3px]"/>;',

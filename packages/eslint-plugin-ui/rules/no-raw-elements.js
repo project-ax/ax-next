@@ -13,7 +13,12 @@ add('ul|ol|li', 'List / ListRow');
 add('dl|dt|dd', 'KeyValueList');
 add('time', 'Timestamp');
 add('button', 'Button / IconButton');
-add('input|textarea|select|label', 'TextField / TextArea / Select');
+add('input', 'TextField / Checkbox / Switch / RadioGroup');
+add('textarea', 'TextArea');
+add('select', 'Select');
+add('label', "a field component's `label`");
+add('form', 'Form');
+add('fieldset|legend', 'Fieldset / RadioGroup');
 add('table|thead|tbody|tr|td|th', 'DataTable');
 
 /** @type {import('eslint').Rule.RuleModule} */

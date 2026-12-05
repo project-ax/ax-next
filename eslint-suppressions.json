@@ -181,7 +181,7 @@
       "count": 13
     },
     "ax-ui/no-raw-elements": {
-      "count": 10
+      "count": 11
     },
     "ax-ui/no-style-prop": {
       "count": 2
@@ -755,7 +755,7 @@
       "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 1
+      "count": 2
     }
   },
   "packages/channel-web/src/components/workspace/AgentSlackDms.tsx": {
@@ -839,8 +839,11 @@
     "ax-ui/no-classname": {
       "count": 2
     },
-    "ax-ui/no-raw-elements": {
+    "ax-ui/no-internal-imports": {
       "count": 1
+    },
+    "ax-ui/no-raw-elements": {
+      "count": 2
     }
   },
   "packages/channel-web/src/components/workspace/ChatPanelToggles.tsx": {
@@ -1105,6 +1108,9 @@
     },
     "ax-ui/no-classname": {
       "count": 1
+    },
+    "ax-ui/no-internal-imports": {
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
       "count": 1
