@@ -152,6 +152,28 @@ describe('FormActions', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it('busy disables Cancel: a request in flight is not dismissed out from under itself (as ConfirmAction)', () => {
+    const onCancel = vi.fn();
+    const { rerender } = render(<FormActions submitLabel="Save" onCancel={onCancel} busy />);
+    expect(button('Cancel').disabled).toBe(true);
+    fireEvent.click(button('Cancel'));
+    expect(onCancel).not.toHaveBeenCalled();
+    rerender(<FormActions submitLabel="Save" onCancel={onCancel} />);
+    expect(button('Cancel').disabled).toBe(false);
+    fireEvent.click(button('Cancel'));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('intent: primary by default, danger for a destructive submit (Cancel stays quiet)', () => {
+    const { rerender } = render(<FormActions submitLabel="Pause agents" onCancel={() => {}} />);
+    expect(button('Pause agents').className).toContain('ax-bg-action');
+    rerender(<FormActions submitLabel="Pause agents" onCancel={() => {}} intent="danger" />);
+    expect(button('Pause agents').className).toContain('ax-bg-status-danger');
+    expect(button('Pause agents').className).not.toContain('ax-bg-action ');
+    expect(button('Pause agents').type).toBe('submit');
+    expect(button('Cancel').className).toContain('ax-bg-transparent');
+  });
+
   it('disabled disables the submit button only', () => {
     const onSubmit = vi.fn();
     render(

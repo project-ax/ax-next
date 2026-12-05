@@ -95,7 +95,7 @@ describe('Combobox', () => {
 
     rerender(<Combobox {...base} value={null} />);
     expect(trigger().textContent).toBe('— Select a model —');
-    // '' means nothing chosen, like null (ModelCombobox's "none").
+    // '' means nothing chosen, like null (a caller's "none" value).
     rerender(<Combobox {...base} value="" />);
     expect(trigger().textContent).toBe('— Select a model —');
 
@@ -114,7 +114,7 @@ describe('Combobox', () => {
     await waitFor(() => expect(document.activeElement).toBe(search()));
     expect(optionNames()).toHaveLength(3);
 
-    // cmdk's matching is fuzzy and ranked (as today's ModelCombobox): the best match comes first, a non-match goes.
+    // cmdk's matching is fuzzy and ranked: the best match comes first, a non-match goes.
     type('opus');
     await waitFor(() => expect(optionNames()[0]).toBe('Claude Opus Anthropic'));
     expect(optionNames()).not.toContain('GPT-5 OpenAI');
@@ -148,7 +148,7 @@ describe('Combobox', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
   });
 
-  it('filtering matches the description and the value too (ModelCombobox: search by provider and by model ref)', async () => {
+  it('filtering matches the description and the value too (a model picker: search by provider and by model ref)', async () => {
     const shared: readonly ComboboxOption[] = [
       { value: 'm-1', label: 'Shared model', description: 'OpenRouter' },
       { value: 'm-2', label: 'Shared model', description: 'Bedrock' },

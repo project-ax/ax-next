@@ -129,6 +129,24 @@ describe('Checkbox and Switch', () => {
     expect(box('Active hours').hasAttribute('aria-disabled')).toBe(false);
   });
 
+  it('a disabled checkbox or switch ignores a change (jsdom still toggles a disabled checkbox on click)', () => {
+    const onBox = vi.fn();
+    const onSwitch = vi.fn();
+    render(
+      <>
+        <Checkbox label="Remember me" checked={false} onChange={onBox} disabled />
+        <Switch label="Active hours" checked={false} onChange={onSwitch} disabled />
+      </>,
+    );
+    fireEvent.click(box('Remember me'));
+    fireEvent.click(box('Active hours'));
+    expect(onBox).not.toHaveBeenCalled();
+    expect(onSwitch).not.toHaveBeenCalled();
+    // React puts the controlled state back.
+    expect(box('Remember me').checked).toBe(false);
+    expect(box('Active hours').checked).toBe(false);
+  });
+
   it('the ref is the input', () => {
     const ref = createRef<HTMLInputElement>();
     render(<Checkbox label="Remember me" checked={false} onChange={() => {}} ref={ref} />);

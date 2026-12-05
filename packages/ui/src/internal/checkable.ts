@@ -39,8 +39,9 @@ export function checkableProps({ checked, onChange, busy, toggleOnEnter }: Check
   return {
     'aria-disabled': busy ? (true as const) : undefined,
     checked,
+    // Disabled too: a browser sends a disabled input no click, but jsdom (and a scripted click) still toggles it.
     onChange: (e: ChangeEvent<HTMLInputElement>) => {
-      if (!busy) onChange(e.target.checked);
+      if (!busy && !e.target.disabled) onChange(e.target.checked);
     },
     onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
       if (e.key !== 'Enter') return;

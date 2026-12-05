@@ -11,7 +11,7 @@ import { ScrollLock } from '../internal/scroll-lock.js';
 export interface ComboboxOption {
   value: string;
   label: string;
-  /** A second line. It is part of the option's name and a search keyword (ModelCombobox: the provider). */
+  /** A second line. It is part of the option's name and a search keyword (a model picker: the provider). */
   description?: string | undefined;
 }
 

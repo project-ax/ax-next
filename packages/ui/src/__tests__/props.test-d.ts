@@ -652,8 +652,16 @@ describe('field props', () => {
     const fa4: P<typeof FormActions> = { ...actions, as: 'footer' };
     // @ts-expect-error the actions are fixed: no extra buttons
     const fa5: P<typeof FormActions> = { ...actions, children: 'x' };
-    const faOk: P<typeof FormActions>[] = [actions, { ...actions, busy: true, disabled: true, onCancel: () => {}, form: 'f' }];
-    void [fm1, fm2, fm3, fm4, fm5, fmOk, fa1, fa2, fa3, fa4, fa5, faOk];
+    // @ts-expect-error intent is primary or danger only
+    const fa6: P<typeof FormActions> = { ...actions, intent: 'secondary' };
+    const faOk: P<typeof FormActions>[] = [
+      actions,
+      { ...actions, busy: true, disabled: true, onCancel: () => {}, form: 'f' },
+      { ...actions, intent: 'danger' },
+      { ...actions, intent: 'primary' },
+      { ...actions, intent: undefined },
+    ];
+    void [fm1, fm2, fm3, fm4, fm5, fmOk, fa1, fa2, fa3, fa4, fa5, fa6, faOk];
   });
 
   it('Combobox takes no className, style or as; needs a searchLabel and an emptyText; custom may return null', () => {

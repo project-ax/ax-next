@@ -23,7 +23,10 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
 // No onCancel: the submit button alone, still right-aligned.
 export const SubmitOnly: Story = { render: () => <FormActions submitLabel="Create agent" /> };
+// Busy: the submit keeps its label behind a spinner; Cancel is disabled until the request settles.
 export const Busy: Story = { args: { busy: true } };
+// A destructive submit: the danger look, Cancel still quiet.
+export const Danger: Story = { args: { submitLabel: 'Pause agents', intent: 'danger' } };
 export const Disabled: Story = { args: { disabled: true } };
 // A dialog footer: the actions sit outside the form and submit it through form=.
 export const OutsideTheForm: Story = {
