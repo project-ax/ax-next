@@ -9,9 +9,13 @@ export interface FieldBaseProps {
   hideLabel?: boolean | undefined;
   /** A hint below the control. It describes the control. */
   description?: string | undefined;
-  /** The control's own error message: below the description, `role="alert"`, and the control is `aria-invalid`. */
+  /** The control's own error message: below the description, `role="alert"`, and the control is `aria-invalid` (unless `invalid={false}`). */
   error?: string | undefined;
-  /** Invalid with no message of its own: the message lives elsewhere (a form-level error the caller points at with `aria-describedby`). */
+  /**
+   * Whether the control is `aria-invalid`. Defaults to whether there is an `error`. `true` with no error: invalid, the message
+   * lives elsewhere (a form-level error the caller points at with `aria-describedby`). `false` with an error: the message
+   * isn't about the value (a send that failed), so it is said and describes the control, which isn't marked invalid.
+   */
   invalid?: boolean | undefined;
   /** Becomes the control's id. Defaults to a generated one. */
   id?: string | undefined;
@@ -94,7 +98,7 @@ export function FieldFrame({
     .join(' ');
   const a11y: FieldA11y = {
     id: controlId,
-    'aria-invalid': error || invalid ? true : undefined,
+    'aria-invalid': (invalid ?? Boolean(error)) ? true : undefined,
     'aria-describedby': ids || undefined,
   };
   const labelEl = (

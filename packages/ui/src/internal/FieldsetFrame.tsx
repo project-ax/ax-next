@@ -56,7 +56,7 @@ export function FieldsetFrame({
       role={role}
       aria-labelledby={legendId}
       aria-describedby={ids || undefined}
-      aria-invalid={role && (error || invalid) ? true : undefined}
+      aria-invalid={role && (invalid ?? Boolean(error)) ? true : undefined}
       aria-required={role && required ? true : undefined}
       disabled={disabled}
       className={FIELDSET}

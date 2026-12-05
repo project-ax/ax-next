@@ -83,6 +83,9 @@ describe('props', () => {
     const n1: P<typeof Notice> = { tone: 'info', className: 'x' };
     // @ts-expect-error error is not a tone (use danger)
     const n2: P<typeof Notice> = { tone: 'error' };
+    // @ts-expect-error a notice is focusable by code only, never a tab stop
+    const n3: P<typeof Notice> = { tone: 'danger', tabIndex: 0 };
+    const n4: P<typeof Notice> = { tone: 'danger', id: 'form-problem', tabIndex: -1 };
     // @ts-expect-error className is not a prop
     const sm1: P<typeof StatusMark> = { tone: 'info', className: 'x' };
     // @ts-expect-error not a tone
@@ -188,7 +191,7 @@ describe('props', () => {
     ];
     void [ft1, ft2, ft3, ft4, ft5, ftOk];
     void [l1, l2, l3, lr1, lr2, lr3, lr4, lr5, lr6, lr7, lr8, lr9, lr10, lrOk];
-    void [ts1, ts2, ts3, av1, av2, av3, kv1, kv2, cd1, cd2, ib4, ib5, sm1, sm2, sb1, sb2, sb3, b1, b2, b3, ib1, ib2, ib3, ibs, iba, tt1, tt2, tt3, tt4, tt5, n1, n2, e1, a1, a2, c1, c2, c3, c4, c5, c6, c7, ok1, ok2];
+    void [ts1, ts2, ts3, av1, av2, av3, kv1, kv2, cd1, cd2, ib4, ib5, sm1, sm2, sb1, sb2, sb3, b1, b2, b3, ib1, ib2, ib3, ibs, iba, tt1, tt2, tt3, tt4, tt5, n1, n2, n3, n4, e1, a1, a2, c1, c2, c3, c4, c5, c6, c7, ok1, ok2];
     void [bad, i1, i2, i3, i4, g1, g2, g3, g4, d1, d2, d3, t1, t2, t3, t4, h1, h2, h3];
   });
 });

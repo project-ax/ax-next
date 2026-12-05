@@ -100,6 +100,20 @@ export function describeFieldContract(name: string, tag: string, renderField: (p
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
+    it("invalid={false} keeps an error that isn't about the value off aria-invalid; it still says it and describes the control", () => {
+      render(renderField({ label: 'Reply', description: 'We read it next.', error: 'We couldn’t send that. Try again.', invalid: false }));
+      const control = screen.getByLabelText('Reply');
+      expect(control.hasAttribute('aria-invalid')).toBe(false);
+      const alert = screen.getByRole('alert');
+      expect(alert.textContent).toBe('We couldn’t send that. Try again.');
+      expect(control.getAttribute('aria-describedby')!.split(' ')).toContain(alert.id);
+      cleanup();
+
+      // An error alone still marks the control invalid.
+      render(renderField({ label: 'Reply', error: 'Write something first.' }));
+      expect(screen.getByLabelText('Reply').getAttribute('aria-invalid')).toBe('true');
+    });
+
     it('a blank label warns once', () => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => {});
       const { rerender } = render(<StrictMode>{renderField({ label: '   ' })}</StrictMode>);

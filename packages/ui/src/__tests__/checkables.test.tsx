@@ -192,6 +192,16 @@ describe('RadioGroup', () => {
     expect(ref.current).toBe(radio('On a schedule'));
   });
 
+  it("invalid={false} keeps an error that isn't about the choice off the radiogroup's aria-invalid; it still describes it", () => {
+    render(<RadioGroup label="Kind of task" value="once" onChange={() => {}} options={KINDS} error="We couldn’t save that." invalid={false} />);
+    const group = screen.getByRole('radiogroup', { name: 'Kind of task' });
+    expect(group.hasAttribute('aria-invalid')).toBe(false);
+    expect(group.getAttribute('aria-describedby')).toBe(screen.getByRole('alert').id);
+    cleanup();
+    render(<RadioGroup label="Kind of task" value="once" onChange={() => {}} options={KINDS} error="Pick one." />);
+    expect(screen.getByRole('radiogroup', { name: 'Kind of task' }).getAttribute('aria-invalid')).toBe('true');
+  });
+
   it('Enter is default-prevented on a radio, then the caller sees it (onKeyDown)', () => {
     const onKeyDown = vi.fn((e: { key: string; defaultPrevented: boolean }) => [e.key, e.defaultPrevented]);
     render(<RadioGroup label="Agent" value="once" onChange={() => {}} options={KINDS} onKeyDown={onKeyDown} />);
