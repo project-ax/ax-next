@@ -80,9 +80,7 @@ export function UsageOverrideEditor({
         submitLabel="Save person’s limits"
         busy={busy}
         disabled={!dailyValid || !turnsValid}
-        onCancel={() => {
-          if (!busy) onCancel();
-        }}
+        onCancel={onCancel}
       />
     </Form>
   );

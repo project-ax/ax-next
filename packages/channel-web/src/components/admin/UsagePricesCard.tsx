@@ -196,9 +196,7 @@ export function UsagePricesCard({
               submitLabel="Save model price"
               busy={busy}
               disabled={!validModel || !validRates}
-              onCancel={() => {
-                if (!busy) setDraft(null);
-              }}
+              onCancel={() => setDraft(null)}
             />
           </Form>
         )}

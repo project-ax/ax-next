@@ -141,11 +141,47 @@ describe('SkillAttachmentsSection', () => {
       expect(screen.getByText('Cancel')).toBeTruthy();
     });
     // The picker is named, offers only what isn't attached, and picking attaches it.
-    const picker = screen.getByRole('combobox', { name: 'Skill to attach' });
-    expect(within(picker).queryByRole('option', { name: 'github-api' })).toBeNull();
-    fireEvent.change(picker, { target: { value: 'slack-notify' } });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Skill to attach' }));
+    const listbox = await screen.findByRole('listbox');
+    expect(within(listbox).queryByRole('option', { name: 'github-api' })).toBeNull();
+    fireEvent.click(within(listbox).getByRole('option', { name: 'slack-notify' }));
     expect(await screen.findByRole('button', { name: 'Detach slack-notify' })).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Skill to attach' })).toBeNull();
+  });
+
+  it('arrowing through the picker attaches nothing; only a pick attaches, and exactly that skill', async () => {
+    render(<SkillAttachmentsSection isAdmin agentId={AGENT_ID} initialAttachments={[]} onSaved={vi.fn()} />);
+    await screen.findByText(/No skills attached\./);
+    fireEvent.click(screen.getByRole('button', { name: /attach skill/i }));
+    // A native select would commit on the first ArrowDown (Chrome/Edge on Windows/Linux, Firefox) and attach
+    // github-api before the keyboard user reached the skill they want.
+    const trigger = screen.getByRole('combobox', { name: 'Skill to attach' });
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    expect(screen.queryByRole('button', { name: /^Detach / })).toBeNull();
+    // Enter or Space on the trigger (a button) is a click: it opens the list.
+    fireEvent.click(trigger);
+    const listbox = await screen.findByRole('listbox');
+    const search = screen.getByRole('combobox', { name: 'Search skills' });
+    const highlighted = () =>
+      within(listbox).getAllByRole('option').find((o) => o.getAttribute('aria-selected') === 'true')?.textContent;
+    await waitFor(() => expect(highlighted()).toBe('github-api'));
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    await waitFor(() => expect(highlighted()).toBe('slack-notify'));
+    fireEvent.keyDown(search, { key: 'ArrowUp' });
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    await waitFor(() => expect(highlighted()).toBe('slack-notify'));
+    // Nothing attached yet: the picker is still up, and no row has a Detach.
+    expect(screen.queryByRole('button', { name: /^Detach / })).toBeNull();
+    expect(screen.getByText(/No skills attached\./)).toBeInTheDocument();
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(await screen.findByRole('button', { name: 'Detach slack-notify' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Detach github-api' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Skill to attach' })).toBeNull();
+    // Saving sends exactly the picked skill.
+    fireEvent.click(screen.getByRole('button', { name: /save attachments/i }));
+    await waitFor(() =>
+      expect(mockPatch).toHaveBeenCalledWith(AGENT_ID, [{ skillId: 'slack-notify', credentialBindings: {} }]),
+    );
   });
 
   it('TASK-100: clicking Save attachments calls patchAgentSkillAttachments with EMPTY bindings', async () => {

@@ -74,10 +74,9 @@ function PauseForm({
           {/* Cancel waits while the pause is in flight, as Escape and the overlay do. */}
           <FormActions
             submitLabel="Pause agents"
+            intent="danger"
             busy={busy}
-            onCancel={() => {
-              if (!busy) onCancel();
-            }}
+            onCancel={onCancel}
           />
         </DialogFooter>
       </Form>

@@ -488,7 +488,7 @@ function RenameForm({
         <Notice tone="danger">{error.message}</Notice>
       )}
       <DialogFooter>
-        {/* Cancel waits while Slack answers (the dialog's close does). */}
+        {/* Cancel is disabled while Slack answers (FormActions does that). */}
         <FormActions submitLabel="Rename" busy={busy} onCancel={onCancel} />
       </DialogFooter>
     </Form>
@@ -620,7 +620,7 @@ function ReplaceTokenForm({
         <Notice tone="danger">{error.message}</Notice>
       )}
       <DialogFooter>
-        {/* Cancel waits while Slack answers (the dialog's close does). */}
+        {/* Cancel is disabled while Slack answers (FormActions does that). */}
         <FormActions submitLabel="Replace token" busy={busy} onCancel={onCancel} />
       </DialogFooter>
     </Form>

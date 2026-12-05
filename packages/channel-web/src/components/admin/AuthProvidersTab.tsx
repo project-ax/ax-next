@@ -187,11 +187,7 @@ export function AuthProvidersTab() {
                 checked={on}
                 disabled={!wired}
                 aria-describedby={wired ? undefined : hintId}
-                // A disabled switch gets no clicks in a browser; jsdom still toggles a disabled checkbox, so the
-                // leftover's guard is here too, not only in `disabled`.
-                onChange={() => {
-                  if (wired) void handleToggle(p);
-                }}
+                onChange={() => void handleToggle(p)}
               />}
             />
           );

@@ -437,6 +437,10 @@ describe('UsageTab — the two limits', () => {
     // A second press sends nothing.
     fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
     expect(callsTo('PUT', '/admin/usage/limits')).toHaveLength(1);
+    // Cancel can't throw the draft away under the save: it's disabled until the save settles.
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByLabelText(dailyLabel)).toHaveValue(10);
     release(json(200, { limits: { ...report.limits, dailySpendUsd: 10 } }));
     await waitFor(() => expect(showToast).toHaveBeenCalled());
   });
@@ -652,7 +656,8 @@ describe('UsageTab — pausing someone', () => {
     await waitFor(() =>
       expect(within(dialog).getByRole('button', { name: 'Pause agents' })).toHaveAttribute('aria-busy', 'true'),
     );
-    // A slow request can't be dismissed out from under itself.
+    // A slow request can't be dismissed out from under itself: Cancel is disabled until it settles.
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     release(suspendedReply(0, null));

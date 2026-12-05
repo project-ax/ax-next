@@ -222,13 +222,12 @@ export function UsageLimitsCard({ limits, onSaved }: UsageLimitsCardProps) {
           )}
         </Stack>
         {(draft !== null || saving || saveError !== null) && (
-          // Cancel waits while a save is in flight, as it always has.
+          // Cancel is disabled while a save is in flight (FormActions does that), as it always has been.
           <FormActions
             submitLabel="Save limits"
             busy={saving}
             disabled={!changed}
             onCancel={() => {
-              if (saving) return;
               setDraft(null);
               setSaveError(null);
             }}

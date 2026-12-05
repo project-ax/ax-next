@@ -325,7 +325,7 @@ function ApproveForm({
         <Notice tone="danger">{formError}</Notice>
       )}
       <DialogFooter>
-        {/* FormActions' Cancel; it waits while Slack answers (the dialog's close does). */}
+        {/* FormActions' Cancel is disabled while Slack answers. */}
         <FormActions submitLabel={COPY['approve'] ?? 'Approve and open Slack'} busy={busy} onCancel={onCancel} />
       </DialogFooter>
     </Form>

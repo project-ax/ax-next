@@ -5,7 +5,7 @@ import { listSkills, listUserSkills } from '@/lib/skills';
 import { humanizeId } from '@/lib/humanize';
 import { patchAgentSkillAttachments } from '@/lib/admin';
 import type { SkillSummary } from '@ax/skills';
-import { Button as AxButton, Inline, List, ListRow, Notice, Select } from '@project-ax/ui';
+import { Button as AxButton, Combobox, Inline, List, ListRow, Notice } from '@project-ax/ui';
 
 interface Attachment {
   skillId: string;
@@ -42,7 +42,7 @@ export function SkillAttachmentsSection({
   const [readError, setReadError] = useState<string | null>(null);
   const [readTick, setReadTick] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [addingSkillId, setAddingSkillId] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     setReadError(null);
@@ -68,7 +68,7 @@ export function SkillAttachmentsSection({
 
   function attachSkill(skillId: string) {
     setAttachments([...attachments, { skillId, credentialBindings: {} }]);
-    setAddingSkillId(null);
+    setPicking(false);
   }
 
   function detach(skillId: string) {
@@ -165,12 +165,12 @@ export function SkillAttachmentsSection({
         })}
       </List>}
 
-      {addingSkillId === null ? (
+      {!picking ? (
         availableToAttach.length > 0 && (
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setAddingSkillId('')}
+            onClick={() => setPicking(true)}
           >
             <Plus className="h-3.5 w-3.5 mr-1" />
             Attach skill
@@ -178,20 +178,22 @@ export function SkillAttachmentsSection({
         )
       ) : (
         <Inline gap="sm" align="end">
-          <Select
+          {/* A Combobox, not a native select: it acts only on an explicit pick (click or Enter), so arrowing
+              through the skills never attaches the first one on the way. */}
+          <Combobox
             label="Skill to attach"
             hideLabel
-            value={addingSkillId}
+            value={null}
             placeholder="Pick a skill…"
-            onChange={(v) => {
-              if (v) attachSkill(v);
-            }}
+            searchLabel="Search skills"
+            emptyText="No skill matches."
+            onChange={attachSkill}
             options={availableToAttach.map((s) => ({ value: s.id, label: s.id }))}
           />
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => setAddingSkillId(null)}
+            onClick={() => setPicking(false)}
           >
             Cancel
           </Button>
