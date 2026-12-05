@@ -209,7 +209,7 @@ try {
       path: `${evidence}/${label}-${theme}-schedule-test-data.png`,
       fullPage: true,
     });
-    // Segmented radios are visually hidden inputs under their label: check(), not click().
+    // The segmented control is native radios now, so this checks one and reads el.checked (S6a ruling 14).
     await dialog.getByRole('radio', { name: 'Webhook', exact: true }).check();
     assert.equal(
       await dialog

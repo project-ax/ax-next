@@ -95,6 +95,7 @@ import { Button } from '@/components/ui/button';
 import {
   AsyncState,
   Card,
+  Combobox,
   Fieldset,
   Form,
   FormActions,
@@ -232,6 +233,8 @@ function ServicesSection({
   const [pinning, setPinning] = useState(false);
   const needsGroup =
     profiles.length > 0 && form.composeProfile === null && services.length === 0;
+  // What the group picker shows; null while a group still has to be picked.
+  const chosenGroup = form.composeProfile ?? (needsGroup ? null : NO_PROFILE);
 
   // Look up the exact version of every image still written as a tag. Results
   // merge onto the LATEST form (never a stale snapshot), and only if no newer
@@ -343,14 +346,19 @@ function ServicesSection({
         )}
 
         {profiles.length > 0 && (
-          // A native select: arrowing through it re-reads the file once per group, and the last group wins (an older
-          // group's pin results are dropped), the same as picking it with the mouse.
-          <Select
+          // A pick re-reads the file: it replaces the services below (edits to them are lost) and pins again. So not a
+          // native select, which commits on ArrowDown while closed in some browsers: arrowing only highlights here,
+          // and picking the group already chosen does nothing.
+          <Combobox
             id="connector-compose-profile"
             label="Which set of services should we bring in?"
-            value={form.composeProfile ?? (needsGroup ? '' : NO_PROFILE)}
-            onChange={(v) => translate(v === NO_PROFILE ? null : v)}
+            value={chosenGroup}
+            onChange={(v) => {
+              if (v !== chosenGroup) translate(v === NO_PROFILE ? null : v);
+            }}
             placeholder="Choose a group…"
+            searchLabel="Search groups"
+            emptyText="No group matches."
             options={[
               { value: NO_PROFILE, label: 'Services that aren’t in a group' },
               ...profiles.map((p) => ({ value: p, label: p })),

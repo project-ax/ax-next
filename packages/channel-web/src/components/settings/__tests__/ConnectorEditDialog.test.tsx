@@ -569,6 +569,56 @@ describe('ConnectorEditDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: /add services from this file/i }));
   }
 
+  /** The group picker's trigger. A pick opens it, then clicks the group (a pick, never a highlight, re-reads the file). */
+  const groupPicker = () =>
+    screen.getByRole('combobox', { name: 'Which set of services should we bring in?' });
+  async function pickGroup(name: string | RegExp) {
+    fireEvent.click(groupPicker());
+    const listbox = await screen.findByRole('listbox');
+    fireEvent.click(within(listbox).getByRole('option', { name }));
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    expect(groupPicker()).toHaveTextContent(name);
+  }
+
+  it('arrowing through the group picker re-reads nothing and keeps edits; only a pick re-reads the file, once', async () => {
+    const pin = vi.spyOn(connectorsLib, 'pinImages').mockImplementation(async (images) =>
+      images.map((image) => ({ image, pinned: `${image.split(':')[0]}@sha256:${'a'.repeat(64)}` })),
+    );
+    await openAndPaste(`services:\n  a:\n    image: redis:7\n    profiles: [one]\n  b:\n    image: postgres:16\n    profiles: [two]\n  c:\n    image: ${PINNED}\n`);
+    // Ungrouped "c" comes in first; then group "one" adds "a".
+    await screen.findByDisplayValue(PINNED);
+    await pickGroup('one');
+    await screen.findByDisplayValue(`redis@sha256:${'a'.repeat(64)}`);
+    const pinsBefore = pin.mock.calls.length;
+    // An edit to an imported row: the next re-read would replace it.
+    fireEvent.change(screen.getByDisplayValue('a'), { target: { value: 'cache' } });
+    // A native select commits on ArrowDown while closed (Chrome/Edge on Windows/Linux, Firefox): it would re-read the
+    // file for group "two", wiping the edit and pinning again, with no way back.
+    const trigger = groupPicker();
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    fireEvent.click(trigger);
+    const listbox = await screen.findByRole('listbox');
+    const search = screen.getByRole('combobox', { name: 'Search groups' });
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    expect(listbox).not.toBeInTheDocument();
+    expect(pin.mock.calls.length).toBe(pinsBefore);
+    expect(screen.getByDisplayValue('cache')).toBeInTheDocument();
+    expect(groupPicker()).toHaveTextContent('one');
+    // Picking the group already chosen changes nothing either.
+    await pickGroup('one');
+    expect(pin.mock.calls.length).toBe(pinsBefore);
+    expect(screen.getByDisplayValue('cache')).toBeInTheDocument();
+    // A real pick re-reads the file exactly once.
+    await pickGroup('two');
+    await waitFor(() => expect(pin.mock.calls.length).toBe(pinsBefore + 1));
+    expect(pin.mock.calls.at(-1)![0]).toEqual(['postgres:16']);
+    expect(screen.queryByDisplayValue('cache')).toBeNull();
+    await screen.findByDisplayValue(`postgres@sha256:${'a'.repeat(64)}`);
+  });
+
   it('an edit made while a pin is in flight survives the pin result', async () => {
     let finish!: (r: Array<{ image: string; pinned: string }>) => void;
     vi.spyOn(connectorsLib, 'pinImages').mockReturnValue(
@@ -595,14 +645,9 @@ describe('ConnectorEditDialog', () => {
     await openAndPaste(yaml);
     // Both profiles exist, none auto-picked: choose "one", then "two".
     await screen.findByText(/pick a group to bring in services/i);
-    const select = screen.getByLabelText('Which set of services should we bring in?');
-    const pick = async (name: string) => {
-      fireEvent.change(select, { target: { value: name } });
-      expect(select).toHaveDisplayValue(name);
-    };
-    await pick('one');
+    await pickGroup('one');
     await waitFor(() => expect(pending).toHaveLength(1));
-    await pick('two');
+    await pickGroup('two');
     await waitFor(() => expect(pending).toHaveLength(2));
     await act(async () => {
       pending[1]!([{ image: 'redis:6', pinned: `redis@sha256:${'6'.repeat(64)}` }]);
@@ -637,10 +682,8 @@ describe('ConnectorEditDialog', () => {
     const OTHER = `postgres@sha256:${'e'.repeat(64)}`;
     await openAndPaste(`services:\n  a:\n    image: ${PINNED}\n    profiles: [only]\n  b:\n    image: ${OTHER}\n`);
     await screen.findByDisplayValue(PINNED); // auto-picked "only": a and b
-    const select = screen.getByLabelText('Which set of services should we bring in?');
-    const ungrouped = within(select).getByRole('option', { name: /services that aren.t in a group/i }) as HTMLOptionElement;
-    fireEvent.change(select, { target: { value: ungrouped.value } });
-    expect(select).toHaveDisplayValue(/services that aren.t in a group/i);
+    expect(groupPicker()).toHaveTextContent('only');
+    await pickGroup(/services that aren.t in a group/i);
     await waitFor(() => expect(screen.queryByDisplayValue(PINNED)).toBeNull());
     expect(screen.getByDisplayValue(OTHER)).toBeInTheDocument();
   });
