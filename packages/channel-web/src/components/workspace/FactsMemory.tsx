@@ -1,14 +1,7 @@
 import { useContext, useEffect, useRef, useState } from 'react';
-import { AsyncState, Card, DataTable, EmptyState, formatTimestamp, IconButton, Inline, Menu, MenuGroup, MenuItem, Notice, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
-import {
-  Field,
-  FieldGroup,
-  FieldLabel,
-} from '@/components/ui/field';
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
+import { AsyncState, Card, DataTable, EmptyState, Form, formatTimestamp, IconButton, Inline, Menu, MenuGroup, MenuItem, Notice, Stack, StatusBadge, Switch, Text, TextField, Timestamp, type DataTableColumn } from '@project-ax/ui';
 import { MoreHorizontal, Search } from 'lucide-react';
 import { MemoryFixesContext } from '@/lib/use-conversation-memory';
-import { Switch } from '@/components/ui/switch';
 import { useIsCompact } from '@/lib/use-compact';
 import { cn } from '@/lib/utils';
 import {
@@ -351,30 +344,18 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
 
   return (
     <section {...memoryHeadingLanding} role="region" aria-label="Memories" className={cn(memoryHeadingLanding.className, 'flex min-w-0 flex-col gap-4')}>
-      <form onSubmit={(e) => {
-        e.preventDefault();
+      <Form onSubmit={() => {
         setQuery(draft.trim());
         setTick((t) => t + 1);
       }}>
-        <FieldGroup className="flex flex-col gap-3 md:flex-row md:items-center">
-          <Field className="min-w-0 md:flex-1">
-            <FieldLabel htmlFor="memory-search" className="sr-only">Search memories</FieldLabel>
-            <InputGroup>
-              <InputGroupInput id="memory-search" placeholder="Search memories" value={draft} onChange={(e) => {
-                setDraft(e.target.value);
-                if (e.target.value.trim() === '') setQuery('');
-              }} />
-              <InputGroupAddon align="inline-start">
-                <InputGroupButton type="submit" size="icon-sm" aria-label="Search"><Search aria-hidden="true" /></InputGroupButton>
-              </InputGroupAddon>
-            </InputGroup>
-          </Field>
-          <Field orientation="horizontal" className="min-h-11 justify-end md:min-h-0 md:w-auto md:shrink-0">
-            <FieldLabel htmlFor="memories-history" className="text-muted-foreground">Show replaced memories</FieldLabel>
-            <Switch id="memories-history" checked={history} onCheckedChange={setHistory} />
-          </Field>
-        </FieldGroup>
-      </form>
+        <TextField type="search" id="memory-search" label="Search memories" hideLabel placeholder="Search memories"
+          value={draft} action={{ label: 'Search', icon: Search, type: 'submit' }}
+          onChange={(value) => {
+            setDraft(value);
+            if (value.trim() === '') setQuery('');
+          }} />
+        <Switch label="Show replaced memories" checked={history} onChange={setHistory} />
+      </Form>
       {state.status === 'loading' && <AsyncState status="loading" skeleton="rows" loadingLabel="Loading memories" />}
       {state.status === 'failed' && (
         <AsyncState

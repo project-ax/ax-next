@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { TaskDialog } from '../TaskDialog';
 import { workspaceApi } from '@/lib/workspace-api';
 import { routineApi, RoutineApiError } from '@/lib/routines';
@@ -54,17 +54,25 @@ describe('shared task dialog', () => {
     await waitFor(() => expect(routineApi.create).toHaveBeenCalledTimes(1));
     expect(vi.mocked(routineApi.create).mock.calls[0]![0].agentId).toBe('a2');
   });
-  it('lets arrow keys move through agents without closing the picker, and Enter or Done closes it', async () => {
+  it('lets a pick move through agents without closing the picker, and Enter or Done closes it', async () => {
     vi.mocked(workspaceApi.taskAgents).mockResolvedValue({ agents: [{ agentId: 'a1', agentName: 'Caveman' }, { agentId: 'a2', agentName: 'Juniper' }, { agentId: 'a3', agentName: 'Pip' }] });
     show(); await fill();
     fireEvent.click(screen.getByRole('button', { name: 'Agent: Caveman' }));
     const caveman = await screen.findByRole('radio', { name: 'Caveman' });
-    caveman.focus();
-    fireEvent.keyDown(caveman, { key: 'ArrowDown' });
+    expect(caveman).toBeChecked();
+    // Native radios sharing one name: one tab stop, and the browser's arrow keys move and pick among them
+    // (jsdom doesn't move native radios on arrow keys, so a click stands in for the arrow).
+    const agents = screen.getByRole('radiogroup', { name: 'Agent' });
+    const names = within(agents).getAllByRole('radio').map(radio => (radio as HTMLInputElement).name);
+    expect(names).toHaveLength(3);
+    expect(names[0]).not.toBe('');
+    expect(new Set(names).size).toBe(1);
+    fireEvent.click(screen.getByRole('radio', { name: 'Juniper' }));
     await waitFor(() => expect(screen.getByRole('radio', { name: 'Juniper' })).toBeChecked());
     expect(screen.getByRole('radio', { name: 'Pip' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Agent: Juniper' })).toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole('radio', { name: 'Juniper' }), { key: 'Enter' });
+    // Enter closes the picker and never submits the form.
+    expect(fireEvent.keyDown(screen.getByRole('radio', { name: 'Juniper' }), { key: 'Enter' })).toBe(false);
     await waitFor(() => expect(screen.queryByRole('radio', { name: 'Pip' })).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Agent: Juniper' }));
     fireEvent.click(await screen.findByRole('radio', { name: 'Pip' }));

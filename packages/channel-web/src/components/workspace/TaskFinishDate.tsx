@@ -44,15 +44,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 import { CalendarDays, CalendarPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Button as AxButton, IconButton, Tooltip } from '@project-ax/ui';
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-} from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
+import { Button as AxButton, Form, IconButton, Inline, Text, TextField, Tooltip } from '@project-ax/ui';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ROUTINE_FINISH_BY_LATEST } from '@ax/routines-contract';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
@@ -98,9 +90,7 @@ export function TaskFinishDate({
   onSaved: (finishBy: TaskFinishBy | null) => void;
 }) {
   const ids = useId();
-  const inputId = `${ids}-date`;
   const lineId = `${ids}-line`;
-  const helperId = `${ids}-helper`;
   const errorId = `${ids}-error`;
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
@@ -113,7 +103,7 @@ export function TaskFinishDate({
   const input = useRef<HTMLInputElement | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   // The closed view's kept refusal, there only while the task is gone or the session ended.
-  const stuckMessage = useRef<HTMLDivElement | null>(null);
+  const stuckMessage = useRef<HTMLParagraphElement | null>(null);
   const focusTrigger = useRef(false);
 
   // Opening focuses the field; closing hands focus to the button that replaces it. A save closes
@@ -234,7 +224,7 @@ export function TaskFinishDate({
               >
                 <CalendarDays data-icon="inline-start" aria-hidden="true" />
                 <span aria-hidden="true">{finishByShort(finishBy)}</span>
-                <span className="sr-only">Change finish date</span>
+                <Text inline visuallyHidden>Change finish date</Text>
               </Button>
             </ChipTip>
           )}
@@ -254,60 +244,50 @@ export function TaskFinishDate({
             if (saving) e.preventDefault();
           }}
         >
-          <form
-            ref={form}
-            // The browser's own "value must be later" bubble would stop Save and speak in its own words.
-            noValidate
-            onSubmit={(e) => {
-              e.preventDefault();
-              void save(value);
-            }}
-            onKeyDown={onKeyDown}
-          >
-            <FieldGroup>
-              <Field data-invalid={failure?.rule === true ? true : undefined}>
-                <FieldLabel htmlFor={inputId}>Finish by</FieldLabel>
-                <Input
-                  id={inputId}
-                  ref={input}
-                  type="date"
-                  min={today}
-                  max={ROUTINE_FINISH_BY_LATEST}
-                  value={value}
-                  readOnly={saving}
-                  className="w-auto self-start"
-                  aria-describedby={failure === null ? helperId : `${helperId} ${errorId}`}
-                  aria-invalid={failure?.rule === true ? true : undefined}
-                  onChange={(e) => {
-                    setValue(e.target.value);
-                    setFailure((f) => (f?.dead === true ? f : null));
-                  }}
-                />
-                <FieldDescription id={helperId}>
-                  {`${agentName} will tell you if the steps left won’t fit.`}
-                </FieldDescription>
-                {failure !== null && <FieldError id={errorId}>{failure.line}</FieldError>}
-              </Field>
-              <div className="flex flex-wrap items-center gap-3">
-                <AxButton type="submit" intent="secondary" busy={saving} disabled={dead}>
-                  Save
-                </AxButton>
-                {finishBy !== null && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    disabled={saving || dead}
-                    onClick={() => void save(null)}
-                  >
-                    Remove date
-                  </Button>
-                )}
-                <Button type="button" variant="ghost" disabled={saving} onClick={close}>
-                  Cancel
+          {/* The browser's own "value must be later" bubble would stop Save and speak in its own words. */}
+          <Form ref={form} noValidate onSubmit={() => void save(value)} onKeyDown={onKeyDown}>
+            {/* A date the host or the rule refused is the field's own problem; any other failure isn't the
+                date's fault, so it is said under the field without marking it invalid. */}
+            <TextField
+              label="Finish by"
+              ref={input}
+              type="date"
+              min={today}
+              max={ROUTINE_FINISH_BY_LATEST}
+              value={value}
+              readOnly={saving}
+              description={`${agentName} will tell you if the steps left won’t fit.`}
+              error={failure?.rule === true ? failure.line : undefined}
+              aria-describedby={failure !== null && !failure.rule ? errorId : undefined}
+              onChange={(next) => {
+                setValue(next);
+                setFailure((f) => (f?.dead === true ? f : null));
+              }}
+            />
+            {failure !== null && !failure.rule && (
+              <p id={errorId} role="alert" className="text-sm text-destructive">
+                {failure.line}
+              </p>
+            )}
+            <Inline gap="md" wrap>
+              <AxButton type="submit" intent="secondary" busy={saving} disabled={dead}>
+                Save
+              </AxButton>
+              {finishBy !== null && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={saving || dead}
+                  onClick={() => void save(null)}
+                >
+                  Remove date
                 </Button>
-              </div>
-            </FieldGroup>
-          </form>
+              )}
+              <Button type="button" variant="ghost" disabled={saving} onClick={close}>
+                Cancel
+              </Button>
+            </Inline>
+          </Form>
         </PopoverContent>
       </Popover>
       {/* The whole line, said as the chip's description and shown in its tooltip. */}
@@ -317,9 +297,9 @@ export function TaskFinishDate({
         </span>
       )}
       {stuck !== null && (
-        <FieldError id={errorId} ref={stuckMessage} tabIndex={-1} className="basis-full text-[13px]">
+        <p id={errorId} ref={stuckMessage} tabIndex={-1} role="alert" className="basis-full text-[13px] text-destructive">
           {stuck.line}
-        </FieldError>
+        </p>
       )}
     </>
   );

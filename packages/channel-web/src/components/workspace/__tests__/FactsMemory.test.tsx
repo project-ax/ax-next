@@ -1130,7 +1130,7 @@ describe('MemorySurface — settings manager (TASK-890)', () => {
     expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
       'Kind', 'What Quill remembers', 'Noted', 'Actions',
     ]);
-    expect(screen.getAllByRole('textbox', { name: 'Search memories' })).toHaveLength(1);
+    expect(screen.getAllByRole('searchbox', { name: 'Search memories' })).toHaveLength(1);
     expect(screen.getAllByRole('switch', { name: 'Show replaced memories' })).toHaveLength(1);
     const date = table.querySelector('time')!;
     expect(date.dateTime).toBe(when);

@@ -44,10 +44,8 @@
  * itself.
  */
 import { useState } from 'react';
-import { Card, InsetBlock, Notice, Stack, StatusBadge } from '@project-ax/ui';
+import { Card, InsetBlock, Notice, Stack, StatusBadge, TextArea } from '@project-ax/ui';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Textarea } from '@/components/ui/textarea';
 import { RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -383,7 +381,7 @@ export function ApprovalCard({
       <Dialog open={editing} onOpenChange={open => { if (!editBusy) setEditing(open); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Edit the draft</DialogTitle><DialogDescription>We’ll cancel the current draft and ask the agent to prepare this version. It will ask again before sending.</DialogDescription></DialogHeader>
-          <FieldGroup><Field><FieldLabel htmlFor={`draft-${d.id}`}>Draft</FieldLabel><Textarea id={`draft-${d.id}`} value={draft} maxLength={8000} onChange={e => setDraft(e.target.value)} rows={5} /></Field></FieldGroup>
+          <TextArea label="Draft" value={draft} maxLength={8000} onChange={setDraft} rows={5} />
           {editError && <Notice tone="danger">{editError}</Notice>}
           <DialogFooter><Button variant="outline" disabled={editBusy} onClick={() => setEditing(false)}>Cancel</Button><Button disabled={editBusy || !draft.trim()} onClick={() => {
             if (!onEdit) return;

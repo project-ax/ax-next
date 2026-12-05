@@ -55,16 +55,10 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type Ref } from 'react';
 import { RoutineReplyTextSchema } from '@ax/routines-contract';
 import { SendHorizontal } from 'lucide-react';
-import { Button as AxButton, IconButton } from '@project-ax/ui';
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-} from '@/components/ui/field';
+import { Button as AxButton, Form, IconButton, Inline, TextArea } from '@project-ax/ui';
+// The compact composer keeps its shadcn field parts until S7 (the composer carve-out).
+import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from '@/components/ui/input-group';
-import { Textarea } from '@/components/ui/textarea';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
 import { workspaceApi } from '@/lib/workspace-api';
 import { cn } from '@/lib/utils';
@@ -276,13 +270,7 @@ export function TaskReplyBox({
   };
 
   const form = compact ? (
-    <form
-      hidden={formHidden}
-      onSubmit={(e) => {
-        e.preventDefault();
-        void send();
-      }}
-    >
+    <Form hidden={formHidden} onSubmit={() => void send()}>
       <Field data-invalid={failure?.rule === true ? true : undefined} className="gap-1.5">
         <FieldLabel htmlFor={`${ids}-text`} className="sr-only">
           {label}
@@ -320,46 +308,41 @@ export function TaskReplyBox({
         {failure !== null && <FieldError id={errorId}>{failure.line}</FieldError>}
         {mode === 'reply' && receipt}
       </Field>
-    </form>
+    </Form>
   ) : (
-    <form
-      hidden={formHidden}
-      onSubmit={(e) => {
-        e.preventDefault();
-        void send();
-      }}
-    >
-      <FieldGroup>
-        <Field data-invalid={failure?.rule === true ? true : undefined}>
-          <FieldLabel htmlFor={`${ids}-text`}>{label}</FieldLabel>
-          <Textarea
-            id={`${ids}-text`}
-            ref={setTextarea}
-            rows={3}
-            value={text}
-            readOnly={sending}
-            aria-describedby={describedBy}
-            aria-invalid={failure?.rule === true ? true : undefined}
-            onChange={(e) => onChange(e.target.value)}
-            onKeyDown={onKeyDown}
-          />
-          <FieldDescription id={helperId}>{helperLine(agentName, enabled, canStart, mode)}</FieldDescription>
-          {failure !== null && <FieldError id={errorId}>{failure.line}</FieldError>}
-        </Field>
-        <div className="flex flex-wrap items-center gap-3">
-          <AxButton
-            ref={sendButton}
-            type="submit"
-            intent="secondary"
-            busy={sending}
-            disabled={text.trim() === ''}
-          >
-            Send
-          </AxButton>
-          {mode === 'reply' && receipt}
-        </div>
-      </FieldGroup>
-    </form>
+    <Form hidden={formHidden} onSubmit={() => void send()}>
+      {/* A reply the rule refuses is the box's own problem; a send that failed isn't the text's fault, so it
+          is said under the box without marking it invalid. */}
+      <TextArea
+        label={label}
+        ref={setTextarea}
+        rows={3}
+        value={text}
+        readOnly={sending}
+        description={helperLine(agentName, enabled, canStart, mode)}
+        error={failure?.rule === true ? failure.line : undefined}
+        aria-describedby={failure !== null && !failure.rule ? errorId : undefined}
+        onChange={onChange}
+        onKeyDown={onKeyDown}
+      />
+      {failure !== null && !failure.rule && (
+        <p id={errorId} role="alert" className="text-sm text-destructive">
+          {failure.line}
+        </p>
+      )}
+      <Inline gap="md" wrap>
+        <AxButton
+          ref={sendButton}
+          type="submit"
+          intent="secondary"
+          busy={sending}
+          disabled={text.trim() === ''}
+        >
+          Send
+        </AxButton>
+        {mode === 'reply' && receipt}
+      </Inline>
+    </Form>
   );
 
   return mode === 'reply' ? form : (

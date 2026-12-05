@@ -235,8 +235,8 @@ describe('batched task app updates (TASK-983)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^App updates:/ }));
   }
   function chooseRespond(label: string) {
-    fireEvent.keyDown(screen.getByRole('combobox', { name: 'React within' }), { key: 'ArrowDown' });
-    fireEvent.click(screen.getByRole('option', { name: label }));
+    const select = screen.getByRole('combobox', { name: 'React within' });
+    fireEvent.change(select, { target: { value: (within(select).getByRole('option', { name: label }) as HTMLOptionElement).value } });
   }
   it.each(['Stay on top', 'Get done'])('creates %s with a response time and waits for saved setup', async kind => {
     render(<RoutineEditor taskMode mode="create" agentId="a" agentName="Caveman" onSaved={vi.fn()} onCancel={vi.fn()} />);
@@ -259,7 +259,7 @@ describe('batched task app updates (TASK-983)', () => {
     await screen.findByDisplayValue('Nothing waits.');
     openUpdates();
     fireEvent.click(screen.getByRole('switch', { name: 'When another app sends an update' }));
-    expect(screen.getByRole('combobox', { name: 'React within' })).toHaveTextContent('5 min');
+    expect(screen.getByRole('combobox', { name: 'React within' })).toHaveDisplayValue('5 min');
     expect(screen.getByText('You’ll connect the app after you save.')).toBeVisible();
     chooseRespond('15 min');
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
@@ -285,9 +285,10 @@ describe('batched task app updates (TASK-983)', () => {
     await screen.findByDisplayValue('Nothing waits.');
     expect(screen.getByRole('button', { name: 'App updates: On, react within 10 min' })).toBeVisible();
     openUpdates();
-    fireEvent.keyDown(screen.getByRole('combobox', { name: 'React within' }), { key: 'ArrowDown' });
-    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['1 min', '5 min', '15 min', '60 min', '10 min']);
-    fireEvent.click(screen.getByRole('option', { name: '10 min' }));
+    const respond = screen.getByRole('combobox', { name: 'React within' });
+    expect(respond).toHaveDisplayValue('10 min');
+    expect(within(respond).getAllByRole('option').map(option => option.textContent)).toEqual(['1 min', '5 min', '15 min', '60 min', '10 min']);
+    chooseRespond('10 min');
     fireEvent.change(screen.getByLabelText('What should Caveman do?'), { target: { value: 'Check the queue.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ patch: { promptBody: 'Check the queue.' } })));
@@ -297,7 +298,7 @@ describe('batched task app updates (TASK-983)', () => {
     render(<RoutineEditor taskMode mode="edit" agentId="a" agentName="Caveman" routine={value} onSaved={vi.fn()} onCancel={vi.fn()} />);
     await screen.findByDisplayValue('Nothing waits.');
     openUpdates();
-    expect(screen.getByRole('combobox', { name: 'React within' })).toHaveTextContent('5 min');
+    expect(screen.getByRole('combobox', { name: 'React within' })).toHaveDisplayValue('5 min');
     expect(screen.getByText('Its address is under More options. Save the app’s signing secret on the task page.')).toBeVisible();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: 'More options' }));
