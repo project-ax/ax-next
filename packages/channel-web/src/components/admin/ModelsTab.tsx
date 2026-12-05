@@ -8,9 +8,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { FieldSet } from '@/components/ui/field';
 import { SettingsActions } from '../settings/SettingsLayout';
-import { AsyncState, Notice, Tabs } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, Fieldset, Notice, Tabs } from '@project-ax/ui';
 import {
   fetchCatalog,
   fetchImpact,
@@ -200,17 +199,17 @@ export function ModelsTab({ onOpenKeys }: { onOpenKeys?: () => void }) {
         onChange={setCategory}
         tabs={[
           { value: 'enabled', label: 'Enabled', panel: (
-            <FieldSet disabled={checking || saving || confirm !== null}>
+            <Fieldset legend="Enabled models" hideLegend disabled={checking || saving || confirm !== null}>
               <SelectedModelsPane
                 draft={current}
                 providers={providers}
                 onSetDefault={(ref) => setDraft((d) => setDefault(d ?? current, ref))}
                 onRemove={(ref) => setDraft((d) => removeModel(d ?? current, ref))}
               />
-            </FieldSet>
+            </Fieldset>
           ) },
           { value: 'catalog', label: 'Catalog', panel: (
-            <FieldSet disabled={checking || saving || confirm !== null}>
+            <Fieldset legend="Model catalog" hideLegend disabled={checking || saving || confirm !== null}>
               <ModelCatalogPane
                 providers={providers}
                 shown={filterProviders(providers, query)}
@@ -224,7 +223,7 @@ export function ModelsTab({ onOpenKeys }: { onOpenKeys?: () => void }) {
                 {...(onOpenKeys !== undefined ? { onOpenKeys } : {})}
                 nowMs={Date.now()}
               />
-            </FieldSet>
+            </Fieldset>
           ) },
         ]}
       />
@@ -240,16 +239,17 @@ export function ModelsTab({ onOpenKeys }: { onOpenKeys?: () => void }) {
 
       {dirty && <div className="sticky bottom-0 -mx-1 flex flex-wrap items-center justify-end gap-3 border-t border-border bg-background px-1 py-3">
         {dirty && <span className="mr-auto text-sm text-muted-foreground">Unsaved changes</span>}
-        <Button type="button" variant="outline" disabled={!dirty || saving || checking || confirm !== null} onClick={() => setDraft(draftOf(load.policy))}>
+        <AxButton disabled={!dirty || saving || checking || confirm !== null} onClick={() => setDraft(draftOf(load.policy))}>
           Cancel
-        </Button>
-        <Button
-          type="button"
-          disabled={!dirty || saving || checking || current.allowed.length === 0}
+        </AxButton>
+        <AxButton
+          intent="primary"
+          busy={saving || checking}
+          disabled={!dirty || current.allowed.length === 0}
           onClick={() => void onSave()}
         >
-          {saving || checking ? 'Saving…' : 'Save changes'}
-        </Button>
+          Save changes
+        </AxButton>
       </div>}
 
       <SaveImpactDialog

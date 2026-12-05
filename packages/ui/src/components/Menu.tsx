@@ -2,8 +2,8 @@ import * as RadixMenu from '@radix-ui/react-dropdown-menu';
 import { Check, ChevronRight, type LucideIcon } from 'lucide-react';
 import { Children, cloneElement, createContext, Fragment, isValidElement, useContext, useEffect, useId, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
-import { RemoveScroll } from 'react-remove-scroll';
 import { cx } from '../internal/cx.js';
+import { ScrollLock } from '../internal/scroll-lock.js';
 
 export interface MenuProps {
   /** A package Button or IconButton, or a component that forwards its props and ref to one <button>.
@@ -60,9 +60,13 @@ const CONTENT =
   'ax-z-50 ax-box-border ax-max-h-menu ax-max-w-narrow ax-overflow-y-auto ax-overflow-x-hidden ax-rounded-md ax-border ax-border-solid ax-border-line-border ' +
   'ax-bg-overlay ax-p-xs ax-shadow-overlay ax-font-sans ax-text-fg focus:ax-outline-none';
 // Radix moves focus to the highlighted item, so focus: is the highlight. aria-expanded: is an open submenu's trigger.
+// accent-soft, as shadcn's menus had: bg-muted is the overlay's own colour in dark (contrast.test checks). In dark that
+// fill differs from the overlay by hue alone, and forced colours repaint it away, so the highlighted item also carries an
+// inset ring (no other item has an outline: outline-none's transparent outline is drawn under forced colours).
 const ITEM =
   'ax-relative ax-box-border ax-flex ax-cursor-default ax-select-none ax-items-center ax-gap-sm ax-rounded-sm ax-px-sm ax-py-xs ' +
-  'ax-min-h-touch md:ax-min-h-control-sm ax-text-body ax-outline-none focus:ax-bg-muted aria-expanded:ax-bg-muted ' +
+  'ax-min-h-touch md:ax-min-h-control-sm ax-text-body focus:ax-bg-accent-soft aria-expanded:ax-bg-accent-soft ' +
+  'focus:ax-outline focus:ax-outline-2 focus:ax-outline-offset-inset focus:ax-outline-line-ring ' +
   'aria-disabled:ax-pointer-events-none aria-disabled:ax-opacity-50';
 const ITEM_TONE = { default: 'ax-text-fg', danger: 'ax-text-status-danger' } as const;
 // Every package-rendered string: isolated (bdi) and allowed to wrap.
@@ -83,20 +87,6 @@ const RecordAction = createContext<(action: () => void) => void>((action) => act
 function refusesToOpen(el: HTMLElement | null): boolean {
   if (el === null) return false;
   return el.getAttribute('aria-disabled') === 'true' || el.matches(':disabled');
-}
-
-// Menu is never modal (AXWM-3: a modal menu whose trigger unmounts leaves <body> unclickable), so Radix gives it no
-// scroll lock. Inside a modal Dialog (the phone drawer) the Dialog's lock then swallows the wheel and touch over the
-// portalled content. This lock, the newest while the menu is open, lets the content scroll and holds the page still, as a
-// modal menu did. It sets no pointer-events and no inline style: forwardProps puts its capture handlers and ref on the
-// content itself, the scroll container. A submenu needs no lock of its own: it sits inside the content in the React tree,
-// so its wheel and touch events reach these capture handlers too.
-function ScrollLock({ enabled, children }: { enabled: boolean; children: ReactElement }) {
-  return (
-    <RemoveScroll enabled={enabled} forwardProps allowPinchZoom>
-      {children}
-    </RemoveScroll>
-  );
 }
 
 // Dev-only, SSR-safe, once per mount (copies useNestingGuard). Radix positions against, and returns focus to, this node.

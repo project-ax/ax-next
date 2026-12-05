@@ -274,7 +274,9 @@ describe('routine list', () => {
     fireEvent.click(disclosure());
     expect(disclosure()).toBeDisabled();
     expect(disclosure()).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('button', { name: 'Starting…' })).toBeDisabled();
+    // Fire now keeps its name while it starts the run, and swallows presses.
+    expect(screen.getByRole('button', { name: 'Fire now' })).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('button', { name: 'Fire now' })).toHaveAttribute('aria-disabled', 'true');
     expect(routineApi.fireNow).toHaveBeenCalledTimes(1);
     vi.mocked(routineApi.list).mockResolvedValue({ routines: [{ ...row, revision: 'new-revision' }], unreadable: [] });
     view.rerender(<RoutinesList agentId="a" agentName="Caveman" refreshKey={1} onFired={fired} />);
@@ -287,7 +289,7 @@ describe('routine list', () => {
     expect(routineApi.list).toHaveBeenCalledTimes(1);
     expect(disclosure()).toHaveAttribute('aria-expanded', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Fire now' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Starting…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fire now' }));
     expect(routineApi.fireNow).toHaveBeenCalledTimes(2);
     expect(vi.mocked(routineApi.fireNow).mock.calls[1]).toEqual(
       vi.mocked(routineApi.fireNow).mock.calls[0],

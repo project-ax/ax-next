@@ -6,18 +6,14 @@
 import { useState } from 'react';
 import { Ellipsis } from 'lucide-react';
 import { ARTIFACT_TITLE_MAX } from '@ax/ipc-protocol/content-blocks';
-import { Notice } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { Form, FormActions, Notice, TextField } from '@project-ax/ui';
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
 import { copyLinkFrom } from '@/lib/copy-share-link';
 import { HttpError, logRequestFailure } from '@/lib/http';
 import { ConfirmAction, IconButton, Menu, MenuGroup, MenuItem, MenuRadioGroup, toast } from '@project-ax/ui';
@@ -169,39 +165,26 @@ export function ArtifactOwnerMenu({
             <DialogTitle>Rename artifact</DialogTitle>
             <DialogDescription>Give it a name that’s easy to find later.</DialogDescription>
           </DialogHeader>
-          <form
-            id="artifact-rename"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void rename();
-            }}
-          >
-            <FieldGroup>
-              <Field data-invalid={nameError !== null || undefined}>
-                <FieldLabel htmlFor="artifact-title">Name</FieldLabel>
-                <Input
-                  id="artifact-title"
-                  value={title}
-                  maxLength={ARTIFACT_TITLE_MAX}
-                  aria-invalid={nameError !== null || undefined}
-                  onChange={(e) => {
-                    setTitle(e.target.value);
-                    setNameError(null);
-                  }}
-                />
-                {nameError !== null && <FieldError>{nameError}</FieldError>}
-              </Field>
-            </FieldGroup>
-          </form>
+          <Form id="artifact-rename" onSubmit={() => void rename()}>
+            <TextField
+              label="Name"
+              value={title}
+              maxLength={ARTIFACT_TITLE_MAX}
+              error={nameError ?? undefined}
+              onChange={(next) => {
+                setTitle(next);
+                setNameError(null);
+              }}
+            />
+          </Form>
           {error !== null && <Notice tone="danger">{error}</Notice>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setPending(null)}>
-              Cancel
-            </Button>
-            <Button type="submit" form="artifact-rename" disabled={busy || title.trim() === ''}>
-              {busy ? 'Saving…' : 'Save'}
-            </Button>
-          </DialogFooter>
+          <FormActions
+            form="artifact-rename"
+            submitLabel="Save"
+            busy={busy}
+            disabled={title.trim() === ''}
+            onCancel={() => setPending(null)}
+          />
         </DialogContent>
       </Dialog>
       {confirm !== null && shown !== 'rename' && (

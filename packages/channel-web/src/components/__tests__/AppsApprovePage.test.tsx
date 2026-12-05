@@ -9,6 +9,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ApprovalPrompt } from '@ax/apps-bridge-contract';
+import { REWRITES_THE_SURFACE } from '@ax/core/surface-text';
 import { APP_NAMED_ITSELF, AppsApprovePage, ARM_DELAY_MS, TOOLS_ASKED, TOOLS_NEED_ALLOW } from '../AppsApprovePage';
 
 const APP = 'app_01JDZ8M5Q4X7RT3VKF0N2C9H6B';
@@ -94,10 +95,37 @@ describe('AppsApprovePage', () => {
     expect(screen.getByText('<b>x</b>')).toBeTruthy();
   });
 
+  it('the agent choice is a group named for the connector, whose name cannot reorder the sentence', async () => {
+    // A right-to-left override or an isolate in the connector's name must not
+    // reorder the consent sentence around it: the shared surface-text class
+    // turns each run of them into a space, so the name reads as plain words.
+    const hostile = '\u202Elin\u2066ear\u2069';
+    const agent = '\u202E<img src=x>'.padEnd(200, 'x');
+    fetchMock.mockResolvedValueOnce(
+      json(200, prompt({ connectorName: hostile, agents: [{ agentId: 'agt_1', displayName: agent }] })),
+    );
+    const { container } = render(<AppsApprovePage {...IDS} />);
+    const names: string[] = [];
+    const group = await screen.findByRole('radiogroup', {
+      name: (name) => {
+        names.push(name);
+        return name.startsWith('Use ');
+      },
+    });
+    const groupName = names.find((n) => n.startsWith('Use '));
+    expect(groupName).toBe('Use lin ear from');
+    expect(REWRITES_THE_SURFACE.test(groupName ?? '')).toBe(false);
+    // Each agent's name is its own isolated run, and text, never markup.
+    const radio = within(group).getByRole('radio', { name: agent });
+    expect(radio).toBeChecked();
+    expect(within(group).getByText(agent).tagName).toBe('BDI');
+    expect(container.querySelector('img')).toBeNull();
+  });
+
   it('one eligible agent is pre-selected; with several, Allow waits for a choice', async () => {
     fetchMock.mockResolvedValueOnce(json(200, prompt()));
     const one = render(<AppsApprovePage {...IDS} />);
-    expect((await screen.findByRole('radio', { name: 'Scout' })).getAttribute('aria-checked')).toBe('true');
+    expect(await screen.findByRole('radio', { name: 'Scout' })).toBeChecked();
     expect(allow().hasAttribute('disabled')).toBe(false);
     one.unmount();
 
@@ -114,7 +142,7 @@ describe('AppsApprovePage', () => {
     );
     render(<AppsApprovePage {...IDS} />);
     await screen.findByRole('radio', { name: 'Ranger' });
-    for (const r of screen.getAllByRole('radio')) expect(r.getAttribute('aria-checked')).toBe('false');
+    for (const r of screen.getAllByRole('radio')) expect(r).not.toBeChecked();
     expect(allow().hasAttribute('disabled')).toBe(true);
     fireEvent.click(screen.getByRole('radio', { name: 'Ranger' }));
     expect(allow().hasAttribute('disabled')).toBe(false);
@@ -127,13 +155,13 @@ describe('AppsApprovePage', () => {
     ];
     fetchMock.mockResolvedValueOnce(json(200, prompt({ agents: two, approvedAgentId: 'agt_2' })));
     const before = render(<AppsApprovePage {...IDS} />);
-    expect((await screen.findByRole('radio', { name: 'Ranger' })).getAttribute('aria-checked')).toBe('true');
+    expect(await screen.findByRole('radio', { name: 'Ranger' })).toBeChecked();
     before.unmount();
 
     fetchMock.mockResolvedValueOnce(json(200, prompt({ agents: two, approvedAgentId: 'agt_gone' })));
     render(<AppsApprovePage {...IDS} />);
     await screen.findByRole('radio', { name: 'Ranger' });
-    for (const r of screen.getAllByRole('radio')) expect(r.getAttribute('aria-checked')).toBe('false');
+    for (const r of screen.getAllByRole('radio')) expect(r).not.toBeChecked();
     expect(allow().hasAttribute('disabled')).toBe(true);
   });
 
@@ -154,6 +182,8 @@ describe('AppsApprovePage', () => {
     await screen.findByRole('radio', { name: 'Scout' });
     pastArmDelay();
     fireEvent.click(allow());
+    // While the yes is in flight the choice can't change under it.
+    expect(screen.getByRole('radio', { name: 'Scout' })).toBeDisabled();
     const done = await screen.findByText('Done. You can close this tab and go back to the app.');
     // The outcome is announced: it sits inside a status region.
     expect(done.closest('[role="status"]')).not.toBeNull();
@@ -204,7 +234,7 @@ describe('AppsApprovePage', () => {
     expect(
       await screen.findByText("That agent can't lend this connector. Pick one of your own agents that has it."),
     ).toBeTruthy();
-    expect((await screen.findByRole('radio', { name: 'Ranger' })).getAttribute('aria-checked')).toBe('true');
+    expect(await screen.findByRole('radio', { name: 'Ranger' })).toBeChecked();
     expect(screen.queryByRole('radio', { name: 'Scout' })).toBeNull();
   });
 
@@ -257,7 +287,7 @@ describe('AppsApprovePage', () => {
     const why = "That agent can't lend this connector. Pick one of your own agents that has it.";
     // The old card is still up, the reason is on it, and Allow can't be pressed.
     expect(await screen.findByText(why)).toBeTruthy();
-    expect(screen.getByRole('radio', { name: 'Scout' })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Scout' })).toBeDisabled();
     expect(allow().hasAttribute('disabled')).toBe(true);
     fireEvent.click(allow());
     expect(posts()).toHaveLength(1);
@@ -266,7 +296,8 @@ describe('AppsApprovePage', () => {
       answer(json(200, prompt({ agents: [{ agentId: 'agt_3', displayName: 'Ranger' }] })));
       await reread;
     });
-    expect((await screen.findByRole('radio', { name: 'Ranger' })).getAttribute('aria-checked')).toBe('true');
+    expect(await screen.findByRole('radio', { name: 'Ranger' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Ranger' })).toBeEnabled();
     expect(screen.getByText(why)).toBeTruthy();
     expect(allow().hasAttribute('disabled')).toBe(false);
   });

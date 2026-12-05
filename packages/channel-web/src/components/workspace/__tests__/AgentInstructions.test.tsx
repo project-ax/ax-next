@@ -50,7 +50,12 @@ describe('AgentInstructions', () => {
     // The page heads this section "Instructions" and says "Kept word for
     // word" once; the editor saying it again would be the same line twice.
     render(<AgentInstructions agentName="Quill" memory={read()} onSaveRules={vi.fn()} />);
-    expect(screen.queryByText('Instructions for Quill')).toBeNull();
+    // The words are the box's own (screen-reader-only) label, never a heading or a line of their own.
+    expect(screen.queryByRole('heading')).toBeNull();
+    const box = screen.getByRole('textbox', { name: 'Instructions for Quill' });
+    for (const said of screen.queryAllByText('Instructions for Quill')) {
+      expect(said.closest('label')?.htmlFor).toBe(box.id);
+    }
     expect(screen.queryByText(/Kept word for word/u)).toBeNull();
   });
 

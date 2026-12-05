@@ -26,7 +26,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import { Inline, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
+import { Button as AxButton, Inline, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   attachConnectionSkill,
@@ -119,9 +119,9 @@ export function SkillInstallConsentDialog({
             >
               Cancel
             </Button>
-            <Button onClick={() => void handleInstall()} disabled={installing}>
-              {installing ? 'Installing…' : agentName ? `Install for ${agentName}` : 'Install'}
-            </Button>
+            <AxButton intent="primary" busy={installing} onClick={() => void handleInstall()}>
+              {agentName ? `Install for ${agentName}` : 'Install'}
+            </AxButton>
           </Inline>
         </Stack>
       </DialogContent>

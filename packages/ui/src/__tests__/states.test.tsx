@@ -84,6 +84,30 @@ describe('Notice', () => {
   });
 });
 
+describe('Notice as a focus target', () => {
+  it('takes an id, a ref and tabIndex={-1} on its live region, so a form can focus and point at its message', () => {
+    let target: HTMLDivElement | null = null;
+    render(
+      <Notice tone="danger" id="form-problem" tabIndex={-1} ref={(el) => { target = el; }}>
+        Only a task can say when it’s going well.
+      </Notice>,
+    );
+    const alert = screen.getByRole('alert');
+    expect(alert.id).toBe('form-problem');
+    expect(alert.getAttribute('tabindex')).toBe('-1');
+    expect(target).toBe(alert);
+    (target as HTMLDivElement | null)?.focus();
+    expect(document.activeElement).toBe(alert);
+  });
+
+  it('adds no id or tabindex unless asked', () => {
+    render(<Notice tone="danger">Bad</Notice>);
+    const alert = screen.getByRole('alert');
+    expect(alert.hasAttribute('id')).toBe(false);
+    expect(alert.hasAttribute('tabindex')).toBe(false);
+  });
+});
+
 describe('Notice announce', () => {
   it('announce={false} renders no live role but keeps the content and the action', () => {
     const onClick = vi.fn();

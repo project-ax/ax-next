@@ -144,7 +144,7 @@ Use 9px control corners, 16px panel/composer corners, and 22px well corners. The
 
 **Buttons.** The shared `Button` default variant uses monochrome action tokens. `secondary` and `outline` are subtly raised. `send` uses the dedicated violet fill. Preserve visible focus rings and disabled behavior.
 
-**Cards and fields.** `Card` uses the raised surface with panel corners and shadow. `Input` and `Textarea` use the card surface and input edge. Compose forms with existing shadcn field primitives.
+**Cards and fields.** `Card` uses the raised surface with panel corners and shadow. Fields come from `@project-ax/ui` (`TextField`, `TextArea`, `Select`, `Combobox`, `Checkbox`, `Switch`, `RadioGroup`, `Fieldset`, `Form`, `FormActions`); each takes a required `label`.
 
 **Navigation.** Every navigation row is `NavItem` from `@project-ax/ui`: one selected style (`aria-current`, accent-soft fill), in the column, the icon rail and the drawer. Section labels come from `NavSection`. Existing unread/status marks keep their semantics.
 

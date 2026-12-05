@@ -677,6 +677,22 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
       expect(save).toBeDisabled();
     });
 
+    it('Save limits keeps its name and says it is busy while it saves', async () => {
+      let release: (r: Response) => void = () => {};
+      handler = (call) =>
+        call.method === 'PUT' && call.path === '/admin/storage/limits'
+          ? new Promise<Response>((resolve) => (release = resolve))
+          : defaultHandler(call);
+      await renderAdmin();
+      fireEvent.change(screen.getByLabelText(limitLabel), { target: { value: '2048' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Save limits' })).toHaveAttribute('aria-busy', 'true'),
+      );
+      release(json(200, { limits: { limitMb: 2048, warnPercent: 80 } }));
+      await waitFor(() => expect(showToast).toHaveBeenCalled());
+    });
+
     it('saves only what changed, tells the admin, and refreshes every number on screen', async () => {
       respondToSave({ limitMb: 2048, warnPercent: 80 });
       await renderAdmin();
@@ -743,7 +759,6 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
         fireEvent.change(input, { target: { value: bad } });
 
         expect(input).toHaveAttribute('aria-invalid', 'true');
-        expect(input.closest('[data-slot="field"]')).toHaveAttribute('data-invalid', 'true');
         expect(
           screen.getByText('Enter a whole number of MB between 64 and 10,485,760.'),
         ).toBeInTheDocument();
@@ -776,9 +791,9 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
       await renderAdmin();
       const input = screen.getByLabelText(limitLabel);
       fireEvent.change(input, { target: { value: '5' } });
-      const error = screen.getByText('Enter a whole number of MB between 64 and 10,485,760.');
-      expect(error.id).not.toBe('');
-      expect(input.getAttribute('aria-describedby') ?? '').toContain(error.id);
+      expect(input).toHaveAccessibleDescription(
+        expect.stringContaining('Enter a whole number of MB between 64 and 10,485,760.'),
+      );
     });
 
     describe.each([

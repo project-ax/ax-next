@@ -561,6 +561,22 @@ describe('AgentForm — tool picker (TASK-1214)', () => {
     );
   });
 
+  it('Save keeps its name and says it is busy while it saves, and Cancel waits for it', async () => {
+    let finish: (agent: AdminAgent) => void = () => {};
+    vi.mocked(createAgent).mockReturnValue(new Promise<AdminAgent>((resolve) => (finish = resolve)));
+    await openNew('Fern');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Routines' }));
+    await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>('Model').value).not.toBe(''));
+    save();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-busy', 'true'));
+    // Cancel is off while the save is in flight: the form stays open.
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('heading', { name: 'New agent' })).toBeInTheDocument();
+    finish(AGENT);
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'New agent' })).toBeNull());
+  });
+
   it('an existing explicit list loads ticked and saves back unchanged', async () => {
     const FERN: AdminAgent = {
       ...AGENT,
@@ -809,7 +825,7 @@ describe('AgentForm — model policy (Default, moved notice, PATCH body)', () =>
     vi.mocked(getAgentIdentity).mockResolvedValue({ identity: '', soul: '' });
   });
 
-  const modelSelect = () => document.querySelector<HTMLSelectElement>('#agent-model')!;
+  const modelSelect = () => screen.getByLabelText<HTMLSelectElement>('Model');
 
   it("pre-selects the admin's Default for a NEW agent (not just the first option)", async () => {
     vi.mocked(listAgentModelOptions).mockResolvedValue({

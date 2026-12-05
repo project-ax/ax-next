@@ -36,13 +36,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, Search } from 'lucide-react';
-import { AsyncState, Button as AxButton, Card, EmptyState, List, ListRow, Notice, Text } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, Card, EmptyState, List, ListRow, Notice, Text, TextField } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from '@/components/ui/input-group';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import {
   addActionFor,
@@ -315,18 +310,15 @@ export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
         Pick one your workspace offers. If it needs a sign-in or a key, we add it to {name}{' '}
         once that’s done.
       </p>
-      <InputGroup className="mt-4">
-        <InputGroupAddon>
-          <Search aria-hidden="true" />
-        </InputGroupAddon>
-        <InputGroupInput
-          type="search"
-          placeholder="Search connectors"
-          aria-label="Search connectors"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </InputGroup>
+      <TextField
+        type="search"
+        icon={Search}
+        label="Search connectors"
+        hideLabel
+        placeholder="Search connectors"
+        value={query}
+        onChange={setQuery}
+      />
       <h4 className="mb-2.5 mt-5 flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
         Available
         {load === 'ok' && <span className="tabular-nums">{shown.length}</span>}

@@ -89,7 +89,7 @@ function renderDialog(
 
 async function pickCarol(dialog: HTMLElement) {
   fireEvent.click(within(dialog).getByRole('combobox', { name: SHARING_COPY.picker.fieldLabel }));
-  fireEvent.change(screen.getByPlaceholderText(SHARING_COPY.picker.placeholder), {
+  fireEvent.change(screen.getByRole('combobox', { name: SHARING_COPY.picker.placeholder }), {
     target: { value: 'Ca' },
   });
   fireEvent.click(await screen.findByRole('option', { name: 'Carol' }, { timeout: 10_000 }));
@@ -260,7 +260,7 @@ describe('AudienceDialog at the people cap', () => {
     const field = screen.getByRole('combobox', { name: SHARING_COPY.picker.fieldLabel });
     expect((field as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(field);
-    const input = screen.getByPlaceholderText(SHARING_COPY.picker.placeholder) as HTMLInputElement;
+    const input = screen.getByRole('combobox', { name: SHARING_COPY.picker.placeholder }) as HTMLInputElement;
     expect(input.disabled).toBe(true);
     fireEvent.click(screen.getByText(SHARING_COPY.picker.everyoneOption));
     expect(screen.getByText(SHARING_COPY.audience.everyone)).toBeTruthy();

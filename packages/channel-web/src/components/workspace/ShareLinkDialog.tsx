@@ -12,8 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
+import { TextField } from '@project-ax/ui';
 
 export function ShareLinkDialog({ url, onClose }: { url: string | null; onClose(): void }) {
   const input = useRef<HTMLInputElement>(null);
@@ -39,18 +38,13 @@ export function ShareLinkDialog({ url, onClose }: { url: string | null; onClose(
           <DialogTitle>Here’s the link</DialogTitle>
           <DialogDescription>Your browser wouldn’t let us copy it — here’s the link to copy yourself.</DialogDescription>
         </DialogHeader>
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="artifact-share-link">Link</FieldLabel>
-            <Input
-              ref={input}
-              id="artifact-share-link"
-              readOnly
-              value={url ?? ''}
-              onFocus={(e) => e.currentTarget.select()}
-            />
-          </Field>
-        </FieldGroup>
+        <TextField
+          ref={input}
+          label="Link"
+          readOnly
+          value={url ?? ''}
+          onFocus={(e) => e.currentTarget.select()}
+        />
         <DialogFooter>
           <Button type="button" onClick={onClose}>
             Done

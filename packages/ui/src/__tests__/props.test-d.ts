@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
-import { Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable } from '../index.js';
+import { Copy, Plus } from 'lucide-react';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -83,6 +83,9 @@ describe('props', () => {
     const n1: P<typeof Notice> = { tone: 'info', className: 'x' };
     // @ts-expect-error error is not a tone (use danger)
     const n2: P<typeof Notice> = { tone: 'error' };
+    // @ts-expect-error a notice is focusable by code only, never a tab stop
+    const n3: P<typeof Notice> = { tone: 'danger', tabIndex: 0 };
+    const n4: P<typeof Notice> = { tone: 'danger', id: 'form-problem', tabIndex: -1 };
     // @ts-expect-error className is not a prop
     const sm1: P<typeof StatusMark> = { tone: 'info', className: 'x' };
     // @ts-expect-error not a tone
@@ -188,7 +191,7 @@ describe('props', () => {
     ];
     void [ft1, ft2, ft3, ft4, ft5, ftOk];
     void [l1, l2, l3, lr1, lr2, lr3, lr4, lr5, lr6, lr7, lr8, lr9, lr10, lrOk];
-    void [ts1, ts2, ts3, av1, av2, av3, kv1, kv2, cd1, cd2, ib4, ib5, sm1, sm2, sb1, sb2, sb3, b1, b2, b3, ib1, ib2, ib3, ibs, iba, tt1, tt2, tt3, tt4, tt5, n1, n2, e1, a1, a2, c1, c2, c3, c4, c5, c6, c7, ok1, ok2];
+    void [ts1, ts2, ts3, av1, av2, av3, kv1, kv2, cd1, cd2, ib4, ib5, sm1, sm2, sb1, sb2, sb3, b1, b2, b3, ib1, ib2, ib3, ibs, iba, tt1, tt2, tt3, tt4, tt5, n1, n2, n3, n4, e1, a1, a2, c1, c2, c3, c4, c5, c6, c7, ok1, ok2];
     void [bad, i1, i2, i3, i4, g1, g2, g3, g4, d1, d2, d3, t1, t2, t3, t4, h1, h2, h3];
   });
 });
@@ -448,5 +451,267 @@ describe('nav props', () => {
       { ...item, onSelect: (event) => void event.currentTarget.focus() },
     ];
     void [ni1, ni2, ni3, ni4, ni5, ni6, ni7, niOk];
+  });
+});
+
+describe('field props', () => {
+  it('TextField takes no className, style or as; needs a label; type is a text-like input type', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const field = { label: 'Name' } as const;
+    // @ts-expect-error label is required: it names the control
+    const t1: P<typeof TextField> = { placeholder: 'Name' };
+    // @ts-expect-error className is not a prop
+    const t2: P<typeof TextField> = { ...field, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const t3: P<typeof TextField> = { ...field, style: {} };
+    // @ts-expect-error as is not a prop
+    const t4: P<typeof TextField> = { ...field, as: 'textarea' };
+    // @ts-expect-error a color picker is not a text field
+    const t5: P<typeof TextField> = { ...field, type: 'color' };
+    // @ts-expect-error onChange gets the value first, not the event
+    const t6: P<typeof TextField> = { ...field, onChange: (e: { target: unknown }) => void e };
+    // @ts-expect-error an action needs a label: it is an icon-only button
+    const t7: P<typeof TextField> = { ...field, action: { icon: Copy } };
+    const tOk: P<typeof TextField>[] = [
+      field,
+      { ...field, hideLabel: true, type: 'search', icon: Copy, action: { label: 'Copy', icon: Copy, onClick: () => {}, type: 'submit', disabled: true } },
+      // A caller may compute these: undefined means none.
+      { ...field, description: undefined, error: undefined, 'aria-describedby': undefined },
+      { ...field, invalid: true, code: true, onChange: (value: string) => void value },
+    ];
+    void [t1, t2, t3, t4, t5, t6, t7, tOk];
+  });
+
+  it('TextArea takes no className, style or as; needs a label', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const area = { label: 'Notes' } as const;
+    // @ts-expect-error label is required: it names the control
+    const a1: P<typeof TextArea> = { rows: 4 };
+    // @ts-expect-error className is not a prop
+    const a2: P<typeof TextArea> = { ...area, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const a3: P<typeof TextArea> = { ...area, style: {} };
+    // @ts-expect-error as is not a prop
+    const a4: P<typeof TextArea> = { ...area, as: 'input' };
+    // @ts-expect-error a text area has no type
+    const a5: P<typeof TextArea> = { ...area, type: 'text' };
+    const aOk: P<typeof TextArea>[] = [area, { ...area, rows: 8, code: true, description: undefined, error: 'Too long.', invalid: true }];
+    void [a1, a2, a3, a4, a5, aOk];
+  });
+
+  it('Select takes no className, style or as; needs a label, a value, onChange and options', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const select = { label: 'Model', value: '', onChange: (value: string) => void value, options: [{ value: 'a', label: 'A' }] } as const;
+    const { label: _label, ...unlabelled } = select;
+    // @ts-expect-error label is required: it names the control
+    const s1: P<typeof Select> = unlabelled;
+    // @ts-expect-error className is not a prop
+    const s2: P<typeof Select> = { ...select, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const s3: P<typeof Select> = { ...select, style: {} };
+    // @ts-expect-error as is not a prop
+    const s4: P<typeof Select> = { ...select, as: 'input' };
+    // @ts-expect-error onChange gets the value, not the event
+    const s5: P<typeof Select> = { ...select, onChange: (e: { target: unknown }) => void e };
+    // @ts-expect-error a select is controlled: value is required
+    const s6: P<typeof Select> = { label: 'Model', onChange: select.onChange, options: select.options };
+    // @ts-expect-error an option needs a label
+    const s7: P<typeof Select> = { ...select, options: [{ value: 'a' }] };
+    const sOk: P<typeof Select>[] = [
+      select,
+      { ...select, placeholder: 'Choose a model', name: 'model', required: true, disabled: true, autoFocus: true },
+      { ...select, options: [{ value: 'a', label: 'A', disabled: true }], description: 'Used for new chats.', error: 'Pick one.' },
+    ];
+    void [s1, s2, s3, s4, s5, s6, s7, sOk];
+  });
+
+  it('every field takes computed base props: undefined means not set', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const cond = Math.random() > 0.5;
+    const computed = {
+      label: 'Name',
+      id: cond ? 'routine-name' : undefined,
+      hideLabel: cond ? true : undefined,
+      invalid: cond ? true : undefined,
+    };
+    const select = { value: '', onChange: (value: string) => void value, options: [] } as const;
+    const ok: [P<typeof TextField>, P<typeof TextArea>, P<typeof Select>, P<typeof Select>] = [
+      computed,
+      computed,
+      { ...computed, ...select },
+      { label: 'Model', invalid: undefined, hideLabel: undefined, id: undefined, ...select },
+    ];
+    void ok;
+  });
+
+  it('Checkbox and Switch take no className, style or as; need a label, checked and onChange(checked)', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const box = { label: 'Remember me', checked: false, onChange: (checked: boolean) => void checked } as const;
+    // @ts-expect-error label is required: it names the control
+    const c1: P<typeof Checkbox> = { checked: false, onChange: box.onChange };
+    // @ts-expect-error className is not a prop
+    const c2: P<typeof Checkbox> = { ...box, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const c3: P<typeof Checkbox> = { ...box, style: {} };
+    // @ts-expect-error as is not a prop
+    const c4: P<typeof Checkbox> = { ...box, as: 'button' };
+    // @ts-expect-error onChange gets the checked state, not the event
+    const c5: P<typeof Checkbox> = { ...box, onChange: (e: { target: unknown }) => void e };
+    // @ts-expect-error controlled: checked is required
+    const c6: P<typeof Checkbox> = { label: 'Remember me', onChange: box.onChange };
+    // @ts-expect-error className is not a prop
+    const w1: P<typeof Switch> = { ...box, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const w2: P<typeof Switch> = { ...box, style: {} };
+    // @ts-expect-error as is not a prop
+    const w3: P<typeof Switch> = { ...box, as: 'button' };
+    // @ts-expect-error label is required: it names the control
+    const w4: P<typeof Switch> = { checked: true, onChange: box.onChange };
+    const ok: [P<typeof Checkbox>, P<typeof Switch>, P<typeof Switch>] = [
+      { ...box, busy: true, disabled: false, name: 'remember', hideLabel: true },
+      { ...box, description: undefined, error: undefined, invalid: undefined, id: undefined, 'aria-describedby': 'x' },
+      { ...box, description: 'Only on weekdays.', error: 'Pick a day.' },
+    ];
+    void [c1, c2, c3, c4, c5, c6, w1, w2, w3, w4, ok];
+  });
+
+  it('RadioGroup takes no className, style, as or id; needs a label; appearance is list or segmented; onChange gets a value', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    type Kind = 'once' | 'schedule';
+    const group = {
+      label: 'Kind of task',
+      value: 'once' as Kind | null,
+      onChange: (value: Kind) => void value,
+      options: [
+        { value: 'once', label: 'Once' },
+        { value: 'schedule', label: 'On a schedule', icon: Plus, description: 'Every hour.', disabled: true },
+      ] as const,
+    };
+    const { label: _label, ...unlabelled } = group;
+    // @ts-expect-error label is required: it names the group
+    const r1: P<typeof RadioGroup<Kind>> = unlabelled;
+    // @ts-expect-error appearance is list or segmented
+    const r2: P<typeof RadioGroup<Kind>> = { ...group, appearance: 'pills' };
+    // @ts-expect-error className is not a prop
+    const r3: P<typeof RadioGroup<Kind>> = { ...group, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const r4: P<typeof RadioGroup<Kind>> = { ...group, style: {} };
+    // @ts-expect-error as is not a prop
+    const r5: P<typeof RadioGroup<Kind>> = { ...group, as: 'div' };
+    // @ts-expect-error a group has no single control id
+    const r6: P<typeof RadioGroup<Kind>> = { ...group, id: 'kind' };
+    // @ts-expect-error an option's value must be one of the group's values
+    const r7: P<typeof RadioGroup<Kind>> = { ...group, options: [{ value: 'webhook', label: 'Webhook' }] };
+    // @ts-expect-error onChange gets a value, not the event
+    const r8: P<typeof RadioGroup<Kind>> = { ...group, onChange: (e: { target: unknown }) => void e };
+    const rOk: P<typeof RadioGroup<Kind>>[] = [
+      group,
+      { ...group, value: null, appearance: 'segmented', disabled: true, required: true, name: 'kind', hideLabel: true },
+      { ...group, description: undefined, error: 'Pick one.', invalid: true, onKeyDown: (e) => void e.key },
+    ];
+    void [r1, r2, r3, r4, r5, r6, r7, r8, rOk];
+  });
+
+  it('Fieldset takes no className, style or as; needs a legend and children', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const set = { legend: 'When to run', children: 'x' } as const;
+    // @ts-expect-error legend is required: it names the group
+    const f1: P<typeof Fieldset> = { children: 'x' };
+    // @ts-expect-error className is not a prop
+    const f2: P<typeof Fieldset> = { ...set, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const f3: P<typeof Fieldset> = { ...set, style: {} };
+    // @ts-expect-error as is not a prop
+    const f4: P<typeof Fieldset> = { ...set, as: 'div' };
+    const fOk: P<typeof Fieldset>[] = [set, { ...set, hideLegend: true, description: undefined, error: undefined, disabled: true }];
+    void [f1, f2, f3, f4, fOk];
+  });
+
+  it('Form and FormActions take no className, style or as; FormActions needs a submitLabel', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const form = { onSubmit: () => {}, children: 'x' } as const;
+    // @ts-expect-error onSubmit is required: a Form always handles its submit
+    const fm1: P<typeof Form> = { children: 'x' };
+    // @ts-expect-error className is not a prop
+    const fm2: P<typeof Form> = { ...form, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const fm3: P<typeof Form> = { ...form, style: {} };
+    // @ts-expect-error as is not a prop
+    const fm4: P<typeof Form> = { ...form, as: 'div' };
+    // @ts-expect-error action is not a prop: a Form never navigates
+    const fm5: P<typeof Form> = { ...form, action: '/save' };
+    const fmOk: P<typeof Form>[] = [
+      form,
+      { ...form, id: 'f', noValidate: true, hidden: true, onKeyDown: (e) => void e.key, onSubmit: (e) => void e.currentTarget },
+    ];
+    const actions = { submitLabel: 'Save' } as const;
+    // @ts-expect-error submitLabel is required
+    const fa1: P<typeof FormActions> = { onCancel: () => {} };
+    // @ts-expect-error className is not a prop
+    const fa2: P<typeof FormActions> = { ...actions, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const fa3: P<typeof FormActions> = { ...actions, style: {} };
+    // @ts-expect-error as is not a prop
+    const fa4: P<typeof FormActions> = { ...actions, as: 'footer' };
+    // @ts-expect-error the actions are fixed: no extra buttons
+    const fa5: P<typeof FormActions> = { ...actions, children: 'x' };
+    // @ts-expect-error intent is primary or danger only
+    const fa6: P<typeof FormActions> = { ...actions, intent: 'secondary' };
+    const faOk: P<typeof FormActions>[] = [
+      actions,
+      { ...actions, busy: true, disabled: true, onCancel: () => {}, form: 'f' },
+      { ...actions, intent: 'danger' },
+      { ...actions, intent: 'primary' },
+      { ...actions, intent: undefined },
+    ];
+    void [fm1, fm2, fm3, fm4, fm5, fmOk, fa1, fa2, fa3, fa4, fa5, fa6, faOk];
+  });
+
+  it('Combobox takes no className, style or as; needs a searchLabel and an emptyText; custom may return null', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    const box = {
+      label: 'Model',
+      value: null as string | null,
+      onChange: (value: string) => void value,
+      placeholder: '— Select a model —',
+      searchLabel: 'Search models',
+      emptyText: 'No model matches.',
+      options: [{ value: 'a', label: 'A', description: 'Anthropic' }],
+    };
+    const { searchLabel: _s, ...noSearchLabel } = box;
+    const { emptyText: _e, ...noEmptyText } = box;
+    // @ts-expect-error searchLabel is required: it names the search box
+    const cb1: P<typeof Combobox> = noSearchLabel;
+    // @ts-expect-error emptyText is required
+    const cb2: P<typeof Combobox> = noEmptyText;
+    // @ts-expect-error className is not a prop
+    const cb3: P<typeof Combobox> = { ...box, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const cb4: P<typeof Combobox> = { ...box, style: {} };
+    // @ts-expect-error as is not a prop
+    const cb5: P<typeof Combobox> = { ...box, as: 'div' };
+    // @ts-expect-error onChange gets the value, not the event
+    const cb6: P<typeof Combobox> = { ...box, onChange: (e: { target: unknown }) => void e };
+    // @ts-expect-error a group needs a label (its heading)
+    const cb7: P<typeof Combobox> = { ...box, options: [{ options: box.options }] };
+    // @ts-expect-error custom returns the choice's label (or null), not a node
+    const cb8: P<typeof Combobox> = { ...box, custom: () => createElement('b') };
+    const cbOk: P<typeof Combobox>[] = [
+      box,
+      { ...box, value: 'a', options: [{ label: 'Anthropic', options: box.options }], disabled: true, hideLabel: true },
+      {
+        ...box,
+        custom: (q) => (q === 'x' ? null : `Add “${q}”`),
+        onQueryChange: (q) => void q,
+        notice: undefined,
+        searchMaxLength: 64,
+        searchDisabled: true,
+        description: undefined,
+        error: 'Pick one.',
+        invalid: undefined,
+        id: undefined,
+      },
+    ];
+    void [cb1, cb2, cb3, cb4, cb5, cb6, cb7, cb8, cbOk];
   });
 });

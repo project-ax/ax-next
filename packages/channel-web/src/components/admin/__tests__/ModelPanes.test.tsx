@@ -60,14 +60,15 @@ describe('ModelCatalogPane', () => {
   it('lists every model grouped by provider, with a live count', () => {
     render(<Harness />);
     expect(screen.getByText('4 models')).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ })).toBeInTheDocument();
+    // The raw ref describes its box: two providers' same-named models stay apart.
+    expect(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ })).toHaveAccessibleDescription(OPUS);
     expect(screen.getByRole('button', { name: /Anthropic/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /OpenRouter/ })).toBeInTheDocument();
   });
 
   it('filters on every keystroke (no waiting), narrows as words are typed, and widens when they are deleted', () => {
     render(<Harness />);
-    const box = screen.getByRole('textbox', { name: 'Search models' });
+    const box = screen.getByRole('searchbox', { name: 'Search models' });
     // One keystroke is enough to filter: "k" appears in Kimi K3 and Grok only.
     fireEvent.change(box, { target: { value: 'k' } });
     expect(screen.getByText('2 of 4 models')).toBeInTheDocument();
@@ -83,7 +84,7 @@ describe('ModelCatalogPane', () => {
 
   it('says so plainly when nothing matches', () => {
     render(<Harness />);
-    fireEvent.change(screen.getByRole('textbox', { name: 'Search models' }), { target: { value: 'zzz' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), { target: { value: 'zzz' } });
     expect(screen.getByText('0 of 4 models')).toBeInTheDocument();
     expect(screen.getByText(/No models match/)).toBeInTheDocument();
   });
@@ -98,7 +99,7 @@ describe('ModelCatalogPane', () => {
   it('offers "Select all N shown" only while searching, and it selects every match', () => {
     render(<Harness />);
     expect(screen.queryByRole('button', { name: /Select all/ })).toBeNull();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Search models' }), { target: { value: 'openrouter' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), { target: { value: 'openrouter' } });
     fireEvent.click(screen.getByRole('button', { name: 'Select all 2 shown' }));
     expect(screen.getByRole('heading', { name: 'Available to users (3)' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Kimi K3' })).toBeInTheDocument();
@@ -109,7 +110,7 @@ describe('ModelCatalogPane', () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: /OpenRouter/ })); // collapse
     expect(screen.queryByRole('checkbox', { name: /Kimi K3/ })).toBeNull();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Search models' }), { target: { value: 'kimi' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), { target: { value: 'kimi' } });
     expect(screen.getByRole('checkbox', { name: /Kimi K3/ })).toBeInTheDocument();
   });
 

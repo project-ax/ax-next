@@ -61,6 +61,27 @@ describe('SkillInstallConsentDialog', () => {
     });
   });
 
+  it('Install keeps its name while it installs, Cancel waits, and a second press sends nothing', async () => {
+    mockAttach.mockReturnValue(new Promise(() => {}));
+    render(
+      <SkillInstallConsentDialog
+        skill={SKILL_NO_CONNECTORS}
+        agentId="a1"
+        agentName="Quill"
+        open
+        onOpenChange={() => {}}
+        onInstalled={() => {}}
+      />,
+    );
+    const install = await screen.findByRole('button', { name: 'Install for Quill' });
+    fireEvent.click(install);
+    await waitFor(() => expect(install).toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByRole('button', { name: 'Install for Quill' })).toBe(install);
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    fireEvent.click(install);
+    expect(mockAttach).toHaveBeenCalledTimes(1);
+  });
+
   it('surfaces an install error and does not call onInstalled', async () => {
     mockAttach.mockRejectedValue(new Error('attach: 404'));
     const onInstalled = vi.fn();

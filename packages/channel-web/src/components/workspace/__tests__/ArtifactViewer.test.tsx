@@ -334,11 +334,31 @@ describe('ArtifactViewer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/That name won’t work/)).toBeTruthy();
     expect(input.getAttribute('aria-invalid')).toBe('true');
+    // The field's own error describes it.
+    expect(input).toHaveAccessibleDescription(expect.stringContaining('That name won’t work'));
 
     api.renameArtifact.mockResolvedValueOnce(detail({ title: 'Pipeline' }));
     fireEvent.change(input, { target: { value: 'Pipeline' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.renameArtifact).toHaveBeenLastCalledWith('art-1', 'Pipeline'));
+    expect(await screen.findByRole('heading', { name: 'Pipeline' })).toBeTruthy();
+  });
+
+  it('Rename’s Save keeps its name while it saves, and a second press sends nothing', async () => {
+    let release: (d: ReturnType<typeof detail>) => void = () => {};
+    api.renameArtifact.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+    renderViewer();
+    await screen.findByTitle('Deal tracker');
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename…' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'Pipeline' } });
+    const save = screen.getByRole('button', { name: 'Save' });
+    fireEvent.click(save);
+    await waitFor(() => expect(save).toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByRole('button', { name: 'Save' })).toBe(save);
+    fireEvent.click(save);
+    expect(api.renameArtifact).toHaveBeenCalledTimes(1);
+    release(detail({ title: 'Pipeline' }));
     expect(await screen.findByRole('heading', { name: 'Pipeline' })).toBeTruthy();
   });
 

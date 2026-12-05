@@ -49,7 +49,7 @@ describe('AgentToolPicker', () => {
   it('unticking a full area removes only that area’s tools', () => {
     const onChange = setup({ selected: [...ROUTINES, 'Bash', 'routines'] });
     const box = screen.getByRole('checkbox', { name: 'Routines' });
-    expect(box.getAttribute('data-state')).toBe('checked');
+    expect(box).toBeChecked();
     fireEvent.click(box);
     expect(onChange).toHaveBeenCalledWith(['Bash', 'routines']);
   });
@@ -57,9 +57,7 @@ describe('AgentToolPicker', () => {
   it('a partly picked area shows how many, and its box is unchecked', () => {
     setup({ selected: ROUTINES.slice(0, 5) });
     expect(screen.getByText('5 of 6 picked')).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: 'Routines' }).getAttribute('data-state')).toBe(
-      'unchecked',
-    );
+    expect(screen.getByRole('checkbox', { name: 'Routines' })).not.toBeChecked();
   });
 
   it('a tool box toggles one name', () => {

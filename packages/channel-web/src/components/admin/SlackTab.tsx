@@ -45,7 +45,24 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { MessageSquare } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { AsyncState, Button as AxButton, Card, ConfirmAction, EmptyState, Heading, Inline, KeyValueList, Notice, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
+import {
+  AsyncState,
+  Button as AxButton,
+  Card,
+  ConfirmAction,
+  EmptyState,
+  Form,
+  FormActions,
+  Heading,
+  Inline,
+  KeyValueList,
+  Notice,
+  Stack,
+  StatusBadge,
+  Text,
+  TextField,
+  Timestamp,
+} from '@project-ax/ui';
 import {
   Dialog,
   DialogContent,
@@ -54,8 +71,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
 import { SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
 import { SlackBotRequests } from '@/components/admin/SlackBotRequests';
 import { SlackBotsCard } from './SlackBotsCard';
@@ -287,7 +302,7 @@ function ConnectForm({ defaultBotName, onChanged }: { defaultBotName: string; on
   const nameError = fieldError('botName');
 
   return (
-    <form onSubmit={(e) => void submit(e)}>
+    <Form onSubmit={(e) => void submit(e)}>
       <Card>
         <Stack gap="lg">
         <Stack gap="xs">
@@ -306,7 +321,7 @@ function ConnectForm({ defaultBotName, onChanged }: { defaultBotName: string; on
               <strong>Allow</strong> it.
             </li>
           </ol>
-          <FieldGroup>
+          <Stack gap="md">
             <TokenField
               id="slack-access-token"
               label="Access token"
@@ -323,20 +338,16 @@ function ConnectForm({ defaultBotName, onChanged }: { defaultBotName: string; on
               error={fieldError('refreshToken')}
               disabled={busy}
             />
-            <Field data-invalid={nameError !== null || undefined}>
-              <FieldLabel htmlFor="slack-bot-name">Bot name</FieldLabel>
-              <Input
-                id="slack-bot-name"
-                value={botName}
-                onChange={(e) => setBotName(e.target.value)}
-                disabled={busy}
-                aria-invalid={nameError !== null || undefined}
-                aria-describedby={nameError !== null ? 'slack-bot-name-hint slack-bot-name-error' : 'slack-bot-name-hint'}
-              />
-              <FieldDescription id="slack-bot-name-hint">The name people see in Slack.</FieldDescription>
-              {nameError !== null && <FieldError id="slack-bot-name-error">{nameError}</FieldError>}
-            </Field>
-          </FieldGroup>
+            <TextField
+              id="slack-bot-name"
+              label="Bot name"
+              value={botName}
+              onChange={setBotName}
+              disabled={busy}
+              description="The name people see in Slack."
+              error={nameError ?? undefined}
+            />
+          </Stack>
           <p className="text-sm text-muted-foreground">
             Slack keeps a copy of everything the agent says there, under your workspace&apos;s retention rules.
           </p>
@@ -344,14 +355,10 @@ function ConnectForm({ defaultBotName, onChanged }: { defaultBotName: string; on
             <Notice tone="danger">{error.message}</Notice>
           )}
         </Stack>
-        <Inline gap="sm">
-          <AxButton type="submit" intent="primary" busy={busy}>
-            Connect
-          </AxButton>
-        </Inline>
+        <FormActions submitLabel="Connect" busy={busy} />
       </Stack>
       </Card>
-    </form>
+    </Form>
   );
 }
 
@@ -462,41 +469,29 @@ function RenameForm({
   const nameError = error !== null && error.field === 'botName' ? error.message : null;
 
   return (
-    <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+    <Form onSubmit={(e) => void submit(e)}>
       <DialogHeader>
         <DialogTitle>Rename the bot</DialogTitle>
         <DialogDescription>Only the name changes. Conversations keep working.</DialogDescription>
       </DialogHeader>
-      <FieldGroup>
-        <Field data-invalid={nameError !== null || undefined}>
-          <FieldLabel htmlFor="slack-rename-bot-name">Bot name</FieldLabel>
-          <Input
-            id="slack-rename-bot-name"
-            ref={inputRef}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            disabled={busy}
-            aria-invalid={nameError !== null || undefined}
-            aria-describedby={
-              nameError !== null ? 'slack-rename-bot-name-hint slack-rename-bot-name-error' : 'slack-rename-bot-name-hint'
-            }
-          />
-          <FieldDescription id="slack-rename-bot-name-hint">The name people see in Slack.</FieldDescription>
-          {nameError !== null && <FieldError id="slack-rename-bot-name-error">{nameError}</FieldError>}
-        </Field>
-      </FieldGroup>
+      <TextField
+        id="slack-rename-bot-name"
+        ref={inputRef}
+        label="Bot name"
+        value={name}
+        onChange={setName}
+        disabled={busy}
+        description="The name people see in Slack."
+        error={nameError ?? undefined}
+      />
       {error !== null && error.field === null && (
         <Notice tone="danger">{error.message}</Notice>
       )}
-      <DialogFooter className="gap-2">
-        <AxButton type="button" intent="secondary" onClick={onCancel} disabled={busy}>
-          Cancel
-        </AxButton>
-        <AxButton type="submit" intent="primary" busy={busy}>
-          Rename
-        </AxButton>
+      <DialogFooter>
+        {/* Cancel is disabled while Slack answers (FormActions does that). */}
+        <FormActions submitLabel="Rename" busy={busy} onCancel={onCancel} />
       </DialogFooter>
-    </form>
+    </Form>
   );
 }
 
@@ -597,7 +592,7 @@ function ReplaceTokenForm({
   const tokenError = error !== null && error.field === 'refreshToken' ? error.message : null;
 
   return (
-    <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+    <Form onSubmit={(e) => void submit(e)}>
       <DialogHeader>
         <DialogTitle>Replace the configuration token</DialogTitle>
         <DialogDescription>
@@ -613,28 +608,22 @@ function ReplaceTokenForm({
         </li>
         <li>Paste its refresh token below. We keep it encrypted, and nobody can read it back.</li>
       </ol>
-      <FieldGroup>
-        <TokenField
-          id="slack-replace-refresh-token"
-          label="Refresh token"
-          hint="Starts with xoxe-"
-          inputRef={inputRef}
-          error={tokenError}
-          disabled={busy}
-        />
-      </FieldGroup>
+      <TokenField
+        id="slack-replace-refresh-token"
+        label="Refresh token"
+        hint="Starts with xoxe-"
+        inputRef={inputRef}
+        error={tokenError}
+        disabled={busy}
+      />
       {error !== null && error.field === null && (
         <Notice tone="danger">{error.message}</Notice>
       )}
-      <DialogFooter className="gap-2">
-        <AxButton type="button" intent="secondary" onClick={onCancel} disabled={busy}>
-          Cancel
-        </AxButton>
-        <AxButton type="submit" intent="primary" busy={busy}>
-          Replace token
-        </AxButton>
+      <DialogFooter>
+        {/* Cancel is disabled while Slack answers (FormActions does that). */}
+        <FormActions submitLabel="Replace token" busy={busy} onCancel={onCancel} />
       </DialogFooter>
-    </form>
+    </Form>
   );
 }
 

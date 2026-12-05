@@ -1,37 +1,21 @@
-import { useState, type FormEvent } from 'react';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Button } from '@/components/ui/button';
+import { useState } from 'react';
 import { upsertAuthProvider, type AuthProviderKind } from '@/lib/auth-providers';
-import { InsetBlock, Notice, Stack } from '@project-ax/ui';
+import { Form, FormActions, InsetBlock, Notice, Select, TextField } from '@project-ax/ui';
 
 export interface AddProviderFormProps {
   onSaved: () => void;
   onCancel: () => void;
 }
 
-const SELECT_CLASS =
-  'flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ' +
-  'ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 ' +
-  'disabled:cursor-not-allowed disabled:opacity-50';
+// (TASK-342 / audit D4) Each field carries one line of help, wired to its control as its description, so it reaches a
+// screen reader rather than only a pair of eyes. This form asked a non-technical admin for a Client ID and a Client
+// secret, and explained neither. They are not guessable: an admin who has never registered an OAuth app has no way to
+// know that the two arrive together on one screen.
 
-/**
- * (TASK-342 / audit D4) One muted line under a field, wired to its control with
- * `aria-describedby` so it reaches a screen reader rather than only a pair of
- * eyes.
- *
- * This form asked a non-technical admin for a Client ID and a Client secret,
- * and explained neither. They are not guessable: an admin who has never
- * registered an OAuth app has no way to know that the two arrive together on
- * one screen.
- */
-function FieldHint({ id, children }: { id: string; children: React.ReactNode }) {
-  return (
-    <p id={id} className="text-xs leading-[1.45] text-muted-foreground">
-      {children}
-    </p>
-  );
-}
+const KINDS = [
+  { value: 'google', label: 'Google' },
+  { value: 'github', label: 'GitHub' },
+] as const;
 
 export function AddProviderForm({ onSaved, onCancel }: AddProviderFormProps) {
   const [kind, setKind] = useState<AuthProviderKind>('google');
@@ -44,8 +28,7 @@ export function AddProviderForm({ onSaved, onCancel }: AddProviderFormProps) {
   const canSave =
     !saving && clientId.trim().length > 0 && clientSecret.trim().length > 0;
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async () => {
     if (!canSave) return;
     setSaving(true);
     setError(null);
@@ -67,93 +50,60 @@ export function AddProviderForm({ onSaved, onCancel }: AddProviderFormProps) {
 
   return (
     <InsetBlock>
-<form onSubmit={handleSubmit}>
-<Stack gap="md">
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="auth-provider-kind">Provider</Label>
-        <select
+      <Form onSubmit={() => void handleSubmit()}>
+        <Select
           id="auth-provider-kind"
-          className={SELECT_CLASS}
+          label="Provider"
           value={kind}
           disabled={saving}
-          onChange={(e) => setKind(e.target.value as AuthProviderKind)}
-          aria-describedby="auth-provider-kind-hint"
-        >
-          <option value="google">Google</option>
-          <option value="github">GitHub</option>
-        </select>
-        <FieldHint id="auth-provider-kind-hint">
-          The service people will use to sign in.
-        </FieldHint>
-      </div>
+          onChange={(value) => setKind(value as AuthProviderKind)}
+          options={KINDS}
+          description="The service people will use to sign in."
+        />
 
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="auth-provider-client-id">Client ID</Label>
-        <Input
+        <TextField
           id="auth-provider-client-id"
+          label="Client ID"
           value={clientId}
-          onChange={(e) => setClientId(e.target.value)}
+          onChange={setClientId}
           disabled={saving}
           autoComplete="off"
-          aria-describedby="auth-provider-client-id-hint"
+          description="You get this when you register ax as an application with the provider above. It identifies ax, and it isn't a secret."
         />
-        <FieldHint id="auth-provider-client-id-hint">
-          You get this when you register ax as an application with the provider
-          above. It identifies ax, and it isn't a secret.
-        </FieldHint>
-      </div>
 
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="auth-provider-client-secret">Client secret</Label>
-        <Input
+        <TextField
           id="auth-provider-client-secret"
+          label="Client secret"
           type="password"
+          code
           value={clientSecret}
-          onChange={(e) => setClientSecret(e.target.value)}
+          onChange={setClientSecret}
           disabled={saving}
           autoComplete="off"
-          className="font-mono text-[13px] tracking-[0.02em]"
-          aria-describedby="auth-provider-client-secret-hint"
+          description="Issued alongside the Client ID, on the same screen. Treat it like a password."
         />
-        <FieldHint id="auth-provider-client-secret-hint">
-          Issued alongside the Client ID, on the same screen. Treat it like a
-          password.
-        </FieldHint>
-      </div>
 
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="auth-provider-allowed-domains">
-          Allowed email domains{' '}
-          <span className="text-muted-foreground text-[11.5px]">(optional)</span>
-        </Label>
-        <Input
+        <TextField
           id="auth-provider-allowed-domains"
+          label="Allowed email domains (optional)"
           value={allowedDomains}
-          onChange={(e) => setAllowedDomains(e.target.value)}
+          onChange={setAllowedDomains}
           disabled={saving}
           placeholder="example.com, partner.com"
-          aria-describedby="auth-provider-allowed-domains-hint"
+          description="Leave this blank and anyone with an account at that provider can sign in. List your own domains to keep it to your organisation."
         />
-        <FieldHint id="auth-provider-allowed-domains-hint">
-          Leave this blank and anyone with an account at that provider can sign
-          in. List your own domains to keep it to your organisation.
-        </FieldHint>
-      </div>
 
-      {error && (
-        <Notice tone="danger">{error}</Notice>
-      )}
+        {error && (
+          <Notice tone="danger">{error}</Notice>
+        )}
 
-      <div className="flex gap-2 items-center">
-        <Button type="submit" disabled={!canSave}>
-          {saving ? 'Saving…' : error ? 'Try again' : 'Save'}
-        </Button>
-        <Button type="button" variant="ghost" onClick={onCancel} disabled={saving}>
-          Cancel
-        </Button>
-      </div>
-    </Stack>
-</form>
-</InsetBlock>
+        <FormActions
+          submitLabel={error ? 'Try again' : 'Save'}
+          busy={saving}
+          disabled={clientId.trim().length === 0 || clientSecret.trim().length === 0}
+          onCancel={onCancel}
+        />
+      </Form>
+    </InsetBlock>
   );
 }

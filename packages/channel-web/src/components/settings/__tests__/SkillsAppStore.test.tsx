@@ -53,6 +53,7 @@ import {
   adoptAuthoredSkill,
   deleteAuthoredSkill,
   deleteUserSkill,
+  shareUserSkill,
 } from '@/lib/user-skills';
 import { setSkillDefaultAttached } from '@/lib/skills';
 import { listCatalogRequests } from '@/lib/catalog';
@@ -370,6 +371,37 @@ describe('SkillsAppStore', () => {
     );
     // The form-first editor (TASK-133, mocked here) opens on the adopted copy.
     expect(await screen.findByTestId('skill-editor')).toBeInTheDocument();
+  });
+
+  it('Edit keeps its name while it adopts the draft, and Delete waits for it', async () => {
+    mockListAuthored.mockResolvedValue(AUTHORED);
+    mockAdoptAuthored.mockReturnValue(new Promise(() => {}));
+    render(<SkillsAppStore isAdmin={false} />);
+    await findRow('authored-drafted');
+    await openSkillDetails('authored-drafted');
+    const edit = screen.getByRole('button', { name: 'Edit drafted' });
+    fireEvent.click(edit);
+    await waitFor(() => expect(edit).toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByRole('button', { name: 'Edit drafted' })).toBe(edit);
+    expect(screen.getByRole('button', { name: 'Delete drafted' })).toBeDisabled();
+    fireEvent.click(edit);
+    expect(mockAdoptAuthored).toHaveBeenCalledTimes(1);
+  });
+
+  it('Submit to workspace keeps its name while it submits, and a second press sends nothing', async () => {
+    vi.mocked(shareUserSkill).mockReturnValue(new Promise(() => {}));
+    render(<SkillsAppStore isAdmin={false} />);
+    await findRow('installed-my-helper');
+    await openSkillDetails('installed-my-helper');
+    fireEvent.click(screen.getByRole('button', { name: 'Submit my-helper to workspace' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Submit to workspace?' });
+    const submit = within(dialog).getByRole('button', { name: 'Submit' });
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit).toHaveAttribute('aria-busy', 'true'));
+    expect(within(dialog).getByRole('button', { name: 'Submit' })).toBe(submit);
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    fireEvent.click(submit);
+    expect(shareUserSkill).toHaveBeenCalledTimes(1);
   });
 
   it('a failed adopt surfaces an error and does NOT open the editor', async () => {
@@ -745,7 +777,7 @@ describe('SkillsAppStore', () => {
     expect(screen.queryByText('My helper')).toBeNull();
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Browse' }), { button: 0, ctrlKey: false });
     expect(await screen.findByText('My helper')).toBeTruthy();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Search the workspace catalog' }), { target: { value: 'pdf' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search the workspace catalog' }), { target: { value: 'pdf' } });
     expect(screen.queryByText('My helper')).toBeNull();
     // In the agent's own page the row has no sheet: its title is plain text, not a button.
     expect(within(screen.getByRole('list', { name: 'Available in your workspace' })).getByText('PDF tools')).toBeTruthy();

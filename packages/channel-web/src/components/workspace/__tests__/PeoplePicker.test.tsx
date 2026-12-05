@@ -35,7 +35,8 @@ function renderPicker(over: Partial<PeoplePickerProps> = {}) {
 }
 
 const trigger = () => screen.getByRole('combobox', { name: LABEL });
-const searchBox = () => screen.getByPlaceholderText(SHARING_COPY.picker.placeholder);
+// The search box is named by its placeholder text (the package Combobox's searchLabel), not only shows it.
+const searchBox = () => screen.getByRole('combobox', { name: SHARING_COPY.picker.placeholder });
 
 function openPicker() {
   fireEvent.click(trigger());
@@ -67,6 +68,44 @@ describe('PeoplePicker', () => {
     await pause();
     expect(searchMock).not.toHaveBeenCalled();
     expect(screen.getByText(SHARING_COPY.picker.keepTyping)).toBeTruthy();
+  });
+
+  it('before anything is typed, with no fixed options, it says how to search', () => {
+    renderPicker();
+    openPicker();
+    expect(screen.getByRole('status')).toHaveTextContent(SHARING_COPY.picker.keepTyping);
+    expect(screen.queryByRole('option')).toBeNull();
+  });
+
+  it('its search box takes at most 64 characters of any kind (128 UTF-16 units)', () => {
+    renderPicker();
+    openPicker();
+    expect(searchBox()).toHaveAttribute('maxLength', '128');
+  });
+
+  it('says "Searching…" in a polite status, and never "no matches" while it searches', async () => {
+    searchMock.mockReturnValue(new Promise<PersonMatch[]>(() => {}));
+    renderPicker();
+    openPicker();
+    type('ali');
+    await pause();
+    expect(screen.getByRole('status')).toHaveTextContent(SHARING_COPY.picker.searching);
+    expect(screen.queryByText(SHARING_COPY.picker.noMatches)).toBeNull();
+    expect(screen.queryByText(SHARING_COPY.picker.keepTyping)).toBeNull();
+  });
+
+  it('Escape closes the list, clears the search and puts focus back on the field', async () => {
+    renderPicker();
+    openPicker();
+    type('al');
+    fireEvent.keyDown(searchBox(), { key: 'Escape' });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByRole('combobox', { name: SHARING_COPY.picker.placeholder })).toBeNull();
+    expect(trigger()).toHaveFocus();
+    openPicker();
+    expect((searchBox() as HTMLInputElement).value).toBe('');
   });
 
   it('typing quickly makes one search, after the pause, with the trimmed text', async () => {

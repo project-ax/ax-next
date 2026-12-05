@@ -11,7 +11,7 @@
 import { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import type { LinkCodeResponse } from '@ax/apps-bridge-contract';
-import { formatTimestamp } from '@project-ax/ui';
+import { formatTimestamp, TextField } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -21,8 +21,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group';
 import { useHeldThroughClose } from './use-held-through-close';
 
 /** "3:45 PM", in the person's own locale; a value that isn't a time shows as it came. */
@@ -76,27 +74,17 @@ export function AppLinkCodeDialog({
           </DialogDescription>
         </DialogHeader>
         {shown !== null && (
-          <Field>
-            <FieldLabel htmlFor="app-link-code">Link code</FieldLabel>
-            <InputGroup>
-              <InputGroupInput
-                id="app-link-code"
-                readOnly
-                value={shown.code}
-                className="font-mono"
-                onFocus={(e) => e.currentTarget.select()}
-              />
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton onClick={() => void copy(shown.code)}>
-                  {copied ? <Check data-icon="inline-start" aria-hidden="true" /> : <Copy data-icon="inline-start" aria-hidden="true" />}
-                  {copied ? 'Copied' : 'Copy'}
-                </InputGroupButton>
-              </InputGroupAddon>
-            </InputGroup>
-            {copyFailed && (
-              <FieldDescription role="alert">We couldn&apos;t copy it. Select the code and copy it yourself.</FieldDescription>
-            )}
-          </Field>
+          <TextField
+            label="Link code"
+            readOnly
+            code
+            value={shown.code}
+            onFocus={(e) => e.currentTarget.select()}
+            action={{ label: copied ? 'Copied' : 'Copy', icon: copied ? Check : Copy, onClick: () => void copy(shown.code) }}
+            // The browser wouldn't copy: not the code's fault, so it isn't marked invalid.
+            error={copyFailed ? "We couldn't copy it. Select the code and copy it yourself." : undefined}
+            invalid={false}
+          />
         )}
         <DialogFooter>
           <Button onClick={onDone}>Done</Button>

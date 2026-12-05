@@ -30,7 +30,17 @@ async function edit(view: RoutineView) {
   return { onCancel };
 }
 const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+// The Interval input, not the Schedule radio of the same name.
+const intervalInput = () => screen.getByRole('textbox', { name: 'Interval' });
 const start = () => fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
+// A native select: pick an option by its words, as a person does.
+function choose(name: string, option: string) {
+  const select = screen.getByRole('combobox', { name });
+  fireEvent.change(select, { target: { value: (within(select).getByRole('option', { name: option }) as HTMLOptionElement).value } });
+}
+// The options a person can pick (the Select's disabled stand-in for "no choice" is not one).
+const choices = (name: string) => (within(screen.getByRole('combobox', { name })).getAllByRole('option') as HTMLOptionElement[])
+  .filter(option => !option.disabled).map(option => option.textContent);
 // zod's built-ins and the contract's terse checks; none may reach the page.
 const RAW = /String must contain|Expected|Required|Invalid|too_small|at least 1 character/;
 // TASK-1037. The save notice: the save would change what a saved Repeat's waiting app updates were accepted under.
@@ -48,11 +58,9 @@ describe('task form validation', () => {
     expect(screen.getByText('Tell Caveman what to do.')).toBeVisible();
     expect(screen.getByText('Say how we’ll know this task is going well.')).toBeVisible();
     expect(name).toHaveAccessibleDescription('Give it a name.');
-    // Both draw the destructive outline from aria-invalid, as every Input and Textarea does.
+    // Both draw the danger outline from aria-invalid, as every package field does.
     for (const control of [name, screen.getByLabelText('What should Caveman do?')]) {
       expect(control).toHaveAttribute('aria-invalid', 'true');
-      expect(control.closest('[data-slot="field"]')).toHaveAttribute('data-invalid', 'true');
-      expect(control).toHaveClass('aria-[invalid=true]:border-destructive');
     }
     expect(screen.getByLabelText('What should Caveman do?')).toHaveAccessibleDescription('Tell Caveman what to do.');
     await waitFor(() => expect(name).toHaveFocus());
@@ -141,9 +149,11 @@ describe('task form validation', () => {
     await edit({ ...task, conversation: 'shared' });
     fill('What should Caveman do?', 'Changed.');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    const memory = await screen.findByRole('group', { name: 'Memory between runs' });
+    const memory = await screen.findByRole('radiogroup', { name: 'Memory between runs' });
     expect(memory).toHaveAccessibleDescription('A task starts a fresh conversation for each check-in.');
-    await waitFor(() => expect(memory.contains(document.activeElement)).toBe(true));
+    expect(memory).toHaveAttribute('aria-invalid', 'true');
+    // A radio group's focus lands on its checked radio.
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Keep one running conversation' })).toHaveFocus());
     fireEvent.click(screen.getByRole('radio', { name: 'Start fresh each time' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(routineApi.update).toHaveBeenCalledOnce());
@@ -154,7 +164,9 @@ describe('task form validation', () => {
     await edit({ ...routineFixture, goodWhen: 'Left over.' });
     fill('What should Caveman do?', 'Changed.');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    const problem = await screen.findByText('Only a task can say when it’s going well.');
+    // A danger notice: the alert itself takes focus.
+    const problem = (await screen.findByText('Only a task can say when it’s going well.')).closest('[role="alert"]');
+    expect(problem).not.toBeNull();
     await waitFor(() => expect(problem).toHaveFocus());
     expect(routineApi.update).not.toHaveBeenCalled();
   });
@@ -165,9 +177,12 @@ describe('task form validation', () => {
     for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) fireEvent.click(screen.getByRole('button', { name: day }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     fireEvent.click(await screen.findByRole('button', { name: /^Active hours:/ }));
+    // The fieldset names the day buttons and carries their help; the buttons' own group says what's wrong.
     const days = screen.getByRole('group', { name: 'Active days' });
-    expect(days).toHaveAttribute('aria-invalid', 'true');
-    expect(days).toHaveAccessibleDescription(expect.stringContaining('Choose at least one day.'));
+    expect(days).toHaveAccessibleDescription('Days name when the window starts. Overnight hours continue into the next morning.');
+    const buttons = within(days).getByRole('group');
+    expect(buttons).toHaveAttribute('aria-invalid', 'true');
+    expect(buttons).toHaveAccessibleDescription(expect.stringContaining('Choose at least one day.'));
   });
 
   it('says a custom schedule’s problem once, linked from both its inputs', async () => {
@@ -184,25 +199,59 @@ describe('task form validation', () => {
   it('gives the Interval input and its help their own ids', () => {
     create();
     fireEvent.click(screen.getByRole('button', { name: 'More options' }));
-    const interval = screen.getByLabelText('Interval');
+    const interval = intervalInput();
     expect(document.querySelectorAll(`[id="${interval.id}"]`)).toHaveLength(1);
     expect(interval).toHaveAccessibleDescription('A number and a unit: m for minutes, h for hours, d for days.');
   });
 
-  it('keeps each kind on one line, and its word for the accessible name when only the icon fits', () => {
+  it('names each kind by its word, shown beside its icon', () => {
     create();
     for (const word of ['Stay on top', 'Get done', 'Repeat']) {
       const item = screen.getByRole('radio', { name: word });
-      expect(item).toHaveClass('whitespace-nowrap');
-      expect(item).toHaveTextContent(word);
-      expect(within(item).getByText(word)).toHaveClass('max-[359px]:sr-only');
+      expect(item.closest('label')).toHaveTextContent(word);
     }
   });
 
-  it('names the kind toggle by its own label, with no stray hidden label', () => {
+  it('names the kind radios by one hidden legend, with one tab stop', () => {
     create();
-    expect(screen.getByRole('group', { name: 'Kind of task' })).toHaveAccessibleDescription('Keeps checking and fixing. Never finishes.');
-    expect(screen.queryByText('Kind of task')).not.toBeInTheDocument();
+    const kinds = screen.getByRole('radiogroup', { name: 'Kind of task' });
+    expect(kinds).toHaveAccessibleDescription('Keeps checking and fixing. Never finishes.');
+    // The legend is the only copy of the words: it names the group.
+    expect(screen.getAllByText('Kind of task')).toHaveLength(1);
+    const names = within(kinds).getAllByRole('radio').map(radio => (radio as HTMLInputElement).name);
+    expect(names).toHaveLength(3);
+    expect(names[0]).not.toBe('');
+    expect(new Set(names).size).toBe(1);
+    expect(screen.getByRole('radio', { name: 'Stay on top' })).toBeChecked();
+  });
+
+  it('keeps Enter in a kind radio from submitting the form', () => {
+    create();
+    expect(fireEvent.keyDown(screen.getByRole('radio', { name: 'Get done' }), { key: 'Enter' })).toBe(false);
+    expect(fireEvent.keyDown(screen.getByLabelText('Name'), { key: 'Enter' })).toBe(true);
+  });
+
+  it('keeps Start task’s name while it saves, says it is busy, and sends once however often it is pressed', async () => {
+    vi.mocked(routineApi.create).mockReturnValue(new Promise(() => {}));
+    create();
+    fill('Name', 'Queue'); fill('What should Caveman do?', 'Answer.'); fill('Going well when', 'Calm.');
+    start();
+    const button = await screen.findByRole('button', { name: 'Start task' });
+    await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'));
+    start();
+    fireEvent.submit(button.closest('form')!);
+    expect(routineApi.create).toHaveBeenCalledOnce();
+  });
+
+  it('keeps Save’s name while it saves, says it is busy, and sends once', async () => {
+    vi.mocked(routineApi.update).mockReturnValue(new Promise(() => {}));
+    await edit(task);
+    fill('What should Caveman do?', 'Changed.');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const button = screen.getByRole('button', { name: 'Save' });
+    await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'));
+    fireEvent.click(button);
+    expect(routineApi.update).toHaveBeenCalledOnce();
   });
 
   it('closes without a write when Save has nothing to send', async () => {
@@ -230,16 +279,14 @@ describe('task form chips and presets', () => {
     create();
     expect(screen.getByText('Keeps checking and fixing. Never finishes.')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'How often: Every hour' }));
-    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Every' }), { key: 'ArrowDown' });
     expect(screen.queryByRole('option', { name: '5 min' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('option', { name: '15 min' }));
+    choose('Every', '15 min');
     expect(screen.getByRole('button', { name: 'How often: Every 15 min' })).toBeVisible();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     fireEvent.click(screen.getByRole('radio', { name: 'Repeat' }));
     expect(screen.getByText('Does the same job on a schedule.')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'How often: Every 15 min' }));
-    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Every' }), { key: 'ArrowDown' });
-    fireEvent.click(screen.getByRole('option', { name: '1 min' }));
+    choose('Every', '1 min');
     expect(screen.getByRole('button', { name: 'How often: Every minute' })).toBeVisible();
     fill('Name', 'Ping'); fill('What should Caveman do?', 'Ping.');
     start();
@@ -260,9 +307,10 @@ describe('task form chips and presets', () => {
     await edit({ ...task, schedule: { kind: 'cron', expr: '0 9 * * 1-5', tz: 'UTC' } });
     fireEvent.click(screen.getByRole('button', { name: 'How often: Custom schedule' }));
     const every = screen.getByRole('combobox', { name: 'Every' });
-    expect(every).toHaveTextContent('Custom schedule…');
-    fireEvent.keyDown(every, { key: 'ArrowDown' });
-    fireEvent.click(screen.getByRole('option', { name: '30 min' }));
+    expect(every).toHaveDisplayValue('Custom schedule');
+    // Shown, never picked: picking it would only open More options.
+    expect(within(every).getByRole('option', { name: 'Custom schedule' })).toBeDisabled();
+    choose('Every', '30 min');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(routineApi.update).toHaveBeenCalledOnce());
     expect(vi.mocked(routineApi.update).mock.calls[0]![0].patch).toStrictEqual({ schedule: { kind: 'interval', every: '30m' } });
@@ -271,14 +319,13 @@ describe('task form chips and presets', () => {
   it('survives a cleared Interval: How often shows no choice instead of an empty option', () => {
     create();
     fireEvent.click(screen.getByRole('button', { name: 'More options' }));
-    fill('Interval', '');
+    fireEvent.change(intervalInput(), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: /^How often:/ }));
     const every = screen.getByRole('combobox', { name: 'Every' });
-    expect(every).toHaveTextContent('Choose how often');
-    fireEvent.keyDown(every, { key: 'ArrowDown' });
-    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['15 min', '30 min', '1 hour', '2 hours', '1 day', '1 week', 'Custom schedule…']);
-    fireEvent.click(screen.getByRole('option', { name: '30 min' }));
-    expect(screen.getByLabelText('Interval')).toHaveValue('30m');
+    expect(every).toHaveDisplayValue('Choose how often');
+    expect(choices('Every')).toEqual(['15 min', '30 min', '1 hour', '2 hours', '1 day', '1 week']);
+    choose('Every', '30 min');
+    expect(intervalInput()).toHaveValue('30m');
   });
 
   it('shows a preset-equal cron’s time zone problem under More options, where the time zone is', async () => {
@@ -294,7 +341,20 @@ describe('task form chips and presets', () => {
   it('words an hour’s response time the way its Select does', async () => {
     await edit({ ...task, webhook: { kind: 'webhook', path: '/updates', respondWithin: '1h' } });
     fireEvent.click(screen.getByRole('button', { name: 'App updates: On, react within 60 min' }));
-    expect(screen.getByRole('combobox', { name: 'React within' })).toHaveTextContent('60 min');
+    expect(screen.getByRole('combobox', { name: 'React within' })).toHaveDisplayValue('60 min');
+  });
+
+  // A native select changes as arrow keys move through it (Chrome on Windows and Linux, Firefox), so its
+  // options only set the schedule; opening More options is a button of its own.
+  it('opens a custom schedule from a button under Every, never from arrowing through it', async () => {
+    create();
+    fireEvent.click(screen.getByRole('button', { name: 'How often: Every hour' }));
+    expect(choices('Every')).not.toContain('Custom schedule…');
+    expect(screen.getByRole('button', { name: 'More options' })).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Custom schedule…' }));
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Every' })).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'More options' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('radio', { name: 'Custom schedule' })).toBeVisible();
   });
 
   it('maps equal presets both ways', () => {
@@ -460,7 +520,7 @@ describe('task form More options', () => {
   it.each<[string, RoutineView, () => unknown]>([
     ['a name change', repeatWithUpdates, () => fill('Name', 'Renamed')],
     ['a note change', repeatWithUpdates, async () => { await openMoreOptions(); fill('Note for you (optional)', 'Mine.'); }],
-    ['a schedule change', repeatWithUpdates, async () => { await openMoreOptions(); fill('Interval', '2h'); }],
+    ['a schedule change', repeatWithUpdates, async () => { await openMoreOptions(); fireEvent.change(intervalInput(), { target: { value: '2h' } }); }],
     ['a prompt change on a Repeat saved without app updates', routineFixture, () => fill('What should Caveman do?', 'Review updates differently.')],
     ['a prompt change on a task with app updates', { ...task, webhook: { kind: 'webhook', path: '/updates' } }, () => fill('What should Caveman do?', 'Review updates differently.')],
   ])('gives no save notice for %s', async (_label, view, change) => {

@@ -9,11 +9,20 @@
  * `limits === null` means "still loading": the card keeps its place and shows
  * skeletons, so the page does not jump when the numbers arrive.
  */
-import { useState, type FormEvent } from 'react';
-import { Button } from '@/components/ui/button';
-import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
-import { AsyncState, Card, Heading, Inline, List, ListRow, Notice, Stack, toast } from '@project-ax/ui';
+import { useState } from 'react';
+import {
+  AsyncState,
+  Card,
+  Form,
+  FormActions,
+  Heading,
+  List,
+  ListRow,
+  Notice,
+  Stack,
+  TextField,
+  toast,
+} from '@project-ax/ui';
 import { USAGE_LIMIT_BOUNDS, putUsageLimits, type UsageLimits } from '@/lib/usage-admin';
 import { DAILY_LIMIT_INVALID, TURNS_LIMIT_INVALID, failureMessage } from '@/lib/usage-copy';
 
@@ -103,8 +112,7 @@ export function UsageLimitsCard({ limits, onSaved }: UsageLimitsCardProps) {
     });
   };
 
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
+  const save = async () => {
     // Enter can submit even while the button is off; the same guard applies.
     if (daily === null || turns === null || !changed || saving) return;
     setSaving(true);
@@ -134,7 +142,7 @@ export function UsageLimitsCard({ limits, onSaved }: UsageLimitsCardProps) {
   };
 
   return (
-    <form onSubmit={(e) => void save(e)} noValidate>
+    <Form onSubmit={() => void save()} noValidate>
       <Card>
         <Stack gap="lg">
         <Stack gap="xs">
@@ -147,123 +155,65 @@ export function UsageLimitsCard({ limits, onSaved }: UsageLimitsCardProps) {
           ) : (
             <List label="Limits">
               <ListRow title="Workspace per day" meta={`$${fleetValue}`} expandable={{ content: (<>
-              <Field
-                className="max-w-sm"
-                data-invalid={(draft !== null && !fleetValid) || undefined}
-              >
-                <FieldLabel htmlFor="usage-fleet-limit">
-                  Daily spend limit for the whole workspace (USD)
-                </FieldLabel>
-                <Input
-                  id="usage-fleet-limit"
-                  type="number"
-                  inputMode="decimal"
-                  min={0.01}
-                  max={1_000_000}
-                  step="0.01"
-                  value={fleetValue}
-                  onChange={(e) => edit({ fleet: e.target.value })}
-                  aria-invalid={(draft !== null && !fleetValid) || undefined}
-                  aria-describedby="usage-fleet-help"
-                />
-                <FieldDescription id="usage-fleet-help">
-                  At this total across all people over a rolling 24 hours, new model calls pause for
-                  everyone. Calls already running may finish and add spend.
-                </FieldDescription>
-                {draft !== null && !fleetValid && (
-                  <FieldError>Enter an amount between $0.01 and $1,000,000.</FieldError>
-                )}
-              </Field>
+              <TextField
+                id="usage-fleet-limit"
+                label="Daily spend limit for the whole workspace (USD)"
+                type="number"
+                inputMode="decimal"
+                min={0.01}
+                max={1_000_000}
+                step="0.01"
+                value={fleetValue}
+                onChange={(fleet) => edit({ fleet })}
+                description="At this total across all people over a rolling 24 hours, new model calls pause for everyone. Calls already running may finish and add spend."
+                error={draft !== null && !fleetValid ? 'Enter an amount between $0.01 and $1,000,000.' : undefined}
+              />
               </>) }} />
               <ListRow title="Per person per day" meta={`$${dailyValue}`} expandable={{ content: (<>
-              <Field className="max-w-sm" data-invalid={dailyInvalid || undefined}>
-                <FieldLabel htmlFor="usage-daily-limit">
-                  Daily spend limit per person (USD)
-                </FieldLabel>
-                <Input
-                  id="usage-daily-limit"
-                  type="number"
-                  inputMode="decimal"
-                  min={DAILY.min}
-                  max={DAILY.max}
-                  step="0.01"
-                  value={dailyValue}
-                  onChange={(e) => edit({ daily: e.target.value })}
-                  aria-invalid={dailyInvalid || undefined}
-                  aria-describedby={
-                    dailyInvalid
-                      ? 'usage-daily-limit-help usage-daily-limit-error'
-                      : 'usage-daily-limit-help'
-                  }
-                />
-                <FieldDescription id="usage-daily-limit-help">
-                  We estimate spend from how much each person's agents use, over a rolling 24 hours.
-                  It's a safety limit, not a bill: models we don't recognize are counted at a high
-                  rate. At the limit, their next message waits until usage frees up. A running task
-                  can continue up to twice this amount before its next model call is blocked. The
-                  workspace limit can stop it sooner.
-                </FieldDescription>
-                {dailyInvalid && (
-                  <FieldError id="usage-daily-limit-error">{DAILY_LIMIT_INVALID}</FieldError>
-                )}
-              </Field>
+              <TextField
+                id="usage-daily-limit"
+                label="Daily spend limit per person (USD)"
+                type="number"
+                inputMode="decimal"
+                min={DAILY.min}
+                max={DAILY.max}
+                step="0.01"
+                value={dailyValue}
+                onChange={(daily) => edit({ daily })}
+                description="We estimate spend from how much each person's agents use, over a rolling 24 hours. It's a safety limit, not a bill: models we don't recognize are counted at a high rate. At the limit, their next message waits until usage frees up. A running task can continue up to twice this amount before its next model call is blocked. The workspace limit can stop it sooner."
+                error={dailyInvalid ? DAILY_LIMIT_INVALID : undefined}
+              />
               </>) }} />
 
               <ListRow title="Messages per person per hour" meta={turnsValue} expandable={{ content: (<>
-              <Field className="max-w-sm" data-invalid={turnsInvalid || undefined}>
-                <FieldLabel htmlFor="usage-turns-limit">Messages per person per hour</FieldLabel>
-                <Input
-                  id="usage-turns-limit"
-                  type="number"
-                  inputMode="numeric"
-                  min={TURNS.min}
-                  max={TURNS.max}
-                  step="1"
-                  value={turnsValue}
-                  onChange={(e) => edit({ turns: e.target.value })}
-                  aria-invalid={turnsInvalid || undefined}
-                  aria-describedby={
-                    turnsInvalid
-                      ? 'usage-turns-limit-help usage-turns-limit-error'
-                      : 'usage-turns-limit-help'
-                  }
-                />
-                <FieldDescription id="usage-turns-limit-help">
-                  Includes messages that scheduled routines send for them.
-                </FieldDescription>
-                {turnsInvalid && (
-                  <FieldError id="usage-turns-limit-error">{TURNS_LIMIT_INVALID}</FieldError>
-                )}
-              </Field>
+              <TextField
+                id="usage-turns-limit"
+                label="Messages per person per hour"
+                type="number"
+                inputMode="numeric"
+                min={TURNS.min}
+                max={TURNS.max}
+                step="1"
+                value={turnsValue}
+                onChange={(turns) => edit({ turns })}
+                description="Includes messages that scheduled routines send for them."
+                error={turnsInvalid ? TURNS_LIMIT_INVALID : undefined}
+              />
               </>) }} />
               <ListRow title="Unreported usage estimate" meta={`$${assumedValue}`} expandable={{ content: (<>
-              <Field
-                className="max-w-sm"
-                data-invalid={(draft !== null && !assumedValid) || undefined}
-              >
-                <FieldLabel htmlFor="usage-assumed-cost">
-                  Estimate for an unreported or interrupted turn (USD)
-                </FieldLabel>
-                <Input
-                  id="usage-assumed-cost"
-                  type="number"
-                  inputMode="decimal"
-                  min={0}
-                  max={100}
-                  step="0.01"
-                  value={assumedValue}
-                  onChange={(e) => edit({ assumed: e.target.value })}
-                  aria-invalid={(draft !== null && !assumedValid) || undefined}
-                  aria-describedby="usage-assumed-help"
-                />
-                <FieldDescription id="usage-assumed-help">
-                  Used when a turn ends without reporting usage. If the credential proxy measured
-                  more, we use its larger estimate.
-                </FieldDescription>
-                {draft !== null && !assumedValid && (
-                  <FieldError>Enter an amount between $0 and $100.</FieldError>
-                )}
-              </Field>
+              <TextField
+                id="usage-assumed-cost"
+                label="Estimate for an unreported or interrupted turn (USD)"
+                type="number"
+                inputMode="decimal"
+                min={0}
+                max={100}
+                step="0.01"
+                value={assumedValue}
+                onChange={(assumed) => edit({ assumed })}
+                description="Used when a turn ends without reporting usage. If the credential proxy measured more, we use its larger estimate."
+                error={draft !== null && !assumedValid ? 'Enter an amount between $0 and $100.' : undefined}
+              />
               </>) }} />
             </List>
           )}
@@ -271,14 +221,20 @@ export function UsageLimitsCard({ limits, onSaved }: UsageLimitsCardProps) {
             <Notice tone="danger">{saveError}</Notice>
           )}
         </Stack>
-        {(draft !== null || saving || saveError !== null) && <Inline gap="sm">
-          <Button type="submit" disabled={!changed || saving}>
-            {saving ? 'Saving…' : 'Save limits'}
-          </Button>
-          <Button type="button" variant="ghost" disabled={saving} onClick={() => { setDraft(null); setSaveError(null); }}>Cancel</Button>
-        </Inline>}
+        {(draft !== null || saving || saveError !== null) && (
+          // Cancel is disabled while a save is in flight (FormActions does that), as it always has been.
+          <FormActions
+            submitLabel="Save limits"
+            busy={saving}
+            disabled={!changed}
+            onCancel={() => {
+              setDraft(null);
+              setSaveError(null);
+            }}
+          />
+        )}
       </Stack>
       </Card>
-    </form>
+    </Form>
   );
 }

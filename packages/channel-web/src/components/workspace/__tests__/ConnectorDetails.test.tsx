@@ -154,7 +154,7 @@ describe('opening and closing', () => {
     expect(toolsMock).toHaveBeenCalledWith('a-quill', 'linear', false);
 
     fireEvent.click(screen.getByRole('button', { name: 'Connectors' }));
-    expect(await screen.findByText('What Quill can do')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'What Quill can do' })).toBeTruthy();
     expect(screen.queryByRole('heading', { name: /What Quill may do/ })).toBeNull();
   });
 

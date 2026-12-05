@@ -21,8 +21,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
-import { Switch } from '@/components/ui/switch';
-import { AsyncState, Card, List, ListRow, Notice, Stack, Text } from '@project-ax/ui';
+import { AsyncState, Card, List, ListRow, Notice, Stack, Switch, Text } from '@project-ax/ui';
 import { useAgentStore } from '@/lib/agent-store';
 import { routineApi } from '@/lib/routines';
 
@@ -138,27 +137,24 @@ function AgentToggleRow({
 
   // The agent's own settings page: one setting with its explanation, not a list row.
   if (focused) return (
-    <div className="flex flex-col gap-1.5 py-3">
-      <div className="flex items-center gap-3">
-        <label
-          htmlFor={switchId}
-          className="flex-1 min-w-0 text-[14px] font-medium tracking-[-0.01em] text-foreground truncate cursor-pointer"
-        >
-          Skill self-improvement
-        </label>
-        <span className="text-xs text-muted-foreground">{state.enabled === undefined ? 'Loading…' : state.enabled ? 'On' : 'Off'}</span>
-        <Switch
-          id={switchId}
-          aria-label={`Skill self-improvement for ${agentName}`}
-          checked={state.enabled === true}
-          disabled={state.enabled === undefined || state.saving}
-          onCheckedChange={(v) => void onToggle(v)}
-        />
-      </div>
-      <p className="mt-4 text-sm leading-relaxed text-muted-foreground">{agentName} reviews what it has learned and writes skills from procedures it keeps repeating.</p>
-      {state.enabled !== undefined && <p className="text-xs text-muted-foreground">{state.enabled ? 'Turn this off to stop new self-improvement runs.' : `Off. ${agentName}’s existing skills stay installed.`}</p>}
+    <Stack gap="sm">
+      <Switch
+        id={switchId}
+        label={`Skill self-improvement for ${agentName}`}
+        description={`${agentName} reviews what it has learned and writes skills from procedures it keeps repeating.`}
+        checked={state.enabled === true}
+        disabled={state.enabled === undefined || state.saving}
+        onChange={(v) => void onToggle(v)}
+      />
+      <Text role="caption">
+        {state.enabled === undefined
+          ? 'Loading…'
+          : state.enabled
+            ? 'Turn this off to stop new self-improvement runs.'
+            : `Off. ${agentName}’s existing skills stay installed.`}
+      </Text>
       {errors}
-    </div>
+    </Stack>
   );
 
   return (
@@ -166,10 +162,11 @@ function AgentToggleRow({
       title={agentName}
       trailing={
         <Switch
-          aria-label={`Skill self-improvement for ${agentName}`}
+          label={`Skill self-improvement for ${agentName}`}
+          hideLabel
           checked={state.enabled === true}
           disabled={state.enabled === undefined || state.saving}
-          onCheckedChange={(v) => void onToggle(v)}
+          onChange={(v) => void onToggle(v)}
         />
       }
       {...(hasErrors ? { below: errors } : {})}
@@ -294,10 +291,11 @@ export function AgentDefaultControls({ agentId, onChanged }: { agentId: string; 
             key={row.defaultRoutineId}
             title={row.name}
             trailing={<Switch
-              aria-label={row.name}
+              label={row.name}
+              hideLabel
               checked={row.enabled}
               disabled={busy !== null}
-              onCheckedChange={(enabled) => {
+              onChange={(enabled) => {
                 if (flight.current) return;
                 flight.current = true;
                 setBusy(row.defaultRoutineId);

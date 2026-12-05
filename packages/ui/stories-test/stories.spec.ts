@@ -28,6 +28,8 @@ for (const { id, tags } of stories) {
       await page.setViewportSize(tags?.includes('phone') ? PHONE : DESKTOP);
       await page.goto(`/iframe.html?id=${id}&globals=theme:${theme}&viewMode=story`);
       await page.locator('#storybook-root > *').first().waitFor();
+      // A story tagged `opens` opens its popover in its play function: check and shoot it open.
+      if (tags?.includes('opens')) await page.getByRole('dialog').waitFor();
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await page.evaluate(() => document.fonts.ready);
 
@@ -419,3 +421,141 @@ test('components-menu--inside-drawer: a long menu and its submenu scroll by whee
   await page.getByRole('button', { name: 'Say hi' }).click();
   await expect(page.getByText('Said hi 1 times')).toBeVisible();
 });
+
+// Combobox is never modal (AXWM-3) either, so inside a modal Dialog its content brings its own scroll lock, or the
+// dialog's lock swallows the wheel over the list. Picking closes the popover and the drawer: the page stays clickable.
+test('components-combobox--inside-dialog: the list scrolls by wheel in the drawer, and the page is clickable after', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.goto('/iframe.html?id=components-combobox--inside-dialog&viewMode=story');
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  const trigger = page.getByRole('combobox', { name: 'Agent' });
+  await trigger.click();
+  const list = page.getByRole('listbox', { name: 'Agent' });
+  await list.waitFor();
+  await expect(page.getByRole('combobox', { name: 'Search agents' })).toBeFocused();
+
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+  const box = (await list.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+  // Escape closes only the popover, back to its trigger; the drawer stays.
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeVisible();
+
+  // Type to filter, pick with the keyboard: the popover and the drawer close, and the page must not be left frozen.
+  await trigger.click();
+  await page.keyboard.type('Agent 40');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await expect(page.getByText('Chosen: Agent 40')).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Navigation' })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.body.style.pointerEvents)).not.toBe('none');
+  await page.getByRole('button', { name: 'Say hi' }).click();
+  await expect(page.getByText('Said hi 1 times')).toBeVisible();
+});
+
+// Review Focus 4 at 390px: the open popover, its options and group headings end inside the screen, the long names wrap
+// (each option grows taller rather than wider), and the page never scrolls sideways.
+test('components-combobox--long-labels stays inside a 390px screen', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await page.goto('/iframe.html?id=components-combobox--long-labels&viewMode=story');
+  const dialog = page.getByRole('dialog', { name: 'Model' });
+  await page.getByRole('listbox').waitFor();
+  const right = PHONE.width + 0.5;
+  for (const el of [dialog, ...(await dialog.locator('[role="option"], bdi').all())]) {
+    const b = (await el.boundingBox())!;
+    expect(b.x, await el.evaluate((n) => n.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(-0.5);
+    expect(b.x + b.width, await el.evaluate((n) => n.outerHTML.slice(0, 80))).toBeLessThanOrEqual(right);
+  }
+  const long = page.getByRole('option', { name: /^An agent named x+/ });
+  expect((await long.boundingBox())!.height).toBeGreaterThan(60);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  expect(await page.locator('img').count()).toBe(0);
+});
+
+// Forced colours (Windows High Contrast and similar): the browser repaints author fills as Canvas and author borders and
+// outlines as CanvasText, so a state drawn only with a fill vanishes. Each control here must still show its state.
+interface Paint {
+  bg: string;
+  borderColor: string;
+  borderWidth: string;
+  outline: string;
+  thumbBg: string;
+  thumbStart: string;
+}
+const paint = (el: Locator): Promise<Paint> =>
+  el.evaluate((n) => {
+    const s = getComputedStyle(n);
+    const t = getComputedStyle(n, '::before');
+    // A painted outline: a style, a width, and a colour that isn't fully transparent.
+    const visible = s.outlineStyle !== 'none' && s.outlineWidth !== '0px' && !/rgba\(.*,\s*0\)$/.test(s.outlineColor);
+    return {
+      bg: s.backgroundColor,
+      borderColor: s.borderTopColor,
+      borderWidth: s.borderTopWidth,
+      outline: visible ? `${s.outlineStyle} ${s.outlineWidth} ${s.outlineColor}` : 'none',
+      thumbBg: t.backgroundColor,
+      thumbStart: t.insetInlineStart,
+    };
+  });
+
+test.describe('forced colors', () => {
+  test.beforeEach(async ({ page }) => page.emulateMedia({ forcedColors: 'active' }));
+
+  test('a Switch keeps an outlined track and a visible thumb, and on and off differ', async ({ page }) => {
+    const read = async (story: string) => {
+      await page.goto(`/iframe.html?id=components-switch--${story}&viewMode=story`);
+      const sw = page.getByRole('switch');
+      await sw.waitFor();
+      return { p: await paint(sw), shot: await sw.screenshot() };
+    };
+    const off = await read('default');
+    const on = await read('checked');
+    for (const { p } of [off, on]) {
+      expect(p.borderWidth).toBe('2px');
+      expect(p.borderColor).not.toBe(p.bg);
+      expect(p.thumbBg).not.toBe(p.bg);
+    }
+    expect(on.p.bg).not.toBe(off.p.bg);
+    expect(on.p.thumbStart).not.toBe(off.p.thumbStart);
+    expect(on.shot.equals(off.shot)).toBe(false);
+  });
+
+  test('a segmented RadioGroup marks the checked option by more than colour', async ({ page }) => {
+    await page.goto('/iframe.html?id=components-radiogroup--segmented&viewMode=story');
+    const segment = (name: string) => page.getByRole('radio', { name }).locator('xpath=following-sibling::span[1]');
+    await page.getByRole('radio', { name: 'Every hour' }).waitFor();
+    await expect(page.getByRole('radio', { name: 'Every hour' })).toBeChecked();
+    const chosen = await paint(segment('Every hour'));
+    const other = await paint(segment('Every day'));
+    expect(chosen.borderColor).not.toBe(other.borderColor);
+    expect(parseFloat(chosen.borderWidth)).toBeGreaterThan(parseFloat(other.borderWidth));
+  });
+});
+
+// The highlighted item in an overlay is the keyboard's place. Its fill differs from the overlay by hue alone in dark
+// (accent-soft on the overlay, ratio ~1.01) and is repainted away under forced colours, so it also carries an inset ring;
+// no other item does.
+for (const forcedColors of ['none', 'active'] as const) {
+  test(`the highlighted Menu item and Combobox option carry a ring (forced colours ${forcedColors})`, async ({ page }) => {
+    await page.emulateMedia({ forcedColors, colorScheme: 'dark' });
+    await page.goto('/iframe.html?id=components-menu--open&globals=theme:dark&viewMode=story');
+    await page.getByRole('menu').waitFor();
+    await page.keyboard.press('ArrowDown');
+    const first = page.getByRole('menuitem', { name: /^Juniper/ });
+    await expect(first).toBeFocused();
+    expect((await paint(first)).outline).not.toBe('none');
+    expect((await paint(page.getByRole('menuitem', { name: /^Fern/ }))).outline).toBe('none');
+
+    await page.goto('/iframe.html?id=components-combobox--open-with-groups&globals=theme:dark&viewMode=story');
+    await page.getByRole('listbox').waitFor();
+    const highlighted = page.locator('[role="option"][aria-selected="true"]');
+    await expect(highlighted).toHaveCount(1);
+    expect((await paint(highlighted)).outline).not.toBe('none');
+    expect((await paint(page.locator('[role="option"][aria-selected="false"]').first())).outline).toBe('none');
+  });
+}

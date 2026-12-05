@@ -1,10 +1,8 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Input } from '@/components/ui/input';
-import { Card, EmptyState, Heading, Notice, Stack } from '@project-ax/ui';
+import { Card, Checkbox, EmptyState, Heading, Notice, Stack, TextField } from '@project-ax/ui';
 import type { CatalogProvider } from '@/lib/models-admin';
 import { countModels } from '@/lib/models-picker';
 import { cachedNote, countLine, providerNoKey, providerProblem } from '@/lib/models-copy';
@@ -43,19 +41,15 @@ export function ModelCatalogPane(props: ModelCatalogPaneProps) {
       <Stack gap="lg">
       <Stack gap="xs">
         <Heading>All models</Heading>
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <Input
-            value={query}
-            onChange={(e) => onQueryChange(e.target.value)}
-            placeholder="Search by name or provider"
-            aria-label="Search models"
-            className="pl-8"
-          />
-        </div>
+        <TextField
+          type="search"
+          label="Search models"
+          hideLabel
+          icon={Search}
+          value={query}
+          onChange={onQueryChange}
+          placeholder="Search by name or provider"
+        />
         <div className="flex items-center justify-between text-sm text-muted-foreground">
           <p role="status" aria-live="polite">
             {countLine(shownCount, total, filtering)}
@@ -127,11 +121,13 @@ export function ModelCatalogPane(props: ModelCatalogPaneProps) {
                 <ul className="flex flex-col gap-1">
                   {p.models.map((m) => (
                     <li key={m.ref}>
-                      {/* The raw ref is in the native title: 400+ rows make a Radix Tooltip per row too heavy. */}
-                      <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-sm hover:bg-muted" title={m.ref}>
-                        <Checkbox checked={selected.has(m.ref)} onCheckedChange={() => onToggle(m.ref)} />
-                        <span>{m.label}</span>
-                      </label>
+                      {/* The raw ref describes the box (it was a hover title): two providers' same-named models stay apart. */}
+                      <Checkbox
+                        label={m.label}
+                        description={m.ref}
+                        checked={selected.has(m.ref)}
+                        onChange={() => onToggle(m.ref)}
+                      />
                     </li>
                   ))}
                 </ul>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Inline, Notice, Stack, Text } from '@project-ax/ui';
+import { Button as AxButton, Inline, Notice, Stack, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { SetupShell } from '../setup/SetupShell';
 import {
@@ -126,7 +126,7 @@ export function FirstRunAutoCreate({
     }
     // The create may have put it in the agent list; take it back out. The
     // delete already worked, so a failed refresh must not strand the person
-    // on a disabled "Removing…" card.
+    // on a card whose Cancel is still busy and Try again disabled.
     try {
       await hydrateAgentsOnce();
     } catch (e) {
@@ -267,14 +267,9 @@ export function FirstRunAutoCreate({
             </Text>
           )}
           <Inline gap="sm" justify="end">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={discarding}
-              onClick={isAdd ? () => void cancel() : onBack}
-            >
-              {isAdd ? (discarding ? 'Removing…' : 'Cancel') : 'Change name'}
-            </Button>
+            <AxButton busy={discarding} onClick={isAdd ? () => void cancel() : onBack}>
+              {isAdd ? 'Cancel' : 'Change name'}
+            </AxButton>
             <Button
               type="button"
               disabled={discarding}

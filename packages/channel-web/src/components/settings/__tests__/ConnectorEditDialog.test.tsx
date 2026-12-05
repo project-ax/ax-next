@@ -64,6 +64,21 @@ describe('ConnectorEditDialog', () => {
     fireEvent.change(screen.getByLabelText(/^url$/i), { target: { value: url } });
   }
 
+  it('while it saves, Save keeps its name and says it is busy, and Cancel waits', async () => {
+    let finish!: (connector: Connector) => void;
+    vi.mocked(connectorsLib.createConnector).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const onSaved = vi.fn();
+    render(<ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={onSaved} />);
+    fireEvent.change(await screen.findByLabelText(/service name/i), { target: { value: 'Stripe' } });
+    fireEvent.click(screen.getByRole('radio', { name: /direct api/i }));
+    fireEvent.change(screen.getByLabelText(/allowed hosts/i), { target: { value: 'api.stripe.com' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^save$/i })).toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await act(async () => finish(FULL));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  });
+
   it('shows discovered Gmail hosts before saving, then merges them with manual hosts without duplicates', async () => {
     vi.mocked(oauthLib.discoverOAuthHosts).mockResolvedValue(oauthResult(gmailHosts));
     await httpDraft();
@@ -554,6 +569,56 @@ describe('ConnectorEditDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: /add services from this file/i }));
   }
 
+  /** The group picker's trigger. A pick opens it, then clicks the group (a pick, never a highlight, re-reads the file). */
+  const groupPicker = () =>
+    screen.getByRole('combobox', { name: 'Which set of services should we bring in?' });
+  async function pickGroup(name: string | RegExp) {
+    fireEvent.click(groupPicker());
+    const listbox = await screen.findByRole('listbox');
+    fireEvent.click(within(listbox).getByRole('option', { name }));
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    expect(groupPicker()).toHaveTextContent(name);
+  }
+
+  it('arrowing through the group picker re-reads nothing and keeps edits; only a pick re-reads the file, once', async () => {
+    const pin = vi.spyOn(connectorsLib, 'pinImages').mockImplementation(async (images) =>
+      images.map((image) => ({ image, pinned: `${image.split(':')[0]}@sha256:${'a'.repeat(64)}` })),
+    );
+    await openAndPaste(`services:\n  a:\n    image: redis:7\n    profiles: [one]\n  b:\n    image: postgres:16\n    profiles: [two]\n  c:\n    image: ${PINNED}\n`);
+    // Ungrouped "c" comes in first; then group "one" adds "a".
+    await screen.findByDisplayValue(PINNED);
+    await pickGroup('one');
+    await screen.findByDisplayValue(`redis@sha256:${'a'.repeat(64)}`);
+    const pinsBefore = pin.mock.calls.length;
+    // An edit to an imported row: the next re-read would replace it.
+    fireEvent.change(screen.getByDisplayValue('a'), { target: { value: 'cache' } });
+    // A native select commits on ArrowDown while closed (Chrome/Edge on Windows/Linux, Firefox): it would re-read the
+    // file for group "two", wiping the edit and pinning again, with no way back.
+    const trigger = groupPicker();
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    fireEvent.click(trigger);
+    const listbox = await screen.findByRole('listbox');
+    const search = screen.getByRole('combobox', { name: 'Search groups' });
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    expect(listbox).not.toBeInTheDocument();
+    expect(pin.mock.calls.length).toBe(pinsBefore);
+    expect(screen.getByDisplayValue('cache')).toBeInTheDocument();
+    expect(groupPicker()).toHaveTextContent('one');
+    // Picking the group already chosen changes nothing either.
+    await pickGroup('one');
+    expect(pin.mock.calls.length).toBe(pinsBefore);
+    expect(screen.getByDisplayValue('cache')).toBeInTheDocument();
+    // A real pick re-reads the file exactly once.
+    await pickGroup('two');
+    await waitFor(() => expect(pin.mock.calls.length).toBe(pinsBefore + 1));
+    expect(pin.mock.calls.at(-1)![0]).toEqual(['postgres:16']);
+    expect(screen.queryByDisplayValue('cache')).toBeNull();
+    await screen.findByDisplayValue(`postgres@sha256:${'a'.repeat(64)}`);
+  });
+
   it('an edit made while a pin is in flight survives the pin result', async () => {
     let finish!: (r: Array<{ image: string; pinned: string }>) => void;
     vi.spyOn(connectorsLib, 'pinImages').mockReturnValue(
@@ -580,14 +645,9 @@ describe('ConnectorEditDialog', () => {
     await openAndPaste(yaml);
     // Both profiles exist, none auto-picked: choose "one", then "two".
     await screen.findByText(/pick a group to bring in services/i);
-    const trigger = document.getElementById('connector-compose-profile')!;
-    const pick = async (name: string) => {
-      fireEvent.click(trigger);
-      fireEvent.click(await screen.findByRole('option', { name }));
-    };
-    await pick('one');
+    await pickGroup('one');
     await waitFor(() => expect(pending).toHaveLength(1));
-    await pick('two');
+    await pickGroup('two');
     await waitFor(() => expect(pending).toHaveLength(2));
     await act(async () => {
       pending[1]!([{ image: 'redis:6', pinned: `redis@sha256:${'6'.repeat(64)}` }]);
@@ -622,8 +682,8 @@ describe('ConnectorEditDialog', () => {
     const OTHER = `postgres@sha256:${'e'.repeat(64)}`;
     await openAndPaste(`services:\n  a:\n    image: ${PINNED}\n    profiles: [only]\n  b:\n    image: ${OTHER}\n`);
     await screen.findByDisplayValue(PINNED); // auto-picked "only": a and b
-    fireEvent.click(document.getElementById('connector-compose-profile')!);
-    fireEvent.click(await screen.findByRole('option', { name: /services that aren.t in a group/i }));
+    expect(groupPicker()).toHaveTextContent('only');
+    await pickGroup(/services that aren.t in a group/i);
     await waitFor(() => expect(screen.queryByDisplayValue(PINNED)).toBeNull());
     expect(screen.getByDisplayValue(OTHER)).toBeInTheDocument();
   });
@@ -922,14 +982,12 @@ describe('ConnectorEditDialog', () => {
       target: { value: 'GDRIVE_OAUTH' },
     });
 
-    // Pick the server from the select.
-    // The select has a trigger with the placeholder "Pick a server".
-    const serverTrigger = screen.getByRole('combobox', { name: /mcp server/i });
-    fireEvent.click(serverTrigger);
-    await waitFor(() =>
-      expect(screen.getByRole('option', { name: 'gdrive' })).toBeInTheDocument(),
-    );
-    fireEvent.click(screen.getByRole('option', { name: 'gdrive' }));
+    // Pick the server from the select (it shows "Pick a server" until then).
+    const server = screen.getByRole('combobox', { name: /mcp server/i });
+    expect(server).toHaveDisplayValue('Pick a server');
+    expect(within(server).getByRole('option', { name: 'gdrive' })).toBeInTheDocument();
+    fireEvent.change(server, { target: { value: 'gdrive' } });
+    expect(server).toHaveDisplayValue('gdrive');
 
     // Fill scopes.
     fireEvent.change(screen.getByLabelText(/scopes/i), {
@@ -979,13 +1037,11 @@ describe('ConnectorEditDialog', () => {
 
     // Pick a server from the select so the oauth slot is not dropped (rowsToSlots
     // drops an oauth row where server is empty).
-    const serverTrigger2 = screen.getByRole('combobox', { name: /mcp server/i });
-    fireEvent.click(serverTrigger2);
-    await waitFor(() =>
-      // The derived server name from the connector name "My OAuth Svc".
-      expect(screen.getByRole('option', { name: 'my-oauth-svc' })).toBeInTheDocument(),
-    );
-    fireEvent.click(screen.getByRole('option', { name: 'my-oauth-svc' }));
+    const server2 = screen.getByRole('combobox', { name: /mcp server/i });
+    // The derived server name from the connector name "My OAuth Svc".
+    expect(within(server2).getByRole('option', { name: 'my-oauth-svc' })).toBeInTheDocument();
+    fireEvent.change(server2, { target: { value: 'my-oauth-svc' } });
+    expect(server2).toHaveDisplayValue('my-oauth-svc');
 
     // Open Advanced and fill the client_secret.
     fireEvent.click(

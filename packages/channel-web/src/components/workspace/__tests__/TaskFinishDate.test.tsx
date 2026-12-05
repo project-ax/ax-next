@@ -135,9 +135,7 @@ describe('TaskFinishDate — setting and removing', () => {
     expect(field().min).toBe('2026-11-05');
     // The newest date the host takes, so the picker doesn't offer one it would refuse.
     expect(field().max).toBe(ROUTINE_FINISH_BY_LATEST);
-    expect(
-      screen.getByText('Caveman will tell you if the steps left won’t fit.').id,
-    ).not.toBe('');
+    expect(field()).toHaveAccessibleDescription('Caveman will tell you if the steps left won’t fit.');
     pick('2026-11-14');
     fireEvent.click(button('Save'));
     // Wait for the field to go, not for onSaved: onSaved runs before React commits the
@@ -277,6 +275,9 @@ describe('TaskFinishDate — when the host says no', () => {
     expect(button('Remove date').disabled).toBe(dead);
     expect(button('Cancel').disabled).toBe(false);
     expect(field().getAttribute('aria-invalid')).toBe(status === 400 ? 'true' : null);
+    // Invalid or not, the field is described by what went wrong, said once as an alert.
+    expect(field()).toHaveAccessibleDescription(expect.stringContaining(line));
+    expect(screen.getByRole('alert')).toHaveTextContent(line);
   });
 
   it('a save nobody could confirm says so, and pressing Save again sends the same date', async () => {
@@ -308,7 +309,7 @@ describe('TaskFinishDate — when the host says no', () => {
     expect(screen.getByText(line)).toBeTruthy();
     expect(button('Change finish date').disabled).toBe(true);
     // A disabled button can't take focus, so the message does.
-    expect(document.activeElement).toBe(screen.getByText(line));
+    expect(document.activeElement).toBe(screen.getByText(line).closest('[role="alert"]'));
   });
 
   it.each<[number, string]>([
@@ -322,7 +323,7 @@ describe('TaskFinishDate — when the host says no', () => {
     await screen.findByText(line);
     fireEvent.keyDown(field(), { key: 'Escape' });
     expect(screen.queryByLabelText('Finish by')).toBeNull();
-    expect(document.activeElement).toBe(screen.getByText(line));
+    expect(document.activeElement).toBe(screen.getByText(line).closest('[role="alert"]'));
   });
 
   it('keeps a gone task gone when the date was never set: Add a finish date goes disabled too', async () => {

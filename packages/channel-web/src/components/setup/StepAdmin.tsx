@@ -1,8 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Notice } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { Form, FormActions, Notice, TextField } from '@project-ax/ui';
 import { SetupShell, SETUP_UNEXPECTED } from './SetupShell';
 
 /**
@@ -80,35 +77,13 @@ export function StepAdmin({ onCreated }: Props) {
       // eventually answered — deliberately NOT answering it here.
       description="You're the first person here. We'll use this to set up your account and sign you back in later."
     >
-      <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="setup-admin-name">Name</Label>
-          <Input
-            id="setup-admin-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            required
-            autoFocus
-          />
-        </div>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="setup-admin-email">Email</Label>
-          <Input
-            id="setup-admin-email"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-          />
-        </div>
+      {/* Not noValidate: the browser's own required and email checks run before a submit. */}
+      <Form onSubmit={(e) => void submit(e)}>
+        <TextField id="setup-admin-name" label="Name" value={name} onChange={setName} required autoFocus />
+        <TextField id="setup-admin-email" label="Email" type="email" value={email} onChange={setEmail} required />
         {err !== null && <Notice tone="danger">{err}</Notice>}
-        <Button
-          type="submit"
-          disabled={busy || name.length === 0 || email.length === 0}
-        >
-          {busy ? 'Creating…' : 'Continue'}
-        </Button>
-      </form>
+        <FormActions submitLabel="Continue" busy={busy} disabled={name.length === 0 || email.length === 0} />
+      </Form>
     </SetupShell>
   );
 }

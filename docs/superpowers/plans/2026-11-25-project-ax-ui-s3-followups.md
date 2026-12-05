@@ -40,7 +40,7 @@ The user's directive for this migration applies: **the functionality must stay t
   - A widening may raise totals for unrelated violations; the backstop is CODEOWNERS plus branch protection.
   - A second config block that matches channel-web goes unseen.
 - **Lint coverage.** Channel-web `.ts` files aren't covered by the tsx-only `ax-ui` block.
-- **Busy label swaps.** About 35 shadcn buttons still swap their label while busy ("Saving…"). Migrate them in S6a.
+- **CLOSED in S6a-2: Busy label swaps.** The buttons keep their label and show a spinner (`busy`). Original note: About 35 shadcn buttons still swap their label while busy ("Saving…"). Migrate them in S6a.
 
 ## S4 follow-ups
 
@@ -54,7 +54,7 @@ Gaps in `ListRow` and friends that S4 found but did not fill. None loses functio
 - **`Timeline` has no non-entry item slot.** `TaskUpdates`' fold needs a raw `<li>`.
 - ~~**`BundleFileView`'s selectable file list**~~ Closed in S5a-2: it had no caller, so it was deleted with its test.
 - **Frozen raw `ul`/`li`/`dl`/`time` outside chat.** Widening `no-raw-elements` froze them in admin, settings and workspace files that S5/S6 will migrate, plus chat and markdown (S7). The ratchet only lets those counts fall.
-- **`PeoplePicker` stays a shadcn `Command` popup.** It arrived from main (agent sharing, #1266) during the S4 rebase. It is a search combobox with a listbox of options, not rows, so `List`/`ListRow` is the wrong fit; it moves to the package `Combobox` in S6a. It has no raw elements, so nothing was frozen for it. Its neighbours from the same PR, the owner rows in `AgentOwners` and the chosen-people rows in `AudienceDialog`, were rows and now use `List`/`ListRow`.
+- **CLOSED in S6a-2: `PeoplePicker` is the package `Combobox`.** Original note: **`PeoplePicker` stays a shadcn `Command` popup.** It arrived from main (agent sharing, #1266) during the S4 rebase. It is a search combobox with a listbox of options, not rows, so `List`/`ListRow` is the wrong fit; it moves to the package `Combobox` in S6a. It has no raw elements, so nothing was frozen for it. Its neighbours from the same PR, the owner rows in `AgentOwners` and the chosen-people rows in `AudienceDialog`, were rows and now use `List`/`ListRow`.
 
 From the S4 before/after walk on kind (report kept locally; it holds dev data). Three regressions it found were fixed in the S4 PRs: a clock a week old dropping its time of day, the rail's Today name not starting with its visible text, and routine runs showing the raw trigger value. These are left:
 
@@ -116,7 +116,7 @@ What the rows PR leaves open. From its before/after walk on kind (report kept lo
 - **`NavItem` as a link (`href`).** Workspace destinations have URLs, but rows are buttons that set state. Real links would also open in a new tab on middle-click. That is a behaviour change, so it needs its own card.
 - **CLOSED in S6a-1: `SidebarSectionLabel`** is deleted; `UserMenu` is a package `Menu`. Original note: it only labelled `UserMenu`'s version footer, and went with S6a's `Menu`.
 - **`BrandMark`** (inline `style`, `ax-brand`) sits in the sidebar header. It wants to be a composite, or a package `Brand` alongside S5b's `FocusPage`.
-- **`AgentSwitcher`, `UserMenu` and the chat search box** wait for S6a. Partly done in S6a-1: both menus are the package `Menu`. The chat search box is a field, so it waits for S6a-2.
+- **`AgentSwitcher`, `UserMenu` and the chat search box** wait for S6a. Partly done in S6a-1: both menus are the package `Menu`. The chat search box is a `TextField` (`type="search"`) since S6a-2.
 - **The agent settings section nav at 768-1023px** stacks above the section and pushes it down (~290px at 900px). S5b's `DetailPage` is the place to fix it.
 - **`no-classname` has no `components` option.** The ratchet already reads one.
 - **The four `scripts/check-*-layout.mjs` smoke scripts** all fail on main and on this branch, identically. They need channel-web's mock-mode dev server (`vite` with `AX_BACKEND_URL` unset); against a kind preview they land on sign-in. Their headers should say so.
@@ -134,17 +134,35 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 
 - **`no-classname`'s missing `components` option is not needed.** Banning a shadcn module through `uiModules` already stops its components carrying a `className`. The option waits for S8's partly replaced `Button`.
 - **The per-tool verdict toggles** (`ConnectorToolPermissions`) are still on shadcn `toggle-group`. They need a package control.
-- **`Segmented` (S5b).** Mode switches are still on shadcn `toggle-group`: `WorkspaceHeader`'s view switch, and the single-choice switches in `TaskForm`, `RoutineEditor`, `ConnectorDetails` and `LegacyConnectorEditDialog`.
+- **`Segmented` (S5b).** Partly done in S6a-2 (single-choice only): the single-choice switches in `TaskForm`, `RoutineEditor` and `LegacyConnectorEditDialog` are now `RadioGroup` with `appearance="segmented"`. Still on shadcn `toggle-group`: `WorkspaceHeader`'s view switch and `ConnectorDetails`.
 - **`ChatPanelToggles`** is still on shadcn `toggle-group`.
 - **`ActiveHoursDaySelector`** is still on shadcn `toggle-group` for its day buttons.
 - **UsagePrices Remove has no confirm** (rule 5). It deletes a price on one click.
 - **RoutinesTab's admin tab is bare** (rule 9, S5b).
 - **The layout scripts have stale steps.** `scripts/check-agent-memory-layout.mjs` fails at the 390px `Agent details` rail step; `check-agent-skills-routines.mjs` and `check-routines-layout.mjs` fail at their routines halves ("My routines" tab, "Morning brief"). All fail the same way on origin/main. This is S5a's follow-up.
-- **A `Combobox` (Popover) inside a Dialog** needs the same scroll-lock pattern `Menu` uses (S6a-2).
+- **CLOSED in S6a-2: A `Combobox` (Popover) inside a Dialog** now shares `Menu`'s scroll lock (`packages/ui/src/internal/scroll-lock.tsx`), with a story test. Original note: it needs the same scroll-lock pattern `Menu` uses.
 - **`Stack` and `Inline` have no shrink option.** Neither sets `min-width: 0`, so a truncating child inside them can't shrink. Add the option, then move `UserMenu`'s menu header (two raw `div`s with `className`) onto them. Those two lines passed lint only because the file's frozen `no-classname` budget fell from 9 to 7 in the same change.
 - **A `Menu` `note` isn't announced.** It should be the menu content's description; a menu that has only a note tells a screen-reader user nothing.
 - **`Menu` needs a pinned trailing group.** With many agents, the switcher's "New agent" (`AgentSwitcher`) scrolls out of view with the list.
 - **No test audits `repeatsName`.** A `Tooltip` site sets it only when its trigger's accessible name already says the label. Wrong one way, the label is said twice; wrong the other way, it is never said. The per-site audit lives only in the S6a-1 build notes. Add a test that checks every site.
 - **`Tabs` should warn in development when its value matches no tab.** Every panel is hidden then, silently. SkillsAppStore had to add its own fallback when its Review tab went away.
 - **Two stories build Radix by hand:** `IconButton`'s `DisabledWithReason` and `Tooltip`'s `Open`. Render the real components instead.
+- **Three file inputs stay raw and frozen.** Branding's file picker, the Slack bot-changes file input and ChatComposer's hidden input. A package `FilePicker` would replace them.
+- **ChatComposer's input is named only by its placeholder** (S7). Its hidden file input is `aria-hidden` and `tabIndex=-1`, not labelled.
+- **TaskReplyBox's compact composer stays on shadcn `field` and `input-group`** (frozen, S7). That is why `field.tsx`, `label.tsx` and `@radix-ui/react-label` stay in channel-web.
+- **Footers left for S6b.** `RoutineEditor`, `SiteAgentsDialog`, `SkillForm`, `RemoteMcp` and `CredentialSlotForm` still hand-build their footers; they are not an exact submit + Cancel. `AgentForm` and `AddProviderForm` are on `FormActions`. The `TaskSteps` step editor is the remaining hand-built Save/Cancel footer (a small secondary package `Button` and a shadcn ghost Cancel).
+- **Two secret-ish fields lack password-manager ignore attributes.** The setup `StepModel` Anthropic API key and the connector Environment textarea have no `autoComplete="off"`, `data-1p-ignore`, `data-lpignore` or `data-bwignore`. Pre-existing (walk row 23); real password-manager extensions weren't run.
 - **Step options ⋯ shows a spinner while its change is out** (`TaskSteps`, `busy={sent}`), on top of the row's own `aria-busy`. Consider `aria-disabled` only.
+- **`Select` has no test for a disabled real option as the current value.** (S6a-2 final review.)
+- **`Combobox` has no dev guard for duplicate option values.** cmdk keys its options by value.
+- **The preset's `system-*` colours have no guard.** `system-canvas`, `system-text`, `system-highlight` and `system-highlight-text` are meant only under `forced-colors:`. A test that fails on an unprefixed `ax-*-system-*` class in `packages/ui/src` would enforce it.
+- **cmdk's `aria-activedescendant` on open.** Check that the highlighted option is announced when the `Combobox` opens.
+- **`ModelConfigTab`'s raw ref for a catalog-but-disabled model.** Check where focus-the-first-invalid lands.
+- **Focus falls to `<body>` after attaching a skill.**
+- **`RoutinesList`'s On/Off word isn't a click target** for its switch.
+- **`RemoteMcp`'s key header is announced twice** by a screen reader.
+- **`BotTokenReplaceDialog`'s footer at 390px** is side by side now (walk row 37); decide how it stacks (S6b).
+- **A saved cron value vs ArrowDown on Windows and Linux.** A native select fires `change` on arrow keys there; the interval select wasn't walked on those platforms.
+- **`SkillsAppStore`'s Delete has no busy-state test.**
+- **`ConnectorsTab`'s `Switch` doesn't use `busy`** while its change is out.
+- **`RadioGroup`'s blank option-label guard runs only in the `list` appearance**, not `segmented`.

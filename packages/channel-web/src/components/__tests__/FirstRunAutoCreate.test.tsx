@@ -554,7 +554,11 @@ describe('FirstRunAutoCreate — once the agent exists (TASK-791)', () => {
     // Not gone yet: going back before the delete lands would be a claim we
     // cannot back up.
     expect(onBack).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: /removing/i })).toHaveProperty('disabled', true);
+    // Cancel keeps its name while the delete runs, and a second press deletes nothing more.
+    const cancel = screen.getByRole('button', { name: /^cancel$/i });
+    expect(cancel).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(cancel);
+    expect(discard).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: /try again/i })).toHaveProperty('disabled', true);
 
     finishDelete();
