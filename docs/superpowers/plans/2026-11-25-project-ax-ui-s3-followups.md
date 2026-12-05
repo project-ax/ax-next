@@ -134,7 +134,7 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 
 - **`no-classname`'s missing `components` option is not needed.** Banning a shadcn module through `uiModules` already stops its components carrying a `className`. The option waits for S8's partly replaced `Button`.
 - **The per-tool verdict toggles** (`ConnectorToolPermissions`) are still on shadcn `toggle-group`. They need a package control.
-- **`Segmented` (S5b).** Partly done in S6a-2: the single-choice switches in `TaskForm`, `RoutineEditor` and `LegacyConnectorEditDialog` are now `RadioGroup` with `appearance="segmented"`. Still on shadcn `toggle-group`: `WorkspaceHeader`'s view switch and `ConnectorDetails`.
+- **`Segmented` (S5b).** Partly done in S6a-2 (single-choice only): the single-choice switches in `TaskForm`, `RoutineEditor` and `LegacyConnectorEditDialog` are now `RadioGroup` with `appearance="segmented"`. Still on shadcn `toggle-group`: `WorkspaceHeader`'s view switch and `ConnectorDetails`.
 - **`ChatPanelToggles`** is still on shadcn `toggle-group`.
 - **`ActiveHoursDaySelector`** is still on shadcn `toggle-group` for its day buttons.
 - **UsagePrices Remove has no confirm** (rule 5). It deletes a price on one click.
