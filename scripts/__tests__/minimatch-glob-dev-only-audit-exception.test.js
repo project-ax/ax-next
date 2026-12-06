@@ -4,8 +4,11 @@ import { expect, it } from 'vitest';
 
 // GHSA-g3hv-75wg-m249 (minimatch < 11.0.1, globparts ReDoS),
 // GHSA-c859-jr93-m5j4 (minimatch 7.4.0–11.0.7, escape() output over-matches)
-// and GHSA-3g3m-2fjr-6pw4 (glob 9.0.0–14.0.1, AbortSignal bypass) are fixed only
-// in new majors, so they sit in pnpm.auditConfig.ignoreGhsas. minimatch 11 is
+// GHSA-3g3m-2fjr-6pw4 (glob 9.0.0–14.0.1, AbortSignal bypass) and
+// GHSA-c6wh-w8c3-cv3g (glob <= 14.0.5, an absolute `ignore` pattern is skipped
+// when root/cwd contains braces; the 13.x/14.x copies are already overridden to
+// 14.0.6+, glob 10 has no patched release) are fixed only in new majors, so
+// they sit in pnpm.auditConfig.ignoreGhsas. minimatch 11 is
 // an API rewrite (no makeRe/AST), so forcing it onto eslint's 10.x and glob
 // 10's 9.x is not a safe override; and none of those 9.x/10.x consumers calls
 // minimatch.escape() (glob 10 only re-exports it). That is only
