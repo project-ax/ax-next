@@ -7,11 +7,6 @@
       "count": 6
     }
   },
-  "packages/channel-web/src/components/AxDesignMark.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/BootScreen.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 2
@@ -654,17 +649,14 @@
     }
   },
   "packages/channel-web/src/components/workspace/AgentConversation.tsx": {
-    "ax-ui/composites-only-preset": {
-      "count": 1
-    },
     "ax-ui/no-arbitrary-values": {
       "count": 26
     },
     "ax-ui/no-classname": {
-      "count": 52
+      "count": 51
     },
     "ax-ui/no-raw-elements": {
-      "count": 53
+      "count": 52
     }
   },
   "packages/channel-web/src/components/workspace/AgentFiles.tsx": {
@@ -729,7 +721,7 @@
   },
   "packages/channel-web/src/components/workspace/AgentSlackBotChanges.tsx": {
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
       "count": 2

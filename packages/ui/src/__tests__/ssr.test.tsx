@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Plus, Search } from 'lucide-react';
-import { Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, Frame, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
+import { Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, Frame, Image, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -287,6 +287,23 @@ describe('SSR', () => {
     expect(out[2]).not.toMatch(/<iframe[^>]*height=/);
     // A refused address renders nothing on the server either.
     expect(renderToString(<Frame url="javascript:alert(1)" title="Report" />)).toBe('');
+  });
+
+  it('Image renders no inline style in any size, shape or state; it sends no referrer', () => {
+    const src = 'data:image/png;base64,AAAA';
+    const out = [
+      renderToString(<Image src={src} alt="" size="sm" />),
+      renderToString(<Image src={src} alt="Logo" size="md" shape="wide" invert />),
+      renderToString(<Image src={src} alt="The new picture" size="lg" framed />),
+      renderToString(<Image src={src} alt="Chart" size="fit" />),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      expect(html).not.toMatch(/\s(width|height)=/);
+      expect(html).toMatch(/referrerpolicy="no-referrer"/i);
+    }
+    expect(out[0]).toContain('aria-hidden="true"');
+    expect(out[1]).toContain('ax-invert');
   });
 
   it('Markdown renders no inline style: aligned cells, a footnote, code, a link and a task list', () => {

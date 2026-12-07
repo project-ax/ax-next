@@ -36,7 +36,7 @@
  */
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BotTokenReplaceDialog } from '@/components/slack/BotTokenReplaceDialog';
-import { Button, Form, FormActions, Notice, TextField } from '@project-ax/ui';
+import { Button, Form, FormActions, Image, Notice, TextField } from '@project-ax/ui';
 import {
   Dialog,
   DialogContent,
@@ -347,11 +347,7 @@ function PictureForm({
           {png === undefined ? 'Choose an image' : 'Choose another'}
         </Button>
         {typeof png === 'string' && (
-          <img
-            src={`data:image/png;base64,${png}`}
-            alt="The new picture"
-            className="size-32 rounded-md border border-border"
-          />
+          <Image src={`data:image/png;base64,${png}`} alt="The new picture" size="lg" framed />
         )}
       </div>
       {(png === null || error !== null) && (

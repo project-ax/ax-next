@@ -156,8 +156,6 @@ body {
 .ax-composer-welcome { min-height: 220px; }
 .ax-composer-input { align-self: stretch; }
 .ax-brand { color: hsl(var(--brand)); }
-.ax-pearl { position: relative; width: 92px; height: 92px; }
-.ax-pearl img { position: absolute; left: -23px; top: -13px; max-width: none; }
 ::selection { background: hsl(var(--primary-soft)); color: hsl(var(--foreground)); }
 input, textarea { caret-color: hsl(var(--primary)); }
 * { scrollbar-width: thin; scrollbar-color: hsl(var(--border)) transparent; }

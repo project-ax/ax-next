@@ -108,6 +108,9 @@
 .ax-grid {
     display: grid
 }
+.ax-h-auto {
+    height: auto
+}
 .ax-h-avatar-lg {
     height: 36px
 }
@@ -134,6 +137,9 @@
 }
 .ax-h-full {
     height: 100%
+}
+.ax-h-image-lg {
+    height: 128px
 }
 .ax-h-lg {
     height: var(--ax-space-lg)
@@ -174,6 +180,9 @@
 .ax-w-9\/10 {
     width: 90%
 }
+.ax-w-auto {
+    width: auto
+}
 .ax-w-avatar-lg {
     width: 36px
 }
@@ -194,6 +203,9 @@
 }
 .ax-w-full {
     width: 100%
+}
+.ax-w-image-lg {
+    width: 128px
 }
 .ax-w-lg {
     width: var(--ax-space-lg)
@@ -820,6 +832,14 @@
 .ax-search-no-cancel::-webkit-search-cancel-button {
     -webkit-appearance: none;
     appearance: none
+}
+.ax-invert {
+    --tw-ax-invert: invert(100%);
+    filter: var(--tw-ax-invert,) var(--tw-ax-hue-rotate,)
+}
+.ax-hue-rotate-180 {
+    --tw-ax-hue-rotate: hue-rotate(180deg);
+    filter: var(--tw-ax-invert,) var(--tw-ax-hue-rotate,)
 }
 .placeholder\:ax-text-fg-muted::placeholder {
     --tw-text-opacity: 1;

@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -789,6 +789,38 @@ describe('field props', () => {
       { title: 'Report', url: 'https://x.test/v/t', loading: false, onMessage: (data: unknown) => void data },
     ];
     void [fr1, fr2, fr3, fr4, fr5, fr6, fr7, fr8, fr9, fr10, fr11, fr12, frOk];
+  });
+
+  it('Image takes a src, an alt and a size from a closed set, with no styling knobs and no referrer choice', () => {
+    type P = Parameters<typeof Image>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P>().not.toHaveProperty('width');
+    expectTypeOf<P>().not.toHaveProperty('height');
+    expectTypeOf<P>().not.toHaveProperty('referrerPolicy');
+    expectTypeOf<P['size']>().toEqualTypeOf<'sm' | 'md' | 'lg' | 'fit'>();
+    // @ts-expect-error className is not a prop
+    const im1: P = { src: 'a.svg', alt: '', size: 'sm', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const im2: P = { src: 'a.svg', alt: '', size: 'sm', style: {} };
+    // @ts-expect-error alt is required: an empty string says decorative on purpose
+    const im3: P = { src: 'a.svg', size: 'sm' };
+    // @ts-expect-error size is required
+    const im4: P = { src: 'a.svg', alt: '' };
+    // @ts-expect-error a size is one of the four, not a number of pixels
+    const im5: P = { src: 'a.svg', alt: '', size: 24 };
+    // @ts-expect-error the referrer policy is the package's
+    const im6: P = { src: 'a.svg', alt: '', size: 'sm', referrerPolicy: 'unsafe-url' };
+    // @ts-expect-error a shape is square or wide
+    const im7: P = { src: 'a.svg', alt: '', size: 'sm', shape: 'round' };
+    const imOk: P[] = [
+      { src: 'a.svg', alt: '', size: 'sm' },
+      { src: 'a.svg', alt: 'Logo', size: 'md', shape: 'wide', invert: true },
+      { src: 'data:image/png;base64,AAAA', alt: 'The new picture', size: 'lg', framed: true },
+      { src: 'a.png', alt: 'Chart', size: 'fit' },
+    ];
+    void [im1, im2, im3, im4, im5, im6, im7, imOk];
   });
 
   it('Card takes a ref to its root element', () => {
