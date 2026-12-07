@@ -59,7 +59,7 @@ const ADMIN_ONLY_TABS: ReadonlySet<AdminTabId> = new Set(ADMIN_NAV.map((item) =>
  * and gets the title ref and the phone's back from AdminFrameContext. Transitional: emptied tab by tab, then deleted.
  */
 const LEGACY_FRAME: ReadonlySet<AdminTabId> = new Set<AdminTabId>([
-  'routines', 'storage', 'models', 'model-config', 'slack', 'branding', 'usage',
+  'routines', 'slack', 'branding',
 ]);
 
 export function AdminShell({

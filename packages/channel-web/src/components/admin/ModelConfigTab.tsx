@@ -18,15 +18,13 @@ import {
   AsyncState,
   Button as AxButton,
   Combobox,
-  Inline,
   Notice,
+  SettingsPage,
   Stack,
-  Text,
   type ComboboxGroup,
 } from '@project-ax/ui';
 import { getAdminSetting, putAdminSetting } from '@/lib/admin-settings';
-import { Separator } from '@/components/ui/separator';
-import { SettingsHelp } from '../settings/SettingsLayout';
+import { useAdminPage } from './admin-page';
 
 interface RoleMeta {
   id: 'fast-model';
@@ -45,6 +43,7 @@ const ROLE: RoleMeta = {
 };
 
 export function ModelConfigTab() {
+  const page = useAdminPage('model-config');
   const [providers, setProviders] = useState<CatalogProvider[]>([]);
   const [enabledModels, setEnabledModels] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -147,18 +146,19 @@ export function ModelConfigTab() {
     // (D7) This used to be a dead end: the raw error message interpolated into
     // the banner, and no way to try again short of reloading the page.
     return (
-      <AsyncState
-        status={loading ? 'loading' : 'error'}
-        skeleton="lines"
-        loadingLabel="Loading enabled models…"
-        error={{ message: 'We couldn’t load your enabled models.', onRetry: () => setReloadTick((t) => t + 1) }}
-      />
+      <SettingsPage {...page}>
+        <AsyncState
+          status={loading ? 'loading' : 'error'}
+          skeleton="lines"
+          loadingLabel="Loading enabled models…"
+          error={{ message: 'We couldn’t load your enabled models.', onRetry: () => setReloadTick((t) => t + 1) }}
+        />
+      </SettingsPage>
     );
   }
 
   return (
-    <div className="font-sans">
-
+    <SettingsPage {...page}>
       <Stack gap="md">
         {noModels && <Notice tone="info">Enable a model in Settings → Models, then choose it here.</Notice>}
         {selectedModel.length > 0 && !selectedEnabled && (
@@ -166,50 +166,44 @@ export function ModelConfigTab() {
             The saved helper model isn’t enabled in Settings → Models. Choose an enabled model to change it.
           </Notice>
         )}
-        <Stack gap="sm">
-          <Inline gap="sm">
-            <Text role="body-strong">Model</Text>
-            <SettingsHelp title="Model">{ROLE.description}</SettingsHelp>
-          </Inline>
-          {/* A saved model that's no longer enabled shows its ref: never another option (#401). */}
-          <Combobox
-            label={ROLE.label}
-            hideLabel
-            value={selectedModel}
-            onChange={setSelectedModel}
-            options={groups}
-            disabled={noModels || saving}
-            placeholder={noModels ? '— Enable a model first —' : '— Select a model —'}
-            searchLabel="Search or pick a model…"
-            emptyText="No model matches."
-          />
-        </Stack>
-      </Stack>
-      <Separator />
+        {/* A saved model that's no longer enabled shows its ref: never another option (#401). */}
+        <Combobox
+          label={ROLE.label}
+          hideLabel
+          description={ROLE.description}
+          value={selectedModel}
+          onChange={setSelectedModel}
+          options={groups}
+          disabled={noModels || saving}
+          placeholder={noModels ? '— Enable a model first —' : '— Select a model —'}
+          searchLabel="Search or pick a model…"
+          emptyText="No model matches."
+        />
 
-      {(selectedModel !== originalModel || savedOk || saveError) &&
-      <div className="mt-6 pt-4 border-t border-rule-soft flex items-center gap-3">
-        <AxButton
-          intent="primary"
-          onClick={() => void handleSave()}
-          busy={saving}
-          disabled={!selectedEnabled}
-        >
-          {savedOk ? '✓ Saved' : 'Save changes'}
-        </AxButton>
-        {selectedModel !== originalModel && <AxButton intent="quiet" disabled={saving} onClick={() => { setSelectedModel(originalModel); setSaveError(false); }}>Cancel</AxButton>}
-        {savedOk && (
-          <span className="text-[12.5px] text-muted-foreground">
-            Changes apply on the next chat turn.
-          </span>
-        )}
-        {saveError && (
-          // (D7) Was the raw thrown message — including the internal
-          // "unavailable or ambiguous across configured providers" string,
-          // which describes our resolver rather than anything the reader did.
-          <Notice tone="danger">We couldn’t save that. Give it another try in a moment.</Notice>
-        )}
-      </div>}
-    </div>
+        {(selectedModel !== originalModel || savedOk || saveError) &&
+        <div className="mt-6 pt-4 border-t border-rule-soft flex items-center gap-3">
+          <AxButton
+            intent="primary"
+            onClick={() => void handleSave()}
+            busy={saving}
+            disabled={!selectedEnabled}
+          >
+            {savedOk ? '✓ Saved' : 'Save changes'}
+          </AxButton>
+          {selectedModel !== originalModel && <AxButton intent="quiet" disabled={saving} onClick={() => { setSelectedModel(originalModel); setSaveError(false); }}>Cancel</AxButton>}
+          {savedOk && (
+            <span className="text-[12.5px] text-muted-foreground">
+              Changes apply on the next chat turn.
+            </span>
+          )}
+          {saveError && (
+            // (D7) Was the raw thrown message — including the internal
+            // "unavailable or ambiguous across configured providers" string,
+            // which describes our resolver rather than anything the reader did.
+            <Notice tone="danger">We couldn’t save that. Give it another try in a moment.</Notice>
+          )}
+        </div>}
+      </Stack>
+    </SettingsPage>
   );
 }

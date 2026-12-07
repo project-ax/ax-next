@@ -162,6 +162,8 @@ const TABS: ReadonlyArray<readonly [nav: string, title: string]> = [
   ['Storage', 'Storage'],
 ];
 
+const SCOPE_MARKER = 'Workspace setting — applies to everyone';
+
 describe('AdminShell heading outline', () => {
   for (const [nav, title] of TABS) {
     it(`heads the ${nav} tab with a single h1 and no skipped levels`, async () => {
@@ -239,6 +241,9 @@ describe('AdminShell heading outline', () => {
       ]),
     );
     expect(headingOutlineProblems()).toEqual([]);
+    // Storage is not in the Administration group, so the page carries no marker; only the Workspace section does.
+    expect(screen.getAllByText(SCOPE_MARKER)).toHaveLength(1);
+    expect(screen.getByRole('region', { name: 'Workspace' })).toHaveTextContent(SCOPE_MARKER);
   });
 
   it('gives an ordinary person Storage one h1 and just their own card', async () => {
@@ -253,6 +258,7 @@ describe('AdminShell heading outline', () => {
       expect(headingOutline()).toEqual(['h1: Storage', 'h2: Your storage']),
     );
     expect(headingOutlineProblems()).toEqual([]);
+    expect(screen.queryByText(SCOPE_MARKER)).toBeNull();
   });
 
   /*

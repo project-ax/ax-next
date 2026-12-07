@@ -19,16 +19,16 @@
  * button for it. It is read on its own, so if that read fails the rest of the
  * card is untouched and the line says so in one quiet sentence.
  *
- * Layout mirrors the Usage tab: an `h1` from the pane header, then the cards.
- * Card titles carry `role="heading"` (level 2) so the outline stays h1 -> h2
- * without the `h5` that `AlertTitle` would add (see TASK-446).
+ * Layout: a SettingsPage (the `h1`), then a Section per block. The Section sets each heading's
+ * level from its nesting, so the outline stays h1 -> h2 -> h3 without the `h5` that
+ * `AlertTitle` would add (see TASK-446).
  *
  * NOTHING HERE TELLS A PERSON TO DELETE THINGS, and there is no delete button.
  * The way out is to ask their agent to clean up files it no longer needs, or
  * to ask an admin for more room (the sentences live in `lib/storage-copy.ts`).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AsyncState, Card, DataTable, formatFileSize, Heading, Inline, KeyValueList, List, ListRow, Notice, Stack, StatusBadge, type DataTableColumn, type StatusTone, Text } from '@project-ax/ui';
+import { AsyncState, Card, DataTable, formatFileSize, Inline, KeyValueList, List, ListRow, Notice, Section, SettingsPage, Stack, StatusBadge, type DataTableColumn, type StatusTone, Text } from '@project-ax/ui';
 import { Progress } from '@/components/ui/progress';
 import {
   BYTES_PER_MB,
@@ -59,6 +59,7 @@ import {
   unusedFilesLine,
   usageLine,
 } from '@/lib/storage-copy';
+import { useAdminPage } from './admin-page';
 import { StorageLimitsCard } from './StorageLimitsCard';
 
 // ---------------------------------------------------------------------------
@@ -178,28 +179,24 @@ function MyStorageBody({ storage }: { storage: MyStorage }) {
 function MyStorageCard({ read }: { read: Read<MyStorage> }) {
   const { state, load } = read;
   return (
-    <Card label="Your storage">
-      <Stack gap="lg">
-      <Stack gap="xs">
-        <Heading>Your storage</Heading>
-        <Text role="meta">Your agents' files and everything you upload share the same room.</Text>
-      </Stack>
-      <Stack gap="md">
-        {state.kind === 'loading' && (
-          <AsyncState status="loading" skeleton="rows" loadingLabel="Loading your storage…" />
-        )}
-        {state.kind === 'error' && (
-          <AsyncState
-            status="error"
-            skeleton="rows"
-            loadingLabel="Loading storage…"
-            error={{ message: state.message, onRetry: () => void load('first') }}
-          />
-        )}
-        {state.kind === 'ready' && <MyStorageBody storage={state.data} />}
-      </Stack>
-    </Stack>
-    </Card>
+    <Section title="Your storage" description="Your agents' files and everything you upload share the same room.">
+      <Card>
+        <Stack gap="md">
+          {state.kind === 'loading' && (
+            <AsyncState status="loading" skeleton="rows" loadingLabel="Loading your storage…" />
+          )}
+          {state.kind === 'error' && (
+            <AsyncState
+              status="error"
+              skeleton="rows"
+              loadingLabel="Loading storage…"
+              error={{ message: state.message, onRetry: () => void load('first') }}
+            />
+          )}
+          {state.kind === 'ready' && <MyStorageBody storage={state.data} />}
+        </Stack>
+      </Card>
+    </Section>
   );
 }
 
@@ -279,37 +276,34 @@ function UnusedFilesLine() {
 function EveryoneCard({ admin }: { admin: AdminStorage | null }) {
   const limitBytes = admin === null ? 0 : admin.limits.limitMb * BYTES_PER_MB;
   return (
-    <Card label="Everyone's storage">
-      <Stack gap="lg">
-      <Stack gap="xs">
-        <Heading>Everyone's storage</Heading>
-        {admin !== null && admin.owners.length > 0 && (
-          <Text role="meta">{ownersSummary(admin)}</Text>
-        )}
-      </Stack>
-      <Stack gap="md">
-        <DataTable
-          caption="Storage used by each person or team, biggest first"
-          hideCaption
-          columns={ownerColumns(limitBytes)}
-          rows={admin?.owners ?? []}
-          rowKey={(o) => o.ownerId}
-          loading={admin === null}
-          loadingLabel="Loading everyone's storage…"
-          error={null}
-          empty={{
-            title: 'No storage used yet',
-            description: "When people start saving files and uploads, they'll show up here.",
-          }}
-        />
-        {admin !== null && admin.owners.length > 0 && admin.ownerCount > admin.owners.length && (
-          <Text role="meta">
-            {`Showing the ${admin.owners.length.toLocaleString('en-US')} biggest of ${admin.ownerCount.toLocaleString('en-US')}.`}
-          </Text>
-        )}
-      </Stack>
-    </Stack>
-    </Card>
+    <Section
+      title="Everyone's storage"
+      description={admin !== null && admin.owners.length > 0 ? ownersSummary(admin) : undefined}
+    >
+      <Card>
+        <Stack gap="md">
+          <DataTable
+            caption="Storage used by each person or team, biggest first"
+            hideCaption
+            columns={ownerColumns(limitBytes)}
+            rows={admin?.owners ?? []}
+            rowKey={(o) => o.ownerId}
+            loading={admin === null}
+            loadingLabel="Loading everyone's storage…"
+            error={null}
+            empty={{
+              title: 'No storage used yet',
+              description: "When people start saving files and uploads, they'll show up here.",
+            }}
+          />
+          {admin !== null && admin.owners.length > 0 && admin.ownerCount > admin.owners.length && (
+            <Text role="meta">
+              {`Showing the ${admin.owners.length.toLocaleString('en-US')} biggest of ${admin.ownerCount.toLocaleString('en-US')}.`}
+            </Text>
+          )}
+        </Stack>
+      </Card>
+    </Section>
   );
 }
 
@@ -320,24 +314,21 @@ function AdminStorageSection({ onLimitsSaved }: { onLimitsSaved: () => void }) {
   );
 
   if (state.kind === 'error') {
-    // Nothing to edit or list when we cannot see the numbers. The card keeps
-    // its title so the page outline does not change shape.
+    // Nothing to edit or list when we cannot see the numbers. The section keeps its titles
+    // so the page outline does not change shape.
     return (
-      <Card>
-        <Stack gap="lg">
-        <Stack gap="xs">
-          <Heading>Storage limits</Heading>
-        </Stack>
-        <Stack gap="md">
-          <AsyncState
-            status="error"
-            skeleton="rows"
-            loadingLabel="Loading storage…"
-            error={{ message: state.message, onRetry: () => void load('first') }}
-          />
-        </Stack>
-      </Stack>
-      </Card>
+      <Section title="Workspace" scope="workspace">
+        <Section title="Storage limits">
+          <Card>
+            <AsyncState
+              status="error"
+              skeleton="rows"
+              loadingLabel="Loading storage…"
+              error={{ message: state.message, onRetry: () => void load('first') }}
+            />
+          </Card>
+        </Section>
+      </Section>
     );
   }
 
@@ -351,20 +342,19 @@ function AdminStorageSection({ onLimitsSaved }: { onLimitsSaved: () => void }) {
   };
 
   return (
-    <>
-      <section className="flex flex-col gap-2">
-        <h2 className="mb-4 text-sm font-medium">Workspace</h2>
+    <Section title="Workspace" scope="workspace">
+      <Stack gap="md">
         <List label="Workspace">
-        <ListRow title="Storage limits" meta={admin ? `${formatFileSize(admin.limits.limitMb * BYTES_PER_MB)} per person` : 'Loading…'} expandable={{ content: (<>
-          <StorageLimitsCard limits={admin?.limits ?? null} onSaved={saved} />
-        </>) }} />
-        <ListRow title="Everyone’s storage" meta={admin ? `${admin.ownerCount} people or teams` : 'Loading…'} expandable={{ content: (<>
-          <EveryoneCard admin={admin} />
-        </>) }} />
+          <ListRow title="Storage limits" meta={admin ? `${formatFileSize(admin.limits.limitMb * BYTES_PER_MB)} per person` : 'Loading…'} expandable={{ content: (
+            <StorageLimitsCard limits={admin?.limits ?? null} onSaved={saved} />
+          ) }} />
+          <ListRow title="Everyone’s storage" meta={admin ? `${admin.ownerCount} people or teams` : 'Loading…'} expandable={{ content: (
+            <EveryoneCard admin={admin} />
+          ) }} />
         </List>
         <UnusedFilesLine />
-      </section>
-    </>
+      </Stack>
+    </Section>
   );
 }
 
@@ -386,9 +376,11 @@ export function StorageTab({ isAdmin }: StorageTabProps) {
   const reloadMine = mine.load;
 
   return (
-    <div className="flex flex-col gap-8 font-sans">
-      <MyStorageCard read={mine} />
-      {isAdmin && <AdminStorageSection onLimitsSaved={() => void reloadMine('again')} />}
-    </div>
+    <SettingsPage {...useAdminPage('storage')}>
+      <Stack gap="section">
+        <MyStorageCard read={mine} />
+        {isAdmin && <AdminStorageSection onLimitsSaved={() => void reloadMine('again')} />}
+      </Stack>
+    </SettingsPage>
   );
 }

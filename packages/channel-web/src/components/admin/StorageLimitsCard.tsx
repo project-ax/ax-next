@@ -22,7 +22,7 @@ import {
   failureMessage,
   formatMb,
 } from '@/lib/storage-copy';
-import { AsyncState, Card, Form, FormActions, Heading, Notice, Stack, Text, TextField, toast } from '@project-ax/ui';
+import { AsyncState, Card, Form, FormActions, Notice, Section, Stack, Text, TextField, toast } from '@project-ax/ui';
 
 const LIMIT = STORAGE_LIMIT_BOUNDS.limitMb;
 const WARN = STORAGE_LIMIT_BOUNDS.warnPercent;
@@ -109,62 +109,60 @@ export function StorageLimitsCard({ limits, onSaved }: StorageLimitsCardProps) {
 
   return (
     <Form onSubmit={() => void save()} noValidate>
-      <Card>
-        <Stack gap="lg">
-        <Stack gap="xs">
-          <Heading>Storage limits</Heading>
-          <Text role="meta">Everyone gets the same two settings. You can change them any time.</Text>
-        </Stack>
-        <Stack gap="lg">
-          {limits === null ? (
-            <AsyncState status="loading" skeleton="rows" loadingLabel="Loading storage limits" />
-          ) : (
-            <Stack gap="md">
-              <Stack gap="xs">
-                <TextField
-                  id="storage-limit-mb"
-                  label="Limit per person (MB)"
-                  type="number"
-                  inputMode="numeric"
-                  min={LIMIT.min}
-                  max={LIMIT.max}
-                  step="1"
-                  value={limitValue}
-                  onChange={(text) => edit({ limit: text })}
-                  description="This is the most a person can store. It counts their agents' files and their uploads together, and a team counts as one person. Changes apply right away."
-                  error={limitInvalid ? LIMIT_MB_INVALID : undefined}
-                  aria-describedby={limit !== null ? 'storage-limit-mb-size' : undefined}
-                />
-                {/* The MB box is awkward for big numbers; say what it comes to. */}
-                {limit !== null && (
-                  <Text role="caption" id="storage-limit-mb-size">
-                    {`That's ${formatMb(limit)} per person.`}
-                  </Text>
-                )}
-              </Stack>
+      <Section title="Storage limits" description="Everyone gets the same two settings. You can change them any time.">
+        <Card>
+          <Stack gap="lg">
+            <Stack gap="lg">
+              {limits === null ? (
+                <AsyncState status="loading" skeleton="rows" loadingLabel="Loading storage limits" />
+              ) : (
+                <Stack gap="md">
+                  <Stack gap="xs">
+                    <TextField
+                      id="storage-limit-mb"
+                      label="Limit per person (MB)"
+                      type="number"
+                      inputMode="numeric"
+                      min={LIMIT.min}
+                      max={LIMIT.max}
+                      step="1"
+                      value={limitValue}
+                      onChange={(text) => edit({ limit: text })}
+                      description="This is the most a person can store. It counts their agents' files and their uploads together, and a team counts as one person. Changes apply right away."
+                      error={limitInvalid ? LIMIT_MB_INVALID : undefined}
+                      aria-describedby={limit !== null ? 'storage-limit-mb-size' : undefined}
+                    />
+                    {/* The MB box is awkward for big numbers; say what it comes to. */}
+                    {limit !== null && (
+                      <Text role="caption" id="storage-limit-mb-size">
+                        {`That's ${formatMb(limit)} per person.`}
+                      </Text>
+                    )}
+                  </Stack>
 
-              <TextField
-                id="storage-warn-percent"
-                label={'Show the "getting full" notice at (%)'}
-                type="number"
-                inputMode="numeric"
-                min={WARN.min}
-                max={WARN.max}
-                step="1"
-                value={warnValue}
-                onChange={(text) => edit({ warn: text })}
-                description="Once someone has used this much of their limit, they see a notice that they're getting close."
-                error={warnInvalid ? WARN_PERCENT_INVALID : undefined}
-              />
+                  <TextField
+                    id="storage-warn-percent"
+                    label={'Show the "getting full" notice at (%)'}
+                    type="number"
+                    inputMode="numeric"
+                    min={WARN.min}
+                    max={WARN.max}
+                    step="1"
+                    value={warnValue}
+                    onChange={(text) => edit({ warn: text })}
+                    description="Once someone has used this much of their limit, they see a notice that they're getting close."
+                    error={warnInvalid ? WARN_PERCENT_INVALID : undefined}
+                  />
+                </Stack>
+              )}
+              {saveError !== null && (
+                <Notice tone="danger">{saveError}</Notice>
+              )}
             </Stack>
-          )}
-          {saveError !== null && (
-            <Notice tone="danger">{saveError}</Notice>
-          )}
-        </Stack>
-        <FormActions submitLabel="Save limits" busy={saving} disabled={!changed} />
-      </Stack>
-      </Card>
+            <FormActions submitLabel="Save limits" busy={saving} disabled={!changed} />
+          </Stack>
+        </Card>
+      </Section>
     </Form>
   );
 }

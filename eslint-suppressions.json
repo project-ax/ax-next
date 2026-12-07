@@ -213,21 +213,18 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 2
     }
   },
   "packages/channel-web/src/components/admin/ModelsTab.tsx": {
-    "ax-ui/no-arbitrary-values": {
+    "ax-ui/no-classname": {
       "count": 2
     },
-    "ax-ui/no-classname": {
-      "count": 4
-    },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 2
     }
   },
   "packages/channel-web/src/components/admin/RoleCard.tsx": {
@@ -286,21 +283,18 @@
   },
   "packages/channel-web/src/components/admin/StorageTab.tsx": {
     "ax-ui/no-classname": {
-      "count": 4
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 1
     }
   },
   "packages/channel-web/src/components/admin/UsageTab.tsx": {
-    "ax-ui/no-arbitrary-values": {
+    "ax-ui/no-classname": {
       "count": 1
     },
-    "ax-ui/no-classname": {
-      "count": 3
-    },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 4
     }
   },
   "packages/channel-web/src/components/credentials/ConnectorAccessNotice.tsx": {
