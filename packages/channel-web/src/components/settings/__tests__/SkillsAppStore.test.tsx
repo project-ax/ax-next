@@ -558,6 +558,42 @@ describe('SkillsAppStore', () => {
     );
   });
 
+  // S5b Review Focus 3: the removed row took its opener with it, so focus parks on the page's primary action.
+  it('after the last authored draft is deleted, focus lands on Create', async () => {
+    mockListAuthored.mockResolvedValueOnce(AUTHORED);
+    mockDeleteAuthored.mockResolvedValue(undefined);
+    mockListAuthored.mockResolvedValue([]);
+    render(<SkillsAppStore isAdmin={false} />);
+    await findRow('authored-drafted');
+    await openSkillDetails('authored-drafted');
+    fireEvent.click(screen.getByRole('button', { name: /Delete drafted/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete$/ }));
+    await waitFor(() => expect(queryRow('authored-drafted')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Create' })));
+  });
+
+  it('after an installed skill of your own is deleted, focus lands on Create', async () => {
+    mockDeleteUserSkill.mockResolvedValue(undefined);
+    render(<SkillsAppStore isAdmin={false} />);
+    await findRow('installed-my-helper');
+    mockListUserSkills.mockResolvedValue([]);
+    mockGetConnections.mockResolvedValue({ agentId: 'a1', skills: INSTALLED.filter((sk) => sk.skillId !== 'my-helper') });
+    await openSkillDetails('installed-my-helper');
+    fireEvent.click(screen.getByRole('button', { name: /Delete my-helper/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete$/ }));
+    await waitFor(() => expect(mockDeleteUserSkill).toHaveBeenCalledWith('my-helper'));
+    await waitFor(() => expect(queryRow('installed-my-helper')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Create' })));
+  });
+
+  it('is a page of its own: h1 Skills, with Create as its primary action', async () => {
+    render(<SkillsAppStore isAdmin={false} />);
+    await findRow('installed-my-helper');
+    const h1 = screen.getByRole('heading', { level: 1, name: 'Skills' });
+    expect(within(h1.closest('header')!).getByRole('button', { name: 'Create' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Create' })).toHaveLength(1);
+  });
+
   it('when the selected Review tab goes away, Installed takes over, and stays selected when Review comes back', async () => {
     mockListAuthored.mockResolvedValueOnce([{ ...AUTHORED[0]!, status: 'pending' }]);
     mockDeleteAuthored.mockResolvedValue(undefined);
@@ -759,6 +795,28 @@ describe('SkillsAppStore', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+  it('renders no page of its own: no h1, and Create stays beside the tabs', async () => {
+    mockListAgents.mockResolvedValue([]);
+    render(<SkillsAppStore isAdmin={false} agentId="a1" agentName="Alpha" />);
+    await screen.findByText('My helper');
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    expect(document.querySelector('header')).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Create' })).toHaveLength(1);
+  });
+  it('Delete skill confirmed takes the row away and parks focus on Create', async () => {
+    mockListAgents.mockResolvedValue([]);
+    mockDeleteUserSkill.mockResolvedValue(undefined);
+    render(<SkillsAppStore isAdmin={false} agentId="a1" agentName="Alpha" />);
+    await screen.findByText('My helper');
+    mockListUserSkills.mockResolvedValue([]);
+    mockGetConnections.mockResolvedValue({ agentId: 'a1', skills: INSTALLED.filter((sk) => sk.skillId !== 'my-helper') });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Actions for my-helper' }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete skill' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByText('My helper')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Create' })));
   });
   // A modal menu here leaves the page unclickable after its dialog removes
   // the trigger (production, 2026-10-19).

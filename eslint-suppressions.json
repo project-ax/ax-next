@@ -136,14 +136,11 @@
     }
   },
   "packages/channel-web/src/components/admin/AgentForm.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 5
+      "count": 2
     }
   },
   "packages/channel-web/src/components/admin/AgentToolPicker.tsx": {
@@ -419,14 +416,6 @@
       "count": 1
     }
   },
-  "packages/channel-web/src/components/settings/AllowedSitesPanel.tsx": {
-    "ax-ui/no-classname": {
-      "count": 3
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 3
-    }
-  },
   "packages/channel-web/src/components/settings/AwaitingReviewSection.tsx": {
     "ax-ui/no-classname": {
       "count": 2
@@ -461,10 +450,10 @@
   },
   "packages/channel-web/src/components/settings/ConnectorsTab.tsx": {
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 5
+      "count": 4
     }
   },
   "packages/channel-web/src/components/settings/DirectoryListingRow.tsx": {
@@ -488,10 +477,10 @@
   },
   "packages/channel-web/src/components/settings/RememberedSitesPanel.tsx": {
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 1
     }
   },
   "packages/channel-web/src/components/settings/RemoteMcpConnectorForm.tsx": {
@@ -524,14 +513,6 @@
       "count": 6
     }
   },
-  "packages/channel-web/src/components/settings/SitesTab.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/settings/SkillForm.tsx": {
     "ax-ui/no-classname": {
       "count": 16
@@ -553,18 +534,10 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 14
+      "count": 8
     },
     "ax-ui/no-raw-elements": {
-      "count": 11
-    }
-  },
-  "packages/channel-web/src/components/settings/SkillsTab.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
+      "count": 5
     }
   },
   "packages/channel-web/src/components/setup/SetupShell.tsx": {

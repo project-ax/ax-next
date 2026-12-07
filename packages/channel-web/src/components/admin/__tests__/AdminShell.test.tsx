@@ -424,6 +424,8 @@ describe('AdminShell — the way back out', () => {
     stubCompact(true);
     try {
       const onClose = renderOn('teams');
+      // The sidebar sits in a closed drawer, so the page carries its opener too.
+      expect(within(screen.getByRole('main')).getByRole('button', { name: 'Open settings navigation' })).toBeInTheDocument();
       fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Back to chat' }));
       expect(onClose).toHaveBeenCalledTimes(1);
     } finally { vi.unstubAllGlobals(); }

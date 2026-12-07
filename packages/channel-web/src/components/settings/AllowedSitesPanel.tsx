@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AsyncState, Card, ConfirmAction, EmptyState, List, ListRow, Text } from '@project-ax/ui';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AsyncState, Button as AxButton, Card, ConfirmAction, EmptyState, List, ListRow, Section, Text } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { Button } from '@/components/ui/button';
 import { listChatAgents, type ChatAgentSummary } from '@/lib/agents';
@@ -37,6 +37,8 @@ export function AllowedSitesPanel() {
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [editingHost, setEditingHost] = useState<string | null>(null);
+  // The section's primary action: where focus parks after a removal.
+  const addRef = useRef<HTMLButtonElement>(null);
 
   const refresh = useCallback(() => {
     return listAllAllowedSites()
@@ -106,31 +108,22 @@ export function AllowedSitesPanel() {
     await setSiteAgents(host, [], byHost.get(host) ?? []);
     await refresh();
     // The site's row is gone; park focus on the panel's primary action.
-    focusAfterRemoval('[data-return-focus="allowed-sites"]');
+    focusAfterRemoval(() => addRef.current);
   };
 
   return (
-    <section className="flex flex-col gap-5">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-medium text-foreground">Allowed sites</h2>
-          {/* (TASK-344 / audit E6) Matches the lead-in A12 put on the permission
-              card: say what the list IS before showing it, in the same words.
-              This opened on "Not connectors" — a negation about our own
-              taxonomy, leading with what the thing is not. */}
-          <Text role="meta">
-            Sites your agents may reach. These are plain web addresses rather
-            than connected services, and each one lists which agents it applies
-            to — add a site ahead of time, or allow it when an agent asks
-            mid-task. A team agent’s sites are in that agent’s settings, under
-            Connectors.
-          </Text>
-        </div>
-        <Button size="sm" data-return-focus="allowed-sites" disabled={agents.length === 0} onClick={() => setAdding(true)}>
+    <Section
+      title="Allowed sites"
+      // (TASK-344 / audit E6) Matches the lead-in A12 put on the permission card: say what the list IS before showing
+      // it, in the same words. This opened on "Not connectors" — a negation about our own taxonomy, leading with what
+      // the thing is not.
+      description="Sites your agents may reach. These are plain web addresses rather than connected services, and each one lists which agents it applies to — add a site ahead of time, or allow it when an agent asks mid-task. A team agent’s sites are in that agent’s settings, under Connectors."
+      action={
+        <AxButton size="sm" ref={addRef} disabled={agents.length === 0} onClick={() => setAdding(true)}>
           Add a site
-        </Button>
-      </div>
-
+        </AxButton>
+      }
+    >
       {error && (
         <AsyncState
           status="error"
@@ -217,6 +210,6 @@ export function AllowedSitesPanel() {
           }}
         />
       )}
-    </section>
+    </Section>
   );
 }

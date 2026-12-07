@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { AsyncState, Card, EmptyState, formatTimestamp, List, ListRow, StatusBadge, Text, Timestamp } from '@project-ax/ui';
+import { AsyncState, Card, EmptyState, formatTimestamp, List, ListRow, Section, StatusBadge, Timestamp } from '@project-ax/ui';
 import { logRequestFailure } from '@/lib/http';
 import {
   listRememberedSites,
@@ -109,15 +109,10 @@ export function RememberedSitesPanel() {
   };
 
   return (
-    <section className="flex flex-col gap-5">
-      <div>
-        <h2 className="text-sm font-medium text-foreground">Sites we read without asking</h2>
-        <Text role="meta">
-          When your assistant wants to read a web page from a site it hasn’t read before, we
-          stop and ask. Say yes once and we stop asking about that site. This list is yours
-          alone — nobody else’s assistant is affected.
-        </Text>
-      </div>
+    <Section
+      title="Sites we read without asking"
+      description="When your assistant wants to read a web page from a site it hasn’t read before, we stop and ask. Say yes once and we stop asking about that site. This list is yours alone — nobody else’s assistant is affected."
+    >
 
       {/*
         THE UNKNOWN STATE STANDS IN FOR THE LIST — it is not drawn above one
@@ -217,6 +212,6 @@ export function RememberedSitesPanel() {
         — the notice belongs to the PANEL, not to the row and not to the Card.
       */}
       {notice && <p className="px-1 text-xs text-muted-foreground">{notice}</p>}
-    </section>
+    </Section>
   );
 }

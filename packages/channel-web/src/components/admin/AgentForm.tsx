@@ -48,15 +48,19 @@ import { SkillAttachmentsSection } from './SkillAttachmentsSection';
 import { AuthoredSkillsSection } from './AuthoredSkillsSection';
 import { AgentToolPicker } from './AgentToolPicker';
 import { Button } from '@/components/ui/button';
+import { ArrowLeft } from 'lucide-react';
 import {
+  Button as AxButton,
   Card,
   ConfirmAction,
   EmptyState,
   Form,
   FormActions,
   List,
+  ListPage,
   Notice,
   RadioGroup,
+  Section,
   Select,
   Stack,
   Text,
@@ -64,7 +68,8 @@ import {
   TextField,
 } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
-import { SettingsActions, SheetRow } from '../settings/SettingsLayout';
+import { SheetRow } from '../settings/SettingsLayout';
+import { useAdminPage } from './admin-page';
 
 type FormState = {
   displayName: string;
@@ -171,6 +176,9 @@ export function agentCaption(
 }
 
 export function AgentForm({ isAdmin }: { isAdmin: boolean }) {
+  const page = useAdminPage('agents');
+  // The list's primary action: where focus parks after a delete.
+  const newRef = useRef<HTMLButtonElement>(null);
   const [agents, setAgents] = useState<AdminAgent[]>([]);
   // `null` = not yet loaded (radio disabled), `[]` = loaded but empty.
   // Distinguishing the two prevents writing an empty `teamId` if the
@@ -488,11 +496,13 @@ if (base.model !== editing.model) patch.model = base.model;
   };
 
   // ── List view ──────────────────────────────────────────────────────────
+  // The create/edit form is a screen in place of the list, under the same page title; the page's action is the list's.
   if (editing === null) {
     return (
-      <div className="font-sans">
-        <SettingsActions><Button data-return-focus="admin-agents" onClick={startNew}>New agent</Button></SettingsActions>
-
+      <ListPage
+        {...page}
+        primaryAction={<AxButton intent="primary" ref={newRef} onClick={startNew}>New agent</AxButton>}
+      >
         {(error || listError) && (
           <div className="mb-4">
             <Stack gap="sm">
@@ -535,7 +545,7 @@ if (base.model !== editing.model) patch.model = base.model;
                       await deleteAgent(a.id);
                       await refresh();
                       // The row that opened this is gone; park focus on the list's primary action.
-                      focusAfterRemoval('[data-return-focus="admin-agents"]');
+                      focusAfterRemoval(() => newRef.current);
                     }}
                   />
                 </div>
@@ -543,22 +553,17 @@ if (base.model !== editing.model) patch.model = base.model;
             ))}
           </List>
         )}
-      </div>
+      </ListPage>
     );
   }
 
   // ── Create / edit form view ────────────────────────────────────────────
   return (
-    <Stack gap="md">
-      <div className="flex items-center gap-3">
-        <Button variant="ghost" size="sm" onClick={cancelForm}>
-          ← Back
-        </Button>
-        <h2 className="text-2xl font-medium tracking-[-0.018em]">
-          {editing === 'new' ? 'New agent' : `Edit ${form.displayName}`}
-        </h2>
-      </div>
-
+    <ListPage {...page}>
+    <Section
+      title={editing === 'new' ? 'New agent' : `Edit ${form.displayName}`}
+      action={<AxButton intent="quiet" size="sm" icon={ArrowLeft} onClick={cancelForm}>Back</AxButton>}
+    >
       <Card>
         <Form onSubmit={(e) => void submit(e)}>
           {/* Name */}
@@ -739,7 +744,8 @@ if (base.model !== editing.model) patch.model = base.model;
       {editing !== 'new' && isAdmin && (
         <AuthoredSkillsSection agentId={editing.id} />
       )}
-    </Stack>
+    </Section>
+    </ListPage>
   );
 }
 

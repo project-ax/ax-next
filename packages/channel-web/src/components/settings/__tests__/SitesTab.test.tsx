@@ -31,9 +31,10 @@ describe('SitesTab', () => {
     render(<SitesTab />);
     await screen.findByText('Allowed sites');
 
-    // A FRAGMENT under the pane title's `h1` ("Sites"), so it opens at h2.
-    expect(headingOutlineProblems(document.body, 2)).toEqual([]);
+    // The page's own `h1` ("Sites"), then one h2 per list.
+    expect(headingOutlineProblems()).toEqual([]);
     expect(headingOutline()).toEqual([
+      'h1: Sites',
       'h2: Allowed sites',
       'h2: Sites we read without asking',
     ]);
