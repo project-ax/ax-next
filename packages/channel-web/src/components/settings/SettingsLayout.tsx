@@ -1,36 +1,6 @@
-import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
-import { Info } from 'lucide-react';
-import { IconButton, ListRow } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { useRef, useState, type ReactNode } from 'react';
+import { ListRow } from '@project-ax/ui';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
-
-export const SettingsActionsContext = createContext<HTMLElement | null>(null);
-
-/** Keeps each page's existing actions in the shared header, including live disabled states. */
-export function SettingsActions({ children }: { children: ReactNode }) {
-  const target = useContext(SettingsActionsContext);
-  return target ? createPortal(children, target) : <div className="flex flex-wrap gap-2">{children}</div>;
-}
-
-export function SettingsHelp({ title, children }: { title: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <IconButton icon={Info} label={`About ${title}`} intent="quiet" />
-        </PopoverTrigger>
-        <PopoverContent align="start" className="w-80 max-w-[calc(100vw-3rem)]">
-          <div className="flex flex-col gap-3">
-            <p className="text-sm font-medium">{title}</p>
-            <div className="text-sm leading-relaxed text-muted-foreground">{children}</div>
-            <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setOpen(false)}>Close help</Button>
-          </div>
-        </PopoverContent>
-    </Popover>
-  );
-}
 
 /**
  * A `ListRow` whose click opens a Sheet with the row's details and actions. It renders the row (an `li`, so put it

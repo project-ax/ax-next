@@ -1,14 +1,9 @@
-import { ArrowLeft } from 'lucide-react';
-import { AppShell, Inline, NavTrigger, Stack } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { AppShell } from '@project-ax/ui';
 import { useIsCompact } from '@/lib/use-compact';
-import { SettingsActionsContext } from '../settings/SettingsLayout';
 import { ModelsTab } from './ModelsTab';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ADMIN_NAV, AdminSidebar, type AdminTabId } from './AdminSidebar';
-import { AdminPane } from './AdminPane';
-import { AdminPaneHeader } from './AdminPaneHeader';
-import { ADMIN_PAGES, AdminFrameContext, type AdminFrame } from './admin-page';
+import { AdminSidebar, type AdminTabId } from './AdminSidebar';
+import { ADMIN_ONLY_TABS, ADMIN_PAGES, AdminFrameContext, type AdminFrame } from './admin-page';
 import { ProvidersPanel } from './ProvidersPanel';
 import { ModelConfigTab } from './ModelConfigTab';
 import { AuthProvidersTab } from './AuthProvidersTab';
@@ -51,15 +46,6 @@ export interface AdminShellProps {
   initialTab?: AdminTabId | undefined;
 }
 
-/** The tabs only an admin's nav shows. */
-const ADMIN_ONLY_TABS: ReadonlySet<AdminTabId> = new Set(ADMIN_NAV.map((item) => item.id));
-
-/**
- * The tabs that still sit in the old frame (AdminPane + AdminPaneHeader). Every other tab renders its own page type
- * and gets the title ref and the phone's back from AdminFrameContext. Transitional: emptied tab by tab, then deleted.
- */
-const LEGACY_FRAME: ReadonlySet<AdminTabId> = new Set<AdminTabId>([]);
-
 export function AdminShell({
   isAdmin,
   onClose,
@@ -76,7 +62,6 @@ export function AdminShell({
       ? initialTab
       : 'skills',
   );
-  const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(null);
   const compact = useIsCompact();
   const [navOpen, setNavOpen] = useState(false);
 
@@ -106,7 +91,6 @@ export function AdminShell({
     () => ({ titleRef: headingRef, back: compact ? { label: backLabel, onBack: onClose } : undefined }),
     [compact, backLabel, onClose],
   );
-  const page = ADMIN_PAGES[activeTab];
 
   const body = <>
     {activeTab === 'skills' && <SkillsTab isAdmin={isAdmin} />}
@@ -126,7 +110,6 @@ export function AdminShell({
   </>;
 
   return (
-    <SettingsActionsContext.Provider value={actionsTarget}>
     <AdminFrameContext.Provider value={frame}>
     <AppShell
       compact={compact}
@@ -139,28 +122,8 @@ export function AdminShell({
           onBack={onClose} backLabel={backLabel} />
       }
     >
-      {LEGACY_FRAME.has(activeTab) ? (
-        <AdminPane
-          header={
-            <Stack gap="section">
-            {compact && <Inline justify="between">
-              <Button type="button" variant="ghost" className="justify-start px-0" onClick={onClose} aria-label={`Back to ${backLabel}`}><ArrowLeft aria-hidden="true" /><span className="capitalize">{backLabel}</span></Button>
-              <NavTrigger label="Open settings navigation" />
-            </Inline>}
-            <AdminPaneHeader
-              title={page.title}
-              headingRef={headingRef}
-              actionsRef={setActionsTarget}
-              help={page.description}
-            />
-            </Stack>
-          }
-        >
-          {body}
-        </AdminPane>
-      ) : body}
+      {body}
     </AppShell>
     </AdminFrameContext.Provider>
-    </SettingsActionsContext.Provider>
   );
 }

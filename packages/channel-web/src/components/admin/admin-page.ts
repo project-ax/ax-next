@@ -81,14 +81,15 @@ export interface AdminPageProps {
   titleRef: Ref<HTMLHeadingElement> | undefined;
 }
 
-const WORKSPACE_TABS: ReadonlySet<AdminTabId> = new Set(ADMIN_NAV.map((item) => item.id));
+/** The tabs only an admin's nav shows; also the ones that carry the workspace scope marker. */
+export const ADMIN_ONLY_TABS: ReadonlySet<AdminTabId> = new Set(ADMIN_NAV.map((item) => item.id));
 
 /** Spread onto ListPage/SettingsPage. Outside AdminShell (AgentSettings reuse) it returns no titleRef and no back. */
 export function useAdminPage(tab: AdminTabId): AdminPageProps {
   const frame = useContext(AdminFrameContext);
   return {
     ...ADMIN_PAGES[tab],
-    scope: WORKSPACE_TABS.has(tab) ? 'workspace' : undefined,
+    scope: ADMIN_ONLY_TABS.has(tab) ? 'workspace' : undefined,
     back: frame?.back,
     titleRef: frame?.titleRef,
   };

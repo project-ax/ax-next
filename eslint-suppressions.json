@@ -105,36 +105,6 @@
       "count": 6
     }
   },
-  "packages/channel-web/src/components/admin/AdminPane.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
-  "packages/channel-web/src/components/admin/AdminPaneHeader.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
-    "ax-ui/no-classname": {
-      "count": 3
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
-  "packages/channel-web/src/components/admin/AdminShell.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/admin/AgentForm.tsx": {
     "ax-ui/no-classname": {
       "count": 2
@@ -498,13 +468,13 @@
   },
   "packages/channel-web/src/components/settings/SettingsLayout.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 2
     }
   },
   "packages/channel-web/src/components/settings/SkillForm.tsx": {

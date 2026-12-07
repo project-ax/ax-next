@@ -1,21 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { List } from '@project-ax/ui';
-import { SettingsHelp, SheetRow } from '../SettingsLayout';
+import { SheetRow } from '../SettingsLayout';
 import { Button } from '@/components/ui/button';
 
 describe('Settings interactions', () => {
-  it('opens persistent help and dismisses it without leaving the page', async () => {
-    render(<><h1>Skills</h1><SettingsHelp title="Skills">Choose an agent to manage its skills.</SettingsHelp></>);
-    const trigger = screen.getByRole('button', { name: 'About Skills' });
-    fireEvent.click(trigger);
-    expect(screen.getByText('Choose an agent to manage its skills.')).toBeVisible();
-    fireEvent.keyDown(screen.getByText('Choose an agent to manage its skills.'), { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByText('Choose an agent to manage its skills.')).toBeNull());
-    expect(screen.getByRole('heading', { name: 'Skills' })).toBeVisible();
-    await waitFor(() => expect(trigger).toHaveFocus());
-  });
-
   it('keeps secondary actions in details and restores focus when dismissed', async () => {
     const remove = vi.fn();
     render(<List label="Skills"><SheetRow title="Research brief" meta="Scout · Enabled"><Button onClick={remove}>Remove skill</Button></SheetRow></List>);
