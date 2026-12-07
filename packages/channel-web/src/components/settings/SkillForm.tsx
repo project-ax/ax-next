@@ -433,15 +433,15 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
       {/* Additional files — the extra (non-SKILL.md) files shipped alongside the
           manifest. Contents render in text-only controls (Input/Textarea);
           never via dangerouslySetInnerHTML. */}
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <div className="flex flex-col gap-0.5">
+      <Stack gap="sm">
+        <Inline gap="none" justify="between">
+          <Stack gap="xs">
             <Text role="body-strong">Additional files</Text>
-            <p className="text-xs text-muted-foreground">
+            <Text role="meta">
               Extra files packaged with this skill (scripts, references). The
               skill instructions are authored above. Up to 16 files, 512 KiB total.
-            </p>
-          </div>
+            </Text>
+          </Stack>
           <Button
             type="button"
             variant="outline"
@@ -452,14 +452,14 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
             <Plus className="h-3.5 w-3.5 mr-1" />
             Add file
           </Button>
-        </div>
+        </Inline>
 
         {files.length === 0 ? (
           <p className="text-xs text-muted-foreground italic">
             No extra files. This is a single-file (SKILL.md-only) skill.
           </p>
         ) : (
-          <div className="flex flex-col gap-3">
+          <Stack gap="md">
             {files.map((f, idx) => {
               const hint = fileHints[idx];
               return (
@@ -492,9 +492,9 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
 </InsetBlock>
               );
             })}
-          </div>
+          </Stack>
         )}
-      </div>
+      </Stack>
 
         </CollapsibleContent>
       </Collapsible>
@@ -636,23 +636,23 @@ function RawEditor({ value, onChange, parsed }: RawEditorProps) {
         <Text role="caption">SKILL.md</Text>
         <TextArea label="Raw SKILL.md" hideLabel code rows={18} value={value} onChange={onChange} />
       </Stack>
-      <div className="flex flex-col gap-2">
+      <Stack gap="sm">
         <Text role="caption">Parsed preview</Text>
         {parsed.ok ? (
           <InsetBlock>
 <Stack gap="md">
             <div>
-              <div className="text-xs text-muted-foreground">Name</div>
+              <Text role="meta">Name</Text>
               <div className="text-sm font-mono">{parsed.value.id}</div>
             </div>
             <div>
-              <div className="text-xs text-muted-foreground">Description</div>
+              <Text role="meta">Description</Text>
               <div className="text-sm">{parsed.value.description}</div>
             </div>
             <div>
               <div className="text-xs text-muted-foreground mb-1">Connectors</div>
               {parsed.value.connectors.length === 0 ? (
-                <span className="text-xs text-muted-foreground">none</span>
+                <Text role="meta" inline>none</Text>
               ) : (
                 parsed.value.connectors.map((c) => (
                   <StatusBadge key={c} tone="neutral">
@@ -666,7 +666,7 @@ function RawEditor({ value, onChange, parsed }: RawEditorProps) {
         ) : (
           <Notice tone="danger">{liveError}</Notice>
         )}
-      </div>
+      </Stack>
     </Grid>
   );
 }

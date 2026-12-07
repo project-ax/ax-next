@@ -544,10 +544,10 @@
   },
   "packages/channel-web/src/components/settings/SkillForm.tsx": {
     "ax-ui/no-classname": {
-      "count": 16
+      "count": 7
     },
     "ax-ui/no-raw-elements": {
-      "count": 18
+      "count": 9
     }
   },
   "packages/channel-web/src/components/settings/SkillInstallConsentDialog.tsx": {
@@ -563,10 +563,10 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 14
+      "count": 7
     },
     "ax-ui/no-raw-elements": {
-      "count": 11
+      "count": 4
     }
   },
   "packages/channel-web/src/components/settings/SkillsTab.tsx": {
