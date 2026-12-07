@@ -287,9 +287,9 @@ export function TaskFinishDate({
       </Popover>
       {/* The whole line, said as the chip's description and shown in its tooltip. */}
       {line !== null && (
-        <span id={lineId} className="sr-only">
+        <Text inline visuallyHidden id={lineId}>
           {line}
-        </span>
+        </Text>
       )}
       {stuck !== null && (
         <Notice tone="danger" id={errorId} ref={stuckMessage} tabIndex={-1}>

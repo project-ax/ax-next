@@ -491,9 +491,9 @@ export function TaskSteps({
           <h2 id={headingId} className="flex flex-1 items-center gap-1.5 text-[13px] font-medium text-muted-foreground">
             <ListChecks aria-hidden="true" className="size-3.5" />
             <span aria-hidden="true">{steps.length === 0 ? 'Steps' : `${done}/${steps.length}`}</span>
-            <span className="sr-only">
+            <Text inline visuallyHidden>
               {steps.length === 0 ? 'Steps' : `Steps · ${done} of ${steps.length} done`}
-            </span>
+            </Text>
           </h2>
           {!readOnly && editor?.kind !== 'add' && (
             <IconButton
@@ -509,9 +509,9 @@ export function TaskSteps({
           )}
         </div>
         {steps.length === 0 ? (
-          <p className="text-[13px] text-muted-foreground">
+          <Text role="meta">
             {readOnly ? 'No steps.' : `No steps yet. Add one, or ${agentName} drafts them at its next check-in.`}
-          </p>
+          </Text>
         ) : (
           <ul className="flex flex-col gap-1">
             {steps.map((step, index) => {
@@ -575,9 +575,9 @@ export function TaskSteps({
           />
         ) : (
           atCap && (
-            <p className="text-[12px] text-muted-foreground">
+            <Text role="meta">
               {AT_CAP}
-            </p>
+            </Text>
           )
         )}
         {/*
@@ -608,11 +608,11 @@ function DoneStep({ step, agentName }: { step: TaskStep; agentName: string }) {
             tabIndex={step.byAgent ? 0 : undefined}
             className={cn(AGENT_TEXT, 'break-words', step.text === null && 'text-muted-foreground')}
           >
-            <span className="sr-only">{step.done ? 'Done: ' : 'Not done: '}</span>
+            <Text inline visuallyHidden>{step.done ? 'Done: ' : 'Not done: '}</Text>
             {step.text ?? STEP_CANT_SHOW}
           </span>
         </AddedBy>
-        {step.byAgent && <span className="sr-only">{`added by ${agentName}`}</span>}
+        {step.byAgent && <Text inline visuallyHidden>{`added by ${agentName}`}</Text>}
       </span>
     </li>
   );
