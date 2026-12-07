@@ -49,26 +49,29 @@
 | **S6a Fields + controls** | `TextField`, `TextArea`, `Select`, `Combobox`, `Checkbox`, `Switch`, `RadioGroup`, `Form`, `FormActions`, `DataTable`, `Tabs`, `Menu`, `Tooltip`. Swap them in place inside existing editors and tables (layout and editing flow unchanged) | S2a, S3 | No shadcn field/table/tabs/menu/tooltip import left in channel-web outside `components/ui/`, except the two composers S7 replaces (`ChatComposer`, TaskReplyBox's compact reply) and three file inputs, frozen in `eslint-suppressions.json`; every field has a label (required by type, raw fields banned by lint, tested). **S6a-1 built** (`Menu`, `Tooltip`, `Tabs`, `DataTable`; shadcn menu/tooltip/tabs/table deleted and banned); **S6a-2 built** (`TextField`, `TextArea`, `Select`, `Combobox`, `Checkbox`, `Switch`, `RadioGroup`, `Fieldset`, `Form`, `FormActions`; shadcn checkbox, switch, radio-group, select and command deleted and banned) |
 | **S6b Editing model** | `FormDialog`. Apply rule 4 (dialog ≤ ~6 fields, else routed `DetailPage`) and rule 6 (Save model) to every editor | S5b, S6a | Rules 4 + 6 hold; dialog widths are `sm|md|lg` only |
 | **S6-walk (walk)** | Same as S5-walk for editors and tables | S6b | as above |
-| **S7 Chat + media** | `Thread`, `Message`, `Composer`, `Markdown`, `Frame`, `Chart`, `Image`, `Progress`; AX chat composites into `src/composites/`. `security-checklist` (untrusted HTML/markdown). The workspace page frame around chat stays with S5b | S4, S2c | Chat, artifacts, visuals behave as before (walk) |
+| **S7 Chat + media** | Four sequential PRs; the plan is `2026-12-07-project-ax-ui-s7-chat-media.md`. **S7-1** `Markdown` (`react-markdown` and `remark-gfm` move into the package). **S7-2** `Frame`, `Image`, `Progress`; lint bans raw `img`, `iframe` and `progress` and the shadcn `progress` module. **S7-3** `FilePicker`, `Composer`: the two composers and three file inputs; shadcn input-group, input, textarea, field and label are deleted. **S7-4** `Thread`, `Message`, and a `TurnAnchor` composite. `security-checklist` runs on S7-1 and S7-2 (untrusted markdown, frames and images). `Chart` waits for a caller: chat visuals draw their charts inside the sandboxed frame. The AX chat composites moved to S7b. The workspace page frame around chat stays with S5b | S4, S2c, S6a | Chat, artifacts, visuals, attachments, stop, error and focus behave as before (a before/after walk in each PR); `no-style-prop` and `no-internal-imports` have no frozen entries left. **S7-1 built** (`Markdown`; channel-web's renderer, `.ax-md` and its two dependencies deleted) |
 | **S7-walk (walk)** | Chat surfaces: streaming, approvals in chat, visuals, artifacts, attachments | S7 | as above |
-| **S8 Finish** | Delete `src/components/ui/`; channel-web Tailwind config → restricted preset over `src/composites/**`; suppressions file empty for channel-web; CLAUDE.md invariant #6 → `@project-ax/ui` + "UI work uses the `ax-ui` skill"; shadcn skill → `-c packages/ui`, DS tasks only; DESIGN.md → `packages/ui`; `ax-ui` skill + `build-skill.ts` + CI drift check; final baseline re-run into `packages/ui/eval/results/` | S6b, S7 | Zero UI-rule violations in channel-web; every story axe-clean; §6.1 counts re-recorded |
+| **S7b Consent + activity** | `Disclosure`, `Popover` and `CodeBlock` in the package. The AX chat composites that S7 left frozen move onto package components, or into `src/composites/` where nothing fits: `ApprovalCard`, `GrantRow`, the decision blocks, `MemoryUsedChip`, the activity steps and the in-thread approval row. `CodeBlock` also takes the raw `pre` in ArtifactPreview, AgentFiles, DecisionRequestBlock and BundleDiffView. `security-checklist` (tool input and model output shown in approvals) | S7, S6b | Approvals, grants, decisions and activity behave as before (walk) |
+| **S8 Finish** | Delete `src/components/ui/`; channel-web Tailwind config → restricted preset over `src/composites/**`; suppressions file empty for channel-web; CLAUDE.md invariant #6 → `@project-ax/ui` + "UI work uses the `ax-ui` skill"; shadcn skill → `-c packages/ui`, DS tasks only; DESIGN.md → `packages/ui`; `ax-ui` skill + `build-skill.ts` + CI drift check; final baseline re-run into `packages/ui/eval/results/` | S6b, S7b | Zero UI-rule violations in channel-web; every story axe-clean; §6.1 counts re-recorded |
 
 ## Parallelism
 
 ```
 S1 → S2a → { S2b, S2c, S3, S4, S5a }        S3 → S6a
-           S4 + S2c          → S7  → S7-walk
+           S4 + S2c + S6a    → S7  → S7-walk
            S5a + S4 + S2c    → S5b → S5-walk
            S5b + S6a         → S6b → S6-walk
-           S6b + S7          → S8
+           S7 + S6b          → S7b
+           S6b + S7b         → S8
            S6a + S2b-1       → S2b-2
 ```
 
 - After S2a, up to six cards can be in flight (S2b, S2c, S3, S4, S5a, then S6a once S3 lands). auto-ship runs
   3 at a time by default, so this drains in waves unless that cap is raised.
 - S2a gates everything. Keep it to its listed scope; anything that can wait goes to a later card.
-- Within S5b, S6b and S7, split by surface; the component lands with whichever surface PR gets there first and
-  the others rebase onto it.
+- Within S5b and S6b, split by surface; the component lands with whichever surface PR gets there first and
+  the others rebase onto it. S7 splits by component group instead, into four sequential PRs (its plan), because
+  every chat surface needs all of its components.
 - `eslint-suppressions.json` is one file every card edits, so parallel cards conflict on it. Never hand-merge
   it: after rebasing, take either side and regenerate with `pnpm lint:ui:prune` (plus `pnpm lint:ui:suppress`
   in a card that switches a rule on), then let the CI ratchet check the totals.

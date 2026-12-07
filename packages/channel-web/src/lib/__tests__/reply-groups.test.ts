@@ -141,7 +141,7 @@ describe('groupReplies', () => {
 });
 
 describe('liveNote', () => {
-  const note = (text: string) => ({ kind: 'note' as const, turnId: 't', text });
+  const note = (text: string) => ({ kind: 'note' as const, turnId: 't', text, intent: true as const });
   const step = { kind: 'step' as const, step: { text: 'Ran a command', status: 'done' as const } };
 
   it('is the first line of the latest note, without the markdown', () => {
