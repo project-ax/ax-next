@@ -282,7 +282,7 @@ describe('SSR', () => {
     ].join('\n');
     const out = [
       renderToString(<Markdown text={doc} />),
-      renderToString(<Markdown text={doc} size="sm" hideLink={(url) => url.startsWith('ax://')} />),
+      renderToString(<Markdown text={doc} hideLink={(url) => url.startsWith('ax://')} />),
     ];
     for (const html of out) {
       expect(html).not.toContain('style=');

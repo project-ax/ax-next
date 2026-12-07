@@ -81,11 +81,6 @@ const HOSTILE = [
   WIDE,
 ].join('\n');
 
-// size="sm": a note in a dense list of steps reads as meta text.
-const NOTE =
-  'Checked **3 invoices** against the ledger and found one without a purchase order. See [the export](https://example.com/export); the `PO` column is empty.\n\nI’ll ask Dana next.';
-
 export const Prose: Story = { args: { text: PROSE } };
 export const Table: Story = { args: { text: TABLES } };
 export const Hostile: Story = { tags: ['phone'], args: { text: HOSTILE } };
-export const Compact: Story = { args: { text: NOTE, size: 'sm' } };

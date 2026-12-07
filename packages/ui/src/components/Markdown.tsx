@@ -1,4 +1,4 @@
-import { createContext, useContext, type CSSProperties, type JSX, type ReactElement, type ReactNode } from 'react';
+import { createContext, memo, useContext, type CSSProperties, type JSX, type ReactElement, type ReactNode } from 'react';
 import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cx } from '../internal/cx.js';
@@ -13,16 +13,13 @@ export interface MarkdownProps {
   /** Links whose RAW url returns true are removed with their text, before the URL policy runs. So are reference-style
    *  links whose definition points at one, and paragraphs left holding only whitespace and emoji decoration. */
   hideLink?: (url: string) => boolean;
-  /** `md` reads as body text; `sm` as meta text, for notes in a dense list. Default `md`. */
-  size?: 'md' | 'sm';
 }
-
-type Size = NonNullable<MarkdownProps['size']>;
 
 // THE SAFETY MODEL. `text` is model output or a file body: untrusted. Nothing here builds markup from it; react-markdown
 // does, with its defaults narrowed, never widened:
 //   - raw HTML: no rehype-raw, and react-markdown turns every raw node into a text node, so `<script>` shows as text;
-//   - URLs: every href and src goes through safeUrl (the same allowlist channel-web had);
+//   - URLs: every href and src goes through safeUrl (the same allowlist channel-web had), and the link component
+//     checks its href again;
 //   - images: never loaded. A remote <img> would be a request the reader's browser makes because the model asked it to
 //     (a tracking pixel); its alt text stands in;
 //   - links: open a new tab with no opener and no referrer, written AFTER the source's own attributes so they can't be
@@ -31,26 +28,21 @@ type Size = NonNullable<MarkdownProps['size']>;
 // letter (dir="auto"), so an Arabic paragraph in an English reply reads right to left. The root's dir="auto" sets the
 // reply's overall direction for what isn't a text block (list indents, the table's column order). Code is always LTR.
 //
-// Footnote ids keep remark-rehype's `user-content-` prefix, so a footnote's name can't land on an id the app uses. (Two
-// documents on one page that both have a `[^1]` still share ids, as they did in channel-web.)
+// Footnote ids keep remark-rehype's `user-content-` prefix, so a footnote's name can't land on an id the app uses. That
+// doesn't make them unique on the page: two documents that both have a `[^1]` share `user-content-fn-1`, as they did in
+// channel-web, and the footnote section's heading id, `footnote-label`, is fixed and unprefixed (mdast-util-to-hast), so
+// any two documents with footnotes repeat it.
 
-// Flow layout, not flex: a caller can clamp lines across paragraphs (an activity note sets them inline). Blocks space
-// themselves with a bottom margin; the last one in any container drops it.
-const ROOT: Record<Size, string> = {
-  md: 'ax-min-w-none ax-break-anywhere ax-font-sans ax-text-body ax-text-fg',
-  sm: 'ax-min-w-none ax-break-anywhere ax-font-sans ax-text-meta ax-text-fg-muted',
-};
-const GAP: Record<Size, string> = { md: 'ax-m-none ax-mb-md last:ax-mb-none', sm: 'ax-m-none ax-mb-sm last:ax-mb-none' };
+// Flow layout, not flex: a caller can clamp lines across paragraphs. Blocks space themselves with a bottom margin; the
+// last one in any container drops it.
+const ROOT = 'ax-min-w-none ax-break-anywhere ax-font-sans ax-text-body ax-text-fg';
+const GAP = 'ax-m-none ax-mb-md last:ax-mb-none';
 
 // Markdown depth (index 0 is `#`) -> type. Never smaller than the text around it; the tag comes from the heading level.
-const HEADING: Record<Size, readonly [string, string, string]> = {
-  md: ['ax-text-title', 'ax-text-heading', 'ax-text-body-strong'],
-  sm: ['ax-text-body-strong', 'ax-text-body-strong', 'ax-text-meta ax-font-semibold'],
-};
-const HEADING_SPACE: Record<Size, string> = {
-  md: 'ax-m-none ax-mt-lg ax-mb-sm first:ax-mt-none last:ax-mb-none',
-  sm: 'ax-m-none ax-mt-sm ax-mb-xs first:ax-mt-none last:ax-mb-none',
-};
+const H1 = 'ax-text-title';
+const H2 = 'ax-text-heading';
+const H3_PLUS = 'ax-text-body-strong';
+const HEADING_SPACE = 'ax-m-none ax-mt-lg ax-mb-sm first:ax-mt-none last:ax-mb-none';
 const TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
 
 const FOCUS = 'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
@@ -106,9 +98,12 @@ interface ChildrenOnly {
   children?: ReactNode;
 }
 
+// react-markdown already ran href through safeUrl (urlTransform). It runs again here because which attributes count as
+// URLs there comes from html-url-attributes, a transitive package on a caret range for anyone installing this one: the
+// guarantee that a link never carries `javascript:` shouldn't rest on that list. safeUrl is idempotent.
 function Anchor({ node: _node, className: _className, href, children, ...rest }: Props<'a'>) {
   return (
-    <a {...rest} href={href} target="_blank" rel="noopener noreferrer" className={LINK}>
+    <a {...rest} href={href === undefined ? undefined : safeUrl(href)} target="_blank" rel="noopener noreferrer" className={LINK}>
       {children}
     </a>
   );
@@ -124,9 +119,10 @@ function TaskCheckbox({ checked }: Props<'input'>) {
   return <input type="checkbox" checked={checked === true} disabled aria-label={label || undefined} className={CHECKBOX} />;
 }
 
-function ListItem({ node, className, children }: Props<'li'>) {
+// `id` is a footnote's: the target its reference links to.
+function ListItem({ node, id, className, children }: Props<'li'>) {
   const item = (
-    <li dir="auto" className={ITEM}>
+    <li id={id} dir="auto" className={ITEM}>
       {children}
     </li>
   );
@@ -138,39 +134,32 @@ function InlineOrBlockCode({ children }: ChildrenOnly) {
   return <code className={useContext(InCodeBlock) ? CODE_TYPE : INLINE_CODE}>{children}</code>;
 }
 
-function codeBlock(gap: string) {
-  return function CodeBlock({ children }: ChildrenOnly) {
-    const [ref, tabIndex] = useTabStopWhileScrolling<HTMLPreElement>();
-    return (
-      <pre ref={ref} tabIndex={tabIndex} dir="ltr" className={cx(gap, PRE)}>
-        <InCodeBlock.Provider value={true}>{children}</InCodeBlock.Provider>
-      </pre>
-    );
-  };
+function CodeBlock({ children }: ChildrenOnly) {
+  const [ref, tabIndex] = useTabStopWhileScrolling<HTMLPreElement>();
+  return (
+    <pre ref={ref} tabIndex={tabIndex} dir="ltr" className={cx(GAP, PRE)}>
+      <InCodeBlock.Provider value={true}>{children}</InCodeBlock.Provider>
+    </pre>
+  );
 }
 
-function scrollingTable(gap: string) {
-  return function ScrollingTable({ children }: ChildrenOnly) {
-    const [ref, tabIndex] = useTabStopWhileScrolling<HTMLDivElement>();
-    return (
-      <div ref={ref} tabIndex={tabIndex} className={cx(gap, SCROLLS)}>
-        <table className={TABLE}>{children}</table>
-      </div>
-    );
-  };
+function ScrollingTable({ children }: ChildrenOnly) {
+  const [ref, tabIndex] = useTabStopWhileScrolling<HTMLDivElement>();
+  return (
+    <div ref={ref} tabIndex={tabIndex} className={cx(GAP, SCROLLS)}>
+      <table className={TABLE}>{children}</table>
+    </div>
+  );
 }
 
-function components(size: Size): Components {
-  const gap = GAP[size];
-  const [h1, h2, h3plus] = HEADING[size];
-
+function components(): Components {
   // A `#` sits at the surrounding heading level (HeadingLevelContext, 2 by default); each `#` more is one level deeper.
   const heading = (depth: number, type: string) =>
     function MarkdownHeading({ id, className, children }: Props<'h1'>) {
       const base = Math.min(6, Math.max(1, Math.trunc(useContext(HeadingLevelContext))));
       const Tag = TAGS[Math.min(6, base + depth - 1) - 1]!;
       return (
-        <Tag id={id} dir="auto" className={className === 'ax-sr-only' ? 'ax-sr-only' : cx(HEADING_SPACE[size], type)}>
+        <Tag id={id} dir="auto" className={className === 'ax-sr-only' ? 'ax-sr-only' : cx(HEADING_SPACE, type)}>
           {children}
         </Tag>
       );
@@ -193,50 +182,54 @@ function components(size: Size): Components {
     input: TaskCheckbox,
     li: ListItem,
     code: InlineOrBlockCode,
-    h1: heading(1, h1),
-    h2: heading(2, h2),
-    h3: heading(3, h3plus),
-    h4: heading(4, h3plus),
-    h5: heading(5, h3plus),
-    h6: heading(6, h3plus),
+    h1: heading(1, H1),
+    h2: heading(2, H2),
+    h3: heading(3, H3_PLUS),
+    h4: heading(4, H3_PLUS),
+    h5: heading(5, H3_PLUS),
+    h6: heading(6, H3_PLUS),
     p: ({ children }: ChildrenOnly) => (
-      <p dir="auto" className={gap}>
+      <p dir="auto" className={GAP}>
         {children}
       </p>
     ),
-    ul: ({ children }: ChildrenOnly) => <ul className={cx(gap, LIST, 'ax-list-disc')}>{children}</ul>,
+    ul: ({ children }: ChildrenOnly) => <ul className={cx(GAP, LIST, 'ax-list-disc')}>{children}</ul>,
     ol: ({ start, children }: Props<'ol'>) => (
-      <ol start={start} className={cx(gap, LIST, 'ax-list-decimal')}>
+      <ol start={start} className={cx(GAP, LIST, 'ax-list-decimal')}>
         {children}
       </ol>
     ),
     blockquote: ({ children }: ChildrenOnly) => (
-      <blockquote dir="auto" className={cx(gap, QUOTE)}>
+      <blockquote dir="auto" className={cx(GAP, QUOTE)}>
         {children}
       </blockquote>
     ),
-    hr: () => <hr className={cx(gap, RULE)} />,
-    pre: codeBlock(gap),
-    table: scrollingTable(gap),
+    hr: () => <hr className={cx(GAP, RULE)} />,
+    pre: CodeBlock,
+    table: ScrollingTable,
     th: cell('th'),
     td: cell('td'),
   };
 }
 
-// Built once per size: a new map per render would give react-markdown new component types and remount the tree.
-const COMPONENTS: Record<Size, Components> = { md: components('md'), sm: components('sm') };
+// Built once: a new map per render would give react-markdown new component types and remount the tree.
+const COMPONENTS = components();
 
-export function Markdown({ text, hideLink, size = 'md' }: MarkdownProps): ReactElement {
+function MarkdownDocument({ text, hideLink }: MarkdownProps): ReactElement {
   return (
-    <div dir="auto" className={ROOT[size]}>
+    <div dir="auto" className={ROOT}>
       <ReactMarkdown
         remarkPlugins={hideLink ? [remarkGfm, remarkHideLinks(hideLink)] : [remarkGfm]}
         urlTransform={safeUrl}
         remarkRehypeOptions={REMARK_REHYPE}
-        components={COMPONENTS[size]}
+        components={COMPONENTS}
       >
         {text}
       </ReactMarkdown>
     </div>
   );
 }
+
+// Memoized: a chat re-renders every finished message on each streamed token, and parsing is the expensive part. Callers
+// pass a string and a stable hideLink (a module-level function, not an inline arrow), so equal props mean equal output.
+export const Markdown = memo(MarkdownDocument);

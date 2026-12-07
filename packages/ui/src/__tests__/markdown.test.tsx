@@ -90,7 +90,16 @@ describe('Markdown: untrusted input', () => {
   it('hideLink removes matching links, their definitions and leftover decoration', () => {
     const { container } = render(
       <Markdown
-        text={'Here: [report](ax://artifact/1)\n\n📎 [file](ax://artifact/2)\n\n[r]\n\n[r]: ax://artifact/3\n\n[keep](https://x.test)'}
+        text={[
+          'Here: [report](ax://artifact/1)',
+          '📎 [file](ax://artifact/2)',
+          // Emoji that are sequences, not one code point: a variation selector (U+FE0F) and a zero-width joiner (U+200D).
+          '\u2B07\uFE0F [file](ax://artifact/4)',
+          '\u{1F469}\u200D\u{1F4BB} [file](ax://artifact/5)',
+          '[r]',
+          '[r]: ax://artifact/3',
+          '[keep](https://x.test)',
+        ].join('\n\n')}
         hideLink={(u) => u.startsWith('ax://')}
       />,
     );
@@ -102,6 +111,8 @@ describe('Markdown: untrusted input', () => {
     expect(container.textContent).not.toContain('[r]');
     expect(Array.from(container.querySelectorAll('p')).some((p) => p.textContent!.trim() === '📎')).toBe(false);
     expect(container.textContent).not.toContain('📎');
+    // No paragraph is left holding a variation selector or half of a joined emoji.
+    expect(Array.from(container.querySelectorAll('p')).map((p) => p.textContent!.trim())).toEqual(['Here:', 'keep']);
     expect(screen.getByText('Here:')).toBeTruthy();
     const links = screen.getAllByRole('link');
     expect(links).toHaveLength(1);
@@ -159,6 +170,8 @@ describe('Markdown: rendering', () => {
     expect(box.checked).toBe(true);
     const ref = container.querySelector('a[href="#user-content-fn-1"]');
     expect(ref).not.toBeNull();
+    // The link has somewhere to land: the footnote's list item keeps its id.
+    expect(container.querySelector('#user-content-fn-1')?.tagName).toBe('LI');
     expect(screen.getByRole('heading', { name: 'Footnotes' }).className).toBe('ax-sr-only');
   });
 
@@ -247,17 +260,22 @@ describe('Markdown: rendering', () => {
     }
   });
 
-  it('reads as body text by default and as meta text at size sm, with tighter spacing', () => {
-    const md = render(<Markdown text={'One\n\nTwo'} />);
-    const mdRoot = md.container.firstElementChild!.className.split(' ');
-    expect(mdRoot).toContain('ax-text-body');
-    expect(mdRoot).toContain('ax-text-fg');
-    md.unmount();
-    const sm = render(<Markdown text={'One\n\nTwo'} size="sm" />);
-    const smRoot = sm.container.firstElementChild!;
-    expect(smRoot.className.split(' ')).toContain('ax-text-meta');
-    expect(smRoot.className.split(' ')).toContain('ax-text-fg-muted');
-    expect(smRoot.firstElementChild!.className.split(' ')).toContain('ax-mb-sm');
+  it('reads as body text', () => {
+    const { container } = render(<Markdown text={'One\n\nTwo'} />);
+    const root = container.firstElementChild!.className.split(' ');
+    expect(root).toContain('ax-text-body');
+    expect(root).toContain('ax-text-fg');
+  });
+
+  it('does not parse again when its parent re-renders with the same text (a finished message while the next streams)', () => {
+    const hideLink = vi.fn((url: string) => url.startsWith('ax://'));
+    const { rerender, container } = render(<Markdown text="[a](ax://artifact/1) b" hideLink={hideLink} />);
+    expect(hideLink).toHaveBeenCalledTimes(1);
+    rerender(<Markdown text="[a](ax://artifact/1) b" hideLink={hideLink} />);
+    expect(hideLink).toHaveBeenCalledTimes(1);
+    rerender(<Markdown text="[a](ax://artifact/1) c" hideLink={hideLink} />);
+    expect(hideLink).toHaveBeenCalledTimes(2);
+    expect(container.textContent!.trim()).toBe('c');
   });
 
   it('isolates the direction of the text it renders', () => {

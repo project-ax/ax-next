@@ -1512,7 +1512,7 @@ function AgentReply({
             );
           }
           return (
-            <div key={`${i}-text`} className="mb-2.5 max-w-[604px] text-[15px] leading-[1.58] text-pretty last:mb-0">
+            <div key={`${i}-text`} className="mb-2.5 max-w-[604px] text-pretty last:mb-0">
               <Markdown text={part.text} hideLink={isFileDownloadLink} />
             </div>
           );
@@ -1596,7 +1596,8 @@ function AgentReply({
  * Inside, a run of the same kind of built-in step folds into one row ("Ran 6
  * commands"), and the raw command / path / query sits behind each row's own
  * chevron, in monospace — the words first, the machine's view on request.
- * Narration the agent wrote between steps is drawn in order, between them.
+ * A step's one-line summary takes the place of the rows it stands for, with
+ * those steps inside it.
  *
  * EXCEPTIONS ARE MARKED WHERE THEY ARE. A failed step and a held one never
  * fold into a group and keep an icon AND a colour (a colour alone is not a
@@ -1617,7 +1618,6 @@ const STEP_MARK: Record<
 };
 
 type ActivityRow =
-  | Extract<ActivityEntry, { kind: 'note' }>
   /** A step summary and the steps it stands for: one row, the steps inside. */
   | { kind: 'intent'; text: string; steps: WorkspaceStep[] }
   | { kind: 'step'; step: WorkspaceStep }
@@ -1651,14 +1651,9 @@ function activityRows(entries: readonly ActivityEntry[]): ActivityRow[] {
   // that row's place instead of sitting on top of it.
   let intent: Extract<ActivityRow, { kind: 'intent' }> | null = null;
   for (const entry of entries) {
-    if (entry.kind === 'note' && entry.intent === true) {
+    if (entry.kind === 'note') {
       intent = { kind: 'intent', text: entry.text, steps: [] };
       rows.push(intent);
-      continue;
-    }
-    if (entry.kind === 'note') {
-      intent = null;
-      rows.push(entry);
       continue;
     }
     if (intent !== null) {
@@ -1899,23 +1894,6 @@ function Activity({
         <ul className="mt-2 ml-[5px] flex flex-col gap-2 border-l border-border pl-4 text-[13px]">
           {rows.map((row, i) => {
             if (row.kind === 'intent') return <IntentRow key={`${i}-intent`} row={row} />;
-            if (row.kind === 'note' && row.intent === true) {
-              // A summary whose steps have not been folded under it (none yet).
-              return (
-                <li key={`${i}-intent`} className="text-muted-foreground">
-                  {row.text}
-                </li>
-              );
-            }
-            if (row.kind === 'note') {
-              return (
-                // Narration is a line in a list of steps, not a second reply:
-                // two lines at most, the whole of it on hover.
-                <li key={`${i}-note`} className="line-clamp-2 text-muted-foreground [&_p]:my-0 [&_p]:inline" title={row.text}>
-                  <Markdown text={row.text} hideLink={isFileDownloadLink} size="sm" />
-                </li>
-              );
-            }
             if (row.kind === 'group') return <GroupRow key={`${i}-group`} row={row} />;
             return <StepRow key={`${i}-${row.step.text}`} step={row.step} />;
           })}
