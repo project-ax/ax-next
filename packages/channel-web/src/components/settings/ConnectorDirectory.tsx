@@ -107,9 +107,9 @@ function Freshness({ page }: { page: DirectoryPage }) {
   }
   if (ago === null || page.syncedAt === null) return null;
   return (
-    <p className="text-xs text-muted-foreground">
+    <Text role="meta">
       List updated <Timestamp value={page.syncedAt} />
-    </p>
+    </Text>
   );
 }
 
@@ -377,7 +377,7 @@ export function ConnectorDirectory({
 
     body = (
       <div className="flex flex-col gap-6">
-        <div className="flex flex-col gap-3">
+        <Stack gap="md">
           <TextField
             label="Search the directory"
             type="search"
@@ -389,10 +389,10 @@ export function ConnectorDirectory({
             onChange={onQueryChange}
           />
           <Freshness page={load.page} />
-          {load.page.verifiedOnly && <p className="text-xs text-muted-foreground">{VERIFIED_ONLY}</p>}
-        </div>
+          {load.page.verifiedOnly && <Text role="meta">{VERIFIED_ONLY}</Text>}
+        </Stack>
         {resultsArea}
-        <p className="text-xs text-muted-foreground">{LOCAL_ONLY}</p>
+        <Text role="meta">{LOCAL_ONLY}</Text>
       </div>
     );
   }

@@ -401,9 +401,9 @@ export function BrandingTab() {
         </AxButton>}
         {(name !== branding.name || logoType !== branding.logoType || light !== null || dark !== null) && <AxButton intent="quiet" disabled={saving} onClick={() => { setName(branding.name); setLogoType(branding.logoType); setLight(null); setDark(null); setFileError(null); setSaveError(null); }}>Cancel</AxButton>}
         {savedOk && (
-          <span className="text-[12.5px] text-muted-foreground">
+          <Text role="meta" inline>
             Saved — your branding is live.
-          </span>
+          </Text>
         )}
         {saveError !== null && (
           <Notice tone="danger">{saveError}</Notice>

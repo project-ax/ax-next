@@ -410,11 +410,11 @@ function RequestForm({
                 />
               </>
             ) : (
-              <p className="text-sm text-muted-foreground">
+              <Text role="meta">
                 We&apos;ll use the configuration token you gave us before.
-              </p>
+              </Text>
             ))}
-          {way === 'self' && <p className="text-sm text-muted-foreground">{AGENT_SLACK_CARD_COPY.slackHasFinalSay}</p>}
+          {way === 'self' && <Text role="meta">{AGENT_SLACK_CARD_COPY.slackHasFinalSay}</Text>}
         </Stack>
         {formError !== null && (
           <Notice tone="danger">{formError}</Notice>
@@ -424,7 +424,7 @@ function RequestForm({
             Add to Slack
           </AxButton>
         </Inline>
-        {way === 'admin' && <p className="text-sm text-muted-foreground">{AGENT_SLACK_CARD_COPY.adminWillApprove}</p>}
+        {way === 'admin' && <Text role="meta">{AGENT_SLACK_CARD_COPY.adminWillApprove}</Text>}
         {/* One link that flips the way, so focus stays on it when its words change. Not a submit: type="button". */}
         <Button
           type="button"
@@ -440,9 +440,9 @@ function RequestForm({
         >
           {way === 'admin' ? AGENT_SLACK_CARD_COPY.selfPathLink : AGENT_SLACK_CARD_COPY.adminPathLink}
         </Button>
-        <p className="text-sm text-muted-foreground">{AGENT_SLACK_CARD_COPY.memoryShared(agentName)}</p>
-        <p className="text-sm text-muted-foreground">{AGENT_SLACK_CARD_COPY.outsidersUseYourAccess}</p>
-        <p className="text-[12.5px] text-muted-foreground">{AGENT_SLACK_CARD_COPY.helpLine(agentName)}</p>
+        <Text role="meta">{AGENT_SLACK_CARD_COPY.memoryShared(agentName)}</Text>
+        <Text role="meta">{AGENT_SLACK_CARD_COPY.outsidersUseYourAccess}</Text>
+        <Text role="meta">{AGENT_SLACK_CARD_COPY.helpLine(agentName)}</Text>
       </SlackCard>
     </Form>
   );
@@ -728,8 +728,8 @@ function Live({
       {channels.length > 0 && (
         <AgentSlackBotChannels invite={bot} channels={channels} />
       )}
-      <p className="text-[12.5px] text-muted-foreground">{C.memoryShared(agentName)}</p>
-      <p className="text-[12.5px] text-muted-foreground">{C.helpLine(who)}</p>
+      <Text role="meta">{C.memoryShared(agentName)}</Text>
+      <Text role="meta">{C.helpLine(who)}</Text>
       {canManage && (
         <>
           <RenameDialog

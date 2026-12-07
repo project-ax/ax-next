@@ -5,7 +5,7 @@ import { listSkills, listUserSkills } from '@/lib/skills';
 import { humanizeId } from '@/lib/humanize';
 import { patchAgentSkillAttachments } from '@/lib/admin';
 import type { SkillSummary } from '@ax/skills';
-import { Button as AxButton, Combobox, Inline, List, ListRow, Notice } from '@project-ax/ui';
+import { Button as AxButton, Combobox, Inline, List, ListRow, Notice, Text } from '@project-ax/ui';
 
 interface Attachment {
   skillId: string;
@@ -115,12 +115,12 @@ export function SkillAttachmentsSection({
 
   return (
     <div className="space-y-3 border-t border-border pt-4">
-      <div className="flex items-center justify-between">
+      <Inline gap="none" justify="between">
         <h3 className="text-sm font-medium">Skills</h3>
         <AxButton intent="primary" size="sm" onClick={() => void save()} busy={saving}>
           Save attachments
         </AxButton>
-      </div>
+      </Inline>
 
       {readError && (
         <Notice tone="danger" action={{ label: 'Try again', onClick: () => setReadTick((n) => n + 1) }}>
@@ -135,11 +135,11 @@ export function SkillAttachmentsSection({
           nothing — least of all to the reader most likely to see it, who has
           never attached one and does not know what it would do. */}
       {attachments.length === 0 && (
-        <p className="text-sm text-muted-foreground">
+        <Text role="meta">
           No skills attached. Attaching a skill teaches this agent a specific
           job — how to file a ticket, or read your calendar — and it can use it
           from then on.
-        </p>
+        </Text>
       )}
 
       {attachments.length > 0 && <List label="Attached skills">

@@ -21,6 +21,7 @@ import {
   Notice,
   SettingsPage,
   Stack,
+  Text,
   type ComboboxGroup,
 } from '@project-ax/ui';
 import { getAdminSetting, putAdminSetting } from '@/lib/admin-settings';
@@ -192,9 +193,9 @@ export function ModelConfigTab() {
           </AxButton>
           {selectedModel !== originalModel && <AxButton intent="quiet" disabled={saving} onClick={() => { setSelectedModel(originalModel); setSaveError(false); }}>Cancel</AxButton>}
           {savedOk && (
-            <span className="text-[12.5px] text-muted-foreground">
+            <Text role="meta" inline>
               Changes apply on the next chat turn.
-            </span>
+            </Text>
           )}
           {saveError && (
             // (D7) Was the raw thrown message — including the internal

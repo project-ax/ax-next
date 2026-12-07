@@ -168,7 +168,7 @@ function ToolGroup({
     <section aria-label={label} className="flex flex-col gap-1">
       <div className="flex items-baseline justify-between gap-2">
         <h4 className="text-sm font-medium">{label}</h4>
-        {caption && <span className="text-xs text-muted-foreground">{caption}</span>}
+        {caption && <Text role="meta" inline>{caption}</Text>}
       </div>
       <List label={`${label} tool permissions`} density="compact">
         {tools.map((tool) => (
@@ -213,9 +213,9 @@ export function ConnectorToolPermissions({
 }) {
   if (isNew)
     return (
-      <p className="text-sm text-muted-foreground">
+      <Text role="meta">
         Once it’s saved, you can choose what each of its tools may do.
-      </p>
+      </Text>
     );
   const { load } = state;
   if (load.kind === 'hidden') return null;

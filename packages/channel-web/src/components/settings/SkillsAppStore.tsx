@@ -36,7 +36,7 @@
  * shadcn primitives + semantic tokens only (invariant #6).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Select, Stack, StatusBadge, Tabs, TextField } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, IconButton, Inline, List, ListPage, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Select, Stack, StatusBadge, Tabs, Text, TextField } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   Trash2,
@@ -675,7 +675,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   const reviewPanel = (
     <Stack gap="lg">
           {renderAuthored(visibleAuthored.filter((a) => a.status !== 'active'))}
-          {fixedAgentId && !visibleAuthored.some((a) => a.status !== 'active') && !isAdmin && <p className="text-sm text-muted-foreground">No skills awaiting review.</p>}
+          {fixedAgentId && !visibleAuthored.some((a) => a.status !== 'active') && !isAdmin && <Text role="meta">No skills awaiting review.</Text>}
           {isAdmin && (
             <AwaitingReviewSection
               onReviewed={() => {
@@ -700,7 +700,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
         </AxButton>
       )}
     >
-          {fixedAgentId && <p className="text-sm text-muted-foreground">Install a skill for {agentName ?? 'this agent'}. Review the services it uses before adding it.</p>}
+          {fixedAgentId && <Text role="meta">Install a skill for {agentName ?? 'this agent'}. Review the services it uses before adding it.</Text>}
           <TextField
             type="search"
             icon={Search}
@@ -958,12 +958,12 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
             <DialogHeader>
               <DialogTitle>Submit to workspace?</DialogTitle>
             </DialogHeader>
-            <p className="text-sm text-muted-foreground">
+            <Text role="meta">
               Submit <code className="font-mono">{pendingShare}</code> for org-wide
               use. An admin reviews it before it goes live. Once admitted, it ships
               to everyone read-only and your editable copy is retired.
-            </p>
-            <div className="flex justify-end gap-2">
+            </Text>
+            <Inline gap="sm" justify="end">
               <Button
                 variant="outline"
                 onClick={() => setPendingShare(null)}
@@ -974,7 +974,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
               <AxButton intent="primary" busy={sharing} onClick={() => void handleShare(pendingShare)}>
                 Submit
               </AxButton>
-            </div>
+            </Inline>
           </DialogContent>
         </Dialog>
       )}

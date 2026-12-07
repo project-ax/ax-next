@@ -23,7 +23,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
-import { Button as AxButton, Card, Form, FormActions, formatTimestamp, List, ListRow, Notice, Section, Stack } from '@project-ax/ui';
+import { Button as AxButton, Card, Form, FormActions, formatTimestamp, List, ListRow, Notice, Section, Stack, Text } from '@project-ax/ui';
 import {
   Dialog,
   DialogContent,
@@ -171,7 +171,7 @@ export function SlackBotRequests() {
               />
             ))}
           </List>
-          {truncated && <p className="text-[12.5px] text-muted-foreground">{COPY['more']}</p>}
+          {truncated && <Text role="meta">{COPY['more']}</Text>}
         </Stack>
       </Stack>
       </Card>
@@ -306,7 +306,7 @@ function ApproveForm({
           </li>
         </ol>
       ) : (
-        <p className="text-sm text-muted-foreground">{COPY['storedToken']}</p>
+        <Text role="meta">{COPY['storedToken']}</Text>
       )}
       {showToken && (
         <TokenField

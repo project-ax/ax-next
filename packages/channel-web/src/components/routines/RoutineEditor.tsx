@@ -343,13 +343,13 @@ function RoutineForm({
   return (
     <Form onSubmit={() => void submit()}>
       {isTaskKind(form.kind) && (
-        <p className="text-sm text-muted-foreground">
+        <Text role="meta">
           {TASK_KIND_LABELS[form.kind]}
-        </p>
+        </Text>
       )}
-      <p className="text-sm text-muted-foreground">
+      <Text role="meta">
         {isTaskKind(form.kind) ? `${agentName} checks in on schedule and batches updates from connected apps.` : `${agentName} runs this work on its schedule or when an app sends an update.`}
-      </p>
+      </Text>
       <Stack>
         <Grid columns={{ base: 1, md: 2 }} gap="md">
           {textField('Name', form.name, 'name', (v) => update('name', v), {

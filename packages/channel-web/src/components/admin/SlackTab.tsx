@@ -191,9 +191,9 @@ function LeftoverAppsNote({
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <Stack gap="md">
       <Notice tone="info">
-        <div className="flex flex-col gap-2">
+        <Stack gap="sm">
           <p>
             {one
               ? "We couldn't confirm this Slack app was deleted, so it may still be on Slack:"
@@ -227,12 +227,12 @@ function LeftoverAppsNote({
             ))}
           </ul>
           <p>{LEFTOVER_LAST_SENTENCE[willRetry ? 'retry' : 'byHand'][one ? 'one' : 'several']}</p>
-        </div>
+        </Stack>
       </Notice>
       {error !== null && (
         <Notice tone="danger">{error}</Notice>
       )}
-    </div>
+    </Stack>
   );
 }
 
@@ -347,9 +347,9 @@ function ConnectForm({ defaultBotName, onChanged }: { defaultBotName: string; on
               error={nameError ?? undefined}
             />
           </Stack>
-          <p className="text-sm text-muted-foreground">
+          <Text role="meta">
             Slack keeps a copy of everything the agent says there, under your workspace&apos;s retention rules.
-          </p>
+          </Text>
           {error !== null && error.field === null && (
             <Notice tone="danger">{error.message}</Notice>
           )}
@@ -698,9 +698,9 @@ function PendingCard({ status, ...actions }: { status: Extract<SlackStatus, { st
     <Card>
       <Stack gap="lg">
       <Stack gap="md">
-        <p className="text-sm text-muted-foreground">
+        <Text role="meta">
           Started by {status.connectedBy} <Timestamp value={status.connectedAt} />. Bot name: {status.botName}.
-        </p>
+        </Text>
         {error !== null && (
           <Notice tone="danger">{error}</Notice>
         )}

@@ -503,14 +503,14 @@ function ServicesSection({
 
         {/* Declared service rows. */}
         {services.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
+          <Text role="meta">
             No services declared — this connector adds reach, not a running service.
-          </p>
+          </Text>
         ) : (
           services.map((svc, i) => (
             <InsetBlock key={i}>
 <Stack gap="sm">
-              <div className="flex items-center justify-between">
+              <Inline gap="none" justify="between">
                 <span className="text-xs font-medium text-muted-foreground">
                   Service {i + 1}
                 </span>
@@ -523,7 +523,7 @@ function ServicesSection({
                 >
                   <X className="h-3.5 w-3.5" />
                 </Button>
-              </div>
+              </Inline>
               <TextField
                 id={`svc-name-${i}`}
                 label="Name"
@@ -1092,22 +1092,22 @@ export function LegacyConnectorEditDialog({
             </Stack>
 
             {/* Structured credential-slot rows. */}
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between">
+            <Stack gap="md">
+              <Inline gap="none" justify="between">
                 <Text role="body-strong">{secretsLabel(form)}</Text>
                 <Button type="button" variant="outline" size="sm" onClick={addSlot}>
                   {form.mechanism === 'direct-api' ? 'Add key' : 'Add secret'}
                 </Button>
-              </div>
+              </Inline>
               {/* (TASK-700) Once a key exists for this connector the assistant acts
                   with it, so the form that DEFINES that says so — one notice for
                   the section, from the first key row, gone with the last. No key
                   rows → nothing to disclose (the line below says so). */}
               {form.credentialSlots.length > 0 && <ConnectorAccessNotice kind="author" />}
               {form.credentialSlots.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
+                <Text role="meta">
                   No keys needed — this connector reaches its service without one.
-                </p>
+                </Text>
               ) : (
                 form.credentialSlots.map((row, i) => {
                   // Derive the list of MCP server names available for an oauth
@@ -1132,7 +1132,7 @@ export function LegacyConnectorEditDialog({
                   return (
                     <InsetBlock key={i}>
 <Stack gap="sm">
-                      <div className="flex items-center justify-between">
+                      <Inline gap="none" justify="between">
                         <span className="text-xs font-medium text-muted-foreground">
                           Key {i + 1}
                         </span>
@@ -1145,7 +1145,7 @@ export function LegacyConnectorEditDialog({
                         >
                           <X className="h-3.5 w-3.5" />
                         </Button>
-                      </div>
+                      </Inline>
 
                       {/* Slot type toggle — api-key (default) or oauth. */}
                       <RadioGroup
@@ -1215,11 +1215,11 @@ export function LegacyConnectorEditDialog({
                               </Button>
                             </CollapsibleTrigger>
                             <CollapsibleContent className="flex flex-col gap-2 pt-2">
-                              <p className="text-xs text-muted-foreground">
+                              <Text role="meta">
                                 Leave blank to register automatically (recommended).
                                 Fill these in only if the service doesn't support
                                 automatic registration.
-                              </p>
+                              </Text>
                               <p className="break-words text-xs text-muted-foreground">
                                 Register this redirect URI with the service:{' '}
                                 <code className="break-all">{window.location.origin}/api/connectors/oauth/callback</code>
@@ -1272,7 +1272,7 @@ export function LegacyConnectorEditDialog({
                   );
                 })
               )}
-            </div>
+            </Stack>
           </div>
 
           {/* TASK-887 / TASK-758 — what Save will cost, right above Save. Sits

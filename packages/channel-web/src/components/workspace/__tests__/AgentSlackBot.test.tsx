@@ -205,7 +205,6 @@ describe('none', () => {
       screen.getByText(ACCESS_LINE),
       screen.getByText(HELP_LINE),
     );
-    expect(memory).toHaveClass('text-sm', 'text-muted-foreground');
     expect(slackCardWordsFound(slackCardText())).toEqual([]);
   });
 
@@ -894,7 +893,6 @@ describe('live', () => {
     const memory = screen.getByText(SHARED_LINE);
     const help = screen.getByText(LIVE_HELP_LINE);
     expectInOrder(memory, help);
-    expect(memory).toHaveClass('text-[12.5px]', 'text-muted-foreground');
     // Never the bot's @handle.
     expect(screen.queryByText(/What @quill_bot hears/)).toBeNull();
     expect(slackCardWordsFound(slackCardText())).toEqual([]);

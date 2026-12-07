@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Card, Checkbox, EmptyState, Notice, Section, Stack, TextField } from '@project-ax/ui';
+import { Card, Checkbox, EmptyState, Notice, Section, Stack, TextField, Text } from '@project-ax/ui';
 import type { CatalogProvider } from '@/lib/models-admin';
 import { countModels } from '@/lib/models-picker';
 import { cachedNote, countLine, providerNoKey, providerProblem } from '@/lib/models-copy';
@@ -106,17 +106,17 @@ export function ModelCatalogPane(props: ModelCatalogPaneProps) {
                       </Notice>
                     )}
                     {p.status === 'cached' && (
-                      <p className="text-xs text-muted-foreground">{cachedNote(p.fetchedAt, props.nowMs)}</p>
+                      <Text role="meta">{cachedNote(p.fetchedAt, props.nowMs)}</Text>
                     )}
                     {p.status === 'no-key' && (
-                      <p className="text-sm text-muted-foreground">
+                      <Text role="meta">
                         {providerNoKey(p.name)}{' '}
                         {props.onOpenKeys !== undefined && (
                           <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={props.onOpenKeys}>
                             Open AI model keys
                           </Button>
                         )}
-                      </p>
+                      </Text>
                     )}
                     <ul className="flex flex-col gap-1">
                       {p.models.map((m) => (
