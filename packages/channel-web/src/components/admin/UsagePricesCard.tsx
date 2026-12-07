@@ -8,9 +8,9 @@ import {
   Form,
   FormActions,
   Grid,
-  Heading,
   Inline,
   Notice,
+  Section,
   Stack,
   Text,
   TextField,
@@ -108,100 +108,97 @@ export function UsagePricesCard({
     },
   ];
   return (
-    <Card>
-      <Stack gap="lg">
-      <Stack gap="xs">
-        <Heading>Model prices</Heading>
-        <Text role="meta">Estimates in USD per million tokens. Saved prices apply to future usage; past estimates
-          stay as recorded. Without an override, Claude families use built-in rates and other models
-          use a conservative high rate.</Text>
-      </Stack>
-      <Stack gap="md">
-        {prices.length > 0 && (
-          <DataTable
-            caption="Model prices"
-            hideCaption
-            columns={columns}
-            rows={prices}
-            rowKey={(p) => p.model}
-            loading={false}
-            loadingLabel="Loading model prices…"
-            error={null}
-            empty={{ title: 'No model prices yet.' }}
-          />
-        )}
-        {error && (
-          <Notice tone="danger">{error}</Notice>
-        )}
-        {draft === null ? (
-          <Button
-            className="self-start"
-            variant="outline"
-            disabled={busy || prices.length >= 100}
-            onClick={() => {
-              setError(null);
-              setEditingModel(null);
-              setTyped({});
-              setDraft({ ...blank });
-            }}
-          >
-            Add model price
-          </Button>
-        ) : (
-          <Form
-            noValidate
-            onSubmit={() => {
-              if (validModel && validRates)
-                void save([
-                  ...prices.filter((p) => p.model !== editingModel && id(p.model) !== id(draft.model)),
-                  { ...draft, model: draft.model.trim() },
-                ]);
-            }}
-          >
-            <TextField
-              id="price-model"
-              label="Model reference"
-              value={draft.model}
-              onChange={(model) => setDraft({ ...draft, model })}
-              invalid={modelInvalid}
-              description="Use the exact model reference from Models and keys, for example openrouter/vendor/model-name."
+    <Section
+      title="Model prices"
+      description="Estimates in USD per million tokens. Saved prices apply to future usage; past estimates stay as recorded. Without an override, Claude families use built-in rates and other models use a conservative high rate."
+    >
+      <Card>
+        <Stack gap="md">
+          {prices.length > 0 && (
+            <DataTable
+              caption="Model prices"
+              hideCaption
+              columns={columns}
+              rows={prices}
+              rowKey={(p) => p.model}
+              loading={false}
+              loadingLabel="Loading model prices…"
+              error={null}
+              empty={{ title: 'No model prices yet.' }}
             />
-            <Grid columns={{ base: 2, md: 4 }}>
-              {rates.map(([key, label]) => (
-                <TextField
-                  key={key}
-                  id={`price-${key}`}
-                  label={`${label} (USD/M)`}
-                  type="number"
-                  inputMode="decimal"
-                  min={0}
-                  max={10000}
-                  step="0.01"
-                  value={typed[key] ?? (Number.isNaN(draft[key]) ? '' : String(draft[key]))}
-                  onChange={(text) => {
-                    setTyped({ ...typed, [key]: text });
-                    setDraft({ ...draft, [key]: text === '' ? NaN : Number(text) });
-                  }}
-                  invalid={!validRates}
-                  aria-describedby={ratesHintId}
-                />
-              ))}
-            </Grid>
-            <Text role="caption" id={ratesHintId}>
-              Enter non-negative prices up to $10,000, with at most two decimal places. Zero means those tokens are
-              free.
-            </Text>
-            {/* Cancel waits while a save is in flight, as it always has. */}
-            <FormActions
-              submitLabel="Save model price"
-              busy={busy}
-              disabled={!validModel || !validRates}
-              onCancel={() => setDraft(null)}
-            />
-          </Form>
-        )}
-      </Stack>
-    </Stack>
-    </Card>
+          )}
+          {error && (
+            <Notice tone="danger">{error}</Notice>
+          )}
+          {draft === null ? (
+            <Button
+              className="self-start"
+              variant="outline"
+              disabled={busy || prices.length >= 100}
+              onClick={() => {
+                setError(null);
+                setEditingModel(null);
+                setTyped({});
+                setDraft({ ...blank });
+              }}
+            >
+              Add model price
+            </Button>
+          ) : (
+            <Form
+              noValidate
+              onSubmit={() => {
+                if (validModel && validRates)
+                  void save([
+                    ...prices.filter((p) => p.model !== editingModel && id(p.model) !== id(draft.model)),
+                    { ...draft, model: draft.model.trim() },
+                  ]);
+              }}
+            >
+              <TextField
+                id="price-model"
+                label="Model reference"
+                value={draft.model}
+                onChange={(model) => setDraft({ ...draft, model })}
+                invalid={modelInvalid}
+                description="Use the exact model reference from Models and keys, for example openrouter/vendor/model-name."
+              />
+              <Grid columns={{ base: 2, md: 4 }}>
+                {rates.map(([key, label]) => (
+                  <TextField
+                    key={key}
+                    id={`price-${key}`}
+                    label={`${label} (USD/M)`}
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    max={10000}
+                    step="0.01"
+                    value={typed[key] ?? (Number.isNaN(draft[key]) ? '' : String(draft[key]))}
+                    onChange={(text) => {
+                      setTyped({ ...typed, [key]: text });
+                      setDraft({ ...draft, [key]: text === '' ? NaN : Number(text) });
+                    }}
+                    invalid={!validRates}
+                    aria-describedby={ratesHintId}
+                  />
+                ))}
+              </Grid>
+              <Text role="caption" id={ratesHintId}>
+                Enter non-negative prices up to $10,000, with at most two decimal places. Zero means those tokens are
+                free.
+              </Text>
+              {/* Cancel waits while a save is in flight, as it always has. */}
+              <FormActions
+                submitLabel="Save model price"
+                busy={busy}
+                disabled={!validModel || !validRates}
+                onCancel={() => setDraft(null)}
+              />
+            </Form>
+          )}
+        </Stack>
+      </Card>
+    </Section>
   );
 }

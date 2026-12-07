@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Card, Checkbox, EmptyState, Heading, Notice, Stack, TextField } from '@project-ax/ui';
+import { Card, Checkbox, EmptyState, Notice, Section, Stack, TextField } from '@project-ax/ui';
 import type { CatalogProvider } from '@/lib/models-admin';
 import { countModels } from '@/lib/models-picker';
 import { cachedNote, countLine, providerNoKey, providerProblem } from '@/lib/models-copy';
@@ -37,106 +37,107 @@ export function ModelCatalogPane(props: ModelCatalogPaneProps) {
   const groups = filtering ? shown : providers;
 
   return (
-    <Card>
-      <Stack gap="lg">
-      <Stack gap="xs">
-        <Heading>All models</Heading>
-        <TextField
-          type="search"
-          label="Search models"
-          hideLabel
-          icon={Search}
-          value={query}
-          onChange={onQueryChange}
-          placeholder="Search by name or provider"
-        />
-        <div className="flex items-center justify-between text-sm text-muted-foreground">
-          <p role="status" aria-live="polite">
-            {countLine(shownCount, total, filtering)}
-          </p>
-          {filtering && shownCount > 0 && (
-            <Button
-              type="button"
-              variant="link"
-              size="sm"
-              disabled={allShownSelected}
-              onClick={() => onSelectAllShown(shownRefs)}
-            >
-              Select all {shownCount} shown
-            </Button>
-          )}
-        </div>
-      </Stack>
-      <Stack gap="md">
-        {filtering && shownCount === 0 && (
-          <EmptyState
-            title={`No models match “${query.trim()}”`}
-            description="Try a different word, or clear the search."
-          />
-        )}
-        {groups.map((p) => {
-          const open = filtering || !collapsed.has(p.id);
-          return (
-            <Collapsible
-              key={p.id}
-              open={open}
-              onOpenChange={(next) =>
-                setCollapsed((prev) => {
-                  const copy = new Set(prev);
-                  if (next) copy.delete(p.id);
-                  else copy.add(p.id);
-                  return copy;
-                })
-              }
-            >
-              <CollapsibleTrigger asChild>
-                <Button type="button" variant="ghost" size="sm" className="w-full justify-start gap-1 px-0 text-left">
-                  {open ? <ChevronDown className="size-4" aria-hidden="true" /> : <ChevronRight className="size-4" aria-hidden="true" />}
-                  {p.name}
-                  <span className="text-muted-foreground">({p.models.length})</span>
+    <Section title="All models">
+      <Card>
+        <Stack gap="lg">
+          <Stack gap="xs">
+            <TextField
+              type="search"
+              label="Search models"
+              hideLabel
+              icon={Search}
+              value={query}
+              onChange={onQueryChange}
+              placeholder="Search by name or provider"
+            />
+            <div className="flex items-center justify-between text-sm text-muted-foreground">
+              <p role="status" aria-live="polite">
+                {countLine(shownCount, total, filtering)}
+              </p>
+              {filtering && shownCount > 0 && (
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  disabled={allShownSelected}
+                  onClick={() => onSelectAllShown(shownRefs)}
+                >
+                  Select all {shownCount} shown
                 </Button>
-              </CollapsibleTrigger>
-              <CollapsibleContent className="mt-2 flex flex-col gap-2">
-                {(p.status === 'fallback' || p.status === 'error') && (
-                  <Notice
-                    tone="info"
-                    action={{ label: 'Try again', busy: props.retrying, onClick: props.onRetry }}
-                  >
-                    {providerProblem(p.name)}
-                  </Notice>
-                )}
-                {p.status === 'cached' && (
-                  <p className="text-xs text-muted-foreground">{cachedNote(p.fetchedAt, props.nowMs)}</p>
-                )}
-                {p.status === 'no-key' && (
-                  <p className="text-sm text-muted-foreground">
-                    {providerNoKey(p.name)}{' '}
-                    {props.onOpenKeys !== undefined && (
-                      <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={props.onOpenKeys}>
-                        Open AI model keys
-                      </Button>
+              )}
+            </div>
+          </Stack>
+          <Stack gap="md">
+            {filtering && shownCount === 0 && (
+              <EmptyState
+                title={`No models match “${query.trim()}”`}
+                description="Try a different word, or clear the search."
+              />
+            )}
+            {groups.map((p) => {
+              const open = filtering || !collapsed.has(p.id);
+              return (
+                <Collapsible
+                  key={p.id}
+                  open={open}
+                  onOpenChange={(next) =>
+                    setCollapsed((prev) => {
+                      const copy = new Set(prev);
+                      if (next) copy.delete(p.id);
+                      else copy.add(p.id);
+                      return copy;
+                    })
+                  }
+                >
+                  <CollapsibleTrigger asChild>
+                    <Button type="button" variant="ghost" size="sm" className="w-full justify-start gap-1 px-0 text-left">
+                      {open ? <ChevronDown className="size-4" aria-hidden="true" /> : <ChevronRight className="size-4" aria-hidden="true" />}
+                      {p.name}
+                      <span className="text-muted-foreground">({p.models.length})</span>
+                    </Button>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="mt-2 flex flex-col gap-2">
+                    {(p.status === 'fallback' || p.status === 'error') && (
+                      <Notice
+                        tone="info"
+                        action={{ label: 'Try again', busy: props.retrying, onClick: props.onRetry }}
+                      >
+                        {providerProblem(p.name)}
+                      </Notice>
                     )}
-                  </p>
-                )}
-                <ul className="flex flex-col gap-1">
-                  {p.models.map((m) => (
-                    <li key={m.ref}>
-                      {/* The raw ref describes the box (it was a hover title): two providers' same-named models stay apart. */}
-                      <Checkbox
-                        label={m.label}
-                        description={m.ref}
-                        checked={selected.has(m.ref)}
-                        onChange={() => onToggle(m.ref)}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              </CollapsibleContent>
-            </Collapsible>
-          );
-        })}
-      </Stack>
-    </Stack>
-    </Card>
+                    {p.status === 'cached' && (
+                      <p className="text-xs text-muted-foreground">{cachedNote(p.fetchedAt, props.nowMs)}</p>
+                    )}
+                    {p.status === 'no-key' && (
+                      <p className="text-sm text-muted-foreground">
+                        {providerNoKey(p.name)}{' '}
+                        {props.onOpenKeys !== undefined && (
+                          <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={props.onOpenKeys}>
+                            Open AI model keys
+                          </Button>
+                        )}
+                      </p>
+                    )}
+                    <ul className="flex flex-col gap-1">
+                      {p.models.map((m) => (
+                        <li key={m.ref}>
+                          {/* The raw ref describes the box (it was a hover title): two providers' same-named models stay apart. */}
+                          <Checkbox
+                            label={m.label}
+                            description={m.ref}
+                            checked={selected.has(m.ref)}
+                            onChange={() => onToggle(m.ref)}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  </CollapsibleContent>
+                </Collapsible>
+              );
+            })}
+          </Stack>
+        </Stack>
+      </Card>
+    </Section>
   );
 }
