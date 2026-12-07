@@ -11,7 +11,9 @@ export interface MarkdownProps {
   /** Markdown source. Untrusted: raw HTML stays text, every URL passes safeUrl, images show their alt text. */
   text: string;
   /** Links whose RAW url returns true are removed with their text, before the URL policy runs. So are reference-style
-   *  links whose definition points at one, and paragraphs left holding only whitespace and emoji decoration. */
+   *  links whose definition points at one, and paragraphs left holding only whitespace and emoji decoration.
+   *  Keep it pure and stable (a module-level function): `Markdown` is memoised on its props, so a new function each
+   *  render re-parses the whole document. */
   hideLink?: (url: string) => boolean;
 }
 
@@ -23,7 +25,7 @@ export interface MarkdownProps {
 //   - images: never loaded. A remote <img> would be a request the reader's browser makes because the model asked it to
 //     (a tracking pixel); its alt text stands in;
 //   - links: open a new tab with no opener and no referrer, written AFTER the source's own attributes so they can't be
-//     overridden.
+//     overridden. Footnote links are the one exception: they jump within the reply (see FOOTNOTE_LINK).
 // Text direction: each text block (paragraph, list item, heading, quote, table cell) picks its own from its first strong
 // letter (dir="auto"), so an Arabic paragraph in an English reply reads right to left. The root's dir="auto" sets the
 // reply's overall direction for what isn't a text block (list indents, the table's column order). Code is always LTR.
@@ -101,9 +103,21 @@ interface ChildrenOnly {
 // react-markdown already ran href through safeUrl (urlTransform). It runs again here because which attributes count as
 // URLs there comes from html-url-attributes, a transitive package on a caret range for anyone installing this one: the
 // guarantee that a link never carries `javascript:` shouldn't rest on that list. safeUrl is idempotent.
+// Footnote references and back-links are the only links that stay on the page: they jump within this reply. Their ids
+// carry remark-rehype's `user-content-` prefix, so a fragment can never reach an id the app owns.
+const FOOTNOTE_LINK = /^#user-content-fn(?:ref)?-/;
+
 function Anchor({ node: _node, className: _className, href, children, ...rest }: Props<'a'>) {
+  const safe = href === undefined ? undefined : safeUrl(href);
+  if (safe !== undefined && FOOTNOTE_LINK.test(safe)) {
+    return (
+      <a {...rest} href={safe} className={LINK}>
+        {children}
+      </a>
+    );
+  }
   return (
-    <a {...rest} href={href === undefined ? undefined : safeUrl(href)} target="_blank" rel="noopener noreferrer" className={LINK}>
+    <a {...rest} href={safe} target="_blank" rel="noopener noreferrer" className={LINK}>
       {children}
     </a>
   );

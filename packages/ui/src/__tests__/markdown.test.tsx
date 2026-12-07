@@ -175,6 +175,19 @@ describe('Markdown: rendering', () => {
     expect(screen.getByRole('heading', { name: 'Footnotes' }).className).toBe('ax-sr-only');
   });
 
+  it('jumps to a footnote and back on the same page, while every other link opens a new tab', () => {
+    const { container } = render(<Markdown text={'a[^1] and [part](#part)\n\n[^1]: note'} />);
+    const ref = container.querySelector('a[href="#user-content-fn-1"]')!;
+    const back = container.querySelector('a[href="#user-content-fnref-1"]')!;
+    for (const a of [ref, back]) {
+      expect(a.hasAttribute('target')).toBe(false);
+      expect(a.hasAttribute('rel')).toBe(false);
+    }
+    const part = screen.getByRole('link', { name: 'part' });
+    expect(part.getAttribute('target')).toBe('_blank');
+    expect(part.getAttribute('rel')).toBe('noopener noreferrer');
+  });
+
   it('names each task-list checkbox by its item text (added: an unnamed checkbox fails axe)', () => {
     render(<Markdown text={'- [x] Book the room\n- [ ] Send **the** invite\n  - nested step'} />);
     const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];

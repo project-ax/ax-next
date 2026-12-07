@@ -176,5 +176,5 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **`Markdown`'s scroll box is a bare `div[tabindex=0]`** while it scrolls (code blocks and tables). axe accepts it, but a screen reader announces nothing on focus. Consider `role="region"` with a name ("Code", "Table") — S7-1 walk.
 - **Focus falls to `<body>`** if a focused `Markdown` scroll box stops overflowing (window widened), because its `tabindex` is removed.
 - **Two `Markdown` documents with footnotes repeat the `footnote-label` id** (fixed and unprefixed in mdast-util-to-hast), so `aria-describedby` on the second one's references resolves to the first. Same as before S7-1.
-- **A blanked link (`href=""`) and footnote links open a new tab of the app**, because every markdown link is `target="_blank"`. Same as before S7-1; footnote links could stay in-page.
+- **A blanked link (`href=""`) opens a new tab of the app**, because every markdown link but a footnote's is `target="_blank"`. Same as before S7-1. (Footnote links jump within the reply since S7-1.)
 - **`size="sm"` was dropped from `Markdown` in S7-1** because its only caller, the plain activity note, had been unreachable since #1159. S7b's activity steps bring back a compact size if they render markdown.

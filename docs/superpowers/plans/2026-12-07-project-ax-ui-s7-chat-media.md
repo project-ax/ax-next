@@ -57,7 +57,7 @@ Each PR is cut from `origin/main` only after the previous one has merged. Each o
 
 | PR | Tasks | Ships | Callers | Lint |
 |---|---|---|---|---|
-| **S7-1 Markdown** | 1–4 | `Markdown` (+ internal `remarkHideLinks`, `safeUrl`); deps move | AgentConversation (reply text, activity notes), ArtifactPreview, AgentFiles | No widening. The removed channel-web dependency is the lock |
+| **S7-1 Markdown** | 1–4 | `Markdown` (+ internal `remarkHideLinks`, `safeUrl`); deps move | AgentConversation (reply text), ArtifactPreview, AgentFiles | No widening. The removed channel-web dependency is the lock |
 | **S7-2 Media** | 5–13 | `Frame`, `Image`, `Progress`; `Card` gains `ref` | VisualFrame, ArtifactPreview, AxDesignMark, the welcome orb, AgentSlackBotChanges, BrandMark, BrandingTab, StorageTab, FileTile | `no-raw-elements` adds `img`, `iframe`, `progress`; `uiModules` adds `progress`. Zero new frozen entries |
 | **S7-3 Composer** | 14–21 | `FilePicker`, `Composer` | AgentConversation, HomeComposer, TaskReplyBox (compact), BrandingTab, AgentSlackBotChanges | No widening. The deleted modules were already banned |
 | **S7-4 Thread** | 22–28 | `Thread`, `Message`; preset `highlight` variant; `TurnAnchor` composite | AgentConversation | No widening |
@@ -254,6 +254,8 @@ Each PR's done-when includes a before/after walk on kind (light/dark, 1440/390):
 
 # S7-1 — Markdown (Tasks 1–4)
 
+> **As built (differs from the steps below).** `size` was dropped, with its Compact story and the activity-note call site: that branch had been unreachable since #1159 (only `intent: true` notes are produced), so the prop had no live caller. A code block or table is a Tab stop only while it scrolls sideways (`internal/scroll-stop.ts`). Text blocks are `dir="auto"` and `pre` is `dir="ltr"`. Footnote links stay on the page; every other link opens a new tab. `Anchor` re-applies `safeUrl`, and `Markdown` is `memo`. See the S7-1 decisions shard.
+
 ### Task 1: Package `Markdown`, and its dependencies [tier: sensitive]
 
 This task moves the renderer for model output. Every guarantee the old one had gets a test here before any caller moves.
@@ -276,8 +278,6 @@ export interface MarkdownProps {
   /** Links whose RAW url returns true are removed with their text, before the URL policy runs. So are
    *  reference definitions pointing at them, and paragraphs left holding only emoji/punctuation decoration. */
   hideLink?: (url: string) => boolean;
-  /** `md` reads as body text; `sm` as meta text, for notes in a dense list. Default `md`. */
-  size?: 'md' | 'sm';
 }
 export function Markdown(props: MarkdownProps): ReactElement;
 ```
