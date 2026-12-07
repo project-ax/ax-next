@@ -1211,14 +1211,14 @@ function ThreadRow({
 
   if (m.kind === 'fold') {
     return (
-      <div className="flex items-center gap-3">
+      <Inline gap="md">
         <Separator className="flex-1" />
         <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
           <Layers size={11} />
           {m.text}
         </span>
         <Separator className="flex-1" />
-      </div>
+      </Inline>
     );
   }
 

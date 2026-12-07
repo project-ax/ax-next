@@ -20,7 +20,7 @@
  * actually true, and the retry appears only where retrying can work.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Button, Notice, Text, TextArea } from '@project-ax/ui';
+import { Button, Inline, Notice, Text, TextArea } from '@project-ax/ui';
 import { userFacingMessage } from '@/lib/http';
 import type { AgentMemoryRead } from '@/lib/workspace-api';
 
@@ -228,7 +228,7 @@ export function RulesEditor({
 
       {error !== null && <Notice tone="danger">{error}</Notice>}
 
-      <div className="flex items-center gap-3">
+      <Inline gap="md">
         <Button
           intent="primary"
           size="sm"
@@ -245,7 +245,7 @@ export function RulesEditor({
               ? 'Unsaved changes.'
               : ''}
         </Text>
-      </div>
+      </Inline>
     </section>
   );
 }

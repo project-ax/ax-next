@@ -184,7 +184,7 @@ import {
   Target,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Avatar, Button as AxButton, Card, CustomSection, formatTimestamp, Grid, Heading, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, StatusBadge, StatusMark, Text, Timestamp } from '@project-ax/ui';
+import { AsyncState, Avatar, Button as AxButton, Card, CustomSection, formatTimestamp, Grid, Heading, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, StatusBadge, StatusMark, Text, Timestamp } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { TaskReadingBlock } from '@/composites/TaskReadingBlock';
 import { RESOLUTION_FOCUS_RING, takeResolutionFocus } from '@/lib/consent-focus';
@@ -1934,7 +1934,7 @@ function MarkDoneControls({
         />
       ) : claim ? (
         <>
-          <div className="flex flex-wrap items-center gap-2">
+          <Inline wrap>
             <Button
               type="button"
               size="sm"
@@ -1946,7 +1946,7 @@ function MarkDoneControls({
               Not yet
             </Button>
             {button}
-          </div>
+          </Inline>
           {!canEdit && (
             <Text id={whyId} role="meta">
               {MARK_DONE_NOT_ALLOWED}
@@ -1954,12 +1954,12 @@ function MarkDoneControls({
           )}
         </>
       ) : (
-        <div className="flex flex-col items-start gap-2">
+        <Stack gap="sm" align="start">
           {button}
           <Text id={whyId} role="meta">
             {footerLine}
           </Text>
-        </div>
+        </Stack>
       )}
       {markDone.failure !== null && (
         <Notice tone={registerNoticeTone(markDone.failure.register)}>{markDone.failure.text}</Notice>

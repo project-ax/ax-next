@@ -12,7 +12,7 @@
  */
 import { useEffect, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { AsyncState, Notice, Stack, Text, TextField } from '@project-ax/ui';
+import { AsyncState, Inline, Notice, Stack, Text, TextField } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { getAdminAgent, patchAgent, type RunnerSize } from '@/lib/admin';
@@ -198,12 +198,12 @@ function Limits({ agentId, agentName }: { agentId: string; agentName: string }) 
       {num('Processor (cores)', 'cpu', 'More cores make builds and tests faster.', { min: 0, step: '0.1' })}
       {num('Memory (GB)', 'mem', 'Raise this if tests crash with out-of-memory errors.', { min: 0, step: '0.5' })}
       {error !== null && <Notice tone="danger">{error}</Notice>}
-      <div className="flex items-center gap-3">
+      <Inline gap="md">
         <Button type="button" onClick={() => void save()} disabled={busy}>
           Save
         </Button>
         {saved && <span role="status" className="text-[12.5px] text-muted-foreground">Saved.</span>}
-      </div>
+      </Inline>
     </Stack>
   );
 }

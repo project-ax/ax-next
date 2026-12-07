@@ -712,13 +712,13 @@ export function GrantRow({
           {GRANT_REJECT_LABEL}
         </Button>
         {!allSlotsFilled ? (
-          <span className="text-[11.5px] text-muted-foreground">{SLOT_HINT}</span>
+          <Text role="caption" inline>{SLOT_HINT}</Text>
         ) : conversationId === null ? (
           // The one disabled state typing cannot fix. Say so rather than
           // leaving a dead button on a surface whose whole job is asking.
-          <span className="text-[11.5px] text-muted-foreground">
+          <Text role="caption" inline>
             {GRANT_NO_CONVERSATION}
-          </span>
+          </Text>
         ) : null}
       </div>
       {/*

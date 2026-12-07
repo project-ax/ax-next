@@ -55,7 +55,7 @@
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { Button as AxButton, List, Notice, StatusMark, Text } from '@project-ax/ui';
+import { Button as AxButton, Inline, List, Notice, StatusMark, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
@@ -290,7 +290,7 @@ export function TodayTaskGroup({
                 onCancel={markDone.cancel}
               />
             ) : (
-              <div className="flex flex-wrap items-center gap-2">
+              <Inline wrap>
                 {/* Outline: Approve stays the one primary action on Today. */}
                 {claimed && (
                   <AxButton
@@ -329,7 +329,7 @@ export function TodayTaskGroup({
                     <ArrowRight data-icon="inline-end" aria-hidden="true" />
                   </a>
                 </Button>
-              </div>
+              </Inline>
             )}
             {claimed && !mayMarkDone && !markDone.confirming && (
               <Text id={whyId} role="meta">
