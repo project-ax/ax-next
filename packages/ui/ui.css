@@ -159,6 +159,9 @@
 .ax-max-h-popover {
     max-height: min(50vh, var(--radix-popover-content-available-height))
 }
+.ax-min-h-frame {
+    min-height: 480px
+}
 .ax-min-h-none {
     min-height: var(--ax-space-none)
 }
@@ -770,6 +773,12 @@
 .ax-accent-action {
     accent-color: hsl(var(--ax-action) / 1)
 }
+.ax-opacity-0 {
+    opacity: 0
+}
+.ax-opacity-100 {
+    opacity: 1
+}
 .ax-opacity-50 {
     opacity: 0.5
 }
@@ -794,6 +803,13 @@
 .ax-transition-colors {
     transition-property: color, background-color, border-color, text-decoration-color, fill, stroke;
     transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1)
+}
+.ax-transition-opacity {
+    transition-property: opacity;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1)
+}
+.ax-duration-base {
+    transition-duration: var(--ax-motion-base)
 }
 .ax-duration-fast {
     transition-duration: var(--ax-motion-fast)

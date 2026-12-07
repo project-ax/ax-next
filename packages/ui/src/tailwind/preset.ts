@@ -128,11 +128,12 @@ export const axPreset: Config = {
     // skeleton block height / 90% line width, FileTile's 200px image preview, and the sidebar column (258px expanded,
     // 56px as the icon rail; one width for the workspace and Settings sidebars and the drawer). Menu and Combobox cap their
     // height at half the viewport or the room Radix measured, whichever is smaller; Menu width="trigger" and Combobox are
-    // at least as wide as their trigger. Popover publishes its own variables, so it has its own keys.
+    // at least as wide as their trigger. Popover publishes its own variables, so it has its own keys. A url Frame (an
+    // artifact preview) is never shorter than 480px.
     extend: {
       height: { ...CONTROL, ...AVATAR, 'skeleton-block': '160px', 'file-preview': '200px' },
       width: { ...CONTROL, ...AVATAR, '9/10': '90%', sidebar: '258px', 'sidebar-collapsed': '56px' },
-      minHeight: CONTROL,
+      minHeight: { ...CONTROL, frame: '480px' },
       minWidth: {
         ...CONTROL,
         trigger: 'var(--radix-dropdown-menu-trigger-width)',

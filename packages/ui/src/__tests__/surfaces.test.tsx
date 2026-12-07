@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { StrictMode } from 'react';
+import { StrictMode, createRef } from 'react';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -165,6 +165,23 @@ describe('Card and InsetBlock', () => {
     unmount();
     render(<Card>x</Card>);
     expect(screen.queryByRole('region')).toBeNull();
+  });
+
+  it('Card forwards ref to its root', () => {
+    // VisualFrame watches the card itself (IntersectionObserver) through this ref, with no wrapper element.
+    const plain = createRef<HTMLElement>();
+    const a = render(<Card ref={plain}>x</Card>);
+    expect(plain.current).not.toBeNull();
+    expect(plain.current).toBe(a.container.firstElementChild);
+    a.unmount();
+    expect(plain.current).toBeNull();
+    const named = createRef<HTMLElement>();
+    render(
+      <Card label="Details" ref={named}>
+        x
+      </Card>,
+    );
+    expect(named.current).toBe(screen.getByRole('region', { name: 'Details' }));
   });
 
   it('flush drops padding; padded Card has it', () => {

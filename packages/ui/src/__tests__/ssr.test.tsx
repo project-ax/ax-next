@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Plus, Search } from 'lucide-react';
-import { Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
+import { Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, Frame, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -262,6 +262,31 @@ describe('SSR', () => {
     expect(out[2]).toContain('role="alert"');
     expect(out[3]).toContain('disabled=""');
     expect(out[3]).toContain('aria-invalid="true"');
+  });
+
+  it('Frame renders no inline style in either mode, loading or not; its height is an attribute', () => {
+    const doc = '<!doctype html><p>chart</p>';
+    const address = 'https://content.example/v/tok';
+    const out = [
+      renderToString(<Frame srcdoc={doc} title="Chart" />),
+      renderToString(<Frame srcdoc={doc} title="Chart" height={50_000} description="Down 12%." loading loadingLabel="Loading visual" onMessage={() => {}} />),
+      renderToString(<Frame url={address} title="Report" />),
+      renderToString(<Frame url={address} title="Report" description="The Q3 numbers." loading onLoad={() => {}} />),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      expect(html).not.toContain('allow-same-origin');
+      // React writes the camelCase name on the server; HTML attribute names are case-insensitive.
+      expect(html).toMatch(/<iframe[^>]*referrerpolicy="no-referrer"/i);
+      expect(html).toContain(`allow="camera &#x27;none&#x27;; microphone &#x27;none&#x27;; display-capture &#x27;none&#x27;; geolocation &#x27;none&#x27;"`);
+    }
+    expect(out[0]).toMatch(/<iframe[^>]*sandbox="allow-scripts"[^>]*height="280"|<iframe[^>]*height="280"[^>]*sandbox="allow-scripts"/);
+    expect(out[1]).toMatch(/<iframe[^>]*height="1200"/);
+    expect(out[1]).toContain('role="status"');
+    expect(out[2]).toMatch(/<iframe[^>]*sandbox="allow-scripts allow-downloads"/);
+    expect(out[2]).not.toMatch(/<iframe[^>]*height=/);
+    // A refused address renders nothing on the server either.
+    expect(renderToString(<Frame url="javascript:alert(1)" title="Report" />)).toBe('');
   });
 
   it('Markdown renders no inline style: aligned cells, a footnote, code, a link and a task list', () => {

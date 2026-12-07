@@ -5,6 +5,7 @@ export { Grid, type GridProps, type GridColumns } from './layout/Grid.js';
 export { Divider, type DividerProps } from './layout/Divider.js';
 export { Text, type TextProps, type TextRoleName } from './components/Text.js';
 export { Markdown, type MarkdownProps } from './components/Markdown.js';
+export { Frame, type FrameProps, type FrameHandle } from './components/Frame.js';
 export { Heading, type HeadingProps, type HeadingRole } from './components/Heading.js';
 export { Button, type ButtonProps, type ButtonIntent, type ButtonSize } from './components/Button.js';
 export { Tooltip, type TooltipProps } from './components/Tooltip.js';
