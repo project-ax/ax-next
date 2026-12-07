@@ -184,6 +184,34 @@ describe('AgentFiles: the agent\u2019s files', () => {
     expect(screen.queryByText(raw)).toBeNull();
   });
 
+  it('renders a markdown body as a document, with images refusing to load', async () => {
+    durableTree({
+      '': {
+        kind: 'dir',
+        path: '',
+        name: '',
+        entries: [{ path: 'plan.md', name: 'plan.md', kind: 'file' }],
+        truncated: false,
+      },
+      'plan.md': {
+        kind: 'file',
+        path: 'plan.md',
+        name: 'plan.md',
+        body: '# Ship it\n\n![a tracking pixel](https://evil.example/p.gif)\n\n<img src=x onerror="alert(1)">',
+        clipped: null,
+      },
+    });
+    const { container } = renderTab();
+    fireEvent.click(await screen.findByText('plan.md'));
+    expect(await screen.findByRole('heading', { name: 'Ship it' })).toBeTruthy();
+    // A remote <img> in a file body is an outbound request the reader's
+    // browser makes on the file author's behalf. The alt text survives, and
+    // raw HTML is text, so neither form of image gets an element.
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByText('a tracking pixel')).toBeTruthy();
+    expect(container.textContent).toContain('onerror');
+  });
+
   it('a 404 on the ROOT is the empty state, with no hedge left in it', async () => {
     /*
       TASK-403. This used to be the ambiguous case: the hook answered one word

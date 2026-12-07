@@ -33,7 +33,7 @@ import {
   Square,
   type LucideIcon,
 } from 'lucide-react';
-import { Avatar, AsyncState, EmptyState, fileIcon, formatTimestamp, Inline, List, Notice, Stack, Timestamp } from '@project-ax/ui';
+import { Avatar, AsyncState, EmptyState, fileIcon, formatTimestamp, Inline, List, Markdown, Notice, Stack, Timestamp } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
@@ -84,7 +84,7 @@ import {
   DECISION_THREAD_READ_FAILED,
 } from './decision-copy';
 import { ArtifactCard } from './ArtifactCard';
-import { Markdown } from '@/components/Markdown';
+import { isFileDownloadLink } from '@/lib/file-download-links';
 import { WorkspaceAttachmentChip } from './WorkspaceAttachmentChip';
 import { ChatComposer, CHAT_CONTENT_CLASS } from './ChatComposer';
 import pearlOrb from '@/assets/design/pearl-orb.svg';
@@ -1474,14 +1474,16 @@ function AgentReply({
           structure arrived as one run-on line of pipes and asterisks. The
           deleted chat UI always parsed it, through `MarkdownText`, which ran
           on assistant-ui's `MarkdownTextPrimitive` — no use here, since this
-          surface mounts no assistant-ui thread. This renders through
-          `components/Markdown.tsx` instead, the same underlying pipeline.
+          surface mounts no assistant-ui thread. This renders through the
+          package `Markdown` (`@project-ax/ui`) instead, the same underlying
+          pipeline.
 
-          Two differences from that, both inherited from `Markdown.tsx` and
-          both deliberate: an `![](…)` renders as its ALT TEXT rather than
-          fetching a remote image (model output must not make the reader's
-          browser call out), and file download links are omitted from prose.
-          Persisted attachments supply the download chips below.
+          Two differences from that, both deliberate: an `![](…)` renders as
+          its ALT TEXT rather than fetching a remote image (the package's
+          policy: model output must not make the reader's browser call out),
+          and file download links are omitted from prose (`hideLink`, with
+          `lib/file-download-links`). Persisted attachments supply the
+          download chips below.
         */}
         {/*
           The reply in the order it happened (see `lib/reply-groups`): each
@@ -1511,7 +1513,7 @@ function AgentReply({
           }
           return (
             <div key={`${i}-text`} className="mb-2.5 max-w-[604px] text-[15px] leading-[1.58] text-pretty last:mb-0">
-              <Markdown text={part.text} hideFileDownloadLinks />
+              <Markdown text={part.text} hideLink={isFileDownloadLink} />
             </div>
           );
         })}
@@ -1910,7 +1912,7 @@ function Activity({
                 // Narration is a line in a list of steps, not a second reply:
                 // two lines at most, the whole of it on hover.
                 <li key={`${i}-note`} className="line-clamp-2 text-muted-foreground [&_p]:my-0 [&_p]:inline" title={row.text}>
-                  <Markdown text={row.text} hideFileDownloadLinks className="text-[13px] leading-[1.5]" />
+                  <Markdown text={row.text} hideLink={isFileDownloadLink} size="sm" />
                 </li>
               );
             }

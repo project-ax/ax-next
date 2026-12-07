@@ -846,9 +846,9 @@ describe('ACCENT_SOFT_PAIRS covers every soft tint the tree paints as text', () 
    * red test rather than as silence. Satisfying it is one line plus a
    * measurement, which is the point: a new tinted accent should cost a thought.
    *
-   * `rule` is here and is not an accent — `rule-soft` is the hairline behind
-   * `.ax-md`'s blockquote bar, table cells and `hr`, and there is no `--rule`
-   * token for anything to paint as text. It stays in the list anyway. Trimming
+   * `rule` is here and is not an accent — `rule-soft` is the hairline border
+   * ModelConfigTab and RoleCard draw, and there is no `--rule` token for
+   * anything to paint as text. It stays in the list anyway. Trimming
    * it would mean filtering families by whether a matching accent token exists,
    * and that filter is a shape a genuinely unmeasured family could wear. A
    * family nothing paints as text costs nothing here; it simply finds no sites.
