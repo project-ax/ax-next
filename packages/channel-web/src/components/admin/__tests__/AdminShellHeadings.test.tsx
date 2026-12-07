@@ -214,14 +214,14 @@ describe('AdminShell heading outline', () => {
   });
 
   /*
-    USAGE, spelled out (TASK-692). Its two cards are `div`s with
-    `role="heading"` at level 2, so the outline steps h1 -> h2 -> h2. The trap
-    it avoids is `AlertTitle`, which is hard-coded to `<h5>` and would have put
-    an h2 -> h5 jump into the outline the first time the load-error Alert grew a
-    title. Pinning the exact outline (rather than "no problems") also stops a
-    future edit from passing the generic guard by deleting the card headings.
+    USAGE, spelled out (TASK-692). Its two blocks are `Section`s under the page,
+    so their titles are real h2s and the outline steps h1 -> h2 -> h2. Model
+    prices is a Section too, but inside the collapsed Advanced row, so it isn't
+    in the outline. Pinning the exact outline (rather than "no problems") also
+    stops a future edit from passing the generic guard by dropping a Section
+    title.
   */
-  it('gives Usage and limits one h1 and its two cards as h2s', async () => {
+  it('gives Usage and limits one h1 and its two sections as h2s', async () => {
     renderShell();
     fireEvent.click(screen.getByRole('button', { name: 'Usage' }));
 
@@ -236,15 +236,15 @@ describe('AdminShell heading outline', () => {
   });
 
   /*
-    STORAGE, spelled out (TASK-690). Same construction as Usage: card titles are
-    `div`s at `role="heading"` level 2, so the outline steps h1 -> h2 and never
-    borrows the `h5` in `AlertTitle`. An admin's tab has three cards; an
-    ordinary person's has one, and that one is the same card. Pinning both
-    outlines exactly (rather than "no problems") also stops an edit from
-    passing the generic guard by deleting the card headings, and pins that the
-    admin half is ADDED to the person's card rather than replacing it.
+    STORAGE, spelled out (TASK-690). Same construction as Usage: each block is a
+    `Section` under the page, so its title is an h2. An admin's page has two
+    (Your storage, then Workspace, whose limits and everyone's storage are rows
+    inside it); an ordinary person's has one, and that one is the same Section.
+    Pinning both outlines exactly (rather than "no problems") also stops an edit
+    from passing the generic guard by dropping a Section title, and pins that
+    the admin half is ADDED to the person's Section rather than replacing it.
   */
-  it('gives an admin Storage one h1 and its three cards as h2s', async () => {
+  it('gives an admin Storage one h1 and its two sections as h2s', async () => {
     renderShell();
     fireEvent.click(screen.getByRole('button', { name: 'Storage' }));
 

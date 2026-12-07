@@ -306,57 +306,57 @@ function ConnectForm({ defaultBotName, onChanged }: { defaultBotName: string; on
   return (
     <Form onSubmit={(e) => void submit(e)}>
       <Section title="Connect a Slack workspace" description="People can then DM the bot to talk to their own agent.">
-      <Card>
-        <Stack gap="lg">
-        <Stack gap="lg">
-          <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
-            <li>
-              Open <SlackAppsLink />. Under <strong>Your App Configuration Tokens</strong>, click{' '}
-              <strong>Generate Token</strong> for your workspace.
-            </li>
-            <li>Paste both values below. We keep only the refresh token, encrypted, and nobody can read it back.</li>
-            <li>
-              Pick the bot&apos;s name and click <strong>Connect</strong>. Slack will ask you to{' '}
-              <strong>Allow</strong> it.
-            </li>
-          </ol>
-          <Stack gap="md">
-            <TokenField
-              id="slack-access-token"
-              label="Access token"
-              hint="Starts with xoxe.xoxp-"
-              inputRef={accessRef}
-              error={fieldError('accessToken')}
-              disabled={busy}
-            />
-            <TokenField
-              id="slack-refresh-token"
-              label="Refresh token"
-              hint="Starts with xoxe-"
-              inputRef={refreshRef}
-              error={fieldError('refreshToken')}
-              disabled={busy}
-            />
-            <TextField
-              id="slack-bot-name"
-              label="Bot name"
-              value={botName}
-              onChange={setBotName}
-              disabled={busy}
-              description="The name people see in Slack."
-              error={nameError ?? undefined}
-            />
+        <Card>
+          <Stack gap="lg">
+            <Stack gap="lg">
+              <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
+                <li>
+                  Open <SlackAppsLink />. Under <strong>Your App Configuration Tokens</strong>, click{' '}
+                  <strong>Generate Token</strong> for your workspace.
+                </li>
+                <li>Paste both values below. We keep only the refresh token, encrypted, and nobody can read it back.</li>
+                <li>
+                  Pick the bot&apos;s name and click <strong>Connect</strong>. Slack will ask you to{' '}
+                  <strong>Allow</strong> it.
+                </li>
+              </ol>
+              <Stack gap="md">
+                <TokenField
+                  id="slack-access-token"
+                  label="Access token"
+                  hint="Starts with xoxe.xoxp-"
+                  inputRef={accessRef}
+                  error={fieldError('accessToken')}
+                  disabled={busy}
+                />
+                <TokenField
+                  id="slack-refresh-token"
+                  label="Refresh token"
+                  hint="Starts with xoxe-"
+                  inputRef={refreshRef}
+                  error={fieldError('refreshToken')}
+                  disabled={busy}
+                />
+                <TextField
+                  id="slack-bot-name"
+                  label="Bot name"
+                  value={botName}
+                  onChange={setBotName}
+                  disabled={busy}
+                  description="The name people see in Slack."
+                  error={nameError ?? undefined}
+                />
+              </Stack>
+              <Text role="meta">
+                Slack keeps a copy of everything the agent says there, under your workspace&apos;s retention rules.
+              </Text>
+              {error !== null && error.field === null && (
+                <Notice tone="danger">{error.message}</Notice>
+              )}
+            </Stack>
+            <FormActions submitLabel="Connect" busy={busy} />
           </Stack>
-          <Text role="meta">
-            Slack keeps a copy of everything the agent says there, under your workspace&apos;s retention rules.
-          </Text>
-          {error !== null && error.field === null && (
-            <Notice tone="danger">{error.message}</Notice>
-          )}
-        </Stack>
-        <FormActions submitLabel="Connect" busy={busy} />
-      </Stack>
-      </Card>
+        </Card>
       </Section>
     </Form>
   );
@@ -695,27 +695,27 @@ function PendingCard({ status, ...actions }: { status: Extract<SlackStatus, { st
       description="Almost there: finish installing the bot in Slack."
       action={<StatusBadge tone="warning" dot>Not finished</StatusBadge>}
     >
-    <Card>
-      <Stack gap="lg">
-      <Stack gap="md">
-        <Text role="meta">
-          Started by {status.connectedBy} <Timestamp value={status.connectedAt} />. Bot name: {status.botName}.
-        </Text>
-        {error !== null && (
-          <Notice tone="danger">{error}</Notice>
-        )}
-      </Stack>
-      <Inline gap="xs">
-        <AxButton intent="primary" busy={busy} onClick={() => void resume()}>
-          Continue in Slack
-        </AxButton>
-        <AxButton intent="secondary" onClick={() => setConfirming(true)} disabled={busy}>
-          Cancel
-        </AxButton>
-      </Inline>
-      <DisconnectDialog open={confirming} onOpenChange={setConfirming} kind="pending" {...actions} />
-    </Stack>
-    </Card>
+      <Card>
+        <Stack gap="lg">
+          <Stack gap="md">
+            <Text role="meta">
+              Started by {status.connectedBy} <Timestamp value={status.connectedAt} />. Bot name: {status.botName}.
+            </Text>
+            {error !== null && (
+              <Notice tone="danger">{error}</Notice>
+            )}
+          </Stack>
+          <Inline gap="xs">
+            <AxButton intent="primary" busy={busy} onClick={() => void resume()}>
+              Continue in Slack
+            </AxButton>
+            <AxButton intent="secondary" onClick={() => setConfirming(true)} disabled={busy}>
+              Cancel
+            </AxButton>
+          </Inline>
+          <DisconnectDialog open={confirming} onOpenChange={setConfirming} kind="pending" {...actions} />
+        </Stack>
+      </Card>
     </Section>
   );
 }
@@ -730,59 +730,59 @@ function ConnectedCard({ status, ...actions }: { status: Extract<SlackStatus, { 
       description="People can now DM the bot to talk to their own agent."
       action={<StatusBadge tone="success" dot>Connected</StatusBadge>}
     >
-    <Card>
-      <Stack gap="lg">
-      <Stack gap="md">
-        <KeyValueList
-          items={[
-            {
-              label: 'Bot name',
-              value: (
-                <Inline gap="md" justify="end">
-                  <Text role="meta" inline>{status.botName}</Text>
-                  <Button variant="outline" size="sm" onClick={() => setRenaming(true)}>
-                    Rename
-                  </Button>
-                </Inline>
-              ),
-            },
-            {
-              label: 'Configuration token',
-              value: (
-                <Inline gap="md" justify="end">
-                  <Text role="meta" inline>
-                    Added by {status.connectedBy} <Timestamp value={status.connectedAt} />
-                  </Text>
-                  <Button variant="outline" size="sm" onClick={() => setReplacing(true)}>
-                    Replace
-                  </Button>
-                </Inline>
-              ),
-            },
-          ]}
-        />
-      </Stack>
-      <Inline gap="sm">
-        <Button variant="outline" onClick={() => setConfirming(true)}>
-          Disconnect
-        </Button>
-      </Inline>
-      <RenameDialog
-        open={renaming}
-        onOpenChange={setRenaming}
-        current={status.botName}
-        onRenamed={actions.onRenamed}
-        onChanged={actions.onChanged}
-      />
-      <ReplaceTokenDialog
-        open={replacing}
-        onOpenChange={setReplacing}
-        onReplaced={actions.onReplaced}
-        onChanged={actions.onChanged}
-      />
-      <DisconnectDialog open={confirming} onOpenChange={setConfirming} kind="connected" {...actions} />
-    </Stack>
-    </Card>
+      <Card>
+        <Stack gap="lg">
+          <Stack gap="md">
+            <KeyValueList
+              items={[
+                {
+                  label: 'Bot name',
+                  value: (
+                    <Inline gap="md" justify="end">
+                      <Text role="meta" inline>{status.botName}</Text>
+                      <Button variant="outline" size="sm" onClick={() => setRenaming(true)}>
+                        Rename
+                      </Button>
+                    </Inline>
+                  ),
+                },
+                {
+                  label: 'Configuration token',
+                  value: (
+                    <Inline gap="md" justify="end">
+                      <Text role="meta" inline>
+                        Added by {status.connectedBy} <Timestamp value={status.connectedAt} />
+                      </Text>
+                      <Button variant="outline" size="sm" onClick={() => setReplacing(true)}>
+                        Replace
+                      </Button>
+                    </Inline>
+                  ),
+                },
+              ]}
+            />
+          </Stack>
+          <Inline gap="sm">
+            <Button variant="outline" onClick={() => setConfirming(true)}>
+              Disconnect
+            </Button>
+          </Inline>
+          <RenameDialog
+            open={renaming}
+            onOpenChange={setRenaming}
+            current={status.botName}
+            onRenamed={actions.onRenamed}
+            onChanged={actions.onChanged}
+          />
+          <ReplaceTokenDialog
+            open={replacing}
+            onOpenChange={setReplacing}
+            onReplaced={actions.onReplaced}
+            onChanged={actions.onChanged}
+          />
+          <DisconnectDialog open={confirming} onOpenChange={setConfirming} kind="connected" {...actions} />
+        </Stack>
+      </Card>
     </Section>
   );
 }

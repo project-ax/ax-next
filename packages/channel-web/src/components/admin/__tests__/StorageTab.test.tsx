@@ -532,8 +532,12 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
       expect(table.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       // The last thing in the card's content, with nothing after it.
       expect(line.nextElementSibling).toBeNull();
-      // It belongs to the Workspace section as a whole, not to the Everyone's storage section.
+      // It belongs to the Workspace section as a whole, not to the Everyone's storage section: Workspace is the one
+      // region it sits in.
       expect(everyoneCard().contains(line)).toBe(false);
+      expect(screen.getAllByRole('region').filter((r) => r.contains(line))).toEqual([
+        screen.getByRole('region', { name: 'Workspace' }),
+      ]);
     });
 
     it('reads the same when there is one file, and groups a big count', async () => {

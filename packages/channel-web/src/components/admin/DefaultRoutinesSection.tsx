@@ -175,60 +175,60 @@ export function DefaultRoutinesSection() {
         </Dialog>
       }
     >
-    <Card>
-      <Stack gap="md">
-        <DataTable
-          caption="Default Routines"
-          hideCaption
-          columns={columns}
-          rows={defaults ?? []}
-          rowKey={(d) => d.defaultRoutineId}
-          loading={defaults === null}
-          loadingLabel="Loading default routines…"
-          error={error === null ? null : { message: error, onRetry: () => void refresh() }}
-          empty={{ title: 'No default routines yet.', description: 'Click "New default routine" to add one.' }}
-        />
+      <Card>
+        <Stack gap="md">
+          <DataTable
+            caption="Default routines"
+            hideCaption
+            columns={columns}
+            rows={defaults ?? []}
+            rowKey={(d) => d.defaultRoutineId}
+            loading={defaults === null}
+            loadingLabel="Loading default routines…"
+            error={error === null ? null : { message: error, onRetry: () => void refresh() }}
+            empty={{ title: 'No default routines yet.', description: 'Click "New default routine" to add one.' }}
+          />
 
-        {editingId !== null && (
-          <Dialog
-            open={true}
-            onOpenChange={(o) => {
-              if (!o && !editorPending) setEditingId(null);
-            }}
-          >
-            <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[688px]">
-              <DialogHeader>
-                <DialogTitle>Edit default routine: {editingId}</DialogTitle>
-              </DialogHeader>
-              {editLoadError !== null ? (
-                <Notice
-                  tone="danger"
-                  action={{ label: 'Try again', onClick: () => setEditReadTick((n) => n + 1) }}
-                >
-                  {editLoadError}
-                </Notice>
-              ) : editingInitial === null ? (
-                <AsyncState status="loading" skeleton="lines" loadingLabel="Loading default routine" />
-              ) : (
-                <DefaultRoutineEditor
-                  onPendingChange={setEditorPending}
-                  initial={editingInitial}
-                  onSave={async (definition) => {
-                    await updateDefaultRoutine(editingId, definition);
-                  }}
-                  onSaved={() => {
-                    setEditorPending(false);
-                    setEditingId(null);
-                    void refresh();
-                  }}
-                  onCancel={() => setEditingId(null)}
-                />
-              )}
-            </DialogContent>
-          </Dialog>
-        )}
-      </Stack>
-    </Card>
+          {editingId !== null && (
+            <Dialog
+              open={true}
+              onOpenChange={(o) => {
+                if (!o && !editorPending) setEditingId(null);
+              }}
+            >
+              <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[688px]">
+                <DialogHeader>
+                  <DialogTitle>Edit default routine: {editingId}</DialogTitle>
+                </DialogHeader>
+                {editLoadError !== null ? (
+                  <Notice
+                    tone="danger"
+                    action={{ label: 'Try again', onClick: () => setEditReadTick((n) => n + 1) }}
+                  >
+                    {editLoadError}
+                  </Notice>
+                ) : editingInitial === null ? (
+                  <AsyncState status="loading" skeleton="lines" loadingLabel="Loading default routine" />
+                ) : (
+                  <DefaultRoutineEditor
+                    onPendingChange={setEditorPending}
+                    initial={editingInitial}
+                    onSave={async (definition) => {
+                      await updateDefaultRoutine(editingId, definition);
+                    }}
+                    onSaved={() => {
+                      setEditorPending(false);
+                      setEditingId(null);
+                      void refresh();
+                    }}
+                    onCancel={() => setEditingId(null)}
+                  />
+                )}
+              </DialogContent>
+            </Dialog>
+          )}
+        </Stack>
+      </Card>
     </Section>
   );
 }

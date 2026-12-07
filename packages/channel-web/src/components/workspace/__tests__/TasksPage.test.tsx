@@ -21,6 +21,7 @@ import type {
 } from '@/lib/workspace-types';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import { useTasks, type TasksState } from '@/lib/workspace-tasks';
+import { AppShell } from '@project-ax/ui';
 import { TasksPage } from '../TasksPage';
 
 vi.mock('@/lib/workspace-api', async () => {
@@ -173,6 +174,20 @@ describe('TasksPage (TASK-909)', () => {
     expect(screen.queryByText('What your agents are looking after')).not.toBeInTheDocument();
     // No agent filter until there are rows from more than one agent.
     expect(screen.queryByRole('button', { name: 'Filter by agent' })).not.toBeInTheDocument();
+  });
+
+  // On a phone the sidebar is a closed drawer: its trigger sits in the page header, beside the title.
+  it('puts the nav trigger in the page header in a compact shell', () => {
+    render(
+      <AppShell compact navLabel="Navigation" sidebar={<nav aria-label="Workspace" />}>
+        <TasksPage onTaskWriteSucceeded={vi.fn()} state={ready([])} retry={vi.fn()} onNavigate={vi.fn()} onReply={vi.fn()} />
+      </AppShell>,
+    );
+    const main = screen.getByRole('main');
+    const trigger = within(main).getByRole('button', { name: 'Open navigation' });
+    const header = trigger.closest('header');
+    expect(header).not.toBeNull();
+    expect(within(header as HTMLElement).getByRole('heading', { level: 1, name: 'Tasks' })).toBeInTheDocument();
   });
 
   it('outlines as one h1, then one h2 per group named by its label and count', async () => {

@@ -459,6 +459,8 @@ describe('AdminShell — the workspace scope marker', () => {
 
   it('does not mark Skills', () => {
     renderShell();
+    // The Skills page is the one on screen, so the missing marker means something.
+    expect(screen.getByRole('heading', { level: 1, name: 'Skills' })).toBeInTheDocument();
     expect(screen.queryByText(MARKER)).toBeNull();
   });
 });

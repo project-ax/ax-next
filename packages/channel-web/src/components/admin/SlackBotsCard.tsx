@@ -204,10 +204,10 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
         // (The AsyncState announces this wait itself, as a polite status; the tab's own loading above is an earlier, separate wait.)
         <Card>
           <Stack gap="lg">
-          <Stack gap="md">
-            <AsyncState status="loading" skeleton="rows" loadingLabel="Loading the team agents' own bots" />
+            <Stack gap="md">
+              <AsyncState status="loading" skeleton="rows" loadingLabel="Loading the team agents' own bots" />
+            </Stack>
           </Stack>
-        </Stack>
         </Card>
       )}
       {bots.length > 0 && (
@@ -215,29 +215,29 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
           title="Team agents' own bots"
           description="A team admin can give a team agent its own bot. Only the person who set one up can change its Slack app."
         >
-        <Card>
-          <Stack gap="lg">
-          <Stack gap="sm">
-            <DataTable
-              caption="Team agents' own bots"
-              hideCaption
-              columns={columns}
-              rows={bots}
-              rowKey={(bot) => bot.installId}
-              loading={false}
-              loadingLabel="Loading the team agents' own bots"
-              error={null}
-              empty={{ title: 'No team agent bots yet.' }}
-            />
-            {anyFormerMember && (
-              <Text role="meta">
-                When the person who set up a bot has left, nobody can replace its Slack token any more, so it needs
-                rebuilding: disconnect it here, and a team admin of its agent can set up a new one.
-              </Text>
-            )}
-          </Stack>
-        </Stack>
-        </Card>
+          <Card>
+            <Stack gap="lg">
+              <Stack gap="sm">
+                <DataTable
+                  caption="Team agents' own bots"
+                  hideCaption
+                  columns={columns}
+                  rows={bots}
+                  rowKey={(bot) => bot.installId}
+                  loading={false}
+                  loadingLabel="Loading the team agents' own bots"
+                  error={null}
+                  empty={{ title: 'No team agent bots yet.' }}
+                />
+                {anyFormerMember && (
+                  <Text role="meta">
+                    When the person who set up a bot has left, nobody can replace its Slack token any more, so it needs
+                    rebuilding: disconnect it here, and a team admin of its agent can set up a new one.
+                  </Text>
+                )}
+              </Stack>
+            </Stack>
+          </Card>
         </Section>
       )}
       <BotTokenReplaceDialog
