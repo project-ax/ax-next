@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { Menu } from 'lucide-react';
-import { useContext, useRef, type ReactNode } from 'react';
+import { useContext, useMemo, useRef, type ReactNode } from 'react';
 import { ButtonBase } from '../internal/ButtonBase.js';
 import { ShellContext, type ShellState } from '../internal/shell.js';
 
@@ -43,11 +43,6 @@ const OVERLAY = 'ax-fixed ax-inset-none ax-z-50 ax-bg-canvas/80';
 const DRAWER =
   'ax-fixed ax-inset-y-none ax-left-none ax-z-50 ax-w-sidebar ax-max-w-full ax-bg-surface ax-shadow-overlay focus:ax-outline-none';
 
-const FRAME_STATE: Record<Mode, ShellState> = {
-  desktop: { compact: false, inDrawer: false },
-  compact: { compact: true, inDrawer: false },
-};
-const DRAWER_STATE: ShellState = { compact: true, inDrawer: true };
 
 /**
  * The app frame: the canvas, the sidebar column and the one `<main>` around the page.
@@ -62,6 +57,15 @@ const DRAWER_STATE: ShellState = { compact: true, inDrawer: true };
  */
 export function AppShell({ sidebar, compact = false, navOpen, onNavOpenChange, navLabel, children }: AppShellProps) {
   const mode: Mode = compact ? 'compact' : 'desktop';
+  // Memoised on navLabel so a parent's re-render doesn't re-render every context reader.
+  const frameState = useMemo<Record<Mode, ShellState>>(
+    () => ({
+      desktop: { compact: false, inDrawer: false, navLabel },
+      compact: { compact: true, inDrawer: false, navLabel },
+    }),
+    [navLabel],
+  );
+  const drawerState = useMemo<ShellState>(() => ({ compact: true, inDrawer: true, navLabel }), [navLabel]);
   const drawerRef = useRef<HTMLDivElement>(null);
   // On open, focus the drawer itself (announced by its name) rather than its first control. With a header that holds
   // no control (the workspace's brand mark) the first control is Close, an IconButton: focusing it would pop its
@@ -78,7 +82,7 @@ export function AppShell({ sidebar, compact = false, navOpen, onNavOpenChange, n
   };
   return (
     <Dialog.Root {...dialogState}>
-      <ShellContext.Provider value={FRAME_STATE[mode]}>
+      <ShellContext.Provider value={frameState[mode]}>
         <div className={FRAME[mode]}>
           {!compact && sidebar}
           {compact && (
@@ -92,7 +96,7 @@ export function AppShell({ sidebar, compact = false, navOpen, onNavOpenChange, n
                 onOpenAutoFocus={focusDrawer}
               >
                 <Dialog.Title className="ax-sr-only">{navLabel}</Dialog.Title>
-                <ShellContext.Provider value={DRAWER_STATE}>{sidebar}</ShellContext.Provider>
+                <ShellContext.Provider value={drawerState}>{sidebar}</ShellContext.Provider>
               </Dialog.Content>
             </Dialog.Portal>
           )}

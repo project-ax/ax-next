@@ -12,7 +12,8 @@ export interface HeadingProps {
   children?: ReactNode;
 }
 
-const ROLE: Record<HeadingRole, string> = {
+// Also read by the internal PageHeader, whose h1 takes the title role without being a Heading. Not exported from index.ts.
+export const HEADING_ROLE: Record<HeadingRole, string> = {
   display: 'ax-text-display ax-font-sans',
   title: 'ax-text-title ax-font-sans',
   heading: 'ax-text-heading ax-font-sans',
@@ -26,7 +27,7 @@ export function Heading({ role, id, visuallyHidden, children }: HeadingProps) {
   const Tag = TAGS[level - 1]!;
   const resolved: HeadingRole = role ?? (level === 1 ? 'title' : level === 2 ? 'heading' : 'subheading');
   return (
-    <Tag id={id} className={visuallyHidden ? 'ax-sr-only' : cx('ax-m-none ax-text-fg', ROLE[resolved])}>
+    <Tag id={id} className={visuallyHidden ? 'ax-sr-only' : cx('ax-m-none ax-text-fg', HEADING_ROLE[resolved])}>
       {children}
     </Tag>
   );

@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Plus, Search } from 'lucide-react';
-import { Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Section, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
+import { AppShell, Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, RadioGroup, Switch, Grid, Heading, IconButton, Inline, ListPage, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -30,6 +30,27 @@ describe('SSR', () => {
         </Section>,
       ),
     );
+    const header = {
+      description: 'd',
+      back: { label: 'chat', onBack: () => {} },
+      actions: <button>a</button>,
+      primaryAction: <button>p</button>,
+      scope: 'workspace',
+    } as const;
+    out.push(
+      renderToString(<ListPage title="x">y</ListPage>),
+      renderToString(<ListPage title="x" {...header}>y</ListPage>),
+      renderToString(<SettingsPage title="x">y</SettingsPage>),
+      renderToString(<SettingsPage title="x" {...header}>y</SettingsPage>),
+    );
+    for (const compact of [false, true])
+      out.push(
+        renderToString(
+          <AppShell sidebar={<div />} compact={compact} navLabel="Navigation">
+            <ListPage title="x" {...header}>y</ListPage>
+          </AppShell>,
+        ),
+      );
     expect(out.length).toBeGreaterThan(50);
     for (const html of out) expect(html).not.toContain('style=');
   });

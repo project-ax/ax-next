@@ -1,7 +1,7 @@
-import { createElement } from 'react';
+import { createElement, createRef } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -269,6 +269,40 @@ describe('shell props', () => {
     const nt3: P<typeof NavTrigger> = {};
     const ntOk: P<typeof NavTrigger> = { label: 'Open navigation' };
     void [as1, as2, as3, as4, asOk, nt1, nt2, nt3, ntOk];
+  });
+
+  it('ListPage and SettingsPage take no className or style; a title is required; optional props take undefined', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    // @ts-expect-error className is not a prop
+    const lp1: P<typeof ListPage> = { title: 'x', className: 'y', children: 'b' };
+    // @ts-expect-error style is not a prop
+    const sp1: P<typeof SettingsPage> = { title: 'x', style: {}, children: 'b' };
+    // @ts-expect-error title is required: it is the page's h1
+    const lp2: P<typeof ListPage> = { children: 'b' };
+    // @ts-expect-error the title is plain text
+    const sp2: P<typeof SettingsPage> = { title: createElement('b'), children: 'b' };
+    // @ts-expect-error back needs onBack
+    const lp3: P<typeof ListPage> = { title: 'x', back: { label: 'chat' }, children: 'b' };
+    // @ts-expect-error workspace is the only scope
+    const sp3: P<typeof SettingsPage> = { title: 'x', scope: 'agent', children: 'b' };
+    // @ts-expect-error status is not a prop (yet)
+    const lp4: P<typeof ListPage> = { title: 'x', status: 'running', children: 'b' };
+    const pageOk: P<typeof ListPage>[] = [
+      { title: 'Skills', children: 'b' },
+      {
+        title: 'Skills',
+        description: createElement('b'),
+        back: { label: 'chat', onBack: () => {} },
+        actions: createElement('button'),
+        primaryAction: createElement('button'),
+        scope: 'workspace',
+        titleRef: createRef<HTMLHeadingElement>(),
+        children: 'b',
+      },
+      // A caller may spread a computed header: undefined fields mean "not shown".
+      { title: 'Skills', description: undefined, back: undefined, actions: undefined, primaryAction: undefined, scope: undefined, titleRef: undefined, children: 'b' },
+    ];
+    void [lp1, sp1, lp2, sp2, lp3, sp3, lp4, pageOk];
   });
 
   it('Menu parts take no className, style or as; an item takes icon or leading, and a string label', () => {
