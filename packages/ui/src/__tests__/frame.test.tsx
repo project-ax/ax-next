@@ -92,6 +92,17 @@ describe('Frame: the sandbox', () => {
       expect(frameIn(container)?.getAttribute('src'), url).toBe(url);
       unmount();
     }
+    // The frame loads the parsed, absolute address, never the raw string: `https:/v/x` parses as https://v/x, but a
+    // browser would resolve the raw string against the app's own origin.
+    for (const [url, href] of [
+      ['https:/v/x', 'https://v/x'],
+      ['https:foo', 'https://foo/'],
+      [' https://content.example/v/tok', 'https://content.example/v/tok'],
+    ] as const) {
+      const { container, unmount } = render(<Frame url={url} title="Report" />);
+      expect(frameIn(container)?.getAttribute('src'), url).toBe(href);
+      unmount();
+    }
     expect(err).not.toHaveBeenCalled();
   });
 
@@ -302,6 +313,31 @@ describe('Frame: messages', () => {
     expect(messageListeners(add)).toHaveLength(1);
     live.unmount();
     expect(messageListeners(remove)).toEqual(messageListeners(add));
+  });
+
+  it('stops listening when onMessage goes away, and keeps one listener under StrictMode', () => {
+    const add = vi.spyOn(window, 'addEventListener');
+    const remove = vi.spyOn(window, 'removeEventListener');
+    const { rerender } = render(<Frame srcdoc={DOC} title="Chart" onMessage={() => {}} />);
+    expect(messageListeners(add)).toHaveLength(1);
+    rerender(<Frame srcdoc={DOC} title="Chart" />);
+    expect(messageListeners(remove)).toEqual(messageListeners(add));
+    cleanup();
+    add.mockClear();
+    remove.mockClear();
+
+    // StrictMode mounts, unmounts and mounts again: whatever it added, all but one is removed, and that one still works.
+    const got = vi.fn();
+    const strict = render(
+      <StrictMode>
+        <Frame srcdoc={DOC} title="Chart" onMessage={got} />
+      </StrictMode>,
+    );
+    const live = messageListeners(add).filter((l) => !messageListeners(remove).includes(l));
+    expect(live).toHaveLength(1);
+    const win = frameIn(strict.container)!.contentWindow;
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'x' }, origin: 'null', source: win }));
+    expect(got).toHaveBeenCalledTimes(1);
   });
 
   it('reads the latest onMessage without listening again', () => {

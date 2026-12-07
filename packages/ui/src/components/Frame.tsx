@@ -84,8 +84,10 @@ const REFUSED = 'Frame: a url frame takes an absolute http(s) address only, so n
 function httpAddress(url: string | undefined): string | undefined {
   if (url === undefined) return undefined;
   try {
-    const { protocol } = new URL(url);
-    return protocol === 'http:' || protocol === 'https:' ? url : undefined;
+    // Return the parsed href, not `url`: `https:/v/x` parses as https://v/x here, but the browser would resolve the raw
+    // string against the app's own origin.
+    const { protocol, href } = new URL(url);
+    return protocol === 'http:' || protocol === 'https:' ? href : undefined;
   } catch {
     return undefined;
   }
