@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Plus, Search } from 'lucide-react';
-import { Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
+import { Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -262,5 +262,37 @@ describe('SSR', () => {
     expect(out[2]).toContain('role="alert"');
     expect(out[3]).toContain('disabled=""');
     expect(out[3]).toContain('aria-invalid="true"');
+  });
+
+  it('Markdown renders no inline style: aligned cells, a footnote, code, a link and a task list', () => {
+    const doc = [
+      '| left | center | right |',
+      '|:--|:-:|--:|',
+      '| a | b | c |',
+      '',
+      'See [the docs](https://x.test "Docs"), run `ls`[^1] and ![a chart](https://tracker.example/p.png).',
+      '',
+      '```js',
+      'const a = 1;',
+      '```',
+      '',
+      '- [x] done',
+      '',
+      '[^1]: A note.',
+    ].join('\n');
+    const out = [
+      renderToString(<Markdown text={doc} />),
+      renderToString(<Markdown text={doc} size="sm" hideLink={(url) => url.startsWith('ax://')} />),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      expect(html).toContain('<table');
+      expect(html).toContain('ax-text-center');
+      expect(html).toContain('href="#user-content-fn-1"');
+      expect(html).toMatch(/<a [^>]*target="_blank"/);
+      expect(html).toMatch(/<a [^>]*rel="noopener noreferrer"/);
+      expect(html).not.toContain('<img');
+      expect(html).not.toContain('tracker.example');
+    }
   });
 });

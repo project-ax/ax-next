@@ -1,0 +1,253 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { Markdown } from '../index.js';
+import { HeadingLevelContext } from '../internal/heading-level.js';
+
+afterEach(cleanup);
+
+// Markdown renders model output and file bodies: untrusted text. Each `it` below pins one guarantee the channel-web
+// renderer it replaces already had (or, where noted, one this package adds).
+
+describe('Markdown: untrusted input', () => {
+  it('renders raw HTML as text', () => {
+    const { container } = render(<Markdown text={'<script>alert(1)</script> <img src=x onerror=alert(2)>'} />);
+    expect(container.querySelector('script, img')).toBeNull();
+    expect(container.textContent).toContain('alert(1)');
+    // Inline HTML inside a paragraph stays text too, and no attribute from it reaches the DOM.
+    const inline = render(<Markdown text={'Hi <img src=x onerror=alert(2)> there <b>bold</b>'} />);
+    expect(inline.container.querySelector('img, b, [onerror]')).toBeNull();
+    expect(inline.container.textContent).toContain('<img src=x onerror=alert(2)>');
+  });
+
+  it('blanks every link whose scheme is not on the safe list', () => {
+    const hostile = [
+      '[a](javascript:alert(1))',
+      '[a](JaVaScRiPt:alert(1))',
+      '[a](java&#x73;cript:alert(1))',
+      '<javascript:alert(1)>',
+      '[a](vbscript:x)',
+      '[a](data:text/html,x)',
+      '[a](ax://artifact/1)',
+    ];
+    for (const text of hostile) {
+      const { container, unmount } = render(<Markdown text={text} />);
+      const links = container.querySelectorAll('a');
+      expect(links, text).toHaveLength(1);
+      expect(links[0]!.getAttribute('href'), text).toBe('');
+      unmount();
+    }
+  });
+
+  it('keeps relative, fragment, mailto and https links', () => {
+    for (const url of ['/docs', '#part', 'mailto:a@b.test', 'https://x.test/a?b#c', 'docs/a:b']) {
+      const { container, unmount } = render(<Markdown text={`[a](${url})`} />);
+      expect(container.querySelector('a')!.getAttribute('href'), url).toBe(url);
+      unmount();
+    }
+  });
+
+  it('opens every link in a new tab with no opener or referrer', () => {
+    const { container } = render(
+      <Markdown text={'[a](https://x.test "t") [b](/docs) <https://y.test> [c][r] www.z.test\n\n[r]: https://r.test'} />,
+    );
+    const links = Array.from(container.querySelectorAll('a'));
+    expect(links).toHaveLength(5);
+    for (const a of links) {
+      expect(a.getAttribute('target'), a.textContent!).toBe('_blank');
+      expect(a.getAttribute('rel'), a.textContent!).toBe('noopener noreferrer');
+    }
+    // The title survives the spread; the safe attributes are written after it.
+    expect(screen.getByRole('link', { name: 'a' }).getAttribute('title')).toBe('t');
+  });
+
+  it('shows an image as its alt text and fetches nothing', () => {
+    const a = render(<Markdown text="![a cat](https://tracker.example/p.png)" />);
+    expect(a.container.querySelector('img, [src]')).toBeNull();
+    expect(a.container.textContent).toBe('a cat');
+    expect(a.container.innerHTML).not.toContain('tracker.example');
+    a.unmount();
+    const b = render(<Markdown text="![](https://tracker.example/p.png)" />);
+    expect(b.container.querySelector('img, [src]')).toBeNull();
+    expect(b.container.textContent).toBe('image');
+  });
+
+  it('hideLink removes matching links, their definitions and leftover decoration', () => {
+    const { container } = render(
+      <Markdown
+        text={'Here: [report](ax://artifact/1)\n\n📎 [file](ax://artifact/2)\n\n[r]\n\n[r]: ax://artifact/3\n\n[keep](https://x.test)'}
+        hideLink={(u) => u.startsWith('ax://')}
+      />,
+    );
+    expect(screen.queryByText('report')).toBeNull();
+    expect(screen.queryByText('file')).toBeNull();
+    expect(screen.queryByText('r')).toBeNull();
+    expect(container.textContent).not.toContain('report');
+    expect(container.textContent).not.toContain('file');
+    expect(container.textContent).not.toContain('[r]');
+    expect(Array.from(container.querySelectorAll('p')).some((p) => p.textContent!.trim() === '📎')).toBe(false);
+    expect(container.textContent).not.toContain('📎');
+    expect(screen.getByText('Here:')).toBeTruthy();
+    const links = screen.getAllByRole('link');
+    expect(links).toHaveLength(1);
+    expect(links[0]!.textContent).toBe('keep');
+    expect(links[0]!.getAttribute('href')).toBe('https://x.test');
+  });
+
+  it('hideLink sees the raw URL, before the URL policy', () => {
+    const seen: string[] = [];
+    render(
+      <Markdown
+        text={'[a](ax://artifact/1) [b][d]\n\n[d]: ax://artifact/2'}
+        hideLink={(u) => {
+          seen.push(u);
+          return false;
+        }}
+      />,
+    );
+    expect(seen).toContain('ax://artifact/1');
+    expect(seen).toContain('ax://artifact/2');
+    expect(seen).not.toContain('');
+  });
+
+  it('hideLink keeps prose, other links and code that only mentions a hidden link', () => {
+    const { container } = render(
+      <Markdown text={'Ready. [Download](ax://artifact/1) Enjoy.\n\n`[x](ax://artifact/2)`'} hideLink={(u) => u.startsWith('ax://')} />,
+    );
+    expect(container.textContent).toContain('Ready.');
+    expect(container.textContent).toContain('Enjoy.');
+    expect(container.textContent).not.toContain('Download');
+    expect(container.querySelector('code')!.textContent).toBe('[x](ax://artifact/2)');
+  });
+
+  it('without hideLink, an ax:// link keeps its text and loses its href', () => {
+    const { container } = render(<Markdown text="[report](ax://artifact/1)" />);
+    // Testing Library gives `href=""` no link role, so query the anchor itself.
+    const a = container.querySelector('a')!;
+    expect(a.getAttribute('href')).toBe('');
+    expect(a.textContent).toBe('report');
+    expect(container.textContent).toBe('report');
+  });
+});
+
+describe('Markdown: rendering', () => {
+  it('renders GFM', () => {
+    const { container } = render(
+      <Markdown text={'| h1 | h2 |\n| --- | --- |\n| a | b |\n\n~~gone~~\n\n- [x] done\n\na[^1]\n\n[^1]: note'} />,
+    );
+    const table = screen.getByRole('table');
+    expect(table).toBeTruthy();
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['h1', 'h2']);
+    expect(container.querySelector('del')!.textContent).toBe('gone');
+    const box = screen.getByRole('checkbox') as HTMLInputElement;
+    expect(box.disabled).toBe(true);
+    expect(box.checked).toBe(true);
+    const ref = container.querySelector('a[href="#user-content-fn-1"]');
+    expect(ref).not.toBeNull();
+    expect(screen.getByRole('heading', { name: 'Footnotes' }).className).toBe('ax-sr-only');
+  });
+
+  it('names each task-list checkbox by its item text (added: an unnamed checkbox fails axe)', () => {
+    render(<Markdown text={'- [x] Book the room\n- [ ] Send **the** invite\n  - nested step'} />);
+    const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
+    expect(boxes.map((b) => [b.getAttribute('aria-label'), b.checked, b.disabled])).toEqual([
+      ['Book the room', true, true],
+      ['Send the invite', false, true],
+    ]);
+  });
+
+  it('puts no style attribute on aligned table cells', () => {
+    const { container } = render(<Markdown text={'| a |\n|:-:|\n| b |'} />);
+    expect(container.querySelector('[style]')).toBeNull();
+    expect(container.querySelector('th')!.className.split(' ')).toContain('ax-text-center');
+    expect(container.querySelector('td')!.className.split(' ')).toContain('ax-text-center');
+    const lr = render(<Markdown text={'| a | b | c |\n|:--|--:|---|\n| 1 | 2 | 3 |'} />);
+    const cells = Array.from(lr.container.querySelectorAll('th'));
+    expect(cells[0]!.className.split(' ')).toContain('ax-text-left');
+    expect(cells[1]!.className.split(' ')).toContain('ax-text-right');
+    expect(cells[2]!.className.split(' ')).toContain('ax-text-start');
+    expect(lr.container.querySelector('[style]')).toBeNull();
+  });
+
+  it('starts headings at the surrounding level', () => {
+    const { container } = render(<Markdown text={'# a\n\n## b\n\n##### c\n\n###### d'} />);
+    expect(Array.from(container.querySelectorAll('h1, h2, h3, h4, h5, h6')).map((h) => [h.tagName, h.textContent])).toEqual([
+      ['H2', 'a'],
+      ['H3', 'b'],
+      ['H6', 'c'],
+      ['H6', 'd'],
+    ]);
+    const nested = render(
+      <HeadingLevelContext.Provider value={3}>
+        <Markdown text="# a" />
+      </HeadingLevelContext.Provider>,
+    );
+    expect(nested.container.querySelector('h3')!.textContent).toBe('a');
+    expect(nested.container.querySelector('h1, h2')).toBeNull();
+  });
+
+  it('wraps long words and scrolls wide blocks', () => {
+    const { container } = render(<Markdown text={'```\nconst a = 1;\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |'} />);
+    const root = container.firstElementChild!;
+    expect(root.className.split(' ')).toContain('ax-break-anywhere');
+    expect(container.querySelector('pre')!.className.split(' ')).toContain('ax-overflow-x-auto');
+    const wrapper = container.querySelector('table')!.parentElement!;
+    expect(wrapper).not.toBe(root);
+    expect(wrapper.className.split(' ')).toContain('ax-overflow-x-auto');
+    // A cell keeps its words whole, so a wide table scrolls instead of breaking every word to fit.
+    expect(container.querySelector('td')!.className.split(' ')).toContain('ax-break-words');
+  });
+
+  it('lets a keyboard reach every block that scrolls (added: a scroller with nothing focusable in it fails axe)', () => {
+    const { container } = render(<Markdown text={'```\nconst a = 1;\n```\n\n| a |\n| - |\n| 1 |'} />);
+    expect(container.querySelector('pre')!.getAttribute('tabindex')).toBe('0');
+    expect(container.querySelector('table')!.parentElement!.getAttribute('tabindex')).toBe('0');
+  });
+
+  it('keeps inline-code styling off block code', () => {
+    const { container } = render(<Markdown text={'Run `ls` now.\n\n```sh\nls -la\n```'} />);
+    const [inline, block] = Array.from(container.querySelectorAll('code'));
+    expect(inline!.className.split(' ')).toContain('ax-bg-muted');
+    expect(block!.className.split(' ')).not.toContain('ax-bg-muted');
+    // The fence's language never becomes a class.
+    expect(block!.className).not.toContain('language-');
+  });
+
+  it('uses flow layout so a caller can clamp lines across paragraphs', () => {
+    const { container } = render(<Markdown text={'One\n\nTwo\n\n- a\n- b\n\n> quote\n\n```\ncode\n```\n\n---\n\n| a |\n| - |\n| 1 |'} />);
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.className.split(' ')).not.toContain('ax-flex');
+    expect(root.className.split(' ')).not.toContain('ax-grid');
+    expect(root.className).not.toMatch(/(^|\s)ax-gap-/);
+    const blocks = Array.from(root.children);
+    expect(blocks.map((b) => b.tagName)).toEqual(['P', 'P', 'UL', 'BLOCKQUOTE', 'PRE', 'HR', 'DIV']);
+    for (const block of blocks) {
+      const cls = block.className.split(' ');
+      expect(cls, block.tagName).toContain('ax-mb-md');
+      expect(cls, block.tagName).toContain('last:ax-mb-none');
+    }
+  });
+
+  it('reads as body text by default and as meta text at size sm, with tighter spacing', () => {
+    const md = render(<Markdown text={'One\n\nTwo'} />);
+    const mdRoot = md.container.firstElementChild!.className.split(' ');
+    expect(mdRoot).toContain('ax-text-body');
+    expect(mdRoot).toContain('ax-text-fg');
+    md.unmount();
+    const sm = render(<Markdown text={'One\n\nTwo'} size="sm" />);
+    const smRoot = sm.container.firstElementChild!;
+    expect(smRoot.className.split(' ')).toContain('ax-text-meta');
+    expect(smRoot.className.split(' ')).toContain('ax-text-fg-muted');
+    expect(smRoot.firstElementChild!.className.split(' ')).toContain('ax-mb-sm');
+  });
+
+  it('isolates the direction of the text it renders', () => {
+    const { container } = render(<Markdown text="مرحبا" />);
+    expect(container.firstElementChild!.getAttribute('dir')).toBe('auto');
+  });
+
+  it('keeps an ordered list’s start number', () => {
+    const { container } = render(<Markdown text={'3. three\n4. four'} />);
+    expect(container.querySelector('ol')!.getAttribute('start')).toBe('3');
+  });
+});

@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -713,5 +713,37 @@ describe('field props', () => {
       },
     ];
     void [cb1, cb2, cb3, cb4, cb5, cb6, cb7, cb8, cbOk];
+  });
+
+  it('Markdown takes no className, style or as; needs its text; size is md or sm; hideLink judges a url', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    expectTypeOf<P<typeof Markdown>>().not.toHaveProperty('className');
+    expectTypeOf<P<typeof Markdown>>().not.toHaveProperty('style');
+    expectTypeOf<P<typeof Markdown>>().not.toHaveProperty('as');
+    // @ts-expect-error text is required
+    const md1: P<typeof Markdown> = {};
+    // @ts-expect-error className is not a prop
+    const md2: P<typeof Markdown> = { text: 'x', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const md3: P<typeof Markdown> = { text: 'x', style: {} };
+    // @ts-expect-error as is not a prop
+    const md4: P<typeof Markdown> = { text: 'x', as: 'article' };
+    // @ts-expect-error size is md or sm
+    const md5: P<typeof Markdown> = { text: 'x', size: 'lg' };
+    // @ts-expect-error size is md or sm, not a text role
+    const md6: P<typeof Markdown> = { text: 'x', size: 'meta' };
+    // @ts-expect-error hideLink takes the url string
+    const md7: P<typeof Markdown> = { text: 'x', hideLink: (url: number) => url > 0 };
+    // @ts-expect-error hideLink answers yes or no
+    const md8: P<typeof Markdown> = { text: 'x', hideLink: (url: string) => url };
+    // @ts-expect-error the text is a string, not markup
+    const md9: P<typeof Markdown> = { text: createElement('b') };
+    const mdOk: P<typeof Markdown>[] = [
+      { text: '# Hi' },
+      { text: 'x', size: 'md' },
+      { text: 'x', size: 'sm', hideLink: (url) => url.startsWith('ax://') },
+    ];
+    expectTypeOf<NonNullable<P<typeof Markdown>['size']>>().toEqualTypeOf<'md' | 'sm'>();
+    void [md1, md2, md3, md4, md5, md6, md7, md8, md9, mdOk];
   });
 });
