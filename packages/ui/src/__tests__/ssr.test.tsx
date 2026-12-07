@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Plus, Search } from 'lucide-react';
-import { Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
+import { Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Section, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -22,6 +22,14 @@ describe('SSR', () => {
       out.push(renderToString(<Text role={role}>x</Text>), renderToString(<Text role={role} inline truncate>x</Text>));
     for (const role of ['display', 'title', 'heading', 'subheading'] as const) out.push(renderToString(<Heading role={role}>x</Heading>));
     out.push(renderToString(<Heading>x</Heading>));
+    out.push(
+      renderToString(<Section title="x">y</Section>),
+      renderToString(
+        <Section title="x" titleHidden scope="workspace" description="d" action={<button>a</button>}>
+          y
+        </Section>,
+      ),
+    );
     expect(out.length).toBeGreaterThan(50);
     for (const html of out) expect(html).not.toContain('style=');
   });

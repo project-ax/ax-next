@@ -22,6 +22,7 @@ export { formatTimestamp, formatFullTimestamp, type FormatTimestampOptions, type
 export { Avatar, type AvatarProps } from './components/Avatar.js';
 export { KeyValueList, type KeyValueListProps } from './components/KeyValueList.js';
 export { Card, type CardProps } from './components/Card.js';
+export { Section, type SectionProps } from './components/Section.js';
 export { InsetBlock, type InsetBlockProps } from './components/InsetBlock.js';
 export { List, ListRow, type ListProps, type ListRowProps, type ListDensity } from './components/List.js';
 export { Timeline, TimelineEntry, type TimelineProps, type TimelineEntryProps, type TimelineEntryAction } from './components/Timeline.js';
