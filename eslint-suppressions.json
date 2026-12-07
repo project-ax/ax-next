@@ -56,17 +56,6 @@
       "count": 1
     }
   },
-  "packages/channel-web/src/components/Markdown.tsx": {
-    "ax-ui/composites-only-preset": {
-      "count": 1
-    },
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
   "packages/channel-web/src/components/PersonalUsageLine.tsx": {
     "ax-ui/no-classname": {
       "count": 1
@@ -669,13 +658,13 @@
       "count": 1
     },
     "ax-ui/no-arbitrary-values": {
-      "count": 28
+      "count": 26
     },
     "ax-ui/no-classname": {
-      "count": 54
+      "count": 52
     },
     "ax-ui/no-raw-elements": {
-      "count": 55
+      "count": 53
     }
   },
   "packages/channel-web/src/components/workspace/AgentFiles.tsx": {
