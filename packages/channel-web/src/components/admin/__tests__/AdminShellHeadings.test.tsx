@@ -28,10 +28,22 @@ import { AdminShell } from '../AdminShell';
 import type { AdminTabId } from '../AdminSidebar';
 import { UserProvider } from '../../../lib/user-context';
 import type { AuthUser } from '../../../lib/auth';
+import { routineApi } from '@/lib/routines';
+import { listDefaultRoutines } from '@/lib/default-routines';
 import {
   headingOutline,
   headingOutlineProblems,
 } from '@/test-utils/heading-outline';
+
+// Routines reads through these two lib modules rather than bare fetch (routines-default-parity.test.tsx mocks the same).
+vi.mock('@/lib/routines', async (original) => ({
+  ...(await original<typeof import('@/lib/routines')>()),
+  routineApi: { list: vi.fn(), recentFires: vi.fn(), fireNow: vi.fn(), listAgentDefaults: vi.fn(), setAgentDefaultEnabled: vi.fn(), getConsent: vi.fn() },
+}));
+vi.mock('@/lib/default-routines', async (original) => ({
+  ...(await original<typeof import('@/lib/default-routines')>()),
+  listDefaultRoutines: vi.fn(),
+}));
 
 /*
   Every tab fetches on mount. These stubs answer with empty collections so the
@@ -109,6 +121,9 @@ function emptyResponse(url: string): Response {
 }
 
 beforeEach(() => {
+  vi.mocked(routineApi.list).mockResolvedValue({ routines: [], unreadable: [] });
+  vi.mocked(routineApi.listAgentDefaults).mockResolvedValue([]);
+  vi.mocked(listDefaultRoutines).mockResolvedValue([]);
   fetchMock.mockReset();
   globalThis.fetch = fetchMock as unknown as typeof fetch;
   fetchMock.mockImplementation((input: RequestInfo | URL) =>
@@ -258,6 +273,59 @@ describe('AdminShell heading outline', () => {
       expect(headingOutline()).toEqual(['h1: Storage', 'h2: Your storage']),
     );
     expect(headingOutlineProblems()).toEqual([]);
+    expect(screen.queryByText(SCOPE_MARKER)).toBeNull();
+  });
+
+  /*
+    SLACK, spelled out. Unconnected, the connect card is a Section under the page: h1 -> h2. The page is in the
+    Administration group, so it carries the scope marker once, from the page header.
+  */
+  it('gives an unconnected Slack one h1 and the connect card as an h2', async () => {
+    renderShell();
+    fireEvent.click(screen.getByRole('button', { name: 'Slack' }));
+
+    await waitFor(() =>
+      expect(headingOutline()).toEqual([
+        'h1: Slack',
+        'h2: Connect a Slack workspace',
+      ]),
+    );
+    expect(headingOutlineProblems()).toEqual([]);
+    expect(screen.getAllByText(SCOPE_MARKER)).toHaveLength(1);
+  });
+
+  /*
+    ROUTINES, spelled out. The page is a ListPage with the category tabs in it. "Workspace defaults" is the admin's
+    panel, and its Section is the one place on this page that says it applies to everyone. A non-admin has no such tab.
+  */
+  it('gives Routines one h1, and an admin the Default routines section only on its own tab', async () => {
+    renderShell();
+    fireEvent.click(screen.getByRole('button', { name: 'Routines' }));
+
+    await waitFor(() => expect(headingOutline()[0]).toBe('h1: Routines'));
+    // Every Tabs panel stays mounted, so the defaults panel is in the DOM; it is just hidden until its tab opens.
+    expect(screen.getByText(SCOPE_MARKER)).not.toBeVisible();
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Workspace defaults' }));
+    await waitFor(() =>
+      expect(headingOutline()).toEqual(['h1: Routines', 'h2: Default routines']),
+    );
+    expect(headingOutlineProblems()).toEqual([]);
+    expect(screen.getAllByText(SCOPE_MARKER)).toHaveLength(1);
+    expect(screen.getByText(SCOPE_MARKER)).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Default routines' })).toHaveTextContent(SCOPE_MARKER);
+  });
+
+  it('gives a non-admin Routines no Workspace defaults tab', async () => {
+    render(
+      <UserProvider value={{ ...fakeUser, role: 'user' }}>
+        <AdminShell isAdmin={false} onClose={vi.fn()} />
+      </UserProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Routines' }));
+
+    await waitFor(() => expect(headingOutline()[0]).toBe('h1: Routines'));
+    expect(screen.queryByRole('tab', { name: 'Workspace defaults' })).toBeNull();
     expect(screen.queryByText(SCOPE_MARKER)).toBeNull();
   });
 

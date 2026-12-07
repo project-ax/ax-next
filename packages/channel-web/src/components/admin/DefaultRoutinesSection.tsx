@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Trash2, Pencil, Plus } from 'lucide-react';
-import { AsyncState, Card, ConfirmAction, DataTable, Inline, Notice, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
+import { AsyncState, Card, ConfirmAction, DataTable, Inline, Notice, Section, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { Button } from '@/components/ui/button';
 import {
@@ -139,10 +139,10 @@ export function DefaultRoutinesSection() {
   ];
 
   return (
-    <Card>
-      <Stack gap="lg">
-      <Inline justify="between" align="start">
-        <Text role="body-strong">Default Routines</Text>
+    <Section
+      title="Default routines"
+      scope="workspace"
+      action={
         <Dialog
           open={showNew}
           onOpenChange={(open) => {
@@ -173,7 +173,9 @@ export function DefaultRoutinesSection() {
             />
           </DialogContent>
         </Dialog>
-      </Inline>
+      }
+    >
+    <Card>
       <Stack gap="md">
         <DataTable
           caption="Default Routines"
@@ -226,7 +228,7 @@ export function DefaultRoutinesSection() {
           </Dialog>
         )}
       </Stack>
-    </Stack>
     </Card>
+    </Section>
   );
 }

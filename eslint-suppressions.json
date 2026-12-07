@@ -175,10 +175,10 @@
       "count": 4
     },
     "ax-ui/no-classname": {
-      "count": 13
+      "count": 11
     },
     "ax-ui/no-raw-elements": {
-      "count": 11
+      "count": 9
     },
     "ax-ui/no-style-prop": {
       "count": 2
@@ -275,10 +275,10 @@
   },
   "packages/channel-web/src/components/admin/SlackTab.tsx": {
     "ax-ui/no-classname": {
-      "count": 13
+      "count": 10
     },
     "ax-ui/no-raw-elements": {
-      "count": 21
+      "count": 18
     }
   },
   "packages/channel-web/src/components/admin/StorageTab.tsx": {

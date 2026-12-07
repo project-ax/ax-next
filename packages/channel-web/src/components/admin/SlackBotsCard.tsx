@@ -43,7 +43,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BotTokenReplaceDialog } from '@/components/slack/BotTokenReplaceDialog';
 import { Button } from '@/components/ui/button';
-import { AsyncState, Card, ConfirmAction, DataTable, Heading, Inline, Notice, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
+import { AsyncState, Card, ConfirmAction, DataTable, Inline, Notice, Section, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
 import { logRequestFailure } from '@/lib/http';
 import {
   disconnectTeamBot,
@@ -211,12 +211,12 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
         </Card>
       )}
       {bots.length > 0 && (
+        <Section
+          title="Team agents' own bots"
+          description="A team admin can give a team agent its own bot. Only the person who set one up can change its Slack app."
+        >
         <Card>
           <Stack gap="lg">
-          <Stack gap="xs">
-            <Heading>Team agents&apos; own bots</Heading>
-            <Text role="meta">A team admin can give a team agent its own bot. Only the person who set one up can change its Slack app.</Text>
-          </Stack>
           <Stack gap="sm">
             <DataTable
               caption="Team agents' own bots"
@@ -238,6 +238,7 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
           </Stack>
         </Stack>
         </Card>
+        </Section>
       )}
       <BotTokenReplaceDialog
         open={replacing !== null}

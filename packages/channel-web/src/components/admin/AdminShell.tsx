@@ -58,9 +58,7 @@ const ADMIN_ONLY_TABS: ReadonlySet<AdminTabId> = new Set(ADMIN_NAV.map((item) =>
  * The tabs that still sit in the old frame (AdminPane + AdminPaneHeader). Every other tab renders its own page type
  * and gets the title ref and the phone's back from AdminFrameContext. Transitional: emptied tab by tab, then deleted.
  */
-const LEGACY_FRAME: ReadonlySet<AdminTabId> = new Set<AdminTabId>([
-  'routines', 'slack', 'branding',
-]);
+const LEGACY_FRAME: ReadonlySet<AdminTabId> = new Set<AdminTabId>([]);
 
 export function AdminShell({
   isAdmin,

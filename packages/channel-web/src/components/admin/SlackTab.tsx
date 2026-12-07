@@ -39,8 +39,8 @@
  * agent, with who set it up and a Disconnect. It reads its own list, so the
  * status re-read a Disconnect asks for doesn't unmount it or its note.
  *
- * Card titles carry `role="heading"` (level 2) so the outline stays h1 -> h2
- * without the `h5` that `AlertTitle` would add (see TASK-446).
+ * Layout: a SettingsPage (the `h1`), then a Section per block, so each block's title is an `h2` with no
+ * `h5` from `AlertTitle` (see TASK-446).
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { MessageSquare } from 'lucide-react';
@@ -53,10 +53,11 @@ import {
   EmptyState,
   Form,
   FormActions,
-  Heading,
   Inline,
   KeyValueList,
   Notice,
+  Section,
+  SettingsPage,
   Stack,
   StatusBadge,
   Text,
@@ -74,6 +75,7 @@ import {
 import { SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
 import { SlackBotRequests } from '@/components/admin/SlackBotRequests';
 import { SlackBotsCard } from './SlackBotsCard';
+import { useAdminPage } from './admin-page';
 import {
   connectSlack,
   disconnectSlack,
@@ -303,12 +305,9 @@ function ConnectForm({ defaultBotName, onChanged }: { defaultBotName: string; on
 
   return (
     <Form onSubmit={(e) => void submit(e)}>
+      <Section title="Connect a Slack workspace" description="People can then DM the bot to talk to their own agent.">
       <Card>
         <Stack gap="lg">
-        <Stack gap="xs">
-          <Heading>Connect a Slack workspace</Heading>
-          <Text role="meta">People can then DM the bot to talk to their own agent.</Text>
-        </Stack>
         <Stack gap="lg">
           <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
             <li>
@@ -358,6 +357,7 @@ function ConnectForm({ defaultBotName, onChanged }: { defaultBotName: string; on
         <FormActions submitLabel="Connect" busy={busy} />
       </Stack>
       </Card>
+      </Section>
     </Form>
   );
 }
@@ -690,15 +690,13 @@ function PendingCard({ status, ...actions }: { status: Extract<SlackStatus, { st
   }
 
   return (
+    <Section
+      title="Finish in Slack"
+      description="Almost there: finish installing the bot in Slack."
+      action={<StatusBadge tone="warning" dot>Not finished</StatusBadge>}
+    >
     <Card>
       <Stack gap="lg">
-      <Stack gap="xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <Heading>Finish in Slack</Heading>
-          <StatusBadge tone="warning" dot>Not finished</StatusBadge>
-        </div>
-        <Text role="meta">Almost there: finish installing the bot in Slack.</Text>
-      </Stack>
       <Stack gap="md">
         <p className="text-sm text-muted-foreground">
           Started by {status.connectedBy} <Timestamp value={status.connectedAt} />. Bot name: {status.botName}.
@@ -718,6 +716,7 @@ function PendingCard({ status, ...actions }: { status: Extract<SlackStatus, { st
       <DisconnectDialog open={confirming} onOpenChange={setConfirming} kind="pending" {...actions} />
     </Stack>
     </Card>
+    </Section>
   );
 }
 
@@ -726,15 +725,13 @@ function ConnectedCard({ status, ...actions }: { status: Extract<SlackStatus, { 
   const [renaming, setRenaming] = useState(false);
   const [replacing, setReplacing] = useState(false);
   return (
+    <Section
+      title={`Connected to ${status.workspaceName !== '' ? status.workspaceName : 'Slack'}`}
+      description="People can now DM the bot to talk to their own agent."
+      action={<StatusBadge tone="success" dot>Connected</StatusBadge>}
+    >
     <Card>
       <Stack gap="lg">
-      <Stack gap="xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <Heading>Connected to {status.workspaceName !== '' ? status.workspaceName : 'Slack'}</Heading>
-          <StatusBadge tone="success" dot>Connected</StatusBadge>
-        </div>
-        <Text role="meta">People can now DM the bot to talk to their own agent.</Text>
-      </Stack>
       <Stack gap="md">
         <KeyValueList
           items={[
@@ -786,6 +783,7 @@ function ConnectedCard({ status, ...actions }: { status: Extract<SlackStatus, { 
       <DisconnectDialog open={confirming} onOpenChange={setConfirming} kind="connected" {...actions} />
     </Stack>
     </Card>
+    </Section>
   );
 }
 
@@ -827,6 +825,7 @@ function StatusView({
 }
 
 export function SlackTab() {
+  const page = useAdminPage('slack');
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [notice, setNotice] = useState<TabNotice | null>(null);
   const seq = useRef(0);
@@ -878,7 +877,7 @@ export function SlackTab() {
   }, [read]);
 
   return (
-    <div className="flex flex-col gap-6 font-sans">
+    <SettingsPage {...page}>
       {notice?.kind === 'disconnected' && <DisconnectedNotice tokenKept={notice.tokenKept} />}
       {notice?.kind === 'renamed' && (
         <Notice tone="info">Renamed. People in Slack now see the bot as {notice.botName}.</Notice>
@@ -914,6 +913,6 @@ export function SlackTab() {
       <SlackBotsCard
         onAppsChanged={() => void read()}
       />
-    </div>
+    </SettingsPage>
   );
 }

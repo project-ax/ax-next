@@ -23,7 +23,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
-import { Button as AxButton, Card, Form, FormActions, formatTimestamp, Heading, List, ListRow, Notice, Stack, Text } from '@project-ax/ui';
+import { Button as AxButton, Card, Form, FormActions, formatTimestamp, List, ListRow, Notice, Section, Stack } from '@project-ax/ui';
 import {
   Dialog,
   DialogContent,
@@ -133,12 +133,9 @@ export function SlackBotRequests() {
 
   return (
     <>
+      <Section title={COPY['title'] ?? 'Slack bot requests'} description={COPY['description']}>
       <Card>
         <Stack gap="lg">
-        <Stack gap="xs">
-          <Heading>{COPY['title']}</Heading>
-          <Text role="meta">{COPY['description']}</Text>
-        </Stack>
         <Stack gap="md">
           {changed && (
             <Notice tone="info">{COPY['changed']}</Notice>
@@ -178,6 +175,7 @@ export function SlackBotRequests() {
         </Stack>
       </Stack>
       </Card>
+      </Section>
       <ApproveDialog
         request={approving}
         configTokenStored={configTokenStored}
