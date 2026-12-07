@@ -84,7 +84,9 @@ describe('the agent bubble renders markdown', () => {
     );
 
     // The structural claim: real elements, not a string that looks like one.
-    expect(container.querySelector('h2')?.textContent).toBe('Deploy report');
+    // By role, not tag: the package's headings start at the surrounding
+    // heading level, so an agent's `##` is not pinned to an `h2`.
+    expect(screen.getByRole('heading', { name: 'Deploy report' })).toBeInTheDocument();
     expect(container.querySelector('strong')?.textContent).toBe('green');
 
     // And the symptom the card named: two blocks, not one run-on line.
@@ -124,7 +126,7 @@ describe('the agent bubble renders markdown', () => {
     /*
       An `<img>` here would be an outbound request the reader's browser makes
       because the MODEL asked it to, carrying whatever the model put in the URL.
-      `Markdown.tsx` renders images as alt text for exactly this reason, and
+      The package `Markdown` renders images as alt text for exactly this reason, and
       this is the surface where that policy matters most. Stated as a test so
       that "render images like /chat does" is a decision somebody has to make
       on purpose rather than one a refactor can make by accident.

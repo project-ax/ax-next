@@ -1,7 +1,7 @@
-import { createElement } from 'react';
+import { createElement, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -713,5 +713,33 @@ describe('field props', () => {
       },
     ];
     void [cb1, cb2, cb3, cb4, cb5, cb6, cb7, cb8, cbOk];
+  });
+
+  it('Markdown takes no className, style, as or size; needs its text; hideLink judges a url; is memoized', () => {
+    // Markdown is a memo component, which isn't callable as a function: read its props as JSX does.
+    type P = ComponentProps<typeof Markdown>;
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P>().not.toHaveProperty('size');
+    expectTypeOf<typeof Markdown>().toEqualTypeOf<MemoExoticComponent<(props: MarkdownProps) => ReactElement>>();
+    // @ts-expect-error text is required
+    const md1: P = {};
+    // @ts-expect-error className is not a prop
+    const md2: P = { text: 'x', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const md3: P = { text: 'x', style: {} };
+    // @ts-expect-error as is not a prop
+    const md4: P = { text: 'x', as: 'article' };
+    // @ts-expect-error size is not a prop: one reading size, the body text's
+    const md5: P = { text: 'x', size: 'sm' };
+    // @ts-expect-error hideLink takes the url string
+    const md6: P = { text: 'x', hideLink: (url: number) => url > 0 };
+    // @ts-expect-error hideLink answers yes or no
+    const md7: P = { text: 'x', hideLink: (url: string) => url };
+    // @ts-expect-error the text is a string, not markup
+    const md8: P = { text: createElement('b') };
+    const mdOk: P[] = [{ text: '# Hi' }, { text: 'x', hideLink: (url) => url.startsWith('ax://') }];
+    void [md1, md2, md3, md4, md5, md6, md7, md8, mdOk];
   });
 });

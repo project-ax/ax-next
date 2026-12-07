@@ -37,11 +37,12 @@ import type { WorkspaceStep } from './workspace-steps';
 /** One line of a reply's activity, in the order it happened. */
 export type ActivityEntry =
   /**
-   * `intent` marks the host's one-line summary of what a step set out to do,
-   * drawn as plain text: it is a model's words about a model's reasoning, and
-   * it never gets markdown (a link in it would be a link nobody wrote).
+   * The host's one-line summary of what a step set out to do (the only note
+   * there is: `intent` is always set), drawn as plain text: it is a model's
+   * words about a model's reasoning, and it never gets markdown (a link in it
+   * would be a link nobody wrote).
    */
-  | { kind: 'note'; turnId: string; text: string; intent?: true }
+  | { kind: 'note'; turnId: string; text: string; intent: true }
   | { kind: 'step'; step: WorkspaceStep };
 
 /** A reply that ran tools, folded out of its turns. */

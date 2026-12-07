@@ -40,7 +40,7 @@ import {
   FileText,
   Folder,
 } from 'lucide-react';
-import { AsyncState, Button as AxButton, EmptyState, NavItem, NavSection, Notice, Stack, Text, StatusBadge } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, EmptyState, Markdown, NavItem, NavSection, Notice, Stack, Text, StatusBadge } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Breadcrumb,
@@ -49,7 +49,6 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
-import { Markdown } from '@/components/Markdown';
 import { DOWNLOAD_STARTED_NOTE, useFileDownload } from '@/lib/file-download';
 import { useIsCompact } from '@/lib/use-compact';
 import { parentDirOf, useAgentUserFiles, type UserFileBody } from '@/lib/user-files';

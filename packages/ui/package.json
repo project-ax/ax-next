@@ -41,7 +41,9 @@
     "@radix-ui/react-tooltip": "1.2.8",
     "cmdk": "1.1.1",
     "lucide-react": "0.474.0",
-    "react-remove-scroll": "2.7.2"
+    "react-markdown": "10.1.0",
+    "react-remove-scroll": "2.7.2",
+    "remark-gfm": "4.0.1"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",

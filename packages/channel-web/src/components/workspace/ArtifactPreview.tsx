@@ -25,8 +25,7 @@
  * never reuses an expired address.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AsyncState, EmptyState, Text } from '@project-ax/ui';
-import { Markdown } from '@/components/Markdown';
+import { AsyncState, EmptyState, Markdown, Text } from '@project-ax/ui';
 import { checkContentOriginUrl } from '@/lib/file-download';
 import { logRequestFailure } from '@/lib/http';
 import { UNTRUSTED_FRAME_ALLOW } from './visual/visual-doc';
