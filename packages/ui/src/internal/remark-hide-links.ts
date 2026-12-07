@@ -17,7 +17,7 @@ interface MarkdownNode {
 // A paragraph left holding only this (whitespace, emoji, or emphasis of them) was a hidden link's decoration: "📎 [file](…)".
 function isDecoration(node: MarkdownNode): boolean {
   if (node.type === 'text') {
-    return (node.value ?? '').replace(/[\s\p{Extended_Pictographic}️‍]/gu, '') === '';
+    return (node.value ?? '').replace(/[\s\p{Extended_Pictographic}\uFE0F\u200D]/gu, '') === '';
   }
   return (node.type === 'emphasis' || node.type === 'strong') && (node.children ?? []).every(isDecoration);
 }

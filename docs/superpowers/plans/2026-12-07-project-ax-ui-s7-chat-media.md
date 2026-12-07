@@ -136,7 +136,7 @@ Every guarantee below holds today. It must still hold after its PR, with a test 
   - Put `--filter` before the script name.
 - **After any `ax-` class change in `packages/ui`,** run `pnpm --filter @project-ax/ui gen`. `classes.test.ts` fails otherwise.
 - **Suppressions (verbatim rule for this card):** never hand-merge: `git show origin/main:eslint-suppressions.json > eslint-suppressions.json && pnpm lint:ui:prune`; never use `lint:ui:suppress`; the ratchet `scripts/ui-suppressions-ratchet.mjs` must stay `ok`.
-  - Check the ratchet with `git fetch origin main && node scripts/ui-suppressions-ratchet.mjs`.
+  - Check the ratchet with `git fetch origin main && node scripts/ui-suppressions-ratchet.mjs origin/main` (or `BASE_SHA=<sha> node scripts/ui-suppressions-ratchet.mjs`). Run it after committing: it reads `eslint-suppressions.json` and the sources at `HEAD`, not the working tree.
   - After `pnpm lint:ui:prune`, `git diff eslint-suppressions.json` may only lower counts or delete entries.
 - **`kubectl` always takes `--context kind-ax-next-dev`.** The default context is GKE production.
 - **Parallel cards:**
@@ -753,7 +753,7 @@ This task writes one-way ratchet state.
   - Run the raw-tag census in Appendix A. It prints nothing.
   - Run `pnpm lint:ui:prune`, then `pnpm lint`. PASS.
   - `git diff eslint-suppressions.json` adds no entry. Never run `lint:ui:suppress`.
-- [ ] **Step 5: Check the ratchet.** `git fetch origin main && node scripts/ui-suppressions-ratchet.mjs` prints `ok`.
+- [ ] **Step 5: Check the ratchet.** After committing (it reads `HEAD`, not the working tree), `git fetch origin main && node scripts/ui-suppressions-ratchet.mjs origin/main` prints `ui-suppressions-ratchet: ok`.
 - [ ] **Step 6: Walk the `security-checklist`** for frames and images. Save the note to `~/ax-ui-eval/s7-before-after/s7-2/security-note.md`, local only. It covers:
   - **Sandbox escape:**
     - both sandbox strings, and no `allow-same-origin`;

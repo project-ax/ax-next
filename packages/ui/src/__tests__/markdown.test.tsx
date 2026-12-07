@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Markdown } from '../index.js';
 import { HeadingLevelContext } from '../internal/heading-level.js';
 
@@ -37,6 +37,21 @@ describe('Markdown: untrusted input', () => {
       expect(links[0]!.getAttribute('href'), text).toBe('');
       unmount();
     }
+  });
+
+  it('blanks a reference-style link whose definition is hostile', () => {
+    const { container } = render(<Markdown text={'[a][r]\n\n[r]: javascript:alert(1)'} />);
+    const links = container.querySelectorAll('a');
+    expect(links).toHaveLength(1);
+    expect(links[0]!.getAttribute('href')).toBe('');
+    expect(links[0]!.textContent).toBe('a');
+  });
+
+  it('shows a reference-style image as its alt text and fetches nothing', () => {
+    const { container } = render(<Markdown text={'![x][i]\n\n[i]: https://tracker.example/p.png'} />);
+    expect(container.querySelector('img, [src]')).toBeNull();
+    expect(container.textContent).toBe('x');
+    expect(container.innerHTML).not.toContain('tracker.example');
   });
 
   it('keeps relative, fragment, mailto and https links', () => {
@@ -198,10 +213,14 @@ describe('Markdown: rendering', () => {
     expect(container.querySelector('td')!.className.split(' ')).toContain('ax-break-words');
   });
 
-  it('lets a keyboard reach every block that scrolls (added: a scroller with nothing focusable in it fails axe)', () => {
-    const { container } = render(<Markdown text={'```\nconst a = 1;\n```\n\n| a |\n| - |\n| 1 |'} />);
-    expect(container.querySelector('pre')!.getAttribute('tabindex')).toBe('0');
-    expect(container.querySelector('table')!.parentElement!.getAttribute('tabindex')).toBe('0');
+  it('keeps a 300-character URL in a table cell from breaking the table', () => {
+    const url = `https://example.com/${'a'.repeat(280)}`;
+    const { container } = render(<Markdown text={`| link | note |\n| - | - |\n| ${url} | ok |`} />);
+    const cell = container.querySelector('td')!;
+    expect(cell.textContent).toBe(url);
+    expect(cell.className.split(' ')).toContain('ax-break-words');
+    expect(container.querySelectorAll('td')).toHaveLength(2);
+    expect(container.querySelector('table')!.parentElement!.className.split(' ')).toContain('ax-overflow-x-auto');
   });
 
   it('keeps inline-code styling off block code', () => {
@@ -246,8 +265,109 @@ describe('Markdown: rendering', () => {
     expect(container.firstElementChild!.getAttribute('dir')).toBe('auto');
   });
 
+  it('picks a direction per text block, so an Arabic paragraph in an English reply reads right to left', () => {
+    const { container } = render(
+      <Markdown
+        text={[
+          'Hello there.',
+          '',
+          'مرحبا بالعالم',
+          '',
+          '# عنوان',
+          '',
+          '###### h6',
+          '',
+          '- one',
+          '1. two',
+          '',
+          '> quote',
+          '',
+          '| h |',
+          '| - |',
+          '| c |',
+          '',
+          '```',
+          'مرحبا = 1',
+          '```',
+        ].join('\n')}
+      />,
+    );
+    const blocks = Array.from(container.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, blockquote, th, td'));
+    expect(blocks.map((b) => b.tagName).sort()).toEqual(['BLOCKQUOTE', 'H2', 'H6', 'LI', 'LI', 'P', 'P', 'P', 'TD', 'TH']);
+    for (const block of blocks) expect(block.getAttribute('dir'), block.tagName).toBe('auto');
+    // Code always reads left to right, whatever language its first letter is in.
+    expect(container.querySelector('pre')!.getAttribute('dir')).toBe('ltr');
+  });
+
   it('keeps an ordered list’s start number', () => {
     const { container } = render(<Markdown text={'3. three\n4. four'} />);
     expect(container.querySelector('ol')!.getAttribute('start')).toBe('3');
+  });
+});
+
+// A block that can be wider than the reader's column scrolls inside itself. While it does, it is a Tab stop, so a keyboard
+// can scroll it (axe, scrollable-region-focusable); while it doesn't, it isn't, so a long transcript gains no Tab stop per
+// code block or table.
+describe('Markdown: scrolling blocks and the keyboard', () => {
+  const observers: { callback: ResizeObserverCallback; observer: ResizeObserver }[] = [];
+  let scrollWidth = 100;
+
+  function fakeLayout() {
+    class FakeResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        observers.push({ callback, observer: this as unknown as ResizeObserver });
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => scrollWidth });
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 100 });
+  }
+  function resize() {
+    act(() => {
+      for (const { callback, observer } of observers) callback([], observer);
+    });
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
+    delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+    observers.length = 0;
+    scrollWidth = 100;
+  });
+
+  const DOC = '```\nconst a = 1;\n```\n\n| a |\n| - |\n| 1 |';
+  const scrollers = (container: HTMLElement) => [container.querySelector('pre')!, container.querySelector('table')!.parentElement!];
+
+  it('is no Tab stop while nothing overflows', () => {
+    fakeLayout();
+    const { container } = render(<Markdown text={DOC} />);
+    resize();
+    for (const el of scrollers(container)) expect(el.hasAttribute('tabindex'), el.tagName).toBe(false);
+  });
+
+  it('is no Tab stop without a ResizeObserver (jsdom, an old browser)', () => {
+    const { container } = render(<Markdown text={DOC} />);
+    for (const el of scrollers(container)) expect(el.hasAttribute('tabindex'), el.tagName).toBe(false);
+  });
+
+  it('lets a keyboard reach every block that scrolls, and only while it scrolls (added: a scroller with nothing focusable in it fails axe)', () => {
+    fakeLayout();
+    scrollWidth = 400;
+    const { container } = render(<Markdown text={DOC} />);
+    for (const el of scrollers(container)) expect(el.getAttribute('tabindex'), el.tagName).toBe('0');
+    // It stops overflowing (the column got wider): the Tab stop goes.
+    scrollWidth = 100;
+    resize();
+    for (const el of scrollers(container)) expect(el.hasAttribute('tabindex'), el.tagName).toBe(false);
+    // And comes back when it overflows again.
+    scrollWidth = 400;
+    resize();
+    for (const el of scrollers(container)) expect(el.getAttribute('tabindex'), el.tagName).toBe('0');
+    // The focus ring stays on the box.
+    for (const el of scrollers(container)) expect(el.className, el.tagName).toContain('focus-visible:ax-outline');
   });
 });

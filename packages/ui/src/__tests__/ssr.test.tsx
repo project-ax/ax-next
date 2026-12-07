@@ -286,6 +286,8 @@ describe('SSR', () => {
     ];
     for (const html of out) {
       expect(html).not.toContain('style=');
+      // A scrolling box is a Tab stop only once the browser has measured that it overflows.
+      expect(html).not.toContain('tabindex');
       expect(html).toContain('<table');
       expect(html).toContain('ax-text-center');
       expect(html).toContain('href="#user-content-fn-1"');

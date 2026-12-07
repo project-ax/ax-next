@@ -5,6 +5,7 @@ import { cx } from '../internal/cx.js';
 import { HeadingLevelContext } from '../internal/heading-level.js';
 import { safeUrl } from '../internal/markdown-url.js';
 import { remarkHideLinks } from '../internal/remark-hide-links.js';
+import { useTabStopWhileScrolling } from '../internal/scroll-stop.js';
 
 export interface MarkdownProps {
   /** Markdown source. Untrusted: raw HTML stays text, every URL passes safeUrl, images show their alt text. */
@@ -26,6 +27,10 @@ type Size = NonNullable<MarkdownProps['size']>;
 //     (a tracking pixel); its alt text stands in;
 //   - links: open a new tab with no opener and no referrer, written AFTER the source's own attributes so they can't be
 //     overridden.
+// Text direction: each text block (paragraph, list item, heading, quote, table cell) picks its own from its first strong
+// letter (dir="auto"), so an Arabic paragraph in an English reply reads right to left. The root's dir="auto" sets the
+// reply's overall direction for what isn't a text block (list indents, the table's column order). Code is always LTR.
+//
 // Footnote ids keep remark-rehype's `user-content-` prefix, so a footnote's name can't land on an id the app uses. (Two
 // documents on one page that both have a `[^1]` still share ids, as they did in channel-web.)
 
@@ -58,9 +63,10 @@ const QUOTE = 'ax-border-0 ax-border-s-2 ax-border-solid ax-border-line-soft ax-
 const RULE = 'ax-border-0 ax-border-t ax-border-solid ax-border-line-soft';
 const CODE_TYPE = 'ax-font-mono ax-text-code';
 const INLINE_CODE = `${CODE_TYPE} ax-rounded-sm ax-bg-muted ax-px-xs`;
-// A block that can be wider than the reader's column scrolls sideways inside itself, never the page. It is a Tab stop,
-// so a keyboard can scroll it too: not every browser makes a scroller focusable on its own, and axe
-// (scrollable-region-focusable, serious) flags one that isn't.
+// A block that can be wider than the reader's column scrolls sideways inside itself, never the page. While it overflows
+// it is a Tab stop (useTabStopWhileScrolling), so a keyboard can scroll it too: not every browser makes a scroller
+// focusable on its own, and axe (scrollable-region-focusable, serious) flags one that isn't. While it fits it isn't, so a
+// long transcript doesn't gain a Tab stop per code block.
 const SCROLLS = `ax-overflow-x-auto ${FOCUS}`;
 const PRE = `${SCROLLS} ax-box-border ax-rounded-md ax-border ax-border-solid ax-border-line-border ax-bg-muted ax-p-md ${CODE_TYPE}`;
 const TABLE = 'ax-border-collapse';
@@ -119,13 +125,39 @@ function TaskCheckbox({ checked }: Props<'input'>) {
 }
 
 function ListItem({ node, className, children }: Props<'li'>) {
-  const item = <li className={ITEM}>{children}</li>;
+  const item = (
+    <li dir="auto" className={ITEM}>
+      {children}
+    </li>
+  );
   if (node === undefined || !(className ?? '').split(' ').includes('task-list-item')) return item;
   return <TaskItemLabel.Provider value={itemText(node).replace(/\s+/g, ' ').trim()}>{item}</TaskItemLabel.Provider>;
 }
 
 function InlineOrBlockCode({ children }: ChildrenOnly) {
   return <code className={useContext(InCodeBlock) ? CODE_TYPE : INLINE_CODE}>{children}</code>;
+}
+
+function codeBlock(gap: string) {
+  return function CodeBlock({ children }: ChildrenOnly) {
+    const [ref, tabIndex] = useTabStopWhileScrolling<HTMLPreElement>();
+    return (
+      <pre ref={ref} tabIndex={tabIndex} dir="ltr" className={cx(gap, PRE)}>
+        <InCodeBlock.Provider value={true}>{children}</InCodeBlock.Provider>
+      </pre>
+    );
+  };
+}
+
+function scrollingTable(gap: string) {
+  return function ScrollingTable({ children }: ChildrenOnly) {
+    const [ref, tabIndex] = useTabStopWhileScrolling<HTMLDivElement>();
+    return (
+      <div ref={ref} tabIndex={tabIndex} className={cx(gap, SCROLLS)}>
+        <table className={TABLE}>{children}</table>
+      </div>
+    );
+  };
 }
 
 function components(size: Size): Components {
@@ -138,7 +170,7 @@ function components(size: Size): Components {
       const base = Math.min(6, Math.max(1, Math.trunc(useContext(HeadingLevelContext))));
       const Tag = TAGS[Math.min(6, base + depth - 1) - 1]!;
       return (
-        <Tag id={id} className={className === 'ax-sr-only' ? 'ax-sr-only' : cx(HEADING_SPACE[size], type)}>
+        <Tag id={id} dir="auto" className={className === 'ax-sr-only' ? 'ax-sr-only' : cx(HEADING_SPACE[size], type)}>
           {children}
         </Tag>
       );
@@ -148,7 +180,11 @@ function components(size: Size): Components {
     function MarkdownCell({ style, children }: { style?: CSSProperties | undefined; children?: ReactNode }) {
       // GFM alignment arrives as style.textAlign (hast-util-to-jsx-runtime); this package never ships a style attribute.
       const align = typeof style?.textAlign === 'string' ? ALIGN.get(style.textAlign) : undefined;
-      return <Tag className={cx(CELL, align ?? 'ax-text-start', Tag === 'th' && 'ax-font-semibold')}>{children}</Tag>;
+      return (
+        <Tag dir="auto" className={cx(CELL, align ?? 'ax-text-start', Tag === 'th' && 'ax-font-semibold')}>
+          {children}
+        </Tag>
+      );
     };
 
   return {
@@ -163,25 +199,25 @@ function components(size: Size): Components {
     h4: heading(4, h3plus),
     h5: heading(5, h3plus),
     h6: heading(6, h3plus),
-    p: ({ children }: ChildrenOnly) => <p className={gap}>{children}</p>,
+    p: ({ children }: ChildrenOnly) => (
+      <p dir="auto" className={gap}>
+        {children}
+      </p>
+    ),
     ul: ({ children }: ChildrenOnly) => <ul className={cx(gap, LIST, 'ax-list-disc')}>{children}</ul>,
     ol: ({ start, children }: Props<'ol'>) => (
       <ol start={start} className={cx(gap, LIST, 'ax-list-decimal')}>
         {children}
       </ol>
     ),
-    blockquote: ({ children }: ChildrenOnly) => <blockquote className={cx(gap, QUOTE)}>{children}</blockquote>,
+    blockquote: ({ children }: ChildrenOnly) => (
+      <blockquote dir="auto" className={cx(gap, QUOTE)}>
+        {children}
+      </blockquote>
+    ),
     hr: () => <hr className={cx(gap, RULE)} />,
-    pre: ({ children }: ChildrenOnly) => (
-      <pre tabIndex={0} className={cx(gap, PRE)}>
-        <InCodeBlock.Provider value={true}>{children}</InCodeBlock.Provider>
-      </pre>
-    ),
-    table: ({ children }: ChildrenOnly) => (
-      <div tabIndex={0} className={cx(gap, SCROLLS)}>
-        <table className={TABLE}>{children}</table>
-      </div>
-    ),
+    pre: codeBlock(gap),
+    table: scrollingTable(gap),
     th: cell('th'),
     td: cell('td'),
   };
