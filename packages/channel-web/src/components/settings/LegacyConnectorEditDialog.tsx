@@ -394,13 +394,13 @@ function ServicesSection({
           <Notice tone="info" title="We locked these to exact versions">
             <>
               <p className="mb-1">
-                A name like <span className="font-mono">redis:7</span> can change
+                A name like <Text role="code" inline>redis:7</Text> can change
                 over time, so we saved the exact version instead:
               </p>
               <ul className="list-disc pl-5">
                 {Object.entries(form.pinned).map(([tag, ref]) => (
                   <li key={tag}>
-                    <span className="font-mono">{tag}</span> →{' '}
+                    <Text role="code" inline>{tag}</Text> →{' '}
                     <span className="font-mono break-all">{ref}</span>
                   </li>
                 ))}
@@ -419,7 +419,7 @@ function ServicesSection({
               <ul className="list-disc pl-5">
                 {form.drafts.map((d) => (
                   <li key={d.name}>
-                    <span className="font-mono">{d.name}</span> ({d.image}):{' '}
+                    <Text role="code" inline>{d.name}</Text> ({d.image}):{' '}
                     {pinErrors[d.name] ?? 'we haven’t looked this one up yet'}
                   </li>
                 ))}
@@ -476,8 +476,8 @@ function ServicesSection({
               <ul className="list-disc pl-5">
                 {drops.map((d, i) => (
                   <li key={i}>
-                    <span className="font-mono">{d.field}</span> on{' '}
-                    <span className="font-mono">{d.service}</span>
+                    <Text role="code" inline>{d.field}</Text> on{' '}
+                    <Text role="code" inline>{d.service}</Text>
                     {d.value ? <span className="text-muted-foreground"> ({d.value})</span> : null}
                   </li>
                 ))}
@@ -493,7 +493,7 @@ function ServicesSection({
               <ul className="list-disc pl-5">
                 {invalid.map((iv, i) => (
                   <li key={i}>
-                    <span className="font-mono">{iv.name}</span>: {iv.reason}
+                    <Text role="code" inline>{iv.name}</Text>: {iv.reason}
                   </li>
                 ))}
               </ul>
@@ -590,7 +590,7 @@ function ServicesSection({
               exhaustive list. Each one already declares the writable paths it needs.
             </Text>
           </Stack>
-          <div className="flex flex-wrap gap-2">
+          <Inline wrap>
             {STARTER_SERVICE_EXAMPLES.map((ex) => (
               <Button
                 key={ex.label}
@@ -615,7 +615,7 @@ function ServicesSection({
                 {ex.label}
               </Button>
             ))}
-          </div>
+          </Inline>
         </Stack>
 </InsetBlock>
 

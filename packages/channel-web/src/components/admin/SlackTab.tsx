@@ -693,10 +693,10 @@ function PendingCard({ status, ...actions }: { status: Extract<SlackStatus, { st
     <Card>
       <Stack gap="lg">
       <Stack gap="xs">
-        <div className="flex flex-wrap items-center gap-2">
+        <Inline wrap>
           <Heading>Finish in Slack</Heading>
           <StatusBadge tone="warning" dot>Not finished</StatusBadge>
-        </div>
+        </Inline>
         <Text role="meta">Almost there: finish installing the bot in Slack.</Text>
       </Stack>
       <Stack gap="md">
@@ -729,10 +729,10 @@ function ConnectedCard({ status, ...actions }: { status: Extract<SlackStatus, { 
     <Card>
       <Stack gap="lg">
       <Stack gap="xs">
-        <div className="flex flex-wrap items-center gap-2">
+        <Inline wrap>
           <Heading>Connected to {status.workspaceName !== '' ? status.workspaceName : 'Slack'}</Heading>
           <StatusBadge tone="success" dot>Connected</StatusBadge>
-        </div>
+        </Inline>
         <Text role="meta">People can now DM the bot to talk to their own agent.</Text>
       </Stack>
       <Stack gap="md">

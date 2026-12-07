@@ -943,7 +943,7 @@ export function RemoteMcpConnectorForm({
                           )}
                           <Stack gap="sm">
                             <Text role="body-strong">Redirect URL</Text>
-                            <div className="flex items-center gap-3">
+                            <Inline gap="md">
                               <p className="min-w-0 flex-1 break-all text-xs leading-4 text-muted-foreground">
                                 {clientMetadata?.redirectUri ??
                                   'OAuth configuration unavailable'}
@@ -964,7 +964,7 @@ export function RemoteMcpConnectorForm({
                               >
                                 {copied ? 'Copied' : 'Copy'}
                               </Button>
-                            </div>
+                            </Inline>
                             <Text role="caption">
                               Register this URL with the service.
                             </Text>

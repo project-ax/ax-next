@@ -261,10 +261,10 @@
   },
   "packages/channel-web/src/components/admin/SlackTab.tsx": {
     "ax-ui/no-classname": {
-      "count": 9
+      "count": 7
     },
     "ax-ui/no-raw-elements": {
-      "count": 17
+      "count": 15
     }
   },
   "packages/channel-web/src/components/admin/StorageTab.tsx": {
@@ -331,10 +331,10 @@
   },
   "packages/channel-web/src/components/routines/AgentSelfImprovementSection.tsx": {
     "ax-ui/no-classname": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/routines/FireNowControl.tsx": {
@@ -377,10 +377,10 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 4
     }
   },
   "packages/channel-web/src/components/routines/RunWarning.tsx": {
@@ -432,11 +432,8 @@
     }
   },
   "packages/channel-web/src/components/settings/ConnectorOAuthConnect.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 1
     }
   },
   "packages/channel-web/src/components/settings/ConnectorToolPermissions.tsx": {
@@ -468,10 +465,10 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 22
+      "count": 15
     },
     "ax-ui/no-raw-elements": {
-      "count": 29
+      "count": 22
     }
   },
   "packages/channel-web/src/components/settings/RememberedSitesPanel.tsx": {
@@ -487,10 +484,10 @@
       "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 9
+      "count": 8
     },
     "ax-ui/no-raw-elements": {
-      "count": 14
+      "count": 13
     }
   },
   "packages/channel-web/src/components/settings/RequestLeftOutNotice.tsx": {
@@ -506,10 +503,10 @@
       "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 3
     }
   },
   "packages/channel-web/src/components/settings/SitesTab.tsx": {

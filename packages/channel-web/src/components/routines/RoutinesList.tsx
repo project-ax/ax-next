@@ -223,7 +223,7 @@ export function RoutinesList({
             New routine
           </Button>
         ) : (
-          <div className="flex flex-wrap gap-2">
+          <Inline wrap>
             {agents.map((a) => (
               <Button
                 key={a.id}
@@ -235,7 +235,7 @@ export function RoutinesList({
                 New routine for {a.name}
               </Button>
             ))}
-          </div>
+          </Inline>
         ))}
       </div>
       {error && (
@@ -330,7 +330,7 @@ export function RoutinesList({
                       {row.description}
                     </Text>
                   )}
-                  <div className="flex flex-wrap gap-2">
+                  <Inline wrap>
                     {row.permissions.fire && (
                       <FireNowControl
                         routine={row}
@@ -348,7 +348,7 @@ export function RoutinesList({
                         Delete routine
                       </Button>
                     )}
-                  </div>
+                  </Inline>
                   {row.lastError && (
                     <Notice tone="danger">{row.lastError}</Notice>
                   )}
