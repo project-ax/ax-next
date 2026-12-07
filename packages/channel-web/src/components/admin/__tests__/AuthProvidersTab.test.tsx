@@ -79,6 +79,19 @@ describe('AuthProvidersTab — styled delete confirm', () => {
     });
   });
 
+  // S5b Review Focus 3: the removed row took the control that opened the
+  // confirmation with it, so focus parks on the page's primary action rather
+  // than falling to <body>.
+  it('after a confirmed removal, focus lands on Add provider', async () => {
+    mockList.mockResolvedValueOnce([PROVIDER]).mockResolvedValueOnce([]);
+    render(<AuthProvidersTab />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Google' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Google' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add provider' })));
+  });
+
   it('cancel path → dialog closes and deleteAuthProvider is NOT called', async () => {
     render(<AuthProvidersTab />);
     await waitFor(() => {

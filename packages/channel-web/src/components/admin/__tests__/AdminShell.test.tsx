@@ -398,3 +398,65 @@ it('moves Settings navigation into a closable sheet on narrow screens', async ()
     expect(screen.getByRole('heading', { level: 1, name: 'Available models' })).toBeInTheDocument();
   } finally { vi.unstubAllGlobals(); }
 });
+
+/*
+  SETTINGS ON A PHONE (S5b Review Focus 4). The exit names the caller's
+  destination and closes Settings. On desktop the sidebar's own back is the
+  exit (it carries the same name), so the page itself shows none.
+*/
+describe('AdminShell — the way back out', () => {
+  function stubCompact(compact: boolean) {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: compact && query === 'not all and (min-width: 768px)', media: query,
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+  }
+  function renderOn(initialTab: AdminTabId, onClose = vi.fn()) {
+    render(
+      <UserProvider value={fakeUser}>
+        <AdminShell isAdmin onClose={onClose} backLabel="chat" initialTab={initialTab} />
+      </UserProvider>,
+    );
+    return onClose;
+  }
+
+  it('on a phone, the page offers Back to chat and it closes Settings', () => {
+    stubCompact(true);
+    try {
+      const onClose = renderOn('teams');
+      fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Back to chat' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('on desktop, the page shows no back of its own', () => {
+    stubCompact(false);
+    try {
+      renderOn('teams');
+      expect(within(screen.getByRole('main')).queryByRole('button', { name: 'Back to chat' })).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+/*
+  WHICH PAGES SAY THEY ARE WORKSPACE-WIDE (S5b Review Focus 5). The
+  Administration group's pages carry the marker; a personal Settings page
+  never does.
+*/
+describe('AdminShell — the workspace scope marker', () => {
+  const MARKER = 'Workspace setting — applies to everyone';
+
+  it('marks Teams as a workspace setting', () => {
+    render(
+      <UserProvider value={fakeUser}>
+        <AdminShell isAdmin onClose={vi.fn()} initialTab="teams" />
+      </UserProvider>,
+    );
+    expect(screen.getByText(MARKER)).toBeInTheDocument();
+  });
+
+  it('does not mark Skills', () => {
+    renderShell();
+    expect(screen.queryByText(MARKER)).toBeNull();
+  });
+});

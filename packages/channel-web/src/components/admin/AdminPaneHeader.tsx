@@ -2,7 +2,6 @@ import type { ReactNode, Ref } from 'react';
 import { SettingsHelp } from '../settings/SettingsLayout';
 
 export interface AdminPaneHeaderProps {
-  eyebrow: string;
   title: string;
   badge?: ReactNode;
   help?: string | undefined;

@@ -25,6 +25,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render as renderComponent, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AdminShell } from '../AdminShell';
+import type { AdminTabId } from '../AdminSidebar';
 import { UserProvider } from '../../../lib/user-context';
 import type { AuthUser } from '../../../lib/auth';
 import {
@@ -252,6 +253,44 @@ describe('AdminShell heading outline', () => {
       expect(headingOutline()).toEqual(['h1: Storage', 'h2: Your storage']),
     );
     expect(headingOutlineProblems()).toEqual([]);
+  });
+
+  /*
+    OPENING SETTINGS ON ANY TAB, WHILE IT IS STILL LOADING (S5b Review Focus 1).
+    Settings takes focus to the page title on open (TASK-510), deep links
+    included (`/?admin=slack`, the rail's "Fix this" → AI model keys). Once a
+    tab renders its own page type, a tab whose loading or error branch returned
+    outside that page would have no h1 at mount and leave focus on `<body>`.
+    `fetch` never resolves here, so every tab is mid-load at mount.
+  */
+  const ALL_TABS: ReadonlyArray<readonly [id: AdminTabId, title: string]> = [
+    ['skills', 'Skills'],
+    ['sites', 'Sites'],
+    ['agents', 'Agents'],
+    ['routines', 'Routines'],
+    ['storage', 'Storage'],
+    ['connectors', 'Connectors'],
+    ['providers', 'AI model keys'],
+    ['models', 'Available models'],
+    ['model-config', 'Helper model'],
+    ['auth-providers', 'Sign-in methods'],
+    ['teams', 'Teams'],
+    ['slack', 'Slack'],
+    ['branding', 'Branding'],
+    ['usage', 'Usage and limits'],
+  ];
+
+  it.each(ALL_TABS)('focuses the %s page title on open, while the tab is still loading', (id, title) => {
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+    renderComponent(
+      <UserProvider value={fakeUser}>
+        <AdminShell isAdmin initialTab={id} onClose={vi.fn()} />
+      </UserProvider>,
+    );
+    const h1s = screen.getAllByRole('heading', { level: 1 });
+    expect(h1s).toHaveLength(1);
+    expect(document.activeElement).toBe(h1s[0]);
+    expect(h1s[0]?.textContent).toBe(title);
   });
 
   /*
