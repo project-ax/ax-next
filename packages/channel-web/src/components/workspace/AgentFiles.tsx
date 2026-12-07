@@ -40,7 +40,7 @@ import {
   FileText,
   Folder,
 } from 'lucide-react';
-import { AsyncState, Button as AxButton, EmptyState, NavItem, NavSection, Notice, Text, StatusBadge } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, EmptyState, NavItem, NavSection, Notice, Stack, Text, StatusBadge } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Breadcrumb,
@@ -83,11 +83,11 @@ function basename(name: string): string {
 function FileBodyView({ file }: { file: UserFileBody }) {
   if (file.clipped === 'binary') {
     return (
-      <p className="text-[13px] text-muted-foreground">
+      <Text role="meta">
         This one isn&rsquo;t text — it might be an image, a PDF, or something
         else we can&rsquo;t show as words. It is still there; we just have
         nothing readable to put on the screen.
-      </p>
+      </Text>
     );
   }
   const body = file.body ?? '';
@@ -102,9 +102,9 @@ function FileBodyView({ file }: { file: UserFileBody }) {
         </div>
       )}
       {body.trim().length === 0 ? (
-        <p className="text-[13px] text-muted-foreground">
+        <Text role="meta">
           This file is empty.
-        </p>
+        </Text>
       ) : isMarkdown(file.path) ? (
         <Markdown text={body} />
       ) : (
@@ -269,7 +269,7 @@ export function AgentFiles({
           )}
         >
           {/* ---- the agent's own working files ---- */}
-          <div className="flex flex-col">
+          <Stack gap="none">
             <SectionLabel>Files</SectionLabel>
 
             {/*
@@ -371,7 +371,7 @@ export function AgentFiles({
                   : 'This folder is empty.'}
               />
             ) : (
-              <div className="flex flex-col gap-0.5">
+              <Stack gap="xs">
                 <NavSection label="Files and folders" hideLabel>
                   {durable.entries.map((e) => (
                     <NavItem
@@ -392,9 +392,9 @@ export function AgentFiles({
                     files in this folder than we list here.
                   </Text>
                 )}
-              </div>
+              </Stack>
             )}
-          </div>
+          </Stack>
         </div>
       )}
 
@@ -476,9 +476,9 @@ export function AgentFiles({
               until something IS selected, so nothing-selected shows the list —
               which is the answer this sentence was asking the reader to go find.
             */
-            <p className="text-[13px] text-muted-foreground">
+            <Text role="meta">
               Pick a file to read it.
-            </p>
+            </Text>
           )}
         </div>
       )}

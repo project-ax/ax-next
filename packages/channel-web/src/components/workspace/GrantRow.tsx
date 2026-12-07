@@ -82,7 +82,7 @@ import { accountOrSkillDestination, connectorServiceOf } from '@/lib/grant-desti
 import { slotAccount } from '@/lib/grant-shape';
 import { humanizeId, humanizeSlotLabel } from '@/lib/humanize';
 import { HttpError, httpFetch, userFacingMessage } from '@/lib/http';
-import { ListRow, Notice, toast, StatusBadge, TextField } from '@project-ax/ui';
+import { ListRow, Notice, toast, StatusBadge, Text, TextField } from '@project-ax/ui';
 import { cn } from '@/lib/utils';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { WorkspaceGrant } from '@/lib/workspace-grant-store';
@@ -576,7 +576,7 @@ export function GrantRow({
 
       {request.hosts.length > 0 && (
         <div className={cn('mt-3 flex flex-col gap-1.5', hostsGap && 'mb-3')}>
-          <p className="text-xs text-muted-foreground">{REACH_LEAD_IN}</p>
+          <Text role="meta">{REACH_LEAD_IN}</Text>
           <div className="flex flex-wrap gap-1.5">
             {request.hosts.map((h) => (
               <StatusBadge key={h} tone="neutral">

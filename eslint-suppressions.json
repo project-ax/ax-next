@@ -603,10 +603,10 @@
       "count": 7
     },
     "ax-ui/no-classname": {
-      "count": 7
+      "count": 6
     },
     "ax-ui/no-raw-elements": {
-      "count": 10
+      "count": 9
     }
   },
   "packages/channel-web/src/components/workspace/AgentActivity.tsx": {
@@ -622,13 +622,13 @@
   },
   "packages/channel-web/src/components/workspace/AgentAdvancedLimits.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 5
+      "count": 3
     },
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 5
+      "count": 3
     }
   },
   "packages/channel-web/src/components/workspace/AgentApps.tsx": {
@@ -680,24 +680,21 @@
   },
   "packages/channel-web/src/components/workspace/AgentFiles.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 10
+      "count": 7
     },
     "ax-ui/no-classname": {
-      "count": 19
+      "count": 14
     },
     "ax-ui/no-raw-elements": {
-      "count": 18
+      "count": 13
     }
   },
   "packages/channel-web/src/components/workspace/AgentInstructions.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 4
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 2
     }
   },
   "packages/channel-web/src/components/workspace/AgentRail.tsx": {
@@ -734,14 +731,11 @@
     }
   },
   "packages/channel-web/src/components/workspace/AgentSlackBot.tsx": {
-    "ax-ui/no-arbitrary-values": {
+    "ax-ui/no-classname": {
       "count": 3
     },
-    "ax-ui/no-classname": {
-      "count": 11
-    },
     "ax-ui/no-raw-elements": {
-      "count": 13
+      "count": 5
     }
   },
   "packages/channel-web/src/components/workspace/AgentSlackBotChanges.tsx": {
@@ -776,10 +770,10 @@
       "count": 6
     },
     "ax-ui/no-classname": {
-      "count": 13
+      "count": 12
     },
     "ax-ui/no-raw-elements": {
-      "count": 12
+      "count": 11
     }
   },
   "packages/channel-web/src/components/workspace/AppGrantEditor.tsx": {
@@ -787,10 +781,10 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 4
     },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 5
     }
   },
   "packages/channel-web/src/components/workspace/ApprovalCard.tsx": {
@@ -867,10 +861,10 @@
       "count": 13
     },
     "ax-ui/no-classname": {
-      "count": 16
+      "count": 14
     },
     "ax-ui/no-raw-elements": {
-      "count": 18
+      "count": 16
     }
   },
   "packages/channel-web/src/components/workspace/ConsentAnnouncement.tsx": {
@@ -916,10 +910,10 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 13
+      "count": 8
     },
     "ax-ui/no-raw-elements": {
-      "count": 15
+      "count": 10
     }
   },
   "packages/channel-web/src/components/workspace/GrantRow.tsx": {
@@ -927,10 +921,10 @@
       "count": 12
     },
     "ax-ui/no-classname": {
-      "count": 21
+      "count": 20
     },
     "ax-ui/no-raw-elements": {
-      "count": 22
+      "count": 21
     }
   },
   "packages/channel-web/src/components/workspace/HomeComposer.tsx": {

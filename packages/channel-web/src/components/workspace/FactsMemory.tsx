@@ -88,7 +88,7 @@ function SharedBadge({ row }: { row: FactMemoryStatement }) {
     <>
       <StatusBadge tone="neutral" size="sm">{MEMORY_SHARED_BADGE}</StatusBadge>
       {/* Always in the accessibility tree (the old `title` was too): the privacy hint is not hover-only. */}
-      <span className="sr-only">{MEMORY_SHARED_BADGE_HINT}</span>
+      <Text inline visuallyHidden>{MEMORY_SHARED_BADGE_HINT}</Text>
     </>
   );
 }
@@ -147,10 +147,10 @@ function ClosureNote({
     // badge is the only thing on screen that says this row is not the one in
     // effect (TASK-526, card item 8).
     return (
-      <span className="text-sm text-muted-foreground">
+      <Text role="meta" inline>
         <StatusBadge tone="neutral">{MEMORY_CLOSURE_BADGE.overridden}</StatusBadge>
         {MEMORY_OVERRIDDEN_NOTE}
-      </span>
+      </Text>
     );
   }
   if (row.until === undefined) return null;
@@ -159,7 +159,7 @@ function ClosureNote({
       ? page.statements.find((s) => s.id === row.closedBy)
       : undefined;
   return (
-    <span className="text-sm text-muted-foreground">
+    <Text role="meta" inline>
       <StatusBadge tone="neutral">
         {row.closure === 'forgotten' || row.closure === 'retracted'
           ? MEMORY_CLOSURE_BADGE[row.closure]
@@ -170,7 +170,7 @@ function ClosureNote({
         (replacement !== undefined
           ? memoryReplacedBy(replacement.value)
           : MEMORY_REPLACED_BY_UNKNOWN)}
-    </span>
+    </Text>
   );
 }
 
@@ -411,8 +411,8 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
           </Card>
         )}
         {query && rows.length > 0 && <Text role="meta">Best matches first.</Text>}
-        {count !== null && <p className="text-xs text-muted-foreground">{memoryListFooter(count)}</p>}
-        {rows.length === 40 && <p className="text-sm text-muted-foreground">Showing 40 memories. Use search to find more.</p>}
+        {count !== null && <Text role="meta">{memoryListFooter(count)}</Text>}
+        {rows.length === 40 && <Text role="meta">Showing 40 memories. Use search to find more.</Text>}
       </>}
     </section>
   );

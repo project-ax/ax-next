@@ -36,7 +36,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, Search } from 'lucide-react';
-import { AsyncState, Button as AxButton, Card, EmptyState, List, ListRow, Notice, Text, TextField } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, Card, EmptyState, List, ListRow, Inline, Notice, Text, TextField } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import {
@@ -526,7 +526,7 @@ function AvailableRow({
               <Notice tone="info">
                 {`Signing in here lets ${agentName} use your ${connector.name} account for everyone who uses this agent. Only people already on it are affected.`}
               </Notice>
-              <div className="flex justify-end gap-2">
+              <Inline gap="sm" justify="end">
                 <Button variant="ghost" size="sm" onClick={() => setConsenting(false)}>
                   Cancel
                 </Button>
@@ -539,7 +539,7 @@ function AvailableRow({
                 >
                   Continue
                 </Button>
-              </div>
+              </Inline>
             </div>
           )}
           {message !== null && (

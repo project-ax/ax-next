@@ -17,7 +17,7 @@
  * turn ends we re-read the detail so the server's durable thread replaces it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Avatar, AsyncState, Inline, NavTrigger, Notice, Stack } from '@project-ax/ui';
+import { Avatar, AsyncState, Heading, Inline, NavTrigger, Notice, Stack } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { usePanelPreference } from '@/lib/use-panel-preference';
@@ -2066,7 +2066,7 @@ export function AgentView({
             <h1 className="min-w-0 truncate font-brand text-[15px] font-semibold" title={agent.name}>{agent.name}</h1>
             <div className="ml-auto">{panelToggles}</div>
           </header>
-          <h2 className="sr-only">Conversation</h2>
+          <Heading visuallyHidden>Conversation</Heading>
 
               {/*
                 TASK-806 — "Gmail isn’t signed in yet, so it’s off for this
