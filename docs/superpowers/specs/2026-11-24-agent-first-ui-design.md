@@ -223,8 +223,8 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 | `FileTile` | `variant: card \| row \| chip`. ArtifactCard, ArtifactRow, GeneratedFileChip, AttachmentChip×2, WorkspaceAttachmentChip, MemoryUsedChip. |
 
 **Generic chat and media patterns** also live in the package: `Thread` (scroll + message layout), `Message`
-(bubble/turn anatomy), `Composer` (the well, attachments, Send/Stop), `Markdown` (today's
-`components/Markdown.tsx` renderer and its sanitization), plus `Frame` (sandboxed iframe with auto-height; takes
+(bubble/turn anatomy), `Composer` (the well, attachments, Send/Stop), `Markdown` (the safe renderer: no raw HTML, a URL
+allowlist, images as alt text; callers hide links with a `hideLink` predicate), plus `Frame` (sandboxed iframe with auto-height; takes
 an already-prepared `srcdoc`), `Chart` (chart.js with token colors), `Image` (token-sized, for operator logos and
 art) and `Progress`. They are **not** built on assistant-ui — the team rejected it (2026-09-12, TASK-405); they
 wrap channel-web's own frame parser and renderer. *(My call: these are generic, and canopy-apps that want chat,
