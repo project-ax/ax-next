@@ -134,10 +134,10 @@ describe('ModelConfigTab enabled models', () => {
 
 // Was ModelCombobox.test: the picker is the package Combobox, called straight from ModelConfigTab.
 describe('ModelConfigTab model picker', () => {
-  it('describes the picker with what the helper model is for, with no About button', async () => {
+  it('describes the picker with what the page line leaves out, with no About button', async () => {
     script(); render(<ModelConfigTab />);
     const picker = await screen.findByRole('combobox', { name: 'Helper model' });
-    expect(picker).toHaveAccessibleDescription(/Used for conversation titles, quick classification, low-latency tasks\./);
+    expect(picker).toHaveAccessibleDescription('It also does quick classification, so a low-latency model works best.');
     expect(screen.queryByRole('button', { name: 'About Model' })).toBeNull();
   });
 

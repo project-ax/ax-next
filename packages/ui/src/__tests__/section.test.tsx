@@ -53,4 +53,28 @@ describe('Section', () => {
     expect(screen.getByText('3 people')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
   });
+
+  // Same order as PageHeader: description, then the scope marker.
+  it('puts the description before the scope marker', () => {
+    render(
+      <Section title="Workspace" description="Where files live." scope="workspace">
+        x
+      </Section>,
+    );
+    const description = screen.getByText('Where files live.');
+    const marker = screen.getByText('Workspace setting — applies to everyone');
+    expect(description.compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  // A long title and an action wrap at 390px instead of squeezing the title.
+  it('lets the title row wrap', () => {
+    render(
+      <Section title="A long section title" action={<button>Refresh</button>}>
+        x
+      </Section>,
+    );
+    const row = screen.getByRole('button', { name: 'Refresh' }).parentElement!;
+    expect(row.contains(screen.getByRole('heading', { name: 'A long section title' }))).toBe(true);
+    expect(row.className.split(' ')).toContain('ax-flex-wrap');
+  });
 });

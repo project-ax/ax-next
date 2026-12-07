@@ -38,9 +38,8 @@ const ROLE: RoleMeta = {
   id: 'fast-model',
   pill: 'fast',
   label: 'Helper model',
-  description:
-    'Used for conversation titles, quick classification, low-latency tasks. ' +
-    'Each agent picks its own primary chat model separately on the Agents tab.',
+  // The page line already says what it's for and where each agent's chat model is chosen; this says the rest.
+  description: 'It also does quick classification, so a low-latency model works best.',
 };
 
 export function ModelConfigTab() {

@@ -43,7 +43,6 @@ const OVERLAY = 'ax-fixed ax-inset-none ax-z-50 ax-bg-canvas/80';
 const DRAWER =
   'ax-fixed ax-inset-y-none ax-left-none ax-z-50 ax-w-sidebar ax-max-w-full ax-bg-surface ax-shadow-overlay focus:ax-outline-none';
 
-
 /**
  * The app frame: the canvas, the sidebar column and the one `<main>` around the page.
  *

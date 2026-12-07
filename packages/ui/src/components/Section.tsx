@@ -30,12 +30,12 @@ export function Section({ title, description, action, scope, titleHidden, childr
     <section aria-labelledby={headingId}>
       <Stack gap="md">
         <Stack gap="xs">
-          <Inline justify={titleHidden ? 'end' : 'between'}>
+          <Inline justify={titleHidden ? 'end' : 'between'} wrap>
             {heading}
             {action}
           </Inline>
-          {scope === 'workspace' ? <ScopeMarker /> : null}
           {description ? <Text role="meta">{description}</Text> : null}
+          {scope === 'workspace' ? <ScopeMarker /> : null}
         </Stack>
         <HeadingLevelContext.Provider value={level + 1}>{children}</HeadingLevelContext.Provider>
       </Stack>

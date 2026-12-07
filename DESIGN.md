@@ -148,7 +148,7 @@ Use 9px control corners, 16px panel/composer corners, and 22px well corners. The
 
 **Navigation.** Every navigation row is `NavItem` from `@project-ax/ui`: one selected style (`aria-current`, accent-soft fill), in the column, the icon rail and the drawer. Section labels come from `NavSection`. Existing unread/status marks keep their semantics.
 
-**Pages.** A page's frame comes from its page type in `@project-ax/ui`: `ListPage` (900px, lists) and `SettingsPage` (680px, settings forms). The type renders the one `h1`, plus back, actions, the primary action, the description and the scope marker. It also owns width, padding and scrolling, and the phone nav button. Pages never hand-build any of these.
+**Pages.** A page's frame comes from its page type in `@project-ax/ui`: `ListPage` (900px, lists) and `SettingsPage` (680px, settings forms). The type renders the one `h1`, plus back, actions, the primary action, the description and the scope marker. It also owns width, padding, scrolling, the spacing between the page's blocks, and the phone nav button. The Settings pages and Tasks no longer hand-build any of these; the workspace and full-screen pages move onto page types in S5b-2 and S5b-3.
 
 **Sections.** `Section` is the one way to title a block. Its heading level comes from how deeply it is nested. `scope="workspace"` adds the marker "Workspace setting — applies to everyone". `titleHidden` keeps the heading for screen readers only.
 
@@ -164,8 +164,8 @@ Use 9px control corners, 16px panel/composer corners, and 22px well corners. The
 - Do use semantic tokens for every surface, state, and foreground.
 - Do keep canvas, panel, and raised surfaces distinct.
 - Do preserve authentication, approval, error, focus-restoration, and streaming behavior when changing presentation.
-- Don't hand-build a page header, an `h1` or a page `max-w`. A page's title and width come from its page type.
 - Do title a block with `Section`, not a `Heading` inside a `Card`.
+- Don't hand-build a page header, an `h1` or a page `max-w`. A page's title and width come from its page type.
 - Don't replace operational state colors with brand colors.
 - Don't add reference-only navigation or mock product behavior to the application.
 - Don't load Inter remotely or reconstruct the exported mark/orb with approximate artwork.
