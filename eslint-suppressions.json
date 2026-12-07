@@ -447,10 +447,10 @@
   },
   "packages/channel-web/src/components/settings/ConnectorDirectory.tsx": {
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 2
     }
   },
   "packages/channel-web/src/components/settings/ConnectorOAuthConnect.tsx": {
@@ -463,10 +463,10 @@
   },
   "packages/channel-web/src/components/settings/ConnectorToolPermissions.tsx": {
     "ax-ui/no-classname": {
-      "count": 11
+      "count": 9
     },
     "ax-ui/no-raw-elements": {
-      "count": 9
+      "count": 7
     }
   },
   "packages/channel-web/src/components/settings/ConnectorsTab.tsx": {
@@ -490,10 +490,10 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 29
+      "count": 22
     },
     "ax-ui/no-raw-elements": {
-      "count": 36
+      "count": 29
     }
   },
   "packages/channel-web/src/components/settings/RememberedSitesPanel.tsx": {
@@ -528,10 +528,10 @@
       "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 4
     }
   },
   "packages/channel-web/src/components/settings/SitesTab.tsx": {
