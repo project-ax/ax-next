@@ -15,8 +15,9 @@ import { UsageOverrideEditor } from './UsageOverrideEditor';
  *
  * Layout mirrors the other admin tabs: the page's `h1` comes from
  * `SettingsPage`, and "Last 24 hours", "Limits" and "Model prices" are
- * `Section`s, so their headings take their level from where they sit (`h2`
- * on the page, one deeper inside Advanced) and the outline never skips one.
+ * `Section`s, so their headings take their level from where they sit
+ * (`h2` on this page, including Model prices inside the Advanced row) and the
+ * outline never skips one.
  * The page frame spaces the blocks.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
