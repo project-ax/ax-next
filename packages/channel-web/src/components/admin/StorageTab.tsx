@@ -377,10 +377,8 @@ export function StorageTab({ isAdmin }: StorageTabProps) {
 
   return (
     <SettingsPage {...useAdminPage('storage')}>
-      <Stack gap="section">
-        <MyStorageCard read={mine} />
-        {isAdmin && <AdminStorageSection onLimitsSaved={() => void reloadMine('again')} />}
-      </Stack>
+      <MyStorageCard read={mine} />
+      {isAdmin && <AdminStorageSection onLimitsSaved={() => void reloadMine('again')} />}
     </SettingsPage>
   );
 }

@@ -353,49 +353,61 @@ export function BrandingTab() {
             )}
 
             <List label="More logo options">
-            <ListRow title="Dark logo" meta={darkChosen ? 'Custom' : 'Automatic'} expandable={{ content: (<>
-            <LogoField
-              label="Dark logo"
-              hint="Optional — leave empty and we'll auto-invert the light logo for dark mode."
-              hasCurrent={loaded && branding.dark}
-              change={dark}
-              onChoose={(f) => onChoose('dark', f)}
-              onRemove={() => setDark('clear')}
-            />
-
-            </>) }} />
-            <ListRow title="Preview" expandable={{ content: (<>
-              <div className="grid grid-cols-2 gap-3">
-                <PreviewTile
-                  surface="light"
-                  src={lightSrc}
-                  invert={false}
-                  name={name}
-                  logoType={logoType}
-                />
-                <PreviewTile
-                  surface="dark"
-                  src={darkSrc}
-                  invert={darkInvert}
-                  name={name}
-                  logoType={logoType}
-                />
-              </div>
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={handleClear}
-              disabled={saving}
-            >
-              Clear branding
-            </Button>
-            </>) }} />
+              <ListRow
+                title="Dark logo"
+                meta={darkChosen ? 'Custom' : 'Automatic'}
+                expandable={{
+                  content: (
+                    <LogoField
+                      label="Dark logo"
+                      hint="Optional — leave empty and we'll auto-invert the light logo for dark mode."
+                      hasCurrent={loaded && branding.dark}
+                      change={dark}
+                      onChoose={(f) => onChoose('dark', f)}
+                      onRemove={() => setDark('clear')}
+                    />
+                  ),
+                }}
+              />
+              <ListRow
+                title="Preview"
+                expandable={{
+                  content: (
+                    <>
+                      <div className="grid grid-cols-2 gap-3">
+                        <PreviewTile
+                          surface="light"
+                          src={lightSrc}
+                          invert={false}
+                          name={name}
+                          logoType={logoType}
+                        />
+                        <PreviewTile
+                          surface="dark"
+                          src={darkSrc}
+                          invert={darkInvert}
+                          name={name}
+                          logoType={logoType}
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={handleClear}
+                        disabled={saving}
+                      >
+                        Clear branding
+                      </Button>
+                    </>
+                  ),
+                }}
+              />
             </List>
           </Stack>
         </Section>
       </Stack>
 
-      <div className="mt-6 flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         {(name !== branding.name || logoType !== branding.logoType || light !== null || dark !== null || savedOk) && <AxButton intent="primary" onClick={handleSave} busy={saving}>
           {savedOk ? 'Saved' : 'Save changes'}
         </AxButton>}

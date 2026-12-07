@@ -13,7 +13,7 @@
  * from without stopping to ask (per person). Folding them together would mean
  * approving one page read also opened raw sockets to that host.
  */
-import { ListPage, Stack } from '@project-ax/ui';
+import { ListPage } from '@project-ax/ui';
 import { useAdminPage } from '@/components/admin/admin-page';
 import { AllowedSitesPanel } from './AllowedSitesPanel';
 import { RememberedSitesPanel } from './RememberedSitesPanel';
@@ -21,10 +21,8 @@ import { RememberedSitesPanel } from './RememberedSitesPanel';
 export function SitesTab() {
   return (
     <ListPage {...useAdminPage('sites')}>
-      <Stack gap="section">
-        <AllowedSitesPanel />
-        <RememberedSitesPanel />
-      </Stack>
+      <AllowedSitesPanel />
+      <RememberedSitesPanel />
     </ListPage>
   );
 }

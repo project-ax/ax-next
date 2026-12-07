@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createRef } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppShell, ListPage, Section, SettingsPage } from '../index.js';
 import { navTriggerLabel } from '../internal/shell.js';
 
@@ -70,6 +70,18 @@ describe('ListPage and SettingsPage', () => {
     expect(screen.getByText('Workspace setting — applies to everyone')).toBeTruthy();
   });
 
+  // Same order as Section: description, then the scope marker.
+  it('puts the description before the scope marker', () => {
+    render(
+      <SettingsPage title="Slack" description="Connect your Slack workspace." scope="workspace">
+        x
+      </SettingsPage>,
+    );
+    const description = screen.getByText('Connect your Slack workspace.');
+    const marker = screen.getByText('Workspace setting — applies to everyone');
+    expect(description.compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('places the nav trigger only in a compact shell, named from navLabel', () => {
     const page = <ListPage title="Tasks">x</ListPage>;
     const { rerender } = render(
@@ -127,6 +139,20 @@ describe('ListPage and SettingsPage', () => {
     expect(header.className).not.toContain('ax-sticky');
   });
 
+  // Final review Important 1: a page's direct children are spaced by the frame, not by a wrapper at each call site.
+  it('spaces the body\'s direct children at the section gap', () => {
+    render(
+      <SettingsPage title="Slack">
+        <p>First block</p>
+        <p>Second block</p>
+      </SettingsPage>,
+    );
+    const first = screen.getByText('First block');
+    const body = first.parentElement!;
+    expect(screen.getByText('Second block').parentElement).toBe(body);
+    expect(body.className.split(' ')).toEqual(expect.arrayContaining(['ax-flex', 'ax-flex-col', 'ax-gap-section']));
+  });
+
   it('uses the width token for each page type', () => {
     const { container: list } = render(<ListPage title="Skills">x</ListPage>);
     expect(list.querySelector('.ax-max-w-wide')?.contains(list.querySelector('h1'))).toBe(true);
@@ -139,5 +165,91 @@ describe('navTriggerLabel', () => {
   it('opens the drawer by its name, lower-cased', () => {
     expect(navTriggerLabel('Navigation')).toBe('Open navigation');
     expect(navTriggerLabel('Settings navigation')).toBe('Open settings navigation');
+  });
+});
+
+// Final review Important 2 (WCAG 2.4.11): on desktop the sticky header must not hide the focused control.
+describe('scroll padding under the sticky header', () => {
+  let observed: Array<() => void> = [];
+  const originalObserver = globalThis.ResizeObserver;
+
+  beforeEach(() => {
+    observed = [];
+    globalThis.ResizeObserver = class {
+      private readonly cb: () => void;
+      constructor(cb: () => void) {
+        this.cb = cb;
+      }
+      observe() {
+        observed.push(this.cb);
+      }
+      unobserve() {}
+      disconnect() {
+        observed = observed.filter((cb) => cb !== this.cb);
+      }
+    } as unknown as typeof ResizeObserver;
+  });
+
+  afterEach(() => {
+    globalThis.ResizeObserver = originalObserver;
+  });
+
+  function stubHeaderHeight(height: () => number) {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const h = this.tagName === 'HEADER' ? height() : 0;
+      return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: h, width: 0, height: h, toJSON: () => ({}) } as DOMRect;
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.tagName === 'HEADER' ? height() : 0;
+    });
+  }
+
+  function scrollerOf(container: HTMLElement): HTMLElement {
+    // The scroller is the frame's outermost element: it holds the column, which holds the header.
+    return container.querySelector('header')!.parentElement!.parentElement!;
+  }
+
+  it('sets scroll-padding-top to the header height on desktop and follows its size', () => {
+    let height = 96;
+    stubHeaderHeight(() => height);
+    const { container } = render(
+      <AppShell sidebar={<div />} navLabel="Navigation">
+        <SettingsPage title="Storage">x</SettingsPage>
+      </AppShell>,
+    );
+    const scroller = scrollerOf(container);
+    expect(scroller.className).toContain('ax-overflow-y-auto');
+    expect(scroller.style.scrollPaddingTop).toBe('96px');
+    height = 140;
+    act(() => observed.forEach((cb) => cb()));
+    expect(scroller.style.scrollPaddingTop).toBe('140px');
+  });
+
+  it('clears it when compact, where the header scrolls away', () => {
+    stubHeaderHeight(() => 96);
+    const page = <SettingsPage title="Storage">x</SettingsPage>;
+    const { container, rerender } = render(
+      <AppShell sidebar={<div />} navLabel="Navigation">
+        {page}
+      </AppShell>,
+    );
+    const scroller = scrollerOf(container);
+    expect(scroller.style.scrollPaddingTop).toBe('96px');
+    rerender(
+      <AppShell compact sidebar={<div />} navLabel="Navigation">
+        {page}
+      </AppShell>,
+    );
+    expect(scrollerOf(container)).toBe(scroller);
+    expect(scroller.style.scrollPaddingTop).toBe('');
+    expect(observed).toEqual([]);
+  });
+
+  it('works without ResizeObserver', () => {
+    // @ts-expect-error jsdom has none; the frame must not need it.
+    delete globalThis.ResizeObserver;
+    stubHeaderHeight(() => 80);
+    const { container } = render(<SettingsPage title="Storage">x</SettingsPage>);
+    expect(scrollerOf(container).style.scrollPaddingTop).toBe('80px');
   });
 });

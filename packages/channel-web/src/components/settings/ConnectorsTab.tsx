@@ -306,7 +306,6 @@ export function ConnectorsTab() {
         <AxButton intent="primary" ref={newRef} onClick={() => setChoosing(true)}>New connector</AxButton>
       ) : undefined}
     >
-    <Stack gap="xl">
       {view === 'directory' ? (
         <ConnectorDirectory
           connectors={connectors ?? []}
@@ -319,7 +318,6 @@ export function ConnectorsTab() {
         />
       ) : (
         <>
-
           {error && (
             <Notice
               tone="danger"
@@ -485,7 +483,6 @@ export function ConnectorsTab() {
         errorMessage={(e) => (e instanceof Error ? e.message : String(e))}
         onConfirm={confirmDismiss}
       />
-    </Stack>
     </ListPage>
   );
 }

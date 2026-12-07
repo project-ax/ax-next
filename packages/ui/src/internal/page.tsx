@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { WidthToken } from '../foundation/tokens.js';
 import { cx } from './cx.js';
 import { HeadingLevelContext } from './heading-level.js';
@@ -33,7 +33,8 @@ const WIDTH: Record<PageWidth, string> = {
   wide: 'ax-max-w-wide',
   content: 'ax-max-w-content',
 };
-const BODY = 'ax-pb-section';
+// A flex column at the `section` gap, so a page's direct children are spaced by the frame, not by a wrapper.
+const BODY = 'ax-flex ax-flex-col ax-gap-section ax-pb-section';
 
 export interface PageFrameProps extends PageHeaderProps {
   /** The page type's name, for the nesting error. */
@@ -45,17 +46,37 @@ export interface PageFrameProps extends PageHeaderProps {
 /**
  * The frame every page type shares: one scroller, one centred column holding the header and the body. On desktop the
  * header is sticky at the top of the scroller; compact, it scrolls away. Only classes change between the two.
- * The body opens at heading level 2, under the header's h1.
+ * The body opens at heading level 2, under the header's h1, and spaces its direct children at the `section` gap.
  */
 export function PageFrame({ name, width, children, ...header }: PageFrameProps) {
   usePageGuard(name);
   const compact = useContext(ShellContext)?.compact ?? false;
   const mode: Mode = compact ? 'compact' : 'desktop';
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
+  // WCAG 2.4.11: the sticky header must not cover the control that has focus. The scroller's scroll-padding-top tracks
+  // the header's height, so focus and scrollIntoView stop below it. Set through CSSOM, never a `style` prop (the
+  // package emits no inline style). Compact, the header scrolls away, so the padding is cleared.
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    const head = headerRef.current;
+    if (compact || !scroller || !head) return undefined;
+    const sync = () => {
+      scroller.style.scrollPaddingTop = `${head.getBoundingClientRect().height}px`;
+    };
+    sync();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
+    observer?.observe(head);
+    return () => {
+      observer?.disconnect();
+      scroller.style.scrollPaddingTop = '';
+    };
+  }, [compact]);
   return (
     <PageContext.Provider value={true}>
-      <div className={SCROLLER[mode]}>
+      <div ref={scrollerRef} className={SCROLLER[mode]}>
         <div className={cx(COLUMN, WIDTH[width])}>
-          <PageHeader {...header} sticky={!compact} />
+          <PageHeader {...header} sticky={!compact} headerRef={headerRef} />
           <div className={BODY}>
             <HeadingLevelContext.Provider value={2}>{children}</HeadingLevelContext.Provider>
           </div>

@@ -1,6 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { HardDrive, KeyRound, Palette } from 'lucide-react';
-import { Stack } from '../layout/Stack.js';
 import { AppShell } from './AppShell.js';
 import { Button } from './Button.js';
 import { Card } from './Card.js';
@@ -36,25 +35,23 @@ export const TwoSections: Story = {
   render: () => (
     <AppShell sidebar={sidebar} navLabel="Settings navigation">
       <SettingsPage title="Storage" description="Where your agents keep their files.">
-        <Stack gap="section">
-          <Section title="Usage">
-            <Card>
-              <Text>You are using 2 GB of 10 GB.</Text>
-            </Card>
-          </Section>
-          <Section
-            title="Location"
-            action={
-              <Button intent="quiet" size="sm">
-                Change
-              </Button>
-            }
-          >
-            <Card>
-              <KeyValueList items={[{ label: 'Provider', value: 'Built-in' }, { label: 'Region', value: 'us-east' }]} />
-            </Card>
-          </Section>
-        </Stack>
+        <Section title="Usage">
+          <Card>
+            <Text>You are using 2 GB of 10 GB.</Text>
+          </Card>
+        </Section>
+        <Section
+          title="Location"
+          action={
+            <Button intent="quiet" size="sm">
+              Change
+            </Button>
+          }
+        >
+          <Card>
+            <KeyValueList items={[{ label: 'Provider', value: 'Built-in' }, { label: 'Region', value: 'us-east' }]} />
+          </Card>
+        </Section>
       </SettingsPage>
     </AppShell>
   ),
@@ -65,18 +62,16 @@ export const ScopedSection: Story = {
   render: () => (
     <AppShell sidebar={sidebar} navLabel="Settings navigation">
       <SettingsPage title="Branding">
-        <Stack gap="section">
-          <Section title="Your theme">
-            <Card>
-              <Text>Light, following your system.</Text>
-            </Card>
-          </Section>
-          <Section title="Workspace logo" scope="workspace" description="Shown on the sign-in page and in the sidebar.">
-            <Card>
-              <Button>Upload a logo</Button>
-            </Card>
-          </Section>
-        </Stack>
+        <Section title="Your theme">
+          <Card>
+            <Text>Light, following your system.</Text>
+          </Card>
+        </Section>
+        <Section title="Workspace logo" scope="workspace" description="Shown on the sign-in page and in the sidebar.">
+          <Card>
+            <Button>Upload a logo</Button>
+          </Card>
+        </Section>
       </SettingsPage>
     </AppShell>
   ),

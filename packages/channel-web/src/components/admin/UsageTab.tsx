@@ -13,9 +13,11 @@ import { UsageOverrideEditor } from './UsageOverrideEditor';
  * load, there is one error with a Try again button and NOTHING else: no
  * editable limits, no Pause buttons on a table we cannot read.
  *
- * Layout mirrors the other admin tabs: an `h1` from the pane header, then the
- * cards. Card titles carry `role="heading"` (level 2) so the outline stays
- * h1 → h2 without the `h5` that `AlertTitle` would add (see TASK-446).
+ * Layout mirrors the other admin tabs: the page's `h1` comes from
+ * `SettingsPage`, and "Last 24 hours", "Limits" and "Model prices" are
+ * `Section`s, so their headings take their level from where they sit (`h2`
+ * on the page, one deeper inside Advanced) and the outline never skips one.
+ * The page frame spaces the blocks.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -239,7 +241,6 @@ export function UsageTab() {
 
   return (
     <SettingsPage {...page}>
-      <Stack gap="section">
       {report?.fleetBlocked && (
         <Notice tone="danger">
           The workspace has reached its daily spend limit. New model calls are paused for everyone
@@ -330,7 +331,6 @@ export function UsageTab() {
         onConfirm={(note) => void confirmPause(note)}
         onCancel={() => setPauseOpen(false)}
       />
-      </Stack>
     </SettingsPage>
   );
 }

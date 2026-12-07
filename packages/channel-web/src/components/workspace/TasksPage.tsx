@@ -114,33 +114,33 @@ export function TasksPage({
       <TaskDialog open={creating} onOpenChange={setCreating} onWriteSucceeded={onTaskWriteSucceeded}
         onSaved={(agentId, routineId) => onNavigate({ kind: 'task', agentId, routineId })}
         onClosed={() => createRef.current?.focus()} />
-        {state.kind === 'loading' && (
-          <AsyncState status="loading" skeleton="rows" loadingLabel="Loading tasks" />
-        )}
-        {state.kind === 'failed' && (
-          <AsyncState
-            status="error"
-            skeleton="block"
-            loadingLabel="Loading tasks"
-            error={{
-              message: LOAD_COPY[state.error],
-              tone: readNoticeTone(state.error),
-              ...(state.error === 'failed' ? { onRetry: retry } : {}),
-            }}
-          />
-        )}
-        {state.kind === 'ready' && (
-          <TaskBoard
-            tasks={state.tasks}
-            agent={agent}
-            unavailableAgents={state.unavailableAgents}
-            refreshing={state.refreshing}
-            refreshFailed={state.refreshFailed}
-            onNavigate={onNavigate}
-            onReply={onReply}
-            onRetry={retry}
-          />
-        )}
+      {state.kind === 'loading' && (
+        <AsyncState status="loading" skeleton="rows" loadingLabel="Loading tasks" />
+      )}
+      {state.kind === 'failed' && (
+        <AsyncState
+          status="error"
+          skeleton="block"
+          loadingLabel="Loading tasks"
+          error={{
+            message: LOAD_COPY[state.error],
+            tone: readNoticeTone(state.error),
+            ...(state.error === 'failed' ? { onRetry: retry } : {}),
+          }}
+        />
+      )}
+      {state.kind === 'ready' && (
+        <TaskBoard
+          tasks={state.tasks}
+          agent={agent}
+          unavailableAgents={state.unavailableAgents}
+          refreshing={state.refreshing}
+          refreshFailed={state.refreshFailed}
+          onNavigate={onNavigate}
+          onReply={onReply}
+          onRetry={retry}
+        />
+      )}
     </ListPage>
   );
 }

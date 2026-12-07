@@ -36,7 +36,8 @@ const STICKY = 'ax-sticky ax-top-none ax-z-10';
 // no outline (the caller moves focus here to announce the page, not to start keyboard work from it).
 const TITLE = cx('ax-m-none ax-min-w-none ax-break-words ax-text-fg focus:ax-outline-none', HEADING_ROLE.title);
 
-// Internal: a page type is the only way to get a page title (one h1 per page). `sticky` is the frame's call.
+// Internal: a page type is the only way to get a page title (one h1 per page). `sticky` is the frame's call, and so is
+// `headerRef` (the frame measures the header to keep focus out from under it).
 export function PageHeader({
   title,
   description,
@@ -46,11 +47,12 @@ export function PageHeader({
   scope,
   titleRef,
   sticky,
-}: PageHeaderProps & { sticky: boolean }) {
+  headerRef,
+}: PageHeaderProps & { sticky: boolean; headerRef?: Ref<HTMLElement> | undefined }) {
   const shell = useContext(ShellContext);
   const controls = actions || primaryAction;
   return (
-    <header className={cx(HEADER, sticky && STICKY)}>
+    <header ref={headerRef} className={cx(HEADER, sticky && STICKY)}>
       {back ? (
         <Inline>
           <Button intent="quiet" size="sm" icon={ChevronLeft} aria-label={`Back to ${back.label}`} onClick={back.onBack}>

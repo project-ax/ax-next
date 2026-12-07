@@ -504,16 +504,14 @@ if (base.model !== editing.model) patch.model = base.model;
         primaryAction={<AxButton intent="primary" ref={newRef} onClick={startNew}>New agent</AxButton>}
       >
         {(error || listError) && (
-          <div className="mb-4">
-            <Stack gap="sm">
-              {error && <Notice tone="danger">{error}</Notice>}
-              {listError && (
-                <Notice tone="danger" action={{ label: 'Try again', onClick: () => void refresh() }}>
-                  {listError}
-                </Notice>
-              )}
-            </Stack>
-          </div>
+          <Stack gap="sm">
+            {error && <Notice tone="danger">{error}</Notice>}
+            {listError && (
+              <Notice tone="danger" action={{ label: 'Try again', onClick: () => void refresh() }}>
+                {listError}
+              </Notice>
+            )}
+          </Stack>
         )}
 
         {agents.length === 0 ? (
@@ -560,191 +558,191 @@ if (base.model !== editing.model) patch.model = base.model;
   // ── Create / edit form view ────────────────────────────────────────────
   return (
     <ListPage {...page}>
-    <Section
-      title={editing === 'new' ? 'New agent' : `Edit ${form.displayName}`}
-      action={<AxButton intent="quiet" size="sm" icon={ArrowLeft} onClick={cancelForm}>Back</AxButton>}
-    >
-      <Card>
-        <Form onSubmit={(e) => void submit(e)}>
-          {/* Name */}
-          <TextField
-            id="agent-name"
-            label="Name"
-            value={form.displayName}
-            onChange={(value) => setForm((f) => ({ ...f, displayName: value }))}
-            required
-          />
-
-          {/* Visibility — disabled for edits: the backend rejects visibility
-              changes. `team` also waits for the teams to load: flipping to it
-              before then would write an empty teamId and the server would
-              reject the submit. */}
-          <RadioGroup
-            label="Visibility"
-            name="visibility"
-            value={form.visibility}
-            onChange={(visibility) =>
-              setForm((f) => ({
-                ...f,
-                visibility,
-                teamId: visibility === 'team' ? (teams?.[0]?.id ?? '') : '',
-              }))
-            }
-            options={[
-              { value: 'personal', label: 'personal', disabled: editing !== 'new' },
-              {
-                value: 'team',
-                label: 'team',
-                disabled: editing !== 'new' || teams === null,
-                ...(editing === 'new' && teams === null ? { description: 'loading teams…' } : {}),
-              },
-            ]}
-          />
-
-          {/* Team picker (conditional) */}
-          {form.visibility === 'team' && (
-            <Select
-              id="agent-team"
-              label="Team"
-              value={form.teamId}
-              disabled={editing !== 'new'}
-              onChange={(teamId) => setForm((f) => ({ ...f, teamId }))}
-              options={(teams ?? []).map((t) => ({ value: t.id, label: t.displayName }))}
+      <Section
+        title={editing === 'new' ? 'New agent' : `Edit ${form.displayName}`}
+        action={<AxButton intent="quiet" size="sm" icon={ArrowLeft} onClick={cancelForm}>Back</AxButton>}
+      >
+        <Card>
+          <Form onSubmit={(e) => void submit(e)}>
+            {/* Name */}
+            <TextField
+              id="agent-name"
+              label="Name"
+              value={form.displayName}
+              onChange={(value) => setForm((f) => ({ ...f, displayName: value }))}
+              required
             />
-          )}
 
-          {/* Model — the options are whatever THIS deployment allows
-              (GET /admin/agents/models = the operator's agents allow-list,
-              with labels from whichever `models:list-supported:<provider>`
-              registrants are loaded), never a list baked into the SPA.
-              Values are `provider/model-id` refs. */}
-          {editing !== null && editing !== 'new' && editing.requestedModel !== undefined && (
-            <Notice tone="info">{movedNotice(modelOptions.find((o) => o.id === editing.model)?.label ?? editing.model)}</Notice>
-          )}
-          {models !== null && modelOptions.length === 0 ? (
+            {/* Visibility — disabled for edits: the backend rejects visibility
+                changes. `team` also waits for the teams to load: flipping to it
+                before then would write an empty teamId and the server would
+                reject the submit. */}
+            <RadioGroup
+              label="Visibility"
+              name="visibility"
+              value={form.visibility}
+              onChange={(visibility) =>
+                setForm((f) => ({
+                  ...f,
+                  visibility,
+                  teamId: visibility === 'team' ? (teams?.[0]?.id ?? '') : '',
+                }))
+              }
+              options={[
+                { value: 'personal', label: 'personal', disabled: editing !== 'new' },
+                {
+                  value: 'team',
+                  label: 'team',
+                  disabled: editing !== 'new' || teams === null,
+                  ...(editing === 'new' && teams === null ? { description: 'loading teams…' } : {}),
+                },
+              ]}
+            />
+
+            {/* Team picker (conditional) */}
+            {form.visibility === 'team' && (
+              <Select
+                id="agent-team"
+                label="Team"
+                value={form.teamId}
+                disabled={editing !== 'new'}
+                onChange={(teamId) => setForm((f) => ({ ...f, teamId }))}
+                options={(teams ?? []).map((t) => ({ value: t.id, label: t.displayName }))}
+              />
+            )}
+
+            {/* Model — the options are whatever THIS deployment allows
+                (GET /admin/agents/models = the operator's agents allow-list,
+                with labels from whichever `models:list-supported:<provider>`
+                registrants are loaded), never a list baked into the SPA.
+                Values are `provider/model-id` refs. */}
+            {editing !== null && editing !== 'new' && editing.requestedModel !== undefined && (
+              <Notice tone="info">{movedNotice(modelOptions.find((o) => o.id === editing.model)?.label ?? editing.model)}</Notice>
+            )}
+            {models !== null && modelOptions.length === 0 ? (
+              <Stack gap="sm">
+                <Text role="body-strong">Model</Text>
+                <Notice
+                  tone="danger"
+                  {...(modelsError === null
+                    ? {}
+                    : { action: { label: 'Try again', onClick: () => { setModels(null); setModelsTick((n) => n + 1); } } })}
+                >
+                  {modelsError === null
+                    ? 'No models are available yet. That usually means no model provider is configured — add a provider key on the Model config tab, then reopen this form.'
+                    : `We couldn’t load the model list (${modelsError}).`}
+                </Notice>
+              </Stack>
+            ) : (
+              <Select
+                id="agent-model"
+                label="Model"
+                // While the list loads the picker is disabled and says so (its
+                // placeholder), whatever the agent's stored model is.
+                value={models === null ? '' : selectedModel}
+                placeholder="Loading models…"
+                disabled={models === null}
+                onChange={(model) => setForm((f) => ({ ...f, model }))}
+                options={(models === null ? [] : modelOptions).map((m) => ({ value: m.id, label: m.label }))}
+              />
+            )}
+
+            {/* Identity and soul (TASK-142; `@ax/agents` rows since TASK-989).
+                The people's Instructions are edited on the agent's settings
+                page, not here. */}
             <Stack gap="sm">
-              <Text role="body-strong">Model</Text>
-              <Notice
-                tone="danger"
-                {...(modelsError === null
-                  ? {}
-                  : { action: { label: 'Try again', onClick: () => { setModels(null); setModelsTick((n) => n + 1); } } })}
-              >
-                {modelsError === null
-                  ? 'No models are available yet. That usually means no model provider is configured — add a provider key on the Model config tab, then reopen this form.'
-                  : `We couldn’t load the model list (${modelsError}).`}
-              </Notice>
+              <TextArea
+                id="agent-identity"
+                label="Identity"
+                rows={4}
+                placeholder="Who this agent is — name, what it is, how it presents itself."
+                value={form.identity}
+                disabled={identityFieldsLocked}
+                onChange={(identity) => setForm((f) => ({ ...f, identity }))}
+                description={
+                  editing !== 'new' && identityLoadFailed
+                    ? undefined
+                    : editing !== 'new' && identityLoading
+                      ? 'Loading the agent’s identity…'
+                      : 'How this agent describes itself. It can update this as it grows.'
+                }
+              />
+              {editing !== 'new' && identityLoadFailed ? (
+                <Notice
+                  tone="danger"
+                  action={{ label: 'Try again', busy: identityLoading, onClick: () => setIdentityTick((n) => n + 1) }}
+                >
+                  We couldn’t load this agent’s identity, so saving leaves it as it is.
+                </Notice>
+              ) : null}
             </Stack>
-          ) : (
-            <Select
-              id="agent-model"
-              label="Model"
-              // While the list loads the picker is disabled and says so (its
-              // placeholder), whatever the agent's stored model is.
-              value={models === null ? '' : selectedModel}
-              placeholder="Loading models…"
-              disabled={models === null}
-              onChange={(model) => setForm((f) => ({ ...f, model }))}
-              options={(models === null ? [] : modelOptions).map((m) => ({ value: m.id, label: m.label }))}
-            />
-          )}
 
-          {/* Identity and soul (TASK-142; `@ax/agents` rows since TASK-989).
-              The people's Instructions are edited on the agent's settings
-              page, not here. */}
-          <Stack gap="sm">
+            {/* Soul */}
             <TextArea
-              id="agent-identity"
-              label="Identity"
-              rows={4}
-              placeholder="Who this agent is — name, what it is, how it presents itself."
-              value={form.identity}
+              id="agent-soul"
+              label="Soul"
+              rows={5}
+              placeholder="This agent’s values, voice, and the boundaries it holds."
+              value={form.soul}
               disabled={identityFieldsLocked}
-              onChange={(identity) => setForm((f) => ({ ...f, identity }))}
-              description={
-                editing !== 'new' && identityLoadFailed
-                  ? undefined
-                  : editing !== 'new' && identityLoading
-                    ? 'Loading the agent’s identity…'
-                    : 'How this agent describes itself. It can update this as it grows.'
+              onChange={(soul) => setForm((f) => ({ ...f, soul }))}
+              description="Its values and the boundaries it holds. It can update this too."
+            />
+
+            {/* Allowed tools (TASK-1214) — ticked from the names this
+                deployment really has. `unrestricted`: an existing agent saved
+                with no tools at all (the wildcard) and still nothing picked. */}
+            <AgentToolPicker
+              onRetry={() => setToolsTick((n) => n + 1)}
+              catalog={toolCatalog}
+              selected={form.allowedTools}
+              onChange={(next) => setForm((f) => ({ ...f, allowedTools: next }))}
+              unrestricted={
+                editing !== 'new' &&
+                editing.allowedTools.length === 0 &&
+                editing.mcpConfigIds.length === 0 &&
+                form.allowedTools.length === 0
               }
             />
-            {editing !== 'new' && identityLoadFailed ? (
-              <Notice
-                tone="danger"
-                action={{ label: 'Try again', busy: identityLoading, onClick: () => setIdentityTick((n) => n + 1) }}
-              >
-                We couldn’t load this agent’s identity, so saving leaves it as it is.
-              </Notice>
-            ) : null}
-          </Stack>
 
-          {/* Soul */}
-          <TextArea
-            id="agent-soul"
-            label="Soul"
-            rows={5}
-            placeholder="This agent’s values, voice, and the boundaries it holds."
-            value={form.soul}
-            disabled={identityFieldsLocked}
-            onChange={(soul) => setForm((f) => ({ ...f, soul }))}
-            description="Its values and the boundaries it holds. It can update this too."
-          />
+            {error && (
+              <Notice tone="danger">{error}</Notice>
+            )}
 
-          {/* Allowed tools (TASK-1214) — ticked from the names this
-              deployment really has. `unrestricted`: an existing agent saved
-              with no tools at all (the wildcard) and still nothing picked. */}
-          <AgentToolPicker
-            onRetry={() => setToolsTick((n) => n + 1)}
-            catalog={toolCatalog}
-            selected={form.allowedTools}
-            onChange={(next) => setForm((f) => ({ ...f, allowedTools: next }))}
-            unrestricted={
-              editing !== 'new' &&
-              editing.allowedTools.length === 0 &&
-              editing.mcpConfigIds.length === 0 &&
-              form.allowedTools.length === 0
-            }
-          />
-
-          {error && (
-            <Notice tone="danger">{error}</Notice>
-          )}
-
-          <FormActions submitLabel="Save" busy={busy} onCancel={cancelForm} />
-        </Form>
-      </Card>
-
-      {/* Skill attachments — only available when editing an existing agent.
-          New agents get their skill-attachment section after first save. */}
-      {editing !== 'new' && (
-        <Card>
-          <SkillAttachmentsSection
-            agentId={editing.id}
-            initialAttachments={editing.skillAttachments ?? []}
-            isAdmin={isAdmin}
-            onSaved={(next) => {
-              // Functional updater + identity guard: if the user has
-              // navigated to a different agent (or to 'new') by the time
-              // the save resolves, don't reopen the stale edit view.
-              setEditing((current) => {
-                if (current === 'new' || current === null) return current;
-                if (current.id !== editing.id) return current;
-                return { ...current, skillAttachments: next };
-              });
-            }}
-          />
+            <FormActions submitLabel="Save" busy={busy} onCancel={cancelForm} />
+          </Form>
         </Card>
-      )}
 
-      {/* Authored skills — the agent's model-proposed skill DRAFTS + approval.
-          A distinct capability-grant flow whose routes stay admin-only for now
-          (its owner-scoped opening is a tracked follow-up), so it's hidden for
-          non-admins. Only meaningful once the agent exists. */}
-      {editing !== 'new' && isAdmin && (
-        <AuthoredSkillsSection agentId={editing.id} />
-      )}
-    </Section>
+        {/* Skill attachments — only available when editing an existing agent.
+            New agents get their skill-attachment section after first save. */}
+        {editing !== 'new' && (
+          <Card>
+            <SkillAttachmentsSection
+              agentId={editing.id}
+              initialAttachments={editing.skillAttachments ?? []}
+              isAdmin={isAdmin}
+              onSaved={(next) => {
+                // Functional updater + identity guard: if the user has
+                // navigated to a different agent (or to 'new') by the time
+                // the save resolves, don't reopen the stale edit view.
+                setEditing((current) => {
+                  if (current === 'new' || current === null) return current;
+                  if (current.id !== editing.id) return current;
+                  return { ...current, skillAttachments: next };
+                });
+              }}
+            />
+          </Card>
+        )}
+
+        {/* Authored skills — the agent's model-proposed skill DRAFTS + approval.
+            A distinct capability-grant flow whose routes stay admin-only for now
+            (its owner-scoped opening is a tracked follow-up), so it's hidden for
+            non-admins. Only meaningful once the agent exists. */}
+        {editing !== 'new' && isAdmin && (
+          <AuthoredSkillsSection agentId={editing.id} />
+        )}
+      </Section>
     </ListPage>
   );
 }

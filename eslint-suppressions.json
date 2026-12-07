@@ -107,10 +107,10 @@
   },
   "packages/channel-web/src/components/admin/AgentForm.tsx": {
     "ax-ui/no-classname": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/admin/AgentToolPicker.tsx": {
