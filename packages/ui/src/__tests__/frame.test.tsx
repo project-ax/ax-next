@@ -17,7 +17,9 @@ afterEach(() => {
 // Every string and number below is today's, written out rather than imported, so a change to the component fails here:
 //   - the srcdoc sandbox and the `allow` policy: channel-web's visual-doc.ts (VISUAL_IFRAME_SANDBOX, UNTRUSTED_FRAME_ALLOW);
 //   - the url sandbox and no-referrer: ArtifactPreview.tsx (IFRAME_SANDBOX), the content origin's wrapper restates both;
-//   - the message gate and the 48–1200 clamp: visual/frame-messages.ts (parseFrameMessage, clampHeight).
+//   - the message gate: moved here from channel-web's visual/frame-messages.ts, whose parseFrameMessage now checks
+//     only the data;
+//   - the 48–1200 clamp: that file's clampHeight, on visual-doc.ts's VISUAL_MIN_HEIGHT and VISUAL_MAX_HEIGHT.
 const FRAME_ALLOW = "camera 'none'; microphone 'none'; display-capture 'none'; geolocation 'none'";
 const DOC = '<!doctype html><p>chart</p>';
 const ADDRESS = 'https://content.example/v/tok';
@@ -260,7 +262,7 @@ describe('Frame: messages', () => {
 
   it('listens from the commit that mounts the frame, before any passive effect runs', () => {
     // The frame is in the page from that commit, so it can post before React gets to its passive effects (the scheduler
-    // yields under load); a first message lost there is a visual that never says it's ready. Today's VisualFrame listened
+    // yields under load); a first message lost there is a visual that never says it's ready. VisualFrame used to listen
     // before its frame existed. The probe posts from a layout effect: after Frame's own, before any passive one.
     const onMessage = vi.fn();
     function Probe() {

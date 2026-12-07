@@ -92,31 +92,57 @@ describe('VisualFrame', () => {
     const f = await screen.findByTitle('Issues per cycle');
     expect(f.getAttribute('sandbox')).toBe('allow-scripts');
     expect(f.getAttribute('allow')).toBe("camera 'none'; microphone 'none'; display-capture 'none'; geolocation 'none'");
+    expect(f.getAttribute('referrerpolicy')).toBe('no-referrer');
     expect(f.getAttribute('srcdoc')).toContain('<p>chart</p>');
     expect(document.getElementById(f.getAttribute('aria-describedby')!)?.textContent).toBe('Down 12%.');
     expect(document.getElementById(f.getAttribute('aria-describedby')!)).toHaveClass('ax-sr-only');
     expect(httpFetch).toHaveBeenCalledWith('/api/files?conversationId=c1&id=0123456789abcdef0123456789abcdef&as=source', {
       signal: expect.any(AbortSignal),
     });
-    expect(f.className).toContain('opacity-0');
+    expect(f).toHaveClass('ax-opacity-0');
+  });
+
+  it('says it is loading until ready, and mounts no frame before its HTML arrives', async () => {
+    let answer: (res: Response) => void = () => {};
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => (answer = resolve)));
+    mount();
+    expect(screen.getByRole('status')).toHaveTextContent('Loading visual');
+    // No frame yet: one mounted early would load a placeholder first, and a second load means the frame navigated.
+    expect(screen.queryByTitle('Issues per cycle')).toBeNull();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await act(async () => answer(htmlResponse()));
+    const { iframe, win } = await frameWindow();
+    expect(iframe.getAttribute('srcdoc')).toContain('<p>chart</p>');
+    // Mounted, not yet ready: still loading, the frame hidden but at its size.
+    expect(screen.getByRole('status')).toHaveTextContent('Loading visual');
+    expect(iframe).toHaveClass('ax-opacity-0');
+    expect(iframe.getAttribute('height')).toBe('280');
+    fromFrame(win, READY);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(iframe).toHaveClass('ax-opacity-100');
+    expect(iframe.getAttribute('height')).toBe('300');
+    expect(screen.queryByText(FAILED)).toBeNull();
   });
 
   it('grows to the size its own frame reports and ignores other windows', async () => {
     mount();
     const { iframe, win } = await frameWindow();
-    expect(iframe.style.height).toBe('280px');
+    expect(iframe.getAttribute('height')).toBe('280');
     fromFrame(window, { type: 'ax-visual:size', height: 900 });
     fromFrame(win, { type: 'ax-visual:size', height: 900 }, window.location.origin);
-    expect(iframe.style.height).toBe('280px');
+    expect(iframe.getAttribute('height')).toBe('280');
     fromFrame(win, { type: 'ax-visual:size', height: 400 });
-    expect(iframe.style.height).toBe('400px');
+    expect(iframe.getAttribute('height')).toBe('400');
+    // The height is the frame's attribute: no inline style anywhere (the app's CSP has no room for one).
+    expect(iframe.hasAttribute('style')).toBe(false);
   });
 
   it('fades in on ready, and a ready with locked false is not a failure', async () => {
     mount();
     const { iframe, win } = await frameWindow();
     fromFrame(win, { ...READY, locked: false });
-    expect(iframe.className).toContain('opacity-100');
+    expect(iframe).toHaveClass('ax-opacity-100');
+    expect(iframe).not.toHaveClass('ax-opacity-0');
     expect(screen.queryByText(FAILED)).toBeNull();
   });
 
@@ -165,6 +191,7 @@ describe('VisualFrame', () => {
     // A hand-cranked IntersectionObserver: `scroll(true|false)` says whether
     // the card is on screen.
     let observed: Array<(entries: Array<{ isIntersecting: boolean }>) => void> = [];
+    let watched: Element[] = [];
     const scroll = (isIntersecting: boolean) =>
       act(() => {
         for (const cb of observed) cb([{ isIntersecting }]);
@@ -178,6 +205,7 @@ describe('VisualFrame', () => {
 
     beforeEach(() => {
       observed = [];
+      watched = [];
       visibility = 'visible';
       vi.stubGlobal(
         'IntersectionObserver',
@@ -185,7 +213,9 @@ describe('VisualFrame', () => {
           constructor(cb: (entries: Array<{ isIntersecting: boolean }>) => void) {
             observed.push(cb);
           }
-          observe() {}
+          observe(el: Element) {
+            watched.push(el);
+          }
           disconnect() {}
         },
       );
@@ -193,6 +223,14 @@ describe('VisualFrame', () => {
     });
     afterEach(() => {
       vi.unstubAllGlobals();
+    });
+
+    it('watches the card itself: the outermost element, holding the title and the frame', async () => {
+      const { container } = mount();
+      const { iframe } = await frameWindow();
+      expect(watched).toEqual([container.firstElementChild]);
+      expect(watched[0]).toContainElement(iframe);
+      expect(watched[0]).toContainElement(screen.getByText('Issues per cycle'));
     });
 
     it('does not fail a card that is off screen, however long it waits', async () => {
@@ -280,7 +318,7 @@ describe('VisualFrame', () => {
         vi.advanceTimersByTime(10_000);
       });
       expect(screen.queryByText(FAILED)).toBeNull();
-      expect(iframe.className).toContain('opacity-100');
+      expect(iframe).toHaveClass('ax-opacity-100');
     });
   });
 
@@ -319,7 +357,7 @@ describe('VisualFrame', () => {
     fromFrame(win, READY);
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByText(FAILED)).toBeNull();
-    expect(iframe.className).toContain('opacity-100');
+    expect(iframe).toHaveClass('ax-opacity-100');
   });
 
   it('posts a theme change to the frame without rebuilding it', async () => {
@@ -375,7 +413,7 @@ describe('VisualFrame', () => {
     unmount();
     mount(artifactId);
     expect(httpFetch).toHaveBeenCalledTimes(1);
-    expect((await screen.findByTitle('Issues per cycle')).style.height).toBe('400px');
+    expect((await screen.findByTitle('Issues per cycle')).getAttribute('height')).toBe('400');
   });
 
   it('downloads HTML: a standalone document with the CSP and the agent markup', async () => {

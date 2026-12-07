@@ -1180,16 +1180,5 @@
     "ax-ui/no-raw-elements": {
       "count": 2
     }
-  },
-  "packages/channel-web/src/components/workspace/visual/VisualFrame.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    },
-    "ax-ui/no-style-prop": {
-      "count": 2
-    }
   }
 }
