@@ -17,13 +17,8 @@ packages:
 # .claude/skills/security-checklist/SKILL.md.
 minimumReleaseAge: 10080
 
-# Exemptions, for urgent security pins only. One exact `name@version` per
-# entry (never a bare name — that would exempt every future release too),
-# each with its advisory and the date it can come out (publish date + 7 days).
-minimumReleaseAgeExclude:
-  # GHSA-ghv9-86vm-4v8m + GHSA-w3gc-668g-rf8f (TASK-1278, #1284): the
-  # `cross-spawn@>=7.0.0 <7.1.1` override floor in package.json. 7.1.1 and
-  # 7.1.2 are both under 7 days old, so without this a fresh resolve has
-  # nothing to pick and the image build's deploy step fails.
-  # Published 2026-11-29T03:57Z; remove on or after 2026-12-07.
-  - cross-spawn@7.1.2
+# Exemptions, for urgent security pins only. None today. To add one, put a
+# `minimumReleaseAgeExclude:` list here: one exact `name@version` per entry
+# (never a bare name — that would exempt every future release too), each with
+# its advisory and the date it can come out (publish date + 7 days). The last
+# one, cross-spawn@7.1.2 (TASK-1278), was retired by TASK-1296 on 2026-12-07.
