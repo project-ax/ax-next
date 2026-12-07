@@ -13,9 +13,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Field, FieldContent, FieldGroup, FieldLabel, FieldDescription } from '@/components/ui/field';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useBranding } from '@/lib/branding-context';
 import {
   putBranding,
@@ -23,7 +20,7 @@ import {
   ALLOWED_LOGO_TYPES,
   type PutBrandingInput,
 } from '@/lib/branding';
-import { List, ListRow, Notice } from '@project-ax/ui';
+import { Button as AxButton, Inline, List, ListRow, Notice, Select, Stack, Text, TextField } from '@project-ax/ui';
 
 interface PendingLogo {
   contentType: string;
@@ -48,7 +45,6 @@ function statusText(change: LogoChange, hasCurrent: boolean): string {
 interface LogoFieldProps {
   label: string;
   hint?: string;
-  testId: string;
   hasCurrent: boolean;
   change: LogoChange;
   onChoose: (file: File) => void;
@@ -58,7 +54,6 @@ interface LogoFieldProps {
 function LogoField({
   label,
   hint,
-  testId,
   hasCurrent,
   change,
   onChoose,
@@ -71,42 +66,42 @@ function LogoField({
       : change === 'clear'
         ? false
         : hasCurrent;
+  // The row's buttons look alike from row to row, so each names its logo ("Upload light logo").
+  const subject = label.toLowerCase();
   return (
-    <Field orientation="horizontal" className="min-h-16 flex-wrap border-b border-border py-3">
-      <FieldContent><FieldLabel>{label}</FieldLabel>
-      {hint !== undefined && <FieldDescription>{hint}</FieldDescription>}
-      </FieldContent>
-      <div className="flex items-center gap-2.5">
+    <Stack gap="sm">
+      <Stack gap="xs">
+        <Text role="body-strong">{label}</Text>
+        {hint !== undefined && <Text role="caption">{hint}</Text>}
+      </Stack>
+      <Inline gap="sm" wrap>
+        {/* The labelled button owns the file picker; its plumbing is not a tab stop. */}
         <input
           ref={inputRef}
-          data-testid={testId}
           type="file"
           accept={ACCEPT}
+          aria-label={`${label} file`}
           className="sr-only"
+          tabIndex={-1}
           onChange={(e) => {
             const file = e.target.files?.[0];
             if (file !== undefined) onChoose(file);
             e.target.value = '';
           }}
         />
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => inputRef.current?.click()}
-        >
+        <AxButton size="sm" aria-label={`${present ? 'Replace' : 'Upload'} ${subject}`} onClick={() => inputRef.current?.click()}>
           {present ? 'Replace' : 'Upload'}
-        </Button>
+        </AxButton>
         {present && (
-          <Button type="button" variant="ghost" size="sm" onClick={onRemove}>
+          <AxButton intent="quiet" size="sm" aria-label={`Remove ${subject}`} onClick={onRemove}>
             Remove
-          </Button>
+          </AxButton>
         )}
-        <span className="text-[12.5px] text-muted-foreground truncate">
+        <Text role="meta" truncate>
           {statusText(change, hasCurrent)}
-        </span>
-      </div>
-    </Field>
+        </Text>
+      </Inline>
+    </Stack>
   );
 }
 
@@ -319,33 +314,31 @@ export function BrandingTab() {
 
   return (
     <div className="font-sans">
-      <FieldGroup className="gap-0">
-        <Field orientation="horizontal" className="min-h-16 flex-wrap border-b border-border py-3">
-          <FieldContent><FieldLabel htmlFor="branding-name">Product name</FieldLabel></FieldContent>
-          <Input
-            className="w-full md:w-[280px]"
-            id="branding-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="ax"
-            maxLength={200}
-          />
-        </Field>
+      <Stack gap="md">
+        <TextField
+          id="branding-name"
+          label="Product name"
+          value={name}
+          onChange={setName}
+          placeholder="ax"
+          maxLength={200}
+        />
 
-        <Field orientation="horizontal" className="min-h-16 flex-wrap border-b border-border py-3">
-          <FieldContent><FieldLabel htmlFor="branding-logo-style">Logo style</FieldLabel></FieldContent>
-          <Select value={logoType} onValueChange={(v) => { if (v === 'full' || v === 'icon') setLogoType(v); }}>
-            <SelectTrigger id="branding-logo-style" className="w-full md:w-[280px]"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectGroup>
-              <SelectItem value="full">Full logo</SelectItem>
-              <SelectItem value="icon">Icon and name</SelectItem>
-            </SelectGroup></SelectContent>
-          </Select>
-        </Field>
+        <Select
+          id="branding-logo-style"
+          label="Logo style"
+          value={logoType}
+          onChange={(v) => {
+            if (v === 'full' || v === 'icon') setLogoType(v);
+          }}
+          options={[
+            { value: 'full', label: 'Full logo' },
+            { value: 'icon', label: 'Icon and name' },
+          ]}
+        />
         <h2 className="mt-6 text-sm font-medium">Logo</h2>
         <LogoField
           label="Light logo"
-          testId="light-logo-input"
           hasCurrent={loaded && branding.light}
           change={light}
           onChoose={(f) => onChoose('light', f)}
@@ -361,7 +354,6 @@ export function BrandingTab() {
         <LogoField
           label="Dark logo"
           hint="Optional — leave empty and we'll auto-invert the light logo for dark mode."
-          testId="dark-logo-input"
           hasCurrent={loaded && branding.dark}
           change={dark}
           onChoose={(f) => onChoose('dark', f)}
@@ -396,13 +388,13 @@ export function BrandingTab() {
         </Button>
         </>) }} />
         </List>
-      </FieldGroup>
+      </Stack>
 
       <div className="mt-6 flex flex-wrap items-center gap-3">
-        {(name !== branding.name || logoType !== branding.logoType || light !== null || dark !== null || savedOk) && <Button type="button" onClick={handleSave} disabled={saving}>
-          {saving ? 'Saving…' : savedOk ? 'Saved' : 'Save changes'}
-        </Button>}
-        {(name !== branding.name || logoType !== branding.logoType || light !== null || dark !== null) && <Button type="button" variant="ghost" disabled={saving} onClick={() => { setName(branding.name); setLogoType(branding.logoType); setLight(null); setDark(null); setFileError(null); setSaveError(null); }}>Cancel</Button>}
+        {(name !== branding.name || logoType !== branding.logoType || light !== null || dark !== null || savedOk) && <AxButton intent="primary" onClick={handleSave} busy={saving}>
+          {savedOk ? 'Saved' : 'Save changes'}
+        </AxButton>}
+        {(name !== branding.name || logoType !== branding.logoType || light !== null || dark !== null) && <AxButton intent="quiet" disabled={saving} onClick={() => { setName(branding.name); setLogoType(branding.logoType); setLight(null); setDark(null); setFileError(null); setSaveError(null); }}>Cancel</AxButton>}
         {savedOk && (
           <span className="text-[12.5px] text-muted-foreground">
             Saved — your branding is live.

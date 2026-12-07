@@ -11,15 +11,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import {
   Dialog,
   DialogContent,
@@ -28,7 +19,23 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { AsyncState, Card, ConfirmAction, EmptyState, List, ListRow, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
+import {
+  AsyncState,
+  Button as AxButton,
+  Card,
+  ConfirmAction,
+  EmptyState,
+  Fieldset,
+  Inline,
+  List,
+  ListRow,
+  Notice,
+  Select,
+  Stack,
+  StatusBadge,
+  Text,
+  TextField,
+} from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   listAuthoredSkills,
@@ -118,102 +125,63 @@ function PromoteDialog({ agentId, skill, onClose, onPromoted }: PromoteDialogPro
 
         <div className="flex flex-col gap-4 py-2">
           {/* Target scope */}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="promote-scope">Target scope</Label>
-            <Select
-              value={targetScope}
-              onValueChange={(v) => setTargetScope(v as 'global' | 'user')}
-            >
-              <SelectTrigger id="promote-scope">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="global">Global (available to all agents)</SelectItem>
-                <SelectItem value="user">User (agent owner's private skills)</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+          <Select
+            id="promote-scope"
+            label="Target scope"
+            value={targetScope}
+            onChange={(v) => setTargetScope(v as 'global' | 'user')}
+            options={[
+              { value: 'global', label: 'Global (available to all agents)' },
+              { value: 'user', label: 'User (agent owner\'s private skills)' },
+            ]}
+          />
 
           {/* Allowed hosts */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <Label>Allowed hosts</Label>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={addHost}
-              >
-                <Plus data-icon="inline-start" />
+          <Fieldset legend="Allowed hosts">
+            <Inline justify="end">
+              <AxButton size="sm" icon={Plus} onClick={addHost}>
                 Add host
-              </Button>
-            </div>
+              </AxButton>
+            </Inline>
             {allowedHosts.length === 0 && (
-              <p className="text-sm text-muted-foreground">
-                No hosts granted — the skill won't make outbound requests.
-              </p>
+              <Text role="meta">No hosts granted — the skill won't make outbound requests.</Text>
             )}
             {allowedHosts.map((host, idx) => (
-              <div key={idx} className="flex items-center gap-2">
-                <Input
-                  placeholder="e.g. api.example.com"
-                  value={host}
-                  onChange={(e) => updateHost(idx, e.target.value)}
-                  className="font-mono text-xs"
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => removeHost(idx)}
-                  aria-label="Remove host"
-                >
-                  <Trash2 />
-                </Button>
-              </div>
+              <TextField
+                key={idx}
+                label={`Allowed host ${idx + 1}`}
+                hideLabel
+                code
+                placeholder="e.g. api.example.com"
+                value={host}
+                onChange={(value) => updateHost(idx, value)}
+                action={{ label: 'Remove host', icon: Trash2, onClick: () => removeHost(idx) }}
+              />
             ))}
-          </div>
+          </Fieldset>
 
           {/* Credential slots */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <Label>Credentials</Label>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={addCredential}
-              >
-                <Plus data-icon="inline-start" />
+          <Fieldset legend="Credentials">
+            <Inline justify="end">
+              <AxButton size="sm" icon={Plus} onClick={addCredential}>
                 Add credential
-              </Button>
-            </div>
-            {credentials.length === 0 && (
-              <p className="text-sm text-muted-foreground">
-                No credentials granted.
-              </p>
-            )}
+              </AxButton>
+            </Inline>
+            {credentials.length === 0 && <Text role="meta">No credentials granted.</Text>}
             {credentials.map((cred, idx) => (
-              <div key={idx} className="flex items-center gap-2">
-                <Input
-                  placeholder="SLOT_NAME (SCREAMING_SNAKE)"
-                  value={cred.slot}
-                  onChange={(e) => updateCredentialSlot(idx, e.target.value)}
-                  className="font-mono text-xs flex-1"
-                />
-                <span className="text-xs text-muted-foreground shrink-0">api-key</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => removeCredential(idx)}
-                  aria-label="Remove credential"
-                >
-                  <Trash2 />
-                </Button>
-              </div>
+              <TextField
+                key={idx}
+                label={`Credential slot ${idx + 1}`}
+                hideLabel
+                code
+                placeholder="SLOT_NAME (SCREAMING_SNAKE)"
+                value={cred.slot}
+                onChange={(value) => updateCredentialSlot(idx, value)}
+                description="api-key"
+                action={{ label: 'Remove credential', icon: Trash2, onClick: () => removeCredential(idx) }}
+              />
             ))}
-          </div>
+          </Fieldset>
 
           {/* MCP servers — deferred */}
           <Text role="caption">
@@ -230,9 +198,9 @@ function PromoteDialog({ agentId, skill, onClose, onPromoted }: PromoteDialogPro
           <Button type="button" variant="ghost" onClick={onClose} disabled={submitting}>
             Cancel
           </Button>
-          <Button type="button" onClick={() => void handleSubmit()} disabled={submitting}>
-            {submitting ? 'Promoting…' : 'Promote'}
-          </Button>
+          <AxButton intent="primary" onClick={() => void handleSubmit()} busy={submitting}>
+            Promote
+          </AxButton>
         </DialogFooter>
       </DialogContent>
     </Dialog>

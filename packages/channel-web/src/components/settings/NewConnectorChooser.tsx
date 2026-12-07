@@ -16,7 +16,7 @@
  *
  * Fixed copy only. shadcn primitives and semantic tokens (invariant 6).
  */
-import { useId, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -26,8 +26,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Field, FieldContent, FieldDescription, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { RadioGroup } from '@project-ax/ui';
 import type { NewConnectorKind } from './ConnectorEditDialog';
 
 const KINDS: ReadonlyArray<{ value: NewConnectorKind; label: string; description: string }> = [
@@ -46,7 +45,6 @@ export function NewConnectorChooser({
   onCancel: () => void;
   onChosen: (kind: NewConnectorKind) => void;
 }) {
-  const id = useId();
   const [choice, setChoice] = useState<NewConnectorKind>('remote');
   const [open, setOpen] = useState(true);
   // Set by Continue; read once, when the dialog has finished closing.
@@ -85,20 +83,13 @@ export function NewConnectorChooser({
           <DialogTitle>New connector</DialogTitle>
           <DialogDescription>What are you adding? You’ll fill in the details next.</DialogDescription>
         </DialogHeader>
-        <FieldSet>
-          <FieldLegend className="sr-only">Kind of connector</FieldLegend>
-          <RadioGroup value={choice} onValueChange={(v) => setChoice(v === 'general' ? 'general' : 'remote')}>
-            {KINDS.map((k) => (
-              <Field key={k.value} orientation="horizontal">
-                <RadioGroupItem value={k.value} id={`${id}-${k.value}`} />
-                <FieldContent>
-                  <FieldLabel htmlFor={`${id}-${k.value}`}>{k.label}</FieldLabel>
-                  <FieldDescription>{k.description}</FieldDescription>
-                </FieldContent>
-              </Field>
-            ))}
-          </RadioGroup>
-        </FieldSet>
+        <RadioGroup
+          label="Kind of connector"
+          hideLabel
+          value={choice}
+          onChange={setChoice}
+          options={KINDS}
+        />
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={cancel}>Cancel</Button>
           <Button type="button" onClick={() => { chosen.current = choice; setOpen(false); }}>Continue</Button>

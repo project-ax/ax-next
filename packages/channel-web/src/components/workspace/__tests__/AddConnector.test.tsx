@@ -522,6 +522,22 @@ describe('per-agent key: the key form, saved with the Add', () => {
     );
   });
 
+  it('Add keeps its name while it adds, Cancel waits, and a second press sends nothing', async () => {
+    // Still out when the test ends.
+    attachMock.mockReturnValueOnce(new Promise(() => {}));
+    renderAdd();
+    await ready();
+    const dialog = await openKeyForm();
+    fireEvent.change(within(dialog).getByLabelText(/token/i), { target: { value: 'sk-123' } });
+    const add = within(dialog).getByRole('button', { name: 'Add' });
+    fireEvent.click(add);
+    await waitFor(() => expect(add).toHaveAttribute('aria-busy', 'true'));
+    expect(within(dialog).getByRole('button', { name: 'Add' })).toBe(add);
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    fireEvent.click(add);
+    expect(attachMock).toHaveBeenCalledTimes(1);
+  });
+
   it('cannot be saved with a key missing, and closing it adds nothing', async () => {
     const { onAttached } = renderAdd();
     await ready();

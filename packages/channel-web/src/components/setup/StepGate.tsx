@@ -1,8 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Notice } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { Form, FormActions, Notice, TextField } from '@project-ax/ui';
 import { SetupShell, SETUP_UNEXPECTED } from './SetupShell';
 
 interface Props {
@@ -57,30 +54,19 @@ export function StepGate({ autoToken, onClaimed }: Props) {
       // path — the token field is the fallback, not the instruction.
       description="Open the setup link we printed when you started ax. Or paste the token from it below."
     >
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void submit(token);
-        }}
-      >
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="setup-token">Bootstrap token</Label>
-          <Input
-            id="setup-token"
-            type="text"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder="ax_bs_..."
-            autoFocus
-            className="font-mono"
-          />
-        </div>
+      <Form onSubmit={() => void submit(token)}>
+        <TextField
+          id="setup-token"
+          label="Bootstrap token"
+          value={token}
+          onChange={setToken}
+          placeholder="ax_bs_..."
+          autoFocus
+          code
+        />
         {err !== null && <Notice tone="danger">{err}</Notice>}
-        <Button type="submit" disabled={busy || token.length === 0}>
-          {busy ? 'Verifying…' : 'Continue'}
-        </Button>
-      </form>
+        <FormActions submitLabel="Continue" busy={busy} disabled={token.length === 0} />
+      </Form>
     </SetupShell>
   );
 }

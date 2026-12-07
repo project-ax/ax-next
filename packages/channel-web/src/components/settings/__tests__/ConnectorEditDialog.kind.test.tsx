@@ -32,7 +32,7 @@ describe('ConnectorEditDialog kind (TASK-1239)', () => {
   it('kind "general" opens the general editor blank, on Direct API, with the compose paste', async () => {
     render(<ConnectorEditDialog {...props()} kind="general" />);
     const dialog = await screen.findByRole('dialog', { name: 'New connector' });
-    expect(within(dialog).getByRole('radio', { name: /direct api/i })).toHaveAttribute('data-state', 'on');
+    expect(within(dialog).getByRole('radio', { name: /direct api/i })).toBeChecked();
     expect(within(dialog).queryByLabelText(/^url$/i)).toBeNull();
     expect(within(dialog).getByLabelText(/service name/i)).toHaveValue('');
     expect(within(dialog).getByLabelText(/paste a docker-compose/i)).toBeInTheDocument();

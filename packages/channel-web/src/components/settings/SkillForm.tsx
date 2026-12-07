@@ -1,23 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, Check, ChevronsUpDown, X } from 'lucide-react';
+import { Plus, Trash2, ChevronsUpDown, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Field, FieldGroup } from '@/components/ui/field';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Separator } from '@/components/ui/separator';
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from '@/components/ui/command';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { cn } from '@/lib/utils';
 // `@ax/skills/manifest` is a pure-function SKILL.md (de)serializer (yaml + shape
 // validation) exported via a subpath so the heavy bits of @ax/skills (kysely db,
 // http routes, node:crypto via @ax/core) stay out of the browser bundle. The
@@ -32,7 +17,21 @@ import {
 } from '@ax/skills/manifest';
 import { getSkill, upsertSkill, updateSkill } from '@/lib/skills';
 import { listConnectors } from '@/lib/connectors';
-import { AsyncState, Grid, Inline, InsetBlock, Notice, Stack, StatusBadge } from '@project-ax/ui';
+import {
+  AsyncState,
+  Button as AxButton,
+  Checkbox,
+  Combobox,
+  Grid,
+  Inline,
+  InsetBlock,
+  Notice,
+  Stack,
+  StatusBadge,
+  Text,
+  TextArea,
+  TextField,
+} from '@project-ax/ui';
 import type { BundleFile, SkillDetail } from '@ax/skills';
 
 /** Minimal API surface the editor needs — injectable for user vs admin routes. */
@@ -284,27 +283,21 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
   const canBeDefault = parsedResult.ok;
 
   // ── Connector multi-select helpers ───────────────────────────────────────
-  const [connectorPickerOpen, setConnectorPickerOpen] = useState(false);
-  const [connectorQuery, setConnectorQuery] = useState('');
-
   const addConnector = (id: string) => {
     const slug = id.trim();
     if (slug.length === 0) return;
     setForm((f) =>
       f.connectors.includes(slug) ? f : { ...f, connectors: [...f.connectors, slug] },
     );
-    setConnectorQuery('');
   };
   const removeConnector = (id: string) =>
     setForm((f) => ({ ...f, connectors: f.connectors.filter((c) => c !== id) }));
 
-  // Suggestions = owned connectors not already selected, filtered by the query.
-  const connectorSuggestions = useMemo(() => {
-    const q = connectorQuery.trim().toLowerCase();
-    return connectorOptions
-      .filter((id) => !form.connectors.includes(id))
-      .filter((id) => q.length === 0 || id.toLowerCase().includes(q));
-  }, [connectorOptions, form.connectors, connectorQuery]);
+  // Suggestions = owned connectors not already selected. The picker filters them by what's typed.
+  const connectorSuggestions = useMemo(
+    () => connectorOptions.filter((id) => !form.connectors.includes(id)),
+    [connectorOptions, form.connectors],
+  );
 
   // ── Bundle-file list helpers ─────────────────────────────────────────────
   const addFile = () => setFiles((prev) => [...prev, { path: '', contents: '' }]);
@@ -389,10 +382,10 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
   // the message is already the part a person can act on.
   const liveError = !parsedResult.ok ? parsedResult.message : null;
 
-  const saveLabel = saving ? 'Saving…' : skillId === undefined ? 'Create skill' : 'Save changes';
+  const saveLabel = skillId === undefined ? 'Create skill' : 'Save changes';
 
   return (
-    <div className="settings-form flex min-h-0 flex-col gap-5">
+    <div className="flex min-h-0 flex-col gap-5">
       {advanced ? (
         <RawEditor
           value={rawText}
@@ -404,10 +397,6 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
           form={form}
           setForm={setForm}
           readOnlyName={skillId !== undefined}
-          connectorPickerOpen={connectorPickerOpen}
-          setConnectorPickerOpen={setConnectorPickerOpen}
-          connectorQuery={connectorQuery}
-          setConnectorQuery={setConnectorQuery}
           connectorSuggestions={connectorSuggestions}
           addConnector={addConnector}
           removeConnector={removeConnector}
@@ -422,39 +411,22 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
         <CollapsibleContent className="flex flex-col gap-4 pt-3">
       {/* Advanced toggle — demotes the raw SKILL.md editor to an opt-in escape
           hatch (TASK-133). Form is the default surface. */}
-      <div className="flex items-start gap-2">
-        <Checkbox
-          id="advanced-raw"
-          checked={advanced}
-          onCheckedChange={(v) => toggleAdvanced(v === true)}
-        />
-        <div className="flex flex-col gap-0.5 leading-none">
-          <label htmlFor="advanced-raw" className="text-sm font-medium">
-            Advanced — edit raw <code className="font-mono text-xs">SKILL.md</code>
-          </label>
-          <p className="text-xs text-muted-foreground">
-            Edit the underlying file directly. Changes stay in sync with the form.
-          </p>
-        </div>
-      </div>
+      <Checkbox
+        id="advanced-raw"
+        label="Advanced — edit raw SKILL.md"
+        description="Edit the underlying file directly. Changes stay in sync with the form."
+        checked={advanced}
+        onChange={toggleAdvanced}
+      />
 
-      <div className="flex items-start gap-2">
-        <Checkbox
-          id="default-attached"
-          checked={defaultAttached}
-          disabled={!canBeDefault}
-          onCheckedChange={(v) => setDefaultAttached(v === true)}
-        />
-        <div className="flex flex-col gap-1 leading-none">
-          <label htmlFor="default-attached" className="text-sm font-medium">
-            Available to all my agents by default
-          </label>
-          <p className="text-xs text-muted-foreground">
-            Adds this skill to every agent at session start, without per-agent
-            setup.
-          </p>
-        </div>
-      </div>
+      <Checkbox
+        id="default-attached"
+        label="Available to all my agents by default"
+        description="Adds this skill to every agent at session start, without per-agent setup."
+        checked={defaultAttached}
+        disabled={!canBeDefault}
+        onChange={setDefaultAttached}
+      />
 
       <Separator />
 
@@ -464,9 +436,7 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
           <div className="flex flex-col gap-0.5">
-            <Label className="text-xs font-medium text-muted-foreground">
-              Additional files
-            </Label>
+            <Text role="body-strong">Additional files</Text>
             <p className="text-xs text-muted-foreground">
               Extra files packaged with this skill (scripts, references). The
               skill instructions are authored above. Up to 16 files, 512 KiB total.
@@ -495,34 +465,28 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
               return (
                 <InsetBlock key={idx}>
 <Stack gap="sm">
-                  <div className="flex items-center gap-2">
-                    <Input
-                      aria-label={`Bundle file path ${idx + 1}`}
-                      className="h-8 text-xs font-mono"
-                      placeholder="scripts/run.py"
-                      value={f.path}
-                      aria-invalid={hint !== null}
-                      onChange={(e) => setFilePath(idx, e.target.value)}
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => removeFile(idx)}
-                      aria-label={`Remove bundle file ${f.path || idx + 1}`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                  {hint !== null && (
-                    <p className="text-xs text-destructive">{hint}</p>
-                  )}
-                  <Textarea
-                    aria-label={`Bundle file contents ${idx + 1}`}
-                    className="font-mono text-xs min-h-[120px]"
+                  <TextField
+                    label={`Bundle file path ${idx + 1}`}
+                    hideLabel
+                    code
+                    placeholder="scripts/run.py"
+                    value={f.path}
+                    error={hint ?? undefined}
+                    onChange={(v) => setFilePath(idx, v)}
+                    action={{
+                      label: `Remove bundle file ${f.path || idx + 1}`,
+                      icon: Trash2,
+                      onClick: () => removeFile(idx),
+                    }}
+                  />
+                  <TextArea
+                    label={`Bundle file contents ${idx + 1}`}
+                    hideLabel
+                    code
+                    rows={5}
                     placeholder="File contents…"
                     value={f.contents}
-                    onChange={(e) => setFileContents(idx, e.target.value)}
+                    onChange={(v) => setFileContents(idx, v)}
                   />
                 </Stack>
 </InsetBlock>
@@ -540,15 +504,17 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
       )}
 
       <div className="flex justify-end gap-2 border-t border-border bg-background pt-4">
-        <Button variant="outline" onClick={onCancel} disabled={saving}>
+        <AxButton onClick={onCancel} disabled={saving}>
           Cancel
-        </Button>
-        <Button
+        </AxButton>
+        <AxButton
+          intent="primary"
+          busy={saving}
           onClick={() => void handleSave()}
-          disabled={saving || liveError !== null || filesInvalid || !(advanced ? splitSkillMd(rawText)?.bodyMd.trim() : form.body.trim()) || (skillId !== undefined && (!parsedResult.ok || parsedResult.value.id !== skillId))}
+          disabled={liveError !== null || filesInvalid || !(advanced ? splitSkillMd(rawText)?.bodyMd.trim() : form.body.trim()) || (skillId !== undefined && (!parsedResult.ok || parsedResult.value.id !== skillId))}
         >
           {saveLabel}
-        </Button>
+        </AxButton>
       </div>
     </div>
   );
@@ -560,10 +526,6 @@ interface FormFieldsProps {
   readOnlyName: boolean;
   form: SkillFormState;
   setForm: React.Dispatch<React.SetStateAction<SkillFormState>>;
-  connectorPickerOpen: boolean;
-  setConnectorPickerOpen: (open: boolean) => void;
-  connectorQuery: string;
-  setConnectorQuery: (q: string) => void;
   connectorSuggestions: string[];
   addConnector: (id: string) => void;
   removeConnector: (id: string) => void;
@@ -574,167 +536,83 @@ function FormFields({
   readOnlyName,
   form,
   setForm,
-  connectorPickerOpen,
-  setConnectorPickerOpen,
-  connectorQuery,
-  setConnectorQuery,
   connectorSuggestions,
   addConnector,
   removeConnector,
   liveError,
 }: FormFieldsProps) {
   return (
-    <FieldGroup className="gap-5">
-      <Field className="gap-1.5">
-        <Label htmlFor="skill-name" className="text-xs font-medium text-muted-foreground">
-          Name
-        </Label>
-        <Input
-          id="skill-name"
-          className="text-sm"
-          placeholder="my-skill"
-          value={form.name}
-          readOnly={readOnlyName}
-          aria-invalid={!/^[a-z0-9][a-z0-9-]*$/.test(form.name) && form.name.length > 0}
-          onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-        />
-        <p className="text-xs text-muted-foreground">
-          {readOnlyName ? 'The name identifies this skill and cannot be changed.' : 'Lowercase letters, numbers, and dashes.'}
-        </p>
-      </Field>
+    <Stack gap="lg">
+      <TextField
+        id="skill-name"
+        label="Name"
+        placeholder="my-skill"
+        value={form.name}
+        readOnly={readOnlyName}
+        invalid={!/^[a-z0-9][a-z0-9-]*$/.test(form.name) && form.name.length > 0}
+        description={readOnlyName ? 'The name identifies this skill and cannot be changed.' : 'Lowercase letters, numbers, and dashes.'}
+        onChange={(v) => setForm((f) => ({ ...f, name: v }))}
+      />
 
-      <Field className="gap-1.5">
-        <Label
-          htmlFor="skill-description"
-          className="text-xs font-medium text-muted-foreground"
-        >
-          Description
-        </Label>
-        <Input
-          id="skill-description"
-          className="text-sm"
-          placeholder="Short description of what this skill does."
-          value={form.description}
-          onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-        />
-        <p className="text-xs text-muted-foreground">
-          One line (≤240 chars). The model reads this to decide when to use the skill.
-        </p>
-      </Field>
+      <TextField
+        id="skill-description"
+        label="Description"
+        placeholder="Short description of what this skill does."
+        value={form.description}
+        description="One line (≤240 chars). The model reads this to decide when to use the skill."
+        onChange={(v) => setForm((f) => ({ ...f, description: v }))}
+      />
 
-      <Field className="gap-1.5">
-        <Label
-          htmlFor="skill-instructions"
-          className="text-xs font-medium text-muted-foreground"
-        >
-          Instructions
-        </Label>
-        <Textarea
-          id="skill-instructions"
-          className="min-h-[144px]"
-          placeholder="Describe what the agent should do, step by step."
-          value={form.body}
-          onChange={(e) => setForm((f) => ({ ...f, body: e.target.value }))}
-        />
-      </Field>
+      <TextArea
+        id="skill-instructions"
+        label="Instructions"
+        rows={6}
+        placeholder="Describe what the agent should do, step by step."
+        value={form.body}
+        onChange={(v) => setForm((f) => ({ ...f, body: v }))}
+      />
 
-      <Field className="gap-1.5">
-        <Label className="text-xs font-medium text-muted-foreground">Connectors · optional</Label>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {form.connectors.map((c) => (
-            <Inline key={c} gap="xs">
-              <StatusBadge tone="neutral">{c}</StatusBadge>
-              <button
-                type="button"
-                aria-label={`Remove connector ${c}`}
-                className="shrink-0 rounded-sm opacity-70 hover:opacity-100"
-                onClick={() => removeConnector(c)}
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </Inline>
-          ))}
-          <Popover open={connectorPickerOpen} onOpenChange={setConnectorPickerOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                role="combobox"
-                aria-expanded={connectorPickerOpen}
-                aria-label="Add a connector"
-                className="h-7 text-xs"
-              >
-                <Plus className="h-3 w-3 mr-1" />
-                Add connector
-                <ChevronsUpDown className="ml-1 h-3 w-3 opacity-60" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="p-0 w-[260px]" align="start">
-              <Command shouldFilter={false}>
-                <CommandInput
-                  placeholder="Search or type a connector id…"
-                  value={connectorQuery}
-                  onValueChange={setConnectorQuery}
-                />
-                <CommandList>
-                  {/* Empty state — shown only when there is no query AND no
-                      suggestions. With a query, the "Custom" group below always
-                      offers an Add item, so the list is never truly empty then. */}
-                  <CommandEmpty>No connectors found.</CommandEmpty>
-                  {connectorSuggestions.length > 0 && (
-                    <CommandGroup heading="Your connectors">
-                      {connectorSuggestions.map((id) => (
-                        <CommandItem
-                          key={id}
-                          value={id}
-                          onSelect={() => {
-                            addConnector(id);
-                            setConnectorPickerOpen(false);
-                          }}
-                          className="text-xs font-mono"
-                        >
-                          <span className="flex-1">{id}</span>
-                          <Check
-                            className={cn(
-                              'h-3.5 w-3.5 text-primary',
-                              form.connectors.includes(id) ? 'opacity-100' : 'opacity-0',
-                            )}
-                          />
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  )}
-                  {connectorQuery.trim().length > 0 &&
-                    !connectorSuggestions.includes(connectorQuery.trim()) &&
-                    !form.connectors.includes(connectorQuery.trim()) && (
-                      <CommandGroup heading="Custom">
-                        <CommandItem
-                          value={`__add__${connectorQuery}`}
-                          onSelect={() => {
-                            addConnector(connectorQuery);
-                            setConnectorPickerOpen(false);
-                          }}
-                          className="text-xs"
-                        >
-                          Add “{connectorQuery.trim()}”
-                        </CommandItem>
-                      </CommandGroup>
-                    )}
-                </CommandList>
-              </Command>
-            </PopoverContent>
-          </Popover>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Choose any services this skill needs. Their existing permissions still apply.
-        </p>
-      </Field>
+      <Stack gap="sm">
+        {/* Names the chips and the picker together, no one control: text, not a label. */}
+        <Text role="body-strong">Connectors · optional</Text>
+        {form.connectors.length > 0 && (
+          <Inline gap="xs" wrap>
+            {form.connectors.map((c) => (
+              <Inline key={c} gap="xs">
+                <StatusBadge tone="neutral">{c}</StatusBadge>
+                <button
+                  type="button"
+                  aria-label={`Remove connector ${c}`}
+                  className="shrink-0 rounded-sm opacity-70 hover:opacity-100"
+                  onClick={() => removeConnector(c)}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </Inline>
+            ))}
+          </Inline>
+        )}
+        {/* An action picker: it stays empty, and a pick adds that connector (only a pick: arrowing adds nothing). */}
+        <Combobox
+          label="Add a connector"
+          hideLabel
+          value={null}
+          placeholder="Add connector"
+          searchLabel="Search or type a connector id…"
+          emptyText="No connectors found."
+          options={connectorSuggestions.length > 0
+            ? [{ label: 'Your connectors', options: connectorSuggestions.map((id) => ({ value: id, label: id })) }]
+            : []}
+          custom={(q) => (form.connectors.includes(q) ? null : `Add “${q}”`)}
+          onChange={addConnector}
+          description="Choose any services this skill needs. Their existing permissions still apply."
+        />
+      </Stack>
 
       {liveError !== null && (
         <Notice tone="danger">{liveError}</Notice>
       )}
-    </FieldGroup>
+    </Stack>
   );
 }
 
@@ -753,17 +631,13 @@ function RawEditor({ value, onChange, parsed }: RawEditorProps) {
   const liveError = !parsed.ok ? parsed.message : null;
   return (
     <Grid columns={2} gap="md">
-      <div className="flex flex-col gap-1">
-        <label className="text-xs font-medium text-muted-foreground">SKILL.md</label>
-        <Textarea
-          aria-label="Raw SKILL.md"
-          className="font-mono text-xs min-h-[400px]"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        />
-      </div>
+      <Stack gap="xs">
+        {/* The visible heading; the box's own (hidden) label names it. */}
+        <Text role="caption">SKILL.md</Text>
+        <TextArea label="Raw SKILL.md" hideLabel code rows={18} value={value} onChange={onChange} />
+      </Stack>
       <div className="flex flex-col gap-2">
-        <label className="text-xs font-medium text-muted-foreground">Parsed preview</label>
+        <Text role="caption">Parsed preview</Text>
         {parsed.ok ? (
           <InsetBlock>
 <Stack gap="md">

@@ -23,7 +23,7 @@ import {
   useState,
   type RefObject,
 } from 'react';
-import { ConfirmAction, Inline, Notice } from '@project-ax/ui';
+import { ConfirmAction, Inline, Notice, RadioGroup, Stack, TextField } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -33,17 +33,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { afterDialogCloses } from '@/lib/focus-after-removal';
 import { RESOLUTION_FOCUS_RING, takeResolutionFocus } from '@/lib/consent-focus';
 import { cn } from '@/lib/utils';
@@ -80,10 +69,6 @@ import {
   type MemoryFixReason,
   type MemoryVisibility,
 } from './memory-copy';
-
-function isFixReason(v: string): v is MemoryFixReason {
-  return v === 'changed' || v === 'never-right';
-}
 
 /**
  * Marks a receipt's outcome line ("Updated.", "Forgotten") — the place focus
@@ -277,46 +262,24 @@ export function MemoryFixDialog({
           <DialogTitle>{MEMORY_FIX_TITLE}</DialogTitle>
           <DialogDescription>{memoryFixHelper(visibility)}</DialogDescription>
         </DialogHeader>
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="memory-fix-value">{MEMORY_FIX_FIELD_LABEL}</FieldLabel>
-            <Input
-              id="memory-fix-value"
-              value={value}
-              disabled={pending}
-              onChange={(e) => setValue(e.target.value)}
-            />
-          </Field>
-          <FieldSet>
-            <FieldLegend variant="label">{MEMORY_FIX_REASON_LEGEND}</FieldLegend>
-            <RadioGroup
-              value={reason}
-              disabled={pending}
-              onValueChange={(v) => {
-                if (isFixReason(v)) setReason(v);
-              }}
-            >
-              <Field orientation="horizontal" data-disabled={pending || undefined}>
-                <RadioGroupItem value="changed" id="memory-fix-reason-changed" />
-                <FieldContent>
-                  <FieldLabel htmlFor="memory-fix-reason-changed">
-                    {MEMORY_FIX_REASON_CHANGED}
-                  </FieldLabel>
-                  <FieldDescription>{MEMORY_FIX_REASON_CHANGED_HELPER}</FieldDescription>
-                </FieldContent>
-              </Field>
-              <Field orientation="horizontal" data-disabled={pending || undefined}>
-                <RadioGroupItem value="never-right" id="memory-fix-reason-never-right" />
-                <FieldContent>
-                  <FieldLabel htmlFor="memory-fix-reason-never-right">
-                    {MEMORY_FIX_REASON_NEVER_RIGHT}
-                  </FieldLabel>
-                  <FieldDescription>{MEMORY_FIX_REASON_NEVER_RIGHT_HELPER}</FieldDescription>
-                </FieldContent>
-              </Field>
-            </RadioGroup>
-          </FieldSet>
-        </FieldGroup>
+        <Stack>
+          <TextField
+            label={MEMORY_FIX_FIELD_LABEL}
+            value={value}
+            disabled={pending}
+            onChange={setValue}
+          />
+          <RadioGroup
+            label={MEMORY_FIX_REASON_LEGEND}
+            value={reason}
+            disabled={pending}
+            onChange={setReason}
+            options={[
+              { value: 'changed', label: MEMORY_FIX_REASON_CHANGED, description: MEMORY_FIX_REASON_CHANGED_HELPER },
+              { value: 'never-right', label: MEMORY_FIX_REASON_NEVER_RIGHT, description: MEMORY_FIX_REASON_NEVER_RIGHT_HELPER },
+            ]}
+          />
+        </Stack>
         {error && <Notice tone="danger">{MEMORY_FIX_SAVE_FAILED}</Notice>}
         <DialogFooter>
           <Button type="button" variant="secondary" disabled={pending} onClick={onClose}>

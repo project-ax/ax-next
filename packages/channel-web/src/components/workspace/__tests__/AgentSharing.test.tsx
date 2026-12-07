@@ -167,7 +167,7 @@ function pickFixed(dialog: HTMLElement, label: string) {
 
 async function pickPerson(dialog: HTMLElement, query: string, name: string) {
   fireEvent.click(within(dialog).getByRole('combobox', { name: SHARING_COPY.picker.fieldLabel }));
-  fireEvent.change(screen.getByPlaceholderText(SHARING_COPY.picker.placeholder), {
+  fireEvent.change(screen.getByRole('combobox', { name: SHARING_COPY.picker.placeholder }), {
     target: { value: query },
   });
   fireEvent.click(await screen.findByRole('option', { name }));
@@ -519,7 +519,7 @@ describe('AgentSharing — owners', () => {
     fireEvent.click(screen.getByRole('button', { name: SHARING_COPY.owners.add }));
     const dialog = await screen.findByRole('dialog', { name: SHARING_COPY.owners.addTitle(FERN) });
     fireEvent.click(within(dialog).getByRole('combobox', { name: SHARING_COPY.owners.fieldLabel }));
-    fireEvent.change(screen.getByPlaceholderText(SHARING_COPY.owners.placeholder), {
+    fireEvent.change(screen.getByRole('combobox', { name: SHARING_COPY.owners.placeholder }), {
       target: { value: 'Ca' },
     });
     fireEvent.click(await screen.findByRole('option', { name: 'Carol' }));

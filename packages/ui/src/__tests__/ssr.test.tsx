@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { Plus } from 'lucide-react';
-import { Button, Divider, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Stack, Tabs, Text, Tooltip } from '../index.js';
+import { Copy, Plus, Search } from 'lucide-react';
+import { Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -109,5 +109,158 @@ describe('SSR', () => {
     ];
     for (const html of out) expect(html).not.toContain('style=');
     expect(out[0]).toContain('<caption');
+  });
+
+  it('TextField and TextArea render no inline style in any state', () => {
+    const states = [
+      {},
+      { hideLabel: true },
+      { description: 'Shown to your team.' },
+      { error: 'Required.', description: 'Shown to your team.', 'aria-describedby': 'x' },
+      { invalid: true },
+      { disabled: true, value: 'v', readOnly: true },
+      { code: true, defaultValue: 'ls -la' },
+      { required: true, placeholder: 'Name' },
+    ] as const;
+    const out: string[] = [];
+    for (const s of states) {
+      out.push(renderToString(<TextField label="Name" {...s} />), renderToString(<TextArea label="Notes" {...s} />));
+    }
+    out.push(
+      renderToString(<TextField label="Search" type="search" hideLabel icon={Search} action={{ label: 'Close search', icon: Plus }} />),
+      renderToString(<TextField label="Address" readOnly icon={Search} action={{ label: 'Copy', icon: Copy, disabled: true }} />),
+      renderToString(<TextField label="Bot token" type="password" autoComplete="off" />),
+    );
+    for (const html of out) expect(html).not.toContain('style=');
+    expect(out[0]).toMatch(/<label for="[^"]+"[^>]*><bdi[^>]*>Name<\/bdi><\/label>/);
+    expect(out[6]).toContain('role="alert"');
+    expect(out[out.length - 1]).toContain('data-lpignore="true"');
+  });
+
+  it('Select renders no inline style in any state', () => {
+    const options = [
+      { value: 'sonnet', label: 'Claude Sonnet' },
+      { value: 'retired', label: 'Retired model', disabled: true },
+    ];
+    const base = { label: 'Model', onChange: () => {}, options };
+    const out = [
+      renderToString(<Select {...base} value="sonnet" />),
+      renderToString(<Select {...base} value="" placeholder="Choose a model" required />),
+      renderToString(<Select {...base} value="anthropic/old-model" />),
+      renderToString(<Select {...base} value="sonnet" hideLabel description="Used for new chats." error="Pick a model." aria-describedby="x" />),
+      renderToString(<Select {...base} value="sonnet" invalid disabled name="model" />),
+    ];
+    for (const html of out) expect(html).not.toContain('style=');
+    // The selected option is chosen on the server too: the stand-in for a value no option holds.
+    expect(out[2]).toMatch(/<option value="anthropic\/old-model" disabled="" selected="">anthropic\/old-model<\/option>/);
+    expect(out[3]).toContain('role="alert"');
+  });
+
+  it('Checkbox, Switch, RadioGroup and Fieldset render no inline style, and no hidden inputs: one <input per control', () => {
+    const options = [
+      { value: 'once', label: 'Once', description: 'Runs one time.' },
+      { value: 'schedule', label: 'On a schedule', icon: Search },
+      { value: 'webhook', label: 'From a webhook', disabled: true },
+    ] as const;
+    const radios = { label: 'Kind of task', onChange: () => {}, options };
+    const cases: [html: string, inputs: number][] = [
+      [renderToString(<Checkbox label="Remember me" checked onChange={() => {}} />), 1],
+      [renderToString(<Checkbox label="Remember me" checked={false} onChange={() => {}} hideLabel busy description="d" error="e" />), 1],
+      [renderToString(<Switch label="Active hours" checked onChange={() => {}} />), 1],
+      [renderToString(<Switch label="Active hours" checked={false} onChange={() => {}} disabled invalid />), 1],
+      [renderToString(<RadioGroup {...radios} value="schedule" />), 3],
+      [renderToString(<RadioGroup {...radios} value="schedule" appearance="segmented" />), 3],
+      [renderToString(<RadioGroup {...radios} value={null} hideLabel disabled required description="d" error="e" />), 3],
+      [
+        renderToString(
+          <Fieldset legend="When to run" description="d" error="e" disabled>
+            <Checkbox label="On a schedule" checked onChange={() => {}} />
+            <Switch label="Active hours" checked onChange={() => {}} />
+          </Fieldset>,
+        ),
+        2,
+      ],
+      [renderToString(<Fieldset legend="Connector details" hideLegend>x</Fieldset>), 0],
+    ];
+    for (const [html, inputs] of cases) {
+      expect(html).not.toContain('style=');
+      expect(html.match(/<input/g) ?? []).toHaveLength(inputs);
+    }
+    // Checked on the server too: the native attribute, no data-state.
+    expect(cases[0]![0]).toMatch(/<input[^>]*type="checkbox"[^>]*checked=""/);
+    expect(cases[2]![0]).toMatch(/<input[^>]*role="switch"[^>]*checked=""|<input[^>]*checked=""[^>]*role="switch"/);
+    expect(cases[4]![0].match(/checked=""/g)).toHaveLength(1);
+    expect(cases[4]![0]).toContain('role="radiogroup"');
+    expect(cases[6]![0]).toContain('role="alert"');
+  });
+
+  it('Form and FormActions render no inline style in any state', () => {
+    const out = [
+      renderToString(
+        <Form onSubmit={() => {}}>
+          <TextField label="Name" required />
+          <FormActions submitLabel="Save" onCancel={() => {}} />
+        </Form>,
+      ),
+      renderToString(
+        <Form onSubmit={() => {}} id="rename-form" noValidate hidden>
+          x
+        </Form>,
+      ),
+      renderToString(<FormActions submitLabel="Save" busy />),
+      renderToString(<FormActions submitLabel="Rename" disabled onCancel={() => {}} form="rename-form" />),
+    ];
+    for (const html of out) expect(html).not.toContain('style=');
+    expect(out[0]).toMatch(/<form[^>]*>/);
+    // React writes the camelCase name; HTML attribute names are case-insensitive.
+    expect(out[1]).toMatch(/<form[^>]*novalidate=""/i);
+    expect(out[1]).toMatch(/<form[^>]*hidden=""/);
+    expect(out[2]).toContain('aria-busy="true"');
+    expect(out[3]).toContain('form="rename-form"');
+  });
+
+  it('a Combobox renders only its closed trigger, with no inline style, in every state', () => {
+    const base = {
+      label: 'Model',
+      onChange: () => {},
+      placeholder: '— Select a model —',
+      searchLabel: 'Search models',
+      emptyText: 'No model matches.',
+      options: [{ value: 'a/sonnet', label: 'Claude Sonnet', description: 'Anthropic' }],
+    } as const;
+    const groups = [{ label: 'OpenRouter', options: [{ value: 'or/llama', label: 'Llama' }] }];
+    const out = [
+      renderToString(<Combobox {...base} value={null} />),
+      renderToString(<Combobox {...base} value="a/sonnet" />),
+      renderToString(<Combobox {...base} value="a/retired" description="Used for new chats." error="Pick a model." aria-describedby="x" />),
+      renderToString(<Combobox {...base} value="" hideLabel invalid disabled />),
+      renderToString(
+        <Combobox
+          {...base}
+          options={groups}
+          value={null}
+          custom={(q) => `Add “${q}”`}
+          onQueryChange={() => {}}
+          notice="Searching…"
+          searchMaxLength={64}
+          searchDisabled
+        />,
+      ),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      // Closed: no popover, no search box, no options (cmdk's styled label renders only on the client, in the portal).
+      expect(html).not.toContain('role="listbox"');
+      expect(html).not.toContain('role="option"');
+      expect(html).not.toContain('Search models');
+      expect(html).toMatch(/<button[^>]*role="combobox"/);
+      expect(html).toContain('aria-expanded="false"');
+    }
+    expect(out[0]).toContain('— Select a model —');
+    expect(out[1]).toContain('Claude Sonnet');
+    expect(out[2]).toContain('a/retired');
+    expect(out[2]).toContain('role="alert"');
+    expect(out[3]).toContain('disabled=""');
+    expect(out[3]).toContain('aria-invalid="true"');
   });
 });

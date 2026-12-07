@@ -31,12 +31,10 @@
  *
  * shadcn primitives and semantic tokens only (invariant 6).
  */
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Field, FieldLabel } from '@/components/ui/field';
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
-import { AsyncState, Button as AxButton, EmptyState, formatTimestamp, Heading, List, Notice, Stack, Text, Timestamp } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, EmptyState, formatTimestamp, Heading, List, Notice, Stack, Text, TextField, Timestamp } from '@project-ax/ui';
 import {
   DIRECTORY_QUERY_MAX,
   connectorServerAddresses,
@@ -130,7 +128,6 @@ export function ConnectorDirectory({
   /** Set up a connector by hand instead. */
   onNewConnector: () => void;
 }) {
-  const inputId = useId();
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [query, setQuery] = useState('');
@@ -382,23 +379,16 @@ export function ConnectorDirectory({
     body = (
       <div className="flex flex-col gap-6">
         <div className="flex flex-col gap-3">
-          <Field>
-            <FieldLabel htmlFor={inputId}>Search the directory</FieldLabel>
-            <InputGroup>
-              <InputGroupAddon>
-                <Search aria-hidden="true" />
-              </InputGroupAddon>
-              <InputGroupInput
-                id={inputId}
-                type="search"
-                placeholder="Search by service, like Notion or Stripe"
-                maxLength={DIRECTORY_QUERY_MAX}
-                autoFocus
-                value={query}
-                onChange={(e) => onQueryChange(e.target.value)}
-              />
-            </InputGroup>
-          </Field>
+          <TextField
+            label="Search the directory"
+            type="search"
+            icon={Search}
+            placeholder="Search by service, like Notion or Stripe"
+            maxLength={DIRECTORY_QUERY_MAX}
+            autoFocus
+            value={query}
+            onChange={onQueryChange}
+          />
           <Freshness page={load.page} />
           {load.page.verifiedOnly && <p className="text-xs text-muted-foreground">{VERIFIED_ONLY}</p>}
         </div>

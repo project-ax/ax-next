@@ -289,10 +289,9 @@ describe('AuthProvidersTab', () => {
     fetchMock.mockResolvedValueOnce(jsonOk({ providers: [googleEntry, oidcEntry] }));
 
     render(<AuthProvidersTab />);
-    const leftover = (await screen.findByRole('switch', { name: /oidc/i })) as HTMLButtonElement;
-    expect(leftover.disabled).toBe(true);
-    expect(leftover.getAttribute('aria-checked')).toBe('false');
-    expect(leftover.getAttribute('data-state')).toBe('unchecked');
+    const leftover = await screen.findByRole('switch', { name: /oidc/i });
+    expect(leftover).toBeDisabled();
+    expect(leftover).not.toBeChecked();
     // Named for what it shows, not for its stored flag.
     expect(screen.getByRole('switch', { name: 'Enable oidc' })).toBe(leftover);
     const hintId = leftover.getAttribute('aria-describedby');
@@ -302,7 +301,7 @@ describe('AuthProvidersTab', () => {
     fireEvent.click(leftover);
     expect(fetchMock.mock.calls).toHaveLength(1);
     // Google's own switch is untouched, and the leftover can still go.
-    expect((screen.getByRole('switch', { name: /Disable Google/i }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole('switch', { name: /Disable Google/i })).not.toBeDisabled();
     expect(screen.getByRole('button', { name: 'oidc' })).toBeTruthy();
   });
 
@@ -348,6 +347,31 @@ describe('AuthProvidersTab', () => {
     expect(deleteCall[0]).toBe('/admin/auth/providers/google');
     expect(deleteCall[1].method).toBe('DELETE');
     expect(deleteCall[1].headers['x-requested-with']).toBe('ax-admin');
+  });
+
+  it('Save is off until both values are in; while it saves it keeps its name, says it is busy, and Cancel waits', async () => {
+    fetchMock.mockResolvedValueOnce(jsonOk({ providers: [] }));
+    let finish: (r: Response) => void = () => {};
+    fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => (finish = resolve))); // POST upsert, held
+    fetchMock.mockResolvedValueOnce(jsonOk({ providers: [googleEntry] })); // refetch
+
+    render(<AuthProvidersTab />);
+    fireEvent.click(await screen.findByRole('button', { name: /Add provider/i }));
+    const save = () => screen.getByRole('button', { name: 'Save' });
+    expect(save()).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: 'cid' } });
+    expect(save()).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Client secret'), { target: { value: 'csecret' } });
+    expect(save()).toBeEnabled();
+
+    fireEvent.click(save());
+    await waitFor(() => expect(save()).toHaveAttribute('aria-busy', 'true'));
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancel).toBeDisabled();
+    fireEvent.click(cancel);
+    expect(screen.getByLabelText('Client ID')).toBeInTheDocument();
+    finish(jsonOk({ ok: true }, 201));
+    await waitFor(() => expect(screen.queryByLabelText('Client ID')).toBeNull());
   });
 
   it('save error renders inline; form stays open', async () => {

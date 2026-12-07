@@ -11,12 +11,10 @@
  * and the connector call site that renders it owns `<ConnectorAccessNotice>`
  * (`connector-access-coverage.test.ts` scans for `<ApiKeyField`).
  *
- * SECURITY: a password input with autocomplete off; the value is never echoed.
- * shadcn primitives + semantic tokens only (invariant #6).
+ * SECURITY: a password input with autocomplete off (so `TextField` also marks it
+ * for password managers to leave alone); the value is never echoed.
  */
-import { useId } from 'react';
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
+import { TextField } from '@project-ax/ui';
 
 export interface ApiKeyFieldProps {
   label: string;
@@ -36,27 +34,19 @@ export function ApiKeyField({
   placeholder,
   disabled,
 }: ApiKeyFieldProps) {
-  // A multi-slot connector renders one field per slot: a per-instance id
-  // keeps each label's association unique (TASK-124).
-  const id = useId();
-  const hintId = useId();
+  // A multi-slot connector renders one field per slot: TextField gives each its
+  // own generated id, so each label's association stays unique (TASK-124).
   return (
-    <Field data-disabled={disabled === true ? true : undefined}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Input
-        id={id}
-        type="password"
-        autoComplete="off"
-        placeholder={placeholder}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        disabled={disabled}
-        required
-        {...(description !== undefined ? { 'aria-describedby': hintId } : {})}
-      />
-      {description !== undefined && (
-        <FieldDescription id={hintId}>{description}</FieldDescription>
-      )}
-    </Field>
+    <TextField
+      label={label}
+      type="password"
+      autoComplete="off"
+      description={description}
+      {...(placeholder !== undefined ? { placeholder } : {})}
+      value={value}
+      onChange={onChange}
+      {...(disabled !== undefined ? { disabled } : {})}
+      required
+    />
   );
 }

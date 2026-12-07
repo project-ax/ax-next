@@ -10,8 +10,7 @@ import { useEffect, useState } from 'react';
 import { SettingsActions } from '../settings/SettingsLayout';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
-import { AsyncState, ConfirmAction, List, ListRow, Notice } from '@project-ax/ui';
+import { AsyncState, ConfirmAction, List, ListRow, Notice, Switch } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   listAuthProviders,
@@ -183,11 +182,12 @@ export function AuthProvidersTab() {
                   A leftover kind's switch is off and disabled: the server
                   skips it at sign-in and refuses to toggle it. */
               <Switch
+                label={`${on ? 'Disable' : 'Enable'} ${labelFor(p.kind)}`}
+                hideLabel
                 checked={on}
                 disabled={!wired}
                 aria-describedby={wired ? undefined : hintId}
-                aria-label={`${on ? 'Disable' : 'Enable'} ${labelFor(p.kind)}`}
-                onCheckedChange={() => void handleToggle(p)}
+                onChange={() => void handleToggle(p)}
               />}
             />
           );

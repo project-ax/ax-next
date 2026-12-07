@@ -307,6 +307,9 @@ describe('TaskReplyBox — when it can’t send', () => {
     await send('Hi');
     expect(screen.getByRole('alert').textContent).toBe(line);
     expect(box().value).toBe('Hi');
+    // A send that failed isn't the text's fault: the box is described by it, not marked invalid.
+    expect(box()).toHaveAccessibleDescription(expect.stringContaining(line));
+    expect(box().getAttribute('aria-invalid')).toBeNull();
   });
 
   it('typing clears the error', async () => {

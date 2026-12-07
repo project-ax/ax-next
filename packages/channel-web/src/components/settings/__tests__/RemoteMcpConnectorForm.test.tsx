@@ -70,7 +70,7 @@ let toolPermsPuts: { url: string; body: { verdicts: unknown[] } }[];
 let toolPermsGet: () => Response;
 let toolPermsPut: () => Response;
 // What a connector POST/PATCH answers (null = success with the fixture).
-let writeResponse: (() => Response) | null;
+let writeResponse: (() => Response | Promise<Response>) | null;
 const initialCapabilities = structuredClone(fixture.capabilities);
 beforeEach(() => {
   fixture.keyMode = 'personal';
@@ -219,15 +219,26 @@ describe('remote connector editor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     const input = await screen.findByLabelText('Header name');
     expect(input).toHaveAttribute('aria-invalid', 'true');
-    expect(input.closest('[data-slot="field"]')).toHaveAttribute(
-      'data-invalid',
-      'true',
-    );
-    expect(
-      document.getElementById(input.getAttribute('aria-describedby')!),
-    ).toHaveTextContent(/header name/i);
+    expect(input).toHaveAccessibleDescription(/header name/i);
     await waitFor(() => expect(input).toHaveFocus());
     expect(writes).toEqual([]);
+  });
+  it('while it saves, Save changes keeps its name and says it is busy, and Cancel waits', async () => {
+    let finish!: (response: Response) => void;
+    writeResponse = () => new Promise<Response>((resolve) => { finish = resolve; });
+    const options = await openEditor();
+    // The footer sits below the scroll area, outside the form, and still submits it (form=), so Enter in a field
+    // has a default button too.
+    const form = screen.getByLabelText('Name').closest('form');
+    expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).form).toBe(form);
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Linear 2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save changes' })).toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    // The fields are locked meanwhile (the details Fieldset is disabled).
+    expect(screen.getByLabelText('Name')).toBeDisabled();
+    finish(new Response(JSON.stringify({ connector: fixture })));
+    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
   });
   it('asks only for a name and URL until the server has been checked', async () => {
     render(<ConnectorEditDialog {...props()} target="new" />);

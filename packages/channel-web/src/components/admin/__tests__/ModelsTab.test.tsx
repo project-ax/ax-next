@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { toast } from '@project-ax/ui';
 import { ModelsTab } from '../ModelsTab';
+import { SaveImpactDialog } from '../SaveImpactDialog';
 
 const OPUS = 'anthropic/claude-opus-4-7';
 const SONNET = 'anthropic/claude-sonnet-4-6';
@@ -300,6 +301,8 @@ describe('ModelsTab — pending save', () => {
     removeSelectedModel('Kimi K3');
     fireEvent.click(save());
     await waitFor(() => expect(callsTo('POST', '/admin/agents/models/impact')).toHaveLength(1));
+    // Keeps its name while it works, and says it is busy.
+    expect(save()).toHaveAttribute('aria-busy', 'true');
     catalogTab();
     expect(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
@@ -319,4 +322,25 @@ it('keeps an unsaved catalog selection when switching back to Enabled', async ()
   expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(0);
   catalogTab();
   expect(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ })).toBeChecked();
+});
+
+describe('SaveImpactDialog', () => {
+  it('"Save and move them" keeps its name while it saves, and a press then confirms nothing', () => {
+    const onConfirm = vi.fn();
+    render(
+      <SaveImpactDialog
+        open
+        lines={[{ label: 'Kimi K3', agentCount: 2 }]}
+        defaultLabel="Claude Sonnet 4.6"
+        saving
+        onConfirm={onConfirm}
+        onCancel={vi.fn()}
+      />,
+    );
+    const confirm = screen.getByRole('button', { name: 'Save and move them' });
+    expect(confirm).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('button', { name: 'Go back' })).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
 });

@@ -10,16 +10,15 @@
  *   2. Another agent answers and the server named it: who, and the button.
  *   3. No name came back (an older host): a neutral line, no button.
  *
- * The write is never optimistic: the button shows "Switching…" and stays
- * disabled while the request is in flight (a second click sends nothing), a
+ * The write is never optimistic: the button keeps its name and is busy while
+ * the request is in flight (a second click sends nothing), a
  * failure leaves the old state with a sentence saying nothing changed, and a
  * success hands the labels to the parent, which reads the status again. An
  * out-of-date page (the agent was deleted in another tab) reads again instead
  * of showing an error it can't fix.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Notice, Stack, Text } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { Button, Notice, Stack, Text } from '@project-ax/ui';
 import { AGENT_SLACK_DM_COPY as COPY, agentSlackBotStale, chooseSlackDmAgent } from '@/lib/agent-slack';
 import { logRequestFailure } from '@/lib/http';
 
@@ -115,8 +114,8 @@ export function AgentSlackDms({
     <div className="flex flex-col items-start gap-3">
       <Text role="meta">{COPY.goesTo(botName, other)}</Text>
       {failed && <Notice tone="danger">{COPY.notSwitched}</Notice>}
-      <Button variant="outline" size="sm" disabled={busy} onClick={() => void choose()}>
-        {busy ? COPY.switching : COPY.useInstead(self)}
+      <Button size="sm" busy={busy} onClick={() => void choose()}>
+        {COPY.useInstead(self)}
       </Button>
     </div>
   );

@@ -63,7 +63,7 @@ production here), and the `ResourceListPage`/`DetailPage` names (renamed to fit 
 
 **Non-goals**
 
-- Marketing / expressive UI. Replacing shadcn or Radix (we wrap them).
+- Marketing / expressive UI. Replacing shadcn or Radix for menus, tooltips, tabs and popovers (we wrap them); form controls are native elements.
 - A Storybook-grade public docs site.
 - Upgrading Tailwind 3 → 4 (separate task; §5.2).
 - Changing what any screen *does*. Workstream 2 changes how screens are built and how they present the same
@@ -159,7 +159,7 @@ A contrast test checks every content token on every surface (WCAG AA), plus stat
   flow. The `@project-ax` npm scope must be registered first (action item).
 - Tailwind stays on **3.4** for now. `field.tsx` already contains v4-only syntax (`has-data-[state=checked]`)
   that is dead under 3.4 — fix it on the way in.
-- React 19, Radix (versions already in channel-web), lucide icons, Inter + IBM Plex Mono self-hosted in the package.
+- React 19, Radix (versions already in channel-web) — Radix for menus, tooltips, tabs and popovers only; form controls are native — lucide icons, Inter + IBM Plex Mono self-hosted in the package.
 - Stories: **Storybook**, one story per state of every public export; axe on every story (serious/critical
   block); Playwright screenshot tests of every story (block on `packages/ui` changes). New dev dependencies go
   through the `security-checklist` supply-chain walk and are pinned.

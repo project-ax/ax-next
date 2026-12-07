@@ -171,10 +171,13 @@ describe('Other abilities', () => {
     });
     renderTab();
 
-    expect(await sw('Web search')).toHaveAttribute('aria-checked', 'true');
-    expect(await sw('Read web pages')).toHaveAttribute('aria-checked', 'false');
+    expect(await sw('Web search')).toBeChecked();
+    expect(await sw('Read web pages')).not.toBeChecked();
+    // The switches are one group, named by the section's heading.
+    const group = screen.getByRole('group', { name: 'What Quill can do' });
+    expect(within(group).getAllByRole('switch')).toHaveLength(3);
     const run = await sw('Run code');
-    expect(run).toHaveAttribute('aria-checked', 'false');
+    expect(run).not.toBeChecked();
     // The caveat travels with the switch while it is off — a short hint on the
     // label's own row (never a subtitle line) and the sentence as its description.
     expectDescribedBy(run, "Some skills won't work.");
@@ -216,7 +219,7 @@ describe('Other abilities', () => {
     renderTab();
 
     const read = await sw('Read web pages');
-    expect(read).toHaveAttribute('aria-checked', 'false');
+    expect(read).not.toBeChecked();
     expectNoDescription(read);
     expect(read).toHaveAccessibleName('Read web pages');
     expect(screen.queryByText(/asks first/)).toBeNull();
@@ -238,7 +241,7 @@ describe('Other abilities', () => {
       expect(setAbilityMock).toHaveBeenCalledWith('a-quill', 'readPages', true),
     );
     await waitFor(async () =>
-      expect(await sw('Read web pages')).toHaveAttribute('aria-checked', 'true'),
+      expect(await sw('Read web pages')).toBeChecked(),
     );
     expect(screen.getByText('· asks first')).toBeInTheDocument();
     expectDescribedBy(
@@ -271,7 +274,8 @@ describe('Other abilities', () => {
       renderTab();
       for (const [label, notes] of Object.entries(NOTES)) {
         const s = await sw(label);
-        expect(s).toHaveAttribute('aria-checked', String(v));
+        if (v) expect(s).toBeChecked();
+        else expect(s).not.toBeChecked();
         // The hint never leaks into the switch's name.
         expect(s).toHaveAccessibleName(label);
         const hint = s.closest('li')!.querySelector('[data-part="meta"]');
@@ -299,7 +303,7 @@ describe('Other abilities', () => {
       expect(setAbilityMock).toHaveBeenCalledWith('a-quill', 'webSearch', false),
     );
     await waitFor(async () =>
-      expect(await sw('Web search')).toHaveAttribute('aria-checked', 'false'),
+      expect(await sw('Web search')).not.toBeChecked(),
     );
   });
 
@@ -314,7 +318,7 @@ describe('Other abilities', () => {
     await waitFor(async () =>
       expect(await sw('Read web pages')).not.toBeDisabled(),
     );
-    expect(await sw('Read web pages')).toHaveAttribute('aria-checked', 'true');
+    expect(await sw('Read web pages')).toBeChecked();
   });
 
   it('says nothing changed when the write fails, and leaves the switch where it was', async () => {
@@ -327,7 +331,7 @@ describe('Other abilities', () => {
     // The operator's half: the cause is logged, not swallowed.
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('[agent-abilities]'));
     warn.mockRestore();
-    expect(await sw('Web search')).toHaveAttribute('aria-checked', 'true');
+    expect(await sw('Web search')).toBeChecked();
   });
 
   it('asks before turning Run code off, and does nothing on Cancel', async () => {
@@ -339,7 +343,7 @@ describe('Other abilities', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(setAbilityMock).not.toHaveBeenCalled();
-    expect(await sw('Run code')).toHaveAttribute('aria-checked', 'true');
+    expect(await sw('Run code')).toBeChecked();
   });
 
   it('turns Run code off once confirmed', async () => {
@@ -355,7 +359,7 @@ describe('Other abilities', () => {
       expect(setAbilityMock).toHaveBeenCalledWith('a-quill', 'runCode', false),
     );
     await waitFor(async () =>
-      expect(await sw('Run code')).toHaveAttribute('aria-checked', 'false'),
+      expect(await sw('Run code')).not.toBeChecked(),
     );
   });
 

@@ -20,9 +20,7 @@
  * actually true, and the retry appears only where retrying can work.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Button, Notice } from '@project-ax/ui';
-import { Field, FieldGroup } from '@/components/ui/field';
-import { Textarea } from '@/components/ui/textarea';
+import { Button, Notice, TextArea } from '@project-ax/ui';
 import { userFacingMessage } from '@/lib/http';
 import type { AgentMemoryRead } from '@/lib/workspace-api';
 
@@ -214,21 +212,19 @@ export function RulesEditor({
         No heading or helper line of its own: the settings page heads this
         section ("Instructions") and says what the box is for, once.
       */}
-      <FieldGroup>
-        <Field>
-          <Textarea
-        aria-label={`Instructions for ${agentName}`}
+      <TextArea
+        label={`Instructions for ${agentName}`}
+        hideLabel
+        code
+        rows={8}
         value={text}
         placeholder={RULES_PLACEHOLDER}
         disabled={onSave === undefined || state === 'saving'}
-        onChange={(e) => {
-          setText(e.target.value);
+        onChange={(value) => {
+          setText(value);
           setState('idle');
         }}
-        className="min-h-[180px] font-mono text-[12.5px] leading-relaxed"
       />
-        </Field>
-      </FieldGroup>
 
       {error !== null && <Notice tone="danger">{error}</Notice>}
 

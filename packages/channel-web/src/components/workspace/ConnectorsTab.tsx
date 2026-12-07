@@ -6,9 +6,8 @@ import {
   Link as LinkIcon,
   Terminal,
 } from 'lucide-react';
-import { AsyncState, Card, List, ListRow, Notice, Text } from '@project-ax/ui';
+import { AsyncState, Card, Fieldset, List, ListRow, Notice, Switch, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import { FieldSet } from '@/components/ui/field';
 import { ConfirmAction } from '@project-ax/ui';
 import {
   Collapsible,
@@ -23,7 +22,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Separator } from '@/components/ui/separator';
-import { Switch } from '@/components/ui/switch';
 import { useAgentAbilities } from '@/lib/agent-abilities';
 import type { AgentRailData, GrantRow } from '@/lib/workspace-api';
 import type { AgentAbility } from '@/lib/workspace-types';
@@ -158,15 +156,16 @@ export function ConnectorsTab({
   return (
     <>
       {connectors}
-      <FieldSet className="mt-8" aria-labelledby="agent-abilities-heading">
+      {/* Named by the heading's words; the heading stays, so the legend is for screen readers only. */}
+      <Fieldset legend={`What ${name} can do`} hideLegend>
         <div>
-          <h3 id="agent-abilities-heading" className="text-[15px] font-semibold">What {name} can do</h3>
+          <h3 className="text-[15px] font-semibold">What {name} can do</h3>
           <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
             Built-in abilities. Turn off anything {name} doesn't need. Fewer abilities means less that can go wrong.
           </p>
         </div>
         <OtherAbilities agentId={agentId} name={name} />
-      </FieldSet>
+      </Fieldset>
       <p className="mt-3 text-[12px] text-muted-foreground">
         Changes apply to {name} only.{' '}
         <Button
@@ -300,11 +299,12 @@ function OtherAbilities({ agentId, name }: { agentId: string; name: string }) {
                   <>
                     <Switch
                       id={id}
-                      aria-label={label}
+                      label={label}
+                      hideLabel
                       checked={on}
                       disabled={pending.has(ability)}
                       aria-describedby={descriptionId}
-                      onCheckedChange={(next) => {
+                      onChange={(next) => {
                         if (ability === 'runCode' && !next) {
                           setConfirmRunCodeOff(true);
                           return;

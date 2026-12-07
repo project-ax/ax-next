@@ -1,6 +1,19 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown } from 'lucide-react';
-import { AsyncState, Notice, Stack } from '@project-ax/ui';
+import { ChevronDown, Trash2 } from 'lucide-react';
+import {
+  AsyncState,
+  Button as AxButton,
+  Fieldset,
+  Form,
+  Grid,
+  Inline,
+  Notice,
+  RadioGroup,
+  Stack,
+  Text,
+  TextArea,
+  TextField,
+} from '@project-ax/ui';
 import {
   createConnector,
   patchConnector,
@@ -55,20 +68,6 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
-import {
-  Field,
-  FieldGroup,
-  FieldLabel,
-  FieldDescription,
-  FieldError,
-  FieldSet,
-  FieldTitle,
-  FieldContent,
-  FieldLegend,
-} from '@/components/ui/field';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import {
   Collapsible,
   CollapsibleContent,
@@ -115,8 +114,8 @@ function Disclosure({
           </span>
         </Button>
       </CollapsibleTrigger>
-      <CollapsibleContent>
-        <FieldGroup className="gap-4 pb-5 pt-1">{children}</FieldGroup>
+      <CollapsibleContent className="pb-5 pt-1">
+        <Stack>{children}</Stack>
       </CollapsibleContent>
     </Collapsible>
   );
@@ -194,6 +193,8 @@ export function RemoteMcpConnectorForm({
     | null
   >(null);
   const fieldId = (name: string) => `${id}-${name}`;
+  // The footer's submit sits outside the form (below the scroll area) and names it.
+  const formId = fieldId('form');
   const update = <K extends keyof typeof draft>(
     key: K,
     value: (typeof draft)[K],
@@ -682,62 +683,30 @@ export function RemoteMcpConnectorForm({
     label: string,
     placeholder?: string,
   ) => (
-    <Field data-invalid={Boolean(errors[name])}>
-      <FieldLabel htmlFor={fieldId(name)}>{label}</FieldLabel>
-      <Input
-        id={fieldId(name)}
-        value={draft[name]}
-        placeholder={placeholder}
-        onChange={(event) => update(name, event.target.value)}
-        aria-invalid={Boolean(errors[name])}
-        aria-describedby={errors[name] ? fieldId(`${name}-error`) : undefined}
-        autoComplete="off"
-        spellCheck={false}
-      />
-      {errors[name] && (
-        <FieldError id={fieldId(`${name}-error`)}>{errors[name]}</FieldError>
-      )}
-    </Field>
-  );
-
-  const clientSecretInput = (className?: string) => (
-    <Input
-      id={fieldId('client-secret')}
-      type="password"
-      placeholder={
-        reenterSecret
-          ? 'Enter the client secret'
-          : 'Enter only if the service requires it'
-      }
-      autoComplete="new-password"
-      className={className}
-      value={draft.clientSecret}
-      aria-invalid={Boolean(errors.clientSecret)}
-      aria-describedby={
-        errors.clientSecret ? fieldId('client-secret-error') : undefined
-      }
-      onChange={(event) => update('clientSecret', event.target.value)}
+    <TextField
+      id={fieldId(name)}
+      label={label}
+      value={draft[name]}
+      {...(placeholder !== undefined ? { placeholder } : {})}
+      onChange={(value) => update(name, value)}
+      error={errors[name]}
+      autoComplete="off"
+      spellCheck={false}
     />
   );
-  const removeClientSecretButton = (
-    <Button
-      type="button"
-      size="sm"
-      variant="ghost"
-      onClick={() => {
-        update('clientSecretRef', '');
-        update('clientSecret', '');
-        // Nothing is left to type again (TASK-887).
-        setErrors((current) => {
-          const next = { ...current };
-          delete next.clientSecret;
-          return next;
-        });
-      }}
-    >
-      Remove
-    </Button>
-  );
+
+  const removeClientSecret = () => {
+    update('clientSecretRef', '');
+    update('clientSecret', '');
+    // Nothing is left to type again (TASK-887).
+    setErrors((current) => {
+      const next = { ...current };
+      delete next.clientSecret;
+      return next;
+    });
+  };
+  // Required once this save clears the saved one and asks for it again (TASK-887).
+  const clientSecretLabel = reenterSecret ? 'Client secret' : 'Client secret (optional)';
 
   const signInDescription = useKey
     ? 'Add the key this server expects as a request header — usually Authorization, with a value like “Bearer <key>”.'
@@ -779,40 +748,33 @@ export function RemoteMcpConnectorForm({
                   : 'Connect AX to a remote MCP server.'}
           </DialogDescription>
         </DialogHeader>
-        <form
-          ref={formRef}
-          onSubmit={(event) => void submit(event)}
-          className="flex min-h-0 flex-1 flex-col"
-          aria-busy={saving}
-        >
-          <div className="max-h-[660px] min-h-0 overflow-y-auto overscroll-contain px-6">
-            <FieldSet disabled={saving} className="min-w-0 pb-6">
-              <FieldGroup>
+        {/* The scroll area holds the form, and the footer sits outside it (its submit names the form), so the area
+            can shrink inside the dialog's height and the footer stays in view. */}
+        <div className="max-h-[660px] min-h-0 overflow-y-auto overscroll-contain px-6">
+          <Form id={formId} ref={formRef} onSubmit={(event) => void submit(event)}>
+            <Fieldset legend="Connector details" hideLegend disabled={saving}>
+              <Stack>
                 {!created && (
                 <>
                 {prefill && <RequestLeftOutNotice items={prefill.leftOut ?? []} />}
-                <FieldGroup>
+                <Stack>
                   {textField('name', 'Name', 'e.g. Linear')}
                   {textField('url', 'Server URL', 'https://example.com/mcp')}
                   {prefill && (
-                    <Field>
-                      <FieldLabel htmlFor={fieldId('usage-note')}>
-                        How to use it
-                      </FieldLabel>
-                      <Textarea
-                        id={fieldId('usage-note')}
-                        rows={3}
-                        value={usageNote}
-                        onChange={(event) => setUsageNote(event.target.value)}
-                      />
-                      <FieldDescription>
-                        {fromDirectory
+                    <TextArea
+                      id={fieldId('usage-note')}
+                      label="How to use it"
+                      rows={3}
+                      value={usageNote}
+                      onChange={setUsageNote}
+                      description={
+                        fromDirectory
                           ? 'Every assistant that uses this connector reads this note. The listing’s publisher wrote it, so rewrite it in your own words.'
-                          : 'Every assistant that uses this connector reads this note.'}
-                      </FieldDescription>
-                    </Field>
+                          : 'Every assistant that uses this connector reads this note.'
+                      }
+                    />
                   )}
-                </FieldGroup>
+                </Stack>
                 {(addressChanged || retargeted) && (
                   // TASK-790 / TASK-887 — what Save costs (permissions reset,
                   // everyone signed out). A warning: it is about loss.
@@ -863,8 +825,8 @@ export function RemoteMcpConnectorForm({
                 )}
                 {signInKnown && (
                   <>
-                    <Field className="gap-2">
-                      <FieldTitle>
+                    <Stack gap="sm">
+                      <Text role="body-strong">
                         {signIn === 'oauth'
                           ? 'Sign-in: OAuth'
                           : useKey
@@ -872,9 +834,9 @@ export function RemoteMcpConnectorForm({
                             : discovered?.auth === 'other'
                             ? 'Sign-in: request header'
                             : 'Sign-in: none'}
-                      </FieldTitle>
+                      </Text>
                       {signInDescription && (
-                        <FieldDescription>{signInDescription}</FieldDescription>
+                        <Text role="caption">{signInDescription}</Text>
                       )}
                       {discovered?.auth === 'other' && (
                         <Notice tone="info">
@@ -886,8 +848,7 @@ export function RemoteMcpConnectorForm({
                       {signIn === 'oauth' &&
                         discovered &&
                         automaticMethod && (
-                          // Field stretches direct children; the wrapper keeps
-                          // the link at its natural width, left-aligned.
+                          // The wrapper keeps the link at its natural width, left-aligned.
                           <div>
                           <Button
                             type="button"
@@ -907,69 +868,34 @@ export function RemoteMcpConnectorForm({
                           </Button>
                           </div>
                         )}
-                    </Field>
+                    </Stack>
                     {offersOAuth && (
-                      <FieldSet>
-                        <FieldLegend variant="label" className="sr-only">
-                          How people sign in
-                        </FieldLegend>
-                        <RadioGroup
-                          value={useKey ? 'key' : 'oauth'}
-                          onValueChange={chooseSignIn}
-                        >
-                          <Field orientation="horizontal">
-                            <RadioGroupItem
-                              value="oauth"
-                              id={fieldId('sign-in-oauth')}
-                            />
-                            <FieldContent>
-                              <FieldLabel htmlFor={fieldId('sign-in-oauth')}>
-                                Each agent signs in (OAuth)
-                              </FieldLabel>
-                            </FieldContent>
-                          </Field>
-                          <Field orientation="horizontal">
-                            <RadioGroupItem
-                              value="key"
-                              id={fieldId('sign-in-key')}
-                            />
-                            <FieldContent>
-                              <FieldLabel htmlFor={fieldId('sign-in-key')}>
-                                API key in a request header
-                              </FieldLabel>
-                            </FieldContent>
-                          </Field>
-                        </RadioGroup>
-                      </FieldSet>
+                      <RadioGroup
+                        label="How people sign in"
+                        hideLabel
+                        value={useKey ? 'key' : 'oauth'}
+                        onChange={chooseSignIn}
+                        options={[
+                          { value: 'oauth', label: 'Each agent signs in (OAuth)' },
+                          { value: 'key', label: 'API key in a request header' },
+                        ]}
+                      />
                     )}
                     {signIn === 'oauth' && registration === 'custom' && (
-                      <FieldGroup className="gap-4">
+                      <Stack>
                           {textField('clientId', 'Client ID')}
-                          <Field data-invalid={Boolean(errors.clientSecret)}>
-                            <FieldLabel htmlFor={fieldId('client-secret')}>
-                              Client secret
-                              {/* Required once this save clears the saved one
-                                  and asks for it again (TASK-887). */}
-                              {!reenterSecret && (
-                                <>
-                                  {' '}
-                                  <span className="font-normal text-muted-foreground">
-                                    (optional)
-                                  </span>
-                                </>
-                              )}
-                            </FieldLabel>
-                            {/* A typed secret is never hidden behind "Saved
-                                securely": Save would write it unseen. */}
-                            {draft.clientSecretRef &&
-                            !editingClientSecret &&
-                            !clientSecretMissing &&
-                            !reenterSecret &&
-                            !draft.clientSecret ? (
-                              <div className="flex min-h-10 flex-wrap items-center gap-2">
-                                <span className="flex-1 text-sm text-muted-foreground">
-                                  Saved securely
-                                </span>
+                          {/* A typed secret is never hidden behind "Saved
+                              securely": Save would write it unseen. */}
+                          {draft.clientSecretRef &&
+                          !editingClientSecret &&
+                          !clientSecretMissing &&
+                          !reenterSecret &&
+                          !draft.clientSecret ? (
+                            <Stack gap="xs">
+                              {/* No box to name while the secret is saved: the heading is text. */}
+                              <Text role="body-strong">{clientSecretLabel}</Text>
+                              <Inline wrap>
+                                <Text role="meta" inline>Saved securely</Text>
                                 <Button
                                   type="button"
                                   size="sm"
@@ -978,37 +904,45 @@ export function RemoteMcpConnectorForm({
                                 >
                                   Replace
                                 </Button>
-                                {removeClientSecretButton}
-                              </div>
-                            ) : reenterSecret ? (
+                                <Button type="button" size="sm" variant="ghost" onClick={removeClientSecret}>
+                                  Remove
+                                </Button>
+                              </Inline>
+                            </Stack>
+                          ) : (
+                            <TextField
+                              id={fieldId('client-secret')}
+                              label={clientSecretLabel}
+                              type="password"
+                              placeholder={
+                                reenterSecret
+                                  ? 'Enter the client secret'
+                                  : 'Enter only if the service requires it'
+                              }
+                              autoComplete="new-password"
+                              value={draft.clientSecret}
+                              onChange={(value) => update('clientSecret', value)}
+                              error={errors.clientSecret}
+                              // SIGNINS-7 — the connector names a secret the
+                              // workspace doesn't have, so sign-ins fail
+                              // until it's entered again.
+                              description={
+                                clientSecretMissing &&
+                                draft.clientId.trim() !== '' &&
+                                draft.clientSecretRef !== '' &&
+                                !errors.clientSecret
+                                  ? 'The client secret is missing. Enter it again so agents can sign in.'
+                                  : undefined
+                              }
                               // TASK-887 — this save clears the saved secret: type
                               // it again, or remove it.
-                              <div className="flex items-center gap-2">
-                                {clientSecretInput('min-w-0 flex-1')}
-                                {removeClientSecretButton}
-                              </div>
-                            ) : (
-                              clientSecretInput()
-                            )}
-                            {clientSecretMissing &&
-                              draft.clientId.trim() !== '' &&
-                              draft.clientSecretRef !== '' &&
-                              !errors.clientSecret && (
-                                // SIGNINS-7 — the connector names a secret the
-                                // workspace doesn't have, so sign-ins fail
-                                // until it's entered again.
-                                <FieldDescription data-testid="client-secret-missing">
-                                  The client secret is missing. Enter it again so agents can sign in.
-                                </FieldDescription>
-                              )}
-                            {errors.clientSecret && (
-                              <FieldError id={fieldId('client-secret-error')}>
-                                {errors.clientSecret}
-                              </FieldError>
-                            )}
-                          </Field>
-                          <Field className="gap-2">
-                            <FieldTitle>Redirect URL</FieldTitle>
+                              {...(reenterSecret
+                                ? { action: { label: 'Remove', icon: Trash2, onClick: removeClientSecret } }
+                                : {})}
+                            />
+                          )}
+                          <Stack gap="sm">
+                            <Text role="body-strong">Redirect URL</Text>
                             <div className="flex items-center gap-3">
                               <p className="min-w-0 flex-1 break-all text-xs leading-4 text-muted-foreground">
                                 {clientMetadata?.redirectUri ??
@@ -1031,58 +965,34 @@ export function RemoteMcpConnectorForm({
                                 {copied ? 'Copied' : 'Copy'}
                               </Button>
                             </div>
-                            <FieldDescription>
+                            <Text role="caption">
                               Register this URL with the service.
-                            </FieldDescription>
-                          </Field>
-                      </FieldGroup>
+                            </Text>
+                          </Stack>
+                      </Stack>
                     )}
                     {offerKeyModeChoice && (
-                      <FieldSet>
-                        <FieldLegend variant="label">Whose key</FieldLegend>
-                        <RadioGroup
-                          value={keyModeChoice}
-                          onValueChange={(value) =>
-                            setKeyModeChoice(
-                              value === 'workspace' ? 'workspace' : 'personal',
-                            )
-                          }
-                        >
-                          <Field orientation="horizontal">
-                            <RadioGroupItem
-                              value="workspace"
-                              id={fieldId('key-mode-workspace')}
-                            />
-                            <FieldContent>
-                              <FieldLabel htmlFor={fieldId('key-mode-workspace')}>
-                                One shared key for everyone
-                              </FieldLabel>
-                              <FieldDescription>
-                                You add the key once. Anyone can add this
-                                connector to their agent without a key.
-                              </FieldDescription>
-                            </FieldContent>
-                          </Field>
-                          <Field orientation="horizontal">
-                            <RadioGroupItem
-                              value="personal"
-                              id={fieldId('key-mode-personal')}
-                            />
-                            <FieldContent>
-                              <FieldLabel htmlFor={fieldId('key-mode-personal')}>
-                                Each agent adds its own key
-                              </FieldLabel>
-                            </FieldContent>
-                          </Field>
-                        </RadioGroup>
-                      </FieldSet>
+                      <RadioGroup
+                        label="Whose key"
+                        value={keyModeChoice}
+                        onChange={setKeyModeChoice}
+                        options={[
+                          {
+                            value: 'workspace',
+                            label: 'One shared key for everyone',
+                            description:
+                              'You add the key once. Anyone can add this connector to their agent without a key.',
+                          },
+                          { value: 'personal', label: 'Each agent adds its own key' },
+                        ]}
+                      />
                     )}
                     {connector && signIn !== 'oauth' && (
-                      <FieldDescription>
+                      <Text role="caption">
                         {keyMode === 'workspace'
                           ? 'Everyone uses one shared key. To change this, create a new connector.'
                           : 'Each agent adds its own key. To change this, create a new connector.'}
-                      </FieldDescription>
+                      </Text>
                     )}
                     <div>
                   <Disclosure
@@ -1096,173 +1006,137 @@ export function RemoteMcpConnectorForm({
                     onOpenChange={setHeadersOpen}
                   >
                     {keyMode === 'workspace' ? (
-                      <FieldDescription>
+                      <Text role="caption">
                         Sent with requests to this server. Values are hidden
                         after saving.
-                      </FieldDescription>
+                      </Text>
                     ) : (
                       <>
-                        <FieldDescription>
+                        <Text role="caption">
                           Sent with requests to this server.
-                        </FieldDescription>
-                        <FieldDescription>
+                        </Text>
+                        <Text role="caption">
                           Each agent adds its own value when it adds this
                           connector.
-                        </FieldDescription>
+                        </Text>
                       </>
                     )}
-                    {draft.headers.map((header, index) => (
-                      <FieldGroup key={header.slot} className="gap-3">
-                        <FieldGroup
-                          className={cn(
-                            'grid min-w-0 gap-3',
-                            keyMode === 'workspace' &&
-                              'sm:grid-cols-[minmax(0,190fr)_minmax(0,310fr)]',
-                          )}
-                        >
-                          <Field
-                            data-invalid={Boolean(
-                              errors[`name-${header.slot}`],
-                            )}
-                          >
-                            <FieldLabel
-                              htmlFor={fieldId(`name-${header.slot}`)}
-                            >
-                              Header name
-                              {draft.headers.length > 1 ? ` ${index + 1}` : ''}
-                            </FieldLabel>
-                            <Input
-                              id={fieldId(`name-${header.slot}`)}
-                              value={header.name}
-                              placeholder="X-API-Key"
-                              aria-invalid={Boolean(
-                                errors[`name-${header.slot}`],
-                              )}
-                              aria-describedby={
-                                errors[`name-${header.slot}`]
-                                  ? fieldId(`header-${header.slot}-error`)
-                                  : undefined
-                              }
-                              onChange={(event) =>
-                                update(
-                                  'headers',
-                                  draft.headers.map((h) =>
-                                    h.slot === header.slot
-                                      ? { ...h, name: event.target.value }
-                                      : h,
-                                  ),
-                                )
-                              }
-                              autoComplete="off"
-                              spellCheck={false}
-                            />
-                          </Field>
-                          {keyMode === 'workspace' && (
-                            <Field
-                              data-invalid={Boolean(
-                                errors[`value-${header.slot}`],
-                              )}
-                            >
-                              <FieldLabel
-                                htmlFor={fieldId(`value-${header.slot}`)}
-                              >
-                                Value
-                                {draft.headers.length > 1 ? ` ${index + 1}` : ''}
-                              </FieldLabel>
-                              {/* TASK-887 — a save that clears the shared key asks
-                                  for a saved value again. A typed value is never
-                                  hidden: Save would write it unseen. */}
-                              {header.saved && !reenterKeys && !header.value ? (
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  className="h-10 justify-between font-normal text-muted-foreground"
-                                  onClick={() =>
-                                    update(
-                                      'headers',
-                                      draft.headers.map((h) =>
-                                        h.slot === header.slot
-                                          ? { ...h, saved: false }
-                                          : h,
-                                      ),
-                                    )
-                                  }
-                                >
-                                  <span className="truncate">Saved securely</span>
-                                  <span>Replace</span>
-                                </Button>
-                              ) : (
-                                <Input
-                                  id={fieldId(`value-${header.slot}`)}
-                                  type="password"
-                                  value={header.value}
-                                  autoComplete="new-password"
-                                  aria-invalid={Boolean(
-                                    errors[`value-${header.slot}`],
-                                  )}
-                                  aria-describedby={
-                                    errors[`value-${header.slot}`]
-                                      ? fieldId(`header-${header.slot}-error`)
-                                      : undefined
-                                  }
-                                  onChange={(event) =>
-                                    update(
-                                      'headers',
-                                      draft.headers.map((h) =>
-                                        h.slot === header.slot
-                                          ? { ...h, value: event.target.value }
-                                          : h,
-                                      ),
-                                    )
-                                  }
-                                />
-                              )}
-                            </Field>
-                          )}
-                        </FieldGroup>
-                        {(errors[`name-${header.slot}`] ||
-                          errors[`value-${header.slot}`]) && (
-                          <FieldError
-                            id={fieldId(`header-${header.slot}-error`)}
-                          >
-                            {errors[`name-${header.slot}`] ||
-                              errors[`value-${header.slot}`]}
-                          </FieldError>
-                        )}
-                        <div className="flex flex-wrap gap-2">
-                          {index === draft.headers.length - 1 &&
-                            addHeaderButton}
+                    {draft.headers.map((header, index) => {
+                      const nameLabel = `Header name${draft.headers.length > 1 ? ` ${index + 1}` : ''}`;
+                      const valueLabel = `Value${draft.headers.length > 1 ? ` ${index + 1}` : ''}`;
+                      const headerName = (
+                        <TextField
+                          id={fieldId(`name-${header.slot}`)}
+                          label={nameLabel}
+                          value={header.name}
+                          placeholder="X-API-Key"
+                          error={errors[`name-${header.slot}`]}
+                          onChange={(value) =>
+                            update(
+                              'headers',
+                              draft.headers.map((h) =>
+                                h.slot === header.slot
+                                  ? { ...h, name: value }
+                                  : h,
+                              ),
+                            )
+                          }
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                      );
+                      // TASK-887 — a save that clears the shared key asks
+                      // for a saved value again. A typed value is never
+                      // hidden: Save would write it unseen.
+                      const headerValue = header.saved && !reenterKeys && !header.value ? (
+                        <Stack gap="xs">
+                          {/* No box to name while the value is saved: the heading is text. */}
+                          <Text role="body-strong">{valueLabel}</Text>
                           <Button
                             type="button"
-                            variant="ghost"
-                            aria-label={`Remove header ${index + 1}`}
+                            variant="outline"
+                            className="h-10 justify-between font-normal text-muted-foreground"
                             onClick={() =>
                               update(
                                 'headers',
-                                draft.headers.filter(
-                                  (h) => h.slot !== header.slot,
+                                draft.headers.map((h) =>
+                                  h.slot === header.slot
+                                    ? { ...h, saved: false }
+                                    : h,
                                 ),
                               )
                             }
                           >
-                            Remove header
+                            <span className="truncate">Saved securely</span>
+                            <span>Replace</span>
                           </Button>
-                        </div>
-                      </FieldGroup>
-                    ))}
+                        </Stack>
+                      ) : (
+                        <TextField
+                          id={fieldId(`value-${header.slot}`)}
+                          label={valueLabel}
+                          type="password"
+                          value={header.value}
+                          autoComplete="new-password"
+                          error={errors[`value-${header.slot}`]}
+                          onChange={(value) =>
+                            update(
+                              'headers',
+                              draft.headers.map((h) =>
+                                h.slot === header.slot
+                                  ? { ...h, value }
+                                  : h,
+                              ),
+                            )
+                          }
+                        />
+                      );
+                      return (
+                        <Stack key={header.slot} gap="sm">
+                          {keyMode === 'workspace' ? (
+                            <Grid columns={{ base: 1, md: 2 }} gap="sm">
+                              {headerName}
+                              {headerValue}
+                            </Grid>
+                          ) : (
+                            headerName
+                          )}
+                          <Inline wrap>
+                            {index === draft.headers.length - 1 &&
+                              addHeaderButton}
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              aria-label={`Remove header ${index + 1}`}
+                              onClick={() =>
+                                update(
+                                  'headers',
+                                  draft.headers.filter(
+                                    (h) => h.slot !== header.slot,
+                                  ),
+                                )
+                              }
+                            >
+                              Remove header
+                            </Button>
+                          </Inline>
+                        </Stack>
+                      );
+                    })}
                     {draft.headers.length === 0 && addHeaderButton}
                     {draft.headers.length === 0 && errors.keyHeader && (
-                      <FieldError id={fieldId('key-header-error')}>
-                        {errors.keyHeader}
-                      </FieldError>
+                      // Describes the Add header button (aria-describedby), which takes focus on a failed save.
+                      <Stack id={fieldId('key-header-error')}>
+                        <Notice tone="danger">{errors.keyHeader}</Notice>
+                      </Stack>
                     )}
                     {/* Only a shared key is typed here, so only then is there a
                         key to warn about. */}
                     {keyMode === 'workspace' && draft.headers.length > 0 && (
-                      <FieldDescription>
+                      <Text role="caption">
                         Only add a key with the permissions this assistant
                         needs.
-                      </FieldDescription>
+                      </Text>
                     )}
                     {keyMode === 'workspace' && draft.headers.length > 0 && (
                       <ConnectorAccessNotice kind="author" />
@@ -1313,42 +1187,37 @@ export function RemoteMcpConnectorForm({
                   )
                 )}
                 {errors.workspace && (
-                  <FieldError>{errors.workspace}</FieldError>
+                  <Notice tone="danger">{errors.workspace}</Notice>
                 )}
                 {saveError && (
                   <Notice tone="danger">{saveError}</Notice>
                 )}
-              </FieldGroup>
-            </FieldSet>
-          </div>
-          <div className="flex shrink-0 justify-end gap-2 px-6 pb-6 pt-4">
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-11 sm:h-10"
-              disabled={saving}
-              onClick={close}
-            >
-              {/* Step two: the connector already exists, so this only skips
-                  its tools (they ask first). "Cancel" would promise an undo, and the
-                  dialog's X is already named "Close". */}
-              {created ? 'Skip for now' : 'Cancel'}
-            </Button>
-            <Button
-              type="submit"
-              className="h-11 sm:h-10"
-              disabled={saving || (created ? toolsLoading : blocked)}
-            >
-              {saving
-                ? 'Saving…'
-                : connector
-                  ? 'Save changes'
-                  : created
-                    ? 'Save'
-                    : 'Add connector'}
-            </Button>
-          </div>
-        </form>
+              </Stack>
+            </Fieldset>
+          </Form>
+        </div>
+        {/* Not FormActions: step two's Cancel is "Skip for now". */}
+        <div className="flex shrink-0 justify-end gap-2 px-6 pb-6 pt-4">
+          <AxButton intent="quiet" disabled={saving} onClick={close}>
+            {/* Step two: the connector already exists, so this only skips
+                its tools (they ask first). "Cancel" would promise an undo, and the
+                dialog's X is already named "Close". */}
+            {created ? 'Skip for now' : 'Cancel'}
+          </AxButton>
+          <AxButton
+            intent="primary"
+            type="submit"
+            form={formId}
+            busy={saving}
+            disabled={created ? toolsLoading : blocked}
+          >
+            {connector
+              ? 'Save changes'
+              : created
+                ? 'Save'
+                : 'Add connector'}
+          </AxButton>
+        </div>
       </DialogContent>
     </Dialog>
   );

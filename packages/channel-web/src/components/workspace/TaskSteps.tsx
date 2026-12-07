@@ -92,11 +92,22 @@ import {
   RoutineStepTextSchema,
   type RoutineStepOp,
 } from '@ax/routines-contract';
-import { Button as AxButton, Card, IconButton, Menu, MenuGroup, MenuItem, Notice, Tooltip } from '@project-ax/ui';
+import {
+  Button as AxButton,
+  Card,
+  Checkbox,
+  Form,
+  IconButton,
+  Inline,
+  Menu,
+  MenuGroup,
+  MenuItem,
+  Notice,
+  Text,
+  TextField,
+  Tooltip,
+} from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, isSessionEnded, logRequestFailure } from '@/lib/http';
 import { registerNoticeTone, type AlertRegister } from '@/lib/read-register';
 import { cn } from '@/lib/utils';
@@ -220,8 +231,8 @@ type FocusTarget =
   | { to: 'add' };
 
 /** A ref that files a step's element under its id while it's mounted. */
-function fileUnder(map: Map<string, HTMLButtonElement>, id: string) {
-  return (el: HTMLButtonElement | null) => {
+function fileUnder<E extends HTMLElement>(map: Map<string, E>, id: string) {
+  return (el: E | null) => {
     if (el === null) map.delete(id);
     else map.set(id, el);
   };
@@ -270,7 +281,7 @@ export function TaskSteps({
   const section = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
-  const boxes = useRef(new Map<string, HTMLButtonElement>());
+  const boxes = useRef(new Map<string, HTMLInputElement>());
   const optionButtons = useRef(new Map<string, HTMLButtonElement>());
 
   // The step being reworded left the list (a re-read, or another change's
@@ -644,7 +655,7 @@ function StepRow({
   /** This step's own list change while it is out. An editor's change never marks a step. */
   sent: ListOp['op'] | null;
   editing: boolean;
-  boxRef: (el: HTMLButtonElement | null) => void;
+  boxRef: (el: HTMLInputElement | null) => void;
   optionsRef: (el: HTMLButtonElement | null) => void;
   onTick: (checked: boolean) => void;
   onEdit: () => void;
@@ -663,21 +674,20 @@ function StepRow({
       aria-busy={sent !== null || undefined}
       className={cn('flex min-w-0 items-start gap-2 text-[14px] leading-relaxed', sent !== null && 'opacity-60')}
     >
+      {/* Named by the step's text, hidden: the row shows that text beside it (or its editor). */}
       <Checkbox
         ref={boxRef}
-        className="mt-2"
+        label={step.text ?? STEP_CANT_SHOW}
+        hideLabel
         checked={step.done}
         disabled={busy && !boxSent}
-        aria-disabled={boxSent || undefined}
-        aria-labelledby={textId}
+        busy={boxSent}
         aria-describedby={step.byAgent ? byId : undefined}
-        onCheckedChange={(checked) => {
-          // Radix can also report 'indeterminate', which no step is.
-          if (typeof checked === 'boolean') onTick(checked);
-        }}
+        onChange={onTick}
       />
       <div className="flex min-w-0 flex-1 flex-col py-1.5">
-        {/* While the step is reworded its text stays, unseen, so its box keeps its name. */}
+        {/* While the step is reworded its editor takes the text's place. The text stays, unseen, for a screen
+            reader reading the row; the box is named by its own hidden label, not by this text. */}
         <AddedBy by={step.byAgent && !editing ? agentName : null}>
           <span
             id={textId}
@@ -687,11 +697,7 @@ function StepRow({
             {step.text ?? STEP_CANT_SHOW}
           </span>
         </AddedBy>
-        {step.byAgent && (
-          <span id={byId} className="sr-only">
-            {`added by ${agentName}`}
-          </span>
-        )}
+        {step.byAgent && <Text inline visuallyHidden id={byId}>{`added by ${agentName}`}</Text>}
         {children}
       </div>
       {!editing && (
@@ -790,55 +796,36 @@ function StepEditor({
   onSubmit: () => void;
   onCancel: () => void;
 }) {
-  const ids = useId();
-  const inputId = `${ids}-input`;
-  const noteId = `${ids}-note`;
-  const errorId = `${ids}-error`;
-  const describedBy = [note === null ? null : noteId, failure === null ? null : errorId]
-    .filter((id) => id !== null)
-    .join(' ');
-  const invalid = failure?.invalid === true ? true : undefined;
+  // A text the rule refuses is the field's own problem; a send that failed isn't the text's fault, so it is
+  // said as the field's error without marking it invalid.
   return (
-    <form
-      className="w-full"
-      onSubmit={(e) => {
-        e.preventDefault();
-        onSubmit();
-      }}
-    >
-      <FieldGroup className="gap-2">
-        <Field data-invalid={invalid} className="gap-1.5">
-          <FieldLabel htmlFor={inputId} className="sr-only">
-            {label}
-          </FieldLabel>
-          <Input
-            id={inputId}
-            ref={inputRef}
-            value={text}
-            maxLength={ROUTINE_STEP_TEXT_MAX_CHARS}
-            readOnly={busy}
-            aria-invalid={invalid}
-            aria-describedby={describedBy === '' ? undefined : describedBy}
-            onChange={(e) => onText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
-              e.preventDefault();
-              // `onCancel` does nothing while a change is out.
-              onCancel();
-            }}
-          />
-          {note !== null && <FieldDescription id={noteId}>{note}</FieldDescription>}
-          {failure !== null && <FieldError id={errorId}>{failure.line}</FieldError>}
-        </Field>
-        <Field orientation="horizontal" className="gap-2">
-          <AxButton type="submit" size="sm" intent="secondary" busy={sending} disabled={(busy && !sending) || !canSubmit}>
-            {submit}
-          </AxButton>
-          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
-            Cancel
-          </Button>
-        </Field>
-      </FieldGroup>
-    </form>
+    <Form onSubmit={onSubmit}>
+      <TextField
+        label={label}
+        hideLabel
+        ref={inputRef}
+        value={text}
+        maxLength={ROUTINE_STEP_TEXT_MAX_CHARS}
+        readOnly={busy}
+        description={note ?? undefined}
+        error={failure?.line}
+        invalid={failure?.invalid}
+        onChange={onText}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
+          e.preventDefault();
+          // `onCancel` does nothing while a change is out.
+          onCancel();
+        }}
+      />
+      <Inline gap="sm">
+        <AxButton type="submit" size="sm" intent="secondary" busy={sending} disabled={(busy && !sending) || !canSubmit}>
+          {submit}
+        </AxButton>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+      </Inline>
+    </Form>
   );
 }

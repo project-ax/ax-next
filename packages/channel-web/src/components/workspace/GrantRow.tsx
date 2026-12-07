@@ -35,8 +35,6 @@
  */
 import { useRef, useState, type ReactElement } from 'react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import {
   RESOLUTION_FOCUS_RING,
@@ -84,7 +82,7 @@ import { accountOrSkillDestination, connectorServiceOf } from '@/lib/grant-desti
 import { slotAccount } from '@/lib/grant-shape';
 import { humanizeId, humanizeSlotLabel } from '@/lib/humanize';
 import { HttpError, httpFetch, userFacingMessage } from '@/lib/http';
-import { ListRow, Notice, toast, StatusBadge } from '@project-ax/ui';
+import { ListRow, Notice, toast, StatusBadge, TextField } from '@project-ax/ui';
 import { cn } from '@/lib/utils';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { WorkspaceGrant } from '@/lib/workspace-grant-store';
@@ -627,18 +625,15 @@ export function GrantRow({
             </span>
           </div>
         ) : (
-          <div key={s.slot} className="mt-3 grid max-w-[420px] gap-1.5">
-            <Label htmlFor={`grant-cred-${grant.key}-${s.slot}`}>
-              {humanizeSlotLabel(s.slot, account)}
-            </Label>
-            <p className="text-xs text-muted-foreground">{KEY_SAFETY}</p>
-            <Input
-              id={`grant-cred-${grant.key}-${s.slot}`}
+          <div key={s.slot} className="mt-3 max-w-[420px]">
+            {/* Where the key goes, said under the field and read as its description. */}
+            <TextField
+              label={humanizeSlotLabel(s.slot, account)}
+              description={KEY_SAFETY}
               type="password"
               autoComplete="off"
               value={values[s.slot] ?? ''}
-              onChange={(e) => {
-                const value = e.target.value;
+              onChange={(value) => {
                 setValues((v) => ({ ...v, [s.slot]: value }));
                 // Written through immediately, not merely on unmount: an
                 // unmount from a tab switch or route change gives this

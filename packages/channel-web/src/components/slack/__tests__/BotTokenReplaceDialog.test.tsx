@@ -141,6 +141,12 @@ describe('BotTokenReplaceDialog', () => {
     expect(field).toHaveAttribute('type', 'password');
     expect(field).toHaveAttribute('id', 'slack-bot-replace-refresh-token');
     expect(field).toHaveAttribute('autocomplete', 'off');
+    // A password field invites a password manager to save what's pasted: 1Password, LastPass and Bitwarden each skip a
+    // field marked this way.
+    expect(field).toHaveAttribute('data-1p-ignore');
+    expect(field).toHaveAttribute('data-lpignore', 'true');
+    expect(field).toHaveAttribute('data-bwignore');
+    expect(field).toHaveAttribute('spellcheck', 'false');
     expect(field).not.toHaveAttribute('value');
     expect(field).toHaveAccessibleDescription('Starts with xoxe-');
     expect(within(dialog).getAllByLabelText(/token/i)).toHaveLength(1);
@@ -180,8 +186,8 @@ describe('BotTokenReplaceDialog', () => {
     const dialog = openDialog();
     within(dialog).getByRole('button', { name: 'Cancel' }).focus();
     pasteAndSubmit(dialog);
-    const error = await within(dialog).findByText(FIELD_ERROR);
-    expect(error.closest('[data-slot="field-error"]')).not.toBeNull();
+    const error = await within(dialog).findByRole('alert');
+    expect(error).toHaveTextContent(FIELD_ERROR);
     const field = tokenInput(dialog);
     expect(field).toHaveAttribute('aria-invalid', 'true');
     expect(field).toHaveAccessibleDescription(expect.stringContaining(FIELD_ERROR));

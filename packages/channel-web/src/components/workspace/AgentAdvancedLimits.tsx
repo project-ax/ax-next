@@ -12,11 +12,9 @@
  */
 import { useEffect, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { AsyncState, Notice } from '@project-ax/ui';
+import { AsyncState, Notice, Stack, TextField } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
 import { getAdminAgent, patchAgent, type RunnerSize } from '@/lib/admin';
 
 type Key = 'turn' | 'idle' | 'cpu' | 'mem';
@@ -117,10 +115,10 @@ function Limits({ agentId, agentName }: { agentId: string; agentName: string }) 
   }
   if (form === null) return <AsyncState status="loading" skeleton="lines" loadingLabel="Loading limits" />;
 
-  const set = (k: Key) => (e: React.ChangeEvent<HTMLInputElement>) => {
+  const set = (k: Key) => (value: string) => {
     setSaved(false);
     setDirty(new Set(dirty).add(k));
-    setForm({ ...form, [k]: e.target.value });
+    setForm({ ...form, [k]: value });
   };
 
   // Only what the person edited goes out, so an untouched value can't move
@@ -170,29 +168,35 @@ function Limits({ agentId, agentName }: { agentId: string; agentName: string }) 
     }
   };
 
-  const num = (id: string, label: string, k: Key, description: string, extra: { min: number; step?: string }) => (
-    <Field>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Input id={id} type="number" min={extra.min} step={extra.step} inputMode="decimal" placeholder="Default" value={form[k]} onChange={set(k)} />
-      <FieldDescription>{description}</FieldDescription>
-    </Field>
+  const num = (label: string, k: Key, description: string, extra: { min: number; step?: string }) => (
+    <TextField
+      label={label}
+      description={description}
+      type="number"
+      min={extra.min}
+      {...(extra.step !== undefined ? { step: extra.step } : {})}
+      inputMode="decimal"
+      placeholder="Default"
+      value={form[k]}
+      onChange={set(k)}
+    />
   );
 
   return (
-    <FieldGroup>
+    <Stack>
       <p className="text-[12.5px] text-muted-foreground">
         Most agents never need these. Leave a box empty and we'll use the workspace default.
       </p>
-      {num('adv-turn', 'Longest one reply can run (minutes)', 'turn',
+      {num('Longest one reply can run (minutes)', 'turn',
         `Raise this if ${agentName} runs long tests and gets cut off. Your admin sets a ceiling. Go over it and we'll use the ceiling.`, { min: 1 })}
-      {num('adv-idle', 'Stays warm between messages (minutes)', 'idle',
+      {num('Stays warm between messages (minutes)', 'idle',
         "While it's warm, files and running programs are still there for the next message. A longer time uses more of the workspace's resources.", { min: 1 })}
       <h3 className="mt-2 text-[13px] font-semibold">Workspace size</h3>
       <p className="text-[12.5px] text-muted-foreground">
         We can't show your admin's ceiling here. If you go over it, we'll use the ceiling.
       </p>
-      {num('adv-cpu', 'Processor (cores)', 'cpu', 'More cores make builds and tests faster.', { min: 0, step: '0.1' })}
-      {num('adv-mem', 'Memory (GB)', 'mem', 'Raise this if tests crash with out-of-memory errors.', { min: 0, step: '0.5' })}
+      {num('Processor (cores)', 'cpu', 'More cores make builds and tests faster.', { min: 0, step: '0.1' })}
+      {num('Memory (GB)', 'mem', 'Raise this if tests crash with out-of-memory errors.', { min: 0, step: '0.5' })}
       {error !== null && <Notice tone="danger">{error}</Notice>}
       <div className="flex items-center gap-3">
         <Button type="button" onClick={() => void save()} disabled={busy}>
@@ -200,6 +204,6 @@ function Limits({ agentId, agentName }: { agentId: string; agentName: string }) 
         </Button>
         {saved && <span role="status" className="text-[12.5px] text-muted-foreground">Saved.</span>}
       </div>
-    </FieldGroup>
+    </Stack>
   );
 }

@@ -147,6 +147,8 @@ describe('NewAgentCard — the name field', () => {
     const input = nameField() as HTMLInputElement;
     expect(input.placeholder).toBe('e.g. Juniper');
     expect(screen.getByText('You can change it later.')).toBeTruthy();
+    // The hint describes the field, so a screen reader says it on focus.
+    expect(input).toHaveAccessibleDescription('You can change it later.');
   });
 
   it('focuses the field on open', () => {

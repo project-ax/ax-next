@@ -179,7 +179,8 @@ describe('TaskSteps: what it shows (TASK-948)', () => {
   it('draws a step’s text as text: no markup, no markdown, and no attribute built from it', () => {
     renderSteps(STEPS);
     const section = screen.getByRole('region', { name: /^Steps/ });
-    expect(within(section).getByText(HOSTILE)).toBeInTheDocument();
+    // Twice: the text the row shows, and the box's hidden label that names it.
+    expect(within(section).getAllByText(HOSTILE)).toHaveLength(2);
     expect(section.querySelector('img')).toBeNull();
     expect(section.querySelector('strong')).toBeNull();
     expect(section.querySelector('em')).toBeNull();
@@ -888,6 +889,7 @@ describe('TaskSteps: when a change fails (TASK-949)', () => {
     expect((await within(form).findByRole('alert')).textContent).toBe(line);
     expect(newInput()).toHaveValue('Update the sitemap');
     expect(newInput()).not.toHaveAttribute('aria-invalid');
+    expect(newInput()).toHaveAccessibleDescription(expect.stringContaining(line));
   });
 
   it('a failed edit says so in its editor and keeps the text, with focus back in it', async () => {

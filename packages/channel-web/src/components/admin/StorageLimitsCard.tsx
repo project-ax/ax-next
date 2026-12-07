@@ -10,16 +10,7 @@
  * `limits === null` means "still loading": the card keeps its place and shows
  * skeletons, so the page does not jump when the numbers arrive.
  */
-import { useState, type FormEvent } from 'react';
-import { Button } from '@/components/ui/button';
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-  FieldLabel,
-} from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
+import { useState } from 'react';
 import {
   STORAGE_LIMIT_BOUNDS,
   putStorageLimits,
@@ -31,7 +22,7 @@ import {
   failureMessage,
   formatMb,
 } from '@/lib/storage-copy';
-import { AsyncState, Card, Heading, Inline, Notice, Stack, Text, toast } from '@project-ax/ui';
+import { AsyncState, Card, Form, FormActions, Heading, Notice, Stack, Text, TextField, toast } from '@project-ax/ui';
 
 const LIMIT = STORAGE_LIMIT_BOUNDS.limitMb;
 const WARN = STORAGE_LIMIT_BOUNDS.warnPercent;
@@ -87,8 +78,7 @@ export function StorageLimitsCard({ limits, onSaved }: StorageLimitsCardProps) {
     setDraft({ limit: limitValue, warn: warnValue, ...patch });
   };
 
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
+  const save = async () => {
     // Enter can submit even while the button is off; the same guard applies.
     if (limits === null || limit === null || warn === null || !changed || saving) return;
     setSaving(true);
@@ -118,7 +108,7 @@ export function StorageLimitsCard({ limits, onSaved }: StorageLimitsCardProps) {
   };
 
   return (
-    <form onSubmit={(e) => void save(e)} noValidate>
+    <Form onSubmit={() => void save()} noValidate>
       <Card>
         <Stack gap="lg">
         <Stack gap="xs">
@@ -129,87 +119,52 @@ export function StorageLimitsCard({ limits, onSaved }: StorageLimitsCardProps) {
           {limits === null ? (
             <AsyncState status="loading" skeleton="rows" loadingLabel="Loading storage limits" />
           ) : (
-            <FieldGroup>
-              <Field className="max-w-sm" data-invalid={limitInvalid || undefined}>
-                <FieldLabel htmlFor="storage-limit-mb">Limit per person (MB)</FieldLabel>
-                <Input
+            <Stack gap="md">
+              <Stack gap="xs">
+                <TextField
                   id="storage-limit-mb"
+                  label="Limit per person (MB)"
                   type="number"
                   inputMode="numeric"
                   min={LIMIT.min}
                   max={LIMIT.max}
                   step="1"
                   value={limitValue}
-                  onChange={(e) => edit({ limit: e.target.value })}
-                  aria-invalid={limitInvalid || undefined}
-                  aria-describedby={
-                    [
-                      'storage-limit-mb-help',
-                      limit !== null ? 'storage-limit-mb-size' : null,
-                      limitInvalid ? 'storage-limit-mb-error' : null,
-                    ]
-                      .filter((id) => id !== null)
-                      .join(' ')
-                  }
+                  onChange={(text) => edit({ limit: text })}
+                  description="This is the most a person can store. It counts their agents' files and their uploads together, and a team counts as one person. Changes apply right away."
+                  error={limitInvalid ? LIMIT_MB_INVALID : undefined}
+                  aria-describedby={limit !== null ? 'storage-limit-mb-size' : undefined}
                 />
-                <FieldDescription id="storage-limit-mb-help">
-                  This is the most a person can store. It counts their agents'
-                  files and their uploads together, and a team counts as one
-                  person. Changes apply right away.
-                </FieldDescription>
+                {/* The MB box is awkward for big numbers; say what it comes to. */}
                 {limit !== null && (
-                  <FieldDescription id="storage-limit-mb-size">
+                  <Text role="caption" id="storage-limit-mb-size">
                     {`That's ${formatMb(limit)} per person.`}
-                  </FieldDescription>
+                  </Text>
                 )}
-                {limitInvalid && (
-                  <FieldError id="storage-limit-mb-error">{LIMIT_MB_INVALID}</FieldError>
-                )}
-              </Field>
+              </Stack>
 
-              <Field className="max-w-sm" data-invalid={warnInvalid || undefined}>
-                <FieldLabel htmlFor="storage-warn-percent">
-                  Show the "getting full" notice at (%)
-                </FieldLabel>
-                <Input
-                  id="storage-warn-percent"
-                  type="number"
-                  inputMode="numeric"
-                  min={WARN.min}
-                  max={WARN.max}
-                  step="1"
-                  value={warnValue}
-                  onChange={(e) => edit({ warn: e.target.value })}
-                  aria-invalid={warnInvalid || undefined}
-                  aria-describedby={
-                    warnInvalid
-                      ? 'storage-warn-percent-help storage-warn-percent-error'
-                      : 'storage-warn-percent-help'
-                  }
-                />
-                <FieldDescription id="storage-warn-percent-help">
-                  Once someone has used this much of their limit, they see a
-                  notice that they're getting close.
-                </FieldDescription>
-                {warnInvalid && (
-                  <FieldError id="storage-warn-percent-error">
-                    {WARN_PERCENT_INVALID}
-                  </FieldError>
-                )}
-              </Field>
-            </FieldGroup>
+              <TextField
+                id="storage-warn-percent"
+                label={'Show the "getting full" notice at (%)'}
+                type="number"
+                inputMode="numeric"
+                min={WARN.min}
+                max={WARN.max}
+                step="1"
+                value={warnValue}
+                onChange={(text) => edit({ warn: text })}
+                description="Once someone has used this much of their limit, they see a notice that they're getting close."
+                error={warnInvalid ? WARN_PERCENT_INVALID : undefined}
+              />
+            </Stack>
           )}
           {saveError !== null && (
             <Notice tone="danger">{saveError}</Notice>
           )}
         </Stack>
-        <Inline gap="sm">
-          <Button type="submit" disabled={!changed || saving}>
-            {saving ? 'Saving…' : 'Save limits'}
-          </Button>
-        </Inline>
+        <FormActions submitLabel="Save limits" busy={saving} disabled={!changed} />
       </Stack>
       </Card>
-    </form>
+    </Form>
   );
 }

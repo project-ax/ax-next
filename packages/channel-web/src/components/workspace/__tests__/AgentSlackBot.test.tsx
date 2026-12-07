@@ -514,7 +514,9 @@ describe('none', () => {
     const message = await screen.findByText(line);
     expect(message).toBeInTheDocument();
     expect(screen.getByLabelText('Bot name')).toHaveAttribute('aria-invalid', 'true');
-    expect(screen.getByLabelText('Bot name')).toHaveAttribute('aria-describedby', message.id);
+    // The field's own error: an alert, and the field's whole description.
+    expect(message.closest('[role="alert"]')).not.toBeNull();
+    expect(screen.getByLabelText('Bot name')).toHaveAccessibleDescription(line);
     expect(screen.queryByLabelText('Refresh token')).toBeNull();
     expect(screen.getByRole('button', { name: 'Add to Slack' })).toBeEnabled();
   });

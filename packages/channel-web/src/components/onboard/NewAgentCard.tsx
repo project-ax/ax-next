@@ -1,12 +1,5 @@
 import { useCallback, useLayoutEffect, useState, type FormEvent } from 'react';
-import { Button } from '@/components/ui/button';
-import {
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
+import { Form, FormActions, TextField } from '@project-ax/ui';
 import { SetupShell } from '../setup/SetupShell';
 
 export interface NewAgentCardProps {
@@ -53,7 +46,7 @@ const MAX_NAME_LENGTH = 128;
  * Because it is no longer a Radix dialog it does not get Escape for free. Add
  * mode restores it with a listener of its own; first run deliberately has none.
  *
- * shadcn primitives + semantic tokens only (invariant #6).
+ * Fields and actions come from `@project-ax/ui` (invariant #6).
  */
 export function NewAgentCard({
   mode,
@@ -103,32 +96,19 @@ export function NewAgentCard({
           : "First, let's create your personal AI assistant."
       }
     >
-      <form onSubmit={handleSubmit} className="flex flex-col gap-6">
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="new-agent-name">Agent name</FieldLabel>
-            <Input
-              id="new-agent-name"
-              autoFocus
-              placeholder="e.g. Juniper"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={MAX_NAME_LENGTH}
-            />
-            <FieldDescription>You can change it later.</FieldDescription>
-          </Field>
-        </FieldGroup>
-        <div className="flex justify-end gap-2">
-          {isAdd && (
-            <Button type="button" variant="outline" onClick={onCancel}>
-              Cancel
-            </Button>
-          )}
-          <Button type="submit" disabled={!valid}>
-            Create agent
-          </Button>
-        </div>
-      </form>
+      <Form onSubmit={handleSubmit}>
+        <TextField
+          id="new-agent-name"
+          label="Agent name"
+          description="You can change it later."
+          autoFocus
+          placeholder="e.g. Juniper"
+          value={name}
+          onChange={setName}
+          maxLength={MAX_NAME_LENGTH}
+        />
+        <FormActions submitLabel="Create agent" disabled={!valid} onCancel={isAdd ? onCancel : undefined} />
+      </Form>
     </SetupShell>
   );
 }

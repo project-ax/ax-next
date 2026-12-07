@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { RoutineEditor, DefaultRoutineEditor } from '../RoutineEditor';
 import { routineApi, RoutineApiError } from '@/lib/routines';
 import { routineFixture as row } from './routine-fixture';
@@ -30,6 +30,10 @@ beforeEach(() => {
 function fill(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
+// "Interval" also names a Schedule radio; the text box is the one to type in.
+function fillInterval(value: string) {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Interval' }), { target: { value } });
+}
 function edit() {
   render(
     <RoutineEditor
@@ -55,6 +59,19 @@ it('uses UTC when the browser reports an unusable default time zone', async () =
     expect(vi.mocked(routineApi.create).mock.calls[0]![0].definition.schedule).toMatchObject({ kind: 'cron', tz: 'UTC' });
   } finally { zone.mockRestore(); cleanup(); }
 });
+it('while it saves, Save keeps its name and says it is busy, and Cancel waits', async () => {
+  let finish!: (value: RoutineView) => void;
+  vi.mocked(routineApi.create).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+  const saved = vi.fn();
+  render(<RoutineEditor mode="create" agentId="a" agentName="Caveman" onSaved={saved} onCancel={vi.fn()} />);
+  fill('Name', 'Weekly report');
+  fill('What should Caveman do?', 'Prepare the weekly report.');
+  fireEvent.click(screen.getByRole('button', { name: 'Create routine' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Create routine' })).toHaveAttribute('aria-busy', 'true'));
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  finish(row);
+  await waitFor(() => expect(saved).toHaveBeenCalledWith(row));
+});
 describe('structured routine form', () => {
   describe('shared Tasks form (PR4)', () => {
     const KIND_NAMES = { 'stay-on-top': 'Stay on top', 'get-done': 'Get done', repeat: 'Repeat' } as const;
@@ -78,18 +95,18 @@ describe('structured routine form', () => {
       expect(screen.queryByRole('radio', { name: 'Custom schedule' })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'More options' }));
       expect(screen.getByRole('radio', { name: 'Custom schedule' })).toBeVisible();
-      fill('Interval', '14m');
+      fillInterval('14m');
       const start = screen.getByRole('button', { name: 'Start task' });
       expect(start).toBeEnabled();
       fireEvent.click(start);
       expect(await screen.findByText('Check-ins need to be at least 15 minutes apart.')).toBeVisible();
       expect(routineApi.create).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole('radio', { name: 'Repeat' }));
-      fill('Interval', '59s');
+      fillInterval('59s');
       fireEvent.click(start);
       expect(await screen.findByText(/at least a minute apart/)).toBeVisible();
       expect(routineApi.create).not.toHaveBeenCalled();
-      fill('Interval', '60s');
+      fillInterval('60s');
       fireEvent.click(start);
       await waitFor(() => expect(routineApi.create).toHaveBeenCalledTimes(1));
       expect(vi.mocked(routineApi.create).mock.calls[0]![0].definition.schedule).toStrictEqual({ kind: 'interval', every: '60s' });
@@ -146,8 +163,11 @@ describe('structured routine form', () => {
     it('keeps an empty selection editable but refuses its real submit with an accessible error', async () => {
       await hours();
       for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) fireEvent.click(screen.getByRole('button', { name: day }));
-      expect(screen.getByRole('group', { name: 'Active days' })).toHaveAttribute('aria-invalid', 'true');
-      expect(screen.getByText('Choose at least one active day.')).toBeVisible();
+      // The Fieldset names the days, and its error describes them; the day buttons' own group is invalid.
+      const days = screen.getByRole('group', { name: 'Active days' });
+      expect(days).toHaveAccessibleDescription(expect.stringContaining('Choose at least one active day.'));
+      expect(within(days).getByRole('group')).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByRole('alert')).toHaveTextContent('Choose at least one active day.');
       const save = screen.getByRole('button', { name: 'Save' });
       expect(save).toBeDisabled();
       fireEvent.submit(save.closest('form')!);
@@ -240,7 +260,7 @@ describe('structured routine form', () => {
     it('explains the check-in floor and blocks Save for a task under 15 minutes', async () => {
       edit();
       await screen.findByDisplayValue(row.name);
-      fill('Interval', '5m');
+      fillInterval('5m');
       expect(
         screen.getByText('Check-ins need to be at least 15 minutes apart.'),
       ).toBeVisible();
@@ -343,7 +363,7 @@ describe('structured routine form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Optional settings' }));
     fill('Silence token', '');
     fireEvent.click(screen.getByRole('switch', { name: 'Active hours' }));
-    fill('Interval', '2h');
+    fillInterval('2h');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(routineApi.update).toHaveBeenCalledWith({

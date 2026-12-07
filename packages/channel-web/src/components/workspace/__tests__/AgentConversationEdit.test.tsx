@@ -85,6 +85,20 @@ describe('Edit first keeps the approval boundary', () => {
     expect(approve).not.toHaveBeenCalled();
   });
 
+  it('keeps Ask for this version’s name while it asks, says it is busy, and asks once', async () => {
+    const dismiss = vi.fn(() => new Promise<void>(() => {}));
+    mount(false, dismiss);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit first' }));
+    const ask = screen.getByRole('button', { name: 'Ask for this version' });
+    fireEvent.click(ask);
+    await waitFor(() => expect(ask).toHaveAttribute('aria-busy', 'true'));
+    fireEvent.click(ask);
+    fireEvent.submit(ask.closest('form')!);
+    expect(dismiss).toHaveBeenCalledOnce();
+    // Cancel waits too, so the request isn't dismissed out from under itself.
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  });
+
   it('keeps the draft unchanged when the edit dialog is cancelled', () => {
     const { send, approve, dismiss } = mount();
     fireEvent.click(screen.getByRole('button', { name: 'Edit first' }));

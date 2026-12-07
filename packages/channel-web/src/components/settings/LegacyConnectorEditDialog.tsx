@@ -92,26 +92,30 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Field, FieldDescription, FieldGroup, FieldLabel, FieldTitle } from '@/components/ui/field';
-import { Textarea } from '@/components/ui/textarea';
-import { Switch } from '@/components/ui/switch';
-import { AsyncState, Card, Inline, InsetBlock, Notice, Stack, Text } from '@project-ax/ui';
+import {
+  AsyncState,
+  Card,
+  Combobox,
+  Fieldset,
+  Form,
+  FormActions,
+  Inline,
+  InsetBlock,
+  Notice,
+  RadioGroup,
+  Select,
+  Stack,
+  Switch,
+  Text,
+  TextArea,
+  TextField,
+} from '@project-ax/ui';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { RequestLeftOutNotice } from './RequestLeftOutNotice';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { discoverOAuthHosts } from '@/lib/connectors-oauth';
 import {
   OAUTH_CLIENT_SECRET_SLOT,
 } from '@/lib/connector-credential-slots';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import {
   Collapsible,
   CollapsibleContent,
@@ -229,6 +233,8 @@ function ServicesSection({
   const [pinning, setPinning] = useState(false);
   const needsGroup =
     profiles.length > 0 && form.composeProfile === null && services.length === 0;
+  // What the group picker shows; null while a group still has to be picked.
+  const chosenGroup = form.composeProfile ?? (needsGroup ? null : NO_PROFILE);
 
   // Look up the exact version of every image still written as a tag. Results
   // merge onto the LATEST form (never a stale snapshot), and only if no newer
@@ -311,23 +317,18 @@ function ServicesSection({
       </Stack>
       <Stack gap="md">
         {/* Compose paste → curated translate. */}
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="connector-compose">
-            Paste a docker-compose.yml (optional)
-          </Label>
-          <Textarea
+        <Stack gap="sm">
+          <TextArea
             id="connector-compose"
+            label="Paste a docker-compose.yml (optional)"
             rows={4}
-            className="font-mono text-xs"
+            code
             placeholder={'services:\n  db:\n    image: postgres@sha256:...\n    ports: ["5432:5432"]'}
             value={compose}
-            onChange={(e) => setCompose(e.target.value)}
+            onChange={setCompose}
+            description="We read it and pick out the services. We don’t run anything. Anything that can’t safely cross into the sandbox gets dropped, and we’ll tell you what."
           />
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs text-muted-foreground">
-              We read it and pick out the services. We don’t run anything. Anything that
-              can’t safely cross into the sandbox gets dropped, and we’ll tell you what.
-            </p>
+          <Inline justify="end">
             <Button
               type="button"
               variant="outline"
@@ -337,59 +338,46 @@ function ServicesSection({
             >
               Add services from this file
             </Button>
-          </div>
-        </div>
+          </Inline>
+        </Stack>
 
         {composeError && (
           <Notice tone="danger">{composeError}</Notice>
         )}
 
         {profiles.length > 0 && (
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="connector-compose-profile" className="text-xs">
-              Which set of services should we bring in?
-            </Label>
-            <Select
-              value={form.composeProfile ?? (needsGroup ? '' : NO_PROFILE)}
-              onValueChange={(v) => translate(v === NO_PROFILE ? null : v)}
-            >
-              <SelectTrigger id="connector-compose-profile">
-                <SelectValue placeholder="Choose a group…" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NO_PROFILE}>Services that aren’t in a group</SelectItem>
-                {profiles.map((p) => (
-                  <SelectItem key={p} value={p}>
-                    {p}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">
-              Your file puts some services into named groups (Compose calls them “profiles”). Choosing a different one replaces the list below.
-            </p>
-          </div>
+          // A pick re-reads the file: it replaces the services below (edits to them are lost) and pins again. So not a
+          // native select, which commits on ArrowDown while closed in some browsers: arrowing only highlights here,
+          // and picking the group already chosen does nothing.
+          <Combobox
+            id="connector-compose-profile"
+            label="Which set of services should we bring in?"
+            value={chosenGroup}
+            onChange={(v) => {
+              if (v !== chosenGroup) translate(v === NO_PROFILE ? null : v);
+            }}
+            placeholder="Choose a group…"
+            searchLabel="Search groups"
+            emptyText="No group matches."
+            options={[
+              { value: NO_PROFILE, label: 'Services that aren’t in a group' },
+              ...profiles.map((p) => ({ value: p, label: p })),
+            ]}
+            description="Your file puts some services into named groups (Compose calls them “profiles”). Choosing a different one replaces the list below."
+          />
         )}
 
         <InsetBlock>
-<Inline justify="between" align="start" gap="md">
-          <div className="flex flex-col gap-0.5">
-            <Label htmlFor="connector-services-on-demand" className="text-sm">
-              Start only when needed
-            </Label>
-            <p className="text-xs text-muted-foreground">
-              Off: they start with every sandbox (up to 8). On: they start together, only when the agent asks (up to 16).
-            </p>
-          </div>
           <Switch
             id="connector-services-on-demand"
+            label="Start only when needed"
+            description="Off: they start with every sandbox (up to 8). On: they start together, only when the agent asks (up to 16)."
             checked={form.servicesMode === 'on-demand'}
-            onCheckedChange={(on) =>
+            onChange={(on) =>
               setForm((f) => ({ ...f, servicesMode: on ? 'on-demand' : 'always' }))
             }
           />
-        </Inline>
-</InsetBlock>
+        </InsetBlock>
 
         {needsGroup && (
           <Notice tone="info" title="Pick a group to bring in services">
@@ -536,79 +524,52 @@ function ServicesSection({
                   <X className="h-3.5 w-3.5" />
                 </Button>
               </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor={`svc-name-${i}`} className="text-xs">
-                  Name
-                </Label>
-                <Input
-                  id={`svc-name-${i}`}
-                  type="text"
-                  className="font-mono"
-                  placeholder="e.g. db"
-                  value={svc.name}
-                  onChange={(e) => updateService(i, { name: e.target.value })}
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor={`svc-image-${i}`} className="text-xs">
-                  Image (exact version)
-                </Label>
-                <Input
-                  id={`svc-image-${i}`}
-                  type="text"
-                  className="font-mono"
-                  placeholder="e.g. postgres@sha256:…"
-                  value={svc.image}
-                  onChange={(e) => updateService(i, { image: e.target.value })}
-                />
-                {svc.image.trim().length > 0 && !isDigestPinned(svc.image) && (
-                  <p className="text-xs text-destructive">
-                    This image needs an exact version. Pin it to an immutable digest (…@sha256:&lt;64 hex&gt;) —
-                    a floating tag can change under us.
-                  </p>
-                )}
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor={`svc-ports-${i}`} className="text-xs">
-                  Ports (comma-separated)
-                </Label>
-                <Input
-                  id={`svc-ports-${i}`}
-                  type="text"
-                  className="font-mono"
-                  placeholder="e.g. 5432"
-                  value={portsToText(svc.ports)}
-                  onChange={(e) => updateService(i, { ports: textToPorts(e.target.value) })}
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor={`svc-env-${i}`} className="text-xs">
-                  Environment (one KEY=value per line)
-                </Label>
-                <Textarea
-                  id={`svc-env-${i}`}
-                  rows={2}
-                  className="font-mono text-xs"
-                  placeholder="POSTGRES_PASSWORD=…"
-                  value={envToText(svc.env)}
-                  onChange={(e) => updateService(i, { env: textToEnv(e.target.value) })}
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor={`svc-paths-${i}`} className="text-xs">
-                  Writable paths (comma-separated, absolute)
-                </Label>
-                <Input
-                  id={`svc-paths-${i}`}
-                  type="text"
-                  className="font-mono"
-                  placeholder="/var/lib/postgresql/data"
-                  value={pathsToText(svc.writablePaths)}
-                  onChange={(e) =>
-                    updateService(i, { writablePaths: textToPaths(e.target.value) })
-                  }
-                />
-              </div>
+              <TextField
+                id={`svc-name-${i}`}
+                label="Name"
+                code
+                placeholder="e.g. db"
+                value={svc.name}
+                onChange={(v) => updateService(i, { name: v })}
+              />
+              <TextField
+                id={`svc-image-${i}`}
+                label="Image (exact version)"
+                code
+                placeholder="e.g. postgres@sha256:…"
+                value={svc.image}
+                onChange={(v) => updateService(i, { image: v })}
+                error={
+                  svc.image.trim().length > 0 && !isDigestPinned(svc.image)
+                    ? 'This image needs an exact version. Pin it to an immutable digest (…@sha256:<64 hex>) — a floating tag can change under us.'
+                    : undefined
+                }
+              />
+              <TextField
+                id={`svc-ports-${i}`}
+                label="Ports (comma-separated)"
+                code
+                placeholder="e.g. 5432"
+                value={portsToText(svc.ports)}
+                onChange={(v) => updateService(i, { ports: textToPorts(v) })}
+              />
+              <TextArea
+                id={`svc-env-${i}`}
+                label="Environment (one KEY=value per line)"
+                rows={2}
+                code
+                placeholder="POSTGRES_PASSWORD=…"
+                value={envToText(svc.env)}
+                onChange={(v) => updateService(i, { env: textToEnv(v) })}
+              />
+              <TextField
+                id={`svc-paths-${i}`}
+                label="Writable paths (comma-separated, absolute)"
+                code
+                placeholder="/var/lib/postgresql/data"
+                value={pathsToText(svc.writablePaths)}
+                onChange={(v) => updateService(i, { writablePaths: textToPaths(v) })}
+              />
             </Stack>
 </InsetBlock>
           ))
@@ -622,13 +583,13 @@ function ServicesSection({
             with the Compose paste above; these are just a running start. */}
         <InsetBlock>
 <Stack gap="sm">
-          <div className="flex flex-col gap-0.5">
-            <Label className="text-xs">Start from an example</Label>
-            <p className="text-xs text-muted-foreground">
+          <Stack gap="xs">
+            <Text role="body-strong">Start from an example</Text>
+            <Text role="caption">
               A couple of services we’ve proven on a real cluster — examples, not an
               exhaustive list. Each one already declares the writable paths it needs.
-            </p>
-          </div>
+            </Text>
+          </Stack>
           <div className="flex flex-wrap gap-2">
             {STARTER_SERVICE_EXAMPLES.map((ex) => (
               <Button
@@ -998,189 +959,114 @@ export function LegacyConnectorEditDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+        <Form onSubmit={(e) => void submit(e)}>
           {fromRequest && <RequestLeftOutNotice items={prefill?.leftOut ?? []} />}
           {/* Mechanism picker — leads the form, reshapes the fields below. */}
-          <div className="flex flex-col gap-2">
-            <Label>How it connects</Label>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              value={form.mechanism}
-              onValueChange={(v) => {
-                // Radix emits '' when the active item is re-clicked; keep the
-                // current mechanism (a mechanism is always required).
-                if (v) setForm((f) => ({ ...f, mechanism: v as Mechanism }));
-              }}
-              className="justify-start flex-wrap"
-            >
-              {MECHANISM_OPTIONS.map((m) => (
-                <ToggleGroupItem key={m.value} value={m.value} className="px-3">
-                  {m.label}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          </div>
+          <RadioGroup
+            label="How it connects"
+            appearance="segmented"
+            value={form.mechanism}
+            onChange={(mechanism) => setForm((f) => ({ ...f, mechanism }))}
+            options={MECHANISM_OPTIONS}
+          />
 
-          {/* Name */}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="connector-name">Service name</Label>
-            <Input
-              id="connector-name"
-              type="text"
-              placeholder="e.g. Google Drive, Salesforce"
-              value={form.name}
-              onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-              required
-            />
-          </div>
+          <TextField
+            id="connector-name"
+            label="Service name"
+            placeholder="e.g. Google Drive, Salesforce"
+            value={form.name}
+            onChange={(name) => setForm((f) => ({ ...f, name }))}
+            required
+          />
 
-          {/* Description */}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="connector-description">Description</Label>
-            <Input
-              id="connector-description"
-              type="text"
-              placeholder="What this connects to"
-              value={form.description}
-              onChange={(e) =>
-                setForm((f) => ({ ...f, description: e.target.value }))
-              }
-            />
-          </div>
+          <TextField
+            id="connector-description"
+            label="Description"
+            placeholder="What this connects to"
+            value={form.description}
+            onChange={(description) => setForm((f) => ({ ...f, description }))}
+          />
 
-          {/* Usage note */}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="connector-usage">How to use it</Label>
-            <Textarea
-              id="connector-usage"
-              rows={3}
-              placeholder="A short note the assistant reads so it knows how to drive this service."
-              value={form.usageNote}
-              onChange={(e) =>
-                setForm((f) => ({ ...f, usageNote: e.target.value }))
-              }
-            />
-          </div>
+          <TextArea
+            id="connector-usage"
+            label="How to use it"
+            rows={3}
+            placeholder="A short note the assistant reads so it knows how to drive this service."
+            value={form.usageNote}
+            onChange={(usageNote) => setForm((f) => ({ ...f, usageNote }))}
+          />
 
-          {/* Whose key (keyMode) */}
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="connector-keymode">Whose key</Label>
-            {/* TASK-827 — fixed once the connector exists; the server
-                refuses a change (400). */}
-            <Select
-              disabled={target !== 'new'}
-              value={form.keyMode}
-              onValueChange={(v) =>
-                setForm((f) => ({ ...f, keyMode: v as ConnectorKeyMode }))
-              }
-            >
-              <SelectTrigger id="connector-keymode">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="personal">
-                  Each agent adds its own key
-                </SelectItem>
-                <SelectItem value="workspace">
-                  One shared key for everyone
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            {target !== 'new' && (
-              <p className="text-sm text-muted-foreground">
-                To change whose key it uses, create a new connector.
-              </p>
-            )}
-          </div>
+          {/* Whose key (keyMode). TASK-827 — fixed once the connector exists; the server refuses a change (400). */}
+          <Select
+            id="connector-keymode"
+            label="Whose key"
+            disabled={target !== 'new'}
+            value={form.keyMode}
+            onChange={(v) => setForm((f) => ({ ...f, keyMode: v as ConnectorKeyMode }))}
+            options={[
+              { value: 'personal', label: 'Each agent adds its own key' },
+              { value: 'workspace', label: 'One shared key for everyone' },
+            ]}
+            description={target !== 'new' ? 'To change whose key it uses, create a new connector.' : undefined}
+          />
 
           {/* Per-mechanism fields. */}
           <div className="flex flex-col gap-4 border-t border-border pt-4">
             {form.mechanism === 'mcp' && (
-              <>
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="connector-url">URL</Label>
-                  <Input
-                    id="connector-url"
-                    type="text"
-                    placeholder="https://..."
-                    value={form.url}
-                    onChange={(e) =>
-                      setForm((f) => ({ ...f, url: e.target.value }))
-                    }
-                  />
-                </div>
-              </>
+              <TextField
+                id="connector-url"
+                label="URL"
+                placeholder="https://..."
+                value={form.url}
+                onChange={(url) => setForm((f) => ({ ...f, url }))}
+              />
             )}
 
             {form.mechanism === 'cli' && (
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="connector-package">Package</Label>
-                <p className="text-xs text-muted-foreground">
-                  A package from a public registry. The sandbox installs it on
-                  demand — its network reach is still limited to the allowed hosts
-                  below.
-                </p>
-                <div className="flex gap-2">
-                  <Select
-                    value={form.packageRegistry}
-                    onValueChange={(v) =>
-                      setForm((f) => ({
-                        ...f,
-                        packageRegistry: v as PackageRegistry,
-                      }))
-                    }
-                  >
-                    <SelectTrigger className="w-[110px]" aria-label="Package registry">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="npm">npm</SelectItem>
-                      <SelectItem value="pypi">pypi</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <Input
-                    id="connector-package"
-                    type="text"
-                    className="font-mono"
-                    placeholder="e.g. @org/cli or some-pkg"
-                    aria-label="Package name"
-                    value={form.packageName}
-                    onChange={(e) =>
-                      setForm((f) => ({ ...f, packageName: e.target.value }))
-                    }
-                  />
-                </div>
-              </div>
+              <Fieldset
+                legend="Package"
+                description="A package from a public registry. The sandbox installs it on demand — its network reach is still limited to the allowed hosts below."
+              >
+                <Select
+                  label="Package registry"
+                  hideLabel
+                  value={form.packageRegistry}
+                  onChange={(v) => setForm((f) => ({ ...f, packageRegistry: v as PackageRegistry }))}
+                  options={[
+                    { value: 'npm', label: 'npm' },
+                    { value: 'pypi', label: 'pypi' },
+                  ]}
+                />
+                <TextField
+                  id="connector-package"
+                  label="Package name"
+                  hideLabel
+                  code
+                  placeholder="e.g. @org/cli or some-pkg"
+                  value={form.packageName}
+                  onChange={(packageName) => setForm((f) => ({ ...f, packageName }))}
+                />
+              </Fieldset>
             )}
 
             {/* OAuth metadata and token endpoints can live on different hosts
                 than the MCP server. Keep their reach explicit and editable. */}
-            <FieldGroup>
-              <Field>
-                <FieldLabel htmlFor="connector-hosts">
-                  Allowed hosts (comma-separated)
-                </FieldLabel>
-                <Input
-                  id="connector-hosts"
-                  type="text"
-                  placeholder="e.g. api.stripe.com"
-                  value={form.allowedHosts}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, allowedHosts: e.target.value }))
-                  }
-                />
-                {form.mechanism === 'mcp' && (
-                  <FieldDescription>
-                    The server’s host is included automatically. OAuth hosts
-                    discovered below are added when you save. Enter any other
-                    hosts this connector needs here.
-                  </FieldDescription>
-                )}
-              </Field>
+            <Stack>
+              <TextField
+                id="connector-hosts"
+                label="Allowed hosts (comma-separated)"
+                placeholder="e.g. api.stripe.com"
+                value={form.allowedHosts}
+                onChange={(allowedHosts) => setForm((f) => ({ ...f, allowedHosts }))}
+                description={
+                  form.mechanism === 'mcp'
+                    ? 'The server’s host is included automatically. OAuth hosts discovered below are added when you save. Enter any other hosts this connector needs here.'
+                    : undefined
+                }
+              />
               {form.mechanism === 'mcp' && (
-                <Field>
-                  <FieldTitle>OAuth hosts from MCP metadata</FieldTitle>
+                <Stack gap="sm">
+                  <Text role="body-strong">OAuth hosts from MCP metadata</Text>
                   {/* No live wrapper: AsyncState and Notice carry their own live roles, and live regions must not nest. */}
                   {discoveringHosts ? (
                     <AsyncState status="loading" skeleton="lines" loadingLabel="Discovering OAuth hosts" />
@@ -1189,7 +1075,7 @@ export function LegacyConnectorEditDialog({
                       <ul className="flex flex-col gap-1 text-sm">
                         {discoveredHosts.map((host) => <li key={host} className="break-all">{host}</li>)}
                       </ul>
-                      <FieldDescription>These hosts will be included in the allowlist when you save.</FieldDescription>
+                      <Text role="caption">These hosts will be included in the allowlist when you save.</Text>
                     </>
                   ) : currentDiscovery?.status === 'error' ? (
                     <Notice
@@ -1199,16 +1085,16 @@ export function LegacyConnectorEditDialog({
                       Could not discover OAuth hosts. Check the URL, try again, or enter the hosts manually above.
                     </Notice>
                   ) : (
-                    <FieldDescription>Enter a public HTTPS MCP URL to discover its OAuth hosts.</FieldDescription>
+                    <Text role="caption">Enter a public HTTPS MCP URL to discover its OAuth hosts.</Text>
                   )}
-                </Field>
+                </Stack>
               )}
-            </FieldGroup>
+            </Stack>
 
             {/* Structured credential-slot rows. */}
             <div className="flex flex-col gap-3">
               <div className="flex items-center justify-between">
-                <Label>{secretsLabel(form)}</Label>
+                <Text role="body-strong">{secretsLabel(form)}</Text>
                 <Button type="button" variant="outline" size="sm" onClick={addSlot}>
                   {form.mechanism === 'direct-api' ? 'Add key' : 'Add secret'}
                 </Button>
@@ -1262,85 +1148,57 @@ export function LegacyConnectorEditDialog({
                       </div>
 
                       {/* Slot type toggle — api-key (default) or oauth. */}
-                      <div className="flex flex-col gap-1.5">
-                        <Label className="text-xs">Type</Label>
-                        <ToggleGroup
-                          type="single"
-                          variant="outline"
-                          value={row.kind}
-                          onValueChange={(v) => {
-                            if (v) updateSlot(i, { kind: v as 'api-key' | 'oauth' });
-                          }}
-                          className="justify-start"
-                        >
-                          <ToggleGroupItem value="api-key" className="px-3 text-xs">
-                            API key
-                          </ToggleGroupItem>
-                          <ToggleGroupItem value="oauth" className="px-3 text-xs">
-                            OAuth
-                          </ToggleGroupItem>
-                        </ToggleGroup>
-                      </div>
+                      <RadioGroup
+                        label="Type"
+                        appearance="segmented"
+                        value={row.kind}
+                        onChange={(kind) => updateSlot(i, { kind })}
+                        options={[
+                          { value: 'api-key', label: 'API key' },
+                          { value: 'oauth', label: 'OAuth' },
+                        ]}
+                      />
 
                       {row.kind === 'oauth' ? (
                         /* ---- OAuth slot fields ---- */
                         <>
-                          <div className="flex flex-col gap-1.5">
-                            <Label htmlFor={`slot-name-${i}`} className="text-xs">
-                              Machine name
-                            </Label>
-                            <Input
-                              id={`slot-name-${i}`}
-                              type="text"
-                              className="font-mono"
-                              placeholder="e.g. GITHUB_OAUTH"
-                              value={row.slot}
-                              onChange={(e) => updateSlot(i, { slot: e.target.value })}
-                            />
-                          </div>
+                          <TextField
+                            id={`slot-name-${i}`}
+                            label="Machine name"
+                            code
+                            placeholder="e.g. GITHUB_OAUTH"
+                            value={row.slot}
+                            onChange={(slot) => updateSlot(i, { slot })}
+                          />
 
                           {/* Server select */}
-                          <div className="flex flex-col gap-1.5">
-                            <Label htmlFor={`slot-server-${i}`} className="text-xs">
-                              MCP server
-                            </Label>
-                            {serverOptions.length === 0 ? (
-                              <p className="text-xs text-muted-foreground">
+                          {serverOptions.length === 0 ? (
+                            <Stack gap="xs">
+                              {/* No server to pick yet, so nothing for a label to name. */}
+                              <Text role="body-strong">MCP server</Text>
+                              <Text role="caption">
                                 Add an MCP server (http) above first — an OAuth slot
                                 authorizes against its URL.
-                              </p>
-                            ) : (
-                              <Select
-                                value={row.server ?? ''}
-                                onValueChange={(v) => updateSlot(i, { server: v })}
-                              >
-                                <SelectTrigger id={`slot-server-${i}`}>
-                                  <SelectValue placeholder="Pick a server" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {serverOptions.map((name) => (
-                                    <SelectItem key={name} value={name}>
-                                      {name}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            )}
-                          </div>
-
-                          {/* Scopes */}
-                          <div className="flex flex-col gap-1.5">
-                            <Label htmlFor={`slot-scopes-${i}`} className="text-xs">
-                              Scopes (comma-separated)
-                            </Label>
-                            <Input
-                              id={`slot-scopes-${i}`}
-                              type="text"
-                              placeholder="e.g. read, write"
-                              value={row.scopes ?? ''}
-                              onChange={(e) => updateSlot(i, { scopes: e.target.value })}
+                              </Text>
+                            </Stack>
+                          ) : (
+                            <Select
+                              id={`slot-server-${i}`}
+                              label="MCP server"
+                              value={row.server ?? ''}
+                              onChange={(server) => updateSlot(i, { server })}
+                              placeholder="Pick a server"
+                              options={serverOptions.map((name) => ({ value: name, label: name }))}
                             />
-                          </div>
+                          )}
+
+                          <TextField
+                            id={`slot-scopes-${i}`}
+                            label="Scopes (comma-separated)"
+                            placeholder="e.g. read, write"
+                            value={row.scopes ?? ''}
+                            onChange={(scopes) => updateSlot(i, { scopes })}
+                          />
 
                           {/* Advanced — pinned client id/secret (optional, DCR preferred). */}
                           <Collapsible>
@@ -1366,76 +1224,47 @@ export function LegacyConnectorEditDialog({
                                 Register this redirect URI with the service:{' '}
                                 <code className="break-all">{window.location.origin}/api/connectors/oauth/callback</code>
                               </p>
-                              <div className="flex flex-col gap-1.5">
-                                <Label
-                                  htmlFor={`slot-clientid-${i}`}
-                                  className="text-xs"
-                                >
-                                  Client ID
-                                </Label>
-                                <Input
-                                  id={`slot-clientid-${i}`}
-                                  type="text"
-                                  placeholder="optional"
-                                  value={row.clientId ?? ''}
-                                  onChange={(e) =>
-                                    updateSlot(i, { clientId: e.target.value })
-                                  }
-                                />
-                              </div>
-                              <div className="flex flex-col gap-1.5">
-                                <Label
-                                  htmlFor={`slot-clientsecret-${i}`}
-                                  className="text-xs"
-                                >
-                                  Client secret
-                                </Label>
-                                <Input
-                                  id={`slot-clientsecret-${i}`}
-                                  type="password"
-                                  placeholder="optional"
-                                  value={oauthClientSecrets[i] ?? ''}
-                                  onChange={(e) =>
-                                    setOauthClientSecrets((prev) => ({
-                                      ...prev,
-                                      [i]: e.target.value,
-                                    }))
-                                  }
-                                />
-                              </div>
+                              <TextField
+                                id={`slot-clientid-${i}`}
+                                label="Client ID"
+                                placeholder="optional"
+                                value={row.clientId ?? ''}
+                                onChange={(clientId) => updateSlot(i, { clientId })}
+                              />
+                              <TextField
+                                id={`slot-clientsecret-${i}`}
+                                label="Client secret"
+                                type="password"
+                                placeholder="optional"
+                                value={oauthClientSecrets[i] ?? ''}
+                                onChange={(v) =>
+                                  setOauthClientSecrets((prev) => ({
+                                    ...prev,
+                                    [i]: v,
+                                  }))
+                                }
+                              />
                             </CollapsibleContent>
                           </Collapsible>
                         </>
                       ) : (
                         /* ---- API key slot fields (unchanged) ---- */
                         <>
-                          <div className="flex flex-col gap-1.5">
-                            <Label htmlFor={`slot-desc-${i}`} className="text-xs">
-                              Label (what it is)
-                            </Label>
-                            <Input
-                              id={`slot-desc-${i}`}
-                              type="text"
-                              placeholder="e.g. Personal access token"
-                              value={row.description}
-                              onChange={(e) =>
-                                updateSlot(i, { description: e.target.value })
-                              }
-                            />
-                          </div>
-                          <div className="flex flex-col gap-1.5">
-                            <Label htmlFor={`slot-name-${i}`} className="text-xs">
-                              Machine name
-                            </Label>
-                            <Input
-                              id={`slot-name-${i}`}
-                              type="text"
-                              className="font-mono"
-                              placeholder="e.g. GITHUB_TOKEN"
-                              value={row.slot}
-                              onChange={(e) => updateSlot(i, { slot: e.target.value })}
-                            />
-                          </div>
+                          <TextField
+                            id={`slot-desc-${i}`}
+                            label="Label (what it is)"
+                            placeholder="e.g. Personal access token"
+                            value={row.description}
+                            onChange={(description) => updateSlot(i, { description })}
+                          />
+                          <TextField
+                            id={`slot-name-${i}`}
+                            label="Machine name"
+                            code
+                            placeholder="e.g. GITHUB_TOKEN"
+                            value={row.slot}
+                            onChange={(slot) => updateSlot(i, { slot })}
+                          />
                         </>
                       )}
                     </Stack>
@@ -1481,20 +1310,8 @@ export function LegacyConnectorEditDialog({
             <Notice tone="danger">{error}</Notice>
           )}
 
-          <div className="flex items-center justify-end gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={close}
-              disabled={busy}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || discoveringHosts}>
-              {busy ? 'Saving…' : 'Save'}
-            </Button>
-          </div>
-        </form>
+          <FormActions submitLabel="Save" busy={busy} disabled={discoveringHosts} onCancel={close} />
+        </Form>
       </DialogContent>
     </Dialog>
   );

@@ -2,8 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { ACTIVE_HOURS_REPAIR_MESSAGE } from '@ax/routines-contract';
 import { Pencil, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
-import { Field, FieldLabel } from '@/components/ui/field';
 import {
   Dialog,
   DialogContent,
@@ -11,7 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { AsyncState, ConfirmAction, EmptyState, List, ListRow, Notice } from '@project-ax/ui';
+import { AsyncState, ConfirmAction, EmptyState, Inline, List, ListRow, Notice, Switch, Text } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   routineApi,
@@ -300,20 +298,20 @@ export function RoutinesList({
                 >
                   <ChevronRight data-icon="inline-start" />
                 </Button>
-                {row.origin === 'authored' && <Field orientation="horizontal" className="w-auto">
-                  <FieldLabel htmlFor={`routine-${row.routineId}`}>
-                    {row.enabled ? 'On' : 'Off'}
-                  </FieldLabel>
+                {row.origin === 'authored' && <Inline gap="xs">
+                  {/* The visible word for sighted users; the switch's own name says what it turns on. */}
+                  <Text role="meta" inline>{row.enabled ? 'On' : 'Off'}</Text>
                   <Switch
                     id={`routine-${row.routineId}`}
-                    aria-label={`Enabled for ${row.name}`}
+                    label={`Enabled for ${row.name}`}
+                    hideLabel
                     checked={row.enabled}
                     disabled={
                       busy !== null || uncertain || fireProtected || !(row.enabled ? row.permissions.stop : row.permissions.edit)
                     }
-                    onCheckedChange={() => void mutate(row, 'enabled')}
+                    onChange={() => void mutate(row, 'enabled')}
                   />
-                </Field>}
+                </Inline>}
                 {row.permissions.edit && (
                   <Button
                     variant="ghost"

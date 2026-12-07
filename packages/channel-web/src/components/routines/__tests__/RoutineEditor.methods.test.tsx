@@ -58,7 +58,7 @@ describe('independent routine methods in the existing editor', () => {
     await edit();
     expect(screen.getByRole('checkbox', { name: 'On a schedule' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'When another app sends an update' })).toBeChecked();
-    fireEvent.change(screen.getByLabelText('Interval'), { target: { value: '2h' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Interval' }), { target: { value: '2h' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ patch: { schedule: { kind: 'interval', every: '2h' } } })));
   });
@@ -185,6 +185,18 @@ describe('private task address controls', () => {
     await waitFor(() => expect(screen.getByLabelText('Webhook URL')).toHaveValue(`${window.location.origin}/webhooks/new-bearer/original`));
     expect(screen.queryByText(/Existing app addresses still work/)).not.toBeInTheDocument();
   });
+  it('while the address is being replaced, the confirm button keeps its name and says it is busy', async () => {
+    let finish!: (value: { url: string; version: string; legacyActive: boolean }) => void;
+    mocks.replace.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    await edit();
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace address' }));
+    const dialog = screen.getByRole('dialog', { name: 'Replace this task’s address?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Replace address' }));
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Replace address' })).toHaveAttribute('aria-busy', 'true'));
+    expect(within(dialog).getByRole('button', { name: 'Keep address' })).toBeDisabled();
+    finish({ url: '/webhooks/new-bearer', version: 'b'.repeat(64), legacyActive: false });
+    await waitFor(() => expect(screen.getByLabelText('Webhook URL')).toHaveValue(`${window.location.origin}/webhooks/new-bearer/original`));
+  });
   it('hides a possibly replaced address after a lost response and reads current state before another replacement', async () => {
     mocks.replace.mockRejectedValue(new Error('response lost'));
     await edit();
@@ -223,8 +235,8 @@ describe('batched task app updates (TASK-983)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^App updates:/ }));
   }
   function chooseRespond(label: string) {
-    fireEvent.keyDown(screen.getByRole('combobox', { name: 'React within' }), { key: 'ArrowDown' });
-    fireEvent.click(screen.getByRole('option', { name: label }));
+    const select = screen.getByRole('combobox', { name: 'React within' });
+    fireEvent.change(select, { target: { value: (within(select).getByRole('option', { name: label }) as HTMLOptionElement).value } });
   }
   it.each(['Stay on top', 'Get done'])('creates %s with a response time and waits for saved setup', async kind => {
     render(<RoutineEditor taskMode mode="create" agentId="a" agentName="Caveman" onSaved={vi.fn()} onCancel={vi.fn()} />);
@@ -247,7 +259,7 @@ describe('batched task app updates (TASK-983)', () => {
     await screen.findByDisplayValue('Nothing waits.');
     openUpdates();
     fireEvent.click(screen.getByRole('switch', { name: 'When another app sends an update' }));
-    expect(screen.getByRole('combobox', { name: 'React within' })).toHaveTextContent('5 min');
+    expect(screen.getByRole('combobox', { name: 'React within' })).toHaveDisplayValue('5 min');
     expect(screen.getByText('You’ll connect the app after you save.')).toBeVisible();
     chooseRespond('15 min');
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
@@ -273,9 +285,10 @@ describe('batched task app updates (TASK-983)', () => {
     await screen.findByDisplayValue('Nothing waits.');
     expect(screen.getByRole('button', { name: 'App updates: On, react within 10 min' })).toBeVisible();
     openUpdates();
-    fireEvent.keyDown(screen.getByRole('combobox', { name: 'React within' }), { key: 'ArrowDown' });
-    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['1 min', '5 min', '15 min', '60 min', '10 min']);
-    fireEvent.click(screen.getByRole('option', { name: '10 min' }));
+    const respond = screen.getByRole('combobox', { name: 'React within' });
+    expect(respond).toHaveDisplayValue('10 min');
+    expect(within(respond).getAllByRole('option').map(option => option.textContent)).toEqual(['1 min', '5 min', '15 min', '60 min', '10 min']);
+    chooseRespond('10 min');
     fireEvent.change(screen.getByLabelText('What should Caveman do?'), { target: { value: 'Check the queue.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ patch: { promptBody: 'Check the queue.' } })));
@@ -285,7 +298,7 @@ describe('batched task app updates (TASK-983)', () => {
     render(<RoutineEditor taskMode mode="edit" agentId="a" agentName="Caveman" routine={value} onSaved={vi.fn()} onCancel={vi.fn()} />);
     await screen.findByDisplayValue('Nothing waits.');
     openUpdates();
-    expect(screen.getByRole('combobox', { name: 'React within' })).toHaveTextContent('5 min');
+    expect(screen.getByRole('combobox', { name: 'React within' })).toHaveDisplayValue('5 min');
     expect(screen.getByText('Its address is under More options. Save the app’s signing secret on the task page.')).toBeVisible();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: 'More options' }));

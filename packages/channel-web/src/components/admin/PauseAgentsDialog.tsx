@@ -11,8 +11,7 @@
  * reason being typed, which resets on its own because Radix unmounts the
  * content whenever the dialog closes.
  */
-import { useState, type FormEvent } from 'react';
-import { Button } from '@/components/ui/button';
+import { useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -21,14 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
-import { Notice } from '@project-ax/ui';
+import { Form, FormActions, Notice, TextField } from '@project-ax/ui';
 
 /** The server keeps at most this much of a reason. */
 const NOTE_MAX_CHARS = 200;
@@ -53,8 +45,7 @@ function PauseForm({
 }: Omit<PauseAgentsDialogProps, 'open'>) {
   const [note, setNote] = useState('');
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
+  const submit = () => {
     if (!busy) onConfirm(note);
   };
 
@@ -67,36 +58,28 @@ function PauseForm({
           until you resume them. You can undo this at any time.
         </DialogDescription>
       </DialogHeader>
-      <form onSubmit={submit} className="flex flex-col gap-4">
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="usage-pause-note">
-              Reason (only admins see this)
-            </FieldLabel>
-            <Input
-              id="usage-pause-note"
-              value={note}
-              maxLength={NOTE_MAX_CHARS}
-              onChange={(e) => setNote(e.target.value)}
-              aria-describedby="usage-pause-note-help"
-            />
-            <FieldDescription id="usage-pause-note-help">
-              Optional. A few words so the next admin knows why.
-            </FieldDescription>
-          </Field>
-        </FieldGroup>
+      <Form onSubmit={submit}>
+        <TextField
+          id="usage-pause-note"
+          label="Reason (only admins see this)"
+          value={note}
+          maxLength={NOTE_MAX_CHARS}
+          onChange={setNote}
+          description="Optional. A few words so the next admin knows why."
+        />
         {error !== null && (
           <Notice tone="danger">{error}</Notice>
         )}
-        <DialogFooter className="gap-2 sm:gap-0">
-          <Button type="button" variant="outline" onClick={onCancel} disabled={busy}>
-            Cancel
-          </Button>
-          <Button type="submit" variant="destructive" disabled={busy}>
-            {busy ? 'Pausing…' : 'Pause agents'}
-          </Button>
+        <DialogFooter>
+          {/* Cancel waits while the pause is in flight, as Escape and the overlay do. */}
+          <FormActions
+            submitLabel="Pause agents"
+            intent="danger"
+            busy={busy}
+            onCancel={onCancel}
+          />
         </DialogFooter>
-      </form>
+      </Form>
     </>
   );
 }

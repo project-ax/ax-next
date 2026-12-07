@@ -127,12 +127,12 @@ describe('AuthoredSkillsSection', () => {
 
     // Add an allowed host
     fireEvent.click(screen.getByRole('button', { name: /add host/i }));
-    const hostInput = screen.getByPlaceholderText(/api\.example\.com/i);
+    const hostInput = screen.getByRole('textbox', { name: 'Allowed host 1' });
     fireEvent.change(hostInput, { target: { value: 'api.weather.com' } });
 
     // Add a credential slot
     fireEvent.click(screen.getByRole('button', { name: /add credential/i }));
-    const slotInput = screen.getByPlaceholderText(/SLOT_NAME/i);
+    const slotInput = screen.getByRole('textbox', { name: 'Credential slot 1' });
     fireEvent.change(slotInput, { target: { value: 'WEATHER_API_KEY' } });
 
     // Submit — the button inside the dialog (not the list's Promote)
@@ -219,12 +219,10 @@ describe('AuthoredSkillsSection', () => {
       expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
 
-    // Change target scope to 'user' via the Select (combobox → click option)
-    const scopeTrigger = screen.getByRole('combobox');
-    fireEvent.click(scopeTrigger);
-    // After click, the dropdown portal renders the options
-    const userOption = await screen.findByText(/User \(agent owner/i);
-    fireEvent.click(userOption);
+    // Change target scope to 'user' via its labelled select
+    const scope = screen.getByRole('combobox', { name: 'Target scope' });
+    fireEvent.change(scope, { target: { value: 'user' } });
+    expect(scope).toHaveDisplayValue(/User \(agent owner/i);
 
     // Submit the dialog
     const promoteButtons = screen.getAllByRole('button', { name: /^Promote$/i });

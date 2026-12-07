@@ -21,20 +21,18 @@
  * DISCLOSURE (TASK-700): the fields sit under `ConnectorAccessNotice kind="key"`.
  * SECURITY: password fields; the keys never leave this component except in
  * `onSave`, and are never rendered or logged.
- * shadcn primitives + semantic tokens only (invariant #6).
+ * Package field components (invariant #6): `Form`, and `FormActions` for its
+ * Cancel + Add/Save, which stays named while it works (busy).
  */
 import { useEffect, useState } from 'react';
-import { AsyncState, Notice } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { AsyncState, Form, FormActions, Notice, Stack } from '@project-ax/ui';
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { FieldGroup } from '@/components/ui/field';
 import { ApiKeyField } from '@/components/credentials/ApiKeyField';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { agentKeyEntries } from '@/lib/add-connector';
@@ -147,9 +145,9 @@ export function AddKeyDialog({
         ) : connector === null ? (
           <AsyncState status="loading" skeleton="rows" loadingLabel={`Loading ${name}`} />
         ) : (
-          <form className="flex flex-col gap-5" onSubmit={(e) => void submit(e)}>
+          <Form onSubmit={(e) => void submit(e)}>
             <ConnectorAccessNotice kind="key" />
-            <FieldGroup>
+            <Stack>
               {entries.map((entry) => {
                 const meta = connector.capabilities.credentials.find((s) => s.slot === entry.slot);
                 return (
@@ -165,22 +163,15 @@ export function AddKeyDialog({
                   />
                 );
               })}
-            </FieldGroup>
+            </Stack>
             {error !== null && <Notice tone="danger">{error}</Notice>}
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy}
-                onClick={() => onOpenChange(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={busy || !complete}>
-                {adding ? (busy ? 'Adding…' : 'Add') : busy ? 'Saving…' : 'Save'}
-              </Button>
-            </DialogFooter>
-          </form>
+            <FormActions
+              submitLabel={adding ? 'Add' : 'Save'}
+              busy={busy}
+              disabled={!complete}
+              onCancel={() => onOpenChange(false)}
+            />
+          </Form>
         )}
       </DialogContent>
     </Dialog>

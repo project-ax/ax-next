@@ -26,9 +26,8 @@ import {
 } from '@/lib/connector-tool-permissions';
 import type { ToolPermissionsState } from '@/lib/use-tool-permissions';
 import { cn } from '@/lib/utils';
-import { AsyncState, InsetBlock, List, ListRow, Notice, StatusBadge } from '@project-ax/ui';
+import { AsyncState, Fieldset, InsetBlock, List, ListRow, Notice, StatusBadge, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import { FieldDescription, FieldSet, FieldLegend } from '@/components/ui/field';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 
@@ -280,14 +279,12 @@ export function ConnectorToolPermissions({
   }
 
   return (
-    <FieldSet className="gap-3">
-      <FieldLegend variant="label" className="mb-0">
-        Tool permissions
-      </FieldLegend>
-      <FieldDescription>
+    <Fieldset legend="Tool permissions">
+      {/* Before the choices, not the Fieldset's description (which sits below them): read this first. */}
+      <Text role="caption">
         Choose what agents may do with each tool. People can make these stricter
         for their own agent, never looser.
-      </FieldDescription>
+      </Text>
       <ul
         aria-label="What each choice means"
         className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"
@@ -300,6 +297,6 @@ export function ConnectorToolPermissions({
         ))}
       </ul>
       {body}
-    </FieldSet>
+    </Fieldset>
   );
 }

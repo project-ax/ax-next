@@ -15,13 +15,14 @@
  * card that quietly lost the add-mode exit would be as bad as a ✕ that lied.
  * (The card's own behaviour is pinned in `components/__tests__/NewAgentCard`.)
  */
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { NewAgentCard } from '../components/onboard/NewAgentCard';
 import { SetupShell, SETUP_UNEXPECTED } from '../components/setup/SetupShell';
 import { StepGate } from '../components/setup/StepGate';
 import { StepAdmin } from '../components/setup/StepAdmin';
 import { StepDone } from '../components/setup/StepDone';
+import { StepModel } from '../components/setup/StepModel';
 
 describe('NewAgentCard — first run offers no exit it will not honour (B4)', () => {
   it('renders no Cancel and no close button', () => {
@@ -210,5 +211,103 @@ describe('StepDone sends the new admin to the workspace (TASK-360)', () => {
     expect(link.getAttribute('href')).toBe('/');
     expect(screen.getByText(/your workspace is ready/i)).toBeTruthy();
     expect(screen.queryByText(/chat/i)).toBeNull();
+  });
+});
+
+/** A fetch that answers only when the test says so, and what each request sent. */
+function heldFetch() {
+  let answer!: (r: Response) => void;
+  const spy = vi
+    .spyOn(globalThis, 'fetch')
+    .mockReturnValue(new Promise<Response>((resolve) => (answer = resolve)));
+  const sent = (i: number): unknown => JSON.parse(spy.mock.calls[i]?.[1]?.body as string);
+  return { spy, sent, answer: (r: Response) => answer(r) };
+}
+
+describe('The wizard asks in labelled native fields, and its buttons keep their names while they work', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('StepGate: the token field has focus, and Continue stays Continue while the token is checked', async () => {
+    const { sent, answer } = heldFetch();
+    const onClaimed = vi.fn();
+    render(<StepGate autoToken={null} onClaimed={onClaimed} />);
+    const field = screen.getByLabelText('Bootstrap token');
+    expect(field).toHaveFocus();
+    expect(field).toHaveAttribute('type', 'text');
+    expect(field).toHaveAttribute('placeholder', 'ax_bs_...');
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    fireEvent.change(field, { target: { value: 'ax_bs_abc' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Continue' })).toHaveAttribute('aria-busy', 'true'),
+    );
+    expect(sent(0)).toEqual({ token: 'ax_bs_abc' });
+    answer(new Response(null, { status: 200 }));
+    await waitFor(() => expect(onClaimed).toHaveBeenCalledTimes(1));
+  });
+
+  it('StepAdmin: name and email are required, a malformed email never leaves the page, and Continue stays Continue while creating', async () => {
+    const { spy, sent, answer } = heldFetch();
+    const onCreated = vi.fn();
+    render(<StepAdmin onCreated={onCreated} />);
+    const name = screen.getByLabelText('Name');
+    const email = screen.getByLabelText('Email');
+    expect(name).toHaveFocus();
+    expect(name).toBeRequired();
+    expect(email).toBeRequired();
+    expect(email).toHaveAttribute('type', 'email');
+    fireEvent.change(name, { target: { value: 'Ada' } });
+    fireEvent.change(email, { target: { value: 'not an email' } });
+    // The browser's own check stops it: the form validates before it submits.
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(spy).not.toHaveBeenCalled();
+    fireEvent.change(email, { target: { value: 'ada@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Continue' })).toHaveAttribute('aria-busy', 'true'),
+    );
+    expect(sent(0)).toEqual({ name: 'Ada', email: 'ada@example.com' });
+    answer(new Response(null, { status: 201 }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+  });
+
+  it('StepModel: the API key is a required password field with focus, and the two models are selects that send what was picked', async () => {
+    const { sent, answer } = heldFetch();
+    const onComplete = vi.fn();
+    render(<StepModel onComplete={onComplete} />);
+    const key = screen.getByLabelText('API key');
+    expect(key).toHaveFocus();
+    expect(key).toHaveAttribute('type', 'password');
+    expect(key).toBeRequired();
+    const fast = screen.getByLabelText('Fast model (titles, short tasks)');
+    const chat = screen.getByLabelText('Chat model');
+    expect(fast).toHaveDisplayValue('Claude Haiku 4.5 (fast)');
+    expect(chat).toHaveDisplayValue('Claude Sonnet 4.6 (balanced)');
+    // The fast list offers no capable-only model, and the chat list no fast-only one.
+    expect(within(fast).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Claude Haiku 4.5 (fast)',
+      'Claude Sonnet 4.6 (balanced)',
+    ]);
+    expect(within(chat).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Claude Sonnet 4.6 (balanced)',
+      'Claude Opus 4.7 (capable)',
+    ]);
+    fireEvent.change(fast, { target: { value: 'anthropic/claude-sonnet-4-6' } });
+    fireEvent.change(chat, { target: { value: 'anthropic/claude-opus-4-7' } });
+    expect(fast).toHaveDisplayValue('Claude Sonnet 4.6 (balanced)');
+    expect(chat).toHaveDisplayValue('Claude Opus 4.7 (capable)');
+    fireEvent.change(key, { target: { value: 'sk-ant-test' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Finish setup' })).toHaveAttribute('aria-busy', 'true'),
+    );
+    expect(sent(0)).toEqual({
+      apiKey: 'sk-ant-test',
+      models: { fast: 'anthropic/claude-sonnet-4-6', default: 'anthropic/claude-opus-4-7' },
+    });
+    answer(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
   });
 });

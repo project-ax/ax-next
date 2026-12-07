@@ -1,18 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Trash2, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { listSkills, listUserSkills } from '@/lib/skills';
 import { humanizeId } from '@/lib/humanize';
 import { patchAgentSkillAttachments } from '@/lib/admin';
 import type { SkillSummary } from '@ax/skills';
-import { List, ListRow, Notice } from '@project-ax/ui';
+import { Button as AxButton, Combobox, Inline, List, ListRow, Notice } from '@project-ax/ui';
 
 interface Attachment {
   skillId: string;
@@ -49,7 +42,7 @@ export function SkillAttachmentsSection({
   const [readError, setReadError] = useState<string | null>(null);
   const [readTick, setReadTick] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [addingSkillId, setAddingSkillId] = useState<string | null>(null);
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     setReadError(null);
@@ -75,7 +68,7 @@ export function SkillAttachmentsSection({
 
   function attachSkill(skillId: string) {
     setAttachments([...attachments, { skillId, credentialBindings: {} }]);
-    setAddingSkillId(null);
+    setPicking(false);
   }
 
   function detach(skillId: string) {
@@ -124,9 +117,9 @@ export function SkillAttachmentsSection({
     <div className="space-y-3 border-t border-border pt-4">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium">Skills</h3>
-        <Button size="sm" onClick={() => void save()} disabled={saving}>
-          {saving ? 'Saving…' : 'Save attachments'}
-        </Button>
+        <AxButton intent="primary" size="sm" onClick={() => void save()} busy={saving}>
+          Save attachments
+        </AxButton>
       </div>
 
       {readError && (
@@ -172,42 +165,39 @@ export function SkillAttachmentsSection({
         })}
       </List>}
 
-      {addingSkillId === null ? (
+      {!picking ? (
         availableToAttach.length > 0 && (
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setAddingSkillId('')}
+            onClick={() => setPicking(true)}
           >
             <Plus className="h-3.5 w-3.5 mr-1" />
             Attach skill
           </Button>
         )
       ) : (
-        <div className="flex gap-2 items-center">
-          <Select
-            value={addingSkillId}
-            onValueChange={(v) => v && attachSkill(v)}
-          >
-            <SelectTrigger className="text-xs">
-              <SelectValue placeholder="Pick a skill…" />
-            </SelectTrigger>
-            <SelectContent>
-              {availableToAttach.map((s) => (
-                <SelectItem key={s.id} value={s.id}>
-                  {s.id}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+        <Inline gap="sm" align="end">
+          {/* A Combobox, not a native select: it acts only on an explicit pick (click or Enter), so arrowing
+              through the skills never attaches the first one on the way. */}
+          <Combobox
+            label="Skill to attach"
+            hideLabel
+            value={null}
+            placeholder="Pick a skill…"
+            searchLabel="Search skills"
+            emptyText="No skill matches."
+            onChange={attachSkill}
+            options={availableToAttach.map((s) => ({ value: s.id, label: s.id }))}
+          />
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => setAddingSkillId(null)}
+            onClick={() => setPicking(false)}
           >
             Cancel
           </Button>
-        </div>
+        </Inline>
       )}
     </div>
   );

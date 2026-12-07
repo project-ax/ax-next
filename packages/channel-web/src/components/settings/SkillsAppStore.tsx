@@ -36,7 +36,7 @@
  * shadcn primitives + semantic tokens only (invariant #6).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AsyncState, ConfirmAction, EmptyState, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, StatusBadge, Tabs } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Select, Stack, StatusBadge, Tabs, TextField } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   Trash2,
@@ -55,15 +55,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { listChatAgents, type ChatAgentSummary } from '@/lib/agents';
 import {
   attachConnectionSkill,
@@ -466,24 +457,25 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                         <StatusBadge tone={a.status === 'active' ? 'success' : 'neutral'} dot>
                           {a.status === 'active' ? 'active' : 'pending review'}
                         </StatusBadge>
-                        <Button
-                          variant="outline"
+                        <AxButton
                           size="sm"
-                          disabled={busy}
+                          busy={isAdopting}
+                          disabled={busy && !isAdopting}
                           onClick={() => void handleAdopt(a)}
                           aria-label={`Edit ${a.skillId}`}
                         >
-                          {isAdopting ? 'Adopting…' : 'Edit'}
-                        </Button>
-                        <Button
-                          variant="ghost"
+                          Edit
+                        </AxButton>
+                        <AxButton
+                          intent="quiet"
                           size="sm"
-                          disabled={busy}
+                          busy={isDismissing}
+                          disabled={busy && !isDismissing}
                           onClick={() => setPendingDismiss(a)}
                           aria-label={`Delete ${a.skillId}`}
                         >
-                          {isDismissing ? 'Deleting…' : 'Delete'}
-                        </Button>
+                          Delete
+                        </AxButton>
                       </>}
                     />
                   );
@@ -713,16 +705,15 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
           </div>
 
           {fixedAgentId && <p className="text-sm text-muted-foreground">Install a skill for {agentName ?? 'this agent'}. Review the services it uses before adding it.</p>}
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search the workspace catalog…"
-              className="pl-8"
-              aria-label="Search the workspace catalog"
-            />
-          </div>
+          <TextField
+            type="search"
+            icon={Search}
+            label="Search the workspace catalog"
+            hideLabel
+            value={search}
+            onChange={setSearch}
+            placeholder="Search the workspace catalog…"
+          />
 
           {/* No agent → install is impossible. Say why and where to fix it, once, above the list. */}
           {!readError && agentsLoaded && agentId === '' && (
@@ -843,10 +834,15 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   const panelFor = (name: string, panel: ReactNode) => (fixedAgentId && activeTab !== name ? null : panel);
   const createButton = <Button data-return-focus="skills-create" onClick={() => setEditor({ mode: 'create-user' })}>Create</Button>;
   const agentPicker = agents.length > 1 ? (
-    <Select value={agentId} onValueChange={setAgentId}>
-      <SelectTrigger className="w-[200px]"><SelectValue placeholder="Select an agent" /></SelectTrigger>
-      <SelectContent><SelectGroup>{agents.map((a) => <SelectItem key={a.agentId} value={a.agentId}>{a.displayName}</SelectItem>)}</SelectGroup></SelectContent>
-    </Select>
+    // Switches which agent's skills the page shows (a view, not an action), so a native select is right.
+    <Select
+      label="Agent"
+      hideLabel
+      value={agentId}
+      onChange={setAgentId}
+      placeholder="Select an agent"
+      options={agents.map((a) => ({ value: a.agentId, label: a.displayName }))}
+    />
   ) : undefined;
 
   return (
@@ -983,9 +979,9 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
               >
                 Cancel
               </Button>
-              <Button onClick={() => void handleShare(pendingShare)} disabled={sharing}>
-                {sharing ? 'Submitting…' : 'Submit'}
-              </Button>
+              <AxButton intent="primary" busy={sharing} onClick={() => void handleShare(pendingShare)}>
+                Submit
+              </AxButton>
             </div>
           </DialogContent>
         </Dialog>

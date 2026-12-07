@@ -211,7 +211,7 @@ describe('the states', () => {
       expect(slackCardWordsFound(slackCardText())).toEqual([]);
     });
 
-    it('while it switches, the button is disabled and two clicks before it re-renders send one request', async () => {
+    it('while it switches, the button keeps its name, is busy, and two clicks before it re-renders send one request', async () => {
       const gate = deferred<void>();
       choose_dm.mockReturnValue(gate.promise);
       fetchStatus.mockResolvedValueOnce(elsewhere).mockResolvedValueOnce(here);
@@ -224,9 +224,9 @@ describe('the states', () => {
         button.click();
       });
       expect(choose_dm).toHaveBeenCalledTimes(1);
-      const busy = await screen.findByRole('button', { name: DM.switching });
-      expect(busy).toBeDisabled();
-      fireEvent.click(busy);
+      await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'));
+      expect(screen.getByRole('button', { name: DM.useInstead('Quill') })).toBe(button);
+      fireEvent.click(button);
       expect(choose_dm).toHaveBeenCalledTimes(1);
       gate.resolve();
       await screen.findByText(DM.switched('canopy', 'Quill', 'Sprout'));

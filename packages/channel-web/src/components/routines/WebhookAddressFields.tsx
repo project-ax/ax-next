@@ -3,10 +3,8 @@ import { Copy } from 'lucide-react';
 import { validateWebhookPath } from '@ax/routines-contract';
 import { routineApi, type RoutineReceiver } from '@/lib/routines';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
-import { AsyncState, Notice } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, Inline, Notice, Stack, Text, TextField } from '@project-ax/ui';
 
 export function WebhookAddressFields({ agentId, routineId, path, saved, disabled, onPendingChange }: {
   agentId: string; routineId?: string | undefined; path: string; saved: boolean; disabled: boolean;
@@ -43,31 +41,37 @@ export function WebhookAddressFields({ agentId, routineId, path, saved, disabled
       if (alive.current) { setBusy(false); onPendingChange(false); }
     }
   }
-  if (!routineId) return <FieldDescription>Save this task to get its own webhook address.</FieldDescription>;
+  if (!routineId) return <Text role="caption">Save this task to get its own webhook address.</Text>;
   if (failed) return <Notice tone="danger"
     action={{ label: 'Try again', busy: disabled, onClick: () => setGeneration(v => v + 1) }}>
     We couldn’t load the current address. Reload it before copying or replacing it.
   </Notice>;
   if (!receiver) return <AsyncState status="loading" skeleton="lines" loadingLabel="Loading webhook address" />;
   const preview = validateWebhookPath(path) ? `${new URL(receiver.url, window.location.origin).href}${path}` : null;
-  return <Field>
-    <FieldLabel>Webhook URL</FieldLabel>
-    {preview ? <div className="flex min-w-0 gap-2"><Input aria-label="Webhook URL" readOnly value={preview} />
-      <Button type="button" variant="outline" disabled={disabled} aria-label="Copy webhook URL" onClick={() => {
+  const about = saved ? 'This address belongs only to this task.' : 'Preview only — save to apply path changes.';
+  const legacy = receiver.legacyActive ? 'Existing app addresses still work. Replacing this address also turns off those earlier addresses for this task.' : null;
+  return <Stack gap="sm">
+    {preview ? <><TextField label="Webhook URL" readOnly code value={preview} description={about}
+      action={{ label: 'Copy webhook URL', icon: Copy, disabled, onClick: () => {
         void navigator.clipboard?.writeText(preview).then(() => setNotice('Copied webhook URL.')).catch(() => setNotice('Couldn’t copy. Select the URL to copy it.'));
-      }}><Copy data-icon="inline-start" /></Button>
-    </div> : <FieldDescription>Enter a valid path to preview the webhook URL.</FieldDescription>}
-    <FieldDescription>{saved ? 'This address belongs only to this task.' : 'Preview only — save to apply path changes.'}</FieldDescription>
-    {receiver.legacyActive && <FieldDescription>Existing app addresses still work. Replacing this address also turns off those earlier addresses for this task.</FieldDescription>}
-    <Button type="button" variant="outline" className="self-start" disabled={disabled || busy} onClick={() => setConfirm(true)}>Replace address</Button>
-    <span role="status" className="text-xs text-muted-foreground">{notice}</span>
+      } }} />
+      {legacy && <Text role="caption">{legacy}</Text>}
+    </> : <>
+      {/* No URL to show, so nothing for a label to name: the heading is text. */}
+      <Text role="body-strong">Webhook URL</Text>
+      <Text role="caption">Enter a valid path to preview the webhook URL.</Text>
+      <Text role="caption">{about}</Text>
+      {legacy && <Text role="caption">{legacy}</Text>}
+    </>}
+    <Inline><AxButton disabled={disabled || busy} onClick={() => setConfirm(true)}>Replace address</AxButton></Inline>
+    <Text role="caption" inline><span role="status">{notice}</span></Text>
     <Dialog open={confirm} onOpenChange={open => { if (!busy) setConfirm(open); }}>
       <DialogContent><DialogHeader><DialogTitle>Replace this task’s address?</DialogTitle>
         <DialogDescription>Its current and earlier addresses will stop accepting updates. Copy the new address into the other app afterward. Other tasks keep their addresses.</DialogDescription>
       </DialogHeader><DialogFooter>
         <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirm(false)}>Keep address</Button>
-        <Button type="button" disabled={busy} onClick={() => { void replace(); }}>{busy ? 'Replacing…' : 'Replace address'}</Button>
+        <AxButton intent="primary" busy={busy} onClick={() => { void replace(); }}>Replace address</AxButton>
       </DialogFooter></DialogContent>
     </Dialog>
-  </Field>;
+  </Stack>;
 }

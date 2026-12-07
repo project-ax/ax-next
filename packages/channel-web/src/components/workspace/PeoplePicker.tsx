@@ -1,29 +1,21 @@
 /**
  * PeoplePicker — find a person by name (TASK-1247).
  *
- * A closed field that opens a search list. Fixed choices (Just me, Everyone)
- * are always listed first; people are searched by name only once at least two
- * characters are typed and the typing has paused. One request in flight at a
- * time: a newer search aborts the older one, and a sequence number makes sure
- * a late answer never lands. Every name goes through `personLabel` (fenced).
+ * The package Combobox, as an action picker (it holds no value): fixed choices
+ * (Just me, Everyone) are always listed first; people are searched by name
+ * only once at least two characters are typed and the typing has paused. The
+ * search is remote (`onQueryChange`), so the debounce and the stale-answer
+ * handling are ours: one request in flight at a time, a newer search aborts
+ * the older one, and a sequence number makes sure a late answer never lands.
+ * Every name goes through `personLabel` (fenced).
  *
  * Words come from `SHARING_COPY.picker`; the caller passes the field's
  * accessible name and placeholder. Nothing here knows what the choice means:
  * the caller decides what picking a person or a fixed option does.
  */
 import { useEffect, useRef, useState } from 'react';
-import { ChevronsUpDown } from 'lucide-react';
 import { replaceSurfaceRewriters } from '@ax/core/surface-text';
-import { Stack, Text } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
-import {
-  Command,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from '@/components/ui/command';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Combobox, type ComboboxOption } from '@project-ax/ui';
 import { searchPeople, SharingRequestError, type PersonMatch } from '@/lib/agent-sharing-api';
 import { logRequestFailure } from '@/lib/http';
 import { SHARING_COPY, personLabel } from '@/lib/sharing-copy';
@@ -56,6 +48,7 @@ function searchQuery(text: string): string {
 export interface PeoplePickerProps {
   /** The field's accessible name. */
   label: string;
+  /** The closed field's text, and the search box's placeholder and name. */
   placeholder: string;
   /** Already chosen or already owners: never offered. */
   excludeIds: ReadonlySet<string>;
@@ -87,7 +80,7 @@ export function PeoplePicker({
   disabled = false,
   peopleDisabled = false,
 }: PeoplePickerProps) {
-  const [open, setOpen] = useState(false);
+  // The search box's text: the Combobox owns the box and reports every change (and '' when it closes).
   const [text, setText] = useState('');
   const [search, setSearch] = useState<SearchState>({ kind: 'idle' });
   const inFlight = useRef<AbortController | null>(null);
@@ -138,16 +131,11 @@ export function PeoplePicker({
     };
   }, [query, peopleDisabled]);
 
-  const finish = () => {
-    setText('');
-    setOpen(false);
-  };
-
   const found = !peopleDisabled && search.kind === 'ready' ? search.people : [];
   const people = found.filter((p) => !excludeIds.has(p.id));
 
-  let status: string | null = null;
-  if (peopleDisabled) status = null;
+  let status: string | undefined;
+  if (peopleDisabled) status = undefined;
   else if (text.trim().length > 0 && queryChars < MIN_QUERY) status = SHARING_COPY.picker.keepTyping;
   else if (search.kind === 'searching') status = SHARING_COPY.picker.searching;
   else if (search.kind === 'rate-limited') status = SHARING_COPY.picker.searchRateLimited;
@@ -161,79 +149,37 @@ export function PeoplePicker({
         : SHARING_COPY.picker.allExcluded;
   }
 
+  // Fixed options first, then the people found. The prefixes keep a fixed id and a person id apart.
+  const options: ComboboxOption[] = [
+    ...fixedOptions.map((o) => ({ value: `fixed:${o.id}`, label: o.label, description: o.hint })),
+    ...people.map((p) => ({ value: `person:${p.id}`, label: personLabel(p.displayName) })),
+  ];
+
+  const pick = (value: string) => {
+    if (value.startsWith('fixed:')) {
+      onPickFixed?.(value.slice('fixed:'.length));
+      return;
+    }
+    const person = people.find((p) => `person:${p.id}` === value);
+    if (person !== undefined) onPickPerson(person);
+  };
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          role="combobox"
-          aria-expanded={open}
-          aria-label={label}
-          disabled={disabled}
-          className="w-full justify-between font-normal text-muted-foreground"
-        >
-          {placeholder}
-          <ChevronsUpDown className="h-3.5 w-3.5 opacity-60" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent className="w-80 p-0" align="start">
-        <Command shouldFilter={false}>
-          <CommandInput
-            placeholder={placeholder}
-            value={text}
-            onValueChange={setText}
-            maxLength={MAX_INPUT_UNITS}
-            disabled={peopleDisabled}
-          />
-          <CommandList>
-            {fixedOptions.length > 0 && (
-              <CommandGroup>
-                {fixedOptions.map((o) => (
-                  <CommandItem
-                    key={o.id}
-                    value={`fixed:${o.id}`}
-                    onSelect={() => {
-                      onPickFixed?.(o.id);
-                      finish();
-                    }}
-                  >
-                    <Stack gap="xs">
-                      <Text role="body-strong">{o.label}</Text>
-                      {o.hint !== undefined && <Text role="meta">{o.hint}</Text>}
-                    </Stack>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
-            {status !== null && (
-              <CommandGroup>
-                <output>
-                  <Text inline role="meta">
-                    {status}
-                  </Text>
-                </output>
-              </CommandGroup>
-            )}
-            {people.length > 0 && (
-              <CommandGroup>
-                {people.map((p) => (
-                  <CommandItem
-                    key={p.id}
-                    value={`person:${p.id}`}
-                    onSelect={() => {
-                      onPickPerson(p);
-                      finish();
-                    }}
-                  >
-                    {personLabel(p.displayName)}
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
+    <Combobox
+      label={label}
+      hideLabel
+      value={null}
+      onChange={pick}
+      placeholder={placeholder}
+      searchLabel={placeholder}
+      // Only when nothing at all is listed and nothing else is said: before anything is typed, with no fixed options.
+      emptyText={SHARING_COPY.picker.keepTyping}
+      options={options}
+      onQueryChange={setText}
+      notice={status}
+      searchMaxLength={MAX_INPUT_UNITS}
+      searchDisabled={peopleDisabled}
+      disabled={disabled}
+    />
   );
 }

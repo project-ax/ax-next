@@ -315,8 +315,10 @@ const QUIET_TEXT = '--muted-foreground';
  * pair, but they render a glyph — an em dash, an icon — and answer to the 3:1
  * non-text floor instead.)
  *
- * `--popover` carries `CommandGroup`'s `[cmdk-group-heading]` rule and
- * `CommandShortcut`, both inside `Command`'s `bg-popover` root. It holds the
+ * `--popover` is `PopoverContent`'s `bg-popover` surface, and the popovers in
+ * `bits`, `SettingsLayout` and `ConnectorToolPermissions` put quiet text on
+ * it. (It first came here for the shadcn `Command`, removed in
+ * S6a-2; the package Combobox draws its own surface.) It holds the
  * same value as `--card` in both themes today; it is a separate token that can
  * drift, which is the same argument that put `--card` here.
  *
@@ -655,7 +657,7 @@ describe('--state-quiet is a fill, never ink', () => {
     // (`bg-state-quiet` itself has no live user since the status marks moved
     // to `@project-ax/ui`, so the proof uses a fill the tree still paints.)
     expect(filesPainting('bg-primary')).toEqual(
-      expect.arrayContaining(['components/ui/switch.tsx']),
+      expect.arrayContaining(['components/ui/progress.tsx']),
     );
   });
 

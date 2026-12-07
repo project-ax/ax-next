@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { NoticeView } from '../internal/NoticeView.js';
 
 export type NoticeTone = 'info' | 'warning' | 'danger' | 'success';
@@ -11,6 +11,11 @@ export interface NoticeProps {
   onDismiss?: () => void;
   // false: no live role, for a notice whose content changes often (a countdown) or is announced elsewhere. Default true.
   announce?: boolean;
+  /** For a control's aria-describedby to point at. */
+  id?: string | undefined;
+  /** -1: focusable by code only, for a form that moves focus to its own message (focus-the-first-problem). */
+  tabIndex?: -1 | undefined;
+  ref?: Ref<HTMLDivElement>;
 }
 
 // Only a failure interrupts (alert); warnings, information and confirmations wait their turn (status),

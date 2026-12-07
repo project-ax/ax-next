@@ -105,17 +105,6 @@
       "count": 6
     }
   },
-  "packages/channel-web/src/components/admin/AddProviderForm.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 3
-    },
-    "ax-ui/no-classname": {
-      "count": 8
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 7
-    }
-  },
   "packages/channel-web/src/components/admin/AdminPane.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 1
@@ -151,18 +140,18 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 22
+      "count": 5
     },
     "ax-ui/no-raw-elements": {
-      "count": 17
+      "count": 5
     }
   },
   "packages/channel-web/src/components/admin/AgentToolPicker.tsx": {
     "ax-ui/no-classname": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 2
     }
   },
   "packages/channel-web/src/components/admin/AuthProvidersTab.tsx": {
@@ -178,21 +167,21 @@
   },
   "packages/channel-web/src/components/admin/AuthoredSkillsSection.tsx": {
     "ax-ui/no-classname": {
-      "count": 12
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 13
+      "count": 3
     }
   },
   "packages/channel-web/src/components/admin/BrandingTab.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 7
+      "count": 4
     },
     "ax-ui/no-classname": {
-      "count": 15
+      "count": 13
     },
     "ax-ui/no-raw-elements": {
-      "count": 12
+      "count": 11
     },
     "ax-ui/no-style-prop": {
       "count": 2
@@ -216,32 +205,21 @@
   },
   "packages/channel-web/src/components/admin/ModelCatalogPane.tsx": {
     "ax-ui/no-classname": {
+      "count": 5
+    },
+    "ax-ui/no-raw-elements": {
       "count": 7
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 9
-    }
-  },
-  "packages/channel-web/src/components/admin/ModelCombobox.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
     }
   },
   "packages/channel-web/src/components/admin/ModelConfigTab.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 4
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 3
     }
   },
   "packages/channel-web/src/components/admin/ModelsTab.tsx": {
@@ -253,11 +231,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 4
-    }
-  },
-  "packages/channel-web/src/components/admin/PauseAgentsDialog.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
     }
   },
   "packages/channel-web/src/components/admin/ProvidersPanel.tsx": {
@@ -297,10 +270,10 @@
   },
   "packages/channel-web/src/components/admin/SkillAttachmentsSection.tsx": {
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 4
     },
     "ax-ui/no-raw-elements": {
-      "count": 5
+      "count": 4
     }
   },
   "packages/channel-web/src/components/admin/SlackBotRequests.tsx": {
@@ -308,7 +281,7 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 4
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
       "count": 5
@@ -316,7 +289,7 @@
   },
   "packages/channel-web/src/components/admin/SlackTab.tsx": {
     "ax-ui/no-classname": {
-      "count": 15
+      "count": 13
     },
     "ax-ui/no-raw-elements": {
       "count": 21
@@ -336,22 +309,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 2
-    }
-  },
-  "packages/channel-web/src/components/admin/UsageOverrideEditor.tsx": {
-    "ax-ui/no-classname": {
-      "count": 3
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
-  "packages/channel-web/src/components/admin/UsagePricesCard.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
     }
   },
   "packages/channel-web/src/components/admin/UsageTab.tsx": {
@@ -375,10 +332,10 @@
   },
   "packages/channel-web/src/components/credentials/CredentialSlotForm.tsx": {
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 2
     }
   },
   "packages/channel-web/src/components/credentials/CredentialSlotRow.tsx": {
@@ -400,23 +357,12 @@
       "count": 1
     }
   },
-  "packages/channel-web/src/components/onboard/NewAgentCard.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/routines/AgentSelfImprovementSection.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
     "ax-ui/no-classname": {
-      "count": 10
+      "count": 4
     },
     "ax-ui/no-raw-elements": {
-      "count": 9
+      "count": 4
     }
   },
   "packages/channel-web/src/components/routines/FireNowControl.tsx": {
@@ -448,10 +394,10 @@
   },
   "packages/channel-web/src/components/routines/RoutineEditor.tsx": {
     "ax-ui/no-classname": {
-      "count": 6
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 4
     }
   },
   "packages/channel-web/src/components/routines/RoutinesList.tsx": {
@@ -485,11 +431,8 @@
     }
   },
   "packages/channel-web/src/components/routines/WebhookAddressFields.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/settings/AllowedSitesPanel.tsx": {
@@ -550,13 +493,13 @@
   },
   "packages/channel-web/src/components/settings/LegacyConnectorEditDialog.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 65
+      "count": 29
     },
     "ax-ui/no-raw-elements": {
-      "count": 71
+      "count": 36
     }
   },
   "packages/channel-web/src/components/settings/RememberedSitesPanel.tsx": {
@@ -569,13 +512,13 @@
   },
   "packages/channel-web/src/components/settings/RemoteMcpConnectorForm.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 15
+      "count": 9
     },
     "ax-ui/no-raw-elements": {
-      "count": 19
+      "count": 14
     }
   },
   "packages/channel-web/src/components/settings/RequestLeftOutNotice.tsx": {
@@ -597,14 +540,6 @@
       "count": 6
     }
   },
-  "packages/channel-web/src/components/settings/SiteAgentsDialog.tsx": {
-    "ax-ui/no-classname": {
-      "count": 8
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 6
-    }
-  },
   "packages/channel-web/src/components/settings/SitesTab.tsx": {
     "ax-ui/no-classname": {
       "count": 1
@@ -614,14 +549,11 @@
     }
   },
   "packages/channel-web/src/components/settings/SkillForm.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 4
-    },
     "ax-ui/no-classname": {
-      "count": 35
+      "count": 16
     },
     "ax-ui/no-raw-elements": {
-      "count": 32
+      "count": 18
     }
   },
   "packages/channel-web/src/components/settings/SkillInstallConsentDialog.tsx": {
@@ -634,13 +566,13 @@
   },
   "packages/channel-web/src/components/settings/SkillsAppStore.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 15
+      "count": 14
     },
     "ax-ui/no-raw-elements": {
-      "count": 12
+      "count": 11
     }
   },
   "packages/channel-web/src/components/settings/SkillsTab.tsx": {
@@ -659,33 +591,9 @@
       "count": 1
     }
   },
-  "packages/channel-web/src/components/setup/StepAdmin.tsx": {
-    "ax-ui/no-classname": {
-      "count": 3
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
-  "packages/channel-web/src/components/setup/StepGate.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
-  "packages/channel-web/src/components/setup/StepModel.tsx": {
-    "ax-ui/no-classname": {
-      "count": 4
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 3
-    }
-  },
   "packages/channel-web/src/components/slack/BotTokenReplaceDialog.tsx": {
     "ax-ui/no-classname": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
       "count": 3
@@ -705,11 +613,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 10
-    }
-  },
-  "packages/channel-web/src/components/workspace/AddKeyDialog.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
     }
   },
   "packages/channel-web/src/components/workspace/AgentActivity.tsx": {
@@ -794,7 +697,7 @@
   },
   "packages/channel-web/src/components/workspace/AgentInstructions.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-classname": {
       "count": 5
@@ -849,10 +752,10 @@
   },
   "packages/channel-web/src/components/workspace/AgentSlackBotChanges.tsx": {
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 1
+      "count": 2
     }
   },
   "packages/channel-web/src/components/workspace/AgentSlackDms.tsx": {
@@ -936,8 +839,11 @@
     "ax-ui/no-classname": {
       "count": 2
     },
-    "ax-ui/no-raw-elements": {
+    "ax-ui/no-internal-imports": {
       "count": 1
+    },
+    "ax-ui/no-raw-elements": {
+      "count": 2
     }
   },
   "packages/channel-web/src/components/workspace/ChatPanelToggles.tsx": {
@@ -1027,10 +933,10 @@
       "count": 12
     },
     "ax-ui/no-classname": {
-      "count": 22
+      "count": 21
     },
     "ax-ui/no-raw-elements": {
-      "count": 23
+      "count": 22
     }
   },
   "packages/channel-web/src/components/workspace/HomeComposer.tsx": {
@@ -1084,7 +990,7 @@
   },
   "packages/channel-web/src/components/workspace/SidebarChats.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-classname": {
       "count": 1
@@ -1138,24 +1044,24 @@
   },
   "packages/channel-web/src/components/workspace/TaskFinishDate.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 2
     }
   },
   "packages/channel-web/src/components/workspace/TaskForm.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 5
+      "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 7
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 8
+      "count": 3
     }
   },
   "packages/channel-web/src/components/workspace/TaskMarkDone.tsx": {
@@ -1201,10 +1107,13 @@
       "count": 4
     },
     "ax-ui/no-classname": {
+      "count": 1
+    },
+    "ax-ui/no-internal-imports": {
       "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/workspace/TaskSteps.tsx": {
@@ -1212,10 +1121,10 @@
       "count": 6
     },
     "ax-ui/no-classname": {
-      "count": 18
+      "count": 16
     },
     "ax-ui/no-raw-elements": {
-      "count": 17
+      "count": 16
     }
   },
   "packages/channel-web/src/components/workspace/TaskUpdates.tsx": {

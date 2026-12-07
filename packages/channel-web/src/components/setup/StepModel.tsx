@@ -1,15 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Notice } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+import { Form, FormActions, Notice, Select, TextField } from '@project-ax/ui';
 import { SetupShell, SETUP_UNEXPECTED } from './SetupShell';
 
 interface Props {
@@ -61,8 +51,9 @@ export function StepModel({ onComplete }: Props) {
   }
 
   // Filter models: fast options exclude 'default'; default options exclude 'fast'.
-  const fastOptions = MODELS.filter((m) => m.kind === 'fast' || m.kind === 'either');
-  const defaultOptions = MODELS.filter((m) => m.kind === 'default' || m.kind === 'either');
+  const option = (m: (typeof MODELS)[number]) => ({ value: m.id, label: m.label });
+  const fastOptions = MODELS.filter((m) => m.kind === 'fast' || m.kind === 'either').map(option);
+  const defaultOptions = MODELS.filter((m) => m.kind === 'default' || m.kind === 'either').map(option);
 
   return (
     <SetupShell
@@ -70,55 +61,35 @@ export function StepModel({ onComplete }: Props) {
       title="Connect Anthropic"
       description="We'll check your API key, then create a chat agent to get you started."
     >
-      <form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="setup-api-key">API key</Label>
-          <Input
-            id="setup-api-key"
-            type="password"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder="sk-ant-..."
-            required
-            autoFocus
-            className="font-mono"
-          />
-        </div>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="setup-fast-model">Fast model (titles, short tasks)</Label>
-          <Select value={fastModel} onValueChange={setFastModel}>
-            <SelectTrigger id="setup-fast-model">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {fastOptions.map((m) => (
-                <SelectItem key={m.id} value={m.id}>
-                  {m.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="setup-default-model">Chat model</Label>
-          <Select value={defaultModel} onValueChange={setDefaultModel}>
-            <SelectTrigger id="setup-default-model">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {defaultOptions.map((m) => (
-                <SelectItem key={m.id} value={m.id}>
-                  {m.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+      <Form onSubmit={(e) => void submit(e)}>
+        <TextField
+          id="setup-api-key"
+          label="API key"
+          type="password"
+          value={apiKey}
+          onChange={setApiKey}
+          placeholder="sk-ant-..."
+          required
+          autoFocus
+          code
+        />
+        <Select
+          id="setup-fast-model"
+          label="Fast model (titles, short tasks)"
+          value={fastModel}
+          onChange={setFastModel}
+          options={fastOptions}
+        />
+        <Select
+          id="setup-default-model"
+          label="Chat model"
+          value={defaultModel}
+          onChange={setDefaultModel}
+          options={defaultOptions}
+        />
         {err !== null && <Notice tone="danger">{err}</Notice>}
-        <Button type="submit" disabled={busy || apiKey.length === 0}>
-          {busy ? 'Validating…' : 'Finish setup'}
-        </Button>
-      </form>
+        <FormActions submitLabel="Finish setup" busy={busy} disabled={apiKey.length === 0} />
+      </Form>
     </SetupShell>
   );
 }

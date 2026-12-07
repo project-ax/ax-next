@@ -416,7 +416,6 @@ describe("the agent's own bot", () => {
       AGENT_SLACK_DM_COPY.goesTo('canopy', AGENT_SLACK_DM_COPY.yourOther('Quill')),
       AGENT_SLACK_DM_COPY.goesElsewhere('Quill', 'canopy'),
       AGENT_SLACK_DM_COPY.useInstead(AGENT_SLACK_DM_COPY.thisOne('Quill')),
-      AGENT_SLACK_DM_COPY.switching,
       AGENT_SLACK_DM_COPY.switched('canopy', 'Quill', 'Sprout'),
       AGENT_SLACK_DM_COPY.notSwitched,
     ];

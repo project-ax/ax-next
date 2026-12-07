@@ -6,8 +6,7 @@
  * can't drift on how a token is asked for.
  */
 import type { RefObject } from 'react';
-import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
+import { TextField } from '@project-ax/ui';
 
 const SLACK_APPS_URL = 'https://api.slack.com/apps';
 
@@ -25,10 +24,8 @@ export function SlackAppsLink() {
 }
 
 /**
- * A write-only field for one pasted configuration token. It is a password
- * field so the token isn't shown, which also makes password managers offer to
- * save it: the `data-*ignore` attributes tell 1Password, LastPass and
- * Bitwarden to leave it alone (`autoComplete="off"` alone doesn't stop them).
+ * A write-only field for one pasted configuration token: an uncontrolled
+ * password field, so the token is never shown and never in React state.
  */
 export function TokenField({
   id,
@@ -48,26 +45,17 @@ export function TokenField({
   /** The form can't go without it (an agent's bot request when the server holds no token for the person). */
   required?: boolean;
 }) {
-  const invalid = error !== null;
   return (
-    <Field data-invalid={invalid || undefined}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Input
-        id={id}
-        ref={inputRef}
-        type="password"
-        autoComplete="off"
-        data-1p-ignore
-        data-lpignore="true"
-        data-bwignore
-        spellCheck={false}
-        disabled={disabled}
-        required={required}
-        aria-invalid={invalid || undefined}
-        aria-describedby={invalid ? `${id}-hint ${id}-error` : `${id}-hint`}
-      />
-      <FieldDescription id={`${id}-hint`}>{hint}</FieldDescription>
-      {invalid && <FieldError id={`${id}-error`}>{error}</FieldError>}
-    </Field>
+    <TextField
+      id={id}
+      ref={inputRef}
+      label={label}
+      description={hint}
+      error={error ?? undefined}
+      type="password"
+      autoComplete="off"
+      disabled={disabled}
+      required={required}
+    />
   );
 }

@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
 import { routineApi, RoutineApiError, type Routine } from '@/lib/routines';
-import { Notice, Stack } from '@project-ax/ui';
+import { Button as AxButton, Notice, Stack } from '@project-ax/ui';
 export function FireNowControl({
   routine,
   onFired,
@@ -60,14 +59,14 @@ export function FireNowControl({
   }
   return (
     <Stack gap="sm">
-      <Button
-        variant="outline"
+      <AxButton
         size="sm"
-        disabled={busy || !routine.permissions.fire || !routine.enabled}
+        busy={busy}
+        disabled={!routine.permissions.fire || !routine.enabled}
         onClick={() => void fire()}
       >
-        {busy ? 'Starting…' : 'Fire now'}
-      </Button>
+        Fire now
+      </AxButton>
       {status &&
         (failed ? (
           <Notice tone="danger">{status}</Notice>
