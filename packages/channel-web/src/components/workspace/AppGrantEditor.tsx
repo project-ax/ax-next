@@ -306,7 +306,7 @@ function ToolPicker({
           {gone.map((t) => (
             <li key={t.toolKey} className="flex flex-wrap items-baseline gap-x-2 pl-6">
               <span className="break-all font-mono text-sm text-muted-foreground">{t.name}</span>
-              <span className="text-sm text-muted-foreground">No longer offered. Saving removes it.</span>
+              <Text role="meta" inline>No longer offered. Saving removes it.</Text>
             </li>
           ))}
         </ul>

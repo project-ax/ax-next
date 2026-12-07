@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { routineApi, type Routine } from '@/lib/routines';
-import { AsyncState, Stack } from '@project-ax/ui';
+import { AsyncState, Stack, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { CredentialSlotRow } from '@/components/credentials/CredentialSlotRow';
 import { TaskAppConnection } from './TaskAppConnection';
@@ -46,9 +46,9 @@ function AppSetup({ agentId, routineId, onEdit }: Parameters<typeof TaskAppUpdat
             destination={{ kind: 'routine-hmac', agentId, routineId }} slot={{ label: 'Signing secret', kind: 'api-key' }}
             scope={{ scope: 'agent', ownerId: agentId }} onSaved={() => setConnectionGeneration(value => value + 1)} />
           <SigningSecretHelp />
-        </> : <p className="text-sm text-muted-foreground">Signing secret management is currently unavailable.</p>}
+        </> : <Text role="meta">Signing secret management is currently unavailable.</Text>}
         {!busy && <TaskAppConnection key={connectionGeneration} agentId={agentId} routineId={routineId} />}
-        <p className="text-sm text-muted-foreground">The address and signing secret stay private. The agent receives only the app’s updates.</p>
+        <Text role="meta">The address and signing secret stay private. The agent receives only the app’s updates.</Text>
       </Stack> : <AsyncState status="loading" skeleton="block" loadingLabel="Loading app setup" />}
     </div>
     <Button type="button" variant="outline" size="sm" className="self-start" disabled={row === null || busy} onClick={onEdit}>Edit app setup</Button>

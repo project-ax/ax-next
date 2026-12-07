@@ -97,7 +97,7 @@ describe('TaskFinishDate — what it shows', () => {
     // "Nov 14 · 9 days" on screen; the whole line is its description, and its tooltip.
     expect(chip.textContent).toBe('Nov 14 · 9 daysChange finish date');
     expect(chip).toHaveAccessibleDescription(line);
-    expect(screen.getByText(line)).toHaveClass('sr-only');
+    expect(screen.getByText(line)).toHaveClass('ax-sr-only');
     expect(screen.queryByLabelText('Finish by')).toBeNull();
   });
 

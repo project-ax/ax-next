@@ -36,7 +36,7 @@
  * shadcn primitives + semantic tokens only (invariant #6).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Select, Stack, StatusBadge, Tabs, TextField } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, Heading, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Select, Stack, StatusBadge, Tabs, Text, TextField } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   Trash2,
@@ -433,14 +433,14 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
 
   function renderAuthored(rows: AuthoredSkillListing[]) {
     return rows.length > 0 && (
-            <div className="flex flex-col gap-1.5">
+            <Stack gap="xs">
               <h3 className="text-xs font-medium text-muted-foreground">
                 Authored by your agents
               </h3>
-              <p className="text-xs text-muted-foreground">
+              <Text role="meta">
                 Skills your agents drafted. Edit one to make an editable copy you
                 own.
-              </p>
+              </Text>
               <List label="Authored by your agents">
                 {rows.map((a) => {
                   const key = `${a.agentId}/${a.skillId}`;
@@ -481,13 +481,13 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                   );
                 })}
               </List>
-            </div>
+            </Stack>
           );
   }
 
   const installedPanel = (
     <Stack gap="md">
-          {!fixedAgentId && <h2 className="sr-only">Installed{installedCount > 0 ? ` (${installedCount})` : ''}</h2>}
+          {!fixedAgentId && <Heading visuallyHidden>Installed{installedCount > 0 ? ` (${installedCount})` : ''}</Heading>}
 
           {readError ? null : !fixedAgentId && agentsLoaded && agents.length === 0 ? (
             <EmptyState
@@ -672,7 +672,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   const reviewPanel = (
     <Stack gap="lg">
           {renderAuthored(visibleAuthored.filter((a) => a.status !== 'active'))}
-          {fixedAgentId && !visibleAuthored.some((a) => a.status !== 'active') && !isAdmin && <p className="text-sm text-muted-foreground">No skills awaiting review.</p>}
+          {fixedAgentId && !visibleAuthored.some((a) => a.status !== 'active') && !isAdmin && <Text role="meta">No skills awaiting review.</Text>}
           {isAdmin && (
             <AwaitingReviewSection
               onReviewed={() => {
@@ -704,7 +704,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
             )}
           </div>
 
-          {fixedAgentId && <p className="text-sm text-muted-foreground">Install a skill for {agentName ?? 'this agent'}. Review the services it uses before adding it.</p>}
+          {fixedAgentId && <Text role="meta">Install a skill for {agentName ?? 'this agent'}. Review the services it uses before adding it.</Text>}
           <TextField
             type="search"
             icon={Search}
@@ -966,12 +966,12 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
             <DialogHeader>
               <DialogTitle>Submit to workspace?</DialogTitle>
             </DialogHeader>
-            <p className="text-sm text-muted-foreground">
+            <Text role="meta">
               Submit <code className="font-mono">{pendingShare}</code> for org-wide
               use. An admin reviews it before it goes live. Once admitted, it ships
               to everyone read-only and your editable copy is retired.
-            </p>
-            <div className="flex justify-end gap-2">
+            </Text>
+            <Inline gap="sm" justify="end">
               <Button
                 variant="outline"
                 onClick={() => setPendingShare(null)}
@@ -982,7 +982,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
               <AxButton intent="primary" busy={sharing} onClick={() => void handleShare(pendingShare)}>
                 Submit
               </AxButton>
-            </div>
+            </Inline>
           </DialogContent>
         </Dialog>
       )}

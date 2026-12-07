@@ -694,6 +694,147 @@ Do one batch per commit, using the per-site procedure, the test rules, and Task 
 
 Commit each batch as `refactor(channel-web): <surface> uses Text, Heading, Stack, Inline (S2b-2)`.
 
+**Task 9 census (2026-12-07, origin/main `66f4aaebc`, after S6a-2 #1299; S5a-1 and S5a-2 have merged, so nothing is parked):** 88 elements in 30 files, at the lines below.
+- The 18 strings still lead the top 25, except `flex gap-2 items-center`, which fell below 4 uses.
+- Newcomers above the cutoff go to the follow-ups, not S2b-2: `leading-relaxed mt-2 text-[11.5px] text-muted-foreground` ×5, `flex flex-col gap-2 list-decimal pl-5 text-sm` ×5, `list-disc pl-5` ×5, `text-sm` ×5, `mb-4` ×5.
+- The tables don't pre-list class assertions: test rule 1 (run first) finds them.
+
+#### Batch A: admin, credentials and routines (20 elements)
+
+| File | Line | Element | Becomes |
+|---|---|---|---|
+| `components/admin/BrandingTab.tsx` | 399 | `span` `text-[12.5px] text-muted-foreground` | `Text role="meta" inline` |
+| `components/admin/ModelCatalogPane.tsx` | 109 | `p` `text-xs text-muted-foreground` | `Text role="meta"` |
+|  | 112 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+| `components/admin/ModelConfigTab.tsx` | 202 | `span` `text-[12.5px] text-muted-foreground` | `Text role="meta" inline` |
+| `components/admin/SkillAttachmentsSection.tsx` | 118 | `div` `flex items-center justify-between` | `Inline gap="none" justify="between"` |
+|  | 138 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+| `components/admin/SlackBotRequests.tsx` | 177 | `p` `text-[12.5px] text-muted-foreground` | `Text role="meta"` |
+|  | 311 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+| `components/admin/SlackTab.tsx` | 192 | `div` `flex flex-col gap-3` | `Stack gap="md"` |
+|  | 194 | `div` `flex flex-col gap-2` | `Stack gap="sm"` |
+|  | 351 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+|  | 703 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+| `components/credentials/CredentialSlotForm.tsx` | 68 | `p` `text-xs text-muted-foreground` | `Text role="meta"` |
+| `components/routines/AgentSelfImprovementSection.tsx` | 190 | `div` `flex flex-col gap-5` | `Stack gap="lg"` |
+|  | 195 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+| `components/routines/RoutineEditor.tsx` | 346 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+|  | 350 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+| `components/routines/RoutinesList.tsx` | 214 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+|  | 329 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+|  | 379 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+
+- **Tests** (under `__tests__/`): BrandingTab, ModelPanes, AdminShell, SkillAttachmentsSection, AgentForm, SlackBotRequests, SlackTab, AdminShellHeadings, CredentialSlotForm, AgentSelfImprovementSection, RoutineEditor, RoutineEditor.methods, DefaultRoutinesSection, TaskForm, RoutinesTab.
+- **Expected deltas:** `no-classname` −20, `no-raw-elements` −20, `no-arbitrary-values` −3. Spans that must stay inline: 2.
+- **Commit:** `refactor(channel-web): admin and routines use Text, Heading, Stack, Inline (S2b-2)`.
+
+#### Batch B: settings connectors and layout (15 elements)
+
+| File | Line | Element | Becomes |
+|---|---|---|---|
+| `components/settings/ConnectorDirectory.tsx` | 111 | `p` `text-xs text-muted-foreground` | `Text role="meta"` |
+|  | 381 | `div` `flex flex-col gap-3` | `Stack gap="md"` |
+|  | 393 | `p` `text-xs text-muted-foreground` | `Text role="meta"` |
+|  | 396 | `p` `text-xs text-muted-foreground` | `Text role="meta"` |
+| `components/settings/ConnectorToolPermissions.tsx` | 171 | `span` `text-xs text-muted-foreground` | `Text role="meta" inline` |
+|  | 216 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+| `components/settings/LegacyConnectorEditDialog.tsx` | 506 | `p` `text-xs text-muted-foreground` | `Text role="meta"` |
+|  | 513 | `div` `flex items-center justify-between` | `Inline gap="none" justify="between"` |
+|  | 1095 | `div` `flex flex-col gap-3` | `Stack gap="md"` |
+|  | 1096 | `div` `flex items-center justify-between` | `Inline gap="none" justify="between"` |
+|  | 1108 | `p` `text-xs text-muted-foreground` | `Text role="meta"` |
+|  | 1135 | `div` `flex items-center justify-between` | `Inline gap="none" justify="between"` |
+|  | 1218 | `p` `text-xs text-muted-foreground` | `Text role="meta"` |
+| `components/settings/SettingsLayout.tsx` | 25 | `div` `flex flex-col gap-3` | `Stack gap="md"` |
+|  | 26 | `p` `text-sm font-medium` | `Text role="body-strong"` |
+
+- **Tests** (under `__tests__/`): ConnectorDirectory, RemoteMcpConnectorForm, ConnectorDetails, ConnectorEditDialog, LegacyConnectorEditDialog.* (endpoint-reset, key-mode, live-regions, retarget), SettingsLayout.
+- **Expected deltas:** `no-classname` −15, `no-raw-elements` −15, `no-arbitrary-values` −0. Spans that must stay inline: 1.
+- **Commit:** `refactor(channel-web): settings connectors use Text, Heading, Stack, Inline (S2b-2)`.
+
+#### Batch C: settings skills (16 elements)
+
+| File | Line | Element | Becomes |
+|---|---|---|---|
+| `components/settings/SkillForm.tsx` | 436 | `div` `flex flex-col gap-2` | `Stack gap="sm"` |
+|  | 437 | `div` `flex items-center justify-between` | `Inline gap="none" justify="between"` |
+|  | 438 | `div` `flex flex-col gap-0.5` | `Stack gap="xs"` |
+|  | 440 | `p` `text-xs text-muted-foreground` | `Text role="meta"` |
+|  | 462 | `div` `flex flex-col gap-3` | `Stack gap="md"` |
+|  | 639 | `div` `flex flex-col gap-2` | `Stack gap="sm"` |
+|  | 645 | `div` `text-xs text-muted-foreground` | `Text role="meta"` |
+|  | 649 | `div` `text-xs text-muted-foreground` | `Text role="meta"` |
+|  | 655 | `span` `text-xs text-muted-foreground` | `Text role="meta" inline` |
+| `components/settings/SkillsAppStore.tsx` | 436 | `div` `flex flex-col gap-1.5` | `Stack gap="xs"` |
+|  | 440 | `p` `text-xs text-muted-foreground` | `Text role="meta"` |
+|  | 490 | `h2` `sr-only` | `Heading visuallyHidden` |
+|  | 675 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+|  | 707 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+|  | 969 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+|  | 974 | `div` `flex justify-end gap-2` | `Inline gap="sm" justify="end"` |
+
+- **Tests** (under `__tests__/`): SkillFormConnectorChips, SkillsAppStore, SkillsTab, AdminShell.
+- **Expected deltas:** `no-classname` −16, `no-raw-elements` −16, `no-arbitrary-values` −0. Spans that must stay inline: 1.
+- **Commit:** `refactor(channel-web): settings skills use Text, Heading, Stack, Inline (S2b-2)`.
+
+#### Batch D: workspace agent settings (27 elements)
+
+| File | Line | Element | Becomes |
+|---|---|---|---|
+| `components/workspace/AddConnector.tsx` | 529 | `div` `flex justify-end gap-2` | `Inline gap="sm" justify="end"` |
+| `components/workspace/AgentAdvancedLimits.tsx` | 187 | `p` `text-[12.5px] text-muted-foreground` | `Text role="meta"` |
+|  | 195 | `p` `text-[12.5px] text-muted-foreground` | `Text role="meta"` |
+| `components/workspace/AgentFiles.tsx` | 86 | `p` `text-[13px] text-muted-foreground` | `Text role="meta"` |
+|  | 105 | `p` `text-[13px] text-muted-foreground` | `Text role="meta"` |
+|  | 272 | `div` `flex flex-col` | `Stack gap="none"` |
+|  | 374 | `div` `flex flex-col gap-0.5` | `Stack gap="xs"` |
+|  | 479 | `p` `text-[13px] text-muted-foreground` | `Text role="meta"` |
+| `components/workspace/AgentInstructions.tsx` | 241 | `span` `text-[12px] text-muted-foreground` | `Text role="meta" inline` |
+| `components/workspace/AgentSlackBot.tsx` | 413 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+|  | 417 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+|  | 427 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+|  | 443 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+|  | 444 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+|  | 445 | `p` `text-[12.5px] text-muted-foreground` | `Text role="meta"` |
+|  | 731 | `p` `text-[12.5px] text-muted-foreground` | `Text role="meta"` |
+|  | 732 | `p` `text-[12.5px] text-muted-foreground` | `Text role="meta"` |
+| `components/workspace/AgentView.tsx` | 2069 | `h2` `sr-only` | `Heading visuallyHidden` |
+| `components/workspace/AppGrantEditor.tsx` | 309 | `span` `text-sm text-muted-foreground` | `Text role="meta" inline` |
+| `components/workspace/ConnectorsTab.tsx` | 399 | `div` `flex flex-col` | `Stack gap="none"` |
+|  | 407 | `div` `flex flex-col` | `Stack gap="none"` |
+| `components/workspace/FactsMemory.tsx` | 91 | `span` `sr-only` | `Text inline visuallyHidden` |
+|  | 150 | `span` `text-sm text-muted-foreground` | `Text role="meta" inline` |
+|  | 162 | `span` `text-sm text-muted-foreground` | `Text role="meta" inline` |
+|  | 414 | `p` `text-xs text-muted-foreground` | `Text role="meta"` |
+|  | 415 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+| `components/workspace/GrantRow.tsx` | 579 | `p` `text-xs text-muted-foreground` | `Text role="meta"` |
+
+- **Tests** (under `__tests__/`): AddConnector, AgentAdvancedLimits, AgentFiles, AgentFilesCompact, AgentInstructions, memory-copy, AgentSlack, AgentSlackBot, AgentSlackBotChanges, AgentSlackBotLifecycle, AgentView*, AgentApps, ConnectorsTab, ConnectorsTab.new-connector, RememberedSitesPanel, heading-outline, FactsMemory, GrantRow, WorkspaceGrantPresence, WorkspaceGrantResume, consent-focus.
+- **Expected deltas:** `no-classname` −27, `no-raw-elements` −27, `no-arbitrary-values` −9. Spans that must stay inline: 5.
+- **Commit:** `refactor(channel-web): agent settings use Text, Heading, Stack, Inline (S2b-2)`.
+
+#### Batch E: tasks and approvals (10 elements)
+
+| File | Line | Element | Becomes |
+|---|---|---|---|
+| `components/workspace/ApprovalCard.tsx` | 355 | `p` `text-xs text-muted-foreground` | `Text role="meta"` |
+|  | 372 | `p` `sr-only` | `Text visuallyHidden` |
+| `components/workspace/TaskAppUpdates.tsx` | 49 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+|  | 51 | `p` `text-sm text-muted-foreground` | `Text role="meta"` |
+| `components/workspace/TaskFinishDate.tsx` | 290 | `span` `sr-only` | `Text inline visuallyHidden` |
+| `components/workspace/TaskSteps.tsx` | 494 | `span` `sr-only` | `Text inline visuallyHidden` |
+|  | 512 | `p` `text-[13px] text-muted-foreground` | `Text role="meta"` |
+|  | 578 | `p` `text-[12px] text-muted-foreground` | `Text role="meta"` |
+|  | 611 | `span` `sr-only` | `Text inline visuallyHidden` |
+|  | 615 | `span` `sr-only` | `Text inline visuallyHidden` |
+
+- **Tests** (under `__tests__/`): ApprovalCard, WaitingOnYouDiamond, consent-announce, consent-focus, decision-renderers, TaskAppConnection, TaskAppUpdates, TaskFinishDate, TaskSteps, TaskPage.
+- **Expected deltas:** `no-classname` −10, `no-raw-elements` −10, `no-arbitrary-values` −2. Spans that must stay inline: 4.
+- **Commit:** `refactor(channel-web): tasks and approvals use Text, Heading, Stack, Inline (S2b-2)`.
+
+**Totals:** 88 elements. `no-classname` and `no-raw-elements` drop by 88 each, `no-arbitrary-values` by 14. 13 spans.
+
+
 ### Task 11: Prove the count and the text paths [tier: sensitive] — **requires `security-checklist` (light)**
 
 Repeat Task 6 against S2b-2's merge-base, with these changes:

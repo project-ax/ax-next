@@ -20,7 +20,7 @@
  * actually true, and the retry appears only where retrying can work.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Button, Notice, TextArea } from '@project-ax/ui';
+import { Button, Notice, Text, TextArea } from '@project-ax/ui';
 import { userFacingMessage } from '@/lib/http';
 import type { AgentMemoryRead } from '@/lib/workspace-api';
 
@@ -238,13 +238,13 @@ export function RulesEditor({
         >
           Save
         </Button>
-        <span className="text-[12px] text-muted-foreground">
+        <Text role="meta" inline>
           {state === 'saved' && !dirty
             ? 'Saved.'
             : dirty
               ? 'Unsaved changes.'
               : ''}
-        </span>
+        </Text>
       </div>
     </section>
   );

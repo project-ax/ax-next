@@ -6,7 +6,7 @@ import {
   Link as LinkIcon,
   Terminal,
 } from 'lucide-react';
-import { AsyncState, Card, Fieldset, List, ListRow, Notice, Switch, Text } from '@project-ax/ui';
+import { AsyncState, Card, Fieldset, List, ListRow, Notice, Stack, Switch, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { ConfirmAction } from '@project-ax/ui';
 import {
@@ -396,7 +396,7 @@ function Permissions({
     );
   }
   return (
-    <div className="flex flex-col">
+    <Stack gap="none">
       {rows.length === 0 && (
         <Text role="meta">
           Nothing here describes {name}&apos;s reach yet. That means we
@@ -404,7 +404,7 @@ function Permissions({
         </Text>
       )}
       {rows.length > 0 && (
-        <div className="flex flex-col">
+        <Stack gap="none">
           {rows.map((row, i) => (
             <Fragment key={`${row.source}#${String(i)}`}>
               {/*
@@ -420,7 +420,7 @@ function Permissions({
               <PermissionLine row={row} />
             </Fragment>
           ))}
-        </div>
+        </Stack>
       )}
       {unrestrictedTools && (
         <div className="mt-3">
@@ -438,7 +438,7 @@ function Permissions({
           do.
         </p>
       )}
-    </div>
+    </Stack>
   );
 }
 

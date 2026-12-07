@@ -1,7 +1,7 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Info } from 'lucide-react';
-import { IconButton, ListRow } from '@project-ax/ui';
+import { IconButton, ListRow, Stack, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
@@ -22,11 +22,11 @@ export function SettingsHelp({ title, children }: { title: string; children: Rea
           <IconButton icon={Info} label={`About ${title}`} intent="quiet" />
         </PopoverTrigger>
         <PopoverContent align="start" className="w-80 max-w-[calc(100vw-3rem)]">
-          <div className="flex flex-col gap-3">
-            <p className="text-sm font-medium">{title}</p>
+          <Stack gap="md">
+            <Text role="body-strong">{title}</Text>
             <div className="text-sm leading-relaxed text-muted-foreground">{children}</div>
             <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setOpen(false)}>Close help</Button>
-          </div>
+          </Stack>
         </PopoverContent>
     </Popover>
   );

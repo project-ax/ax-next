@@ -174,7 +174,7 @@ export function SlackBotRequests() {
               />
             ))}
           </List>
-          {truncated && <p className="text-[12.5px] text-muted-foreground">{COPY['more']}</p>}
+          {truncated && <Text role="meta">{COPY['more']}</Text>}
         </Stack>
       </Stack>
       </Card>
@@ -308,7 +308,7 @@ function ApproveForm({
           </li>
         </ol>
       ) : (
-        <p className="text-sm text-muted-foreground">{COPY['storedToken']}</p>
+        <Text role="meta">{COPY['storedToken']}</Text>
       )}
       {showToken && (
         <TokenField

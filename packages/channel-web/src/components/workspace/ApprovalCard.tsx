@@ -44,7 +44,7 @@
  * itself.
  */
 import { useState } from 'react';
-import { Card, Form, FormActions, InsetBlock, Notice, Stack, StatusBadge, TextArea } from '@project-ax/ui';
+import { Card, Form, FormActions, InsetBlock, Notice, Stack, StatusBadge, Text, TextArea } from '@project-ax/ui';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -352,7 +352,7 @@ export function ApprovalCard({
             </Button>
             {d.approvalScopes?.includes('agent-routines') && <>
               <Button size="sm" variant="outline" disabled={busy} onClick={() => { armForResolution(); onApprove('agent-routines'); }}>Always Allow</Button>
-              <p className="text-xs text-muted-foreground">{alwaysAllowRoutinesLine(agentName)}</p>
+              <Text role="meta">{alwaysAllowRoutinesLine(agentName)}</Text>
             </>}
             {onEdit && d.preview && !stale && <Button size="sm" className="h-8 max-md:h-11" variant="outline" disabled={busy}
               onClick={() => { setDraft(d.preview?.body ?? ''); setEditError(null); setEditing(true); }}>Edit first</Button>}
@@ -369,13 +369,13 @@ export function ApprovalCard({
               {d.ghostLabel}
             </Button>
           </div>
-          <p className="sr-only">
+          <Text visuallyHidden>
             {busy
               ? 'Working on it…'
               : unattended
                 ? `${DECISION_NOTHING_YET}.`
                 : 'Nothing is sent until you choose. I am holding here, so we can carry straight on.'}
-          </p>
+          </Text>
       </Card>
       </div>
       <Dialog open={editing} onOpenChange={open => { if (!editBusy) setEditing(open); }}>
