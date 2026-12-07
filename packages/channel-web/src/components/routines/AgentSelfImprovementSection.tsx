@@ -187,15 +187,15 @@ export function AgentSelfImprovementSection({
 } = {}) {
   const { agents, agentsStatus } = useAgentStore();
 
-  if (agentId) return <div className="flex flex-col gap-5">
+  if (agentId) return <Stack gap="lg">
     <AgentToggleRow key={agentId} agentId={agentId} agentName={agentName ?? 'This agent'} onChanged={onChanged} focused />
     <Separator />
     <div className="flex flex-col items-start gap-2">
       <p className="text-sm">Skills {agentName ?? 'this agent'} writes</p>
-      <p className="text-sm text-muted-foreground">Find {agentName ?? 'this agent'}’s authored skills in Skills → Installed.</p>
+      <Text role="meta">Find {agentName ?? 'this agent'}’s authored skills in Skills → Installed.</Text>
       {onViewSkills && <Button variant="outline" onClick={onViewSkills}>View skills</Button>}
     </div>
-  </div>;
+  </Stack>;
 
   return (
     <Card>

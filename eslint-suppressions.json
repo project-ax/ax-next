@@ -175,13 +175,13 @@
   },
   "packages/channel-web/src/components/admin/BrandingTab.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 4
+      "count": 3
     },
     "ax-ui/no-classname": {
-      "count": 13
+      "count": 12
     },
     "ax-ui/no-raw-elements": {
-      "count": 11
+      "count": 10
     },
     "ax-ui/no-style-prop": {
       "count": 2
@@ -205,21 +205,18 @@
   },
   "packages/channel-web/src/components/admin/ModelCatalogPane.tsx": {
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 7
+      "count": 5
     }
   },
   "packages/channel-web/src/components/admin/ModelConfigTab.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 2
     }
   },
   "packages/channel-web/src/components/admin/ModelsTab.tsx": {
@@ -270,29 +267,26 @@
   },
   "packages/channel-web/src/components/admin/SkillAttachmentsSection.tsx": {
     "ax-ui/no-classname": {
-      "count": 4
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 2
     }
   },
   "packages/channel-web/src/components/admin/SlackBotRequests.tsx": {
-    "ax-ui/no-arbitrary-values": {
+    "ax-ui/no-classname": {
       "count": 1
     },
-    "ax-ui/no-classname": {
-      "count": 3
-    },
     "ax-ui/no-raw-elements": {
-      "count": 5
+      "count": 3
     }
   },
   "packages/channel-web/src/components/admin/SlackTab.tsx": {
     "ax-ui/no-classname": {
-      "count": 13
+      "count": 9
     },
     "ax-ui/no-raw-elements": {
-      "count": 21
+      "count": 17
     }
   },
   "packages/channel-web/src/components/admin/StorageTab.tsx": {
@@ -332,10 +326,10 @@
   },
   "packages/channel-web/src/components/credentials/CredentialSlotForm.tsx": {
     "ax-ui/no-classname": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/credentials/CredentialSlotRow.tsx": {
@@ -359,10 +353,10 @@
   },
   "packages/channel-web/src/components/routines/AgentSelfImprovementSection.tsx": {
     "ax-ui/no-classname": {
-      "count": 4
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 2
     }
   },
   "packages/channel-web/src/components/routines/FireNowControl.tsx": {
@@ -394,10 +388,10 @@
   },
   "packages/channel-web/src/components/routines/RoutineEditor.tsx": {
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 2
     }
   },
   "packages/channel-web/src/components/routines/RoutinesList.tsx": {
@@ -405,10 +399,10 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 8
+      "count": 5
     },
     "ax-ui/no-raw-elements": {
-      "count": 9
+      "count": 6
     }
   },
   "packages/channel-web/src/components/routines/RunWarning.tsx": {

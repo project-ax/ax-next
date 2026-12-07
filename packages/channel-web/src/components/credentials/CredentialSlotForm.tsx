@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Check } from 'lucide-react';
-import { Button, ConfirmAction, Form, Inline, Notice } from '@project-ax/ui';
+import { Button, ConfirmAction, Form, Inline, Notice, Text } from '@project-ax/ui';
 import { ApiKeyField } from '@/components/credentials/ApiKeyField';
 import type { Destination } from '@ax/credentials';
 import { removeDestinationCredential, setDestinationCredential } from '@/lib/credentials';
@@ -65,7 +65,7 @@ export function CredentialSlotForm({
   return (
     <Form onSubmit={() => void submit()}>
       {slot.description && (
-        <p className="text-xs text-muted-foreground">{slot.description}</p>
+        <Text role="meta">{slot.description}</Text>
       )}
       {/* Saved-state cue. The secret never leaves the vault (the server returns
         presence metadata only — never the value), so we can't show even a

@@ -211,9 +211,9 @@ export function RoutinesList({
   return (
     <div className="flex flex-col gap-4" tabIndex={-1} data-return-focus="routines-list">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">
+        <Text role="meta">
           {origin === 'default' ? 'Run workspace defaults and inspect their recent runs.' : 'Work that runs when its trigger fires.'}
-        </p>
+        </Text>
         {origin === 'authored' && !hideCreateAction && (agentId ? (
           <Button
             data-return-focus="routines-new"
@@ -326,9 +326,9 @@ export function RoutinesList({
               {...(expanded === rowKey(row) ? { below: (
                 <div className="flex flex-col gap-3 pb-4">
                   {row.description && (
-                    <p className="text-sm text-muted-foreground">
+                    <Text role="meta">
                       {row.description}
-                    </p>
+                    </Text>
                   )}
                   <div className="flex flex-wrap gap-2">
                     {row.permissions.fire && (
@@ -376,7 +376,7 @@ export function RoutinesList({
                   ) : fires.length ? (
                     <FireRowsTable fires={fires} />
                   ) : (
-                    <p className="text-sm text-muted-foreground">No runs yet.</p>
+                    <Text role="meta">No runs yet.</Text>
                   )}
                 </div>
               ) } : {})}
