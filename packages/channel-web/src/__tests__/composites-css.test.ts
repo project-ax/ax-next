@@ -7,6 +7,7 @@ import postcss from 'postcss';
 import tailwindcss from 'tailwindcss';
 import { describe, expect, it } from 'vitest';
 import compositesConfig from '../../tailwind.composites.config';
+import { HIGHLIGHT_ATTR } from '../lib/thread-jump';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const compositesDir = join(root, 'src/composites');
@@ -40,6 +41,14 @@ const PRESET_SELECTOR = /^\.(?:[a-z-]+\\:)*(?:\\!)?-?ax-/;
 // An ax- class token in source, keeping its `!`/`-` prefix: `md:!ax-p-md`, `-ax-mt-sm`.
 const PRESET_TOKEN = /(?<![\w!-])(?:[a-z-]+:)*!?-?ax-[\w-]+/g;
 const presetTokens = (literal: string): string[] => literal.match(PRESET_TOKEN) ?? [];
+
+/** Transition classes in one string literal that have no `ax-duration-` class under the same variant prefix. */
+function unpairedTransitions(literal: string): string[] {
+  const variantOf = (token: string): string => token.slice(0, token.indexOf('ax-'));
+  const tokens = presetTokens(literal);
+  const durationVariants = new Set(tokens.filter((t) => /ax-duration-/.test(t)).map(variantOf));
+  return tokens.filter((t) => /ax-transition(?!-none)/.test(t) && !durationVariants.has(variantOf(t)));
+}
 
 /** The at-rule chain a rule sits in (`@media (min-width: 768px)`), or '' at the top level. */
 function contextOf(rule: postcss.Rule): string {
@@ -199,28 +208,35 @@ describe('composites.css', () => {
     expect(b).toBeGreaterThan(a);
   });
 
-  it('every compiled transition carries a duration (the preset has no default one, so a bare transition snaps)', async () => {
-    const missing: string[] = [];
-    (await compile()).walkRules((rule) => {
-      const props = new Set<string>();
-      // A block body, not `(d) => props.add(…)`: `walkDecls` reads a callback's `false` as "stop", so it types
-      // the return as `false | void`, and `add` returns the set (channel-web's tsc checks tests; this broke it).
-      rule.walkDecls((d) => {
-        props.add(d.prop);
-      });
-      if (props.has('transition-property') && !props.has('transition-duration')) {
-        const durationClass = [...rule.selector.matchAll(/ax-duration-/g)];
-        if (durationClass.length === 0) missing.push(rule.selector);
-      }
-    });
-    // A transition class is fine when a duration class sits beside it on the same element; find those in the sources.
-    const sources = walk(compositesDir).map((f) => readFileSync(f, 'utf8')).join('\n');
-    const unpaired = missing.filter((sel) => {
-      const cls = sel.replace(/^\./, '').replace(/\\/g, '');
-      const line = sources.split('\n').find((l) => l.includes(cls));
-      return line === undefined || !/ax-duration-/.test(line);
-    });
+  it('every transition class in a composite literal has a duration beside it (the preset has no default one, so a bare transition snaps)', () => {
+    const files = walk(compositesDir);
+    expect(files.length).toBeGreaterThan(0);
+    const unpaired = files.flatMap((file) =>
+      (readFileSync(file, 'utf8').match(/(['"`])(?:(?!\1).)*\1/g) ?? []).flatMap((lit) =>
+        unpairedTransitions(lit).map((t) => `${relative(compositesDir, file)}: ${t}`),
+      ),
+    );
     expect(unpaired).toEqual([]);
+  });
+
+  it('the duration guard pairs by literal and variant, not by first matching line', () => {
+    expect(unpairedTransitions("'motion-safe:ax-transition-colors motion-safe:ax-duration-fast'")).toEqual([]);
+    // No duration at all, even if some other literal elsewhere has one.
+    expect(unpairedTransitions("'motion-safe:ax-transition-colors ax-flex'")).toEqual(['motion-safe:ax-transition-colors']);
+    // A duration under another variant does not cover it.
+    expect(unpairedTransitions("'motion-safe:ax-transition-colors ax-duration-fast'")).toEqual(['motion-safe:ax-transition-colors']);
+    expect(unpairedTransitions("'ax-transition ax-duration-base'")).toEqual([]);
+    expect(unpairedTransitions("'ax-transition-none'")).toEqual([]);
+  });
+
+  it('every highlight: rule keys off the attribute thread-jump sets', async () => {
+    const selectors: string[] = [];
+    (await compile()).walkRules((rule) => {
+      for (const sel of rule.selectors) if (/highlight\\:/.test(sel)) selectors.push(sel);
+    });
+    // Not vacuous: TurnAnchor uses the variant.
+    expect(selectors.length).toBeGreaterThan(0);
+    for (const sel of selectors) expect(sel.endsWith(`[${HIGHLIGHT_ATTR}]`), sel).toBe(true);
   });
 
   it("the legacy build doesn't scan composites", () => {

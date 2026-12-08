@@ -189,3 +189,4 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **Very fast streaming can undo a small wheel-up** inside the 64px slack (Chrome). Same before S7-4.
 - **The accessibility contract calls the thread region focusable "for keyboard scrolling"**, but with `tabIndex=-1` it is reached by click or by code only (same as before). Reword the contract row, or make it a Tab stop by design.
 - **`scripts/check-agent-memory-layout.mjs` fails at 390px**: it waits for an "Agent details" button and Chats/Files/Activity tabs that #1125 replaced with the side-panel toggles. Its memory-manager half passes.
+- **`cascadeHazards` (composites-css.test) only checks ui.css rules inside `@media` and never pairs logical with physical properties**, so a composite re-emitting `.ax-px-sm`/`.ax-rounded-lg` after ui.css could override a non-media `.ax-pl-*`/`.ax-rounded-*` on the same element. Nothing does today; extend the check before S7b adds composites.
