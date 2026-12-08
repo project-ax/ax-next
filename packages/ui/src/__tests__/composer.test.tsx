@@ -145,41 +145,33 @@ describe('Composer', () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it('an Enter in the same task as compositionend adds no line and sends nothing; one task later Enter sends (Review Focus 3)', () => {
+  it('the send key straight after a composition ends sends, in the same task (Android keyboards)', () => {
     vi.useFakeTimers();
     const onSend = vi.fn();
-    renderComposer({ onSend, value: 'にほんご' });
-    // Inside the composition every browser marks the keydown isComposing: it is the IME's, left alone.
+    renderComposer({ onSend, value: 'hello' });
+    // Gboard, SwiftKey, Samsung: every word is a composition. The send key ends it, and its keydown (keyCode 13, not
+    // composing) arrives in the same task as compositionend. It is the person's Enter: it sends, at once.
     fireEvent.compositionStart(textbox(), { data: '' });
     expect(fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13, isComposing: true })).toBe(true);
-    // Neither isComposing nor keyCode 229, in the same task as compositionend: Safari's committing Enter on some
-    // IMEs, or Android Gboard's send key after a word (every word is a composition there). It isn't sent, and it
-    // adds no line either; at worst the person taps again.
-    fireEvent.compositionEnd(textbox(), { data: 'にほんご' });
-    expect(fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13 })).toBe(false);
     expect(onSend).not.toHaveBeenCalled();
-
-    // One task later the composition is over, and the next Enter is the person's.
-    act(() => vi.advanceTimersByTime(0));
+    fireEvent.compositionEnd(textbox(), { data: 'hello' });
     expect(fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13 })).toBe(false);
     expect(onSend).toHaveBeenCalledTimes(1);
+    // No deferral is left waiting to change the next Enter.
+    expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('a composition that starts again before the deferral is the IME’s until it ends, and its end holds Enter again', () => {
-    vi.useFakeTimers();
-    const onSend = vi.fn();
-    renderComposer({ onSend });
-    fireEvent.compositionStart(textbox(), { data: '' });
-    fireEvent.compositionEnd(textbox(), { data: 'に' });
-    fireEvent.compositionStart(textbox(), { data: '' });
-    act(() => vi.advanceTimersByTime(0));
-    expect(fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13, isComposing: true })).toBe(true);
-    fireEvent.compositionEnd(textbox(), { data: 'ほ' });
-    expect(fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13 })).toBe(false);
-    expect(onSend).not.toHaveBeenCalled();
-    act(() => vi.advanceTimersByTime(0));
-    fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13 });
-    expect(onSend).toHaveBeenCalledTimes(1);
+  it('compositionend closes the composition: Send after it sends without blurring the field', () => {
+    const order: string[] = [];
+    renderComposer({ onSend: () => order.push('send') });
+    const area = textbox();
+    act(() => area.focus());
+    area.addEventListener('blur', () => order.push('blur'));
+    fireEvent.compositionStart(area, { data: '' });
+    fireEvent.compositionEnd(area, { data: 'hello' });
+    fireEvent.click(send());
+    expect(order).toEqual(['send']);
+    expect(document.activeElement).toBe(area);
   });
 
   it('a composition whose end never arrives is cleared by blur: Enter sends again, and Send no longer blurs', () => {
@@ -212,16 +204,6 @@ describe('Composer', () => {
     area.addEventListener('blur', () => order.push('blur'));
     fireEvent.click(send());
     expect(order).toEqual(['send', 'send']);
-  });
-
-  it('unmounting during the deferral leaves no timer behind', () => {
-    vi.useFakeTimers();
-    const { unmount } = renderComposer();
-    fireEvent.compositionStart(textbox(), { data: '' });
-    fireEvent.compositionEnd(textbox(), { data: 'に' });
-    expect(vi.getTimerCount()).toBe(1);
-    unmount();
-    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('Send pressed mid-composition commits the text first: the textarea blurs and takes focus back, then it sends', () => {

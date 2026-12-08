@@ -143,48 +143,26 @@ export function Composer({
     [fieldRef],
   );
 
-  // Two flags from the composition events, each read by one path. `compositionOpen`: compositionstart until
-  // compositionend; only Send's click reads it. `compositionJustEnded`: compositionend until one task later; only the
-  // Enter key reads it (an Enter inside a composition is already marked isComposing or 229). Both clear on blur and
-  // when the field is disabled, so a compositionend that never arrives (the field disabled or its value reset
-  // mid-composition) can't leave Enter held.
+  // Open from compositionstart until compositionend; only Send's click reads it. The Enter key doesn't: an Enter inside
+  // a composition is already marked isComposing or 229. It clears on blur and when the field is disabled, so a
+  // compositionend that never arrives (the field disabled or its value reset mid-composition) can't leave it set.
   const compositionOpen = useRef(false);
-  const compositionJustEnded = useRef(false);
-  const endTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const clearEndTimer = () => {
-    if (endTimer.current !== undefined) clearTimeout(endTimer.current);
-    endTimer.current = undefined;
-  };
   const resetComposition = () => {
-    clearEndTimer();
     compositionOpen.current = false;
-    compositionJustEnded.current = false;
   };
-  useEffect(() => clearEndTimer, []);
   useEffect(() => {
     if (disabled === true) resetComposition();
   }, [disabled]);
   function onCompositionStart() {
-    resetComposition();
     compositionOpen.current = true;
-  }
-  function onCompositionEnd() {
-    resetComposition();
-    compositionJustEnded.current = true;
-    endTimer.current = setTimeout(() => {
-      endTimer.current = undefined;
-      compositionJustEnded.current = false;
-    }, 0);
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (!isEnter(e) || isImeKey(e)) return;
-    // Enter is the send key whether or not a send can happen now: it never falls back to adding a line.
+    // Enter is the send key whether or not a send can happen now: it never falls back to adding a line. An Enter right
+    // after compositionend with neither IME mark is the person's (an Android keyboard's send key ends the word's
+    // composition first), so it sends.
     e.preventDefault();
-    // An Enter in the same task as compositionend, with neither IME mark: Safari's committing Enter on some IMEs, or
-    // Android Gboard's send key after a word (every word there is a composition). It may be the IME's, so it doesn't
-    // send; it adds no line either. At worst the person taps again.
-    if (compositionJustEnded.current) return;
     // Holding Enter sends once; the repeats are swallowed.
     if (e.repeat) return;
     if (canSend) onSend();
@@ -256,7 +234,7 @@ export function Composer({
             onKeyDown={onKeyDown}
             onBlur={resetComposition}
             onCompositionStart={onCompositionStart}
-            onCompositionEnd={onCompositionEnd}
+            onCompositionEnd={resetComposition}
             className={cx(AREA, controlFont(false))}
           />
           {inline ? (
