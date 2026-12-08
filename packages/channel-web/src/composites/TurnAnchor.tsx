@@ -36,7 +36,7 @@ export const TurnAnchor = defineComposite({
       data-turn-id={turnId}
       data-turn-ids={turnIds}
       data-testid={testId}
-      className="-ax-mx-sm -ax-my-xs ax-rounded-lg ax-px-sm ax-py-xs motion-safe:ax-transition-colors highlight:ax-bg-status-warning-soft highlight:ax-ring-1 highlight:ax-ring-status-warning"
+      className="-ax-mx-sm -ax-my-xs ax-rounded-lg ax-px-sm ax-py-xs motion-safe:ax-transition-colors motion-safe:ax-duration-fast highlight:ax-bg-status-warning-soft highlight:ax-ring-1 highlight:ax-ring-status-warning"
     >
       {children}
     </div>

@@ -199,6 +199,26 @@ describe('composites.css', () => {
     expect(b).toBeGreaterThan(a);
   });
 
+  it('every compiled transition carries a duration (the preset has no default one, so a bare transition snaps)', async () => {
+    const missing: string[] = [];
+    (await compile()).walkRules((rule) => {
+      const props = new Set<string>();
+      rule.walkDecls((d) => props.add(d.prop));
+      if (props.has('transition-property') && !props.has('transition-duration')) {
+        const durationClass = [...rule.selector.matchAll(/ax-duration-/g)];
+        if (durationClass.length === 0) missing.push(rule.selector);
+      }
+    });
+    // A transition class is fine when a duration class sits beside it on the same element; find those in the sources.
+    const sources = walk(compositesDir).map((f) => readFileSync(f, 'utf8')).join('\n');
+    const unpaired = missing.filter((sel) => {
+      const cls = sel.replace(/^\./, '').replace(/\\/g, '');
+      const line = sources.split('\n').find((l) => l.includes(cls));
+      return line === undefined || !/ax-duration-/.test(line);
+    });
+    expect(unpaired).toEqual([]);
+  });
+
   it("the legacy build doesn't scan composites", () => {
     expect(readFileSync(join(root, 'tailwind.config.ts'), 'utf8')).toContain("'!./src/composites/**'");
   });
