@@ -3298,9 +3298,8 @@ describe('TaskPage: the minimal header and the ⋯ menu (2026-10-29)', () => {
     }
     // On a phone the visual order is the DOM order (WCAG 1.3.2, 2.4.3): nothing is moved by `order`
     // at any width, or flattened by `display: contents` below the widths that place cards on a grid.
-    // Package components' classes (`ax-` prefixed) are checked too. Only the compact reply box's InputGroup
-    // end addon (shadcn until S7) is left out: it's `order-last`, and it's already last.
-    const moved = [...container.querySelectorAll('[class]:not([data-slot="input-group-addon"])')].filter((el) =>
+    // Package components' classes (`ax-` prefixed) are checked too, the compact reply box's Composer included.
+    const moved = [...container.querySelectorAll('[class]')].filter((el) =>
       /(^|\s)(\S+:)?(ax-)?order-\S+|(^|\s)(ax-)?contents(\s|$)/.test(el.getAttribute('class') ?? ''),
     );
     expect(moved).toEqual([]);

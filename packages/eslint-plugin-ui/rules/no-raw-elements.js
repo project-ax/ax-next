@@ -13,7 +13,7 @@ add('ul|ol|li', 'List / ListRow');
 add('dl|dt|dd', 'KeyValueList');
 add('time', 'Timestamp');
 add('button', 'Button / IconButton');
-add('input', 'TextField / Checkbox / Switch / RadioGroup');
+add('input', 'TextField / Checkbox / Switch / RadioGroup / FilePicker');
 add('textarea', 'TextArea');
 add('select', 'Select');
 add('label', "a field component's `label`");
