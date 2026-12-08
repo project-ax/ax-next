@@ -56,7 +56,8 @@ function renderBox(
   return { onSent };
 }
 
-const box = () => screen.getByLabelText('Reply to Quill about this task') as HTMLTextAreaElement;
+// By role, not by label text: in the compact box the label names both the group and the textarea.
+const box = () => screen.getByRole('textbox', { name: 'Reply to Quill about this task' }) as HTMLTextAreaElement;
 const sendButton = () => screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement;
 const type = (text: string) => fireEvent.change(box(), { target: { value: text } });
 
@@ -576,10 +577,26 @@ describe('completed reply receipts (TASK-940)', () => {
 });
 
 describe('TaskReplyBox — compact, on the task page (2026-10-29)', () => {
-  function renderCompact(enabled = true) {
+  const HELPER =
+    'Quill reads your replies every time it checks in. Sending one starts a check-in, or queues it if one is running.';
+  const PAUSED = 'It’s paused, so Quill will read this once you resume it.';
+
+  function renderCompact(enabled = true, inputRef?: Ref<HTMLTextAreaElement>) {
     const onSent = vi.fn();
     render(
-      <TaskReplyBox compact agentId="a1" routineId="t1" agentName="Quill" enabled={enabled} canStart onSent={onSent} />,
+      <>
+        <button type="button">Elsewhere</button>
+        <TaskReplyBox
+          compact
+          agentId="a1"
+          routineId="t1"
+          agentName="Quill"
+          enabled={enabled}
+          canStart
+          onSent={onSent}
+          {...(inputRef === undefined ? {} : { inputRef })}
+        />
+      </>,
     );
     return { onSent };
   }
@@ -588,16 +605,14 @@ describe('TaskReplyBox — compact, on the task page (2026-10-29)', () => {
     renderCompact();
     expect(box()).toHaveAttribute('rows', '1');
     expect(box()).toHaveAttribute('placeholder', 'Reply…');
-    expect(screen.getByText('Reply to Quill about this task')).toHaveClass('sr-only');
+    expect(document.querySelector(`label[for="${box().id}"]`)).toHaveClass('ax-sr-only');
     expect(sendButton()).toHaveAttribute('aria-label', 'Send');
     // With nothing typed, Send stays focusable, says why once, and doesn't send.
     expect(sendButton()).toHaveAttribute('aria-disabled', 'true');
     expect(sendButton()).toHaveAccessibleDescription('Write a reply first.');
-    const helper = screen.getByText(
-      'Quill reads your replies every time it checks in. Sending one starts a check-in, or queues it if one is running.',
-    );
-    expect(helper).toHaveClass('sr-only');
-    expect(box()).toHaveAccessibleDescription(helper.textContent!);
+    const helper = screen.getByText(HELPER);
+    expect(helper).toHaveClass('ax-sr-only');
+    expect(box()).toHaveAccessibleDescription(HELPER);
   });
 
   it('an empty box’s Send says why it can’t send, in a tooltip', async () => {
@@ -608,7 +623,22 @@ describe('TaskReplyBox — compact, on the task page (2026-10-29)', () => {
 
   it('shows the paused line, since a reply then waits for Resume', () => {
     renderCompact(false);
-    expect(screen.getByText('It’s paused, so Quill will read this once you resume it.')).not.toHaveClass('sr-only');
+    expect(screen.getByText(PAUSED)).not.toHaveClass('sr-only');
+    expect(screen.getByText(PAUSED)).not.toHaveClass('ax-sr-only');
+    expect(box()).toHaveAccessibleDescription(PAUSED);
+  });
+
+  it('waits for something to send: an empty or blank box sends nothing, by click or Enter', () => {
+    renderCompact();
+    type('   ');
+    expect(sendButton()).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(sendButton());
+    // Enter is still the send key: it adds no line.
+    expect(fireEvent.keyDown(box(), { key: 'Enter' })).toBe(false);
+    expect(sendMock).not.toHaveBeenCalled();
+    type('Hi');
+    expect(sendButton()).not.toHaveAttribute('aria-disabled');
+    expect(sendButton().disabled).toBe(false);
   });
 
   it('Enter sends; Shift+Enter doesn’t; the sent line and the request id work as the full box’s', async () => {
@@ -624,5 +654,103 @@ describe('TaskReplyBox — compact, on the task page (2026-10-29)', () => {
     expect(sendMock.mock.calls[1]![2].requestId).toBe(sendMock.mock.calls[0]![2].requestId);
     expect(screen.getByRole('status')).toHaveTextContent('Sent. Quill’s next check-in is queued. It will read your reply then.');
     expect(box().value).toBe('');
+  });
+
+  it('Ctrl or Cmd+Enter sends too; the Enter that commits an input-method composition never does', async () => {
+    sendMock.mockResolvedValue({ checkIn: 'started' });
+    renderCompact();
+    type('にほんご');
+    fireEvent.keyDown(box(), { key: 'Enter', isComposing: true });
+    // Safari: the committing Enter has keyCode 229 and no isComposing. The old compact box sent on it.
+    fireEvent.keyDown(box(), { key: 'Enter', keyCode: 229 });
+    expect(sendMock).not.toHaveBeenCalled();
+    fireEvent.keyDown(box(), { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(box().value).toBe(''));
+    type('Two');
+    fireEvent.keyDown(box(), { key: 'Enter', metaKey: true });
+    await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(2));
+  });
+
+  it('a clicked Send sends, and when it settles focus is back in the box', async () => {
+    sendMock.mockResolvedValue({ checkIn: 'started' });
+    const { onSent } = renderCompact();
+    type('Hi');
+    act(() => sendButton().focus());
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(onSent).toHaveBeenCalledWith('started'));
+    expect(sendMock).toHaveBeenCalledWith('a1', 't1', { text: 'Hi', requestId: expect.any(String) });
+    expect(document.activeElement).toBe(box());
+  });
+
+  it('while it sends the text is read-only and Send is busy, keeps focus, and sends once (Review Focus 5)', async () => {
+    const d = deferred<{ checkIn: TaskReplyCheckIn }>();
+    sendMock.mockReturnValue(d.promise);
+    renderCompact();
+    type('Hi');
+    act(() => sendButton().focus());
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(box().readOnly).toBe(true));
+    expect(sendButton()).toHaveAttribute('aria-busy', 'true');
+    // Busy, not disabled: the keyboard stays on Send instead of dropping to <body>.
+    expect(sendButton().disabled).toBe(false);
+    expect(document.activeElement).toBe(sendButton());
+    fireEvent.click(sendButton());
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    await act(async () => d.resolve({ checkIn: 'started' }));
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(box().readOnly).toBe(false);
+    expect(document.activeElement).toBe(box());
+  });
+
+  it('focus someone moved elsewhere meanwhile stays there', async () => {
+    const d = deferred<{ checkIn: TaskReplyCheckIn }>();
+    sendMock.mockReturnValue(d.promise);
+    renderCompact();
+    type('Hi');
+    act(() => sendButton().focus());
+    fireEvent.click(sendButton());
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+    act(() => elsewhere.focus());
+    await act(async () => d.resolve({ checkIn: 'started' }));
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('a failed send is said and described, error first, and isn’t marked invalid; typing clears it', async () => {
+    sendMock.mockRejectedValue(new WorkspaceApiError('/x', 503));
+    renderCompact();
+    await send('Hi');
+    expect(screen.getByRole('alert').textContent).toBe(UNCONFIRMED);
+    expect(box().value).toBe('Hi');
+    // The error, then the hidden helper.
+    expect(box()).toHaveAccessibleDescription(`${UNCONFIRMED} ${HELPER}`);
+    expect(box().getAttribute('aria-invalid')).toBeNull();
+    type('Hi!');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(box()).toHaveAccessibleDescription(HELPER);
+  });
+
+  it('on a paused task the visible line comes first, then the error', async () => {
+    sendMock.mockRejectedValue(new WorkspaceApiError('/x', 404));
+    renderCompact(false);
+    await send('Hi');
+    expect(box()).toHaveAccessibleDescription(`${PAUSED} ${NOT_FOUND}`);
+  });
+
+  it('checks the text the way the host does: a refused text is marked invalid', () => {
+    renderCompact();
+    type('x'.repeat(2001));
+    fireEvent.click(sendButton());
+    expect(screen.getByRole('alert').textContent).toBe('A reply can be up to 2,000 characters.');
+    expect(box().getAttribute('aria-invalid')).toBe('true');
+    expect(sendMock).not.toHaveBeenCalled();
+    type('fine');
+    expect(box().getAttribute('aria-invalid')).toBeNull();
+  });
+
+  it('inputRef reaches the textarea', () => {
+    const ref = createRef<HTMLTextAreaElement>();
+    renderCompact(true, ref);
+    expect(ref.current).toBe(box());
   });
 });

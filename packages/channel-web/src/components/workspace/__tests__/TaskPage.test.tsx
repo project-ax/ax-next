@@ -1661,7 +1661,7 @@ describe('TaskPage: replies and checking in now (TASK-931)', () => {
     const helper = screen.getByText(
       'Quill reads your replies every time it checks in. Sending one starts a check-in, or queues it if one is running.',
     );
-    expect(helper).toHaveClass('sr-only');
+    expect(helper).toHaveClass('ax-sr-only');
     expect(box).toHaveAccessibleDescription(helper.textContent!);
     // Send is an icon, named and in a tooltip.
     expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('aria-disabled', 'true');

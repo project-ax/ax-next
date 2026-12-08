@@ -1050,13 +1050,10 @@
   },
   "packages/channel-web/src/components/workspace/TaskReplyBox.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 4
+      "count": 1
     },
     "ax-ui/no-classname": {
       "count": 1
-    },
-    "ax-ui/no-internal-imports": {
-      "count": 2
     },
     "ax-ui/no-raw-elements": {
       "count": 1
