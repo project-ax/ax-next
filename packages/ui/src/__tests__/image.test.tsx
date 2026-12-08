@@ -62,7 +62,7 @@ describe('Image', () => {
       ...classes(render(<Image src={SRC} alt="" size="fit" />).container.querySelector('img')),
     ];
     for (const name of new Set(all)) {
-      expect(css, name).toContain(`.${name.replace(/[:/]/g, '\\$&')}`);
+      expect(css, name).toContain(`.${name.replace(/[^a-zA-Z0-9_-]/g, '\\$&')}`);
     }
   });
 
