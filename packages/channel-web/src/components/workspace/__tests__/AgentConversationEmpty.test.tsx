@@ -220,11 +220,12 @@ describe('AgentConversation — the zero-turn thread', () => {
 
       #567 drops the prose bubble when a turn has no text — a turn that only
       ran tools, where the step panel IS the reply. That test is
-      `m.text.length > 0`, INSIDE `Message`, and `Message` only renders for a
-      message that exists. Mine is `thread.length === 0`, i.e. whether there is
-      any message at all. Different quantities, so they cannot both fire: a
-      zero-turn thread never reaches `Message`, and a thread holding a
-      prose-less steps turn is not zero-turn.
+      `m.text.length > 0`, INSIDE the row renderer (`ThreadRow`, `AgentReply`),
+      and a row only renders for a message that exists. Mine is
+      `thread.length === 0`, i.e. whether there is any message at all.
+      Different quantities, so they cannot both fire: a zero-turn thread never
+      reaches a row, and a thread holding a prose-less steps turn is not
+      zero-turn.
 
       Asserted rather than reasoned about. What this test does NOT assert is
       that no empty bubble is drawn — `AgentConversationSteps.test.tsx`'s

@@ -90,7 +90,12 @@ describe('the agent bubble renders markdown', () => {
     expect(container.querySelector('strong')?.textContent).toBe('green');
 
     // And the symptom the card named: two blocks, not one run-on line.
-    expect(container.querySelectorAll('p')).toHaveLength(1);
+    // Counted inside the reply's words (the package Markdown's root, which
+    // carries its wrap escape): the turn's clock under them is a paragraph of
+    // its own since S7-4 (the package Message draws it as caption text).
+    const words = container.querySelector('.ax-break-anywhere');
+    expect(words).not.toBeNull();
+    expect(words?.querySelectorAll('p')).toHaveLength(1);
 
     // The negative half, which is the half that fails against `main`: the
     // syntax must be GONE, not merely accompanied by markup. A renderer that

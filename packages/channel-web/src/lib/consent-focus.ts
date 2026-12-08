@@ -36,6 +36,8 @@
  * There is nothing inside the card to focus, so focus goes to the CONSENT
  * REGION the card lived in: the surface marks a node that outlives the card
  * with `data-consent-region`, and `returnFocusToConsentRegion` walks up to it.
+ * The conversation's transcript is one too, without the mark: it is the
+ * package `Thread`, found by its own `data-thread` ({@link THREAD_ATTR}).
  * That keeps the person where they were working instead of at the top of the
  * document, and whatever is still actionable on that surface is a forward Tab
  * or two away rather than a blind crawl.
@@ -66,6 +68,19 @@ export const RESOLUTION_FOCUS_RING =
  */
 export const CONSENT_REGION_ATTR = 'data-consent-region';
 
+/**
+ * Marks a conversation's scroll region: the package `Thread` renders this on
+ * its scroll region (`data-thread=""`); keep the two strings in step. Change one
+ * and an in-thread approval that retires with focus in it (`ThreadApproval`,
+ * TASK-536) drops the keyboard on `<body>`, and a finished create no longer
+ * lands in the new agent's conversation (`new-agent-return-focus.ts`).
+ *
+ * The region is a consent region for the approval cards inside it: it outlives
+ * every card, it is focusable by script (`tabIndex={-1}`), and its name
+ * ("Conversation with {agent}") stays true with no card in it.
+ */
+export const THREAD_ATTR = 'data-thread';
+
 /** Focus a script-only target without yanking the page around it. */
 export function takeResolutionFocus(el: HTMLElement | null | undefined): void {
   // `preventScroll` because the card is already in view — the person is looking
@@ -78,6 +93,10 @@ export function takeResolutionFocus(el: HTMLElement | null | undefined): void {
  * Hand focus back to the consent region containing `from`, for a resolution
  * that removes the card outright.
  *
+ * The region is the nearest ancestor that is either a marked consent region or
+ * a conversation's `Thread`, so a marked region inside a thread wins over the
+ * thread around it.
+ *
  * Call it BEFORE the state change that unmounts the card, while `from` is still
  * in the document: `closest` cannot find anything from a detached node. The
  * region itself survives, so the focus it receives survives the unmount.
@@ -88,7 +107,8 @@ export function takeResolutionFocus(el: HTMLElement | null | undefined): void {
 export function returnFocusToConsentRegion(
   from: HTMLElement | null | undefined,
 ): boolean {
-  const region = from?.closest<HTMLElement>(`[${CONSENT_REGION_ATTR}]`) ?? null;
+  const region =
+    from?.closest<HTMLElement>(`[${CONSENT_REGION_ATTR}], [${THREAD_ATTR}]`) ?? null;
   if (region === null) return false;
   takeResolutionFocus(region);
   return true;

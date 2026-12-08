@@ -64,6 +64,16 @@ function panelOf(container: HTMLElement): HTMLElement {
   return panel;
 }
 
+/**
+ * The agent's prose blocks, in order: each text part of a reply is the package
+ * `Markdown`, whose root is the box carrying its wrap escape
+ * (`ax-break-anywhere`; nothing else in a turn uses it). Until S7-4 each sat in
+ * a frozen width wrapper, found by its `text-pretty`.
+ */
+const prose = (container: HTMLElement): HTMLElement[] => [
+  ...container.querySelectorAll<HTMLElement>('.ax-break-anywhere'),
+];
+
 /** Open the panel (it starts shut) and read its rows. */
 function rows(container: HTMLElement): string[] {
   const panel = panelOf(container);
@@ -208,12 +218,12 @@ describe('the step panel', () => {
       steps({ id: 't1', text: 'Let me look at the repo.', steps: [{ text: 'Ran a command', status: 'done' }] }),
       { kind: 'agent', id: 't2', text: 'Here is how it works.', at: '2026-09-17T16:12:03.000Z' } as ThreadMessage,
     ]);
-    const said = [...container.querySelectorAll('.text-pretty')].map((el) => el.textContent);
+    const said = prose(container).map((el) => el.textContent);
     expect(said).toEqual(['Let me look at the repo.', 'Here is how it works.']);
     expect(rows(container)).toEqual(['Ran a command']);
     // In order: the words, then the work, then the answer.
     const panel = panelOf(container);
-    const [first, last] = container.querySelectorAll('.text-pretty');
+    const [first, last] = prose(container);
     expect(first!.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(panel.compareDocumentPosition(last!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -254,16 +264,16 @@ describe('the step panel', () => {
   it('draws no empty bubble above a turn that only ran tools', () => {
     const { container } = renderThread([steps({ text: '' })]);
     expect(rows(container)).toEqual(['Bash', 'Bash']);
-    // The prose bubble carries this class; with no prose it must not exist.
-    expect(container.querySelector('.text-pretty')).toBeNull();
+    // Prose is drawn through Markdown; with no prose there is no Markdown block at all.
+    expect(prose(container)).toHaveLength(0);
   });
 
   it('draws the words a turn wrote before its calls above its panel', () => {
     // A stored `steps` message's text came BEFORE its calls.
     const { container } = renderThread([steps({ text: 'Done.' })]);
-    expect(container.querySelector('.text-pretty')?.textContent).toContain('Done.');
+    expect(prose(container)[0]?.textContent).toContain('Done.');
     const panel = panelOf(container);
-    const reply = container.querySelector('.text-pretty')!;
+    const reply = prose(container)[0]!;
     expect(reply.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 

@@ -30,6 +30,7 @@
  * A person who takes the keyboard during the wait (a Tab, a click, an
  * autofocus on the returning surface) keeps it; see `focusFirstWhenReady`.
  */
+import { THREAD_ATTR } from './consent-focus';
 import {
   NAV_TRIGGER_ATTR,
   focusFirstWhenReady,
@@ -66,14 +67,17 @@ export function focusNewAgentOpenerWhenReady(
 }
 
 /**
- * Marks an agent's conversation region with that agent's id (TASK-533).
+ * The `id` of an agent's conversation region (TASK-533): `AgentConversation`
+ * puts it on the package `Thread`'s scroll region.
  *
- * It carries the id, not just a presence flag, because the workspace that
- * comes back after a create first paints whatever route it was on — often
+ * It carries the agent's id, not just a presence flag, because the workspace
+ * that comes back after a create first paints whatever route it was on — often
  * ANOTHER agent's conversation — and only moves to the new agent once the
  * kickoff's send returns. A bare marker would land focus on the wrong agent.
  */
-export const AGENT_CONVERSATION_ATTR = 'data-agent-conversation';
+export function agentConversationId(agentId: string): string {
+  return `agent-conversation-${agentId}`;
+}
 
 /**
  * Marks the new agent's "Loading…" pane with that agent's id (TASK-539).
@@ -87,7 +91,7 @@ export const AGENT_CONVERSATION_ATTR = 'data-agent-conversation';
  * It is not only the slow path: the pane usually paints before the read
  * returns, so most creates land here first and are handed on.
  *
- * Keyed by id for the same reason as {@link AGENT_CONVERSATION_ATTR}: another
+ * Keyed by id for the same reason as {@link agentConversationId}: another
  * agent's view can be painting when the restore starts.
  *
  * A pane that took focus hands it on to the conversation when the read lands
@@ -112,9 +116,18 @@ function byAgentId(attr: string, agentId: string): FocusTarget {
   };
 }
 
-/** The conversation region of agent `agentId`, found by id. */
-export function agentConversationTarget(agentId: string): FocusTarget {
-  return byAgentId(AGENT_CONVERSATION_ATTR, agentId);
+/**
+ * The conversation region of agent `agentId`: the `Thread` region
+ * ({@link THREAD_ATTR}) whose `id` is {@link agentConversationId}. Compared as
+ * a value, like {@link byAgentId}, never built into a selector: the id is
+ * server data.
+ */
+export function agentConversationTarget(
+  agentId: string,
+): (root: ParentNode) => HTMLElement | null {
+  const id = agentConversationId(agentId);
+  return (root) =>
+    Array.from(root.querySelectorAll<HTMLElement>(`[${THREAD_ATTR}]`)).find((el) => el.id === id) ?? null;
 }
 
 /**
