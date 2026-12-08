@@ -1,10 +1,14 @@
-// One chat visual: a card holding the agent's HTML in a sandboxed srcdoc frame.
+// One chat visual: a card holding the agent's HTML in the package Frame, as a
+// srcdoc document.
 //
-// The frame is untrusted. It runs with `sandbox="allow-scripts"` (an opaque
-// origin), so all it can do to us is post messages, and parseFrameMessage
-// decides which of those count. We post back to its contentWindow with '*'
-// because an opaque origin has no name to target; what we send (the theme and
-// export requests) is nothing a frame couldn't already know.
+// The frame is untrusted, and Frame holds it: scripts only, in an opaque
+// origin, no camera, microphone, display capture or geolocation, no referrer.
+// Its message gate passes on only what this frame's own window posts (origin
+// 'null'), so all the frame can do to us is post messages, and
+// parseFrameMessage decides which of those count. Frame posts back with '*'
+// because an opaque origin has no name to target; what we send (the theme,
+// visibility pings and export requests) is nothing a frame couldn't already
+// know.
 //
 // Anything going wrong ends in one quiet line and the summary, never the
 // agent's own error text. An error from the frame unmounts it outright: after
@@ -12,23 +16,26 @@
 // frame around that has said it's compromised.
 
 import type React from 'react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
-import { AsyncState, Card, IconButton, Inline, Menu, MenuItem, Stack, Text } from '@project-ax/ui';
+import {
+  AsyncState,
+  Card,
+  Frame,
+  IconButton,
+  Inline,
+  Menu,
+  MenuItem,
+  Stack,
+  Text,
+  type FrameHandle,
+} from '@project-ax/ui';
 import { saveBlob } from '@/lib/file-download';
 import { useResolvedTheme } from '@/lib/theme';
-import { cn } from '@/lib/utils';
 import type { ThreadVisual } from '@/lib/workspace-types';
 import { isPngBlob, parseFrameMessage } from './frame-messages';
 import { DEFAULT_VISUAL_ASSETS } from './visual-assets';
-import {
-  UNTRUSTED_FRAME_ALLOW,
-  VISUAL_DEFAULT_HEIGHT,
-  VISUAL_IFRAME_SANDBOX,
-  buildVisualDocument,
-  readThemeTokens,
-  visualFileName,
-} from './visual-doc';
+import { VISUAL_DEFAULT_HEIGHT, buildVisualDocument, readThemeTokens, visualFileName } from './visual-doc';
 import { loadVisualHtml, recalledHeight, rememberHeight } from './visual-source';
 
 const READY_TIMEOUT_MS = 8_000;
@@ -43,22 +50,25 @@ export function VisualFrame(props: { conversationId: string; visual: ThreadVisua
   const { conversationId, visual } = props;
   const { artifactId, title, summary } = visual;
   const mode = useResolvedTheme();
-  const descriptionId = useId();
 
-  // A recalled height means this visual was on screen before: show it at its
-  // size and skip the fade, so a remount doesn't flicker.
-  const [recalled] = useState(() => recalledHeight(artifactId));
-  const [height, setHeight] = useState(recalled ?? VISUAL_DEFAULT_HEIGHT);
+  // A recalled height means this visual was on screen before: its frame opens
+  // at that size. A remount still shows the loading skeleton until the HTML
+  // promise resolves (a cached one too), then the frame appears at the
+  // recalled height and fades in: one step from the skeleton to frame height,
+  // but no flash of the default height and no resize after it.
+  const [height, setHeight] = useState(() => recalledHeight(artifactId) ?? VISUAL_DEFAULT_HEIGHT);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [exportFailed, setExportFailed] = useState(false);
 
-  const iframeRef = useRef<HTMLIFrameElement>(null);
-  // The srcdoc is the frame's one load. Any later load means it navigated:
-  // the app's frame-src refused it ('none', or only the artifact content
-  // origin's /v/ route where one is deployed) and the browser put its own
-  // error page — or that route's 404 — in the card. A failure like any other.
+  const frameRef = useRef<FrameHandle>(null);
+  // The srcdoc is the frame's one load: the frame mounts only once its
+  // document is built, so it never loads a placeholder first. Any later load
+  // means it navigated: the app's frame-src refused it ('none', or only the
+  // artifact content origin's /v/ route where one is deployed) and the
+  // browser put its own error page — or that route's 404 — in the card. A
+  // failure like any other.
   const loads = useRef(0);
   const pendingExports = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   // The srcdoc is built once, in the theme of the moment it loads. Later
@@ -101,7 +111,7 @@ export function VisualFrame(props: { conversationId: string; visual: ThreadVisua
   // times still ends in the quiet failure after 8 s of it being in view.
   // It starts at mount, not at load, so a fetch that never answers fails too (the fetch
   // has its own timeout as well, for cards that are never seen).
-  const cardRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLElement>(null);
   const watching = useWatched(cardRef);
   const readyBudget = useRef(READY_TIMEOUT_MS);
   useEffect(() => {
@@ -122,47 +132,49 @@ export function VisualFrame(props: { conversationId: string; visual: ThreadVisua
     return true;
   }, []);
 
-  useEffect(() => {
-    const pending = pendingExports.current;
-    const onMessage = (event: MessageEvent) => {
-      const frame = iframeRef.current?.contentWindow ?? null;
-      const msg = parseFrameMessage(event, frame, new Set(pending.keys()));
-      if (!msg) return;
-      switch (msg.type) {
-        case 'size':
-          setHeight(msg.height);
-          rememberHeight(artifactId, msg.height);
-          return;
-        case 'ready':
-          // msg.locked is the frame's own claim about itself: never acted on.
-          if (!msg.rendered) {
-            setFailed(true);
-            return;
-          }
-          setHeight(msg.height);
-          rememberHeight(artifactId, msg.height);
-          setReady(true);
-          return;
-        case 'error':
+  // Frame calls this with the data of each message its own window posts (it
+  // listens from the commit that mounts the frame, so the first one isn't
+  // lost). The data is still the frame's say-so.
+  const onFrameMessage = (data: unknown): void => {
+    const msg = parseFrameMessage(data, new Set(pendingExports.current.keys()));
+    if (!msg) return;
+    switch (msg.type) {
+      case 'size':
+        setHeight(msg.height);
+        rememberHeight(artifactId, msg.height);
+        return;
+      case 'ready':
+        // msg.locked is the frame's own claim about itself: never acted on.
+        if (!msg.rendered) {
           setFailed(true);
           return;
-        case 'export-result': {
-          if (!settleExport(msg.requestId)) return;
-          const blob = msg.blob;
-          void (async () => {
-            if (blob && (await isPngBlob(blob))) {
-              saveBlob(new Blob([blob], { type: 'image/png' }), visualFileName(title, 'png'));
-            } else {
-              setExportFailed(true);
-            }
-          })();
-          return;
         }
+        setHeight(msg.height);
+        rememberHeight(artifactId, msg.height);
+        setReady(true);
+        return;
+      case 'error':
+        setFailed(true);
+        return;
+      case 'export-result': {
+        if (!settleExport(msg.requestId)) return;
+        const blob = msg.blob;
+        void (async () => {
+          if (blob && (await isPngBlob(blob))) {
+            saveBlob(new Blob([blob], { type: 'image/png' }), visualFileName(title, 'png'));
+          } else {
+            setExportFailed(true);
+          }
+        })();
+        return;
       }
-    };
-    window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
-  }, [artifactId, title, settleExport]);
+    }
+  };
+
+  const onFrameLoad = (): void => {
+    loads.current += 1;
+    if (loads.current > 1) setFailed(true);
+  };
 
   // Drop outstanding exports when the frame goes away (failure or unmount).
   useEffect(() => {
@@ -176,11 +188,7 @@ export function VisualFrame(props: { conversationId: string; visual: ThreadVisua
   // Covers a theme toggled while loading too: becoming ready posts the current one.
   useEffect(() => {
     if (!ready || failed) return;
-    // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- the visual frame has an opaque origin, so no named target origin can reach it; the target is this frame's own contentWindow and the payload is public (theme tokens / export request / visibility ping)
-    iframeRef.current?.contentWindow?.postMessage(
-      { type: 'ax-visual:theme', mode, tokens: readThemeTokens() },
-      '*',
-    );
+    frameRef.current?.post({ type: 'ax-visual:theme', mode, tokens: readThemeTokens() });
   }, [mode, ready, failed]);
 
   // Tell the frame whenever its card comes into view (and on ready, if it
@@ -188,12 +196,11 @@ export function VisualFrame(props: { conversationId: string; visual: ThreadVisua
   // at 0 width; the runtime refits its charts on this.
   useEffect(() => {
     if (!ready || failed || !watching) return;
-    // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- the visual frame has an opaque origin, so no named target origin can reach it; the target is this frame's own contentWindow and the payload is public (theme tokens / export request / visibility ping)
-    iframeRef.current?.contentWindow?.postMessage({ type: 'ax-visual:visible' }, '*');
+    frameRef.current?.post({ type: 'ax-visual:visible' });
   }, [ready, failed, watching]);
 
   const downloadPng = () => {
-    const frame = iframeRef.current?.contentWindow;
+    const frame = frameRef.current;
     if (!frame || !ready || failed) return;
     setExportFailed(false);
     const requestId = crypto.randomUUID();
@@ -201,8 +208,7 @@ export function VisualFrame(props: { conversationId: string; visual: ThreadVisua
       if (settleExport(requestId)) setExportFailed(true);
     }, EXPORT_TIMEOUT_MS);
     pendingExports.current.set(requestId, timer);
-    // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- the visual frame has an opaque origin, so no named target origin can reach it; the target is this frame's own contentWindow and the payload is public (theme tokens / export request / visibility ping)
-    frame.postMessage({ type: 'ax-visual:export', requestId, format: 'png' }, '*');
+    frame.post({ type: 'ax-visual:export', requestId, format: 'png' });
   };
 
   const downloadHtml = () => {
@@ -214,61 +220,49 @@ export function VisualFrame(props: { conversationId: string; visual: ThreadVisua
     saveBlob(new Blob([doc], { type: 'text/html' }), visualFileName(title, 'html'));
   };
 
+  // The card is what the visibility observer watches (useWatched, through its
+  // ref). Until the frame says ready it is transparent, at its size, under
+  // Frame's loading overlay; before its document exists there is no frame,
+  // only the same loading state.
   return (
-    <div ref={cardRef}>
-    <Card>
+    <Card ref={cardRef}>
       <Stack gap="sm">
-      <Inline justify="between">
-        <Text role="body-strong" truncate>{title}</Text>
-        <Menu trigger={<IconButton icon={Download} label="Download visual" intent="quiet" />}>
-          <MenuItem disabled={!ready || failed} onSelect={downloadPng}>
-            Download as PNG
-          </MenuItem>
-          <MenuItem disabled={!loaded} onSelect={downloadHtml}>
-            Download as HTML
-          </MenuItem>
-        </Menu>
-      </Inline>
+        <Inline justify="between">
+          <Text role="body-strong" truncate>{title}</Text>
+          <Menu trigger={<IconButton icon={Download} label="Download visual" intent="quiet" />}>
+            <MenuItem disabled={!ready || failed} onSelect={downloadPng}>
+              Download as PNG
+            </MenuItem>
+            <MenuItem disabled={!loaded} onSelect={downloadHtml}>
+              Download as HTML
+            </MenuItem>
+          </Menu>
+        </Inline>
         {failed ? (
           <Stack gap="xs">
             <Text role="meta">This visual couldn't be displayed.</Text>
             <Text>{summary}</Text>
           </Stack>
+        ) : loaded ? (
+          <Frame
+            ref={frameRef}
+            srcdoc={loaded.srcdoc}
+            title={title}
+            description={summary}
+            height={height}
+            loading={!ready}
+            loadingLabel="Loading visual"
+            onLoad={onFrameLoad}
+            onMessage={onFrameMessage}
+          />
         ) : (
-          <div className="relative" style={{ height }}>
-            {/* In flow, with the (still loading, invisible) frame lifted out of it, so no overlay wrapper is needed. */}
-            {!ready && <AsyncState status="loading" skeleton="block" loadingLabel="Loading visual" />}
-            {loaded && (
-              <iframe
-                ref={iframeRef}
-                sandbox={VISUAL_IFRAME_SANDBOX}
-                allow={UNTRUSTED_FRAME_ALLOW}
-                srcDoc={loaded.srcdoc}
-                onLoad={() => {
-                  loads.current += 1;
-                  if (loads.current > 1) setFailed(true);
-                }}
-                title={title}
-                aria-describedby={descriptionId}
-                style={{ height }}
-                className={cn(
-                  'block w-full border-0',
-                  ready ? 'opacity-100' : 'absolute inset-0 opacity-0',
-                  recalled === undefined && 'transition-opacity motion-reduce:transition-none',
-                )}
-              />
-            )}
-            <Text id={descriptionId} visuallyHidden>
-              {summary}
-            </Text>
-          </div>
+          <AsyncState status="loading" skeleton="block" loadingLabel="Loading visual" />
         )}
         {exportFailed && (
           <Text role="meta">We couldn't make a picture of this visual. The HTML download still works.</Text>
         )}
       </Stack>
     </Card>
-    </div>
   );
 }
 

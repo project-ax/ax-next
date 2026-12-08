@@ -44,6 +44,9 @@ const CONTROL = { 'control-sm': '36px', 'control-md': '40px', touch: '44px' };
 // Avatar sizes (xs 16, sm 20, md 26, lg 36 px): square boxes, named tokens rather than arbitrary values.
 const AVATAR = { 'avatar-xs': '16px', 'avatar-sm': '20px', 'avatar-md': '26px', 'avatar-lg': '36px' };
 
+// The large Image (the welcome orb, a chosen picture's preview): a square 128px box.
+const IMAGE = { 'image-lg': '128px' };
+
 const keyed = <T extends Record<string, unknown>>(group: T, f: (k: string) => string): Record<string, string> =>
   Object.fromEntries(Object.keys(group).map((k) => [k, f(k)]));
 
@@ -83,6 +86,20 @@ const wrapUtilities: { handler: PluginHandler } = {
   },
 };
 
+// Tailwind's own invert and hue-rotate write `filter: var(--tw-blur) … var(--tw-invert) …` and expect the base layer to
+// have set every one of those variables. This package emits utilities only, so the base layer never runs, one unset
+// variable makes the whole `filter` invalid, and the picture is left as it was. These two compose through var()
+// fallbacks instead: either alone, or both together (an inverted logo keeps its hues).
+const FILTER = 'var(--tw-ax-invert,) var(--tw-ax-hue-rotate,)';
+const filterUtilities: { handler: PluginHandler } = {
+  handler: ({ addUtilities }) => {
+    addUtilities({
+      '.invert': { '--tw-ax-invert': 'invert(100%)', filter: FILTER },
+      '.hue-rotate-180': { '--tw-ax-hue-rotate': 'hue-rotate(180deg)', filter: FILTER },
+    });
+  },
+};
+
 // WebKit and Blink draw their own clear button in a type="search" input. A TextField's action is the one control at
 // its end (SidebarChats' "Close search"), so the native one goes: two X's side by side read as a bug.
 const searchUtilities: { handler: PluginHandler } = {
@@ -96,7 +113,8 @@ const searchUtilities: { handler: PluginHandler } = {
 export const axPreset: Config = {
   content: [],
   prefix: 'ax-',
-  corePlugins: { preflight: false },
+  // invert and hueRotate are replaced by filterUtilities, whose filter works without the base layer.
+  corePlugins: { preflight: false, invert: false, hueRotate: false },
   theme: {
     screens: { md: '768px', lg: '1024px' },
     spacing: keyed(space, (k) => v(`space-${k}`)),
@@ -128,11 +146,12 @@ export const axPreset: Config = {
     // skeleton block height / 90% line width, FileTile's 200px image preview, and the sidebar column (258px expanded,
     // 56px as the icon rail; one width for the workspace and Settings sidebars and the drawer). Menu and Combobox cap their
     // height at half the viewport or the room Radix measured, whichever is smaller; Menu width="trigger" and Combobox are
-    // at least as wide as their trigger. Popover publishes its own variables, so it has its own keys.
+    // at least as wide as their trigger. Popover publishes its own variables, so it has its own keys. A url Frame (an
+    // artifact preview) is never shorter than 480px. The large Image is 128px square.
     extend: {
-      height: { ...CONTROL, ...AVATAR, 'skeleton-block': '160px', 'file-preview': '200px' },
-      width: { ...CONTROL, ...AVATAR, '9/10': '90%', sidebar: '258px', 'sidebar-collapsed': '56px' },
-      minHeight: CONTROL,
+      height: { ...CONTROL, ...AVATAR, ...IMAGE, 'skeleton-block': '160px', 'file-preview': '200px' },
+      width: { ...CONTROL, ...AVATAR, ...IMAGE, '9/10': '90%', sidebar: '258px', 'sidebar-collapsed': '56px' },
+      minHeight: { ...CONTROL, frame: '480px' },
       minWidth: {
         ...CONTROL,
         trigger: 'var(--radix-dropdown-menu-trigger-width)',
@@ -163,6 +182,7 @@ export const axPreset: Config = {
     focusControlVariant,
     wrapUtilities,
     searchUtilities,
+    filterUtilities,
   ],
 };
 

@@ -108,6 +108,9 @@
 .ax-grid {
     display: grid
 }
+.ax-h-auto {
+    height: auto
+}
 .ax-h-avatar-lg {
     height: 36px
 }
@@ -135,6 +138,9 @@
 .ax-h-full {
     height: 100%
 }
+.ax-h-image-lg {
+    height: 128px
+}
 .ax-h-lg {
     height: var(--ax-space-lg)
 }
@@ -159,6 +165,9 @@
 .ax-max-h-popover {
     max-height: min(50vh, var(--radix-popover-content-available-height))
 }
+.ax-min-h-frame {
+    min-height: 480px
+}
 .ax-min-h-none {
     min-height: var(--ax-space-none)
 }
@@ -170,6 +179,9 @@
 }
 .ax-w-9\/10 {
     width: 90%
+}
+.ax-w-auto {
+    width: auto
 }
 .ax-w-avatar-lg {
     width: 36px
@@ -191,6 +203,9 @@
 }
 .ax-w-full {
     width: 100%
+}
+.ax-w-image-lg {
+    width: 128px
 }
 .ax-w-lg {
     width: var(--ax-space-lg)
@@ -770,6 +785,12 @@
 .ax-accent-action {
     accent-color: hsl(var(--ax-action) / 1)
 }
+.ax-opacity-0 {
+    opacity: 0
+}
+.ax-opacity-100 {
+    opacity: 1
+}
 .ax-opacity-50 {
     opacity: 0.5
 }
@@ -795,6 +816,13 @@
     transition-property: color, background-color, border-color, text-decoration-color, fill, stroke;
     transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1)
 }
+.ax-transition-opacity {
+    transition-property: opacity;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1)
+}
+.ax-duration-base {
+    transition-duration: var(--ax-motion-base)
+}
 .ax-duration-fast {
     transition-duration: var(--ax-motion-fast)
 }
@@ -804,6 +832,14 @@
 .ax-search-no-cancel::-webkit-search-cancel-button {
     -webkit-appearance: none;
     appearance: none
+}
+.ax-invert {
+    --tw-ax-invert: invert(100%);
+    filter: var(--tw-ax-invert,) var(--tw-ax-hue-rotate,)
+}
+.ax-hue-rotate-180 {
+    --tw-ax-hue-rotate: hue-rotate(180deg);
+    filter: var(--tw-ax-invert,) var(--tw-ax-hue-rotate,)
 }
 .placeholder\:ax-text-fg-muted::placeholder {
     --tw-text-opacity: 1;

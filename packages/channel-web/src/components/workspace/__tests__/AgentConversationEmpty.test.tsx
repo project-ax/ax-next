@@ -88,6 +88,13 @@ function renderConversation(
   );
 }
 
+// The welcome's orb: the one large (128px) decorative image in the conversation, there only for the welcome. The composer's
+// small mark is a decorative image too, so the large package Image size is what tells them apart. It was found by its
+// `.ax-pearl` box once.
+function welcomeOrb(): Element | null {
+  return document.querySelector('img[alt=""][aria-hidden="true"].ax-h-image-lg');
+}
+
 describe('AgentConversation — the zero-turn thread', () => {
   it('names where the reader is, and who they are talking to, on a live empty thread', () => {
     renderConversation({ thread: [], readOnly: false });
@@ -96,6 +103,10 @@ describe('AgentConversation — the zero-turn thread', () => {
     // The agent's own name, twice, from the prop — not a fixture, and not a
     // generic "your agent". This is the sentence a day-one user reads.
     expect(screen.getByText(EMPTY_DESCRIPTION)).toBeTruthy();
+    // The orb above it is decorative: no name, hidden from assistive technology, and never a referrer.
+    const orb = welcomeOrb();
+    expect(orb).not.toBeNull();
+    expect(orb?.getAttribute('referrerpolicy')).toBe('no-referrer');
   });
 
   it('promises nothing about what the agent can do', () => {
@@ -168,7 +179,7 @@ describe('AgentConversation — the zero-turn thread', () => {
     expect(screen.queryByText(EMPTY_TITLE)).toBeNull();
     expect(screen.queryByText(EMPTY_DESCRIPTION)).toBeNull();
     // Nothing else crept in to fill the gap either: not even the welcome's orb.
-    expect(document.querySelector('.ax-pearl')).toBeNull();
+    expect(welcomeOrb()).toBeNull();
   });
 
   it('stands down for a grant, because the grant is what is actually waiting', () => {
@@ -190,7 +201,7 @@ describe('AgentConversation — the zero-turn thread', () => {
     // and not a component that failed to render.
     expect(screen.getByTestId('thread-grants')).toBeTruthy();
     expect(screen.queryByText(EMPTY_TITLE)).toBeNull();
-    expect(document.querySelector('.ax-pearl')).toBeNull();
+    expect(welcomeOrb()).toBeNull();
   });
 
   it('comes back once that grant is answered', () => {
@@ -241,7 +252,7 @@ describe('AgentConversation — the zero-turn thread', () => {
     expect(screen.getByTestId('workspace-steps')).toBeTruthy();
     // My half: this thread has a turn in it, so it is not "nothing here yet".
     expect(screen.queryByText(EMPTY_TITLE)).toBeNull();
-    expect(document.querySelector('.ax-pearl')).toBeNull();
+    expect(welcomeOrb()).toBeNull();
   });
 
   it('is gone the moment the thread has anything in it', () => {
@@ -255,6 +266,6 @@ describe('AgentConversation — the zero-turn thread', () => {
     // thread rather than a component that failed to mount.
     expect(screen.getByText('morning')).toBeTruthy();
     expect(screen.queryByText(EMPTY_TITLE)).toBeNull();
-    expect(document.querySelector('.ax-pearl')).toBeNull();
+    expect(welcomeOrb()).toBeNull();
   });
 });

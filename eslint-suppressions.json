@@ -7,11 +7,6 @@
       "count": 6
     }
   },
-  "packages/channel-web/src/components/AxDesignMark.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/BootScreen.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 2
@@ -31,13 +26,10 @@
       "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 8
+      "count": 6
     },
     "ax-ui/no-raw-elements": {
       "count": 6
-    },
-    "ax-ui/no-style-prop": {
-      "count": 3
     }
   },
   "packages/channel-web/src/components/ErrorBoundary.tsx": {
@@ -164,16 +156,13 @@
   },
   "packages/channel-web/src/components/admin/BrandingTab.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 12
+      "count": 10
     },
     "ax-ui/no-raw-elements": {
       "count": 10
-    },
-    "ax-ui/no-style-prop": {
-      "count": 2
     }
   },
   "packages/channel-web/src/components/admin/BundleDiffView.tsx": {
@@ -654,17 +643,14 @@
     }
   },
   "packages/channel-web/src/components/workspace/AgentConversation.tsx": {
-    "ax-ui/composites-only-preset": {
-      "count": 1
-    },
     "ax-ui/no-arbitrary-values": {
       "count": 26
     },
     "ax-ui/no-classname": {
-      "count": 52
+      "count": 51
     },
     "ax-ui/no-raw-elements": {
-      "count": 53
+      "count": 52
     }
   },
   "packages/channel-web/src/components/workspace/AgentFiles.tsx": {
@@ -729,7 +715,7 @@
   },
   "packages/channel-web/src/components/workspace/AgentSlackBotChanges.tsx": {
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
       "count": 2
@@ -789,13 +775,13 @@
   },
   "packages/channel-web/src/components/workspace/ArtifactPreview.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 6
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 2
     }
   },
   "packages/channel-web/src/components/workspace/ArtifactViewer.tsx": {
@@ -1186,17 +1172,6 @@
       "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
-  "packages/channel-web/src/components/workspace/visual/VisualFrame.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    },
-    "ax-ui/no-style-prop": {
       "count": 2
     }
   }

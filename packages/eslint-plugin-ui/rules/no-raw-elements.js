@@ -20,14 +20,17 @@ add('label', "a field component's `label`");
 add('form', 'Form');
 add('fieldset|legend', 'Fieldset / RadioGroup');
 add('table|thead|tbody|tr|td|th', 'DataTable');
+add('img', 'Image');
+add('iframe', 'Frame');
+add('progress', 'Progress');
 
 /** @type {import('eslint').Rule.RuleModule} */
 export default {
   meta: {
     type: 'problem',
-    docs: { description: 'Disallow raw layout/text/form elements in app UI code.' },
+    docs: { description: 'Disallow raw layout/text/form/media elements in app UI code.' },
     // `elements` narrows the check to the tags whose replacements have
-    // shipped (the list widens per area in S3–S6; see the roadmap). Omitted =
+    // shipped (the list widens per area in S3–S8; see the roadmap). Omitted =
     // every tag below.
     schema: [
       {

@@ -259,6 +259,7 @@ describe('Change picture', () => {
     ).toBeInTheDocument();
     const img = await screen.findByAltText('The new picture');
     expect(img).toHaveAttribute('src', 'data:image/png;base64,UE5H');
+    expect(img).toHaveAttribute('referrerpolicy', 'no-referrer');
     expect(screen.getByRole('button', { name: 'Choose another' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save picture' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));

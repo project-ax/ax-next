@@ -657,7 +657,7 @@ describe('--state-quiet is a fill, never ink', () => {
     // (`bg-state-quiet` itself has no live user since the status marks moved
     // to `@project-ax/ui`, so the proof uses a fill the tree still paints.)
     expect(filesPainting('bg-primary')).toEqual(
-      expect.arrayContaining(['components/ui/progress.tsx']),
+      expect.arrayContaining(['components/BrandMark.tsx']),
     );
   });
 

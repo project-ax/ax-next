@@ -1,12 +1,13 @@
 // The parent's half of the frame protocol: what we accept from a visual's frame.
 //
 // Everything the frame posts is written by code running next to the agent's
-// HTML, so it is untrusted input. A message counts only if it came from OUR
-// frame's window (`source`), from an opaque origin (`origin === 'null'`, which
-// is what `sandbox="allow-scripts"` without allow-same-origin gives), and has
-// one of four known shapes. Anything else is dropped without a word: other
-// windows (an OAuth popup, an extension, another visual) post to this window
-// too, and none of them get to drive this one.
+// HTML, so it is untrusted input. Who may speak is settled before this runs:
+// the package Frame passes on only messages from this visual's own frame
+// window, with origin 'null' (what a frame sandboxed with scripts alone posts
+// with). Other windows (an OAuth popup, an extension, another visual) post to
+// this window too, and none of them get that far. What counts is settled
+// here: a plain object with one of four known shapes. Anything else is
+// dropped without a word.
 //
 // The other direction (parent -> frame: `ax-visual:theme`, `ax-visual:export`,
 // `ax-visual:visible`) is validated by the frame runtime, which acts only on
@@ -50,15 +51,8 @@ function boundedPng(value: unknown): Blob | null {
   return value;
 }
 
-export function parseFrameMessage(
-  event: Pick<MessageEvent, 'data' | 'source' | 'origin'>,
-  frame: Window | null,
-  pendingExports: ReadonlySet<string>,
-): FrameMessage | null {
-  // No frame mounted means nothing can be ours, including a null source.
-  if (frame === null || event.source !== frame) return null;
-  if (event.origin !== 'null') return null;
-  const data: unknown = event.data;
+/** The data of a message Frame passed on (this visual's own frame posted it), or null if it isn't one we take. */
+export function parseFrameMessage(data: unknown, pendingExports: ReadonlySet<string>): FrameMessage | null {
   if (!isPlainObject(data)) return null;
   switch (data.type) {
     case 'ax-visual:size': {

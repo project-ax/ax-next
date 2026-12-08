@@ -33,7 +33,7 @@ import {
   Square,
   type LucideIcon,
 } from 'lucide-react';
-import { Avatar, AsyncState, EmptyState, fileIcon, formatTimestamp, Inline, List, Markdown, Notice, Stack, Timestamp } from '@project-ax/ui';
+import { Avatar, AsyncState, EmptyState, fileIcon, formatTimestamp, Image, Inline, List, Markdown, Notice, Stack, Timestamp } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
@@ -733,7 +733,7 @@ export function AgentConversation({
           */}
           {welcome && (
             <Stack gap="md" align="center">
-              <span className="ax-pearl" aria-hidden="true"><img src={pearlOrb} width={138} height={138} alt="" /></span>
+              <Image src={pearlOrb} alt="" size="lg" />
               <EmptyState
                 title="Nothing here yet"
                 description={`This is where you and ${agent.name} talk. Send something below — ${agent.name} picks it up from there.`}

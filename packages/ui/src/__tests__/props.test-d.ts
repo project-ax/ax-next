@@ -1,7 +1,7 @@
-import { createElement, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
+import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -741,5 +741,118 @@ describe('field props', () => {
     const md8: P = { text: createElement('b') };
     const mdOk: P[] = [{ text: '# Hi' }, { text: 'x', hideLink: (url) => url.startsWith('ax://') }];
     void [md1, md2, md3, md4, md5, md6, md7, md8, mdOk];
+  });
+
+  it('Frame takes one source (srcdoc with an optional height, or a url that fills its box), a title, and no styling or sandbox knobs', () => {
+    type P = Parameters<typeof Frame>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<FrameHandle>().toEqualTypeOf<{ post(message: unknown): void }>();
+    // @ts-expect-error srcdoc and url together: a frame has one source
+    const fr1: P = { title: 'Chart', srcdoc: '<p>x</p>', url: 'https://x.test/v/t' };
+    // @ts-expect-error height belongs to a srcdoc frame; a url frame fills its container
+    const fr2: P = { title: 'Report', url: 'https://x.test/v/t', height: 300 };
+    // @ts-expect-error className is not a prop
+    const fr3: P = { title: 'Chart', srcdoc: '<p>x</p>', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const fr4: P = { title: 'Chart', srcdoc: '<p>x</p>', style: {} };
+    // @ts-expect-error as is not a prop
+    const fr5: P = { title: 'Chart', srcdoc: '<p>x</p>', as: 'object' };
+    // @ts-expect-error title is required: it names the frame
+    const fr6: P = { srcdoc: '<p>x</p>' };
+    // @ts-expect-error one source is required
+    const fr7: P = { title: 'Chart' };
+    // @ts-expect-error the sandbox is the package's, not the caller's
+    const fr8: P = { title: 'Chart', srcdoc: '<p>x</p>', sandbox: 'allow-scripts allow-popups' };
+    // @ts-expect-error so is the permissions policy
+    const fr9: P = { title: 'Report', url: 'https://x.test/v/t', allow: 'camera' };
+    // @ts-expect-error and the referrer policy
+    const fr10: P = { title: 'Report', url: 'https://x.test/v/t', referrerPolicy: 'unsafe-url' };
+    // @ts-expect-error onMessage gets the data only; the event (its source and origin) stays behind the gate
+    const fr11: P = { title: 'Chart', srcdoc: '<p>x</p>', onMessage: (event: MessageEvent) => void event };
+    // @ts-expect-error height is a number of pixels
+    const fr12: P = { title: 'Chart', srcdoc: '<p>x</p>', height: '300px' };
+    const frOk: P[] = [
+      { title: 'Chart', srcdoc: '<p>x</p>' },
+      {
+        title: 'Chart',
+        srcdoc: '<p>x</p>',
+        height: 400,
+        description: 'Down 12%.',
+        loading: true,
+        loadingLabel: 'Loading visual',
+        onLoad: () => {},
+        onMessage: (data) => void data,
+        ref: createRef<FrameHandle>(),
+      },
+      { title: 'Report', url: 'https://x.test/v/t', loading: false, onMessage: (data: unknown) => void data },
+    ];
+    void [fr1, fr2, fr3, fr4, fr5, fr6, fr7, fr8, fr9, fr10, fr11, fr12, frOk];
+  });
+
+  it('Image takes a src, an alt and a size from a closed set, with no styling knobs and no referrer choice', () => {
+    type P = Parameters<typeof Image>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P>().not.toHaveProperty('width');
+    expectTypeOf<P>().not.toHaveProperty('height');
+    expectTypeOf<P>().not.toHaveProperty('referrerPolicy');
+    expectTypeOf<P['size']>().toEqualTypeOf<'sm' | 'md' | 'lg' | 'fit'>();
+    // @ts-expect-error className is not a prop
+    const im1: P = { src: 'a.svg', alt: '', size: 'sm', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const im2: P = { src: 'a.svg', alt: '', size: 'sm', style: {} };
+    // @ts-expect-error alt is required: an empty string says decorative on purpose
+    const im3: P = { src: 'a.svg', size: 'sm' };
+    // @ts-expect-error size is required
+    const im4: P = { src: 'a.svg', alt: '' };
+    // @ts-expect-error a size is one of the four, not a number of pixels
+    const im5: P = { src: 'a.svg', alt: '', size: 24 };
+    // @ts-expect-error the referrer policy is the package's
+    const im6: P = { src: 'a.svg', alt: '', size: 'sm', referrerPolicy: 'unsafe-url' };
+    // @ts-expect-error a shape is square or wide
+    const im7: P = { src: 'a.svg', alt: '', size: 'sm', shape: 'round' };
+    const imOk: P[] = [
+      { src: 'a.svg', alt: '', size: 'sm' },
+      { src: 'a.svg', alt: 'Logo', size: 'md', shape: 'wide', invert: true },
+      { src: 'data:image/png;base64,AAAA', alt: 'The new picture', size: 'lg', framed: true },
+      { src: 'a.png', alt: 'Chart', size: 'fit' },
+    ];
+    void [im1, im2, im3, im4, im5, im6, im7, imOk];
+  });
+
+  it('Card takes a ref to its root element', () => {
+    type P = Parameters<typeof Card>[0];
+    const cr1: P = { children: 'x', ref: createRef<HTMLElement>() };
+    const cr2: P = { children: 'x', label: 'Details', ref: createRef<HTMLDivElement>() };
+    const cr3: P = { children: 'x', ref: (el: HTMLElement | null) => void el };
+    // @ts-expect-error the ref is to an element
+    const cr4: P = { children: 'x', ref: 'card' };
+    void [cr1, cr2, cr3, cr4];
+  });
+
+  it('Progress takes a label and a number, with no styling knobs and no way to be indeterminate', () => {
+    type P = Parameters<typeof Progress>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P['value']>().toEqualTypeOf<number>();
+    // @ts-expect-error className is not a prop
+    const pg1: P = { label: 'Upload', value: 1, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const pg2: P = { label: 'Upload', value: 1, style: {} };
+    // @ts-expect-error a progress bar is named
+    const pg3: P = { value: 1 };
+    // @ts-expect-error a value is required: the bar is never indeterminate
+    const pg4: P = { label: 'Upload' };
+    // @ts-expect-error the value is a number, not a percent string
+    const pg5: P = { label: 'Upload', value: '40%' };
+    const pgOk: P[] = [
+      { label: 'Upload', value: 40 },
+      { label: 'Storage used', value: 2, max: 5, valueText: '2 GB of 5 GB used' },
+    ];
+    void [pg1, pg2, pg3, pg4, pg5, pgOk];
   });
 });

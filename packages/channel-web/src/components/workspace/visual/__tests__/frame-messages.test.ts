@@ -6,31 +6,22 @@ import {
   parseFrameMessage,
 } from '../frame-messages';
 
-// Any Window other than `window` stands in for the frame's.
-const frame = document.createElement('iframe');
-document.body.appendChild(frame);
-const frameWin = frame.contentWindow!;
-
+// Who sent a message is settled before parseFrameMessage runs: the package Frame passes on only what its own window
+// posts, with origin 'null' (packages/ui frame.test.tsx pins that gate, including after the frame is gone). These
+// cases are about the data alone.
 describe('parseFrameMessage', () => {
-  it('ignores other windows, other origins and unknown types', () => {
-    const ev = (o: object) => ({ source: frameWin, origin: 'null', data: { type: 'ax-visual:size', height: 300 }, ...o });
-    expect(parseFrameMessage(ev({}), frameWin, new Set())).toEqual({ type: 'size', height: 300 });
-    expect(parseFrameMessage(ev({ source: window }), frameWin, new Set())).toBeNull();
-    expect(parseFrameMessage(ev({ origin: window.location.origin }), frameWin, new Set())).toBeNull();
-    expect(parseFrameMessage(ev({ data: { type: 'ax-oauth-done' } }), frameWin, new Set())).toBeNull();
+  it('takes a known type and ignores unknown ones', () => {
+    expect(parseFrameMessage({ type: 'ax-visual:size', height: 300 }, new Set())).toEqual({ type: 'size', height: 300 });
+    expect(parseFrameMessage({ type: 'ax-oauth-done' }, new Set())).toBeNull();
     // Parent -> frame types are never accepted coming back the other way.
     for (const type of ['ax-visual:visible', 'ax-visual:theme', 'ax-visual:export']) {
-      expect(parseFrameMessage(ev({ data: { type } }), frameWin, new Set())).toBeNull();
+      expect(parseFrameMessage({ type }, new Set())).toBeNull();
     }
-    expect(parseFrameMessage(ev({ data: { type: 'ax-visual:size', height: 'NaN' } }), frameWin, new Set())).toBeNull();
-  });
-
-  it('accepts nothing when no frame is mounted, even a null source', () => {
-    expect(parseFrameMessage({ source: null, origin: 'null', data: { type: 'ax-visual:error' } }, null, new Set())).toBeNull();
+    expect(parseFrameMessage({ type: 'ax-visual:size', height: 'NaN' }, new Set())).toBeNull();
   });
 
   it('rejects non-plain data and non-finite heights', () => {
-    const at = (data: unknown) => parseFrameMessage({ source: frameWin, origin: 'null', data }, frameWin, new Set());
+    const at = (data: unknown) => parseFrameMessage(data, new Set());
     expect(at('ax-visual:error')).toBeNull();
     expect(at([{ type: 'ax-visual:error' }])).toBeNull();
     expect(at(null)).toBeNull();
@@ -39,11 +30,7 @@ describe('parseFrameMessage', () => {
   });
 
   it('clamps heights', () => {
-    expect(
-      [99_999, -5].map((h) =>
-        parseFrameMessage({ source: frameWin, origin: 'null', data: { type: 'ax-visual:size', height: h } }, frameWin, new Set()),
-      ),
-    ).toEqual([
+    expect([99_999, -5].map((h) => parseFrameMessage({ type: 'ax-visual:size', height: h }, new Set()))).toEqual([
       { type: 'size', height: 1200 },
       { type: 'size', height: 48 },
     ]);
@@ -51,7 +38,7 @@ describe('parseFrameMessage', () => {
   });
 
   it('parses ready, carrying locked only as an optional boolean', () => {
-    const at = (data: object) => parseFrameMessage({ source: frameWin, origin: 'null', data }, frameWin, new Set());
+    const at = (data: object) => parseFrameMessage(data, new Set());
     expect(at({ type: 'ax-visual:ready', height: 200, rendered: true, locked: false })).toEqual({
       type: 'ready',
       height: 200,
@@ -66,18 +53,12 @@ describe('parseFrameMessage', () => {
   });
 
   it('accepts an error at any time', () => {
-    expect(parseFrameMessage({ source: frameWin, origin: 'null', data: { type: 'ax-visual:error' } }, frameWin, new Set())).toEqual({
-      type: 'error',
-    });
+    expect(parseFrameMessage({ type: 'ax-visual:error' }, new Set())).toEqual({ type: 'error' });
   });
 
   it('accepts an export result only for a pending id, and only a bounded png', () => {
     const r = (blob: unknown, requestId = 'r1', ok: unknown = true) =>
-      parseFrameMessage(
-        { source: frameWin, origin: 'null', data: { type: 'ax-visual:export-result', requestId, ok, blob } },
-        frameWin,
-        new Set(['r1']),
-      );
+      parseFrameMessage({ type: 'ax-visual:export-result', requestId, ok, blob }, new Set(['r1']));
     expect(r(new Blob(['x'], { type: 'image/png' }), 'forged')).toBeNull();
     expect(r(new Blob([new Uint8Array(VISUAL_MAX_EXPORT_BYTES + 1)], { type: 'image/png' }))).toEqual({
       type: 'export-result',

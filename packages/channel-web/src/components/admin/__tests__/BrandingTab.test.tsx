@@ -108,6 +108,48 @@ describe('BrandingTab', () => {
   });
 });
 
+describe('BrandingTab preview', () => {
+  async function stageLight(): Promise<void> {
+    fireEvent.change(screen.getByLabelText('Light logo file'), { target: { files: [pngFile()] } });
+    await screen.findByRole('button', { name: 'Replace light logo' });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+  }
+
+  it('shows the chosen picture on both tiles, inverting only the dark one when there is no dark logo', async () => {
+    render(<BrandingTab />);
+    await stageLight();
+    const [lightTile, darkTile] = screen.getAllByRole('img', { name: 'ax' });
+    expect(lightTile?.getAttribute('src')).toMatch(/^data:image\/png/);
+    expect(darkTile?.getAttribute('src')).toBe(lightTile?.getAttribute('src'));
+    expect(lightTile).not.toHaveClass('ax-invert');
+    expect(darkTile).toHaveClass('ax-invert');
+    expect(darkTile?.hasAttribute('style')).toBe(false);
+  });
+
+  it('does not invert the dark tile once a dark logo is chosen', async () => {
+    render(<BrandingTab />);
+    await stageLight();
+    fireEvent.click(screen.getByRole('button', { name: /^Dark logo/ }));
+    fireEvent.change(screen.getByLabelText('Dark logo file'), { target: { files: [pngFile()] } });
+    await screen.findByRole('button', { name: 'Replace dark logo' });
+    const [lightTile, darkTile] = screen.getAllByRole('img', { name: 'ax' });
+    expect(lightTile).not.toHaveClass('ax-invert');
+    expect(darkTile).not.toHaveClass('ax-invert');
+  });
+
+  it('keeps the icon preview decorative, with the name beside it', async () => {
+    render(<BrandingTab />);
+    fireEvent.change(screen.getByLabelText('Logo style'), { target: { value: 'icon' } });
+    await stageLight();
+    expect(screen.queryByRole('img')).toBeNull();
+    const imgs = document.querySelectorAll('img');
+    expect(imgs).toHaveLength(2);
+    for (const img of imgs) expect(img).toHaveAttribute('aria-hidden', 'true');
+    expect(imgs[1]).toHaveClass('ax-invert');
+    expect(imgs[0]).not.toHaveClass('ax-invert');
+  });
+});
+
 it('shows save and cancel only after editing and cancels without writing', () => {
   render(<BrandingTab />);
   expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();

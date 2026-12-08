@@ -88,7 +88,7 @@ tester.run('no-raw-elements', plugin.rules['no-raw-elements'], {
     { code: 'const a = <svg />;' },
     { code: 'const a = <Stack />;' },
     { code: 'const a = <a href="/x" />;' },
-    { code: 'const a = <img src="x" />;' },
+    { code: 'const a = <video src="x" />;' },
     { code: 'const a = <Foo.div />;' },
     { code: 'const a = <svg />;', languageOptions: tsLanguageOptions, filename: 'a.tsx' },
   ],
@@ -125,6 +125,10 @@ tester.run('no-raw-elements', plugin.rules['no-raw-elements'], {
     { code: 'const a = <td />;', errors: [{ message: /DataTable/ }] },
     { code: 'const a = <dl />;', errors: [{ message: /KeyValueList/ }] },
     { code: 'const a = <time />;', errors: [{ message: /Timestamp/ }] },
+    // S7-2: each media tag names its own replacement.
+    { code: 'const a = <img src="x" alt="" />;', errors: [{ message: /Raw <img> .*Use Image from/ }] },
+    { code: 'const a = <iframe title="x" />;', errors: [{ message: /Raw <iframe> .*Use Frame from/ }] },
+    { code: 'const a = <progress value={1} />;', errors: [{ message: /Raw <progress> .*Use Progress from/ }] },
     {
       code: 'const a = <div>x</div>;',
       languageOptions: tsLanguageOptions,

@@ -127,6 +127,30 @@ describe('ui lint wiring', () => {
     expect(hit.severity).toBe(2);
   });
 
+  // S7-2: Image, Frame and Progress replace the raw media tags and the shadcn progress module. Frame owns the
+  // sandbox, permissions and referrer policy, so a raw <iframe> in a page is a frame without them.
+  it('a new channel-web file with a raw <img>, <iframe> or <progress> errors', async () => {
+    const messages = await lint(
+      'export const X = () => <><img src="x" alt="" /><iframe title="x" /><progress value={1} /></>;',
+      'packages/channel-web/src/components/NewThing.tsx',
+    );
+    for (const tag of ['img', 'iframe', 'progress']) {
+      const hit = messages.find((m) => m.ruleId === 'ax-ui/no-raw-elements' && m.message.includes(`<${tag}>`));
+      expect(hit, tag).toBeDefined();
+      expect(hit.severity).toBe(2);
+    }
+  });
+
+  it('a new channel-web file importing the shadcn progress errors', async () => {
+    const messages = await lint(
+      "import * as M from '@/components/ui/progress';\nexport const X = M;\n",
+      'packages/channel-web/src/components/NewThing.tsx',
+    );
+    const hit = messages.find((m) => m.ruleId === 'ax-ui/no-internal-imports');
+    expect(hit).toBeDefined();
+    expect(hit.severity).toBe(2);
+  });
+
   it('shadcn internals are exempt', async () => {
     const messages = await lint(
       'export const X = () => <div className="p-[3px]"/>;',

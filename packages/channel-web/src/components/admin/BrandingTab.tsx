@@ -20,7 +20,7 @@ import {
   ALLOWED_LOGO_TYPES,
   type PutBrandingInput,
 } from '@/lib/branding';
-import { Button as AxButton, Inline, List, ListRow, Notice, Select, Stack, Text, TextField } from '@project-ax/ui';
+import { Button as AxButton, Image, Inline, List, ListRow, Notice, Select, Stack, Text, TextField } from '@project-ax/ui';
 
 interface PendingLogo {
   contentType: string;
@@ -123,9 +123,6 @@ function PreviewTile({
 }) {
   const display = name.length > 0 ? name : 'ax';
   const textClass = surface === 'light' ? 'text-zinc-900' : 'text-white';
-  const imgStyle = invert
-    ? { filter: 'invert(1) hue-rotate(180deg)' }
-    : undefined;
   const word = (
     <span
       className={cn(
@@ -149,24 +146,14 @@ function PreviewTile({
     );
   } else if (logoType === 'icon') {
     mark = (
-      <span className="flex items-center">
-        <img
-          src={src}
-          alt=""
-          className="size-5 object-contain mr-2"
-          style={imgStyle}
-        />
+      <span className="flex items-center gap-2">
+        <Image src={src} alt="" size="sm" invert={invert} />
         {word}
       </span>
     );
   } else {
     mark = (
-      <img
-        src={src}
-        alt={display}
-        className="h-[26px] object-contain"
-        style={imgStyle}
-      />
+      <Image src={src} alt={display} size="md" shape="wide" invert={invert} />
     );
   }
   return (
