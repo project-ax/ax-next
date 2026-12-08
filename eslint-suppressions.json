@@ -26,13 +26,10 @@
       "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 8
+      "count": 6
     },
     "ax-ui/no-raw-elements": {
       "count": 6
-    },
-    "ax-ui/no-style-prop": {
-      "count": 3
     }
   },
   "packages/channel-web/src/components/ErrorBoundary.tsx": {
@@ -159,16 +156,13 @@
   },
   "packages/channel-web/src/components/admin/BrandingTab.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 12
+      "count": 10
     },
     "ax-ui/no-raw-elements": {
       "count": 10
-    },
-    "ax-ui/no-style-prop": {
-      "count": 2
     }
   },
   "packages/channel-web/src/components/admin/BundleDiffView.tsx": {

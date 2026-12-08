@@ -60,6 +60,18 @@ describe('BrandMark — full logo', () => {
     const img = container.querySelector('img');
     expect(img?.getAttribute('src')).toContain('/api/branding/logo/light?v=V1');
     expect(container.textContent).not.toContain('Canopy'); // full logo carries the wordmark
+    expect(img).not.toHaveClass('ax-invert'); // light mode: never inverted
+  });
+
+  it('names the full logo by the product name, and by "ax" when none is set', () => {
+    mockBranding({ ...base, name: 'Canopy', logoType: 'full', light: true, version: 'V1' });
+    mockTheme('light');
+    const first = render(<BrandMark />);
+    expect(first.getByRole('img', { name: 'Canopy' }).getAttribute('src')).toContain('/api/branding/logo/light');
+    first.unmount();
+    mockBranding({ ...base, logoType: 'full', light: true, version: 'V1' });
+    const second = render(<BrandMark />);
+    expect(second.getByRole('img', { name: 'ax' })).toBeInTheDocument();
   });
 
   it('renders the dark logo in dark mode when one is set', () => {
@@ -74,7 +86,15 @@ describe('BrandMark — full logo', () => {
     mockTheme('dark');
     const img = render(<BrandMark />).container.querySelector('img') as HTMLImageElement;
     expect(img.getAttribute('src')).toContain('/api/branding/logo/light?v=V3');
-    expect(img.style.filter).toContain('invert');
+    expect(img).toHaveClass('ax-invert');
+    expect(img.hasAttribute('style')).toBe(false);
+  });
+
+  it('does not invert the dark variant in dark mode', () => {
+    mockBranding({ ...base, logoType: 'full', light: true, dark: true, version: 'V2' });
+    mockTheme('dark');
+    const img = render(<BrandMark />).container.querySelector('img') as HTMLImageElement;
+    expect(img).not.toHaveClass('ax-invert');
   });
 });
 
@@ -85,5 +105,24 @@ describe('BrandMark — icon logo', () => {
     const { container } = render(<BrandMark />);
     expect(container.querySelector('img')).toBeTruthy();
     expect(container.textContent).toContain('Canopy');
+  });
+
+  it('keeps the icon decorative (the name beside it is the label)', () => {
+    mockBranding({ ...base, name: 'Canopy', logoType: 'icon', light: true, version: 'V4' });
+    mockTheme('light');
+    const { container, queryByRole } = render(<BrandMark />);
+    const img = container.querySelector('img') as HTMLImageElement;
+    expect(img.getAttribute('alt')).toBe('');
+    expect(img).toHaveAttribute('aria-hidden', 'true');
+    expect(queryByRole('img')).toBeNull();
+    expect(img).not.toHaveClass('ax-invert');
+  });
+
+  it('inverts the icon in dark mode when only a light logo is set', () => {
+    mockBranding({ ...base, name: 'Canopy', logoType: 'icon', light: true, dark: false, version: 'V4' });
+    mockTheme('dark');
+    const img = render(<BrandMark />).container.querySelector('img') as HTMLImageElement;
+    expect(img).toHaveClass('ax-invert');
+    expect(img.hasAttribute('style')).toBe(false);
   });
 });
