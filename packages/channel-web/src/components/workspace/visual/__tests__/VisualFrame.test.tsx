@@ -93,7 +93,13 @@ describe('VisualFrame', () => {
     expect(f.getAttribute('sandbox')).toBe('allow-scripts');
     expect(f.getAttribute('allow')).toBe("camera 'none'; microphone 'none'; display-capture 'none'; geolocation 'none'");
     expect(f.getAttribute('referrerpolicy')).toBe('no-referrer');
-    expect(f.getAttribute('srcdoc')).toContain('<p>chart</p>');
+    // The frame gets the built document, not the agent's bare HTML: CSP meta
+    // first thing in <head>, and the runtime that starts the WebRTC/child-frame
+    // guard. Frame's srcdoc mode brings neither on its own.
+    const srcdoc = f.getAttribute('srcdoc')!;
+    expect(srcdoc).toContain('<p>chart</p>');
+    expect(srcdoc).toContain(`<head><meta http-equiv="Content-Security-Policy" content="${VISUAL_FRAME_CSP}">`);
+    expect(srcdoc).toContain('axVisualRuntime(window, parent);');
     expect(document.getElementById(f.getAttribute('aria-describedby')!)?.textContent).toBe('Down 12%.');
     expect(document.getElementById(f.getAttribute('aria-describedby')!)).toHaveClass('ax-sr-only');
     expect(httpFetch).toHaveBeenCalledWith('/api/files?conversationId=c1&id=0123456789abcdef0123456789abcdef&as=source', {

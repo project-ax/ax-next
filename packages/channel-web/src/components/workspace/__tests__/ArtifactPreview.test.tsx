@@ -74,6 +74,17 @@ describe('ArtifactPreview', () => {
     expect(img.getAttribute('referrerpolicy')).toBe('no-referrer');
   });
 
+  it('image and frame both load the checked address, not the raw minted string', async () => {
+    // The check parses the address; what loads must be what was checked.
+    const raw = 'HTTP://Content.Example:80/v/./tok';
+    const checked = 'http://content.example/v/tok';
+    const img = renderPreview({ preview: 'image', title: 'Logo', loadToken: vi.fn(async () => ({ url: raw })) });
+    expect((await screen.findByRole('img', { name: 'Logo' })).getAttribute('src')).toBe(checked);
+    img.unmount();
+    renderPreview({ loadToken: vi.fn(async () => ({ url: raw })) });
+    expect((await screen.findByTitle('Deal tracker')).getAttribute('src')).toBe(checked);
+  });
+
   it('PDF says "Download to open"; xlsx says "We can\'t preview this one yet"; both offer Download', () => {
     const pdf = renderPreview({ preview: 'pdf' });
     expect(screen.getByText('Download to open')).toBeTruthy();

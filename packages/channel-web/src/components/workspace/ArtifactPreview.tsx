@@ -82,15 +82,16 @@ function FromContentOrigin({
 }) {
   // A minted address is checked before it is used: content origin, /v/, never
   // the app's own origin. Anything else fails closed into the error state.
-  // Frame checks again, generically: an absolute http(s) address or nothing.
+  // What loads is the checked address's parsed href, not the raw string, so
+  // the image and the frame load exactly what was checked. Frame checks
+  // again, generically: an absolute http(s) address or nothing.
   const load = useCallback(async () => {
     const token = await loadToken('view');
-    checkContentOriginUrl(token.url, 'view');
-    return token;
+    return checkContentOriginUrl(token.url, 'view').href;
   }, [loadToken]);
-  const [token, retry] = useLoad(load, 'artifact-view-token');
-  if (token.state === 'loading') return <AsyncState status="loading" skeleton="block" loadingLabel="Loading preview" />;
-  if (token.state === 'failed') return (
+  const [address, retry] = useLoad(load, 'artifact-view-token');
+  if (address.state === 'loading') return <AsyncState status="loading" skeleton="block" loadingLabel="Loading preview" />;
+  if (address.state === 'failed') return (
       <AsyncState
         status="error"
         skeleton="block"
@@ -102,11 +103,11 @@ function FromContentOrigin({
     // The picture, centered: Stack aligns across its column (Inline's `justify` has no center).
     return (
       <Stack align="center">
-        <Image src={token.value.url} alt={title} size="fit" />
+        <Image src={address.value} alt={title} size="fit" />
       </Stack>
     );
   }
-  return <Frame url={token.value.url} title={title} />;
+  return <Frame url={address.value} title={title} />;
 }
 
 function AsText({

@@ -35,12 +35,17 @@
 //      content origin's transform cap (`MAX_HTML_TRANSFORM_BYTES`): Download all counts a page over it as 0, since such a
 //      page is left out (TASK-1287), and the Files tab, file chips and `/api/files` refuse it with a 413 (TASK-1300).
 //      The two caps are the same number, written as a product of integers.
+//   9. VisualFrame.tsx is channel-web's only srcdoc Frame. Frame's srcdoc mode adds no CSP and no WebRTC/child-frame
+//      guard: the document must bring both, and only visual-doc.ts builds one that does. So every `<Frame` with
+//      `srcdoc=` in packages/channel-web/src/**/*.tsx (tests left out) must be in VisualFrame.tsx, and no `<Frame`
+//      there spreads attributes (a spread could carry a srcdoc this check can't see). The tree is scanned, not listed,
+//      so a new file is covered the day it lands.
 // A pattern that stops matching is a problem, never a pass: a source that moved shape is reported as such.
 //
 // `checkDrift(sources)` is pure, and the cases below feed it drifted copies of the real sources, so the guard
 // proves it can fail without anyone editing a tracked file.
-import { readFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
 
@@ -55,6 +60,26 @@ const FILES = {
   origin: 'packages/attachments/src/artifacts/content-origin.ts',
   pageCopy: 'packages/channel-web/src/server/page-download-copy.ts',
 };
+
+const CHANNEL_WEB_SRC = 'packages/channel-web/src';
+const SRCDOC_CALLER = `${CHANNEL_WEB_SRC}/components/workspace/visual/VisualFrame.tsx`;
+
+/** Every non-test .tsx file under packages/channel-web/src, as { repo-relative path: source }. */
+function channelWebSources() {
+  const out = {};
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== '__tests__' && entry.name !== 'node_modules') walk(full);
+      } else if (entry.name.endsWith('.tsx') && !entry.name.includes('.test.')) {
+        out[relative(REPO_ROOT, full).split(sep).join('/')] = readFileSync(full, 'utf8');
+      }
+    }
+  };
+  walk(join(REPO_ROOT, CHANNEL_WEB_SRC));
+  return out;
+}
 
 /** The value of `const <name> = '<literal>'` or `"<literal>"` (exported or not), or null if it is not that shape. */
 function literalOf(source, name) {
@@ -298,11 +323,43 @@ export function checkDrift(src) {
   return problems;
 }
 
+/**
+ * Check 9: every channel-web `<Frame` with `srcdoc=` is VisualFrame's, and none spreads attributes.
+ * @param {Record<string, string>} sources repo-relative path -> source
+ * @returns {string[]}
+ */
+export function checkSrcdocCallers(sources) {
+  const problems = [];
+  for (const [file, source] of Object.entries(sources)) {
+    const frames = jsxTags(source, 'Frame');
+    if (frames === null) {
+      problems.push(`${file} <Frame> tags: no longer matches the shape this guard reads; update the guard with the source`);
+      continue;
+    }
+    for (const tag of frames) {
+      if (/\{\s*\.\.\./.test(tag)) problems.push(`${file}'s <Frame> spreads attributes, which could hand it a srcdoc`);
+      else if (/\ssrcdoc=/.test(tag) && file !== SRCDOC_CALLER) {
+        problems.push(`${file} renders a srcdoc <Frame>; only VisualFrame.tsx may (its document brings the CSP and the frame guard)`);
+      }
+    }
+  }
+  return problems;
+}
+
 const real = () => Object.fromEntries(Object.entries(FILES).map(([key, rel]) => [key, read(rel)]));
 
 describe('every frame that holds agent content is sandboxed the same way: the app, the content origin, the visual', () => {
   it('the package Frame, its callers, visual-doc and the wrapper agree, and each really uses its strings', () => {
     expect(checkDrift(real())).toEqual([]);
+  });
+
+  it("channel-web's only srcdoc Frame is VisualFrame's (9)", () => {
+    const sources = channelWebSources();
+    // The scan really found the tree, the caller and the url preview.
+    expect(Object.keys(sources)).toContain(SRCDOC_CALLER);
+    expect(Object.keys(sources)).toContain(FILES.preview);
+    expect(Object.keys(sources).some((f) => f.includes('__tests__') || f.includes('.test.'))).toBe(false);
+    expect(checkSrcdocCallers(sources)).toEqual([]);
   });
 
   describe('the guard can fail (drifted copies of the real sources)', () => {
@@ -390,7 +447,7 @@ describe('every frame that holds agent content is sandboxed the same way: the ap
       }
     });
     it('a caller draws its own iframe, or swaps its source (7)', () => {
-      expect(drift('preview', '<Frame url={token.value.url} title={title} />', '<iframe src={token.value.url} title={title} />')).toEqual(
+      expect(drift('preview', '<Frame url={address.value} title={title} />', '<iframe src={address.value} title={title} />')).toEqual(
         expect.arrayContaining([
           expect.stringContaining('ArtifactPreview.tsx draws an iframe of its own'),
           expect.stringContaining('ArtifactPreview.tsx no longer renders <Frame>'),
@@ -399,7 +456,7 @@ describe('every frame that holds agent content is sandboxed the same way: the ap
       expect(drift('visualFrame', 'export default VisualFrame;', "document.createElement('iframe');\nexport default VisualFrame;")).toEqual([
         expect.stringContaining('VisualFrame.tsx draws an iframe of its own'),
       ]);
-      expect(drift('preview', '<Frame url={token.value.url}', '<Frame srcdoc={token.value.url}')).toEqual([
+      expect(drift('preview', '<Frame url={address.value}', '<Frame srcdoc={address.value}')).toEqual([
         expect.stringContaining("ArtifactPreview.tsx's <Frame> no longer has url="),
         expect.stringContaining("ArtifactPreview.tsx's <Frame> has srcdoc="),
       ]);
@@ -417,10 +474,10 @@ describe('every frame that holds agent content is sandboxed the same way: the ap
       ]);
     });
     it("the artifact preview listens to or posts to its frame (7)", () => {
-      expect(drift('preview', '<Frame url={token.value.url}', '<Frame onMessage={() => {}} url={token.value.url}')).toEqual([
+      expect(drift('preview', '<Frame url={address.value}', '<Frame onMessage={() => {}} url={address.value}')).toEqual([
         expect.stringContaining("ArtifactPreview.tsx's <Frame> opens a channel to the artifact"),
       ]);
-      expect(drift('preview', '<Frame url={token.value.url}', '<Frame ref={frameRef} url={token.value.url}')).toEqual([
+      expect(drift('preview', '<Frame url={address.value}', '<Frame ref={frameRef} url={address.value}')).toEqual([
         expect.stringContaining("ArtifactPreview.tsx's <Frame> opens a channel to the artifact"),
       ]);
     });
@@ -463,6 +520,22 @@ describe('every frame that holds agent content is sandboxed the same way: the ap
       expect(drift('pageCopy', 'HTML_COPY_MAX_PAGE_BYTES = 4 * 1024 * 1024;', 'HTML_COPY_MAX_PAGE_BYTES = MAX;')).toEqual([
         expect.stringContaining('HTML_COPY_MAX_PAGE_BYTES: no longer matches'),
       ]);
+    });
+    it('a srcdoc Frame lands outside VisualFrame.tsx, or a Frame spreads attributes (9)', () => {
+      const planted = `${CHANNEL_WEB_SRC}/components/chat/Planted.tsx`;
+      const sources = { ...channelWebSources() };
+      expect(checkSrcdocCallers({ ...sources, [planted]: 'export const P = () => <Frame srcdoc={html} title="x" />;' })).toEqual([
+        expect.stringContaining(`${planted} renders a srcdoc <Frame>`),
+      ]);
+      // Multi-line, after an arrow function: still read.
+      expect(
+        checkSrcdocCallers({ ...sources, [planted]: 'const P = () => (\n  <Frame\n    onLoad={() => {}}\n    srcdoc={html}\n  />\n);' }),
+      ).toEqual([expect.stringContaining(`${planted} renders a srcdoc <Frame>`)]);
+      expect(checkSrcdocCallers({ ...sources, [planted]: 'const P = (p) => <Frame {...p} title="x" />;' })).toEqual([
+        expect.stringContaining(`${planted}'s <Frame> spreads attributes`),
+      ]);
+      // A url Frame anywhere is fine; FrameHandle is not a Frame tag.
+      expect(checkSrcdocCallers({ ...sources, [planted]: 'const r = useRef<FrameHandle>(null);\nconst P = () => <Frame url={u} title="x" />;' })).toEqual([]);
     });
     it('a source that moved shape is reported, not passed', () => {
       expect(drift('frame', 'const URL_SANDBOX =', 'const URL_SANDBOX: string =')).toEqual(

@@ -17,8 +17,11 @@ import { AsyncState } from './AsyncState.js';
 //     'null', which is what a frame sandboxed without the same-origin token posts with. Other windows post to this page
 //     too (an OAuth popup, an extension, another frame), and none of them gets to speak for this one. With no frame
 //     mounted, nothing matches, not even a message whose source is null. Without onMessage there is no listener at all.
-// The document's own CSP travels inside the srcdoc (channel-web's visual-doc.ts writes it), and the app's frame-src
-// limits where any frame can navigate.
+// A srcdoc document's own defences travel inside it, and they are the caller's to bring: a CSP meta first thing in its
+// <head>, and the WebRTC/child-frame guard (@ax/frame-guard) inlined as a script that runs before any of the agent's
+// markup, because CSP doesn't cover WebRTC and a child frame gets fresh constructors. channel-web's visual-doc.ts writes
+// both, and the root drift guard keeps every channel-web srcdoc Frame in VisualFrame.tsx, its one caller. The app's
+// frame-src limits where any frame can navigate.
 //
 // Plain literals, one per line, on purpose: the root drift guard (scripts/__tests__/artifact-frame-strings-drift.test.js)
 // reads them from this file's source and pins them to the content origin's wrapper page and to visual-doc.ts.
@@ -31,7 +34,8 @@ const MAX_HEIGHT = 1200;
 const DEFAULT_HEIGHT = 280;
 
 interface SrcdocSource {
-  /** A whole HTML document, prepared by the caller (its own CSP inside). Runs scripts in an opaque origin, and nothing more. */
+  /** A whole HTML document, prepared by the caller. It must bring its own CSP and inline the WebRTC/child-frame guard
+   *  (@ax/frame-guard), which CSP doesn't cover: Frame adds neither. Runs scripts in an opaque origin, and nothing more. */
   srcdoc: string;
   url?: never;
   /** CSS pixels: rounded, then held to 48–1200. Default 280. It is the frame's `height` attribute, never a style. */

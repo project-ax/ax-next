@@ -52,7 +52,10 @@ export function VisualFrame(props: { conversationId: string; visual: ThreadVisua
   const mode = useResolvedTheme();
 
   // A recalled height means this visual was on screen before: its frame opens
-  // at that size, so a remount doesn't jump.
+  // at that size. A remount still shows the loading skeleton until the HTML
+  // promise resolves (a cached one too), then the frame appears at the
+  // recalled height and fades in: one step from the skeleton to frame height,
+  // but no flash of the default height and no resize after it.
   const [height, setHeight] = useState(() => recalledHeight(artifactId) ?? VISUAL_DEFAULT_HEIGHT);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [ready, setReady] = useState(false);
