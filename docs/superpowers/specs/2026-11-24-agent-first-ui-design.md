@@ -139,7 +139,7 @@ inventing one. Names follow the source spec; the mapping from today's tokens:
 |---|---|---|
 | Surface | `canvas`, `surface`, `surface-raised`, `overlay` | `--canvas`; `--background`=`--panel`=`--sidebar` → `surface`; `--card` → `surface-raised`; `--popover` → `overlay` |
 | Content | `default`, `muted`, `subtle`, `inverse`, `link` | `--foreground`, `--muted-foreground`, `--state-quiet`, `--action-foreground`, `--primary` |
-| Accent | `accent`, `accent-soft` | `--primary`, `--primary-soft` (=`--accent`=`--bubble`, three names for one value today) |
+| Accent | `accent`, `accent-soft` | `--primary`, `--primary-soft` (=`--accent`, two names for one value today; `--bubble` was deleted in S7-4) |
 | Action | `action`, `action-hover` | `--action*` (monochrome primary button) |
 | Status | `neutral`, `info`, `success`, `warning`, `danger` | `--destructive*`, `--warning*`; `info`/`success` added and contrast-tested |
 | Space | `none`, `xs`, `sm`, `md`, `lg`, `xl`, `section` | 4px base; `section` = today's 16px panel gap / 18px inset resolved to one value (builder picks, shows it in the foundation PR) |
@@ -231,8 +231,9 @@ art), `Progress`, and `FilePicker` (not in the first list: three raw file inputs
 wrap channel-web's own frame parser and renderer. *(My call: these are generic, and canopy-apps that want chat,
 charts or embedded frames should get them for free rather than each writing a composite.)*
 
-**AX-specific composites stay in channel-web**, in `packages/channel-web/src/composites/` — `ApprovalCard`,
-`GrantRow`, decision blocks, `ArtifactCard`, `MemoryUsedChip`. (The visual-frame wiring is not one: since S7-2
+**AX-specific composites stay in channel-web**, in `packages/channel-web/src/composites/` — `TurnAnchor` (S7), then
+`ApprovalCard`, `GrantRow`, decision blocks, `MemoryUsedChip` and the activity steps (S7b). `ArtifactCard` is a
+`FileTile` wrapper and needs no composite. (The visual-frame wiring is not one: since S7-2
 VisualFrame renders the package `Frame` on a `Card`.) Same folder, same rules
 as any app's composites (below), and the first candidates for promotion if something turns out to be generic.
 The frame-guard transform stays server-side in `@ax/frame-guard`; the package's `Frame` only renders the
@@ -419,8 +420,8 @@ column, not this numbering, decides what runs in parallel:
    page frame (rules 1, 2, 3, 9). Delete dead code.
 6. **Forms + editing:** field components, `Form`, `FormActions`, `FormDialog`, `DataTable`. Migrate every editor
    and table (rules 4, 6).
-7. **Chat + media:** `Thread`, `Message`, `Composer`, `Markdown`, `Frame`, `Chart`, `Image`; move AX chat
-   composites into `src/composites/`. `Frame` and `Markdown` render untrusted content — `security-checklist`.
+7. **Chat + media:** S7 shipped `Thread`, `Message`, `Composer`, `FilePicker`, `Markdown`, `Frame`, `Image`,
+   `Progress` (`Chart` waits for a caller); the AX chat composites move in S7b. `Frame` and `Markdown` render untrusted content — `security-checklist`.
 8. **Finish:** delete `src/components/ui/`; channel-web's Tailwind config shrinks to the restricted preset
    scanning only `src/composites/**`; lint rules flip to *error*;
    CLAUDE.md, shadcn skill, DESIGN.md updated; `ax-ui` skill + `build-skill.ts` + drift check land.

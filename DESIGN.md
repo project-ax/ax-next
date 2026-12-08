@@ -100,7 +100,7 @@ These are the reference values, mapped to AX's semantic roles:
 
 The implementation darkens light secondary text to `hsl(201.18 8% 41%)` so small text clears 4.5:1 on muted and canvas surfaces. Error and warning colors are AX extensions because the reference does not specify operational states. Error red is `hsl(0 60% 49%)` in light and `hsl(4 86% 66%)` in dark; both normal and hover treatments are covered by the contrast tests.
 
-Primary-action buttons use `--action`, not the selection color. Hover, border, rule, message-bubble, and popover tokens are implementation extensions in `index.css`. Automatic theme and explicit light/dark overrides share the same values.
+Primary-action buttons use `--action`, not the selection color. Hover, border, rule, and popover tokens are implementation extensions in `index.css`. Automatic theme and explicit light/dark overrides share the same values.
 
 ## Typography
 
@@ -145,6 +145,8 @@ Use 9px control corners and 16px panel/composer corners. The standard Tailwind `
 **Navigation.** Every navigation row is `NavItem` from `@project-ax/ui`: one selected style (`aria-current`, accent-soft fill), in the column, the icon rail and the drawer. Section labels come from `NavSection`. Existing unread/status marks keep their semantics.
 
 **Composer.** The package `Composer`: a bordered, growing field with Attach (through `FilePicker`), any tools and Send/Stop; Enter sends and Shift+Enter adds a line. Draft ownership, file validation and Stop behavior stay with its callers.
+
+**Conversation.** The package `Thread` scrolls the turns and keeps the newest line in view while you're at the end (it stays put once you scroll up); the composer sits in its footer. Each turn is a package `Message`: a person's words in a capped bubble (plain text, line breaks kept), an agent's reply beside its avatar with one clock under it. `TurnAnchor` marks a turn so a memory can jump to it and highlight it.
 
 **Brand and welcome artwork.** `AxDesignMark` chooses the original light/dark Figma SVG. `BrandMark` continues honoring operator-provided icon or full logos; in dark mode a logo with no dark variant is inverted (`Image invert`). All three draw through the package `Image`, at token sizes. The pearl orb is decorative and appears only in the confirmed empty conversation. SVG assets are in `src/assets/design`; asset provenance is recorded there.
 
