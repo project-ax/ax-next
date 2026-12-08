@@ -159,8 +159,8 @@
 .ax-h-xs {
     height: var(--ax-space-xs)
 }
-.ax-max-h-composer {
-    max-height: min(40vh, 320px)
+.ax-max-h-composer-phone {
+    max-height: min(25vh, 200px)
 }
 .ax-max-h-full {
     max-height: 100%
@@ -1158,6 +1158,9 @@
     }
 }
 @media (min-width: 768px) {
+    .md\:ax-max-h-composer {
+        max-height: min(40vh, 320px)
+    }
     .md\:ax-min-h-control-md {
         min-height: 40px
     }

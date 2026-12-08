@@ -1,4 +1,5 @@
 import { ArrowUp, Paperclip, Square } from 'lucide-react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { KeyboardEvent, ReactNode, Ref } from 'react';
 import { cx } from '../internal/cx.js';
 import { controlBorder, controlFont, FieldFrame } from '../internal/FieldFrame.js';
@@ -62,20 +63,28 @@ const LEADING = 'ax-flex ax-h-control-md ax-shrink-0 ax-items-center ax-ps-xs';
 const ACTIONS = 'ax-flex ax-basis-full ax-min-w-none ax-items-center ax-gap-xs';
 const ACTION = 'ax-flex ax-shrink-0';
 const ACTION_END = 'ax-ms-auto';
-// Grows with its text: field-sizing sizes it to the content (no measured height, so no style attribute), up to
-// max-h-composer, then it scrolls. Where field-sizing isn't supported, `rows` follows the line count instead.
+// Grows with its text: field-sizing sizes it to the content (no measured height, so no style attribute), up to its
+// cap, then it scrolls. The cap is lower on a phone (max-h-composer-phone), where the keyboard already takes half the
+// screen, and max-h-composer from md. Where field-sizing isn't supported, `rows` follows the line count instead.
 const AREA =
   'ax-box-border ax-m-none ax-block ax-min-w-none ax-flex-1 ax-border-0 ax-bg-transparent ax-px-sm ax-py-sm ' +
   'ax-text-body ax-text-fg placeholder:ax-text-fg-muted focus:ax-outline-none ' +
-  'ax-resize-none ax-field-sizing-content ax-max-h-composer ax-overflow-y-auto ' +
+  'ax-resize-none ax-field-sizing-content ax-max-h-composer-phone md:ax-max-h-composer ax-overflow-y-auto ' +
   'disabled:ax-cursor-not-allowed disabled:ax-opacity-50';
 
 const lineCount = (text: string): number => text.split('\n').length;
 
-// Enter sends; Shift+Enter is a new line. The Enter that commits an input-method composition (Japanese, Chinese) is the
-// IME's: Chrome and Firefox mark its keydown isComposing, and Safari, which ends the composition first, sends keyCode 229.
-function isSendKey(e: KeyboardEvent<HTMLTextAreaElement>): boolean {
-  return e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229;
+// Enter sends; Shift+Enter is a new line. Ctrl, Cmd and Alt+Enter send too (only Shift means "a line"). The Enter that
+// commits an input-method composition (Japanese, Chinese) is the IME's: Chrome and Firefox mark its keydown isComposing,
+// Safari sends keyCode 229, and `composing` (from the composition events, held one task past compositionend) catches a
+// Safari Enter that arrives right after the composition ended with neither mark.
+function isSendKey(e: KeyboardEvent<HTMLTextAreaElement>, composing: boolean): boolean {
+  return e.key === 'Enter' && !e.shiftKey && !composing && !e.nativeEvent.isComposing && e.keyCode !== 229;
+}
+
+function assignRef<T>(ref: Ref<T> | undefined, node: T | null): void {
+  if (typeof ref === 'function') ref(node);
+  else if (ref !== null && ref !== undefined) ref.current = node;
 }
 
 const present = (node: ReactNode): boolean => node !== undefined && node !== null && node !== false;
@@ -119,11 +128,54 @@ export function Composer({
   const hasTools = present(tools);
   const inline = attach === undefined && !hasTools && !hasLeading;
 
+  const area = useRef<HTMLTextAreaElement | null>(null);
+  // The composer needs its own handle on the textarea as well as the caller's.
+  const setArea = useCallback(
+    (node: HTMLTextAreaElement | null) => {
+      area.current = node;
+      assignRef(fieldRef, node);
+    },
+    [fieldRef],
+  );
+
+  // True from compositionstart until one task after compositionend: Safari's committing Enter can land in between.
+  const composing = useRef(false);
+  const composingEnd = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const clearComposingEnd = () => {
+    if (composingEnd.current !== undefined) clearTimeout(composingEnd.current);
+    composingEnd.current = undefined;
+  };
+  useEffect(() => clearComposingEnd, []);
+  function onCompositionStart() {
+    clearComposingEnd();
+    composing.current = true;
+  }
+  function onCompositionEnd() {
+    clearComposingEnd();
+    composingEnd.current = setTimeout(() => {
+      composingEnd.current = undefined;
+      composing.current = false;
+    }, 0);
+  }
+
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (!isSendKey(e)) return;
+    if (!isSendKey(e, composing.current)) return;
     // Enter is the send key whether or not a send can happen now: it never falls back to adding a line.
     e.preventDefault();
+    // Holding Enter sends once; the repeats are swallowed.
+    if (e.repeat) return;
     if (canSend) onSend();
+  }
+
+  // Send pressed while a composition is still open in the field (a tap on a phone, where Send takes no focus): moving
+  // focus out and back commits the IME's text first, so it is sent as shown and can't land again in the cleared field.
+  function onSendClick() {
+    const el = area.current;
+    if (composing.current && el !== null && el.ownerDocument.activeElement === el) {
+      el.blur();
+      el.focus();
+    }
+    onSend();
   }
 
   const action = (
@@ -137,7 +189,7 @@ export function Composer({
         busy={stopShown ? stopping === true : sending}
         disabled={!stopShown && sendBlocked}
         disabledReason={stopShown ? undefined : sendDisabledReason}
-        onClick={stopShown ? onStop : onSend}
+        onClick={stopShown ? onStop : onSendClick}
       />
     </span>
   );
@@ -170,7 +222,7 @@ export function Composer({
           ) : null}
           <textarea
             {...a11y}
-            ref={fieldRef}
+            ref={setArea}
             rows={lineCount(value)}
             value={value}
             placeholder={placeholder}
@@ -179,6 +231,8 @@ export function Composer({
             enterKeyHint="send"
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={onKeyDown}
+            onCompositionStart={onCompositionStart}
+            onCompositionEnd={onCompositionEnd}
             className={cx(AREA, controlFont(false))}
           />
           {inline ? (

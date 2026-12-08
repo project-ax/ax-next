@@ -7,6 +7,7 @@ import { Composer } from '../index.js';
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -95,6 +96,26 @@ describe('Composer', () => {
     expect(onSend).toHaveBeenCalledTimes(1);
   });
 
+  it('Ctrl, Cmd and Alt+Enter send too: only Shift makes Enter a new line', () => {
+    // A product decision: Enter with any modifier but Shift is still the send key.
+    const onSend = vi.fn();
+    renderComposer({ onSend });
+    for (const modifier of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+      expect(fireEvent.keyDown(textbox(), { key: 'Enter', ...modifier })).toBe(false);
+    }
+    expect(onSend).toHaveBeenCalledTimes(3);
+  });
+
+  it('holding Enter sends once: the repeats are prevented and ignored', () => {
+    const onSend = vi.fn();
+    renderComposer({ onSend });
+    expect(fireEvent.keyDown(textbox(), { key: 'Enter' })).toBe(false);
+    // Auto-repeat while the key is held: no second send, and no stray line either.
+    expect(fireEvent.keyDown(textbox(), { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(textbox(), { key: 'Enter', repeat: true })).toBe(false);
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
   it('Enter that commits an IME composition never sends (Review Focus 3)', () => {
     const onSend = vi.fn();
     renderComposer({ onSend, value: 'にほんご' });
@@ -103,18 +124,76 @@ describe('Composer', () => {
     // Safari fires compositionend first, then a keydown whose keyCode is 229.
     expect(fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 229 })).toBe(true);
     expect(onSend).not.toHaveBeenCalled();
+  });
 
-    // A whole composition: start, update, the Enter that commits it, then the end. Nothing sends, and the
-    // committing Enter is the IME's (its default is not prevented).
+  it('a composition holds Enter from compositionstart until one task after compositionend (Review Focus 3)', () => {
+    vi.useFakeTimers();
+    const onSend = vi.fn();
+    renderComposer({ onSend, value: 'にほんご' });
+    // Neither isComposing nor keyCode 229: only the composition events say this Enter is the IME's.
+    const plainEnter = { key: 'Enter', keyCode: 13 };
     fireEvent.compositionStart(textbox(), { data: '' });
-    fireEvent.compositionUpdate(textbox(), { data: 'にほんご' });
-    expect(fireEvent.keyDown(textbox(), { key: 'Enter', isComposing: true })).toBe(true);
+    expect(fireEvent.keyDown(textbox(), plainEnter)).toBe(true);
+    // Safari: the Enter that committed the composition arrives right after compositionend, in the same task.
     fireEvent.compositionEnd(textbox(), { data: 'にほんご' });
+    expect(fireEvent.keyDown(textbox(), plainEnter)).toBe(true);
     expect(onSend).not.toHaveBeenCalled();
 
-    // The next, plain Enter is the person's: it sends.
-    fireEvent.keyDown(textbox(), { key: 'Enter' });
+    // One task later the composition is over, and the next Enter is the person's.
+    act(() => vi.advanceTimersByTime(0));
+    expect(fireEvent.keyDown(textbox(), plainEnter)).toBe(false);
     expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('a composition that starts again before the deferral still holds Enter', () => {
+    vi.useFakeTimers();
+    const onSend = vi.fn();
+    renderComposer({ onSend });
+    fireEvent.compositionStart(textbox(), { data: '' });
+    fireEvent.compositionEnd(textbox(), { data: 'に' });
+    fireEvent.compositionStart(textbox(), { data: '' });
+    act(() => vi.advanceTimersByTime(0));
+    fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13 });
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('unmounting during the deferral leaves no timer behind', () => {
+    vi.useFakeTimers();
+    const { unmount } = renderComposer();
+    fireEvent.compositionStart(textbox(), { data: '' });
+    fireEvent.compositionEnd(textbox(), { data: 'に' });
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('Send pressed mid-composition commits the text first: the textarea blurs and takes focus back, then it sends', () => {
+    const order: string[] = [];
+    renderComposer({ onSend: () => order.push('send') });
+    const area = textbox();
+    act(() => area.focus());
+    area.addEventListener('blur', () => order.push('blur'));
+    area.addEventListener('focus', () => order.push('focus'));
+    fireEvent.compositionStart(area, { data: '' });
+    // A tap on a phone: Send doesn't take focus, so the composition is still open in the field.
+    fireEvent.click(send());
+    expect(order).toEqual(['blur', 'focus', 'send']);
+    expect(document.activeElement).toBe(area);
+  });
+
+  it('Send pressed with no composition leaves focus where it is', () => {
+    const order: string[] = [];
+    renderComposer({ onSend: () => order.push('send') });
+    const area = textbox();
+    act(() => area.focus());
+    area.addEventListener('blur', () => order.push('blur'));
+    fireEvent.click(send());
+    expect(order).toEqual(['send']);
+    expect(document.activeElement).toBe(area);
+    // Nor when focus is on Send itself (a mouse click, or the keyboard): Send keeps it.
+    act(() => send().focus());
+    fireEvent.click(send());
+    expect(document.activeElement).toBe(send());
   });
 
   it('Enter does nothing while Send is disabled or busy, or while Stop is shown', () => {
@@ -381,7 +460,7 @@ describe('Composer', () => {
     const { rerender, props } = renderComposer({ value: '' });
     const el = textbox();
     expect(el.classList.contains('ax-field-sizing-content')).toBe(true);
-    expect(el.classList.contains('ax-max-h-composer')).toBe(true);
+    expect(el.classList.contains('md:ax-max-h-composer')).toBe(true);
     expect(el.classList.contains('ax-overflow-y-auto')).toBe(true);
     expect(el.classList.contains('ax-resize-none')).toBe(true);
     // The fallback where field-sizing is unsupported: one row per line the person typed.
@@ -391,6 +470,15 @@ describe('Composer', () => {
     rerender(<Composer {...props} value="one" />);
     expect(el.rows).toBe(1);
     expect(document.querySelector('[style]')).toBeNull();
+  });
+
+  it('caps its height lower on a phone: a quarter of the viewport or 200px below md, 40% or 320px from md', () => {
+    renderComposer();
+    const cls = Array.from(textbox().classList);
+    expect(cls).toContain('ax-max-h-composer-phone');
+    expect(cls).toContain('md:ax-max-h-composer');
+    // The unprefixed desktop cap would override the phone one below md.
+    expect(cls).not.toContain('ax-max-h-composer');
   });
 
   it('the return key on a phone keyboard reads "send"', () => {

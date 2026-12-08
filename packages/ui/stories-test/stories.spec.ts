@@ -573,6 +573,9 @@ test('components-composer--default grows with its lines, caps, scrolls, and shri
   await box.click();
   await page.keyboard.type('first');
   await page.keyboard.press('Shift+Enter');
+  // Straight after Shift+Enter the new line is empty (a trailing newline): it already counts.
+  expect(await box.inputValue()).toBe('first\n');
+  expect(await height()).toBeGreaterThan(one);
   await page.keyboard.type('second');
   expect(await box.inputValue()).toBe('first\nsecond');
   const two = await height();
@@ -594,7 +597,8 @@ test('components-composer--default grows with its lines, caps, scrolls, and shri
   expect(await height()).toBeGreaterThan(one);
 });
 
-// At phone width the composer, its action row and a long unbroken line all stay inside the 390px viewport.
+// At phone width the composer, its action row and a long unbroken line all stay inside the 390px viewport, and the
+// textarea caps lower (200px or a quarter of the viewport, here 175px) so the keyboard and the thread keep their room.
 test('components-composer--phone stays inside a 390px viewport', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 700 });
   await page.goto('/iframe.html?id=components-composer--phone&viewMode=story');
@@ -606,4 +610,13 @@ test('components-composer--phone stays inside a 390px viewport', async ({ page }
     expect(b.x + b.width).toBeLessThanOrEqual(right);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  const box = page.getByRole('textbox', { name: 'Message Quill' });
+  await box.click();
+  await page.keyboard.press('End');
+  for (let i = 0; i < 20; i++) {
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.type(`line ${i}`);
+  }
+  expect((await box.boundingBox())!.height).toBeLessThanOrEqual(175.5);
+  expect(await box.evaluate((n) => n.scrollHeight > n.clientHeight)).toBe(true);
 });
