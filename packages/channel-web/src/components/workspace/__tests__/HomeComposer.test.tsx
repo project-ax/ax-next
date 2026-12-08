@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { HomeComposer } from '../HomeComposer';
 import { AgentConversation } from '../AgentConversation';
 import { ATTACHMENT_NEEDS_MESSAGE } from '@/lib/workspace-attachments';
@@ -67,10 +67,10 @@ const twoAgents: WorkspaceAgent[] = [
 
 const oneAgent: WorkspaceAgent[] = [agent()];
 
-it('shares composer layout and chat width, with agent selection only on Today', () => {
+it('shares the composer with the chat, with agent selection only on Today', () => {
   render(<HomeComposer agents={oneAgent} onSend={vi.fn()} />);
-  const todayInput = screen.getByRole('textbox');
-  const todayFrame = todayInput.closest<HTMLElement>('[data-slot="input-group"]')!;
+  const todayFrame = screen.getByRole('group', { name: 'Message Scheduler' });
+  const todayInput = within(todayFrame).getByRole('textbox', { name: 'Message Scheduler' });
   const agentView = render(
     <AgentConversation
       agent={oneAgent[0]!}
@@ -90,21 +90,18 @@ it('shares composer layout and chat width, with agent selection only on Today', 
     />,
   );
   const agentFrame = within(agentView.container).getByRole('group', { name: 'Message Scheduler' });
-  expect(agentFrame).toHaveClass('ax-composer');
-  expect(todayFrame).toHaveClass('ax-composer');
-  const agentInput = within(agentFrame).getByRole('textbox');
+  expect(agentFrame).not.toBe(todayFrame);
+  const agentInput = within(agentFrame).getByRole('textbox', { name: 'Message Scheduler' });
+  // One composer, not two lookalikes: both fields are the same component's.
+  expect(agentInput.tagName).toBe('TEXTAREA');
   expect(agentInput.className).toBe(todayInput.className);
   for (const frame of [todayFrame, agentFrame]) {
     const input = within(frame).getByRole('textbox');
     const attach = within(frame).getByRole('button', { name: 'Attach a file' });
     expect(input.compareDocumentPosition(attach) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(frame.parentElement).toHaveClass('ax-composer-well');
-    expect(frame.parentElement?.parentElement).toHaveClass('max-w-[900px]', 'mx-auto', 'px-6');
   }
   expect(within(todayFrame).getByText('Scheduler')).toBeInTheDocument();
   expect(within(agentFrame).queryByText('Scheduler')).not.toBeInTheDocument();
-  expect(screen.getByRole('region', { name: 'Conversation with Scheduler' }).firstElementChild)
-    .toHaveClass('max-w-[900px]', 'mx-auto', 'px-6');
 });
 
 function setup(agents: WorkspaceAgent[] = twoAgents) {
@@ -318,6 +315,28 @@ describe('a roster of one', () => {
 
     expect(screen.getByText('Scheduler')).toBeTruthy();
     expect(composer().getAttribute('placeholder')).toMatch(/^Ask Scheduler /);
+  });
+
+  it('goes quiet while the send is on its way, without dropping the keyboard', async () => {
+    let resolve!: () => void;
+    const onSend = vi.fn(() => new Promise<void>((r) => { resolve = r; }));
+    render(<HomeComposer agents={oneAgent} onSend={onSend} />);
+    composer().focus();
+
+    ask('hi');
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    // Read-only and busy rather than disabled: a disabled field would drop
+    // focus on <body> the moment Enter sent.
+    expect(composer()).toHaveAttribute('readonly');
+    expect(composer()).not.toBeDisabled();
+    expect(document.activeElement).toBe(composer());
+    expect(sendButton()).toHaveAttribute('aria-busy', 'true');
+    // A second Enter or click while it is on its way sends nothing more.
+    fireEvent.keyDown(composer(), { key: 'Enter' });
+    fireEvent.click(sendButton());
+    expect(onSend).toHaveBeenCalledTimes(1);
+    await act(async () => resolve());
   });
 
   it('keeps the draft when the send fails', async () => {

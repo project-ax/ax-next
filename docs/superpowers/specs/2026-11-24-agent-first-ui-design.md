@@ -144,7 +144,7 @@ inventing one. Names follow the source spec; the mapping from today's tokens:
 | Status | `neutral`, `info`, `success`, `warning`, `danger` | `--destructive*`, `--warning*`; `info`/`success` added and contrast-tested |
 | Space | `none`, `xs`, `sm`, `md`, `lg`, `xl`, `section` | 4px base; `section` = today's 16px panel gap / 18px inset resolved to one value (builder picks, shows it in the foundation PR) |
 | Text roles | `display`, `title`, `heading`, `subheading`, `body`, `body-strong`, `meta`, `caption`, `code` | Collapses today's **15 font sizes** (10.5–30px). `meta` = the muted secondary line, today in six sizes (11.5/12/12.5/13/`xs`/`sm`). `display` = welcome 30px; `body` = 15px. |
-| Radius | `none`, `sm`, `md`, `lg`, `full` | `sm`/`md` = control 9px family; `lg` = panel 16px; composer well 22px becomes internal to the Composer pattern |
+| Radius | `none`, `sm`, `md`, `lg`, `full` | `sm`/`md` = control 9px family; `lg` = panel 16px; the composer well is gone (S7-3) |
 | Elevation | `flat`, `raised`, `overlay` | `--shadow-key`, `--shadow-panel`, `--shadow-popover` (unused by primitives today; fixed) |
 | Motion | `instant`, `fast`, `base` | honors `prefers-reduced-motion` |
 | Width | `narrow`, `form`, `content`, `wide` | Collapses today's 10+ ad hoc `max-w-[…]` (420–900px) and 7 dialog widths |
@@ -223,11 +223,11 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 | `FileTile` | `variant: card \| row \| chip`. ArtifactCard, ArtifactRow, GeneratedFileChip, AttachmentChip×2, WorkspaceAttachmentChip, MemoryUsedChip. |
 
 **Generic chat and media patterns** also live in the package: `Thread` (scroll + message layout), `Message`
-(bubble/turn anatomy), `Composer` (the well, attachments, Send/Stop), `Markdown` (the safe renderer: no raw HTML, a URL
+(bubble/turn anatomy), `Composer` (a growing field, attachments through `FilePicker`, Send/Stop), `Markdown` (the safe renderer: no raw HTML, a URL
 allowlist, images as alt text; callers hide links with a `hideLink` predicate), plus `Frame` (sandboxed iframe: an already-prepared `srcdoc` with
 auto-height, or an absolute content-origin `url`; it owns the sandbox, permissions and referrer policy and the message
 gate), `Chart` (deferred: no caller yet; chat visuals draw charts inside the sandboxed frame), `Image` (token-sized, for operator logos and
-art) and `Progress`. They are **not** built on assistant-ui — the team rejected it (2026-09-12, TASK-405); they
+art), `Progress`, and `FilePicker` (not in the first list: three raw file inputs needed it). They are **not** built on assistant-ui — the team rejected it (2026-09-12, TASK-405); they
 wrap channel-web's own frame parser and renderer. *(My call: these are generic, and canopy-apps that want chat,
 charts or embedded frames should get them for free rather than each writing a composite.)*
 

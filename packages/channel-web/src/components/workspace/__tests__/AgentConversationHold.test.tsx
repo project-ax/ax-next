@@ -144,10 +144,15 @@ describe('AgentConversation — composer hold while an approval is open', () => 
   });
 
   it('a streaming reply quiets the field without the hold copy', () => {
-    renderConversation({ decisions: [], busy: true });
+    const onSend = vi.fn();
+    renderConversation({ decisions: [], busy: true, onSend });
 
-    expect(box()).toBeDisabled();
-    expect(sendButton()).toBeDisabled();
+    // Quiet, not disabled: read-only and busy keep a keyboard user's focus.
+    expect(box()).toHaveAttribute('readonly');
+    expect(sendButton()).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(sendButton());
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    expect(onSend).not.toHaveBeenCalled();
     expect(screen.queryByText(HOLD_COPY)).toBeNull();
     expect(holdAnnouncer().textContent).toBe('');
   });

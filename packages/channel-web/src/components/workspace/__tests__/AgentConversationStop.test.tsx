@@ -8,8 +8,9 @@
  * `AgentViewStop.test.tsx`.
  *
  * jsdom has no layout, so "the layout does not jump" is asserted the only way
- * it can be here: Stop takes the SAME slot Send had (same parent, same index)
- * and carries the SAME shared-`Button` size classes.
+ * it can be here: Stop IS the element Send was (the package `Composer` swaps
+ * the button's name and icon, not the button), so it keeps Send's slot, size
+ * and focus.
  */
 import { useLayoutEffect, type ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -83,11 +84,16 @@ describe('AgentConversation — Stop is there exactly while a reply is running',
 
   // WITHOUT THE CHANGE: passes — that is the point. A caller that never wires
   // `onStop` (every other test file renders this component bare) keeps today's
-  // composer byte for byte: Send, disabled, no Stop to click into a void.
+  // composer: Send, unusable while the reply runs (busy, so it keeps focus
+  // rather than being natively disabled), no Stop to click into a void.
   it('is absent while busy when no handler was given, and Send behaves exactly as before', () => {
-    renderConversation({ busy: true });
+    const onSend = vi.fn();
+    renderConversation({ busy: true, onSend });
     expect(stopButton()).toBeNull();
-    expect(sendButton()).toBeDisabled();
+    expect(sendButton()).toHaveAttribute('aria-busy', 'true');
+    expect(sendButton()).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(sendButton()!);
+    expect(onSend).not.toHaveBeenCalled();
   });
 
   it('is absent on a read-only past conversation, where the whole composer is gone', () => {
@@ -129,35 +135,27 @@ describe('AgentConversation — Stop the control', () => {
     expect(stop).not.toHaveAttribute('tabindex', '-1');
     stop.focus();
     expect(document.activeElement).toBe(stop);
-    // The visible focus ring is the shared Button's own; a one-off that
+    // The visible focus ring is the package button's own; a one-off that
     // dropped it would show here.
-    expect(stop.className).toContain('focus-visible:ring-2');
+    expect(stop.className).toContain('focus-visible:ax-outline-2');
   });
 
-  it('draws a decorative filled square, hidden from the accessibility tree', () => {
+  it('draws a decorative square, hidden from the accessibility tree', () => {
     renderConversation({ busy: true, onStop: vi.fn() });
     const icon = screen.getByRole('button', { name: 'Stop' }).querySelector('svg');
     expect(icon).not.toBeNull();
     expect(icon).toHaveAttribute('aria-hidden', 'true');
-    expect(icon).toHaveAttribute('fill', 'currentColor');
   });
 
-  it('sits in the very slot Send had, at the same size, so the row does not jump', () => {
+  it('is the very element Send was, so the row does not jump and focus stays on it', () => {
     const { rerender } = renderConversation({ busy: false, onStop: vi.fn() });
     const send = sendButton()!;
-    const row = send.parentElement!;
-    const slot = Array.from(row.children).indexOf(send);
-    const sendClasses = send.className;
+    send.focus();
 
     rerender(<AgentConversation {...propsFor({ busy: true, onStop: vi.fn() })} />);
     const stop = screen.getByRole('button', { name: 'Stop' });
-    expect(stop.parentElement).toBe(row);
-    expect(Array.from(row.children).indexOf(stop)).toBe(slot);
-    // Same desktop square and 44px phone target, both.
-    for (const cls of ['size-9', 'max-md:size-11']) {
-      expect(sendClasses).toContain(cls);
-      expect(stop.className).toContain(cls);
-    }
+    expect(stop).toBe(send);
+    expect(document.activeElement).toBe(stop);
   });
 
   it('uses only semantic colour tokens — no raw palette or hex value', () => {
@@ -169,11 +167,13 @@ describe('AgentConversation — Stop the control', () => {
 });
 
 describe('AgentConversation — while a Stop is on its way', () => {
-  it('goes quiet rather than absent: disabled, named "Stopping", and a second click does nothing', () => {
+  it('goes quiet rather than absent: still "Stop", busy, focusable, and a second click does nothing', () => {
     const onStop = vi.fn();
     renderConversation({ busy: true, onStop, stopping: true });
-    const stop = screen.getByRole('button', { name: 'Stopping' });
-    expect(stop).toBeDisabled();
+    const stop = screen.getByRole('button', { name: 'Stop' });
+    expect(stop).toHaveAttribute('aria-busy', 'true');
+    // Not natively disabled: that would drop a keyboard user's focus to <body>.
+    expect(stop).not.toBeDisabled();
     fireEvent.click(stop);
     expect(onStop).not.toHaveBeenCalled();
   });

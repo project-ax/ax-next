@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { Copy, Plus, Search } from 'lucide-react';
-import { Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
+import { Copy, Paperclip, Plus, Search } from 'lucide-react';
+import { Button, Checkbox, Combobox, Composer, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -318,6 +318,48 @@ describe('SSR', () => {
     expect(out[3]).toMatch(/<progress[^>]*max="5"/);
     expect(out[3]).toMatch(/<progress[^>]*value="5"/);
     expect(out[3]).toContain('aria-valuetext="9 GB of 5 GB used"');
+  });
+
+  it('FilePicker renders no inline style, labelled, icon-only or disabled; the input is hidden from assistive technology', () => {
+    const out = [
+      renderToString(<FilePicker label="Upload" accept="image/png" onFiles={() => {}} />),
+      renderToString(<FilePicker label="Replace" aria-label="Replace logo" accept="image/png" intent="primary" size="sm" multiple onFiles={() => {}} />),
+      renderToString(<FilePicker label="Attach a file" hideLabel icon={Paperclip} accept="image/png" onFiles={() => {}} />),
+      renderToString(<FilePicker label="Upload" accept="image/png" disabled onFiles={() => {}} />),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      expect(html).toMatch(/<input[^>]*type="file"/);
+      expect(html).toMatch(/<input[^>]*aria-hidden="true"/);
+    }
+  });
+
+  it('Composer renders no inline style: default, spacious, busy, Stop, stopping, a reason, with an error', () => {
+    const base = { label: 'Message Quill', value: '', onChange: () => {}, onSend: () => {} };
+    const attach = { accept: 'image/*', multiple: true, onFiles: () => {} };
+    const out = [
+      renderToString(<Composer {...base} />),
+      renderToString(<Composer {...base} hideLabel spacious attach={attach} tools={<span>Auto</span>} leading={<span>*</span>} />),
+      renderToString(<Composer {...base} value={'one\ntwo'} busy sendDisabled />),
+      renderToString(<Composer {...base} disabled attach={attach} onStop={() => {}} />),
+      renderToString(<Composer {...base} onStop={() => {}} stopping />),
+      renderToString(<Composer {...base} sendDisabled sendDisabledReason="Write a reply first." />),
+      renderToString(<Composer {...base} description="It’s paused." error="Too long." aria-describedby="x" />),
+      renderToString(<Composer {...base} error="We couldn’t send that." invalid={false} />),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      expect(html).toMatch(/<div[^>]*role="group"[^>]*aria-label="Message Quill"/);
+      expect(html).toMatch(/<textarea[^>]*class="[^"]*ax-field-sizing-content/);
+    }
+    // Growing without a measured height: a row per line is an attribute, never a style.
+    expect(out[0]).toMatch(/<textarea[^>]*rows="1"/);
+    expect(out[2]).toMatch(/<textarea[^>]*rows="2"/);
+    expect(out[2]).toMatch(/<textarea[^>]*readOnly=""/);
+    const stop = out[4]!.match(/<button[^>]*aria-label="Stop"[^>]*>/)?.[0] ?? '';
+    expect(stop).toContain('aria-busy="true"');
+    expect(stop).not.toMatch(/ disabled=""/);
+    expect(out[6]).toContain('role="alert"');
   });
 
   it('Markdown renders no inline style: aligned cells, a footnote, code, a link and a task list', () => {

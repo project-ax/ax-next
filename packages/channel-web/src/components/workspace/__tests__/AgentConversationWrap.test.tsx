@@ -37,7 +37,7 @@
  */
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { AgentConversation } from '../AgentConversation';
 import type { ThreadMessage, WorkspaceAgent } from '@/lib/workspace-api';
 
@@ -186,5 +186,83 @@ describe('the user bubble lets long text wrap', () => {
 
     expect(screen.getByTitle('notes.txt')).toBeInTheDocument();
     expect(bubble(text).className).toContain('break-words');
+  });
+});
+
+/*
+  S7-3 — the composer is a textarea now, so a message can have more than one
+  line, and the person's line breaks are theirs: they reach the send intact and
+  the bubble draws them. Enter still sends; Shift+Enter adds a line; and the
+  Enter that commits an input-method composition (Japanese, Chinese) belongs to
+  the IME, never to Send. Today's one-line input sent on ANY Enter, so it sent
+  a half-composed message mid-word.
+*/
+describe('the composer keeps the person\'s lines', () => {
+  const box = () => screen.getByRole('textbox', { name: 'Message Quill' });
+
+  it('sends a multi-line message with its line breaks intact', () => {
+    const onSend = vi.fn();
+    render(conversation({ thread: [], onSend }));
+    fireEvent.change(box(), { target: { value: 'first line\nsecond line' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend).toHaveBeenCalledWith('first line\nsecond line');
+  });
+
+  it('Shift+Enter adds a line rather than sending', () => {
+    const onSend = vi.fn();
+    render(conversation({ thread: [], onSend }));
+    fireEvent.change(box(), { target: { value: 'first line' } });
+    // fireEvent returns false when the handler prevented the default: the new
+    // line is the browser's default, so it must be left alone.
+    expect(fireEvent.keyDown(box(), { key: 'Enter', shiftKey: true })).toBe(true);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('an Enter that commits an input-method composition never sends', () => {
+    const onSend = vi.fn();
+    render(conversation({ thread: [], onSend }));
+    fireEvent.change(box(), { target: { value: 'にほんご' } });
+    fireEvent.keyDown(box(), { key: 'Enter', isComposing: true });
+    // Safari ends the composition before the keydown and marks it keyCode 229.
+    fireEvent.keyDown(box(), { key: 'Enter', keyCode: 229 });
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    expect(onSend).toHaveBeenCalledWith('にほんご');
+  });
+
+  it('sends nothing for a message that is only spaces and line breaks', () => {
+    const onSend = vi.fn();
+    render(conversation({ thread: [], onSend }));
+    fireEvent.change(box(), { target: { value: '  \n \n ' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(onSend).not.toHaveBeenCalled();
+    // Nothing was sent, so nothing was cleared.
+    expect(box()).toHaveValue('  \n \n ');
+  });
+
+  it('keeps the keyboard in the field while the reply it sent is running', () => {
+    const onSend = vi.fn();
+    const { rerender } = render(conversation({ thread: [], onSend }));
+    box().focus();
+    fireEvent.change(box(), { target: { value: 'hello' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    expect(onSend).toHaveBeenCalledWith('hello');
+    rerender(conversation({ thread: [userTurn('hello')], onSend, busy: true }));
+    // Read-only, not disabled: a disabled field would drop focus on <body>.
+    expect(box()).toHaveAttribute('readonly');
+    expect(box()).not.toBeDisabled();
+    expect(document.activeElement).toBe(box());
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('keeps the line breaks of a sent message in its bubble', () => {
+    const text = 'first line\nsecond line';
+    render(conversation({ thread: [userTurn(text)] }));
+    const el = bubble(text);
+    expect(el.textContent).toBe(text);
+    // A text node keeps its "\n"; only pre-wrap draws it as a line break.
+    expect(el.className).toContain('whitespace-pre-wrap');
   });
 });

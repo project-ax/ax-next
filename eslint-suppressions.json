@@ -159,10 +159,10 @@
       "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 10
+      "count": 9
     },
     "ax-ui/no-raw-elements": {
-      "count": 10
+      "count": 9
     }
   },
   "packages/channel-web/src/components/admin/BundleDiffView.tsx": {
@@ -715,10 +715,10 @@
   },
   "packages/channel-web/src/components/workspace/AgentSlackBotChanges.tsx": {
     "ax-ui/no-classname": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/workspace/AgentSlackDms.tsx": {
@@ -793,20 +793,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 11
-    }
-  },
-  "packages/channel-web/src/components/workspace/ChatComposer.tsx": {
-    "ax-ui/composites-only-preset": {
-      "count": 4
-    },
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-internal-imports": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
     }
   },
   "packages/channel-web/src/components/workspace/ChatPanelToggles.tsx": {
@@ -1064,13 +1050,10 @@
   },
   "packages/channel-web/src/components/workspace/TaskReplyBox.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 4
+      "count": 1
     },
     "ax-ui/no-classname": {
       "count": 1
-    },
-    "ax-ui/no-internal-imports": {
-      "count": 2
     },
     "ax-ui/no-raw-elements": {
       "count": 1

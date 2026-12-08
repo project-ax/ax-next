@@ -22,7 +22,7 @@ import {
   ChevronDown,
   Zap,
 } from 'lucide-react';
-import { Avatar, Button as UiButton, Menu, MenuItem, Notice } from '@project-ax/ui';
+import { Avatar, Button as UiButton, Composer, Menu, MenuItem, Notice } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { StorageFullError } from '@/lib/storage-full';
 import { workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
@@ -32,7 +32,9 @@ import {
   type SendableAttachment,
 } from '@/lib/workspace-attachments';
 import { WorkspaceAttachmentChip } from './WorkspaceAttachmentChip';
-import { ChatComposer, CHAT_CONTENT_CLASS } from './ChatComposer';
+import { AxDesignMark } from '@/components/AxDesignMark';
+import { ATTACHMENT_ACCEPT } from '@/lib/attachment-upload';
+import { CHAT_CONTENT_CLASS } from '@/lib/chat-layout';
 
 interface Proposal {
   agentId: string;
@@ -291,21 +293,24 @@ export function HomeComposer({
         {blocked ?? ''}
       </span>
 
-      <ChatComposer
+      <Composer
         label={picked ? `Message ${picked.name}` : 'Message an agent'}
-        input={{
-          value: draft,
-          onChange: (event) => setDraft(event.target.value),
-          placeholder: picked
+        hideLabel
+        value={draft}
+        onChange={setDraft}
+        placeholder={
+          picked
             ? `Ask ${picked.name} to do something — or just say hi to get started`
-            : 'Ask for something — or just say hi to get started',
-          disabled: routing || sending,
-        }}
-        onAttach={add}
-        attachDisabled={routing || sending}
+            : 'Ask for something — or just say hi to get started'
+        }
+        // Routing or sending is `busy`, not `disabled`: the field goes read-only and Send goes busy, so a
+        // failed send leaves the keyboard in the field with the words still in it.
+        busy={routing || sending}
+        attach={{ accept: ATTACHMENT_ACCEPT, multiple: true, onFiles: add, disabled: routing || sending }}
+        leading={<AxDesignMark small />}
         onSend={() => void submit()}
-        sendDisabled={routing || sending || blocked !== null}
-        agentSelector={
+        sendDisabled={blocked !== null}
+        tools={
           sole ? (
             /*
               With one agent there is nothing to pick, so this is a label rather

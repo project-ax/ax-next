@@ -7,6 +7,8 @@ export { Text, type TextProps, type TextRoleName } from './components/Text.js';
 export { Markdown, type MarkdownProps } from './components/Markdown.js';
 export { Frame, type FrameProps, type FrameHandle } from './components/Frame.js';
 export { Image, type ImageProps } from './components/Image.js';
+export { FilePicker, type FilePickerProps } from './components/FilePicker.js';
+export { Composer, type ComposerProps, type ComposerAttach } from './components/Composer.js';
 export { Progress, type ProgressProps } from './components/Progress.js';
 export { Heading, type HeadingProps, type HeadingRole } from './components/Heading.js';
 export { Button, type ButtonProps, type ButtonIntent, type ButtonSize } from './components/Button.js';

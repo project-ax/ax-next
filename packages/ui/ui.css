@@ -78,6 +78,9 @@
 .ax-me-xs {
     margin-inline-end: var(--ax-space-xs)
 }
+.ax-ms-auto {
+    margin-inline-start: auto
+}
 .ax-mt-lg {
     margin-top: var(--ax-space-lg)
 }
@@ -156,6 +159,9 @@
 .ax-h-xs {
     height: var(--ax-space-xs)
 }
+.ax-max-h-composer-phone {
+    max-height: min(25vh, 200px)
+}
 .ax-max-h-full {
     max-height: 100%
 }
@@ -164,6 +170,9 @@
 }
 .ax-max-h-popover {
     max-height: min(50vh, var(--radix-popover-content-available-height))
+}
+.ax-min-h-composer-roomy {
+    min-height: 164px
 }
 .ax-min-h-frame {
     min-height: 480px
@@ -252,6 +261,9 @@
 .ax-shrink-0 {
     flex-shrink: 0
 }
+.ax-basis-full {
+    flex-basis: 100%
+}
 .ax-border-collapse {
     border-collapse: collapse
 }
@@ -279,6 +291,9 @@
 }
 .ax-select-none {
     user-select: none
+}
+.ax-resize-none {
+    resize: none
 }
 .ax-resize-y {
     resize: vertical
@@ -327,6 +342,9 @@
 }
 .ax-flex-wrap {
     flex-wrap: wrap
+}
+.ax-content-between {
+    align-content: space-between
 }
 .ax-items-start {
     align-items: flex-start
@@ -625,6 +643,9 @@
 .ax-ps-xl {
     padding-inline-start: var(--ax-space-xl)
 }
+.ax-ps-xs {
+    padding-inline-start: var(--ax-space-xs)
+}
 .ax-pt-sm {
     padding-top: var(--ax-space-sm)
 }
@@ -684,6 +705,11 @@
     font-size: var(--ax-text-body-strong-size);
     line-height: var(--ax-text-body-strong-line);
     font-weight: var(--ax-text-body-strong-weight)
+}
+.ax-text-body-touch {
+    font-size: var(--ax-text-body-touch-size);
+    line-height: var(--ax-text-body-line);
+    font-weight: var(--ax-text-body-weight)
 }
 .ax-text-caption {
     font-size: var(--ax-text-caption-size);
@@ -841,6 +867,9 @@
     --tw-ax-hue-rotate: hue-rotate(180deg);
     filter: var(--tw-ax-invert,) var(--tw-ax-hue-rotate,)
 }
+.ax-field-sizing-content {
+    field-sizing: content
+}
 .placeholder\:ax-text-fg-muted::placeholder {
     --tw-text-opacity: 1;
     color: hsl(var(--ax-fg-muted) / var(--tw-text-opacity, 1))
@@ -940,6 +969,10 @@
 .checked\:before\:ax-start-md:checked::before {
     content: var(--tw-content);
     inset-inline-start: var(--ax-space-md)
+}
+.read-only\:ax-text-fg-muted:read-only {
+    --tw-text-opacity: 1;
+    color: hsl(var(--ax-fg-muted) / var(--tw-text-opacity, 1))
 }
 .hover\:ax-bg-action-hover:hover {
     --tw-bg-opacity: 1;
@@ -1134,6 +1167,9 @@
     }
 }
 @media (min-width: 768px) {
+    .md\:ax-max-h-composer {
+        max-height: min(40vh, 320px)
+    }
     .md\:ax-min-h-control-md {
         min-height: 40px
     }

@@ -330,9 +330,9 @@ export default tseslint.config(
     // Tooltip, Tabs and DataTable; input, textarea, label, select, checkbox,
     // switch, radio-group, field, input-group, command — S6a-2, by TextField,
     // TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset and Combobox;
-    // the chat and task-reply composers' input-group and field imports stay
-    // frozen until S7; progress — S7-2, by Progress); its `uiModules` list
-    // widens per area as S5–S8 replace each shadcn primitive.
+    // progress — S7-2, by Progress; the modules themselves are deleted as of
+    // S7-3, when the chat and task-reply composers moved to Composer); its
+    // `uiModules` list widens per area as S5–S8 replace each shadcn primitive.
     // custom-section, composites-only-preset and define-composite are on in
     // full (S2c, the composites escape hatch): CustomSection takes a static
     // reason and exactly one composite, ax- preset classes appear only inside

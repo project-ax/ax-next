@@ -1,5 +1,5 @@
 import type { Config } from 'tailwindcss';
-import { accent, action, bg, fg, line, motion, radius, space, status, text, width } from '../foundation/tokens.js';
+import { accent, action, bg, breakpoint, fg, line, motion, radius, space, status, text, width } from '../foundation/tokens.js';
 
 // Restricted preset: every theme key below REPLACES Tailwind's defaults, so only token-backed
 // utilities exist (a token name works, a default-scale number does not). Values point at the --ax-* variables in theme.css.
@@ -110,13 +110,22 @@ const searchUtilities: { handler: PluginHandler } = {
   },
 };
 
+// A textarea that grows with its text (Composer). `field-sizing: content` sizes it to its content, capped by a max-height
+// utility, with no measured height in a style attribute (the CSP forbids inline styles). Where it isn't supported the
+// textarea keeps its `rows`, and Composer sets rows from the line count, so explicit lines still grow it.
+const fieldSizingUtilities: { handler: PluginHandler } = {
+  handler: ({ addUtilities }) => {
+    addUtilities({ '.field-sizing-content': { 'field-sizing': 'content' } });
+  },
+};
+
 export const axPreset: Config = {
   content: [],
   prefix: 'ax-',
   // invert and hueRotate are replaced by filterUtilities, whose filter works without the base layer.
   corePlugins: { preflight: false, invert: false, hueRotate: false },
   theme: {
-    screens: { md: '768px', lg: '1024px' },
+    screens: { ...breakpoint },
     spacing: keyed(space, (k) => v(`space-${k}`)),
     colors: { transparent: 'transparent', current: 'currentColor', ...colorEntries(), ...SYSTEM },
     fontSize: {
@@ -126,6 +135,9 @@ export const axPreset: Config = {
           [v(`text-${role}-size`), { lineHeight: v(`text-${role}-line`), fontWeight: v(`text-${role}-weight`) }],
         ]),
       ),
+      // A text field's text (Composer's textarea): 16px below md, so iOS Safari doesn't zoom the page on focus, and the
+      // body size from md. One class: theme.css changes the variable at md, so ui.css has no @media font-size rule.
+      'body-touch': [v('text-body-touch-size'), { lineHeight: v('text-body-line'), fontWeight: v('text-body-weight') }],
       // Avatar initials, about 38% of the tile (the old AgentTile ratio, floored at 9px).
       'avatar-xs': ['9px', { lineHeight: '1', fontWeight: '500' }],
       'avatar-sm': ['9px', { lineHeight: '1', fontWeight: '500' }],
@@ -147,11 +159,13 @@ export const axPreset: Config = {
     // 56px as the icon rail; one width for the workspace and Settings sidebars and the drawer). Menu and Combobox cap their
     // height at half the viewport or the room Radix measured, whichever is smaller; Menu width="trigger" and Combobox are
     // at least as wide as their trigger. Popover publishes its own variables, so it has its own keys. A url Frame (an
-    // artifact preview) is never shorter than 480px. The large Image is 128px square.
+    // artifact preview) is never shorter than 480px. The large Image is 128px square. A Composer grows to 40% of the viewport
+    // or 320px, whichever is smaller (below md, where the keyboard takes half the screen, 25% or 200px), then scrolls;
+    // the spacious (welcome) one is at least 164px tall.
     extend: {
       height: { ...CONTROL, ...AVATAR, ...IMAGE, 'skeleton-block': '160px', 'file-preview': '200px' },
       width: { ...CONTROL, ...AVATAR, ...IMAGE, '9/10': '90%', sidebar: '258px', 'sidebar-collapsed': '56px' },
-      minHeight: { ...CONTROL, frame: '480px' },
+      minHeight: { ...CONTROL, frame: '480px', 'composer-roomy': '164px' },
       minWidth: {
         ...CONTROL,
         trigger: 'var(--radix-dropdown-menu-trigger-width)',
@@ -160,6 +174,8 @@ export const axPreset: Config = {
       maxHeight: {
         menu: 'min(50vh, var(--radix-dropdown-menu-content-available-height))',
         popover: 'min(50vh, var(--radix-popover-content-available-height))',
+        composer: 'min(40vh, 320px)',
+        'composer-phone': 'min(25vh, 200px)',
       },
       // A shrink-to-fit inline box (StatusBadge) caps at its container so its text can truncate. A file chip is inline
       // too: it hugs a short name and caps at 280px, or at its container when that is narrower.
@@ -183,6 +199,7 @@ export const axPreset: Config = {
     wrapUtilities,
     searchUtilities,
     filterUtilities,
+    fieldSizingUtilities,
   ],
 };
 
