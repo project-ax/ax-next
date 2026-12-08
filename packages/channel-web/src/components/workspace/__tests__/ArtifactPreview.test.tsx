@@ -32,6 +32,17 @@ describe('ArtifactPreview', () => {
     expect(props.loadToken).toHaveBeenCalledWith('view');
   });
 
+  it('opens no channel back: nothing listens for the page’s messages', async () => {
+    const add = vi.spyOn(window, 'addEventListener');
+    try {
+      renderPreview();
+      await screen.findByTitle('Deal tracker');
+      expect(add.mock.calls.filter(([type]) => type === 'message')).toEqual([]);
+    } finally {
+      add.mockRestore();
+    }
+  });
+
   it('a minted address on the app origin, or off the /v/ path, is refused: no frame', async () => {
     for (const url of [`${window.location.origin}/v/tok`, 'http://127.0.0.1:9091/d/tok', 'javascript:alert(1)']) {
       vi.spyOn(console, 'warn').mockImplementation(() => {});

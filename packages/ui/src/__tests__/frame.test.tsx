@@ -14,9 +14,12 @@ afterEach(() => {
 });
 
 // Frame holds content nobody here wrote: an agent's HTML (srcdoc) or an artifact page on the content origin (url).
-// Every string and number below is today's, written out rather than imported, so a change to the component fails here:
+// Every string and number below is written out rather than imported, so a change to the component fails here. Where
+// each one's twin lives (the root drift guard, scripts/__tests__/artifact-frame-strings-drift.test.js, keeps the
+// sandbox and `allow` strings and the height range equal to Frame.tsx's):
 //   - the srcdoc sandbox and the `allow` policy: channel-web's visual-doc.ts (VISUAL_IFRAME_SANDBOX, UNTRUSTED_FRAME_ALLOW);
-//   - the url sandbox and no-referrer: ArtifactPreview.tsx (IFRAME_SANDBOX), the content origin's wrapper restates both;
+//   - the url sandbox and no-referrer: the content origin's wrapper page restates both (content-origin.ts
+//     WRAPPER_FRAME_SANDBOX); ArtifactPreview.tsx held the app's copy (IFRAME_SANDBOX) until it moved onto Frame;
 //   - the message gate: moved here from channel-web's visual/frame-messages.ts, whose parseFrameMessage now checks
 //     only the data;
 //   - the 48–1200 clamp: that file's clampHeight, on visual-doc.ts's VISUAL_MIN_HEIGHT and VISUAL_MAX_HEIGHT.

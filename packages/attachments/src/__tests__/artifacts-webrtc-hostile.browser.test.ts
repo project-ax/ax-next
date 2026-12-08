@@ -19,8 +19,9 @@
 // - the real startContentOrigin, with a stub `serve` that returns hostile HTML,
 //   `frameAncestors` set to the test app's origin, and tokens from the real
 //   signViewToken;
-// - an app page that frames /v/<token> the way ArtifactPreview.tsx does
-//   (sandbox="allow-scripts allow-downloads", no referrer), under the frame-src
+// - an app page that frames /v/<token> the way ArtifactPreview.tsx does, in
+//   the package Frame's url frame (packages/ui Frame.tsx:
+//   sandbox="allow-scripts allow-downloads", no referrer), under the frame-src
 //   a deploy with a content origin gives the shell;
 // - a CONTROL server that serves the same hostile HTML with the origin's own
 //   response headers and no guard (and no wrapper page: opened top-level, its
@@ -1106,7 +1107,8 @@ describe.skipIf(CHROMIUM_MISSING && !IN_CI)('artifact HTML in Chromium (hostile 
   }
 
   /**
-   * The app page: the iframe ArtifactPreview renders, attribute for attribute,
+   * The app page: the iframe ArtifactPreview renders (the package Frame's url
+   * frame, packages/ui Frame.tsx), with its sandbox and referrer policy,
    * under the CSP a deploy with a content origin gives the shell
    * (@ax/static-files widens `frame-src 'none'` to `frame-src <content origin>/v/`).
    * The 'open' shell has no CSP at all: the control for what that one refuses.

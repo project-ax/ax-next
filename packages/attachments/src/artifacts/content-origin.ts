@@ -167,9 +167,13 @@ function htmlCsp(frameAncestors: readonly string[]): string {
   ].join('; ');
 }
 
-/** The wrapper's frame gets the app's sandbox: `IFRAME_SANDBOX` in channel-web's ArtifactPreview.tsx, restated (no cross-plugin import). */
+/**
+ * The wrapper's frame gets the app's sandbox: `URL_SANDBOX` in the package Frame (packages/ui Frame.tsx), which
+ * channel-web's ArtifactPreview renders, restated (no cross-plugin import). The root drift guard
+ * (scripts/__tests__/artifact-frame-strings-drift.test.js) keeps the two equal.
+ */
 const WRAPPER_FRAME_SANDBOX = 'allow-scripts allow-downloads';
-/** ...and the app's `allow`: `UNTRUSTED_FRAME_ALLOW` in channel-web's visual-doc.ts, restated (no cross-plugin import). */
+/** ...and the app's `allow`: `FRAME_ALLOW` in that same Frame.tsx, restated, and kept equal by the same guard. */
 const WRAPPER_FRAME_ALLOW = "camera 'none'; microphone 'none'; display-capture 'none'; geolocation 'none'";
 /**
  * Added to the page's URL by the wrapper's frame. The origin ignores it (and so does CSP path matching); it makes
