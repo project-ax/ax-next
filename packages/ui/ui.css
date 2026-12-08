@@ -253,6 +253,9 @@
 .ax-min-w-trigger {
     min-width: var(--radix-dropdown-menu-trigger-width)
 }
+.ax-max-w-bubble {
+    max-width: 80%
+}
 .ax-max-w-file-chip {
     max-width: min(100%, 280px)
 }

@@ -1,0 +1,91 @@
+import { Children, type ReactElement, type ReactNode } from 'react';
+import { toDate } from '../internal/time.js';
+import { Avatar } from './Avatar.js';
+import { Text } from './Text.js';
+import { Timestamp } from './Timestamp.js';
+
+export type MessageProps =
+  | {
+      from: 'person';
+      /**
+       * What the person wrote, drawn as one text node: never parsed, never markup. Their own line breaks show. Empty for
+       * a turn that only carried files: then no bubble is drawn.
+       */
+      text: string;
+      /** The files they sent with it (chips), above the words, aligned to the end. */
+      attachments?: ReactNode;
+    }
+  | {
+      from: 'agent';
+      /** The agent's name: its avatar. */
+      author: string;
+      /**
+       * When the turn was committed (an ISO instant). Drawn as a clock under the content. A missing, empty (a reply still
+       * streaming) or unparseable value draws no clock row at all.
+       */
+      time?: string | undefined;
+      /** The turn's content, as the caller renders it (`Markdown` for the agent's words, cards, files, a notice). */
+      children: ReactNode;
+    };
+
+// The person's side: one column at the end of the thread, the files and then the words, each capped at 80% of it.
+const PERSON = 'ax-flex ax-flex-col ax-items-end ax-gap-xs';
+const ATTACHMENTS = 'ax-box-border ax-flex ax-min-w-none ax-max-w-bubble ax-flex-col ax-items-end ax-gap-xs';
+// The cap and the wrap escape sit on the box that holds the text: capped text with no escape paints a long token (an id,
+// a URL, a path) outside the box, where nothing scrolls to it. `break-words` splits only such a run, never ordinary
+// words (`break-all` would). `pre-wrap` draws the person's own line breaks and indents.
+const BUBBLE =
+  'ax-box-border ax-min-w-none ax-max-w-bubble ax-break-words ax-whitespace-pre-wrap ' +
+  'ax-rounded-md ax-bg-accent-soft ax-px-md ax-py-sm ax-text-body ax-text-fg ax-font-sans';
+// The agent's side: its avatar, then a column holding the content and, close under it, the clock.
+const AGENT = 'ax-flex ax-items-start ax-gap-md';
+const AGENT_COLUMN = 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col ax-gap-xs';
+// min-w-none (min-width: 0): wide content (a table, a code block, a frame) scrolls inside the turn instead of widening the thread.
+const BODY = 'ax-flex ax-min-w-none ax-flex-col ax-gap-md';
+
+/**
+ * One turn of a conversation, inside a `Thread`.
+ *
+ * - `from="person"`: the files they sent, then their words in a bubble at the end of the thread. The words are a text node
+ *   in a `dir="auto"` box (a right-to-left message reads right to left), with their line breaks kept. They are never
+ *   markup: `**b**` and `<img>` show as typed.
+ * - `from="agent"`: the agent's avatar (decorative: its name is the page's), then `children` (the content is a slot; the
+ *   caller renders the agent's words through `Markdown`), then the turn's clock.
+ *
+ * No role and no name: a turn is flow content in the thread region. Ids a caller needs on a turn (a jump target) go on a
+ * wrapper the caller owns.
+ */
+export function Message(props: MessageProps): ReactElement {
+  if (props.from === 'person') {
+    const { text, attachments } = props;
+    // toArray drops null, undefined and booleans and flattens arrays: an empty list of chips draws no strip.
+    const hasAttachments = Children.toArray(attachments).length > 0;
+    return (
+      <div className={PERSON}>
+        {hasAttachments && <div className={ATTACHMENTS}>{attachments}</div>}
+        {text.length > 0 && (
+          <div dir="auto" className={BUBBLE}>
+            {text}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const { author, time, children } = props;
+  // The same test Timestamp makes: it would render nothing, and an empty row would leave a sliver under a streaming reply.
+  const hasClock = time !== undefined && toDate(time) !== null;
+  return (
+    <div className={AGENT}>
+      <Avatar name={author} size="md" />
+      <div className={AGENT_COLUMN}>
+        <div className={BODY}>{children}</div>
+        {hasClock && (
+          <Text role="caption">
+            <Timestamp value={time} format="clock" />
+          </Text>
+        )}
+      </div>
+    </div>
+  );
+}

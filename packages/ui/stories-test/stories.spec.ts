@@ -798,3 +798,22 @@ test('components-thread--centered-phone: a welcome taller than its pane starts a
   expect(g.y + g.height).toBeLessThanOrEqual(after.y + after.height + 0.5);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+// Real layout at 390px: a person's long unbroken run wraps inside the bubble (every character on screen), the bubble
+// keeps to 80% of the column at its end, and nothing scrolls sideways. jsdom can only see the classes.
+test('components-message--long-word-phone wraps a long run inside the bubble at 390px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto('/iframe.html?id=components-message--long-word-phone&viewMode=story');
+  const bubble = page.locator('#storybook-root [dir="auto"]').first();
+  await bubble.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const column = (await bubble.locator('xpath=..').boundingBox())!;
+  const b = (await bubble.boundingBox())!;
+  expect(b.width).toBeLessThanOrEqual(column.width * 0.8 + 0.5);
+  // Aligned to the end of the column.
+  expect(Math.abs(b.x + b.width - (column.x + column.width))).toBeLessThanOrEqual(0.5);
+  // Wrapped, not painted outside the box: nothing overflows it, and it took more than one line.
+  expect(await bubble.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
+  expect(b.height).toBeGreaterThan(60);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});

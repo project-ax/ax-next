@@ -189,8 +189,9 @@ export const axPreset: Config = {
       },
       // A shrink-to-fit inline box (StatusBadge) caps at its container so its text can truncate. A file chip is inline
       // too: it hugs a short name and caps at 280px, or at its container when that is narrower.
-      // A card with an image preview (FileTile) caps a little wider, at 320px.
-      maxWidth: { full: '100%', 'file-chip': 'min(100%, 280px)', 'file-preview': 'min(100%, 320px)' },
+      // A card with an image preview (FileTile) caps a little wider, at 320px. A person's message (Message) and the files
+      // they sent with it take at most 80% of the thread's column, so the two sides of a conversation read apart.
+      maxWidth: { full: '100%', 'file-chip': 'min(100%, 280px)', 'file-preview': 'min(100%, 320px)', bubble: '80%' },
       // ListRow's stretched primary action needs an empty ::after: Tailwind's after: variant reads --tw-content, which
       // only the base layer sets, and this package emits utilities only. Its focus ring is drawn inside that layer
       // (negative offset) so a flush Card's overflow-hidden can't clip it.
