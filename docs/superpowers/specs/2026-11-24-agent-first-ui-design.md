@@ -224,14 +224,16 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 
 **Generic chat and media patterns** also live in the package: `Thread` (scroll + message layout), `Message`
 (bubble/turn anatomy), `Composer` (the well, attachments, Send/Stop), `Markdown` (the safe renderer: no raw HTML, a URL
-allowlist, images as alt text; callers hide links with a `hideLink` predicate), plus `Frame` (sandboxed iframe with auto-height; takes
-an already-prepared `srcdoc`), `Chart` (chart.js with token colors), `Image` (token-sized, for operator logos and
+allowlist, images as alt text; callers hide links with a `hideLink` predicate), plus `Frame` (sandboxed iframe: an already-prepared `srcdoc` with
+auto-height, or an absolute content-origin `url`; it owns the sandbox, permissions and referrer policy and the message
+gate), `Chart` (deferred: no caller yet; chat visuals draw charts inside the sandboxed frame), `Image` (token-sized, for operator logos and
 art) and `Progress`. They are **not** built on assistant-ui — the team rejected it (2026-09-12, TASK-405); they
 wrap channel-web's own frame parser and renderer. *(My call: these are generic, and canopy-apps that want chat,
 charts or embedded frames should get them for free rather than each writing a composite.)*
 
 **AX-specific composites stay in channel-web**, in `packages/channel-web/src/composites/` — `ApprovalCard`,
-`GrantRow`, decision blocks, `ArtifactCard`, `MemoryUsedChip`, the visual-frame wiring. Same folder, same rules
+`GrantRow`, decision blocks, `ArtifactCard`, `MemoryUsedChip`. (The visual-frame wiring is not one: since S7-2
+VisualFrame renders the package `Frame` on a `Card`.) Same folder, same rules
 as any app's composites (below), and the first candidates for promotion if something turns out to be generic.
 The frame-guard transform stays server-side in `@ax/frame-guard`; the package's `Frame` only renders the
 sandboxed result.

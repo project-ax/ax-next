@@ -150,7 +150,7 @@ Use 9px control corners, 16px panel/composer corners, and 22px well corners. The
 
 **Composer.** `ChatComposer` composes `InputGroup`, `InputGroupInput`, `InputGroupAddon`, and `Button`. The soft gradient well wraps a bordered surface with the small AX mark, attachment action, optional agent selector, and Send/Stop. Draft ownership, Enter submission, file selection, and Stop behavior stay with their existing callers.
 
-**Brand and welcome artwork.** `AxDesignMark` chooses the original light/dark Figma SVG. `BrandMark` continues honoring operator-provided icon or full logos. The pearl orb is decorative and appears only in the confirmed empty conversation. SVG assets are in `src/assets/design`; asset provenance is recorded there.
+**Brand and welcome artwork.** `AxDesignMark` chooses the original light/dark Figma SVG. `BrandMark` continues honoring operator-provided icon or full logos; in dark mode a logo with no dark variant is inverted (`Image invert`). All three draw through the package `Image`, at token sizes. The pearl orb is decorative and appears only in the confirmed empty conversation. SVG assets are in `src/assets/design`; asset provenance is recorded there.
 
 **Motion.** Keep existing brief interaction transitions. Global reduced-motion preferences shorten transitions and animations and disable smooth scrolling.
 
