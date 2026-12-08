@@ -14,6 +14,30 @@ function input(button: HTMLElement): HTMLInputElement {
   return el;
 }
 
+// The browser's side of a file input, on one instance. `files` is live: clearing `value` empties it, as a browser does,
+// so a picker that clears before it copies hands over nothing. The dialog fires `change` only when the selection differs
+// from what the input already holds, so a picker that never clears misses the same file chosen twice. Every write to
+// `value` is recorded.
+function browserInput(el: HTMLInputElement) {
+  let selected: File[] = [];
+  const writes: string[] = [];
+  Object.defineProperty(el, 'files', { configurable: true, get: () => selected });
+  Object.defineProperty(el, 'value', {
+    configurable: true,
+    get: () => (selected.length > 0 ? `C:\\fakepath\\${selected[0]!.name}` : ''),
+    set: (v: string) => {
+      writes.push(v);
+      if (v === '') selected = [];
+    },
+  });
+  const choose = (files: File[]) => {
+    const same = files.length === selected.length && files.every((f, i) => f === selected[i]);
+    selected = files;
+    if (!same) fireEvent.change(el);
+  };
+  return { choose, writes };
+}
+
 describe('FilePicker', () => {
   it('opens the hidden input from the button', () => {
     render(<FilePicker label="Upload" accept="image/png" onFiles={() => {}} />);
@@ -23,15 +47,18 @@ describe('FilePicker', () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
-  it('hands over the chosen files and resets the input', () => {
+  it('hands over the chosen files, then resets the input', () => {
     const onFiles = vi.fn();
     render(<FilePicker label="Upload" accept="image/png" multiple onFiles={onFiles} />);
     const el = input(screen.getByRole('button', { name: 'Upload' }));
+    const browser = browserInput(el);
     const a = file('a.png');
     const b = file('b.png');
-    fireEvent.change(el, { target: { files: [a, b] } });
+    browser.choose([a, b]);
+    // Copied before the reset: the reset empties the live list, so a picker that cleared first would hand over nothing.
     expect(onFiles).toHaveBeenCalledTimes(1);
     expect(onFiles).toHaveBeenCalledWith([a, b]);
+    expect(browser.writes).toEqual(['']);
     expect(el.value).toBe('');
   });
 
@@ -42,15 +69,16 @@ describe('FilePicker', () => {
     expect(onFiles).not.toHaveBeenCalled();
   });
 
-  it('chooses the same file twice: the input is reset so the second pick still fires a change', () => {
+  it('chooses the same file twice: the input is reset, so the second pick still fires a change', () => {
     const onFiles = vi.fn();
     render(<FilePicker label="Upload" accept="image/png" onFiles={onFiles} />);
-    const el = input(screen.getByRole('button', { name: 'Upload' }));
+    const browser = browserInput(input(screen.getByRole('button', { name: 'Upload' })));
     const a = file('a.png');
-    fireEvent.change(el, { target: { files: [a] } });
-    expect(el.value).toBe('');
-    fireEvent.change(el, { target: { files: [a] } });
+    browser.choose([a]);
+    browser.choose([a]);
     expect(onFiles).toHaveBeenCalledTimes(2);
+    expect(onFiles).toHaveBeenNthCalledWith(1, [a]);
+    expect(onFiles).toHaveBeenNthCalledWith(2, [a]);
   });
 
   it('keeps the input out of reach', () => {
