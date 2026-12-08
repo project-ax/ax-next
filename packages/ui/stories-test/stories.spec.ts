@@ -644,6 +644,24 @@ async function settle(el: Locator): Promise<Scroll> {
   return last;
 }
 
+test('components-thread--long-thread opens at its newest line, and keeps it once the chart at the end has decoded', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-thread--long-thread&viewMode=story');
+  const thread = conversation(page);
+  await thread.waitFor();
+  const chart = thread.getByRole('img', { name: /^Visitors per minute/ });
+  // The chart has no height until it decodes, which lands between the thread's first pin and the frame that reports
+  // that pin's scroll: the event then measures the reader as scrolled up. The thread must still end at the chart.
+  await expect.poll(() => chart.evaluate((img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalHeight > 0)).toBe(true);
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(async () => atEnd(await scrollOf(thread))).toBe(true);
+  const s = await scrollOf(thread);
+  expect(s.height).toBeGreaterThan(s.client * 2);
+  const region = (await thread.boundingBox())!;
+  const picture = (await chart.boundingBox())!;
+  expect(picture.height).toBeGreaterThan(100);
+  expect(picture.y + picture.height).toBeLessThanOrEqual(region.y + region.height + 1);
+});
+
 test('components-thread--streaming follows a streaming reply, stays put while the reader reads back, and follows again from the end', async ({ page }) => {
   await page.goto('/iframe.html?id=components-thread--streaming&viewMode=story');
   const thread = conversation(page);

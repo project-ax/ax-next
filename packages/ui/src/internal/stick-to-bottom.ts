@@ -1,8 +1,9 @@
 /**
  * Keep a growing transcript pinned to its newest line — TASK-418.
  *
- * Moved verbatim from channel-web's `lib/use-stick-to-bottom.ts` (S7-4): `Thread` is its one caller, and it owns the
- * viewport and content refs. Only the two test references below were re-pointed at this package.
+ * Moved from channel-web's `lib/use-stick-to-bottom.ts` (S7-4): `Thread` is its one caller, and it owns the viewport and
+ * content refs. One behaviour changed since the move, a fix: the scroll event the hook's own pin causes is no longer
+ * read as the reader moving (see THE PIN'S OWN SCROLL below).
  *
  * The agent conversation never auto-scrolled. A walk against the live
  * deployment measured it: after a send, `scrollTop` is 0 with the new content
@@ -33,6 +34,16 @@
  * has already grown by the height of that content, so a reader who was pinned
  * now measures as far from the bottom. The last value sampled BEFORE the growth
  * is the one that answers "were they following along" — so we keep it.
+ *
+ * THE PIN'S OWN SCROLL IS NOT THE READER. Scroll events are dispatched once
+ * per frame, after the move, so the event for a pin can arrive after the
+ * content has grown again: a picture at the end of a reply decoding in that
+ * frame. Sampled then, it measures as the reader having scrolled up, and the
+ * stick drops with nobody having touched anything (a real browser stopped
+ * 240px short of a chart that way). So the first event after a pin, if the
+ * scroller is still where the pin left it, is the pin's, and is not sampled.
+ * Only once: the event after it is sampled whatever it says, so a reader who
+ * comes back to that very pixel is heard.
  *
  * TWO TRIGGERS, AND NEITHER IS REDUNDANT. `contentKey` is synchronous: it runs
  * in a layout effect on the same commit that added the content, so nothing is
@@ -150,10 +161,23 @@ export function useStickToBottom({
   // Starts stuck: a thread opens showing its newest line, which is the same
   // thing every message surface does and what the reader came here to see.
   const stuck = useRef(true);
+  // Where the last pin that moved the scroller left it, until the next scroll event: the pin's own scroll, unreported.
+  const pinnedAt = useRef<number | null>(null);
+
+  const pin = useCallback((el: HTMLElement) => {
+    const from = el.scrollTop;
+    pinToBottom(el);
+    // A write that changes nothing makes no scroll event, so only a pin that moved the scroller has one to come.
+    if (el.scrollTop !== from) pinnedAt.current = el.scrollTop;
+  }, []);
 
   const onScroll = useCallback(() => {
     const el = viewportRef.current;
     if (el === null) return;
+    const pinned = pinnedAt.current;
+    pinnedAt.current = null;
+    // The pin's own scroll (see the header). Within a pixel: a device-pixel snap is not the reader moving.
+    if (pinned !== null && Math.abs(el.scrollTop - pinned) < 1) return;
     stuck.current = isNearBottom(el);
   }, [viewportRef]);
 
@@ -171,8 +195,8 @@ export function useStickToBottom({
   useLayoutEffect(() => {
     const el = viewportRef.current;
     if (el === null || !stuck.current) return;
-    pinToBottom(el);
-  }, [viewportRef, contentKey, conversationKey]);
+    pin(el);
+  }, [viewportRef, contentKey, conversationKey, pin]);
 
   /*
     The growth React cannot predict — see the header. `stuck` is re-read inside
@@ -190,13 +214,13 @@ export function useStickToBottom({
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       if (!stuck.current) return;
-      pinToBottom(el);
+      pin(el);
     });
     observer.observe(content);
     return () => {
       observer.disconnect();
     };
-  }, [viewportRef, contentRef]);
+  }, [viewportRef, contentRef, pin]);
 
   return onScroll;
 }

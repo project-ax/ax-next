@@ -78,6 +78,13 @@ function viewport(el: HTMLElement, init: { contentHeight: number; foldHeight: nu
       scrollTop = top;
       fireEvent.scroll(el);
     },
+    /**
+     * The browser reports a scroll that already happened. Scroll events are dispatched once per frame, after the move,
+     * so this reports wherever the scroller is now, which is all a real listener can read either.
+     */
+    scrollIsReported() {
+      fireEvent.scroll(el);
+    },
     get scrollTop() {
       return scrollTop;
     },
@@ -390,6 +397,77 @@ describe('Thread follows the newest line', () => {
 
       expect(pane.scrollTop).toBe(0);
       expect(newestIsVisible(scroller())).toBe(false);
+    });
+
+    it('keeps following when the content grows again before the browser reports the pin (a picture decoding in that frame)', () => {
+      // Found by the long-thread story in a real browser: a chart at the end of a reply decoded between the pin and the
+      // next frame, and the thread stopped 240px short of it. The event for the pin's own scroll arrived after the
+      // growth, and read as the reader scrolling up.
+      const ro = observableResize();
+      const { rerender } = render(thread([ASKED]));
+      const pane = viewport(scroller(), { contentHeight: FOLD_PX, foldHeight: FOLD_PX });
+
+      // The reply lands, and the key pins the thread to its end.
+      pane.grow(BELOW_FOLD_PX);
+      rerender(thread([ASKED, 'deploy finished']));
+      expect(pane.fromBottom).toBe(0);
+
+      // In the same frame a picture in it decodes, 240px tall. Then the browser reports the pin's scroll (the reader
+      // never touched anything), and the observer reports the growth.
+      pane.grow(240);
+      pane.scrollIsReported();
+      ro.fire();
+
+      expect(pane.fromBottom).toBe(0);
+    });
+
+    it('excuses the observer’s own pins the same way: pictures decoding one frame after another are all followed', () => {
+      const ro = observableResize();
+      render(thread([ASKED]));
+      const pane = viewport(scroller(), { contentHeight: FOLD_PX, foldHeight: FOLD_PX });
+
+      // The first picture decodes and the observer pins to it.
+      pane.grow(240);
+      ro.fire();
+      for (const next of [180, 300]) {
+        // The next one decodes before that pin is reported.
+        pane.grow(next);
+        pane.scrollIsReported();
+        ro.fire();
+        expect(pane.fromBottom).toBe(0);
+      }
+    });
+
+    it('still hears a reader who scrolls up in the frame the pin was made', () => {
+      const ro = observableResize();
+      const { rerender } = render(thread([ASKED]));
+      const pane = viewport(scroller(), { contentHeight: FOLD_PX, foldHeight: FOLD_PX });
+      pane.grow(BELOW_FOLD_PX);
+      rerender(thread([ASKED, 'deploy finished']));
+
+      // Their wheel lands before the pin is reported: the event is theirs, so the stick drops.
+      pane.readerScrollsTo(100);
+      pane.grow(240);
+      ro.fire();
+
+      expect(pane.scrollTop).toBe(100);
+    });
+
+    it('excuses its own scroll once, not forever: a reader who comes back to exactly where the pin left them is followed', () => {
+      const ro = observableResize();
+      const { rerender } = render(thread([ASKED]));
+      const pane = viewport(scroller(), { contentHeight: FOLD_PX, foldHeight: FOLD_PX });
+      pane.grow(BELOW_FOLD_PX);
+      rerender(thread([ASKED, 'deploy finished']));
+      pane.scrollIsReported();
+
+      // Home, then End: back on the very pixel the pin chose, by their own hand.
+      pane.readerScrollsTo(0);
+      pane.readerScrollsTo(BELOW_FOLD_PX);
+      pane.grow(240);
+      ro.fire();
+
+      expect(pane.fromBottom).toBe(0);
     });
 
     it('keeps watching the same column when the welcome ends', () => {
