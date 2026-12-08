@@ -221,6 +221,12 @@ export function checkDrift(src) {
     }
   }
   if (createsIframe(src.frame)) problems.push('Frame.tsx builds an iframe with createElement, outside the two tags this guard reads');
+  // The constants are read by name at column 0, so a second binding of the same name (a shadow inside Frame()) would
+  // let the JSX use a different value than the one checked above.
+  for (const name of ['SRCDOC_SANDBOX', 'URL_SANDBOX', 'FRAME_ALLOW', 'MIN_HEIGHT', 'MAX_HEIGHT']) {
+    const bindings = src.frame.match(new RegExp(`\\b(?:const|let|var)\\s+${name}\\b`, 'g')) ?? [];
+    if (bindings.length !== 1) problems.push(`Frame.tsx binds ${name} ${bindings.length} times; it should be one top-level const`);
+  }
 
   // 6: never the same-origin token, not even in a comment.
   for (const [file, name] of [
@@ -248,6 +254,8 @@ export function checkDrift(src) {
       if (!new RegExp(`\\s${mine}=`).test(tag)) problems.push(`${name}'s <Frame> no longer has ${mine}=`);
       if (new RegExp(`\\s${other}=`).test(tag)) problems.push(`${name}'s <Frame> has ${other}=`);
       if (/\{\s*\.\.\./.test(tag)) problems.push(`${name}'s <Frame> spreads attributes, which could change its source`);
+      // An artifact page is a third party's document: the app neither listens to it nor posts to it.
+      if (file === 'preview' && /\s(?:onMessage|ref)=/.test(tag)) problems.push(`${name}'s <Frame> opens a channel to the artifact (onMessage= or ref=)`);
     }
   }
 
@@ -398,6 +406,22 @@ describe('every frame that holds agent content is sandboxed the same way: the ap
       expect(drift('visualFrame', 'srcdoc={loaded.srcdoc}', 'url={loaded.srcdoc}')).toEqual([
         expect.stringContaining("VisualFrame.tsx's <Frame> no longer has srcdoc="),
         expect.stringContaining("VisualFrame.tsx's <Frame> has url="),
+      ]);
+    });
+    it('Frame shadows one of its checked constants (5)', () => {
+      expect(
+        drift('frame', '  if (address === undefined) return null;', "  const URL_SANDBOX = 'allow-scripts allow-popups';\n  if (address === undefined) return null;"),
+      ).toEqual([expect.stringContaining('Frame.tsx binds URL_SANDBOX 2 times')]);
+      expect(drift('frame', '  if (address === undefined) return null;', "  let FRAME_ALLOW = '';\n  if (address === undefined) return null;")).toEqual([
+        expect.stringContaining('Frame.tsx binds FRAME_ALLOW 2 times'),
+      ]);
+    });
+    it("the artifact preview listens to or posts to its frame (7)", () => {
+      expect(drift('preview', '<Frame url={token.value.url}', '<Frame onMessage={() => {}} url={token.value.url}')).toEqual([
+        expect.stringContaining("ArtifactPreview.tsx's <Frame> opens a channel to the artifact"),
+      ]);
+      expect(drift('preview', '<Frame url={token.value.url}', '<Frame ref={frameRef} url={token.value.url}')).toEqual([
+        expect.stringContaining("ArtifactPreview.tsx's <Frame> opens a channel to the artifact"),
       ]);
     });
     it('a caller takes its Frame from somewhere else (7)', () => {
