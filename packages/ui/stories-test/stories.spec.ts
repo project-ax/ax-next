@@ -559,3 +559,51 @@ for (const forcedColors of ['none', 'active'] as const) {
     expect((await paint(page.locator('[role="option"][aria-selected="false"]').first())).outline).toBe('none');
   });
 }
+
+// Composer grows with its text in a real browser (jsdom can't measure): one line to start, taller with each Shift+Enter
+// line, capped at 320px (or 40% of the viewport), then it scrolls. Enter sends (the story clears the text) and the box
+// shrinks back. Nothing is measured into a style attribute.
+test('components-composer--default grows with its lines, caps, scrolls, and shrinks after a send', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 1000 });
+  await page.goto('/iframe.html?id=components-composer--default&viewMode=story');
+  const box = page.getByRole('textbox', { name: 'Message Quill' });
+  await box.waitFor();
+  const height = async () => (await box.boundingBox())!.height;
+  const one = await height();
+  await box.click();
+  await page.keyboard.type('first');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('second');
+  expect(await box.inputValue()).toBe('first\nsecond');
+  const two = await height();
+  expect(two).toBeGreaterThan(one);
+  for (let i = 0; i < 30; i++) {
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.type(`line ${i}`);
+  }
+  const capped = await height();
+  expect(capped).toBeLessThanOrEqual(320.5);
+  expect(await box.evaluate((n) => n.scrollHeight > n.clientHeight)).toBe(true);
+  expect(await box.getAttribute('style')).toBeNull();
+  await page.keyboard.press('Enter');
+  await expect(box).toHaveValue('');
+  expect(await height()).toBeLessThanOrEqual(one + 0.5);
+  // A long line with no breaks grows it too: that is field-sizing (rows only counts typed lines).
+  await page.keyboard.type('word '.repeat(80));
+  expect(await box.inputValue()).not.toContain('\n');
+  expect(await height()).toBeGreaterThan(one);
+});
+
+// At phone width the composer, its action row and a long unbroken line all stay inside the 390px viewport.
+test('components-composer--phone stays inside a 390px viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto('/iframe.html?id=components-composer--phone&viewMode=story');
+  const group = page.getByRole('group', { name: 'Message Quill' });
+  await group.waitFor();
+  const right = 390.5;
+  for (const el of [group, page.getByRole('button', { name: 'Send' }), page.getByRole('button', { name: 'Attach a file' })]) {
+    const b = (await el.boundingBox())!;
+    expect(b.x + b.width).toBeLessThanOrEqual(right);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});

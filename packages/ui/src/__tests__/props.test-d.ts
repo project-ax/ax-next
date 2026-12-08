@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -878,5 +878,61 @@ describe('field props', () => {
       { label: 'Attach a file', accept: 'image/png', onFiles: () => {}, hideLabel: true, icon: Copy },
     ];
     void [fp1, fp2, fp3, fp4, fp5, fp6, fpOk];
+  });
+  it('Composer has no styling knobs, needs a value, an onChange and an onSend, and says what Attach takes', () => {
+    type P = Parameters<typeof Composer>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    const base = { label: 'Message Quill', value: '', onChange: (v: string) => void v, onSend: () => {} };
+    // @ts-expect-error className is not a prop
+    const c1: P = { ...base, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const c2: P = { ...base, style: {} };
+    // @ts-expect-error as is not a prop
+    const c3: P = { ...base, as: 'form' };
+    // @ts-expect-error onSend is required: Enter and Send call it
+    const c4: P = { label: 'Message Quill', value: '', onChange: () => {} };
+    // @ts-expect-error the composer is controlled: value is required
+    const c5: P = { label: 'Message Quill', onChange: () => {}, onSend: () => {} };
+    // @ts-expect-error label is required: it names the group and the textarea
+    const c6: P = { value: '', onChange: () => {}, onSend: () => {} };
+    // @ts-expect-error onChange gets the value, not the event
+    const c7: P = { ...base, onChange: (e: Event) => void e };
+    // @ts-expect-error Attach says which files it takes
+    const c8: P = { ...base, attach: { onFiles: () => {} } };
+    // @ts-expect-error Attach hands over files
+    const c9: P = { ...base, attach: { accept: 'image/*' } };
+    // @ts-expect-error the field ref is a textarea's
+    const c10: P = { ...base, fieldRef: createRef<HTMLInputElement>() };
+    const cOk: P[] = [
+      base,
+      {
+        ...base,
+        hideLabel: true,
+        id: 'reply',
+        placeholder: 'Reply…',
+        busy: true,
+        sendDisabled: true,
+        sendDisabledReason: 'Write a reply first.',
+        description: undefined,
+        error: 'Too long.',
+        invalid: false,
+        'aria-describedby': 'helper',
+        fieldRef: createRef<HTMLTextAreaElement>(),
+        actionRef: createRef<HTMLButtonElement>(),
+      },
+      {
+        ...base,
+        disabled: true,
+        onStop: () => {},
+        stopping: true,
+        attach: { accept: 'image/*', multiple: true, disabled: true, onFiles: (files: File[]) => void files },
+        tools: createElement('span', null, 'Auto'),
+        leading: createElement('span', null, '*'),
+        spacious: true,
+      },
+    ];
+    void [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, cOk];
   });
 });

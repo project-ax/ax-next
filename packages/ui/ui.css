@@ -78,6 +78,9 @@
 .ax-me-xs {
     margin-inline-end: var(--ax-space-xs)
 }
+.ax-ms-auto {
+    margin-inline-start: auto
+}
 .ax-mt-lg {
     margin-top: var(--ax-space-lg)
 }
@@ -156,6 +159,9 @@
 .ax-h-xs {
     height: var(--ax-space-xs)
 }
+.ax-max-h-composer {
+    max-height: min(40vh, 320px)
+}
 .ax-max-h-full {
     max-height: 100%
 }
@@ -164,6 +170,9 @@
 }
 .ax-max-h-popover {
     max-height: min(50vh, var(--radix-popover-content-available-height))
+}
+.ax-min-h-composer-roomy {
+    min-height: 164px
 }
 .ax-min-h-frame {
     min-height: 480px
@@ -252,6 +261,9 @@
 .ax-shrink-0 {
     flex-shrink: 0
 }
+.ax-basis-full {
+    flex-basis: 100%
+}
 .ax-border-collapse {
     border-collapse: collapse
 }
@@ -279,6 +291,9 @@
 }
 .ax-select-none {
     user-select: none
+}
+.ax-resize-none {
+    resize: none
 }
 .ax-resize-y {
     resize: vertical
@@ -327,6 +342,9 @@
 }
 .ax-flex-wrap {
     flex-wrap: wrap
+}
+.ax-content-between {
+    align-content: space-between
 }
 .ax-items-start {
     align-items: flex-start
@@ -625,6 +643,9 @@
 .ax-ps-xl {
     padding-inline-start: var(--ax-space-xl)
 }
+.ax-ps-xs {
+    padding-inline-start: var(--ax-space-xs)
+}
 .ax-pt-sm {
     padding-top: var(--ax-space-sm)
 }
@@ -840,6 +861,9 @@
 .ax-hue-rotate-180 {
     --tw-ax-hue-rotate: hue-rotate(180deg);
     filter: var(--tw-ax-invert,) var(--tw-ax-hue-rotate,)
+}
+.ax-field-sizing-content {
+    field-sizing: content
 }
 .placeholder\:ax-text-fg-muted::placeholder {
     --tw-text-opacity: 1;

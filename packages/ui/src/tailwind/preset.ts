@@ -110,6 +110,15 @@ const searchUtilities: { handler: PluginHandler } = {
   },
 };
 
+// A textarea that grows with its text (Composer). `field-sizing: content` sizes it to its content, capped by a max-height
+// utility, with no measured height in a style attribute (the CSP forbids inline styles). Where it isn't supported the
+// textarea keeps its `rows`, and Composer sets rows from the line count, so explicit lines still grow it.
+const fieldSizingUtilities: { handler: PluginHandler } = {
+  handler: ({ addUtilities }) => {
+    addUtilities({ '.field-sizing-content': { 'field-sizing': 'content' } });
+  },
+};
+
 export const axPreset: Config = {
   content: [],
   prefix: 'ax-',
@@ -147,11 +156,12 @@ export const axPreset: Config = {
     // 56px as the icon rail; one width for the workspace and Settings sidebars and the drawer). Menu and Combobox cap their
     // height at half the viewport or the room Radix measured, whichever is smaller; Menu width="trigger" and Combobox are
     // at least as wide as their trigger. Popover publishes its own variables, so it has its own keys. A url Frame (an
-    // artifact preview) is never shorter than 480px. The large Image is 128px square.
+    // artifact preview) is never shorter than 480px. The large Image is 128px square. A Composer grows to 40% of the viewport
+    // or 320px, whichever is smaller, then scrolls; the spacious (welcome) one is at least 164px tall.
     extend: {
       height: { ...CONTROL, ...AVATAR, ...IMAGE, 'skeleton-block': '160px', 'file-preview': '200px' },
       width: { ...CONTROL, ...AVATAR, ...IMAGE, '9/10': '90%', sidebar: '258px', 'sidebar-collapsed': '56px' },
-      minHeight: { ...CONTROL, frame: '480px' },
+      minHeight: { ...CONTROL, frame: '480px', 'composer-roomy': '164px' },
       minWidth: {
         ...CONTROL,
         trigger: 'var(--radix-dropdown-menu-trigger-width)',
@@ -160,6 +170,7 @@ export const axPreset: Config = {
       maxHeight: {
         menu: 'min(50vh, var(--radix-dropdown-menu-content-available-height))',
         popover: 'min(50vh, var(--radix-popover-content-available-height))',
+        composer: 'min(40vh, 320px)',
       },
       // A shrink-to-fit inline box (StatusBadge) caps at its container so its text can truncate. A file chip is inline
       // too: it hugs a short name and caps at 280px, or at its container when that is narrower.
@@ -183,6 +194,7 @@ export const axPreset: Config = {
     wrapUtilities,
     searchUtilities,
     filterUtilities,
+    fieldSizingUtilities,
   ],
 };
 
