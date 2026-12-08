@@ -795,20 +795,6 @@
       "count": 11
     }
   },
-  "packages/channel-web/src/components/workspace/ChatComposer.tsx": {
-    "ax-ui/composites-only-preset": {
-      "count": 4
-    },
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-internal-imports": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
   "packages/channel-web/src/components/workspace/ChatPanelToggles.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 1

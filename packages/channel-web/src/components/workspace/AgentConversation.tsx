@@ -33,7 +33,7 @@ import {
   Square,
   type LucideIcon,
 } from 'lucide-react';
-import { Avatar, AsyncState, EmptyState, fileIcon, formatTimestamp, Image, Inline, List, Markdown, Notice, Stack, Timestamp } from '@project-ax/ui';
+import { Avatar, AsyncState, Composer, EmptyState, fileIcon, formatTimestamp, Image, Inline, List, Markdown, Notice, Stack, Timestamp } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
@@ -86,7 +86,9 @@ import {
 import { ArtifactCard } from './ArtifactCard';
 import { isFileDownloadLink } from '@/lib/file-download-links';
 import { WorkspaceAttachmentChip } from './WorkspaceAttachmentChip';
-import { ChatComposer, CHAT_CONTENT_CLASS } from './ChatComposer';
+import { CHAT_CONTENT_CLASS } from '@/lib/chat-layout';
+import { AxDesignMark } from '@/components/AxDesignMark';
+import { ATTACHMENT_ACCEPT } from '@/lib/attachment-upload';
 import pearlOrb from '@/assets/design/pearl-orb.svg';
 import { AttachmentChip } from '@/components/AttachmentChip';
 import { GeneratedFileChip } from './GeneratedFileChip';
@@ -523,19 +525,21 @@ export function AgentConversation({
     that turn is still running, and taking the way out away because a question
     is open would strand someone with an agent they cannot stop.
 
-    FOCUS. Both buttons are the same element (React reuses the node — same
-    type, same position), so a keyboard user who pressed Stop is still standing
-    on it when the turn ends, now as Send; and where the browser drops focus
-    from a button that has just gone disabled, they are on <body>. Either way
-    the next thing they want is to type, so the field takes focus back — but
-    ONLY from those two places and ONLY if Stop was clicked: someone who moved
-    on while the reply finished is standing where they chose to.
+    FOCUS. Both buttons are the same element (the package `Composer` swaps
+    the name and icon, not the button), and Stop is never natively disabled
+    (a Stop on its way is `aria-busy`), so a keyboard user who pressed Stop is
+    still standing on it when the turn ends, now as Send. <body> stays on the
+    list for a click that never focused the button (Safari does not focus a
+    button on click). Either way the next thing they want is to type, so the
+    field takes focus back — but ONLY from those two places and ONLY if Stop
+    was clicked: someone who moved on while the reply finished is standing
+    where they chose to.
   */
   const showStop = busy && onStop !== undefined;
   // Read off the thread it is drawn in, so the announcement and the note can
   // never disagree about whether a stop is on screen.
   const stoppedShown = thread.some((m) => m.kind === 'stopped');
-  const fieldRef = useRef<HTMLInputElement>(null);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
   const actionRef = useRef<HTMLButtonElement>(null);
   const stopClicked = useRef(false);
   /*
@@ -989,22 +993,24 @@ export function AgentConversation({
                 ? 'Your agent is waiting for your approval.'
                 : (attachBlock ?? (stoppedShown ? 'Stopped.' : ''))}
           </span>
-          <ChatComposer
+          <Composer
             spacious={welcome}
             label={`Message ${agent.name}`}
-            inputRef={fieldRef}
-            input={{
-              value: draft,
-              onChange: (event) => setDraft(event.target.value),
-              placeholder: `Message ${agent.name}`,
-              // Attachment holds must leave the field available to fix the message.
-              disabled: busy || held,
-              ...(composerNote !== undefined ? { 'aria-describedby': composerNoteId } : {}),
-            }}
-            onAttach={add}
-            attachDisabled={busy || held}
+            hideLabel
+            fieldRef={fieldRef}
+            value={draft}
+            onChange={setDraft}
+            placeholder={`Message ${agent.name}`}
+            // A reply on its way is `busy`, not `disabled`: the field goes read-only and Send goes busy, so
+            // whoever pressed Enter keeps their focus in the field instead of being dropped on <body>.
+            busy={busy}
+            // Attachment holds must leave the field available to fix the message.
+            disabled={held}
+            aria-describedby={composerNote !== undefined ? composerNoteId : undefined}
+            attach={{ accept: ATTACHMENT_ACCEPT, multiple: true, onFiles: add, disabled: busy || held }}
+            leading={<AxDesignMark small />}
             onSend={send}
-            sendDisabled={busy || held || attachBlock !== null}
+            sendDisabled={held || attachBlock !== null}
             actionRef={actionRef}
             onStop={showStop ? () => {
               stopClicked.current = true;
@@ -1220,8 +1226,9 @@ function Message({
           would add a hover-only duplicate of text the reader is already
           looking at, and one that touch has no way to open at all.
         */}
+        {/* `whitespace-pre-wrap` draws the person's own line breaks: the composer takes Shift+Enter (S7-3). */}
         {m.text.length > 0 && (
-          <div className="max-w-[80%] break-words rounded-lg bg-bubble px-3.5 py-2.5 text-[14px] leading-relaxed text-foreground">
+          <div className="max-w-[80%] whitespace-pre-wrap break-words rounded-lg bg-bubble px-3.5 py-2.5 text-[14px] leading-relaxed text-foreground">
             {m.text}
           </div>
         )}

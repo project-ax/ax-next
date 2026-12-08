@@ -84,15 +84,8 @@
     --chart-3: 28 90% 42%;
     --chart-4: 340 70% 47%;
     --chart-5: 201 90% 37%;
-    --composer-start: 240.00 80.00% 98.04%;
-    --composer-end: 233.33 90.00% 96.08%;
-    --send: 242.71 63.03% 58.63%;
-    --send-foreground: 0.00 0.00% 100.00%;
-    --send-hover: 243.26 53.09% 52.35%;
     --shadow-key: 0 -1px 2px hsl(0 0% 100% / 0.85), 0 3px 7px hsl(220 18% 59% / 0.14);
     --shadow-action: inset 0 1px 2px hsl(0 0% 100% / 0.23), 0 3px 7px hsl(200 12% 10% / 0.18);
-    --shadow-composer: 0 15px 32px hsl(245 36% 72% / 0.09);
-    --radius-well: 1.375rem;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme='light']) {
@@ -101,15 +94,8 @@
       --chart-3: 38 92% 60%;
       --chart-4: 340 85% 72%;
       --chart-5: 199 88% 62%;
-      --composer-start: 250.59 20.48% 16.27%;
-      --composer-end: 250.43 23.71% 19.02%;
-      --send: 250.86 50.00% 54.51%;
-      --send-foreground: 0.00 0.00% 100.00%;
-      --send-hover: 251.68 45.75% 48.43%;
       --shadow-key: 0 -1px 1px hsl(0 0% 100% / 0.06), 0 3px 8px hsl(0 0% 0% / 0.42);
       --shadow-action: inset 0 1px 2px hsl(0 0% 100% / 0.23), 0 3px 7px hsl(0 0% 0% / 0.18);
-      --shadow-composer: 0 15px 32px hsl(0 0% 0% / 0.25);
-      --radius-well: 1.375rem;
     }
   }
   :root[data-theme='dark'] {
@@ -118,15 +104,8 @@
     --chart-3: 38 92% 60%;
     --chart-4: 340 85% 72%;
     --chart-5: 199 88% 62%;
-    --composer-start: 250.59 20.48% 16.27%;
-    --composer-end: 250.43 23.71% 19.02%;
-    --send: 250.86 50.00% 54.51%;
-    --send-foreground: 0.00 0.00% 100.00%;
-    --send-hover: 251.68 45.75% 48.43%;
     --shadow-key: 0 -1px 1px hsl(0 0% 100% / 0.06), 0 3px 8px hsl(0 0% 0% / 0.42);
     --shadow-action: inset 0 1px 2px hsl(0 0% 100% / 0.23), 0 3px 7px hsl(0 0% 0% / 0.18);
-    --shadow-composer: 0 15px 32px hsl(0 0% 0% / 0.25);
-    --radius-well: 1.375rem;
   }
 }
 
@@ -150,19 +129,10 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* Composer well and composer card: the shared look of the message box. */
-.ax-composer-well { padding: 10px; border-radius: var(--radius-well); background: linear-gradient(to bottom, hsl(var(--composer-start)), hsl(var(--composer-end))); box-shadow: var(--shadow-composer); }
-.ax-composer { border-color: hsl(var(--input)); border-radius: var(--radius-panel); background: hsl(var(--card)); box-shadow: none; }
-.ax-composer-welcome { min-height: 220px; }
-.ax-composer-input { align-self: stretch; }
 .ax-brand { color: hsl(var(--brand)); }
 ::selection { background: hsl(var(--primary-soft)); color: hsl(var(--foreground)); }
 input, textarea { caret-color: hsl(var(--primary)); }
 * { scrollbar-width: thin; scrollbar-color: hsl(var(--border)) transparent; }
-@media (max-width: 767px) {
-  .ax-composer-well { padding: 6px; }
-  .ax-composer-welcome { min-height: 164px; }
-}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

@@ -30,7 +30,6 @@ const config: Config = {
         panel: 'hsl(var(--panel))',
         brand: 'hsl(var(--brand))',
         action: { DEFAULT: 'hsl(var(--action))', foreground: 'hsl(var(--action-foreground))', hover: 'hsl(var(--action-hover))' },
-        send: { DEFAULT: 'hsl(var(--send))', foreground: 'hsl(var(--send-foreground))', hover: 'hsl(var(--send-hover))' },
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',
@@ -80,7 +79,6 @@ const config: Config = {
       },
       borderRadius: {
         panel: 'var(--radius-panel)',
-        well: 'var(--radius-well)',
         lg: 'calc(var(--radius) + 4px)',
         md: 'var(--radius)',
         sm: 'calc(var(--radius) - 2px)',

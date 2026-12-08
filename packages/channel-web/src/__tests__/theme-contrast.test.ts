@@ -185,7 +185,6 @@ const THEMES: ReadonlyArray<readonly [string, string]> = [
 const ACCENT_PAIRS = [
   ['--primary', '--primary-foreground'],
   ['--action', '--action-foreground'],
-  ['--send', '--send-foreground'],
   ['--destructive', '--destructive-foreground'],
   ['--warning', '--warning-foreground'],
   // The Download button on the Files tab is `variant="secondary"` (TASK-355),
@@ -1269,7 +1268,6 @@ describe('bgFill', () => {
 const HOVER_SITES = [
   ['components/ui/button.tsx', 'default'],
   ['components/ui/button.tsx', 'destructive'],
-  ['components/ui/button.tsx', 'send'],
 ] as const;
 
 /**

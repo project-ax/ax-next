@@ -1,4 +1,4 @@
-import { CHAT_CONTENT_CLASS } from './ChatComposer';
+import { CHAT_CONTENT_CLASS } from '@/lib/chat-layout';
 /**
  * Today — the queue of things waiting on a human and, below it, the changes
  * agents made to themselves, which are never counted as waiting.
