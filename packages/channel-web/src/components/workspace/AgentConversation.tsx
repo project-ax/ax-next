@@ -1248,8 +1248,9 @@ function ThreadRow({
 
   if (m.kind === 'status') {
     return (
-      // Same line as the activity title it turns into once a step lands, so
-      // "Thinking…" is replaced in place rather than jumping.
+      // Takes the activity title's place once a step lands. (Its bottom margin
+      // is frozen from before S7-4; Activity itself now relies on Message's
+      // gap, so the two no longer line up exactly. Look only; S7b.)
       <div className="mb-2.5 inline-flex items-center gap-1.5 py-0.5 text-[13.5px] text-muted-foreground">
         <span className="shimmer">{m.text}</span>
       </div>

@@ -2259,9 +2259,9 @@ export function AgentView({
                   WHICH conversation that `thread` is (TASK-418). This panel
                   swaps it under a component that is mounted once and un-keyed,
                   so without this the scroller keeps the previous conversation's
-                  pixel offset and a chat opens at an arbitrary point. The
-                  agent id is in it because the panel outlives an agent switch
-                  too.
+                  pixel offset and a chat opens at an arbitrary point. An agent
+                  switch remounts the panel anyway; the agent id in the key is
+                  a second guard.
                 */
                 conversationKey={`${agent.id}:${detail.conversationId ?? ''}`}
               />

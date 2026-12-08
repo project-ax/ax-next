@@ -93,6 +93,7 @@ describe('the agent bubble renders markdown', () => {
     // Counted inside the reply's words (the package Markdown's root, which
     // carries its wrap escape): the turn's clock under them is a paragraph of
     // its own since S7-4 (the package Message draws it as caption text).
+    expect(container.querySelectorAll('.ax-break-anywhere')).toHaveLength(1);
     const words = container.querySelector('.ax-break-anywhere');
     expect(words).not.toBeNull();
     expect(words?.querySelectorAll('p')).toHaveLength(1);
