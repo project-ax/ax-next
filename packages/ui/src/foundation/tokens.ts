@@ -144,6 +144,14 @@ export const width = {
   wide: '900px',
 } as const;
 
+// Where layouts change: compact below md. The preset's screens are these.
+export const breakpoint = { md: '768px', lg: '1024px' } as const;
+
+// A text field's text below md (Composer's textarea): iOS Safari zooms the page into a focused field whose text is
+// under 16px, and the app keeps maximum-scale off so people can still zoom. From md it is the body size. theme.css
+// sets --ax-text-body-touch-size to this, then to the body size inside an md media query.
+export const fieldTextTouch = '16px';
+
 export const font = {
   sans: '"Inter", ui-sans-serif, system-ui, -apple-system, sans-serif',
   mono: '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace',

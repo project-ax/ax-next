@@ -67,9 +67,10 @@ const ACTION_END = 'ax-ms-auto';
 // cap, then it scrolls. The cap is lower on a phone (max-h-composer-phone), where the keyboard already takes half the
 // screen, and max-h-composer from md. Where field-sizing isn't supported, `rows` follows the line count instead.
 // A read-only field (a send is on its way) reads muted: the text can't be edited, and it should look it.
+// Its text is 16px below md and body from md (body-touch), so focusing it doesn't zoom the page in iOS Safari.
 const AREA =
   'ax-box-border ax-m-none ax-block ax-min-w-none ax-flex-1 ax-border-0 ax-bg-transparent ax-px-sm ax-py-sm ' +
-  'ax-text-body ax-text-fg placeholder:ax-text-fg-muted focus:ax-outline-none ' +
+  'ax-text-body-touch ax-text-fg placeholder:ax-text-fg-muted focus:ax-outline-none ' +
   'ax-resize-none ax-field-sizing-content ax-max-h-composer-phone md:ax-max-h-composer ax-overflow-y-auto ' +
   'read-only:ax-text-fg-muted disabled:ax-cursor-not-allowed disabled:ax-opacity-50';
 

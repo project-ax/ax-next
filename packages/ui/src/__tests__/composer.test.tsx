@@ -1,4 +1,8 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import postcss from 'postcss';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createRef, useState } from 'react';
 import type { ComponentProps } from 'react';
@@ -33,6 +37,21 @@ const fileInput = (button: HTMLElement): HTMLInputElement => {
   if (!(el instanceof HTMLInputElement)) throw new Error('no file input beside the button');
   return el;
 };
+const uiCss = postcss.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../ui.css'), 'utf8'));
+// The declarations of one rule in ui.css, and the media query it sits in ('' at the top level).
+function cssRule(selector: string): { media: string; decls: Record<string, string> } | undefined {
+  let found: { media: string; decls: Record<string, string> } | undefined;
+  uiCss.walkRules((r) => {
+    if (r.selector !== selector) return;
+    const decls: Record<string, string> = {};
+    r.walkDecls((d) => {
+      decls[d.prop] = d.value;
+    });
+    const parent = r.parent;
+    found = { media: parent?.type === 'atrule' ? (parent as postcss.AtRule).params : '', decls };
+  });
+  return found;
+}
 const before = (a: Node, b: Node): boolean => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 
 describe('Composer', () => {
@@ -527,6 +546,24 @@ describe('Composer', () => {
     expect(cls).toContain('md:ax-max-h-composer');
     // The unprefixed desktop cap would override the phone one below md.
     expect(cls).not.toContain('ax-max-h-composer');
+  });
+
+  it('its text is 16px below md, so focusing it never zooms the page in iOS Safari, and body size from md', () => {
+    renderComposer();
+    const cls = Array.from(textbox().classList);
+    expect(cls).toContain('ax-text-body-touch');
+    // The body role would set 15px below md too.
+    expect(cls).not.toContain('ax-text-body');
+    // One class, one rule, no @media in ui.css: the size is a theme variable that changes at md (theme-css.test). A
+    // ui.css @media font-size rule would lose to a text class composites.css re-emits (channel-web composites-css.test).
+    expect(cssRule('.ax-text-body-touch')).toEqual({
+      media: '',
+      decls: {
+        'font-size': 'var(--ax-text-body-touch-size)',
+        'line-height': 'var(--ax-text-body-line)',
+        'font-weight': 'var(--ax-text-body-weight)',
+      },
+    });
   });
 
   it('the return key on a phone keyboard reads "send"', () => {

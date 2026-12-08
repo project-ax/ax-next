@@ -1,5 +1,6 @@
 import {
-  accent, action, bg, brand, ease, elevation, font, fg, line, motion, radius, space, status, text, width,
+  accent, action, bg, breakpoint, brand, ease, elevation, fieldTextTouch, font, fg, line, motion, radius, space, status, text,
+  width,
 } from './tokens.js';
 
 type Theme = 'light' | 'dark';
@@ -34,6 +35,7 @@ export function renderThemeCss(): string {
     plain.push([`text-${role}-size`, r.size], [`text-${role}-line`, r.line], [`text-${role}-weight`, String(r.weight)]);
     plain.push([`text-${role}-font`, `var(--ax-font-${r.font})`]);
   }
+  plain.push(['text-body-touch-size', fieldTextTouch]);
   plain.push(['font-sans', font.sans], ['font-mono', font.mono]);
 
   // Every timed motion token drops to 0ms for people who ask for less motion.
@@ -59,6 +61,13 @@ export function renderThemeCss(): string {
     ":root[data-theme='dark'] {",
     '  color-scheme: dark;',
     decls(colors('dark'), '  '),
+    '}',
+    '',
+    // From md a text field's text is the body size (16px below md keeps iOS Safari from zooming on focus).
+    `@media (min-width: ${breakpoint.md}) {`,
+    '  :root {',
+    decls([['text-body-touch-size', 'var(--ax-text-body-size)']], '    '),
+    '  }',
     '}',
     '',
     // Last, so it wins over the same-specificity :root declarations above.

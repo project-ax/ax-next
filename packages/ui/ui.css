@@ -706,6 +706,11 @@
     line-height: var(--ax-text-body-strong-line);
     font-weight: var(--ax-text-body-strong-weight)
 }
+.ax-text-body-touch {
+    font-size: var(--ax-text-body-touch-size);
+    line-height: var(--ax-text-body-line);
+    font-weight: var(--ax-text-body-weight)
+}
 .ax-text-caption {
     font-size: var(--ax-text-caption-size);
     line-height: var(--ax-text-caption-line);

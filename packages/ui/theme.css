@@ -97,6 +97,7 @@
   --ax-text-code-line: 20px;
   --ax-text-code-weight: 400;
   --ax-text-code-font: var(--ax-font-mono);
+  --ax-text-body-touch-size: 16px;
   --ax-font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --ax-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -189,6 +190,12 @@
   --ax-elevation-flat: none;
   --ax-elevation-raised: 0 7px 18px hsl(0 0% 0% / 0.22);
   --ax-elevation-overlay: 0 12px 40px -8px hsl(0 0% 0% / 0.5), 0 2px 6px hsl(0 0% 0% / 0.22);
+}
+
+@media (min-width: 768px) {
+  :root {
+    --ax-text-body-touch-size: var(--ax-text-body-size);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
