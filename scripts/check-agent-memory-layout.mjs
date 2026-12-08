@@ -78,7 +78,7 @@ try {
       const learnedToggle = page.getByRole('button', { name: /^Learned in this chat/ });
       if (await learnedToggle.getAttribute('aria-expanded') === 'false') await learnedToggle.click();
       await page.getByRole('button', { name: /^from your message/i }).click();
-      await page.locator('[data-memory-source="flash"]').waitFor({ state: 'attached' });
+      await page.locator('[data-highlight="flash"]').waitFor({ state: 'attached' });
       await page.screenshot({ path: `/tmp/ax-autoship-restyle/TASK-890/rail-${width}.png` });
       console.log(`${width}px: Memory manager, rail labels, pinned facts and source jump pass`);
     } finally { await context.close(); }

@@ -73,7 +73,7 @@ export function MemoryUsedChip({ used, agentId }: { used: MemoryUsed; agentId: s
     <Collapsible
       ref={rootRef}
       data-testid="workspace-memory-used"
-      className="mt-3 max-w-[600px] overflow-hidden rounded-lg border border-border"
+      className="max-w-[600px] overflow-hidden rounded-lg border border-border"
     >
       {receipt.announcer}
       <CollapsibleTrigger

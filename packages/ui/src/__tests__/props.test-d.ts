@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -934,5 +934,84 @@ describe('field props', () => {
       },
     ];
     void [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, cOk];
+  });
+  it('Thread has no styling knobs or ref, needs a label, both keys and its children, and takes an id and a footer', () => {
+    type P = Parameters<typeof Thread>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P>().not.toHaveProperty('ref');
+    const base = { label: 'Conversation with Quill', conversationKey: 'c1', contentKey: '1', children: createElement('p', null, 'hi') };
+    // @ts-expect-error className is not a prop
+    const t1: P = { ...base, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const t2: P = { ...base, style: {} };
+    // @ts-expect-error as is not a prop
+    const t3: P = { ...base, as: 'section' };
+    // @ts-expect-error the region is named: label is required
+    const t4: P = { conversationKey: 'c1', contentKey: '1', children: 'hi' };
+    // @ts-expect-error which conversation is on screen is required
+    const t5: P = { label: 'Conversation with Quill', contentKey: '1', children: 'hi' };
+    // @ts-expect-error the growth signal is required
+    const t6: P = { label: 'Conversation with Quill', conversationKey: 'c1', children: 'hi' };
+    // @ts-expect-error the growth key is a string built from what was drawn, not a count
+    const t7: P = { ...base, contentKey: 3 };
+    // @ts-expect-error a thread holds its messages: children are required
+    const t8: P = { label: 'Conversation with Quill', conversationKey: 'c1', contentKey: '1' };
+    // @ts-expect-error nothing reaches into the region: no ref
+    const t9: P = { ...base, ref: createRef<HTMLDivElement>() };
+    // @ts-expect-error no attribute passthrough: data-thread is the component's own marker
+    const t10: P = { ...base, 'data-consent-region': '' };
+    // @ts-expect-error centered is a switch
+    const t11: P = { ...base, centered: 'yes' };
+    const tOk: P[] = [
+      base,
+      { ...base, id: 'agent-conversation-a-quill', centered: true, footer: createElement('p', null, 'composer') },
+      { ...base, id: undefined, centered: undefined, footer: undefined },
+    ];
+    void [t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, tOk];
+  });
+  it('Message is a person’s text or an agent’s turn, with no styling knobs, ref or markup input', () => {
+    type P = Parameters<typeof Message>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P>().not.toHaveProperty('ref');
+    const reply = createElement('p', null, 'Done.');
+    // @ts-expect-error className is not a prop
+    const m1: P = { from: 'person', text: 'hi', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const m2: P = { from: 'agent', author: 'Quill', children: reply, style: {} };
+    // @ts-expect-error as is not a prop
+    const m3: P = { from: 'person', text: 'hi', as: 'li' };
+    // @ts-expect-error a person's words are a string, never markup or an element
+    const m4: P = { from: 'person', text: reply };
+    // @ts-expect-error a person's message has no children: its words are `text`
+    const m5: P = { from: 'person', text: 'hi', children: reply };
+    // @ts-expect-error a person's message has no author or clock
+    const m6: P = { from: 'person', text: 'hi', author: 'Ana', time: '2026-12-08T09:00:00Z' };
+    // @ts-expect-error a person's message needs its text (empty for a file-only turn)
+    const m7: P = { from: 'person', attachments: reply };
+    // @ts-expect-error an agent's turn needs its author (the avatar)
+    const m8: P = { from: 'agent', children: reply };
+    // @ts-expect-error an agent's turn holds its content: children are required
+    const m9: P = { from: 'agent', author: 'Quill' };
+    // @ts-expect-error an agent's turn has no text prop: its content is a slot
+    const m10: P = { from: 'agent', author: 'Quill', text: 'hi', children: reply };
+    // @ts-expect-error the clock takes the instant as a string
+    const m11: P = { from: 'agent', author: 'Quill', time: new Date(), children: reply };
+    // @ts-expect-error from is 'person' or 'agent'
+    const m12: P = { from: 'system', text: 'hi' };
+    // @ts-expect-error no attribute passthrough: callers wrap a turn (TurnAnchor) for ids
+    const m13: P = { from: 'person', text: 'hi', 'data-turn-id': 't1' };
+    const mOk: P[] = [
+      { from: 'person', text: 'hi' },
+      { from: 'person', text: '', attachments: [reply] },
+      { from: 'person', text: 'hi', attachments: undefined },
+      { from: 'agent', author: 'Quill', children: reply },
+      { from: 'agent', author: 'Quill', time: '2026-12-08T09:00:00Z', children: reply },
+      { from: 'agent', author: 'Quill', time: undefined, children: [reply, 'more'] },
+    ];
+    void [m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, mOk];
   });
 });

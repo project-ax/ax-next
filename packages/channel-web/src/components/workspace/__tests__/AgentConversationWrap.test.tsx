@@ -34,6 +34,12 @@
  * the whole string as readable text rather than a `title=` (TASK-436's
  * distinction: a `title` is the remedy for a CSS CLAMP, and this bubble clamps
  * nothing once it wraps).
+ *
+ * S7-4: the bubble is the package `Message` (`from="person"`), so the classes
+ * asserted are its preset ones — the cap `ax-max-w-bubble` (80%), the escape
+ * `ax-break-words`, the line breaks `ax-whitespace-pre-wrap`. The package's
+ * own `message.test.tsx` pins the same three on the same box, and its
+ * `long-word-phone` story measures the wrap in a real browser at 390px.
  */
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -132,8 +138,8 @@ describe('the user bubble lets long text wrap', () => {
     // ONE box: a cap without an escape is this bug, and an escape on some
     // other box is a fix aimed at the wrong place. Both are asserted of the
     // element resolved by its text, so neither restates how it was found.
-    expect(el.className).toMatch(/(^|\s)max-w-/);
-    expect(el.className).toContain('break-words');
+    expect(el.className).toMatch(/(^|\s)ax-max-w-/);
+    expect(el.className).toContain('ax-break-words');
 
     // And NOT the escape's evil twin. `break-all` breaks every line at the
     // box edge, including ordinary prose mid-word, which would be a new bug
@@ -164,7 +170,7 @@ describe('the user bubble lets long text wrap', () => {
   it('wraps the caption on a turn that also carries a file', () => {
     /*
       The turn with TWO capped boxes. The attachment strip above the bubble is
-      `max-w-[80%]` as well and its chip carries the filename as text, so this
+      capped at the bubble's 80% as well and its chip carries the filename as text, so this
       is the case that tells the bubble apart from a lookalike — and the case a
       helper keyed on the cap alone would have failed on rather than resolved.
     */
@@ -185,7 +191,7 @@ describe('the user bubble lets long text wrap', () => {
     );
 
     expect(screen.getByTitle('notes.txt')).toBeInTheDocument();
-    expect(bubble(text).className).toContain('break-words');
+    expect(bubble(text).className).toContain('ax-break-words');
   });
 });
 
@@ -263,6 +269,6 @@ describe('the composer keeps the person\'s lines', () => {
     const el = bubble(text);
     expect(el.textContent).toBe(text);
     // A text node keeps its "\n"; only pre-wrap draws it as a line break.
-    expect(el.className).toContain('whitespace-pre-wrap');
+    expect(el.className).toContain('ax-whitespace-pre-wrap');
   });
 });

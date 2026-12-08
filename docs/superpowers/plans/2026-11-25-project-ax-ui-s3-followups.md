@@ -53,7 +53,7 @@ Gaps in `ListRow` and friends that S4 found but did not fill. None loses functio
 - **`HeadingLevelContext` is not public.** Three raw `h1`/`h3` in channel-web wait on it.
 - **`Timeline` has no non-entry item slot.** `TaskUpdates`' fold needs a raw `<li>`.
 - ~~**`BundleFileView`'s selectable file list**~~ Closed in S5a-2: it had no caller, so it was deleted with its test.
-- **Frozen raw `ul`/`li`/`dl`/`time` outside chat.** Widening `no-raw-elements` froze them in admin, settings and workspace files that S5/S6 will migrate, plus chat and markdown (S7). The ratchet only lets those counts fall. Markdown's are gone since S7-1 (the package `Markdown`); chat's stay until S7-4 and S7b.
+- **Frozen raw `ul`/`li`/`dl`/`time` outside chat.** Widening `no-raw-elements` froze them in admin, settings and workspace files that S5/S6 will migrate, plus chat and markdown (S7). The ratchet only lets those counts fall. Markdown's are gone since S7-1 (the package `Markdown`); since S7-4 chat's sit only in Activity and the consent blocks (S7b).
 - **CLOSED in S6a-2: `PeoplePicker` is the package `Combobox`.** Original note: **`PeoplePicker` stays a shadcn `Command` popup.** It arrived from main (agent sharing, #1266) during the S4 rebase. It is a search combobox with a listbox of options, not rows, so `List`/`ListRow` is the wrong fit; it moves to the package `Combobox` in S6a. It has no raw elements, so nothing was frozen for it. Its neighbours from the same PR, the owner rows in `AgentOwners` and the chosen-people rows in `AudienceDialog`, were rows and now use `List`/`ListRow`.
 
 From the S4 before/after walk on kind (report kept locally; it holds dev data). Three regressions it found were fixed in the S4 PRs: a clock a week old dropping its time of day, the rail's Today name not starting with its visible text, and routine runs showing the raw trigger value. These are left:
@@ -97,7 +97,7 @@ What the composites escape hatch leaves open.
 - **`__tests__/tester.js` duplicates `rules.test.js`'s RuleTester wiring** in `eslint-plugin-ui`. Share one (T2-d).
 - **`lib/composites.js` has no direct tests.** `isCompositesFile` and `importsFromComposites` are exercised only through three rule suites. Add unit tests (Windows separators, `@/composites` alone, relative paths without a directory).
 - **`composites-only-preset` reports a bad class in a const once, at its initializer**, because it walks each binding once per file. A disable comment has to sit at the initializer, not the use. Say so in the rule's doc comment (T3-b).
-- **The assistant-ui runtime sweep in `no-fixtures.test.ts` walks only `COMPONENTS_DIR`.** Add `src/composites/` when S7 moves chat composites there (T7-a).
+- **CLOSED in S7-4:** **The assistant-ui runtime sweep in `no-fixtures.test.ts` walks only `COMPONENTS_DIR`.** Add `src/composites/` when S7 moves chat composites there (T7-a).
 
 ## S5a follow-ups
 
@@ -183,3 +183,11 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **"Loading visual" may be announced twice** while a visual loads: first by VisualFrame's `AsyncState`, then by Frame's loading overlay once the frame mounts.
 - **The read-only Slack thread note's Stop still renames itself "Stopping" and disables;** move it onto the busy pattern Composer uses (name stays "Stop", `aria-busy`, a second press ignored, focus kept).
 - **`TextField` and `TextArea` still use 15px text below md**, so focusing one on an iPhone zooms the page (iOS Safari zooms into any focused field under 16px; we keep `maximum-scale` off so people can still zoom). S7-3 gave `Composer` `ax-text-body-touch` (16px below md, body from md, through a theme variable). For the two fields it is one class swap each, but not a free one: their phone stories (`Long label`) and every phone-width settings form change look, so it wants its own screenshot update and a walk.
+- **Chat leftovers for S7b and S8.** Still raw after S7-4: the status shimmer row, Activity (the step list), the grants region, the composer announcers and notes, `.ax-brand` (S8), the welcome hero (above), and `Chart` (no caller yet).
+- **A jump to a turn while a reply streams is pulled back to the end** by the next chunk (the stick-to-bottom pin). Same before S7-4. Let a deliberate jump drop the stick.
+- **The composer growing hides the newest lines** of a reader stuck to the end, until the next growth: `Thread` observes its content column, not the region. Same before S7-4. Observe the region too.
+- **Very fast streaming can undo a small wheel-up** inside the 64px slack (Chrome). Same before S7-4.
+- **The accessibility contract calls the thread region focusable "for keyboard scrolling"**, but with `tabIndex=-1` it is reached by click or by code only (same as before). Reword the contract row, or make it a Tab stop by design.
+- **`scripts/check-agent-memory-layout.mjs` fails at 390px**: it waits for an "Agent details" button and Chats/Files/Activity tabs that #1125 replaced with the side-panel toggles. Its memory-manager half passes.
+- **`cascadeHazards` (composites-css.test) only checks ui.css rules inside `@media` and never pairs logical with physical properties**, so a composite re-emitting `.ax-px-sm`/`.ax-rounded-lg` after ui.css could override a non-media `.ax-pl-*`/`.ax-rounded-*` on the same element. Nothing does today; extend the check before S7b adds composites.
+- **`TurnAnchor`'s `highlight:ax-ring-1` depends on index.css's legacy `@tailwind base` (S8 risk).** The composites build emits utilities only, so the ring's `box-shadow` reads `--tw-ring-inset`, `--tw-ring-offset-width` and `--tw-ring-offset-color` defaults that only the legacy base layer emits (Tailwind 3.4 emits them regardless of whether a ring class is in use). S8 replaces that layer: give the preset its own ring utility with `var()` fallbacks, as `filterUtilities` does for invert, or the highlight's edge vanishes silently (the fill stays).

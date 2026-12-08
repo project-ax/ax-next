@@ -62,9 +62,16 @@
 .ax-m-none {
     margin: var(--ax-space-none)
 }
+.ax-mx-auto {
+    margin-left: auto;
+    margin-right: auto
+}
 .ax-my-xs {
     margin-top: var(--ax-space-xs);
     margin-bottom: var(--ax-space-xs)
+}
+.ax-mb-auto {
+    margin-bottom: auto
 }
 .ax-mb-md {
     margin-bottom: var(--ax-space-md)
@@ -80,6 +87,9 @@
 }
 .ax-ms-auto {
     margin-inline-start: auto
+}
+.ax-mt-auto {
+    margin-top: auto
 }
 .ax-mt-lg {
     margin-top: var(--ax-space-lg)
@@ -243,6 +253,9 @@
 .ax-min-w-trigger {
     min-width: var(--radix-dropdown-menu-trigger-width)
 }
+.ax-max-w-bubble {
+    max-width: 80%
+}
 .ax-max-w-file-chip {
     max-width: min(100%, 280px)
 }
@@ -254,6 +267,9 @@
 }
 .ax-max-w-narrow {
     max-width: var(--ax-width-narrow)
+}
+.ax-max-w-wide {
+    max-width: var(--ax-width-wide)
 }
 .ax-flex-1 {
     flex: 1 1 0%
@@ -590,6 +606,10 @@
     padding-left: var(--ax-space-sm);
     padding-right: var(--ax-space-sm)
 }
+.ax-px-xl {
+    padding-left: var(--ax-space-xl);
+    padding-right: var(--ax-space-xl)
+}
 .ax-px-xs {
     padding-left: var(--ax-space-xs);
     padding-right: var(--ax-space-xs)
@@ -606,9 +626,16 @@
     padding-top: var(--ax-space-sm);
     padding-bottom: var(--ax-space-sm)
 }
+.ax-py-xl {
+    padding-top: var(--ax-space-xl);
+    padding-bottom: var(--ax-space-xl)
+}
 .ax-py-xs {
     padding-top: var(--ax-space-xs);
     padding-bottom: var(--ax-space-xs)
+}
+.ax-pb-lg {
+    padding-bottom: var(--ax-space-lg)
 }
 .ax-pb-md {
     padding-bottom: var(--ax-space-md)

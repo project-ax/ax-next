@@ -305,3 +305,26 @@ describe('one event, two tabs', () => {
     expect(Object.keys(past).sort()).toEqual(['id', 'lastActivityAt', 'title']);
   });
 });
+
+/*
+  TASK-435 — a reply still streaming has no committed instant yet (`at` is '',
+  see `ThreadMessage`), so it draws no clock at all: not a placeholder, and not
+  an empty row under the words. Once the turn lands it gets its one clock. The
+  package `Message` decides on the `time` it is handed; this pins that the
+  conversation hands it the turn's own `at`, on the turn's own row.
+*/
+describe('the clock of a reply still streaming', () => {
+  it('is not drawn until the turn has landed, and then there is one, on that turn', () => {
+    const streaming: ThreadMessage = { kind: 'agent', id: 't2', text: REPLY, at: '' };
+    const turn = (container: HTMLElement): Element | undefined =>
+      [...container.querySelectorAll('[data-turn-id]')].find((el) => el.getAttribute('data-turn-id') === 't2');
+
+    const { container, rerender } = render(<AgentConversation {...conversationProps([streaming])} />);
+    expect(turn(container)?.textContent).toContain(REPLY);
+    expect(container.querySelector('time')).toBeNull();
+
+    rerender(<AgentConversation {...conversationProps([{ ...streaming, at: INSTANT }])} />);
+    expect(container.querySelectorAll('time')).toHaveLength(1);
+    expect(turn(container)?.querySelectorAll('time')).toHaveLength(1);
+  });
+});

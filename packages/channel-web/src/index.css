@@ -56,7 +56,6 @@
     --primary: var(--ax-accent);
     --primary-soft: var(--ax-accent-soft);
     --accent: var(--ax-accent-soft);
-    --bubble: var(--ax-accent-soft);
     --primary-hover: var(--ax-accent-hover);
     --primary-foreground: var(--ax-accent-fg);
     --action: var(--ax-action);

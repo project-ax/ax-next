@@ -6,11 +6,18 @@
  * route it was on, which can be ANOTHER agent's conversation. These tests pin
  * that the restore waits for the new one rather than taking the first region
  * it sees, and that an id that is not a plain token still selects correctly.
+ *
+ * The conversation region is the package `Thread` (S7-4): a `data-thread`
+ * element whose `id` is `agentConversationId(agentId)`. `region()` builds that
+ * shape; `consent-focus.test.tsx` and `new-agent-return-focus.test.tsx` render
+ * the real one.
  */
 import { afterEach, describe, expect, it } from 'vitest';
+import { THREAD_ATTR } from '../consent-focus';
 import {
-  AGENT_CONVERSATION_ATTR,
   AGENT_LOADING_ATTR,
+  agentConversationId,
+  agentConversationTarget,
   focusNewAgentViewWhenReady,
   refocusNewAgentViewWhenReady,
 } from '../new-agent-return-focus';
@@ -18,7 +25,8 @@ import {
 function region(agentId: string): HTMLElement {
   const el = document.createElement('div');
   el.tabIndex = -1;
-  el.setAttribute(AGENT_CONVERSATION_ATTR, agentId);
+  el.setAttribute(THREAD_ATTR, '');
+  el.id = agentConversationId(agentId);
   return el;
 }
 
@@ -35,6 +43,27 @@ const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 afterEach(() => {
   document.body.innerHTML = '';
   (document.activeElement as HTMLElement | null)?.blur?.();
+});
+
+describe('agentConversationTarget (TASK-533, S7-4)', () => {
+  it('finds the agent\'s conversation by its id, and passes over another agent\'s mounted thread', () => {
+    const other = region('a1');
+    const created = region('a2');
+    document.body.append(other, created);
+
+    expect(agentConversationTarget('a2')(document)).toBe(created);
+    expect(agentConversationTarget('a1')(document)).toBe(other);
+    expect(agentConversationTarget('a3')(document)).toBeNull();
+  });
+
+  it('takes only a thread: another element that happens to carry the id is not the conversation', () => {
+    const impostor = document.createElement('div');
+    impostor.tabIndex = -1;
+    impostor.id = agentConversationId('a2');
+    document.body.append(impostor);
+
+    expect(agentConversationTarget('a2')(document)).toBeNull();
+  });
 });
 
 describe('focusNewAgentViewWhenReady (TASK-533)', () => {

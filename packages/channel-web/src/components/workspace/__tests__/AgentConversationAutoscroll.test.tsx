@@ -20,13 +20,19 @@
  * `scrollTop === 471` passes just as well for a component that scrolls to a
  * coincidentally-correct wrong place.
  *
- * THE HALF A NAIVE FIX BREAKS is the last two tests. "Always scroll to the
- * bottom" satisfies every assertion above them and is a WORSE bug than the one
- * being fixed: it makes reading back through a streaming conversation
- * impossible, because each token yanks the reader forward again.
+ * THE HALF A NAIVE FIX BREAKS is every test that leaves a reader where they
+ * are. "Always scroll to the bottom" satisfies every other assertion here and
+ * is a WORSE bug than the one being fixed: it makes reading back through a
+ * streaming conversation impossible, because each token yanks the reader
+ * forward again.
+ *
+ * S7-4: the scroller is the package `Thread`, and the rule moved into it with
+ * its own suite (`packages/ui/src/__tests__/thread.test.tsx`). These stay as
+ * the CALLER's pins: that this conversation names the region, builds the
+ * growth key from what it draws, and hands its conversation key through.
  */
 import type { ComponentProps } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { AgentConversation } from '../AgentConversation';
 import type { ThreadMessage, WorkspaceAgent } from '@/lib/workspace-api';
@@ -138,6 +144,45 @@ function viewport(
   };
 }
 
+/**
+ * The same three numbers, in place BEFORE the first commit: on the prototype,
+ * for the region only (found by its role), so the mount's own pin already sees
+ * a thread taller than its pane. `viewport()` can only stub an element that
+ * exists, which is after the mount has pinned against jsdom's zeros. (The
+ * package's suite has the same helper.)
+ */
+function layoutBeforeMount(init: { contentHeight: number; foldHeight: number }) {
+  const tops = new WeakMap<HTMLElement, number>();
+  const isRegion = (el: HTMLElement): boolean => el.getAttribute('role') === 'region';
+  Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return isRegion(this) ? init.contentHeight : 0;
+    },
+  });
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return isRegion(this) ? init.foldHeight : 0;
+    },
+  });
+  Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return tops.get(this) ?? 0;
+    },
+    set(this: HTMLElement, v: number) {
+      tops.set(this, v);
+    },
+  });
+}
+
+afterEach(() => {
+  for (const key of ['scrollHeight', 'clientHeight', 'scrollTop'] as const) {
+    delete (HTMLElement.prototype as Partial<Record<typeof key, number>>)[key];
+  }
+});
+
 /** The acceptance sentence: the end of the content is inside the pane. */
 const newestIsVisible = (el: HTMLElement): boolean =>
   el.scrollTop + el.clientHeight >= el.scrollHeight;
@@ -184,6 +229,16 @@ function observableResize() {
 }
 
 describe('the agent conversation follows the newest line', () => {
+  it('opens at the newest line: a long history, read back on a reload', () => {
+    // Taller than the pane from the very first commit, so only the mount's own
+    // pin can put the newest line on screen: nothing grows after it.
+    layoutBeforeMount({ contentHeight: 2_000, foldHeight: FOLD_PX });
+    render(conversation({ thread: [asked, replied('deploy finished')] }));
+
+    expect(newestIsVisible(scroller())).toBe(true);
+    expect(scroller().scrollTop).toBe(2_000 - FOLD_PX);
+  });
+
   it('after a send, the reply is inside the viewport rather than below the fold', () => {
     const { rerender } = render(conversation({ thread: [asked] }));
     const pane = viewport(scroller(), {
@@ -285,6 +340,37 @@ describe('the agent conversation follows the newest line', () => {
     }
 
     expect(newestIsVisible(scroller())).toBe(false);
+  });
+
+  it('leaves a reader who scrolled up where they are when they send, too', () => {
+    /*
+      Sending is not one of the two things that re-arm the stick (the reader
+      scrolling back to the end, and opening another conversation). Someone who
+      scrolled up to quote an earlier line and sends from there stays at that
+      line while their turn and the reply land below it.
+    */
+    const onSend = vi.fn();
+    const { rerender } = render(conversation({ thread: [asked], onSend }));
+    const pane = viewport(scroller(), {
+      contentHeight: 2_000,
+      foldHeight: FOLD_PX,
+    });
+
+    pane.readerScrollsTo(0);
+
+    const box = screen.getByRole('textbox', { name: 'Message Quill' });
+    fireEvent.change(box, { target: { value: 'and the docs too' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(onSend).toHaveBeenCalledWith('and the docs too');
+
+    // The caller draws the sent turn (`AgentView` appends it), then the reply.
+    const sent: ThreadMessage = { kind: 'user', id: 'pending-user', text: 'and the docs too' };
+    pane.grow(120);
+    rerender(conversation({ thread: [asked, sent], onSend }));
+    expect(pane.scrollTop).toBe(0);
+    pane.grow(120);
+    rerender(conversation({ thread: [asked, sent, replied('on it')], onSend }));
+    expect(pane.scrollTop).toBe(0);
   });
 
   it('picks the thread back up once the reader scrolls back to the end', () => {

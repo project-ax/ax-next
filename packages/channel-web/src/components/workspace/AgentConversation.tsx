@@ -10,7 +10,7 @@
  * it with this component, read-only. That is why `agent` is only an id and a
  * name.
  */
-import { MEMORY_SOURCE_CLASS, TURN_ID_ATTR, TURN_IDS_ATTR } from '@/lib/thread-jump';
+import { TurnAnchor } from '@/composites/TurnAnchor';
 import { groupReplies, liveNote, type ActivityEntry, type ReplyGroup } from '@/lib/reply-groups';
 import {
   Fragment,
@@ -33,7 +33,7 @@ import {
   Square,
   type LucideIcon,
 } from 'lucide-react';
-import { Avatar, AsyncState, Composer, EmptyState, fileIcon, formatTimestamp, Image, Inline, List, Markdown, Notice, Stack, Timestamp } from '@project-ax/ui';
+import { Avatar, AsyncState, Composer, CustomSection, EmptyState, fileIcon, Image, Inline, List, Markdown, Message, Notice, Stack, Thread } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
@@ -54,7 +54,6 @@ import { readNoticeTone } from '@/lib/read-register';
 import { askOwnerInstead, turnErrorText } from '@/lib/turn-error-labels';
 import { canManageAgent } from '@/lib/agent-sharing';
 import { getDraft, setDraft as saveDraft } from '@/lib/workspace-draft-store';
-import { useStickToBottom } from '@/lib/use-stick-to-bottom';
 import {
   composerSendBlock,
   useWorkspaceAttachments,
@@ -71,7 +70,6 @@ import type {
 import type { WorkspaceGrant } from '@/lib/workspace-grant-store';
 import type { GrantResume } from '@/lib/workspace-resume';
 import {
-  CONSENT_REGION_ATTR,
   RESOLUTION_FOCUS_RING,
   returnFocusToConsentRegion,
 } from '@/lib/consent-focus';
@@ -86,13 +84,12 @@ import {
 import { ArtifactCard } from './ArtifactCard';
 import { isFileDownloadLink } from '@/lib/file-download-links';
 import { WorkspaceAttachmentChip } from './WorkspaceAttachmentChip';
-import { CHAT_CONTENT_CLASS } from '@/lib/chat-layout';
 import { AxDesignMark } from '@/components/AxDesignMark';
 import { ATTACHMENT_ACCEPT } from '@/lib/attachment-upload';
 import pearlOrb from '@/assets/design/pearl-orb.svg';
 import { AttachmentChip } from '@/components/AttachmentChip';
 import { GeneratedFileChip } from './GeneratedFileChip';
-import { AGENT_CONVERSATION_ATTR } from '@/lib/new-agent-return-focus';
+import { agentConversationId } from '@/lib/new-agent-return-focus';
 
 /*
   LAZY on purpose. The frame carries ~355 KB of vendored strings (chart.js,
@@ -346,13 +343,14 @@ interface Props {
    * WHICH conversation the `thread` above is (TASK-418) — scroll position is
    * meaningless across a change of it.
    *
-   * This component is mounted ONCE and un-keyed: `AgentView` swaps `thread`
-   * between the live conversation and a read-only past excerpt under it (the
-   * same fact `closeFind` below has to account for). The scroller is therefore
-   * the same DOM element across that swap, and a raw `scrollTop` from the
-   * previous conversation carried onto a different one lands wherever it
-   * happens to land. Changing this lands the new conversation on its newest
-   * line instead.
+   * This component is mounted ONCE per agent and un-keyed: `AgentView` swaps
+   * `thread` under it when the person opens another chat from the sidebar or
+   * starts a new one (`switchTo`, `startNewChat`), and only an agent switch
+   * remounts it (`AgentView` is keyed by agent). The `Thread` scroller is
+   * therefore the same DOM element across a chat swap, and a raw `scrollTop`
+   * from the previous conversation carried onto a different one lands wherever
+   * it happens to land. Changing this lands the new conversation on its newest
+   * line instead (it is `Thread`'s `conversationKey`).
    *
    * OPTIONAL, and the default is not a guess: absent means "the thread on
    * screen is one continuous conversation", which is true of every caller that
@@ -462,7 +460,7 @@ export function AgentConversation({
     `decisions` is the GLOBAL queue (every agent), so `decisions.some(...)`
     alone would quiet this composer over somebody else's waiting approval —
     the false hold the review caught. The thread's own approval pointers are
-    the scope: this is the same linkage the `Message` renderer below uses to
+    the scope: this is the same linkage the `ThreadRow` renderer below uses to
     draw each card, so the hold and the card can never disagree about which
     thread a decision belongs to. No focus moves anywhere; the polite
     announcer below says the one stable sentence.
@@ -562,11 +560,6 @@ export function AgentConversation({
     else (noteNewChatRef.current ?? noteRef.current)?.focus();
   }, [busy]);
 
-  const scrollRef = useRef<HTMLDivElement>(null);
-  // The column inside the scroller — the box whose height IS the transcript's.
-  // See `useStickToBottom`, which observes it for growth React cannot predict.
-  const contentRef = useRef<HTMLDivElement>(null);
-
   /*
     TASK-418 — the transcript follows the newest line.
 
@@ -575,9 +568,10 @@ export function AgentConversation({
     off-screen, which reads to a person as "the agent didn't respond".
 
     THE RULE: stick to the bottom only when the reader was already at (or within
-    a line of) it — `useStickToBottom` owns it and explains why. Someone who has
-    scrolled up to read earlier history is left exactly where they are, because
-    dragging them back down on every streamed token is the worse bug.
+    a line of) it — the package `Thread` owns it and explains why (its
+    `internal/stick-to-bottom.ts`). Someone who has scrolled up to read earlier
+    history is left exactly where they are, because dragging them back down on
+    every streamed token is the worse bug.
 
     `contentKey` is the growth signal, and it is deliberately not `thread`
     itself: `AgentView` rebuilds `liveThread` (`[...detail.thread]` plus the
@@ -586,224 +580,31 @@ export function AgentConversation({
     streaming reply is one message whose text lengthens, so a length key would
     pin on the first token and let the rest run off the bottom.
 
-    `approvalRead` is in it because the alert at the foot of the scroller
+    `approvalRead` is in it because the alert at the foot of the transcript
     appears and disappears with it, and that is content growing too.
 
     NOT WRAPPED IN `useMemo`, deliberately. The dep would have to be `thread`,
     which is a fresh array every render, so the memo would never hit — it would
     only look like it did. The join is over string lengths, so it is cheap.
 
-    Everything that grows the scroller WITHOUT changing this string — an image
-    decoding, a font swapping, an approval card resolving — is the hook's
-    `ResizeObserver`'s job, which is why this key does not chase `decisions`.
+    Everything that grows the transcript WITHOUT changing this string — an image
+    decoding, a font swapping, an approval card resolving — is caught by
+    `Thread`'s own `ResizeObserver` on its column, which is why this key does
+    not chase `decisions`.
   */
   const contentKey = `${approvalRead}#${threadGrowthKey(thread)}`;
-  const onThreadScroll = useStickToBottom({
-    viewportRef: scrollRef,
-    contentRef,
-    contentKey,
-    conversationKey,
-  });
 
   const welcome = thread.length === 0 && !readOnly && !settling && !failureStripShown && grants.length === 0;
 
-  return (
-    <div className={cn("relative flex min-h-0 flex-1 flex-col", welcome && "overflow-y-auto [justify-content:safe_center]")}>
-      {/*
-        `tabIndex={-1}` makes the transcript focusable BY CODE without putting
-        it in the tab order — the standard landing spot when a control that had
-        focus is about to unmount (see the consent region below). The reader's next Tab then
-        continues from the conversation instead of from the top of the page.
-
-        It is NAMED and it is VISIBLE when focused, because being dropped
-        somewhere sensible in silence is still being dropped in silence. A bare
-        `tabIndex={-1}` div is `role="generic"`, where `aria-label` is ignored,
-        so the landing needs a real role to be announced at all — `region` plus
-        the agent's name says where you have arrived. And `outline-none` alone
-        would leave a sighted keyboard user with nothing to see, so the outline
-        is replaced rather than removed.
-
-        It is also the CONSENT REGION for the approval cards inside it
-        (TASK-536): a receipt that retires with focus still on it hands focus
-        here on the way out (`ThreadApproval`) instead of letting it fall to
-        `<body>`. The name stays true with no card in it.
-      */}
-      <div
-        ref={scrollRef}
-        onScroll={onThreadScroll}
-        tabIndex={-1}
-        {...{ [CONSENT_REGION_ATTR]: '' }}
-        role="region"
-        aria-label={`Conversation with ${agent.name}`}
-        // Where a finished create lands focus (TASK-533) — see
-        // `lib/new-agent-return-focus.ts`.
-        {...{ [AGENT_CONVERSATION_ATTR]: agent.id }}
-        className={cn("overflow-y-auto py-6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", welcome ? "shrink-0" : "flex-1")}
-      >
-        <div ref={contentRef} className={cn(CHAT_CONTENT_CLASS, "flex flex-col gap-[26px]")}>
-          {groupReplies(thread).map((item, i) => {
-            /*
-              A reply that ran tools arrives as several stored turns; it is
-              drawn as one — steps above, answer, then what it made. See
-              `lib/reply-groups.ts`.
-            */
-            if (item.kind === 'reply') {
-              return (
-                <AgentReply
-                  key={`${i}:${item.id}`}
-                  reply={item}
-                  agent={agent}
-                  conversationId={conversationId}
-                  fileRecheckKey={fileRecheckKey}
-                  {...(onOpenArtifact !== undefined ? { onOpenArtifact } : {})}
-                />
-              );
-            }
-            const m = item.message;
-            /*
-              Position AND id, not `m.id` alone: on a duplicate id React would
-              drop or duplicate a `Message`. Cost of the position-bearing key:
-              a remount whenever a
-              message moves. Turns only grow at the end, but the server appends
-              approval pointers AFTER every turn, so a new turn lands ABOVE an
-              open card — a remount that drops a focused card's focus. That is
-              why `AgentView.load` holds every pointer in its previous slot
-              (`keepAnsweredApprovals`, TASK-543). A compaction rewrite of the
-              head still remounts the tail.
-            */
-            return (
-            <Message
-              key={`${i}:${m.id}`}
-              m={m}
-              agent={agent}
-              conversationId={conversationId}
-              fileRecheckKey={fileRecheckKey}
-              {...(onOpenArtifact !== undefined ? { onOpenArtifact } : {})}
-              decisions={decisions}
-              onApprove={onApprove}
-              onDismiss={onDismiss}
-              onEdit={readOnly ? undefined : async (decisionId, body) => {
-                await onDismiss(decisionId);
-                const read = await workspaceApi.decision(decisionId);
-                if (read.decision.status !== 'dismissed') throw new Error('Draft was not cancelled');
-                onSend(`Please prepare a revised draft using this text. Ask me before sending it:\n\n${body}`);
-              }}
-              onUndo={onUndo}
-              {...(busyIds !== undefined ? { busyIds } : {})}
-              {...(notices !== undefined ? { notices } : {})}
-            />
-            );
-          })}
-
-          {/*
-            TASK-250 — a thread with no turns says so, but only where it can
-            say it honestly. This is where the messages would be, because that
-            is where the reader is looking for them.
-
-            `!readOnly` IS THE HONESTY GATE, not a style choice. `AgentView`
-            passes `readOnly={inSlack}` (TASK-1093): a Slack DM thread, which
-            takes its messages in Slack and has no composer here — the
-            read-only note sits in the composer's slot instead. The welcome
-            copy invites the reader to type below, so over a read-only thread
-            it would point at a box that is not there and contradict the note
-            that says to reply in Slack. A read-only thread with zero messages
-            therefore keeps rendering nothing but that note.
-
-            The live side has no matching hole: `AgentView` renders "Loading…"
-            while `detail` is null, so `liveThread` reaches zero length only
-            once the detail read has landed and come back with no turns. And a
-            zero-turn transcript can carry no approval pointer either — an
-            approval is raised during a turn — so this copy does not overlap
-            with the read notice below even when that read failed.
-
-            `grants.length === 0` IS THE SECOND HALF OF THAT SWEEP, and it is
-            not symmetry. The grants block below is gated on neither `readOnly`
-            nor the thread, and presence admits a row on agent id alone
-            (`grantBelongsInThread`) — no conversation id, no emptiness test
-            — while the store is seeded at mount from `GET /grants`, which is
-            how one raised while the workspace was closed arrives. So a grant
-            left open on a past conversation, or raised on a routine fire —
-            which this file's header says never appears in the thread at all —
-            lands here over an empty one. Without this condition the reader
-            gets "send something below, {name} picks it up from there"
-            directly above a card that is BLOCKING {name} until they answer
-            it: an invitation to start, over the thing actually waiting. The
-            grant card then speaks alone, which is what the read-only note
-            does over an empty Slack thread for the same reason.
-
-            No suggestions, no example prompts, nothing about what the agent
-            can do. It names where the reader is and what the box below is
-            for, and stops there.
-          */}
-          {welcome && (
-            <Stack gap="md" align="center">
-              <Image src={pearlOrb} alt="" size="lg" />
-              <EmptyState
-                title="Nothing here yet"
-                description={`This is where you and ${agent.name} talk. Send something below — ${agent.name} picks it up from there.`}
-              />
-            </Stack>
-          )}
-
-          {/*
-            The notice sits where the missing cards would have been — the foot
-            of the thread — because that is the spot the reader is about to
-            draw a conclusion from. A banner at the top would be answering a
-            question they have not asked yet.
-
-            The two states we cannot see through get one — `failed`, which is
-            ours to retry, and `expired`, which is the reader's to sign back
-            into. `ok` and `unavailable` get nothing, and `unavailable` is the
-            one worth spelling out: it means this deployment has no decisions
-            producer at all, so no decision can exist and a thread without
-            approval cards is COMPLETE, not short. A notice there would raise
-            doubt about a thread we can vouch for.
-          */}
-          {(approvalRead === 'failed' || approvalRead === 'expired') && (
-            /*
-              THE REGISTER FOLLOWS THE FACT, the same way it does on Today.
-              `destructive` is the red one and it says something has gone wrong,
-              which is true of a blip and untrue of a session that simply ran
-              out. And the offer follows the fact too: a blip is ours to retry,
-              an expired session is not retryable at all.
-
-              `readNoticeTone` owns the branch since TASK-290; behaviour here
-              is unchanged. No `retrying` is passed because there is no
-              automatic retry behind this read — `useDecisionQueue` never got
-              one — so the failure is terminal until the reader clicks.
-            */
-            <Notice
-              tone={readNoticeTone(approvalRead)}
-              {...(approvalRead === 'failed' ? { action: { label: 'Try again', onClick: onRetryApprovals } } : {})}
-            >
-              {approvalRead === 'expired' ? (
-                <Stack gap="sm" align="start">
-                  <span>{DECISION_SESSION_EXPIRED}</span>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      // Fire-and-forget, exactly as Today and the in-thread
-                      // card do it: on success it navigates away, and a
-                      // misconfigured provider throws with nowhere here to say
-                      // why. Caught so that is a console line, not an unhandled
-                      // rejection.
-                      void signInWithGoogle().catch((err: unknown) => {
-                        console.warn('[decisions] could not start sign-in', err);
-                      });
-                    }}
-                  >
-                    Sign in
-                  </Button>
-                </Stack>
-              ) : (
-                DECISION_THREAD_READ_FAILED
-              )}
-            </Notice>
-          )}
-        </div>
-      </div>
-
+  /*
+    Under the transcript and in its column (`Thread`'s footer), so none of it
+    scrolls away with what was said: the grants waiting on the reader, then the
+    composer, or the read-only note in the composer's slot. The column's width
+    and side padding, and the space under the composer, are the footer's own;
+    the wrappers below keep only the space between them.
+  */
+  const footer = (
+    <>
       {/*
         THE SECOND RENDER SITE (TASK-351). Above the composer, where chat put
         it, and OUT OF BAND: not a `ThreadMessage` variant and not a transcript
@@ -856,7 +657,7 @@ export function AgentConversation({
         className={RESOLUTION_FOCUS_RING}
       >
         {grants.length > 0 && (
-          <div className={cn(CHAT_CONTENT_CLASS, "pt-4")} data-testid="thread-grants">
+          <div className="pt-4" data-testid="thread-grants">
             <div className="max-h-[50vh] max-w-[720px] overflow-y-auto rounded-lg border border-border bg-card shadow-sm [scrollbar-gutter:stable]">
               <List label="Waiting on you in this chat">
                 {grants.map((g) => (
@@ -886,7 +687,7 @@ export function AgentConversation({
           not where it came from. Without this, replacing the composer quietly
           took away a control that worked.
         */
-        <div className={cn(CHAT_CONTENT_CLASS, "pb-6 pt-3.5")}>
+        <div className="pt-3.5">
           <NoteBox ref={noteRef} focusable className="max-w-[720px]">
             {/*
               The composer announcer's twin, for the composer's Stop that lives
@@ -938,7 +739,7 @@ export function AgentConversation({
         </div>
       )}
       {!readOnly && (
-        <div className={cn(CHAT_CONTENT_CLASS, "pb-6 pt-3.5")}>
+        <div className="pt-3.5">
           {attachments.length > 0 && (
             <div className="mb-2 flex max-w-[720px] flex-wrap gap-2">
               {attachments.map((a) => (
@@ -1030,7 +831,199 @@ export function AgentConversation({
           */}
         </div>
       )}
-    </div>
+    </>
+  );
+
+  return (
+    /*
+      The transcript is the package `Thread`: a scroll region named for the
+      agent, focusable BY CODE (`tabIndex={-1}`) without being a Tab stop — the
+      standard landing spot when a control that had focus is about to unmount —
+      and outlined when focused, so a sighted keyboard user sees where they
+      landed. The reader's next Tab then continues from the conversation
+      instead of from the top of the page. It follows the newest line (above).
+
+      Two focus hand-offs land on it:
+        - a finished create (TASK-533) finds it by its `id`
+          (`agentConversationId`, see `lib/new-agent-return-focus.ts`);
+        - it is the CONSENT REGION for the approval cards inside it (TASK-536):
+          a receipt that retires with focus still on it hands focus here on the
+          way out (`ThreadApproval`), found by the `data-thread` the package
+          renders on it (`lib/consent-focus.ts`). The name stays true with no
+          card in it.
+
+      `centered` is the welcome: the column, composer included, centres in the
+      pane, and starts at the top once it is taller than the pane.
+    */
+    <Thread
+      label={`Conversation with ${agent.name}`}
+      id={agentConversationId(agent.id)}
+      conversationKey={conversationKey}
+      contentKey={contentKey}
+      centered={welcome}
+      footer={footer}
+    >
+      {groupReplies(thread).map((item, i) => {
+        /*
+          A reply that ran tools arrives as several stored turns; it is
+          drawn as one — steps above, answer, then what it made. See
+          `lib/reply-groups.ts`.
+        */
+        if (item.kind === 'reply') {
+          return (
+            <AgentReply
+              key={`${i}:${item.id}`}
+              reply={item}
+              agent={agent}
+              conversationId={conversationId}
+              fileRecheckKey={fileRecheckKey}
+              {...(onOpenArtifact !== undefined ? { onOpenArtifact } : {})}
+            />
+          );
+        }
+        const m = item.message;
+        /*
+          Position AND id, not `m.id` alone: on a duplicate id React would
+          drop or duplicate a `ThreadRow`. Cost of the position-bearing key:
+          a remount whenever a
+          message moves. Turns only grow at the end, but the server appends
+          approval pointers AFTER every turn, so a new turn lands ABOVE an
+          open card — a remount that drops a focused card's focus. That is
+          why `AgentView.load` holds every pointer in its previous slot
+          (`keepAnsweredApprovals`, TASK-543). A compaction rewrite of the
+          head still remounts the tail.
+        */
+        return (
+          <ThreadRow
+            key={`${i}:${m.id}`}
+            m={m}
+            agent={agent}
+            conversationId={conversationId}
+            fileRecheckKey={fileRecheckKey}
+            {...(onOpenArtifact !== undefined ? { onOpenArtifact } : {})}
+            decisions={decisions}
+            onApprove={onApprove}
+            onDismiss={onDismiss}
+            onEdit={readOnly ? undefined : async (decisionId, body) => {
+              await onDismiss(decisionId);
+              const read = await workspaceApi.decision(decisionId);
+              if (read.decision.status !== 'dismissed') throw new Error('Draft was not cancelled');
+              onSend(`Please prepare a revised draft using this text. Ask me before sending it:\n\n${body}`);
+            }}
+            onUndo={onUndo}
+            {...(busyIds !== undefined ? { busyIds } : {})}
+            {...(notices !== undefined ? { notices } : {})}
+          />
+        );
+      })}
+
+      {/*
+        TASK-250 — a thread with no turns says so, but only where it can
+        say it honestly. This is where the messages would be, because that
+        is where the reader is looking for them.
+
+        `!readOnly` IS THE HONESTY GATE, not a style choice. `AgentView`
+        passes `readOnly={inSlack}` (TASK-1093): a Slack DM thread, which
+        takes its messages in Slack and has no composer here — the
+        read-only note sits in the composer's slot instead. The welcome
+        copy invites the reader to type below, so over a read-only thread
+        it would point at a box that is not there and contradict the note
+        that says to reply in Slack. A read-only thread with zero messages
+        therefore keeps rendering nothing but that note.
+
+        The live side has no matching hole: `AgentView` renders "Loading…"
+        while `detail` is null, so `liveThread` reaches zero length only
+        once the detail read has landed and come back with no turns. And a
+        zero-turn transcript can carry no approval pointer either — an
+        approval is raised during a turn — so this copy does not overlap
+        with the read notice below even when that read failed.
+
+        `grants.length === 0` IS THE SECOND HALF OF THAT SWEEP, and it is
+        not symmetry. The grants block below is gated on neither `readOnly`
+        nor the thread, and presence admits a row on agent id alone
+        (`grantBelongsInThread`) — no conversation id, no emptiness test
+        — while the store is seeded at mount from `GET /grants`, which is
+        how one raised while the workspace was closed arrives. So a grant
+        left open on a past conversation, or raised on a routine fire —
+        which this file's header says never appears in the thread at all —
+        lands here over an empty one. Without this condition the reader
+        gets "send something below, {name} picks it up from there"
+        directly above a card that is BLOCKING {name} until they answer
+        it: an invitation to start, over the thing actually waiting. The
+        grant card then speaks alone, which is what the read-only note
+        does over an empty Slack thread for the same reason.
+
+        No suggestions, no example prompts, nothing about what the agent
+        can do. It names where the reader is and what the box below is
+        for, and stops there.
+      */}
+      {welcome && (
+        <Stack gap="md" align="center">
+          <Image src={pearlOrb} alt="" size="lg" />
+          <EmptyState
+            title="Nothing here yet"
+            description={`This is where you and ${agent.name} talk. Send something below — ${agent.name} picks it up from there.`}
+          />
+        </Stack>
+      )}
+
+      {/*
+        The notice sits where the missing cards would have been — the foot
+        of the thread — because that is the spot the reader is about to
+        draw a conclusion from. A banner at the top would be answering a
+        question they have not asked yet.
+
+        The two states we cannot see through get one — `failed`, which is
+        ours to retry, and `expired`, which is the reader's to sign back
+        into. `ok` and `unavailable` get nothing, and `unavailable` is the
+        one worth spelling out: it means this deployment has no decisions
+        producer at all, so no decision can exist and a thread without
+        approval cards is COMPLETE, not short. A notice there would raise
+        doubt about a thread we can vouch for.
+      */}
+      {(approvalRead === 'failed' || approvalRead === 'expired') && (
+        /*
+          THE REGISTER FOLLOWS THE FACT, the same way it does on Today.
+          `destructive` is the red one and it says something has gone wrong,
+          which is true of a blip and untrue of a session that simply ran
+          out. And the offer follows the fact too: a blip is ours to retry,
+          an expired session is not retryable at all.
+
+          `readNoticeTone` owns the branch since TASK-290; behaviour here
+          is unchanged. No `retrying` is passed because there is no
+          automatic retry behind this read — `useDecisionQueue` never got
+          one — so the failure is terminal until the reader clicks.
+        */
+        <Notice
+          tone={readNoticeTone(approvalRead)}
+          {...(approvalRead === 'failed' ? { action: { label: 'Try again', onClick: onRetryApprovals } } : {})}
+        >
+          {approvalRead === 'expired' ? (
+            <Stack gap="sm" align="start">
+              <span>{DECISION_SESSION_EXPIRED}</span>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  // Fire-and-forget, exactly as Today and the in-thread
+                  // card do it: on success it navigates away, and a
+                  // misconfigured provider throws with nowhere here to say
+                  // why. Caught so that is a console line, not an unhandled
+                  // rejection.
+                  void signInWithGoogle().catch((err: unknown) => {
+                    console.warn('[decisions] could not start sign-in', err);
+                  });
+                }}
+              >
+                Sign in
+              </Button>
+            </Stack>
+          ) : (
+            DECISION_THREAD_READ_FAILED
+          )}
+        </Notice>
+      )}
+    </Thread>
   );
 }
 
@@ -1066,7 +1059,14 @@ function ThreadApproval({ children }: { children: ReactNode }) {
   );
 }
 
-function Message({
+/**
+ * One row of the transcript, by its kind: the person's message, a fold, a
+ * stop, the status line, a replayed failure, an approval card, or a lone agent
+ * message (drawn by `AgentReply`, like the replies `groupReplies` folds).
+ * Named `ThreadRow` so it never reads as the package `Message`, which draws
+ * the person's and the agent's turns inside it.
+ */
+function ThreadRow({
   m,
   onOpenArtifact,
   agent,
@@ -1103,35 +1103,46 @@ function Message({
   if (m.kind === 'user') {
     const attachments = m.attachments ?? [];
     return (
-      <div
-        data-testid="workspace-user-message"
-        /*
-          TASK-627 — the rail's source link points here by turn id and
-          sets `data-memory-source` while it does (hover, or a brief flash
-          after a jump; see `lib/thread-jump.ts`). The highlight is the
-          warning-soft pair from `MEMORY_SOURCE_CLASS`.
-        */
-        {...{ [TURN_ID_ATTR]: m.id }}
-        className={`-mx-2 -my-1 flex flex-col items-end gap-1.5 rounded-lg px-2 py-1 ${MEMORY_SOURCE_CLASS}`}
-      >
-        {/*
-          TASK-424 — the files the person sent, ABOVE their words.
+      /*
+        TASK-627 — the rail's source link points here by turn id and sets
+        `data-highlight` while it does (hover, or a brief flash after a jump;
+        see `lib/thread-jump.ts`). `TurnAnchor` carries the id and paints it.
 
-          Outside the bubble rather than inside it, which is where chat puts
-          them too (`MessagePrimitive.Attachments` sits above `msg-body`). The
-          bubble is `bg-primary`, and a `bg-card` chip dropped inside it would
-          be a card-coloured island on a primary field — two surfaces fighting,
-          and a contrast pair nobody checked. Above it, the chip sits on the
-          page background it was drawn for.
+        The turn itself is the package `Message` (`from="person"`):
 
-          A turn can be attachment-only: `buildThread` no longer drops a user
-          turn that has a file and no caption, so the bubble below is skipped
-          when there is nothing to put in it. An empty bubble is worse than no
-          bubble — but the FILE is not nothing, which is the whole bug.
-        */}
-        {attachments.length > 0 && (
-          <div className="flex max-w-[80%] flex-col items-end gap-1.5">
-            {attachments.map((a, i) => {
+        - The files the person sent go ABOVE their words, outside the bubble
+          (TASK-424), which is where chat puts them too
+          (`MessagePrimitive.Attachments` sits above `msg-body`): a chip
+          dropped inside the bubble would be a card-coloured island on the
+          bubble's own fill, two surfaces fighting. A turn can be
+          attachment-only: `buildThread` no longer drops a user turn that has
+          a file and no caption, and `Message` draws no bubble for empty text.
+          An empty bubble is worse than no bubble — but the FILE is not
+          nothing, which is the whole bug.
+        - The words are one text node, never markup, in a box that carries the
+          width cap AND the wrap escape (TASK-503): capped text with no escape
+          paints a long run (an id, a token, a query string) outside the box,
+          where nothing scrolls to it. MEASURED in Chrome at a 390px viewport,
+          before → after the escape (bubble `scrollWidth - clientWidth`): a bare
+          101-char path 77px → 0, a URL with a query string 178px → 0, a
+          70-char unbroken token 238px → 0, a long snake_case run 252px → 0;
+          two paths that already wrapped measured 0 both ways and gained no
+          line. `whitespace-pre-wrap` draws the person's own line breaks (the
+          composer takes Shift+Enter, S7-3), and `dir="auto"` lets a
+          right-to-left message read right to left. `message.test.tsx` and
+          `AgentConversationWrap.test.tsx` pin all of it.
+        - NO `title=` on the bubble, deliberately, and the distinction is
+          TASK-436's: a `title` is the remedy when CSS *clamps* a value. This
+          bubble clamps nothing once it wraps — every character is on screen —
+          so a tooltip would add a hover-only duplicate of text the reader is
+          already looking at, and one that touch has no way to open at all.
+      */
+      <CustomSection reason="No pattern marks a conversation turn as a jump target that flashes when a memory points at it.">
+        <TurnAnchor turnId={m.id} testId="workspace-user-message">
+          <Message
+            from="person"
+            text={m.text}
+            attachments={attachments.map((a, i) => {
               /*
                 The name is CLAMPED, not merely truncated — but TASK-431 moved
                 that clamp INTO `AttachmentChip`, so this call site no longer
@@ -1160,79 +1171,41 @@ function Message({
                 input would not be.
               */
               return (
-              <AttachmentChip
-                /*
-                  Position-bearing, like the step rows: one message can legally
-                  carry the same file twice, and a key that was just the name
-                  would be a duplicate React key across siblings.
-                */
-                key={`${i}-${a.attachmentId ?? a.displayName}`}
-                {...(a.attachmentId !== null && conversationId !== null
-                  ? {
-                      attachmentId: a.attachmentId,
-                      conversationId,
-                      displayName: a.displayName,
-                      mediaType: a.mediaType,
-                      ...(a.sizeBytes === undefined
-                        ? {}
-                        : { sizeBytes: a.sizeBytes }),
-                    }
-                  : {
-                      /*
-                        No id yet (the live frame, before the re-read brings
-                        back the committed copy), or no conversation to scope a
-                        download to. We still know WHAT they sent, so we say
-                        so — the alternative is the bug this card is about, in
-                        a smaller window.
-                      */
-                      variant: 'pending' as const,
-                      displayName: a.displayName,
-                      mediaType: a.mediaType,
-                    })}
+                <AttachmentChip
+                  /*
+                    Position-bearing, like the step rows: one message can legally
+                    carry the same file twice, and a key that was just the name
+                    would be a duplicate React key across siblings.
+                  */
+                  key={`${i}-${a.attachmentId ?? a.displayName}`}
+                  {...(a.attachmentId !== null && conversationId !== null
+                    ? {
+                        attachmentId: a.attachmentId,
+                        conversationId,
+                        displayName: a.displayName,
+                        mediaType: a.mediaType,
+                        ...(a.sizeBytes === undefined
+                          ? {}
+                          : { sizeBytes: a.sizeBytes }),
+                      }
+                    : {
+                        /*
+                          No id yet (the live frame, before the re-read brings
+                          back the committed copy), or no conversation to scope a
+                          download to. We still know WHAT they sent, so we say
+                          so — the alternative is the bug this card is about, in
+                          a smaller window.
+                        */
+                        variant: 'pending' as const,
+                        displayName: a.displayName,
+                        mediaType: a.mediaType,
+                      })}
                 />
               );
             })}
-          </div>
-        )}
-        {/*
-          `break-words` (`overflow-wrap: break-word`) is the one class here that
-          is not decoration — without it the person's OWN words can be lost
-          (TASK-503). The bubble is capped at `max-w-[80%]`, so once a run of
-          text is longer than that cap the browser's default `normal` wrapping
-          has no break opportunity to take and paints the overflow outside the
-          box. Nothing in the workspace scrolls horizontally, so those pixels
-          are not merely ugly — they are UNREACHABLE. `break-words` gives the
-          line breaker permission to split such a run, and only such a run: it
-          is ignored wherever an ordinary break opportunity exists, so normal
-          prose wraps exactly as it did.
-
-          MEASURED in Chrome at a 390px viewport, before → after (bubble
-          `scrollWidth - clientWidth`): a bare 101-char path 77px → 0, a URL
-          with a query string 178px → 0, a 70-char unbroken token 238px → 0,
-          a long snake_case run 252px → 0. Two inputs that already wrapped —
-          a short slash-separated path, and one with a long but slash-delimited
-          segment — measured 0 both ways and gained no line, which is the
-          evidence for "only such a run": Chrome's UAX-14 breaking already
-          offers an opportunity around `/`, so most paths were never the
-          casualty. The card's own repro string was one of those; the class of
-          input that actually loses characters is any long run the breaker
-          cannot split — an id, a token, a base64 blob, a query string, or a
-          path whose segments happen to run long.
-
-          NO `title=` here, deliberately, and the distinction is TASK-436's: a
-          `title` is the remedy when CSS *clamps* a value, because the whole
-          string is still in the DOM with no way to read it. This bubble clamps
-          nothing once it wraps — every character is on screen — so a tooltip
-          would add a hover-only duplicate of text the reader is already
-          looking at, and one that touch has no way to open at all.
-        */}
-        {/* `whitespace-pre-wrap` draws the person's own line breaks: the composer takes Shift+Enter (S7-3). */}
-        {m.text.length > 0 && (
-          <div className="max-w-[80%] whitespace-pre-wrap break-words rounded-lg bg-bubble px-3.5 py-2.5 text-[14px] leading-relaxed text-foreground">
-            {m.text}
-          </div>
-        )}
-      </div>
+          />
+        </TurnAnchor>
+      </CustomSection>
     );
   }
 
@@ -1275,8 +1248,9 @@ function Message({
 
   if (m.kind === 'status') {
     return (
-      // Same line as the activity title it turns into once a step lands, so
-      // "Thinking…" is replaced in place rather than jumping.
+      // Takes the activity title's place once a step lands. (Its bottom margin
+      // is frozen from before S7-4; Activity itself now relies on Message's
+      // gap, so the two no longer line up exactly. Look only; S7b.)
       <div className="mb-2.5 inline-flex items-center gap-1.5 py-0.5 text-[13.5px] text-muted-foreground">
         <span className="shimmer">{m.text}</span>
       </div>
@@ -1311,29 +1285,23 @@ function Message({
       the optional untrusted `detail` line with a newline. It is a text node,
       never markup.
 
-      IT KEEPS ITS CLOCK, like the agent bubble it stands in for — and for the
-      same reason the row is not hoisted: WHEN a turn failed is most of what
-      makes it legible as history rather than as now. `formatTimestamp` returns null
-      for a missing or unparseable instant and the row is then drawn without
-      one, which is the honest render of "we do not have a time to show".
+      IT KEEPS ITS CLOCK, like the agent turn it stands in for (it is one: the
+      package `Message`, `from="agent"`) — and for the same reason the row is
+      not hoisted: WHEN a turn failed is most of what makes it legible as
+      history rather than as now. `Message` draws no clock row for a missing
+      or unparseable instant, which is the honest render of "we do not have a
+      time to show".
     */
-    const failedAt = formatTimestamp(m.at, { format: 'clock' });
     return (
-      <div className="flex gap-3">
-        <Avatar name={agent.name} size="md" />
-        <div className="min-w-0 max-w-[600px] flex-1 whitespace-pre-line">
+      <Message from="agent" author={agent.name} time={m.at}>
+        <div className="whitespace-pre-line">
           <Notice tone="danger">
             {canManageAgent(agent)
               ? turnErrorText(m.reason, m.detail)
               : askOwnerInstead(turnErrorText(m.reason, m.detail))}
           </Notice>
-          {failedAt !== null && (
-            <div className="mt-1.5 text-[11.5px] text-muted-foreground">
-              <Timestamp value={m.at} format="clock" />
-            </div>
-          )}
         </div>
-      </div>
+      </Message>
     );
   }
 
@@ -1445,144 +1413,131 @@ function AgentReply({
   fileRecheckKey: number;
   onOpenArtifact?: (artifactId: string) => void;
 }) {
-  const clock = formatTimestamp(r.at, { format: 'clock' });
   const lastActivity = r.parts.map((p) => p.kind).lastIndexOf('activity');
   const cards =
     r.artifacts.length > 0 ? (
-      <div className="mb-3 flex max-w-[604px] flex-col gap-2">
+      <Stack gap="sm">
         {r.artifacts.map((a) => (
           <ArtifactCard key={a.artifactId} artifact={a} onOpen={onOpenArtifact} />
         ))}
-      </div>
+      </Stack>
     ) : null;
 
   return (
-    <div
-      /*
-        TASK-642 — the agent's reply is a source too: a fact the reply said
-        back ("Got it — Oct 14") is attributed to THIS turn, and without the
-        id here the rail's link to it found nothing and did nothing. Same
-        attribute and highlight as the person's bubble above.
-      */
-      {...{ [TURN_ID_ATTR]: r.id, [TURN_IDS_ATTR]: r.turnIds.join(' ') }}
-      className={`-mx-2 -my-1 flex gap-3 rounded-lg px-2 py-1 ${MEMORY_SOURCE_CLASS}`}
-    >
-      <Avatar name={agent.name} size="md" />
-      <div className="min-w-0 flex-1">
-        {/*
-          A turn that only ran tools has no prose, and the step panel IS the
-          reply. The empty bubble is dropped rather than drawn, so the reader
-          is not left with a blank line they cannot account for.
-        */}
-        {/*
-          MARKDOWN, not a raw string (TASK-405). What the model writes IS
-          markdown — tables, lists, `**bold**`, blank-line paragraphs — and this
-          bubble used to draw it verbatim, so a reply whose meaning lived in its
-          structure arrived as one run-on line of pipes and asterisks. The
-          deleted chat UI always parsed it, through `MarkdownText`, which ran
-          on assistant-ui's `MarkdownTextPrimitive` — no use here, since this
-          surface mounts no assistant-ui thread. This renders through the
-          package `Markdown` (`@project-ax/ui`) instead, the same underlying
-          pipeline.
+    /*
+      TASK-642 — the agent's reply is a source too: a fact the reply said
+      back ("Got it — Oct 14") is attributed to THIS turn, and without the
+      id here the rail's link to it found nothing and did nothing. Same
+      anchor and highlight as the person's bubble above.
 
-          Two differences from that, both deliberate: an `![](…)` renders as
-          its ALT TEXT rather than fetching a remote image (the package's
-          policy: model output must not make the reader's browser call out),
-          and file download links are omitted from prose (`hideLink`, with
-          `lib/file-download-links`). Persisted attachments supply the
-          download chips below.
-        */}
-        {/*
-          The reply in the order it happened (see `lib/reply-groups`): each
-          stretch of tool calls under its own collapsed title, and what the
-          agent said between them as a normal message. Only the block it is
-          still working in is live: once it writes after a block, that block
-          is finished and reads as its summary. `at` is '' only on the reply
-          still streaming in (see `ThreadMessage`).
-        */}
-        {r.parts.map((part, i) => {
-          const isLastActivity = i === lastActivity;
-          if (part.kind === 'activity') {
-            return (
-              <Fragment key={`${i}-activity`}>
-                <Activity
-                  entries={part.entries}
-                  live={r.at === '' && i === r.parts.length - 1}
-                  published={isLastActivity ? r.artifacts : []}
-                />
-                {/*
-                  The file it made, right under the work that made it and
-                  ABOVE what it says about it, as Claude draws it.
-                */}
-                {isLastActivity && cards}
-              </Fragment>
-            );
-          }
-          return (
-            <div key={`${i}-text`} className="mb-2.5 max-w-[604px] text-pretty last:mb-0">
-              <Markdown text={part.text} hideLink={isFileDownloadLink} />
-            </div>
-          );
-        })}
-        {lastActivity === -1 && cards}
-        {/*
-          The turn is not over, but nothing on screen says so: the agent has
-          finished a message and not started its next call (or ended the
-          turn) yet. A live step block has its own shimmer; this covers the
-          gap after words.
-        */}
-        {r.at === '' && r.parts[r.parts.length - 1]?.kind === 'text' && (
-          <StillWorking text={(r.parts[r.parts.length - 1] as { text: string }).text} />
-        )}
+      The turn is the package `Message` (`from="agent"`): the agent's avatar,
+      then what is below, each part on the turn's own rhythm, then the turn's
+      clock. `at` is `''` on the live streaming frame (no committed instant
+      until the turn ends) and can be an unparseable instant in principle;
+      either way `Message` drops the clock row entirely rather than drawing an
+      empty one, which used to leave a sliver of dead whitespace under the live
+      reply (TASK-435).
+    */
+    <CustomSection reason="No pattern marks a conversation turn as a jump target that flashes when a memory points at it.">
+      <TurnAnchor turnId={r.id} turnIds={r.turnIds.join(' ')}>
+        <Message from="agent" author={agent.name} time={r.at}>
+          {/*
+            A turn that only ran tools has no prose, and the step panel IS the
+            reply. No text part is drawn for it, so the reader is not left with
+            a blank line they cannot account for.
+          */}
+          {/*
+            MARKDOWN, not a raw string (TASK-405). What the model writes IS
+            markdown — tables, lists, `**bold**`, blank-line paragraphs — and this
+            bubble used to draw it verbatim, so a reply whose meaning lived in its
+            structure arrived as one run-on line of pipes and asterisks. The
+            deleted chat UI always parsed it, through `MarkdownText`, which ran
+            on assistant-ui's `MarkdownTextPrimitive` — no use here, since this
+            surface mounts no assistant-ui thread. This renders through the
+            package `Markdown` (`@project-ax/ui`) instead, the same underlying
+            pipeline.
 
-        {/*
-          Keyed by artifact id: the frame holds per-visual state (height,
-          ready, the loaded document), and a positional key would hand one
-          visual's state to the next.
-        */}
-        {conversationId !== null && r.visuals.length > 0 && (
-          <div className="mt-3 flex flex-col gap-3">
-            {r.visuals.map((v) => (
-              <Suspense
-                key={v.artifactId}
-                fallback={<AsyncState status="loading" skeleton="block" loadingLabel="Loading visual" />}
-              >
-                <VisualFrame conversationId={conversationId} visual={v} />
-              </Suspense>
-            ))}
-          </div>
-        )}
-        {conversationId !== null && r.attachments.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {r.attachments.map((file, i) => (
-              <GeneratedFileChip key={`${i}-${file.attachmentId ?? file.agentFilePath ?? file.displayName}`} file={file} conversationId={conversationId} recheckKey={fileRecheckKey} />
-            ))}
-          </div>
-        )}
-        {/*
-          What memory this answer was handed (TASK-628). Drawn only when it
-          used some, and on a tool-only turn too — that turn has no prose, but
-          it still answered from memory.
-        */}
-        {r.memoryUsed !== undefined && r.memoryUsed.statements.length > 0 && (
-          <MemoryUsedChip used={r.memoryUsed} agentId={agent.id} />
-        )}
-        {/*
-          `at` is `''` on the live streaming frame (no committed instant until
-          the turn ends) and can be an unparseable instant in principle — either
-          way `formatTimestamp` returns `null`, and the row is dropped entirely
-          rather than drawn as an empty div. An empty clock row used to render
-          (an empty string is still a child), which left a sliver of dead
-          whitespace under the live bubble; no row at all is the honest render
-          of "we don't have a time to show yet" (TASK-435).
-        */}
-        {clock !== null && (
-          <div className="mt-1.5 text-[11.5px] text-muted-foreground">
-            <Timestamp value={r.at} format="clock" />
-          </div>
-        )}
-      </div>
-    </div>
+            Two differences from that, both deliberate: an `![](…)` renders as
+            its ALT TEXT rather than fetching a remote image (the package's
+            policy: model output must not make the reader's browser call out),
+            and file download links are omitted from prose (`hideLink`, with
+            `lib/file-download-links`). Persisted attachments supply the
+            download chips below.
+          */}
+          {/*
+            The reply in the order it happened (see `lib/reply-groups`): each
+            stretch of tool calls under its own collapsed title, and what the
+            agent said between them as a normal message. Only the block it is
+            still working in is live: once it writes after a block, that block
+            is finished and reads as its summary. `at` is '' only on the reply
+            still streaming in (see `ThreadMessage`).
+          */}
+          {r.parts.map((part, i) => {
+            const isLastActivity = i === lastActivity;
+            if (part.kind === 'activity') {
+              return (
+                <Fragment key={`${i}-activity`}>
+                  <Activity
+                    entries={part.entries}
+                    live={r.at === '' && i === r.parts.length - 1}
+                    published={isLastActivity ? r.artifacts : []}
+                  />
+                  {/*
+                    The file it made, right under the work that made it and
+                    ABOVE what it says about it, as Claude draws it.
+                  */}
+                  {isLastActivity && cards}
+                </Fragment>
+              );
+            }
+            return <Markdown key={`${i}-text`} text={part.text} hideLink={isFileDownloadLink} />;
+          })}
+          {lastActivity === -1 && cards}
+          {/*
+            The turn is not over, but nothing on screen says so: the agent has
+            finished a message and not started its next call (or ended the
+            turn) yet. A live step block has its own shimmer; this covers the
+            gap after words.
+          */}
+          {r.at === '' && r.parts[r.parts.length - 1]?.kind === 'text' && (
+            <StillWorking text={(r.parts[r.parts.length - 1] as { text: string }).text} />
+          )}
+
+          {/*
+            Keyed by artifact id: the frame holds per-visual state (height,
+            ready, the loaded document), and a positional key would hand one
+            visual's state to the next.
+          */}
+          {conversationId !== null && r.visuals.length > 0 && (
+            <Stack gap="md">
+              {r.visuals.map((v) => (
+                <Suspense
+                  key={v.artifactId}
+                  fallback={<AsyncState status="loading" skeleton="block" loadingLabel="Loading visual" />}
+                >
+                  <VisualFrame conversationId={conversationId} visual={v} />
+                </Suspense>
+              ))}
+            </Stack>
+          )}
+          {conversationId !== null && r.attachments.length > 0 && (
+            <Inline gap="sm" wrap>
+              {r.attachments.map((file, i) => (
+                <GeneratedFileChip key={`${i}-${file.attachmentId ?? file.agentFilePath ?? file.displayName}`} file={file} conversationId={conversationId} recheckKey={fileRecheckKey} />
+              ))}
+            </Inline>
+          )}
+          {/*
+            What memory this answer was handed (TASK-628). Drawn only when it
+            used some, and on a tool-only turn too — that turn has no prose, but
+            it still answered from memory.
+          */}
+          {r.memoryUsed !== undefined && r.memoryUsed.statements.length > 0 && (
+            <MemoryUsedChip used={r.memoryUsed} agentId={agent.id} />
+          )}
+        </Message>
+      </TurnAnchor>
+    </CustomSection>
   );
 }
 
@@ -1837,7 +1792,7 @@ function StillWorking({ text }: { text: string }) {
   return (
     <div
       data-testid="still-working"
-      className="mt-2.5 inline-flex animate-in fade-in items-center gap-1.5 py-0.5 text-[13.5px] text-muted-foreground duration-300"
+      className="inline-flex animate-in fade-in items-center gap-1.5 py-0.5 text-[13.5px] text-muted-foreground duration-300"
     >
       <span className="shimmer">Thinking…</span>
     </div>
@@ -1876,7 +1831,7 @@ function Activity({
   // on its own row inside, not raised here (see `stepsTitle`).
   const TitleMark = waiting ? STEP_MARK.waiting : null;
   return (
-    <Collapsible data-testid="workspace-steps" className="mb-2.5 max-w-[604px]">
+    <Collapsible data-testid="workspace-steps" className="max-w-[604px]">
       <CollapsibleTrigger
         className={cn(
           'group/row inline-flex max-w-full items-center gap-1.5 rounded-sm py-0.5 text-[13.5px] text-muted-foreground',

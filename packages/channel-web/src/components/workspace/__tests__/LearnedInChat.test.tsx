@@ -14,7 +14,7 @@ import {
 import { useConversationMemory } from '@/lib/use-conversation-memory';
 import {
   jumpToSource,
-  MEMORY_SOURCE_ATTR,
+  HIGHLIGHT_ATTR,
   TURN_ID_ATTR,
   type TurnSource,
 } from '@/lib/thread-jump';
@@ -581,9 +581,9 @@ describe('LearnedInChat — "from your message"', () => {
     expect(links).toHaveLength(1);
 
     fireEvent.mouseEnter(links[0]!);
-    expect(msg.getAttribute(MEMORY_SOURCE_ATTR)).toBe('preview');
+    expect(msg.getAttribute(HIGHLIGHT_ATTR)).toBe('preview');
     fireEvent.mouseLeave(links[0]!);
-    expect(msg.hasAttribute(MEMORY_SOURCE_ATTR)).toBe(false);
+    expect(msg.hasAttribute(HIGHLIGHT_ATTR)).toBe(false);
 
     fireEvent.click(links[0]!);
     expect(onJump).toHaveBeenCalledWith('t-7');
@@ -637,9 +637,9 @@ describe('LearnedInChat — "from your message"', () => {
 
     expect(jumpToSource('weird "id"]')).toBe(true);
     expect(scroll).toHaveBeenCalledTimes(1);
-    expect(msg.getAttribute(MEMORY_SOURCE_ATTR)).toBe('flash');
+    expect(msg.getAttribute(HIGHLIGHT_ATTR)).toBe('flash');
     vi.advanceTimersByTime(2_000);
-    expect(msg.hasAttribute(MEMORY_SOURCE_ATTR)).toBe(false);
+    expect(msg.hasAttribute(HIGHLIGHT_ATTR)).toBe(false);
     expect(jumpToSource('not-on-screen')).toBe(false);
     msg.remove();
   });
