@@ -12,12 +12,19 @@ export type MessageProps =
        * a turn that only carried files: then no bubble is drawn.
        */
       text: string;
-      /** The files they sent with it (chips), above the words, aligned to the end. */
+      /**
+       * The files they sent with it (chips), above the words, aligned to the end. Only a nullish value or a flat list
+       * (an empty array, or one holding only nulls and booleans) counts as empty and draws no strip. A fragment, or a
+       * component that renders nothing, is one child: the strip is drawn, empty. Flatten before passing.
+       */
       attachments?: ReactNode;
     }
   | {
       from: 'agent';
-      /** The agent's name: its avatar. */
+      /**
+       * The agent's name. Visual only: it feeds the decorative avatar's initials and is not announced (the page's
+       * heading and the thread's label name the agent).
+       */
       author: string;
       /**
        * When the turn was committed (an ISO instant). Drawn as a clock under the content. A missing, empty (a reply still

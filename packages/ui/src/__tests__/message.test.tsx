@@ -16,7 +16,8 @@ function holder(container: HTMLElement, text: string): HTMLElement {
   return hits[0]!;
 }
 
-// A fixed instant this year, so the clock reads a time of day in every zone.
+// A fixed instant in a past year (the clock is not today's): a past-year clock prints the year and the time, and the
+// instant sits mid-day UTC so the date is the same in every zone.
 const AT = '2025-10-23T19:13:00.000Z';
 
 describe('Message from a person', () => {
@@ -45,6 +46,7 @@ describe('Message from a person', () => {
     const box = holder(container, text);
     // The cap is what makes the escape necessary: both on ONE box, and never break-all (which splits ordinary words).
     expect(classes(box)).toContain('ax-max-w-bubble');
+    expect(classes(box)).toContain('ax-box-border');
     expect(classes(box)).toContain('ax-break-words');
     expect(classes(box)).toContain('ax-min-w-none');
     expect(classes(box).some((c) => c.includes('break-all'))).toBe(false);
@@ -95,6 +97,31 @@ describe('Message from a person', () => {
       expect(column.children, String(attachments)).toHaveLength(1);
       unmount();
     }
+  });
+
+  it('draws the strip for a fragment or a component that renders nothing: only a nullish value or a flat empty list is empty', () => {
+    const Nothing = (): null => null;
+    for (const [name, attachments] of [
+      ['fragment', <></>],
+      ['empty component', <Nothing />],
+    ] as const) {
+      const { container, unmount } = render(<Message from="person" text="hi" attachments={attachments} />);
+      const column = holder(container, 'hi').parentElement!;
+      // The strip is there (empty), above the words: the caller flattens before passing, or accepts the box.
+      expect(column.children, name).toHaveLength(2);
+      expect(classes(column.firstElementChild)).toContain('ax-max-w-bubble');
+      expect(column.firstElementChild?.childNodes, name).toHaveLength(0);
+      unmount();
+    }
+  });
+
+  it('draws an empty column for empty text and no attachments', () => {
+    const { container } = render(<Message from="person" text="" />);
+    // Nothing at all inside: no strip, no bubble. The column itself stays (it is the turn's box in the thread).
+    expect(container.children).toHaveLength(1);
+    expect(container.firstElementChild?.outerHTML).toBe(
+      '<div class="ax-flex ax-flex-col ax-items-end ax-gap-xs"></div>',
+    );
   });
 
   it('draws no avatar and no clock', () => {
