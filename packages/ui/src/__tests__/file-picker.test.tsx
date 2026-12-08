@@ -89,7 +89,7 @@ describe('FilePicker', () => {
     const button = screen.getByRole('button', { name: 'Attach a file' });
     expect(button.textContent).toBe('');
     expect(button.querySelector('svg')).not.toBeNull();
-      });
+  });
 
   it('disabled disables both, and a click opens nothing', () => {
     render(<FilePicker label="Upload" accept="image/png" disabled onFiles={() => {}} />);
