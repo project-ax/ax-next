@@ -118,7 +118,7 @@ Use the shared label and brand components so scale changes remain consistent. Op
 
 The reference desktop is 1440 × 960. AX uses 16px outer padding (the `lg` token), a 16px panel gap, a 258px expanded sidebar, and 16px panel corners. Workspace and Settings share this frame. The collapsed sidebar and the agent details rail retain their existing behavior.
 
-The reference composer is 820 × 220. AX uses a responsive, centered content column capped at 900px including its gutters; the inner composer has a 220px minimum height only for a confirmed empty, editable conversation. Active conversations and Today keep the compact composer. Approval, streaming, error, and past-conversation states retain their existing guards.
+The reference composer is 820 × 220. AX uses a responsive, centered content column capped at 900px including its gutters; the inner composer is the spacious (welcome) `Composer`, at least 164px tall at every width (`ax-min-h-composer-roomy`), only for a confirmed empty, editable conversation. Active conversations and Today keep the compact composer. Approval, streaming, error, and past-conversation states retain their existing guards.
 
 Below 768px, outer padding and panel gaps disappear, panels become full-screen, navigation moves into the AppShell drawer, and details keep their existing sheet. The welcome composer has a 164px minimum height. Interactive mobile controls retain at least 44px targets. These responsive choices adapt the desktop-only reference to AX's current mobile flows.
 

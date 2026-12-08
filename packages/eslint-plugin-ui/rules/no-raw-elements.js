@@ -14,7 +14,7 @@ add('dl|dt|dd', 'KeyValueList');
 add('time', 'Timestamp');
 add('button', 'Button / IconButton');
 add('input', 'TextField / Checkbox / Switch / RadioGroup / FilePicker');
-add('textarea', 'TextArea');
+add('textarea', 'TextArea / Composer');
 add('select', 'Select');
 add('label', "a field component's `label`");
 add('form', 'Form');
