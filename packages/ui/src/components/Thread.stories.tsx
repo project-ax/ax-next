@@ -3,13 +3,12 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Inline } from '../layout/Inline.js';
 import { Stack } from '../layout/Stack.js';
-import { Avatar } from './Avatar.js';
 import { Button } from './Button.js';
 import { Composer } from './Composer.js';
 import { EmptyState } from './EmptyState.js';
 import { Image } from './Image.js';
-import { InsetBlock } from './InsetBlock.js';
 import { Markdown } from './Markdown.js';
+import { Message } from './Message.js';
 import { Thread } from './Thread.js';
 
 const meta = {
@@ -27,26 +26,21 @@ function Pane({ height, children }: { height: number; children: ReactNode }) {
 interface Turn {
   from: 'person' | 'agent';
   text: string;
+  /** An agent turn's commit instant; '' while it still streams (no clock then). Defaults to a fixed one. */
+  time?: string;
 }
 
-// Stand-in rows: Message (S7-4) draws the real ones. An agent's reply is markdown, so its links are Tab stops inside
-// the region, as a real conversation's are.
+// A fixed instant in another year: the clock then reads the same whatever day the screenshot is taken.
+const AT = '2025-10-23T19:13:00.000Z';
+
+// An agent's reply is markdown, so its links are Tab stops inside the region, as a real conversation's are.
 function Row({ turn, children }: { turn: Turn; children?: ReactNode }) {
-  if (turn.from === 'person') {
-    return (
-      <Inline justify="end">
-        <InsetBlock>{turn.text}</InsetBlock>
-      </Inline>
-    );
-  }
+  if (turn.from === 'person') return <Message from="person" text={turn.text} />;
   return (
-    <Inline gap="md" align="start">
-      <Avatar name="Quill" size="md" />
-      <Stack gap="md">
-        <Markdown text={turn.text} />
-        {children}
-      </Stack>
-    </Inline>
+    <Message from="agent" author="Quill" time={turn.time ?? AT}>
+      <Markdown text={turn.text} />
+      {children}
+    </Message>
   );
 }
 
@@ -135,7 +129,7 @@ function StreamingThread() {
     const timer = setInterval(() => setChunks((n) => Math.min(n + 1, REPLY.length)), 400);
     return () => clearInterval(timer);
   }, [running, done]);
-  const turns: Turn[] = [...TURNS.slice(0, 10), { from: 'agent', text: streamed(chunks) }];
+  const turns: Turn[] = [...TURNS.slice(0, 10), { from: 'agent', text: streamed(chunks), time: done ? AT : '' }];
   return (
     <Conversation
       turns={turns}
