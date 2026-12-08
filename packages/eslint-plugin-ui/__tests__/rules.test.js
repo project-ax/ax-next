@@ -112,7 +112,7 @@ tester.run('no-raw-elements', plugin.rules['no-raw-elements'], {
     { code: 'const a = <button />;', errors: [{ message: /IconButton/ }] },
     { code: 'const a = <input />;', errors: [{ message: /TextField/ }] },
     // S6a-2: each form tag names its own replacement; a bare <input> may be any of four controls.
-    { code: 'const a = <input />;', errors: [{ message: /Use TextField \/ Checkbox \/ Switch \/ RadioGroup from/ }] },
+    { code: 'const a = <input />;', errors: [{ message: /Use TextField \/ Checkbox \/ Switch \/ RadioGroup \/ FilePicker from/ }] },
     { code: 'const a = <textarea />;', errors: [{ message: /Use TextArea from/ }] },
     { code: 'const a = <select />;', errors: [{ message: /Use Select from/ }] },
     { code: 'const a = <label />;', errors: [{ message: /Use a field component's `label` from/ }] },
