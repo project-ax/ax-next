@@ -75,14 +75,21 @@ describe('ArtifactPreview', () => {
   });
 
   it('image and frame both load the checked address, not the raw minted string', async () => {
-    // The check parses the address; what loads must be what was checked.
-    const raw = 'HTTP://Content.Example:80/v/./tok';
-    const checked = 'http://content.example/v/tok';
-    const img = renderPreview({ preview: 'image', title: 'Logo', loadToken: vi.fn(async () => ({ url: raw })) });
-    expect((await screen.findByRole('img', { name: 'Logo' })).getAttribute('src')).toBe(checked);
-    img.unmount();
-    renderPreview({ loadToken: vi.fn(async () => ({ url: raw })) });
-    expect((await screen.findByTitle('Deal tracker')).getAttribute('src')).toBe(checked);
+    // The check parses the address; what loads must be what was checked. `http:content.example/v/tok` passes the check as
+    // content.example, but an <img src> would resolve that raw string against the app's own origin. (The host never
+    // mints this shape; this is the second layer.)
+    for (const [raw, checked] of [
+      ['http:content.example/v/tok', 'http://content.example/v/tok'],
+      ['HTTP://Content.Example:80/v/./tok', 'http://content.example/v/tok'],
+    ] as const) {
+      const img = renderPreview({ preview: 'image', title: 'Logo', loadToken: vi.fn(async () => ({ url: raw })) });
+      expect((await screen.findByRole('img', { name: 'Logo' })).getAttribute('src'), raw).toBe(checked);
+      img.unmount();
+      // The frame half pins the end result only: Frame parses its url itself as well.
+      const frame = renderPreview({ loadToken: vi.fn(async () => ({ url: raw })) });
+      expect((await screen.findByTitle('Deal tracker')).getAttribute('src'), raw).toBe(checked);
+      frame.unmount();
+    }
   });
 
   it('PDF says "Download to open"; xlsx says "We can\'t preview this one yet"; both offer Download', () => {

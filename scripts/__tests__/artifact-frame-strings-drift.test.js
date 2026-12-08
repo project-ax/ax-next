@@ -338,9 +338,11 @@ export function checkSrcdocCallers(sources) {
     }
     for (const tag of frames) {
       if (/\{\s*\.\.\./.test(tag)) problems.push(`${file}'s <Frame> spreads attributes, which could hand it a srcdoc`);
-      else if (/\ssrcdoc=/.test(tag) && file !== SRCDOC_CALLER) {
-        problems.push(`${file} renders a srcdoc <Frame>; only VisualFrame.tsx may (its document brings the CSP and the frame guard)`);
-      }
+    }
+    // Any mention of srcdoc outside VisualFrame, however the Frame is reached (an aliased or namespace import,
+    // createElement, `srcdoc ={…}`), is a srcdoc caller as far as this guard is concerned.
+    if (file !== SRCDOC_CALLER && /\bsrcdoc\b/i.test(source)) {
+      problems.push(`${file} renders a srcdoc <Frame>; only VisualFrame.tsx may (its document brings the CSP and the frame guard)`);
     }
   }
   return problems;
@@ -527,6 +529,15 @@ describe('every frame that holds agent content is sandboxed the same way: the ap
       expect(checkSrcdocCallers({ ...sources, [planted]: 'export const P = () => <Frame srcdoc={html} title="x" />;' })).toEqual([
         expect.stringContaining(`${planted} renders a srcdoc <Frame>`),
       ]);
+      // An alias, a namespace, createElement, or a space before `=`: still a srcdoc caller.
+      for (const body of [
+        "import { Frame as F } from '@project-ax/ui';\nexport const P = () => <F srcdoc={html} title=\"x\" />;",
+        'export const P = () => <UI.Frame srcdoc={html} title="x" />;',
+        "export const P = () => createElement(Frame, { srcdoc: html, title: 'x' });",
+        'export const P = () => <Frame srcdoc ={html} title="x" />;',
+      ]) {
+        expect(checkSrcdocCallers({ ...sources, [planted]: body }), body).toEqual([expect.stringContaining(`${planted} renders a srcdoc <Frame>`)]);
+      }
       // Multi-line, after an arrow function: still read.
       expect(
         checkSrcdocCallers({ ...sources, [planted]: 'const P = () => (\n  <Frame\n    onLoad={() => {}}\n    srcdoc={html}\n  />\n);' }),
