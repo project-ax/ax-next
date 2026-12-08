@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Paperclip, Plus, Search } from 'lucide-react';
-import { Button, Checkbox, Combobox, Composer, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
+import { Button, Checkbox, Combobox, Composer, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Thread, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -394,5 +394,27 @@ describe('SSR', () => {
       expect(html).not.toContain('<img');
       expect(html).not.toContain('tracker.example');
     }
+  });
+
+  it('Thread renders no inline style, centered or not, with or without a footer; the region is named, focusable by code and marked', () => {
+    const base = { label: 'Conversation with Quill', conversationKey: 'c1', contentKey: '1' };
+    const out = [
+      renderToString(<Thread {...base}><p>hi</p></Thread>),
+      renderToString(<Thread {...base} id="agent-conversation-a-quill" footer={<p>composer</p>}><p>hi</p></Thread>),
+      renderToString(<Thread {...base} centered footer={<p>composer</p>}><p>hi</p></Thread>),
+      renderToString(<Thread {...base} centered><p>hi</p></Thread>),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      const region = html.match(/<div[^>]*role="region"[^>]*>/)?.[0] ?? '';
+      expect(region).toContain('aria-label="Conversation with Quill"');
+      expect(region).toContain('tabindex="-1"');
+      expect(region).toContain('data-thread=""');
+      // Nothing the server can't know: no live or busy state on the transcript.
+      expect(region).not.toMatch(/aria-(live|busy)/);
+    }
+    expect(out[0]).not.toContain(' id=');
+    expect(out[1]).toMatch(/<div[^>]*role="region"[^>]*id="agent-conversation-a-quill"|<div[^>]*id="agent-conversation-a-quill"[^>]*role="region"/);
+    expect(out[1]).toContain('composer');
   });
 });

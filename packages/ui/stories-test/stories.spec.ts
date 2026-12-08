@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 interface IndexEntry {
   id: string;
@@ -619,4 +619,164 @@ test('components-composer--phone stays inside a 390px viewport', async ({ page }
   }
   expect((await box.boundingBox())!.height).toBeLessThanOrEqual(175.5);
   expect(await box.evaluate((n) => n.scrollHeight > n.clientHeight)).toBe(true);
+});
+
+// Thread in a real browser (Review Focus 4). thread.test.tsx stubs the scroller's three numbers in jsdom; here the layout,
+// the wheel, the keyboard and growth after layout (a chart decoding) are real.
+interface Scroll {
+  top: number;
+  height: number;
+  client: number;
+}
+const conversation = (page: Page): Locator => page.getByRole('region', { name: 'Conversation with Quill' });
+const scrollOf = (el: Locator): Promise<Scroll> =>
+  el.evaluate((n) => ({ top: n.scrollTop, height: n.scrollHeight, client: n.clientHeight }));
+const atEnd = (s: Scroll): boolean => s.top + s.client >= s.height - 1;
+// A wheel or key scroll animates: wait until the position holds for two samples, then report it.
+async function settle(el: Locator): Promise<Scroll> {
+  let last = await scrollOf(el);
+  for (let i = 0; i < 40; i++) {
+    await el.page().waitForTimeout(60);
+    const now = await scrollOf(el);
+    if (now.top === last.top) return now;
+    last = now;
+  }
+  return last;
+}
+
+test('components-thread--streaming follows a streaming reply, stays put while the reader reads back, and follows again from the end', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-thread--streaming&viewMode=story');
+  const thread = conversation(page);
+  await thread.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(async () => atEnd(await scrollOf(thread))).toBe(true);
+  const grownPast = async (height: number) =>
+    expect.poll(async () => (await scrollOf(thread)).height, { timeout: 5_000 }).toBeGreaterThan(height);
+
+  await page.getByRole('button', { name: 'Stream a reply' }).click();
+  // At the end, it follows each chunk: the pin lands in the same commit as the chunk, so no sample sees it behind.
+  for (let i = 0; i < 2; i++) {
+    const before = await scrollOf(thread);
+    await grownPast(before.height);
+    expect(atEnd(await scrollOf(thread))).toBe(true);
+  }
+
+  // The reader scrolls up with the wheel while the reply streams.
+  const box = (await thread.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -600);
+  const reading = await settle(thread);
+  expect(atEnd(reading)).toBe(false);
+  // Chunks keep landing underneath, and the reader isn't moved.
+  await grownPast(reading.height + 20);
+  expect((await scrollOf(thread)).top).toBe(reading.top);
+
+  // Back down to the end: it follows again, to the reply's last line.
+  await page.mouse.wheel(0, 10_000);
+  const back = await settle(thread);
+  expect(atEnd(back)).toBe(true);
+  await grownPast(back.height);
+  expect(atEnd(await scrollOf(thread))).toBe(true);
+  await expect(page.getByRole('button', { name: 'Reply finished' })).toBeVisible({ timeout: 10_000 });
+  expect(atEnd(await scrollOf(thread))).toBe(true);
+  await expect(thread.getByText('That’s everything for tonight.')).toBeInViewport();
+});
+
+test('components-thread--with-footer: the footer stays under the thread, sends follow, and the keyboard and late growth defer to the reader', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-thread--with-footer&viewMode=story');
+  const thread = conversation(page);
+  await thread.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(async () => atEnd(await scrollOf(thread))).toBe(true);
+  const group = page.getByRole('group', { name: 'Message Quill' });
+  const field = page.getByRole('textbox', { name: 'Message Quill' });
+  // Under the region, not in it, and whole on screen while the thread is many screens long.
+  const r = (await thread.boundingBox())!;
+  const g = (await group.boundingBox())!;
+  expect(g.y).toBeGreaterThanOrEqual(r.y + r.height - 0.5);
+  expect(g.y + g.height).toBeLessThanOrEqual(600);
+  expect(await thread.evaluate((n) => n.contains(document.querySelector('textarea')))).toBe(false);
+  const send = async (text: string) => {
+    await field.focus();
+    await page.keyboard.type(text);
+    await page.keyboard.press('Enter');
+    await expect(thread.getByText(text, { exact: true })).toBeAttached();
+  };
+
+  // At the end, a send lands in view.
+  await send('Ship it');
+  expect(atEnd(await scrollOf(thread))).toBe(true);
+  await expect(thread.getByText('Ship it', { exact: true })).toBeInViewport();
+
+  // Focused (it is focusable by code; a click on it does the same), the region scrolls by keyboard. Home: the top. A
+  // send now leaves the reader where they are.
+  await thread.focus();
+  await page.keyboard.press('Home');
+  expect((await settle(thread)).top).toBe(0);
+  await send('One more');
+  expect((await scrollOf(thread)).top).toBe(0);
+  // End: the newest line again, and the next send follows.
+  await thread.focus();
+  await page.keyboard.press('End');
+  expect(atEnd(await settle(thread))).toBe(true);
+  await send('Last one');
+  expect(atEnd(await scrollOf(thread))).toBe(true);
+
+  // Growth no render announces (a picture decoding, a frame reporting its height), made here outside React: followed
+  // at the end...
+  const growLastRow = () =>
+    thread.evaluate((n) => {
+      const late = document.createElement('div');
+      late.style.height = '300px';
+      n.firstElementChild!.lastElementChild!.append(late);
+    });
+  await growLastRow();
+  await expect.poll(async () => atEnd(await scrollOf(thread))).toBe(true);
+  // ...and not after the reader has scrolled up.
+  await thread.focus();
+  await page.keyboard.press('Home');
+  expect((await settle(thread)).top).toBe(0);
+  await growLastRow();
+  await page.waitForTimeout(300);
+  expect((await scrollOf(thread)).top).toBe(0);
+});
+
+test('components-thread--centered centres the welcome and the composer together', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-thread--centered&viewMode=story');
+  const thread = conversation(page);
+  await thread.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const root = thread.locator('xpath=..');
+  const footer = thread.locator('xpath=following-sibling::div[1]');
+  const box = (await root.boundingBox())!;
+  const top = (await thread.boundingBox())!.y - box.y;
+  const f = (await footer.boundingBox())!;
+  const bottom = box.y + box.height - (f.y + f.height);
+  expect(await footer.getByRole('group', { name: 'Message Quill' }).count()).toBe(1);
+  expect(top).toBeGreaterThan(8);
+  expect(Math.abs(top - bottom)).toBeLessThanOrEqual(1);
+  expect(await root.evaluate((n) => n.scrollHeight <= n.clientHeight)).toBe(true);
+});
+
+test('components-thread--centered-phone: a welcome taller than its pane starts at the top, and the composer scrolls into view', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto('/iframe.html?id=components-thread--centered-phone&viewMode=story');
+  const thread = conversation(page);
+  await thread.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const root = thread.locator('xpath=..');
+  // Taller than its pane: the whole column scrolls, and it opens at the top.
+  expect(await root.evaluate((n) => n.scrollHeight > n.clientHeight + 40 && n.scrollTop === 0)).toBe(true);
+  // "Safe" centring: nothing starts above the scroll origin, where no scrolling could reach it.
+  const pane = (await root.boundingBox())!;
+  expect((await thread.boundingBox())!.y).toBeGreaterThanOrEqual(pane.y - 0.5);
+  expect((await page.getByText('Nothing here yet', { exact: true }).boundingBox())!.y).toBeGreaterThanOrEqual(pane.y);
+  // The composer can be scrolled whole into view, and nothing scrolls sideways.
+  const group = page.getByRole('group', { name: 'Message Quill' });
+  await group.scrollIntoViewIfNeeded();
+  const g = (await group.boundingBox())!;
+  const after = (await root.boundingBox())!;
+  expect(g.y).toBeGreaterThanOrEqual(after.y - 0.5);
+  expect(g.y + g.height).toBeLessThanOrEqual(after.y + after.height + 0.5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
