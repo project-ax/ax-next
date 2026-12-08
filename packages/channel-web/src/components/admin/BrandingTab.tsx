@@ -20,7 +20,7 @@ import {
   ALLOWED_LOGO_TYPES,
   type PutBrandingInput,
 } from '@/lib/branding';
-import { Button as AxButton, Image, Inline, List, ListRow, Notice, Select, Stack, Text, TextField } from '@project-ax/ui';
+import { Button as AxButton, FilePicker, Image, Inline, List, ListRow, Notice, Select, Stack, Text, TextField } from '@project-ax/ui';
 
 interface PendingLogo {
   contentType: string;
@@ -59,7 +59,6 @@ function LogoField({
   onChoose,
   onRemove,
 }: LogoFieldProps) {
-  const inputRef = useRef<HTMLInputElement>(null);
   const present =
     change !== null && change !== 'clear'
       ? true
@@ -75,23 +74,16 @@ function LogoField({
         {hint !== undefined && <Text role="caption">{hint}</Text>}
       </Stack>
       <Inline gap="sm" wrap>
-        {/* The labelled button owns the file picker; its plumbing is not a tab stop. */}
-        <input
-          ref={inputRef}
-          type="file"
+        <FilePicker
+          label={present ? 'Replace' : 'Upload'}
+          aria-label={`${present ? 'Replace' : 'Upload'} ${subject}`}
           accept={ACCEPT}
-          aria-label={`${label} file`}
-          className="sr-only"
-          tabIndex={-1}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
+          size="sm"
+          onFiles={(files) => {
+            const [file] = files;
             if (file !== undefined) onChoose(file);
-            e.target.value = '';
           }}
         />
-        <AxButton size="sm" aria-label={`${present ? 'Replace' : 'Upload'} ${subject}`} onClick={() => inputRef.current?.click()}>
-          {present ? 'Replace' : 'Upload'}
-        </AxButton>
         {present && (
           <AxButton intent="quiet" size="sm" aria-label={`Remove ${subject}`} onClick={onRemove}>
             Remove

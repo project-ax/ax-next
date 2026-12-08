@@ -27,6 +27,7 @@ import { SLACK_ERROR_COPY } from '@/lib/slack-admin';
 import { drawPickedSlackAvatar } from '@/lib/slack-avatar';
 import { BOT_NAME_COPY, SLACK_TOKEN_COPY } from '@/lib/slack-token-copy';
 import { fakeConfigRefreshToken } from '@/test-utils/fake-slack-tokens';
+import { fileInputFor } from '@/test-utils/file-input';
 import { slackCardText, slackCardWordsFound } from '@/test-utils/slack-card-words';
 
 vi.mock('@/lib/agent-slack', async (original) => ({
@@ -136,7 +137,7 @@ function typeName(input: HTMLInputElement, name: string) {
 async function pick(png: string | null) {
   draw.mockResolvedValueOnce(png);
   const file = new File(['x'], 'logo.png', { type: 'image/png' });
-  fireEvent.change(screen.getByLabelText('Image file'), { target: { files: [file] } });
+  fireEvent.change(fileInputFor(screen.getByRole('button', { name: /^Choose (an image|another)$/ })), { target: { files: [file] } });
   await waitFor(() => expect(draw).toHaveBeenCalledTimes(1));
   // The drawing was asked for; wait until its result is what the dialog shows,
   // so a click on Save can't land before the picture is in state.
@@ -253,7 +254,7 @@ describe('Change picture', () => {
     await pick('UE5H');
     expect(screen.getByRole('dialog')).toHaveTextContent("Change the bot's picture");
     // The hidden file input is not a Tab stop; the visible button opens it.
-    expect(screen.getByLabelText('Image file')).toHaveAttribute('tabindex', '-1');
+    expect(fileInputFor(screen.getByRole('button', { name: /^Choose (an image|another)$/ }))).toHaveAttribute('tabindex', '-1');
     expect(
       screen.getByText("Pick an image from your computer. We'll center it on a white square for Slack."),
     ).toBeInTheDocument();

@@ -11,7 +11,8 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { BrandingTab } from '../BrandingTab';
 import * as brandingContext from '@/lib/branding-context';
 import * as brandingClient from '@/lib/branding';
-import { DEFAULT_BRANDING, type PutBrandingInput } from '@/lib/branding';
+import { ALLOWED_LOGO_TYPES, DEFAULT_BRANDING, type PutBrandingInput } from '@/lib/branding';
+import { fileInputFor } from '@/test-utils/file-input';
 
 let putSpy: MockInstance<(input: PutBrandingInput) => Promise<void>>;
 
@@ -45,7 +46,7 @@ describe('BrandingTab', () => {
 
   it('uploads a chosen light logo as base64', async () => {
     render(<BrandingTab />);
-    const input = screen.getByLabelText('Light logo file');
+    const input = fileInputFor(screen.getByRole('button', { name: /^(Upload|Replace) light logo$/ }));
     fireEvent.change(input, { target: { files: [pngFile()] } });
     await waitFor(() => expect(screen.getByText(/logo\.png/i)).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
@@ -60,9 +61,11 @@ describe('BrandingTab', () => {
 
   it('the light logo has one named Upload button that opens the hidden file picker', async () => {
     render(<BrandingTab />);
-    const input = screen.getByLabelText('Light logo file');
-    // The picker's plumbing is not a tab stop: the labelled button is.
+    const input = fileInputFor(screen.getByRole('button', { name: /^(Upload|Replace) light logo$/ }));
+    // The picker's plumbing is not a tab stop, and no second control: the labelled button is the only one.
     expect(input).toHaveAttribute('tabindex', '-1');
+    expect(input).toHaveAttribute('aria-hidden', 'true');
+    expect(input).toHaveAttribute('accept', ALLOWED_LOGO_TYPES.join(','));
     const picked = vi.spyOn(input as HTMLInputElement, 'click');
     fireEvent.click(screen.getByRole('button', { name: 'Upload light logo' }));
     expect(picked).toHaveBeenCalledTimes(1);
@@ -84,7 +87,7 @@ describe('BrandingTab', () => {
 
   it('rejects a disallowed file type and does not stage it', async () => {
     render(<BrandingTab />);
-    const input = screen.getByLabelText('Light logo file');
+    const input = fileInputFor(screen.getByRole('button', { name: /^(Upload|Replace) light logo$/ }));
     const pdf = new File([new Uint8Array([1, 2, 3])], 'bad.pdf', {
       type: 'application/pdf',
     });
@@ -110,7 +113,7 @@ describe('BrandingTab', () => {
 
 describe('BrandingTab preview', () => {
   async function stageLight(): Promise<void> {
-    fireEvent.change(screen.getByLabelText('Light logo file'), { target: { files: [pngFile()] } });
+    fireEvent.change(fileInputFor(screen.getByRole('button', { name: /^(Upload|Replace) light logo$/ })), { target: { files: [pngFile()] } });
     await screen.findByRole('button', { name: 'Replace light logo' });
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
   }
@@ -130,7 +133,7 @@ describe('BrandingTab preview', () => {
     render(<BrandingTab />);
     await stageLight();
     fireEvent.click(screen.getByRole('button', { name: /^Dark logo/ }));
-    fireEvent.change(screen.getByLabelText('Dark logo file'), { target: { files: [pngFile()] } });
+    fireEvent.change(fileInputFor(screen.getByRole('button', { name: /^(Upload|Replace) dark logo$/ })), { target: { files: [pngFile()] } });
     await screen.findByRole('button', { name: 'Replace dark logo' });
     const [lightTile, darkTile] = screen.getAllByRole('img', { name: 'ax' });
     expect(lightTile).not.toHaveClass('ax-invert');

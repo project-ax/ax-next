@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -854,5 +854,29 @@ describe('field props', () => {
       { label: 'Storage used', value: 2, max: 5, valueText: '2 GB of 5 GB used' },
     ];
     void [pg1, pg2, pg3, pg4, pg5, pgOk];
+  });
+  it('FilePicker has no styling knobs, needs an icon to hide its label, and says what it takes', () => {
+    type P = Parameters<typeof FilePicker>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    // @ts-expect-error className is not a prop
+    const fp1: P = { label: 'Upload', accept: 'image/png', onFiles: () => {}, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const fp2: P = { label: 'Upload', accept: 'image/png', onFiles: () => {}, style: {} };
+    // @ts-expect-error a picker says which files it takes
+    const fp3: P = { label: 'Upload', onFiles: () => {} };
+    // @ts-expect-error a picker with no handler does nothing
+    const fp4: P = { label: 'Upload', accept: 'image/png' };
+    // @ts-expect-error an icon-only picker needs its icon
+    const fp5: P = { label: 'Attach a file', accept: 'image/png', onFiles: () => {}, hideLabel: true };
+    // @ts-expect-error the handler gets the files, not the event
+    const fp6: P = { label: 'Upload', accept: 'image/png', onFiles: (e: Event) => void e };
+    const fpOk: P[] = [
+      { label: 'Upload', accept: 'image/png', onFiles: (files: File[]) => void files },
+      { label: 'Replace', 'aria-label': 'Replace logo', accept: 'image/png', multiple: true, disabled: true, intent: 'primary', size: 'sm', onFiles: () => {} },
+      { label: 'Attach a file', accept: 'image/png', onFiles: () => {}, hideLabel: true, icon: Copy },
+    ];
+    void [fp1, fp2, fp3, fp4, fp5, fp6, fpOk];
   });
 });

@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { Copy, Plus, Search } from 'lucide-react';
-import { Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
+import { Copy, Paperclip, Plus, Search } from 'lucide-react';
+import { Button, Checkbox, Combobox, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -318,6 +318,20 @@ describe('SSR', () => {
     expect(out[3]).toMatch(/<progress[^>]*max="5"/);
     expect(out[3]).toMatch(/<progress[^>]*value="5"/);
     expect(out[3]).toContain('aria-valuetext="9 GB of 5 GB used"');
+  });
+
+  it('FilePicker renders no inline style, labelled, icon-only or disabled; the input is hidden from assistive technology', () => {
+    const out = [
+      renderToString(<FilePicker label="Upload" accept="image/png" onFiles={() => {}} />),
+      renderToString(<FilePicker label="Replace" aria-label="Replace logo" accept="image/png" intent="primary" size="sm" multiple onFiles={() => {}} />),
+      renderToString(<FilePicker label="Attach a file" hideLabel icon={Paperclip} accept="image/png" onFiles={() => {}} />),
+      renderToString(<FilePicker label="Upload" accept="image/png" disabled onFiles={() => {}} />),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      expect(html).toMatch(/<input[^>]*type="file"/);
+      expect(html).toMatch(/<input[^>]*aria-hidden="true"/);
+    }
   });
 
   it('Markdown renders no inline style: aligned cells, a footnote, code, a link and a task list', () => {
