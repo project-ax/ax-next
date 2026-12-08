@@ -51,7 +51,7 @@ describe('TurnAnchor', () => {
     expect(HIGHLIGHT_ATTR).toBe('data-highlight');
   });
 
-  it('carries the highlight: classes, which apply only while data-highlight is set', () => {
+  it('carries the highlight: classes and the transition', () => {
     render(
       <TurnAnchor turnId="t1" testId="a">
         <p>x</p>
