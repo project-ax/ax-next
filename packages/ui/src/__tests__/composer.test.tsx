@@ -311,6 +311,13 @@ describe('Composer', () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it('a read-only (busy) textarea carries the muted read-only cue', () => {
+    renderComposer({ busy: true });
+    expect(textbox().readOnly).toBe(true);
+    // The cue is a `:read-only` variant, so it needs no state of its own: it applies whenever the field can't be edited.
+    expect(Array.from(textbox().classList)).toContain('read-only:ax-text-fg-muted');
+  });
+
   it('disabled disables the textarea and Attach, and leaves Send to sendDisabled', () => {
     renderComposer({ disabled: true, attach: { accept: 'image/*', onFiles: none } });
     expect(textbox().disabled).toBe(true);

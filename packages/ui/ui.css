@@ -965,6 +965,10 @@
     content: var(--tw-content);
     inset-inline-start: var(--ax-space-md)
 }
+.read-only\:ax-text-fg-muted:read-only {
+    --tw-text-opacity: 1;
+    color: hsl(var(--ax-fg-muted) / var(--tw-text-opacity, 1))
+}
 .hover\:ax-bg-action-hover:hover {
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-action-hover) / var(--tw-bg-opacity, 1))

@@ -517,9 +517,9 @@ export function AgentConversation({
     TASK-688 — STOP TAKES SEND'S SLOT WHILE A REPLY RUNS.
 
     Not beside it: two icon buttons side by side would move the field on every
-    turn, and the Send that would be left sitting there is disabled for the
-    whole reply anyway, so it has nothing to say. One slot, one 40px square, the
-    one job that makes sense right now.
+    turn, and the Send that would be left sitting there is busy for the whole
+    reply (it sends nothing until the turn ends), so it has nothing to say. One
+    slot, one 40px square, the one job that makes sense right now.
 
     Held or not, Stop is offered: an approval hold parks the turn server-side,
     that turn is still running, and taking the way out away because a question

@@ -66,11 +66,12 @@ const ACTION_END = 'ax-ms-auto';
 // Grows with its text: field-sizing sizes it to the content (no measured height, so no style attribute), up to its
 // cap, then it scrolls. The cap is lower on a phone (max-h-composer-phone), where the keyboard already takes half the
 // screen, and max-h-composer from md. Where field-sizing isn't supported, `rows` follows the line count instead.
+// A read-only field (a send is on its way) reads muted: the text can't be edited, and it should look it.
 const AREA =
   'ax-box-border ax-m-none ax-block ax-min-w-none ax-flex-1 ax-border-0 ax-bg-transparent ax-px-sm ax-py-sm ' +
   'ax-text-body ax-text-fg placeholder:ax-text-fg-muted focus:ax-outline-none ' +
   'ax-resize-none ax-field-sizing-content ax-max-h-composer-phone md:ax-max-h-composer ax-overflow-y-auto ' +
-  'disabled:ax-cursor-not-allowed disabled:ax-opacity-50';
+  'read-only:ax-text-fg-muted disabled:ax-cursor-not-allowed disabled:ax-opacity-50';
 
 const lineCount = (text: string): number => text.split('\n').length;
 
