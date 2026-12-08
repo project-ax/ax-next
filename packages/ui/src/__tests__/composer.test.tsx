@@ -126,26 +126,27 @@ describe('Composer', () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it('a composition holds Enter from compositionstart until one task after compositionend (Review Focus 3)', () => {
+  it('an Enter in the same task as compositionend adds no line and sends nothing; one task later Enter sends (Review Focus 3)', () => {
     vi.useFakeTimers();
     const onSend = vi.fn();
     renderComposer({ onSend, value: 'にほんご' });
-    // Neither isComposing nor keyCode 229: only the composition events say this Enter is the IME's.
-    const plainEnter = { key: 'Enter', keyCode: 13 };
+    // Inside the composition every browser marks the keydown isComposing: it is the IME's, left alone.
     fireEvent.compositionStart(textbox(), { data: '' });
-    expect(fireEvent.keyDown(textbox(), plainEnter)).toBe(true);
-    // Safari: the Enter that committed the composition arrives right after compositionend, in the same task.
+    expect(fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13, isComposing: true })).toBe(true);
+    // Neither isComposing nor keyCode 229, in the same task as compositionend: Safari's committing Enter on some
+    // IMEs, or Android Gboard's send key after a word (every word is a composition there). It isn't sent, and it
+    // adds no line either; at worst the person taps again.
     fireEvent.compositionEnd(textbox(), { data: 'にほんご' });
-    expect(fireEvent.keyDown(textbox(), plainEnter)).toBe(true);
+    expect(fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13 })).toBe(false);
     expect(onSend).not.toHaveBeenCalled();
 
     // One task later the composition is over, and the next Enter is the person's.
     act(() => vi.advanceTimersByTime(0));
-    expect(fireEvent.keyDown(textbox(), plainEnter)).toBe(false);
+    expect(fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13 })).toBe(false);
     expect(onSend).toHaveBeenCalledTimes(1);
   });
 
-  it('a composition that starts again before the deferral still holds Enter', () => {
+  it('a composition that starts again before the deferral is the IME’s until it ends, and its end holds Enter again', () => {
     vi.useFakeTimers();
     const onSend = vi.fn();
     renderComposer({ onSend });
@@ -153,8 +154,45 @@ describe('Composer', () => {
     fireEvent.compositionEnd(textbox(), { data: 'に' });
     fireEvent.compositionStart(textbox(), { data: '' });
     act(() => vi.advanceTimersByTime(0));
-    fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13 });
+    expect(fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13, isComposing: true })).toBe(true);
+    fireEvent.compositionEnd(textbox(), { data: 'ほ' });
+    expect(fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13 })).toBe(false);
     expect(onSend).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(0));
+    fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13 });
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('a composition whose end never arrives is cleared by blur: Enter sends again, and Send no longer blurs', () => {
+    const order: string[] = [];
+    renderComposer({ onSend: () => order.push('send') });
+    const area = textbox();
+    act(() => area.focus());
+    fireEvent.compositionStart(area, { data: '' });
+    // compositionend never reaches the textarea (the value was reset under it, say); focus leaves and comes back.
+    act(() => area.blur());
+    act(() => area.focus());
+    expect(fireEvent.keyDown(area, { key: 'Enter', keyCode: 13 })).toBe(false);
+    expect(order).toEqual(['send']);
+    area.addEventListener('blur', () => order.push('blur'));
+    fireEvent.click(send());
+    expect(order).toEqual(['send', 'send']);
+  });
+
+  it('a composition whose end never arrives is cleared when the field is disabled: Enter sends, and Send no longer blurs', () => {
+    const order: string[] = [];
+    const { rerender, props } = renderComposer({ onSend: () => order.push('send') });
+    fireEvent.compositionStart(textbox(), { data: '' });
+    // Disabled mid-composition (an approval hold): compositionend never comes, and no blur reaches the field.
+    rerender(<Composer {...props} disabled />);
+    rerender(<Composer {...props} disabled={false} />);
+    expect(fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13 })).toBe(false);
+    expect(order).toEqual(['send']);
+    const area = textbox();
+    act(() => area.focus());
+    area.addEventListener('blur', () => order.push('blur'));
+    fireEvent.click(send());
+    expect(order).toEqual(['send', 'send']);
   });
 
   it('unmounting during the deferral leaves no timer behind', () => {
@@ -174,11 +212,14 @@ describe('Composer', () => {
     act(() => area.focus());
     area.addEventListener('blur', () => order.push('blur'));
     area.addEventListener('focus', () => order.push('focus'));
+    const focus = vi.spyOn(area, 'focus');
     fireEvent.compositionStart(area, { data: '' });
     // A tap on a phone: Send doesn't take focus, so the composition is still open in the field.
     fireEvent.click(send());
     expect(order).toEqual(['blur', 'focus', 'send']);
     expect(document.activeElement).toBe(area);
+    // Taking focus back doesn't scroll the page (a phone with the keyboard up).
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   });
 
   it('Send pressed with no composition leaves focus where it is', () => {
