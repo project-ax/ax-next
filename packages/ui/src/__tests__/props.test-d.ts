@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -831,5 +831,28 @@ describe('field props', () => {
     // @ts-expect-error the ref is to an element
     const cr4: P = { children: 'x', ref: 'card' };
     void [cr1, cr2, cr3, cr4];
+  });
+
+  it('Progress takes a label and a number, with no styling knobs and no way to be indeterminate', () => {
+    type P = Parameters<typeof Progress>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P['value']>().toEqualTypeOf<number>();
+    // @ts-expect-error className is not a prop
+    const pg1: P = { label: 'Upload', value: 1, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const pg2: P = { label: 'Upload', value: 1, style: {} };
+    // @ts-expect-error a progress bar is named
+    const pg3: P = { value: 1 };
+    // @ts-expect-error a value is required: the bar is never indeterminate
+    const pg4: P = { label: 'Upload' };
+    // @ts-expect-error the value is a number, not a percent string
+    const pg5: P = { label: 'Upload', value: '40%' };
+    const pgOk: P[] = [
+      { label: 'Upload', value: 40 },
+      { label: 'Storage used', value: 2, max: 5, valueText: '2 GB of 5 GB used' },
+    ];
+    void [pg1, pg2, pg3, pg4, pg5, pgOk];
   });
 });

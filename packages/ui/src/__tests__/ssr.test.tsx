@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Plus, Search } from 'lucide-react';
-import { Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, Frame, Image, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
+import { Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -304,6 +304,20 @@ describe('SSR', () => {
     }
     expect(out[0]).toContain('aria-hidden="true"');
     expect(out[1]).toContain('ax-invert');
+  });
+
+  it('Progress renders no inline style, empty, partial, full or over its max; the value is an attribute', () => {
+    const out = [
+      renderToString(<Progress label="Upload" value={0} />),
+      renderToString(<Progress label="Upload" value={50} />),
+      renderToString(<Progress label="Upload" value={100} />),
+      renderToString(<Progress label="Storage used" value={9} max={5} valueText="9 GB of 5 GB used" />),
+    ];
+    for (const html of out) expect(html).not.toContain('style=');
+    expect(out[1]).toMatch(/<progress[^>]*value="50"/);
+    expect(out[3]).toMatch(/<progress[^>]*max="5"/);
+    expect(out[3]).toMatch(/<progress[^>]*value="5"/);
+    expect(out[3]).toContain('aria-valuetext="9 GB of 5 GB used"');
   });
 
   it('Markdown renders no inline style: aligned cells, a footnote, code, a link and a task list', () => {

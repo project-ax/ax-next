@@ -28,8 +28,7 @@
  * to ask an admin for more room (the sentences live in `lib/storage-copy.ts`).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AsyncState, Card, DataTable, formatFileSize, Heading, Inline, KeyValueList, List, ListRow, Notice, Stack, StatusBadge, type DataTableColumn, type StatusTone, Text } from '@project-ax/ui';
-import { Progress } from '@/components/ui/progress';
+import { AsyncState, Card, DataTable, formatFileSize, Heading, Inline, KeyValueList, List, ListRow, Notice, Progress, Stack, StatusBadge, type DataTableColumn, type StatusTone, Text } from '@project-ax/ui';
 import {
   BYTES_PER_MB,
   fetchAdminStorage,
@@ -152,9 +151,9 @@ function MyStorageBody({ storage }: { storage: MyStorage }) {
     <Stack gap="lg">
       <Stack gap="sm">
         <p className="text-base font-medium">{line}</p>
-        <Progress className="h-1"
-          aria-label="Storage used"
-          aria-valuetext={line}
+        <Progress
+          label="Storage used"
+          valueText={line}
           // With no limit to measure against there is nothing to fill.
           value={storage.limitBytes > 0 ? storage.usedBytes : 0}
           max={storage.limitBytes > 0 ? storage.limitBytes : 1}
