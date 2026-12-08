@@ -203,7 +203,11 @@ describe('composites.css', () => {
     const missing: string[] = [];
     (await compile()).walkRules((rule) => {
       const props = new Set<string>();
-      rule.walkDecls((d) => props.add(d.prop));
+      // A block body, not `(d) => props.add(…)`: `walkDecls` reads a callback's `false` as "stop", so it types
+      // the return as `false | void`, and `add` returns the set (channel-web's tsc checks tests; this broke it).
+      rule.walkDecls((d) => {
+        props.add(d.prop);
+      });
       if (props.has('transition-property') && !props.has('transition-duration')) {
         const durationClass = [...rule.selector.matchAll(/ax-duration-/g)];
         if (durationClass.length === 0) missing.push(rule.selector);
