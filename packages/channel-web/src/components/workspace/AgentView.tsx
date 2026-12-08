@@ -1384,8 +1384,9 @@ export function AgentView({
 
     `interrupted: true` means QUEUED, not finished: the runner still has to
     notice, kill what it is running and wind the transcript up, and the stream's
-    own `done` is the only frame that says it has. So the button turns busy
-    (still named "Stop", `aria-busy`, a second press ignored; it keeps focus)
+    own `done` is the only frame that says it has. So the composer's button
+    turns busy (still named "Stop", `aria-busy`, a second press ignored; it keeps
+    focus; the read-only Slack note's own Stop still disables as "Stopping")
     and the polite note says "Stopping." while it waits for that frame.
 
     THE FALLBACK. A Stop button that never comes back is a worse failure than a

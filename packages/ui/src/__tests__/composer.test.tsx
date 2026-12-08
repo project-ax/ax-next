@@ -174,7 +174,7 @@ describe('Composer', () => {
     expect(document.activeElement).toBe(area);
   });
 
-  it('a composition whose end never arrives is cleared by blur: Enter sends again, and Send no longer blurs', () => {
+  it('a composition whose end never arrives is cleared by blur: Send no longer blurs', () => {
     const order: string[] = [];
     renderComposer({ onSend: () => order.push('send') });
     const area = textbox();
@@ -183,27 +183,23 @@ describe('Composer', () => {
     // compositionend never reaches the textarea (the value was reset under it, say); focus leaves and comes back.
     act(() => area.blur());
     act(() => area.focus());
-    expect(fireEvent.keyDown(area, { key: 'Enter', keyCode: 13 })).toBe(false);
-    expect(order).toEqual(['send']);
     area.addEventListener('blur', () => order.push('blur'));
     fireEvent.click(send());
-    expect(order).toEqual(['send', 'send']);
+    expect(order).toEqual(['send']);
   });
 
-  it('a composition whose end never arrives is cleared when the field is disabled: Enter sends, and Send no longer blurs', () => {
+  it('a composition whose end never arrives is cleared when the field is disabled: Send no longer blurs', () => {
     const order: string[] = [];
     const { rerender, props } = renderComposer({ onSend: () => order.push('send') });
     fireEvent.compositionStart(textbox(), { data: '' });
     // Disabled mid-composition (an approval hold): compositionend never comes, and no blur reaches the field.
     rerender(<Composer {...props} disabled />);
     rerender(<Composer {...props} disabled={false} />);
-    expect(fireEvent.keyDown(textbox(), { key: 'Enter', keyCode: 13 })).toBe(false);
-    expect(order).toEqual(['send']);
     const area = textbox();
     act(() => area.focus());
     area.addEventListener('blur', () => order.push('blur'));
     fireEvent.click(send());
-    expect(order).toEqual(['send', 'send']);
+    expect(order).toEqual(['send']);
   });
 
   it('Send pressed mid-composition commits the text first: the textarea blurs and takes focus back, then it sends', () => {

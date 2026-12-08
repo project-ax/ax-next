@@ -108,7 +108,7 @@ Inter is the display, navigation, and body family, self-hosted in regular, mediu
 
 - Welcome title: 30px / 41px, semibold.
 - Workspace wordmark: 29px, semibold; compact settings and authentication marks retain their existing size variants.
-- Body: 15px, regular, 1.5 line-height.
+- Body: 15px, regular, 1.5 line-height. The composer's field is 16px below md so iOS doesn't zoom on focus (`ax-text-body-touch`); other fields are still 15px (a follow-up).
 - Navigation: labels use the `body` text role, `body-strong` when selected.
 - Section labels: 12px, regular, normal tracking and case.
 

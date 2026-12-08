@@ -27,12 +27,12 @@ function browserInput(el: HTMLInputElement) {
     get: () => (selected.length > 0 ? `C:\\fakepath\\${selected[0]!.name}` : ''),
     set: (v: string) => {
       writes.push(v);
-      if (v === '') selected = [];
+      if (v === '') selected.length = 0; // empties the list already handed out, as a browser's FileList does
     },
   });
   const choose = (files: File[]) => {
     const same = files.length === selected.length && files.every((f, i) => f === selected[i]);
-    selected = files;
+    selected = [...files];
     if (!same) fireEvent.change(el);
   };
   return { choose, writes };
