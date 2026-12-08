@@ -205,11 +205,11 @@ export function LearnedInChat({
         <h3 id="learned-in-chat-title" className="text-xs font-medium">{LEARNED_TITLE}</h3>
         <Text role="meta">{LEARNED_NOTHING_NEW}</Text>
         {onSeeAll && (
-          <div className="flex justify-end">
+          <Inline gap="none" justify="end">
             <Button type="button" variant="link" size="sm" className="h-auto p-0 text-[11.5px]" onClick={onSeeAll}>
               {LEARNED_SEE_ALL}<ChevronRight data-icon="inline-end" aria-hidden="true" />
             </Button>
-          </div>
+          </Inline>
         )}
       </section>
     );
@@ -302,7 +302,7 @@ export function LearnedInChat({
             }}
           />
           {onSeeAll && (
-            <div className="flex justify-end">
+            <Inline gap="none" justify="end">
               <Button
                 type="button"
                 variant="link"
@@ -312,7 +312,7 @@ export function LearnedInChat({
               >
                 {LEARNED_SEE_ALL}<ChevronRight data-icon="inline-end" aria-hidden="true" />
               </Button>
-            </div>
+            </Inline>
           )}
         </CollapsibleContent>
       </Collapsible>
@@ -367,12 +367,12 @@ function Body({
   if (memory.status === 'loading') return <Text role="meta">{LEARNED_LOADING}</Text>;
   if (memory.status === 'read-failed') {
     return (
-      <div className="flex flex-col items-start gap-2">
+      <Stack gap="sm" align="start">
         <Text role="meta">{LEARNED_READ_FAILED}</Text>
         <Button type="button" variant="secondary" size="sm" onClick={memory.retry}>
           {LEARNED_READ_FAILED_ACTION}
         </Button>
-      </div>
+      </Stack>
     );
   }
 
@@ -387,14 +387,14 @@ function Body({
   return (
     <>
       {paused && (
-        <div className="flex flex-col items-start gap-2">
+        <Stack gap="sm" align="start">
           <Text role="meta">{LEARNED_PAUSED}</Text>
           {onOpenModelKeys !== undefined && (
             <Button type="button" variant="secondary" size="sm" onClick={onOpenModelKeys}>
               {LEARNED_PAUSED_ACTION}
             </Button>
           )}
-        </div>
+        </Stack>
       )}
       {extracting && (
         <Inline gap="sm">

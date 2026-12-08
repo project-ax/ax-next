@@ -1,7 +1,7 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Info } from 'lucide-react';
-import { IconButton, ListRow, Stack, Text } from '@project-ax/ui';
+import { IconButton, Inline, ListRow, Stack, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
@@ -11,7 +11,7 @@ export const SettingsActionsContext = createContext<HTMLElement | null>(null);
 /** Keeps each page's existing actions in the shared header, including live disabled states. */
 export function SettingsActions({ children }: { children: ReactNode }) {
   const target = useContext(SettingsActionsContext);
-  return target ? createPortal(children, target) : <div className="flex flex-wrap gap-2">{children}</div>;
+  return target ? createPortal(children, target) : <Inline wrap>{children}</Inline>;
 }
 
 export function SettingsHelp({ title, children }: { title: string; children: ReactNode }) {

@@ -35,7 +35,7 @@ import {
   LogIn,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Card, formatTimestamp, List, ListRow, Notice, Stack, Timestamp, Tooltip } from '@project-ax/ui';
+import { AsyncState, Card, formatTimestamp, List, ListRow, Notice, Stack, Text, Timestamp, Tooltip } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { TOOL_VERDICT_OPTIONS } from '@/components/settings/ConnectorToolPermissions';
@@ -579,7 +579,7 @@ function ToolGroup({
       <div className="mb-1.5 flex items-baseline justify-between gap-2">
         <h5 className="text-[12px] font-medium text-muted-foreground">{label}</h5>
         {caption !== undefined && (
-          <span className="text-[11.5px] text-muted-foreground">{caption}</span>
+          <Text role="caption" inline>{caption}</Text>
         )}
       </div>
       <Card flush>

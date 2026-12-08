@@ -278,3 +278,16 @@ describe('IconButton disabled reasons', () => {
     expect(screen.getByRole('button', { name: 'More' })).toBe(b);
   });
 });
+
+describe('buttons never shrink below their label', () => {
+  it('Button and IconButton carry ax-shrink-0', () => {
+    render(
+      <>
+        <Button>Add file</Button>
+        <IconButton label="Add item" icon={Plus} />
+      </>,
+    );
+    expect(screen.getByRole('button', { name: 'Add file' }).classList.contains('ax-shrink-0')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Add item' }).classList.contains('ax-shrink-0')).toBe(true);
+  });
+});

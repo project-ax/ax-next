@@ -442,16 +442,9 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
               skill instructions are authored above. Up to 16 files, 512 KiB total.
             </Text>
           </Stack>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={addFile}
-            disabled={files.length >= 16}
-          >
-            <Plus className="h-3.5 w-3.5 mr-1" />
+          <AxButton size="sm" icon={Plus} onClick={addFile} disabled={files.length >= 16}>
             Add file
-          </Button>
+          </AxButton>
         </Inline>
 
         {files.length === 0 ? (
