@@ -68,24 +68,26 @@ describe('workspace components and composites', () => {
 
       This walks the WHOLE subtree rather than the flat listing the other cases
       use — there are no subdirectories today, and this is the guard that has
-      to keep being true when there are. Test files are skipped: a test may
-      legitimately reason about what chat does.
+      to keep being true when there are, and it covers the composites. Test files
+      are skipped: a test may legitimately reason about what chat does.
     */
     const offenders: string[] = [];
-    const walk = (dir: string): void => {
+    const walk = (dir: string, root: string, prefix: string): void => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const full = join(dir, entry.name);
         if (entry.isDirectory()) {
-          if (entry.name !== '__tests__') walk(full);
+          if (entry.name !== '__tests__') walk(full, root, prefix);
           continue;
         }
         if (!/\.(ts|tsx)$/.test(entry.name)) continue;
         if (/@assistant-ui\//.test(readFileSync(full, 'utf-8'))) {
-          offenders.push(full.slice(COMPONENTS_DIR.length + 1));
+          offenders.push(`${prefix}${full.slice(root.length + 1)}`);
         }
       }
     };
-    walk(COMPONENTS_DIR);
+    // The composites sit outside COMPONENTS_DIR but are part of the same surface (TurnAnchor and TaskReadingBlock draw it).
+    walk(COMPONENTS_DIR, COMPONENTS_DIR, '');
+    walk(COMPOSITES_DIR, COMPOSITES_DIR, 'composites/');
     expect(offenders).toEqual([]);
   });
 

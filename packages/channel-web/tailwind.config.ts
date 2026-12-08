@@ -72,7 +72,6 @@ const config: Config = {
           DEFAULT: 'hsl(var(--card))',
           foreground: 'hsl(var(--card-foreground))',
         },
-        bubble: 'hsl(var(--bubble))',
         sidebar: 'hsl(var(--sidebar-background, var(--background)))',
         'rule-soft': 'hsl(var(--rule-soft))',
         'state-quiet': 'hsl(var(--state-quiet))',
