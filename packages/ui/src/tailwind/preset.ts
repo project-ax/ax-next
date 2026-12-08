@@ -70,6 +70,16 @@ const openWithinVariant: { handler: PluginHandler } = {
   },
 };
 
+// `highlight`: the element carries `data-highlight`. A conversation turn is pointed at from outside the thread (a memory's
+// source link sets and clears the attribute from the DOM, `data-highlight="preview"` on hover, "flash" after a jump),
+// so no prop reaches the row and no re-render happens. The turn paints its own highlight from it. A named variant,
+// because the arbitrary `data-[…]` form is banned here and its selector wouldn't start with an ax- class.
+const highlightVariant: { handler: PluginHandler } = {
+  handler: ({ addVariant }) => {
+    addVariant('highlight', '&[data-highlight]');
+  },
+};
+
 // `focus-control`: the element's own input or textarea has keyboard-visible focus. TextField's box draws the field's
 // ring from it; focus-within would also light the box around its action button, which draws its own ring.
 const focusControlVariant: { handler: PluginHandler } = {
@@ -196,6 +206,7 @@ export const axPreset: Config = {
     progressVariants,
     openWithinVariant,
     focusControlVariant,
+    highlightVariant,
     wrapUtilities,
     searchUtilities,
     filterUtilities,

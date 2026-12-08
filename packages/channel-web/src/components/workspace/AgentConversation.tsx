@@ -10,7 +10,7 @@
  * it with this component, read-only. That is why `agent` is only an id and a
  * name.
  */
-import { MEMORY_SOURCE_CLASS, TURN_ID_ATTR, TURN_IDS_ATTR } from '@/lib/thread-jump';
+import { TurnAnchor } from '@/composites/TurnAnchor';
 import { groupReplies, liveNote, type ActivityEntry, type ReplyGroup } from '@/lib/reply-groups';
 import {
   Fragment,
@@ -33,7 +33,7 @@ import {
   Square,
   type LucideIcon,
 } from 'lucide-react';
-import { Avatar, AsyncState, Composer, EmptyState, fileIcon, formatTimestamp, Image, Inline, List, Markdown, Notice, Stack, Timestamp } from '@project-ax/ui';
+import { Avatar, AsyncState, Composer, CustomSection, EmptyState, fileIcon, formatTimestamp, Image, Inline, List, Markdown, Notice, Stack, Timestamp } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
@@ -1103,17 +1103,14 @@ function Message({
   if (m.kind === 'user') {
     const attachments = m.attachments ?? [];
     return (
-      <div
-        data-testid="workspace-user-message"
-        /*
-          TASK-627 — the rail's source link points here by turn id and
-          sets `data-memory-source` while it does (hover, or a brief flash
-          after a jump; see `lib/thread-jump.ts`). The highlight is the
-          warning-soft pair from `MEMORY_SOURCE_CLASS`.
-        */
-        {...{ [TURN_ID_ATTR]: m.id }}
-        className={`-mx-2 -my-1 flex flex-col items-end gap-1.5 rounded-lg px-2 py-1 ${MEMORY_SOURCE_CLASS}`}
-      >
+      /*
+        TASK-627 — the rail's source link points here by turn id and sets
+        `data-highlight` while it does (hover, or a brief flash after a jump;
+        see `lib/thread-jump.ts`). `TurnAnchor` carries the id and paints it.
+      */
+      <CustomSection reason="No pattern marks a conversation turn as a jump target that flashes when a memory points at it.">
+        <TurnAnchor turnId={m.id} testId="workspace-user-message">
+      <div className="flex flex-col items-end gap-1.5">
         {/*
           TASK-424 — the files the person sent, ABOVE their words.
 
@@ -1233,6 +1230,8 @@ function Message({
           </div>
         )}
       </div>
+        </TurnAnchor>
+      </CustomSection>
     );
   }
 
@@ -1457,16 +1456,15 @@ function AgentReply({
     ) : null;
 
   return (
-    <div
-      /*
-        TASK-642 — the agent's reply is a source too: a fact the reply said
-        back ("Got it — Oct 14") is attributed to THIS turn, and without the
-        id here the rail's link to it found nothing and did nothing. Same
-        attribute and highlight as the person's bubble above.
-      */
-      {...{ [TURN_ID_ATTR]: r.id, [TURN_IDS_ATTR]: r.turnIds.join(' ') }}
-      className={`-mx-2 -my-1 flex gap-3 rounded-lg px-2 py-1 ${MEMORY_SOURCE_CLASS}`}
-    >
+    /*
+      TASK-642 — the agent's reply is a source too: a fact the reply said
+      back ("Got it — Oct 14") is attributed to THIS turn, and without the
+      id here the rail's link to it found nothing and did nothing. Same
+      anchor and highlight as the person's bubble above.
+    */
+    <CustomSection reason="No pattern marks a conversation turn as a jump target that flashes when a memory points at it.">
+      <TurnAnchor turnId={r.id} turnIds={r.turnIds.join(' ')}>
+    <div className="flex gap-3">
       <Avatar name={agent.name} size="md" />
       <div className="min-w-0 flex-1">
         {/*
@@ -1583,6 +1581,8 @@ function AgentReply({
         )}
       </div>
     </div>
+      </TurnAnchor>
+    </CustomSection>
   );
 }
 

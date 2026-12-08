@@ -60,6 +60,17 @@ describe('axPreset', () => {
     expect(css).toContain('@media(min-width:768px){.md\\:open-within\\:ax-opacity-100:has([data-state="open"]){opacity:1}}');
   });
 
+  // A turn the memory rail points at: thread-jump sets data-highlight on it, and the highlight: variant paints it.
+  it('highlight matches an element carrying data-highlight, with no arbitrary variant', async () => {
+    const css = (
+      await postcss([
+        tailwindcss({ presets: [axPreset], content: [{ raw: 'highlight:ax-ring-1 highlight:ax-bg-status-warning-soft' }] }),
+      ]).process('@tailwind utilities;', { from: undefined })
+    ).css.replace(/\s+/g, '');
+    expect(css).toContain('.highlight\\:ax-bg-status-warning-soft[data-highlight]{');
+    expect(css).toMatch(/\.highlight\\:ax-ring-1\[data-highlight\]\{[^}]*box-shadow:/);
+  });
+
   // TextField's box rings only for its own input, not for the action button inside it (which rings itself).
   it('focus-control matches a box whose direct input or textarea has visible focus, and search-no-cancel hides the native clear button', async () => {
     const css = (
