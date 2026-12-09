@@ -30,6 +30,7 @@ import { goToSlack } from '@/lib/slack-admin';
 import { drawPickedSlackAvatar, renderSlackAvatar } from '@/lib/slack-avatar';
 import { BOT_TOKEN_COPY } from '@/lib/slack-token-copy';
 import { fakeConfigRefreshToken } from '@/test-utils/fake-slack-tokens';
+import { fileInputFor } from '@/test-utils/file-input';
 import { slackCardText, slackCardWordsFound } from '@/test-utils/slack-card-words';
 
 vi.mock('@/lib/agent-slack', async (original) => ({
@@ -1025,7 +1026,7 @@ describe('live', () => {
     await choose('@quill_bot', 'Change picture');
     const dialog = await screen.findByRole('dialog');
     const file = new File(['x'], 'logo.png', { type: 'image/png' });
-    fireEvent.change(within(dialog).getByLabelText('Image file'), { target: { files: [file] } });
+    fireEvent.change(fileInputFor(within(dialog).getByRole('button', { name: /^Choose (an image|another)$/ })), { target: { files: [file] } });
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Save picture' })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save picture' }));
     expect(await screen.findByText('Slack has the new picture.')).toBeInTheDocument();
@@ -1278,7 +1279,7 @@ describe('live: problems, one action each', () => {
     await choose('@quill_bot', 'Change picture');
     const dialog = await screen.findByRole('dialog');
     const file = new File(['x'], 'logo.png', { type: 'image/png' });
-    fireEvent.change(within(dialog).getByLabelText('Image file'), { target: { files: [file] } });
+    fireEvent.change(fileInputFor(within(dialog).getByRole('button', { name: /^Choose (an image|another)$/ })), { target: { files: [file] } });
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Save picture' })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save picture' }));
     await within(dialog).findByRole('alert');

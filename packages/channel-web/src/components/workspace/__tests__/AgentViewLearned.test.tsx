@@ -15,7 +15,7 @@ import {
 } from '@/lib/workspace-api';
 import { UserProvider } from '@/lib/user-context';
 import type { AgentTab } from '@/lib/workspace-route';
-import { MEMORY_SOURCE_ATTR, TURN_ID_ATTR } from '@/lib/thread-jump';
+import { HIGHLIGHT_ATTR, TURN_ID_ATTR } from '@/lib/thread-jump';
 import { AgentView } from '../AgentView';
 import {
   MEMORY_FIX_FIELD_LABEL,
@@ -311,7 +311,7 @@ describe('AgentView — the block below md', () => {
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     const message = screen.getByTestId('workspace-user-message');
-    await waitFor(() => expect(message.getAttribute(MEMORY_SOURCE_ATTR)).toBe('flash'));
+    await waitFor(() => expect(message.getAttribute(HIGHLIGHT_ATTR)).toBe('flash'));
   });
 
   /*
@@ -347,7 +347,7 @@ describe('AgentView — the block below md', () => {
     );
     expect(reply).toBeDefined();
     expect(reply).toHaveTextContent('Got it');
-    await waitFor(() => expect(reply!.getAttribute(MEMORY_SOURCE_ATTR)).toBe('flash'));
+    await waitFor(() => expect(reply!.getAttribute(HIGHLIGHT_ATTR)).toBe('flash'));
   });
 });
 

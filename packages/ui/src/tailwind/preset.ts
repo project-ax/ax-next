@@ -1,5 +1,5 @@
 import type { Config } from 'tailwindcss';
-import { accent, action, bg, fg, line, motion, radius, space, status, text, width } from '../foundation/tokens.js';
+import { accent, action, bg, breakpoint, fg, line, motion, radius, space, status, text, width } from '../foundation/tokens.js';
 
 // Restricted preset: every theme key below REPLACES Tailwind's defaults, so only token-backed
 // utilities exist (a token name works, a default-scale number does not). Values point at the --ax-* variables in theme.css.
@@ -44,6 +44,9 @@ const CONTROL = { 'control-sm': '36px', 'control-md': '40px', touch: '44px' };
 // Avatar sizes (xs 16, sm 20, md 26, lg 36 px): square boxes, named tokens rather than arbitrary values.
 const AVATAR = { 'avatar-xs': '16px', 'avatar-sm': '20px', 'avatar-md': '26px', 'avatar-lg': '36px' };
 
+// The large Image (the welcome orb, a chosen picture's preview): a square 128px box.
+const IMAGE = { 'image-lg': '128px' };
+
 const keyed = <T extends Record<string, unknown>>(group: T, f: (k: string) => string): Record<string, string> =>
   Object.fromEntries(Object.keys(group).map((k) => [k, f(k)]));
 
@@ -67,6 +70,16 @@ const openWithinVariant: { handler: PluginHandler } = {
   },
 };
 
+// `highlight`: the element carries `data-highlight`. A conversation turn is pointed at from outside the thread (a memory's
+// source link sets and clears the attribute from the DOM, `data-highlight="preview"` on hover, "flash" after a jump),
+// so no prop reaches the row and no re-render happens. The turn paints its own highlight from it. A named variant,
+// because the arbitrary `data-[…]` form is banned here and its selector wouldn't start with an ax- class.
+const highlightVariant: { handler: PluginHandler } = {
+  handler: ({ addVariant }) => {
+    addVariant('highlight', '&[data-highlight]');
+  },
+};
+
 // `focus-control`: the element's own input or textarea has keyboard-visible focus. TextField's box draws the field's
 // ring from it; focus-within would also light the box around its action button, which draws its own ring.
 const focusControlVariant: { handler: PluginHandler } = {
@@ -83,6 +96,20 @@ const wrapUtilities: { handler: PluginHandler } = {
   },
 };
 
+// Tailwind's own invert and hue-rotate write `filter: var(--tw-blur) … var(--tw-invert) …` and expect the base layer to
+// have set every one of those variables. This package emits utilities only, so the base layer never runs, one unset
+// variable makes the whole `filter` invalid, and the picture is left as it was. These two compose through var()
+// fallbacks instead: either alone, or both together (an inverted logo keeps its hues).
+const FILTER = 'var(--tw-ax-invert,) var(--tw-ax-hue-rotate,)';
+const filterUtilities: { handler: PluginHandler } = {
+  handler: ({ addUtilities }) => {
+    addUtilities({
+      '.invert': { '--tw-ax-invert': 'invert(100%)', filter: FILTER },
+      '.hue-rotate-180': { '--tw-ax-hue-rotate': 'hue-rotate(180deg)', filter: FILTER },
+    });
+  },
+};
+
 // WebKit and Blink draw their own clear button in a type="search" input. A TextField's action is the one control at
 // its end (SidebarChats' "Close search"), so the native one goes: two X's side by side read as a bug.
 const searchUtilities: { handler: PluginHandler } = {
@@ -93,12 +120,22 @@ const searchUtilities: { handler: PluginHandler } = {
   },
 };
 
+// A textarea that grows with its text (Composer). `field-sizing: content` sizes it to its content, capped by a max-height
+// utility, with no measured height in a style attribute (the CSP forbids inline styles). Where it isn't supported the
+// textarea keeps its `rows`, and Composer sets rows from the line count, so explicit lines still grow it.
+const fieldSizingUtilities: { handler: PluginHandler } = {
+  handler: ({ addUtilities }) => {
+    addUtilities({ '.field-sizing-content': { 'field-sizing': 'content' } });
+  },
+};
+
 export const axPreset: Config = {
   content: [],
   prefix: 'ax-',
-  corePlugins: { preflight: false },
+  // invert and hueRotate are replaced by filterUtilities, whose filter works without the base layer.
+  corePlugins: { preflight: false, invert: false, hueRotate: false },
   theme: {
-    screens: { md: '768px', lg: '1024px' },
+    screens: { ...breakpoint },
     spacing: keyed(space, (k) => v(`space-${k}`)),
     colors: { transparent: 'transparent', current: 'currentColor', ...colorEntries(), ...SYSTEM },
     fontSize: {
@@ -108,6 +145,9 @@ export const axPreset: Config = {
           [v(`text-${role}-size`), { lineHeight: v(`text-${role}-line`), fontWeight: v(`text-${role}-weight`) }],
         ]),
       ),
+      // A text field's text (Composer's textarea): 16px below md, so iOS Safari doesn't zoom the page on focus, and the
+      // body size from md. One class: theme.css changes the variable at md, so ui.css has no @media font-size rule.
+      'body-touch': [v('text-body-touch-size'), { lineHeight: v('text-body-line'), fontWeight: v('text-body-weight') }],
       // Avatar initials, about 38% of the tile (the old AgentTile ratio, floored at 9px).
       'avatar-xs': ['9px', { lineHeight: '1', fontWeight: '500' }],
       'avatar-sm': ['9px', { lineHeight: '1', fontWeight: '500' }],
@@ -128,11 +168,14 @@ export const axPreset: Config = {
     // skeleton block height / 90% line width, FileTile's 200px image preview, and the sidebar column (258px expanded,
     // 56px as the icon rail; one width for the workspace and Settings sidebars and the drawer). Menu and Combobox cap their
     // height at half the viewport or the room Radix measured, whichever is smaller; Menu width="trigger" and Combobox are
-    // at least as wide as their trigger. Popover publishes its own variables, so it has its own keys.
+    // at least as wide as their trigger. Popover publishes its own variables, so it has its own keys. A url Frame (an
+    // artifact preview) is never shorter than 480px. The large Image is 128px square. A Composer grows to 40% of the viewport
+    // or 320px, whichever is smaller (below md, where the keyboard takes half the screen, 25% or 200px), then scrolls;
+    // the spacious (welcome) one is at least 164px tall.
     extend: {
-      height: { ...CONTROL, ...AVATAR, 'skeleton-block': '160px', 'file-preview': '200px' },
-      width: { ...CONTROL, ...AVATAR, '9/10': '90%', sidebar: '258px', 'sidebar-collapsed': '56px' },
-      minHeight: CONTROL,
+      height: { ...CONTROL, ...AVATAR, ...IMAGE, 'skeleton-block': '160px', 'file-preview': '200px' },
+      width: { ...CONTROL, ...AVATAR, ...IMAGE, '9/10': '90%', sidebar: '258px', 'sidebar-collapsed': '56px' },
+      minHeight: { ...CONTROL, frame: '480px', 'composer-roomy': '164px' },
       minWidth: {
         ...CONTROL,
         trigger: 'var(--radix-dropdown-menu-trigger-width)',
@@ -141,11 +184,14 @@ export const axPreset: Config = {
       maxHeight: {
         menu: 'min(50vh, var(--radix-dropdown-menu-content-available-height))',
         popover: 'min(50vh, var(--radix-popover-content-available-height))',
+        composer: 'min(40vh, 320px)',
+        'composer-phone': 'min(25vh, 200px)',
       },
       // A shrink-to-fit inline box (StatusBadge) caps at its container so its text can truncate. A file chip is inline
       // too: it hugs a short name and caps at 280px, or at its container when that is narrower.
-      // A card with an image preview (FileTile) caps a little wider, at 320px.
-      maxWidth: { full: '100%', 'file-chip': 'min(100%, 280px)', 'file-preview': 'min(100%, 320px)' },
+      // A card with an image preview (FileTile) caps a little wider, at 320px. A person's message (Message) and the files
+      // they sent with it take at most 80% of the thread's column, so the two sides of a conversation read apart.
+      maxWidth: { full: '100%', 'file-chip': 'min(100%, 280px)', 'file-preview': 'min(100%, 320px)', bubble: '80%' },
       // ListRow's stretched primary action needs an empty ::after: Tailwind's after: variant reads --tw-content, which
       // only the base layer sets, and this package emits utilities only. Its focus ring is drawn inside that layer
       // (negative offset) so a flush Card's overflow-hidden can't clip it.
@@ -161,8 +207,11 @@ export const axPreset: Config = {
     progressVariants,
     openWithinVariant,
     focusControlVariant,
+    highlightVariant,
     wrapUtilities,
     searchUtilities,
+    filterUtilities,
+    fieldSizingUtilities,
   ],
 };
 

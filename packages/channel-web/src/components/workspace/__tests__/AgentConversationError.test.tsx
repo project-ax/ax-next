@@ -212,10 +212,13 @@ describe('a replayed turn failure', () => {
       either. Asserted as "the row ends at the alert": a placeholder is the
       tempting wrong answer here and it would still satisfy a looser check.
     */
-    const { container } = renderThread([errorRow({ at: '' })]);
+    renderThread([errorRow({ at: '' })]);
     const alertText = screen.getByRole('alert').textContent ?? '';
     expect(alertText).toContain(ERROR_LABELS['chat-run-timeout']!);
-    expect((container.textContent ?? '').endsWith(alertText)).toBe(true);
+    // The thread, not the whole render: the composer below it carries its
+    // own (visually hidden) label text.
+    const thread = screen.getByRole('region', { name: 'Conversation with Quill' });
+    expect((thread.textContent ?? '').endsWith(alertText)).toBe(true);
   });
 
   it('offers no control — the composer below is the way on', () => {

@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -775,5 +775,277 @@ describe('field props', () => {
     const md8: P = { text: createElement('b') };
     const mdOk: P[] = [{ text: '# Hi' }, { text: 'x', hideLink: (url) => url.startsWith('ax://') }];
     void [md1, md2, md3, md4, md5, md6, md7, md8, mdOk];
+  });
+
+  it('Frame takes one source (srcdoc with an optional height, or a url that fills its box), a title, and no styling or sandbox knobs', () => {
+    type P = Parameters<typeof Frame>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<FrameHandle>().toEqualTypeOf<{ post(message: unknown): void }>();
+    // @ts-expect-error srcdoc and url together: a frame has one source
+    const fr1: P = { title: 'Chart', srcdoc: '<p>x</p>', url: 'https://x.test/v/t' };
+    // @ts-expect-error height belongs to a srcdoc frame; a url frame fills its container
+    const fr2: P = { title: 'Report', url: 'https://x.test/v/t', height: 300 };
+    // @ts-expect-error className is not a prop
+    const fr3: P = { title: 'Chart', srcdoc: '<p>x</p>', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const fr4: P = { title: 'Chart', srcdoc: '<p>x</p>', style: {} };
+    // @ts-expect-error as is not a prop
+    const fr5: P = { title: 'Chart', srcdoc: '<p>x</p>', as: 'object' };
+    // @ts-expect-error title is required: it names the frame
+    const fr6: P = { srcdoc: '<p>x</p>' };
+    // @ts-expect-error one source is required
+    const fr7: P = { title: 'Chart' };
+    // @ts-expect-error the sandbox is the package's, not the caller's
+    const fr8: P = { title: 'Chart', srcdoc: '<p>x</p>', sandbox: 'allow-scripts allow-popups' };
+    // @ts-expect-error so is the permissions policy
+    const fr9: P = { title: 'Report', url: 'https://x.test/v/t', allow: 'camera' };
+    // @ts-expect-error and the referrer policy
+    const fr10: P = { title: 'Report', url: 'https://x.test/v/t', referrerPolicy: 'unsafe-url' };
+    // @ts-expect-error onMessage gets the data only; the event (its source and origin) stays behind the gate
+    const fr11: P = { title: 'Chart', srcdoc: '<p>x</p>', onMessage: (event: MessageEvent) => void event };
+    // @ts-expect-error height is a number of pixels
+    const fr12: P = { title: 'Chart', srcdoc: '<p>x</p>', height: '300px' };
+    const frOk: P[] = [
+      { title: 'Chart', srcdoc: '<p>x</p>' },
+      {
+        title: 'Chart',
+        srcdoc: '<p>x</p>',
+        height: 400,
+        description: 'Down 12%.',
+        loading: true,
+        loadingLabel: 'Loading visual',
+        onLoad: () => {},
+        onMessage: (data) => void data,
+        ref: createRef<FrameHandle>(),
+      },
+      { title: 'Report', url: 'https://x.test/v/t', loading: false, onMessage: (data: unknown) => void data },
+    ];
+    void [fr1, fr2, fr3, fr4, fr5, fr6, fr7, fr8, fr9, fr10, fr11, fr12, frOk];
+  });
+
+  it('Image takes a src, an alt and a size from a closed set, with no styling knobs and no referrer choice', () => {
+    type P = Parameters<typeof Image>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P>().not.toHaveProperty('width');
+    expectTypeOf<P>().not.toHaveProperty('height');
+    expectTypeOf<P>().not.toHaveProperty('referrerPolicy');
+    expectTypeOf<P['size']>().toEqualTypeOf<'sm' | 'md' | 'lg' | 'fit'>();
+    // @ts-expect-error className is not a prop
+    const im1: P = { src: 'a.svg', alt: '', size: 'sm', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const im2: P = { src: 'a.svg', alt: '', size: 'sm', style: {} };
+    // @ts-expect-error alt is required: an empty string says decorative on purpose
+    const im3: P = { src: 'a.svg', size: 'sm' };
+    // @ts-expect-error size is required
+    const im4: P = { src: 'a.svg', alt: '' };
+    // @ts-expect-error a size is one of the four, not a number of pixels
+    const im5: P = { src: 'a.svg', alt: '', size: 24 };
+    // @ts-expect-error the referrer policy is the package's
+    const im6: P = { src: 'a.svg', alt: '', size: 'sm', referrerPolicy: 'unsafe-url' };
+    // @ts-expect-error a shape is square or wide
+    const im7: P = { src: 'a.svg', alt: '', size: 'sm', shape: 'round' };
+    const imOk: P[] = [
+      { src: 'a.svg', alt: '', size: 'sm' },
+      { src: 'a.svg', alt: 'Logo', size: 'md', shape: 'wide', invert: true },
+      { src: 'data:image/png;base64,AAAA', alt: 'The new picture', size: 'lg', framed: true },
+      { src: 'a.png', alt: 'Chart', size: 'fit' },
+    ];
+    void [im1, im2, im3, im4, im5, im6, im7, imOk];
+  });
+
+  it('Card takes a ref to its root element', () => {
+    type P = Parameters<typeof Card>[0];
+    const cr1: P = { children: 'x', ref: createRef<HTMLElement>() };
+    const cr2: P = { children: 'x', label: 'Details', ref: createRef<HTMLDivElement>() };
+    const cr3: P = { children: 'x', ref: (el: HTMLElement | null) => void el };
+    // @ts-expect-error the ref is to an element
+    const cr4: P = { children: 'x', ref: 'card' };
+    void [cr1, cr2, cr3, cr4];
+  });
+
+  it('Progress takes a label and a number, with no styling knobs and no way to be indeterminate', () => {
+    type P = Parameters<typeof Progress>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P['value']>().toEqualTypeOf<number>();
+    // @ts-expect-error className is not a prop
+    const pg1: P = { label: 'Upload', value: 1, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const pg2: P = { label: 'Upload', value: 1, style: {} };
+    // @ts-expect-error a progress bar is named
+    const pg3: P = { value: 1 };
+    // @ts-expect-error a value is required: the bar is never indeterminate
+    const pg4: P = { label: 'Upload' };
+    // @ts-expect-error the value is a number, not a percent string
+    const pg5: P = { label: 'Upload', value: '40%' };
+    const pgOk: P[] = [
+      { label: 'Upload', value: 40 },
+      { label: 'Storage used', value: 2, max: 5, valueText: '2 GB of 5 GB used' },
+    ];
+    void [pg1, pg2, pg3, pg4, pg5, pgOk];
+  });
+  it('FilePicker has no styling knobs, needs an icon to hide its label, and says what it takes', () => {
+    type P = Parameters<typeof FilePicker>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    // @ts-expect-error className is not a prop
+    const fp1: P = { label: 'Upload', accept: 'image/png', onFiles: () => {}, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const fp2: P = { label: 'Upload', accept: 'image/png', onFiles: () => {}, style: {} };
+    // @ts-expect-error a picker says which files it takes
+    const fp3: P = { label: 'Upload', onFiles: () => {} };
+    // @ts-expect-error a picker with no handler does nothing
+    const fp4: P = { label: 'Upload', accept: 'image/png' };
+    // @ts-expect-error an icon-only picker needs its icon
+    const fp5: P = { label: 'Attach a file', accept: 'image/png', onFiles: () => {}, hideLabel: true };
+    // @ts-expect-error the handler gets the files, not the event
+    const fp6: P = { label: 'Upload', accept: 'image/png', onFiles: (e: Event) => void e };
+    const fpOk: P[] = [
+      { label: 'Upload', accept: 'image/png', onFiles: (files: File[]) => void files },
+      { label: 'Replace', 'aria-label': 'Replace logo', accept: 'image/png', multiple: true, disabled: true, intent: 'primary', size: 'sm', onFiles: () => {} },
+      { label: 'Attach a file', accept: 'image/png', onFiles: () => {}, hideLabel: true, icon: Copy },
+    ];
+    void [fp1, fp2, fp3, fp4, fp5, fp6, fpOk];
+  });
+  it('Composer has no styling knobs, needs a value, an onChange and an onSend, and says what Attach takes', () => {
+    type P = Parameters<typeof Composer>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    const base = { label: 'Message Quill', value: '', onChange: (v: string) => void v, onSend: () => {} };
+    // @ts-expect-error className is not a prop
+    const c1: P = { ...base, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const c2: P = { ...base, style: {} };
+    // @ts-expect-error as is not a prop
+    const c3: P = { ...base, as: 'form' };
+    // @ts-expect-error onSend is required: Enter and Send call it
+    const c4: P = { label: 'Message Quill', value: '', onChange: () => {} };
+    // @ts-expect-error the composer is controlled: value is required
+    const c5: P = { label: 'Message Quill', onChange: () => {}, onSend: () => {} };
+    // @ts-expect-error label is required: it names the group and the textarea
+    const c6: P = { value: '', onChange: () => {}, onSend: () => {} };
+    // @ts-expect-error onChange gets the value, not the event
+    const c7: P = { ...base, onChange: (e: Event) => void e };
+    // @ts-expect-error Attach says which files it takes
+    const c8: P = { ...base, attach: { onFiles: () => {} } };
+    // @ts-expect-error Attach hands over files
+    const c9: P = { ...base, attach: { accept: 'image/*' } };
+    // @ts-expect-error the field ref is a textarea's
+    const c10: P = { ...base, fieldRef: createRef<HTMLInputElement>() };
+    const cOk: P[] = [
+      base,
+      {
+        ...base,
+        hideLabel: true,
+        id: 'reply',
+        placeholder: 'Reply…',
+        busy: true,
+        sendDisabled: true,
+        sendDisabledReason: 'Write a reply first.',
+        description: undefined,
+        error: 'Too long.',
+        invalid: false,
+        'aria-describedby': 'helper',
+        fieldRef: createRef<HTMLTextAreaElement>(),
+        actionRef: createRef<HTMLButtonElement>(),
+      },
+      {
+        ...base,
+        disabled: true,
+        onStop: () => {},
+        stopping: true,
+        attach: { accept: 'image/*', multiple: true, disabled: true, onFiles: (files: File[]) => void files },
+        tools: createElement('span', null, 'Auto'),
+        leading: createElement('span', null, '*'),
+        spacious: true,
+      },
+    ];
+    void [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, cOk];
+  });
+  it('Thread has no styling knobs or ref, needs a label, both keys and its children, and takes an id and a footer', () => {
+    type P = Parameters<typeof Thread>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P>().not.toHaveProperty('ref');
+    const base = { label: 'Conversation with Quill', conversationKey: 'c1', contentKey: '1', children: createElement('p', null, 'hi') };
+    // @ts-expect-error className is not a prop
+    const t1: P = { ...base, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const t2: P = { ...base, style: {} };
+    // @ts-expect-error as is not a prop
+    const t3: P = { ...base, as: 'section' };
+    // @ts-expect-error the region is named: label is required
+    const t4: P = { conversationKey: 'c1', contentKey: '1', children: 'hi' };
+    // @ts-expect-error which conversation is on screen is required
+    const t5: P = { label: 'Conversation with Quill', contentKey: '1', children: 'hi' };
+    // @ts-expect-error the growth signal is required
+    const t6: P = { label: 'Conversation with Quill', conversationKey: 'c1', children: 'hi' };
+    // @ts-expect-error the growth key is a string built from what was drawn, not a count
+    const t7: P = { ...base, contentKey: 3 };
+    // @ts-expect-error a thread holds its messages: children are required
+    const t8: P = { label: 'Conversation with Quill', conversationKey: 'c1', contentKey: '1' };
+    // @ts-expect-error nothing reaches into the region: no ref
+    const t9: P = { ...base, ref: createRef<HTMLDivElement>() };
+    // @ts-expect-error no attribute passthrough: data-thread is the component's own marker
+    const t10: P = { ...base, 'data-consent-region': '' };
+    // @ts-expect-error centered is a switch
+    const t11: P = { ...base, centered: 'yes' };
+    const tOk: P[] = [
+      base,
+      { ...base, id: 'agent-conversation-a-quill', centered: true, footer: createElement('p', null, 'composer') },
+      { ...base, id: undefined, centered: undefined, footer: undefined },
+    ];
+    void [t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, tOk];
+  });
+  it('Message is a person’s text or an agent’s turn, with no styling knobs, ref or markup input', () => {
+    type P = Parameters<typeof Message>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P>().not.toHaveProperty('ref');
+    const reply = createElement('p', null, 'Done.');
+    // @ts-expect-error className is not a prop
+    const m1: P = { from: 'person', text: 'hi', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const m2: P = { from: 'agent', author: 'Quill', children: reply, style: {} };
+    // @ts-expect-error as is not a prop
+    const m3: P = { from: 'person', text: 'hi', as: 'li' };
+    // @ts-expect-error a person's words are a string, never markup or an element
+    const m4: P = { from: 'person', text: reply };
+    // @ts-expect-error a person's message has no children: its words are `text`
+    const m5: P = { from: 'person', text: 'hi', children: reply };
+    // @ts-expect-error a person's message has no author or clock
+    const m6: P = { from: 'person', text: 'hi', author: 'Ana', time: '2026-12-08T09:00:00Z' };
+    // @ts-expect-error a person's message needs its text (empty for a file-only turn)
+    const m7: P = { from: 'person', attachments: reply };
+    // @ts-expect-error an agent's turn needs its author (the avatar)
+    const m8: P = { from: 'agent', children: reply };
+    // @ts-expect-error an agent's turn holds its content: children are required
+    const m9: P = { from: 'agent', author: 'Quill' };
+    // @ts-expect-error an agent's turn has no text prop: its content is a slot
+    const m10: P = { from: 'agent', author: 'Quill', text: 'hi', children: reply };
+    // @ts-expect-error the clock takes the instant as a string
+    const m11: P = { from: 'agent', author: 'Quill', time: new Date(), children: reply };
+    // @ts-expect-error from is 'person' or 'agent'
+    const m12: P = { from: 'system', text: 'hi' };
+    // @ts-expect-error no attribute passthrough: callers wrap a turn (TurnAnchor) for ids
+    const m13: P = { from: 'person', text: 'hi', 'data-turn-id': 't1' };
+    const mOk: P[] = [
+      { from: 'person', text: 'hi' },
+      { from: 'person', text: '', attachments: [reply] },
+      { from: 'person', text: 'hi', attachments: undefined },
+      { from: 'agent', author: 'Quill', children: reply },
+      { from: 'agent', author: 'Quill', time: '2026-12-08T09:00:00Z', children: reply },
+      { from: 'agent', author: 'Quill', time: undefined, children: [reply, 'more'] },
+    ];
+    void [m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, mOk];
   });
 });

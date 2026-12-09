@@ -20,11 +20,6 @@
         "purpose": "Light theme; dark counterpart in index.css."
       },
       {
-        "name": "shadow-composer",
-        "value": "0 15px 32px hsl(245 36% 72% / 0.09)",
-        "purpose": "Light theme; dark counterpart in index.css."
-      },
-      {
         "name": "shadow-popover",
         "value": "0 12px 40px -8px hsl(220 18% 40% / 0.18), 0 2px 6px hsl(220 18% 40% / 0.04)",
         "purpose": "Light theme; dark counterpart in index.css."
@@ -50,7 +45,7 @@
     "overview": "Cool floating panels, Inter typography, restrained violet emphasis, and subtly raised controls from the supplied Figma study.",
     "keyCharacteristics": [
       "Layered cool surfaces",
-      "Violet selection and Send",
+      "Violet selection",
       "Monochrome primary actions",
       "Original AX mark and pearl orb"
     ],

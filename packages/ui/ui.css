@@ -76,6 +76,9 @@
     margin-top: var(--ax-space-xs);
     margin-bottom: var(--ax-space-xs)
 }
+.ax-mb-auto {
+    margin-bottom: auto
+}
 .ax-mb-md {
     margin-bottom: var(--ax-space-md)
 }
@@ -87,6 +90,12 @@
 }
 .ax-me-xs {
     margin-inline-end: var(--ax-space-xs)
+}
+.ax-ms-auto {
+    margin-inline-start: auto
+}
+.ax-mt-auto {
+    margin-top: auto
 }
 .ax-mt-lg {
     margin-top: var(--ax-space-lg)
@@ -118,6 +127,9 @@
 .ax-grid {
     display: grid
 }
+.ax-h-auto {
+    height: auto
+}
 .ax-h-avatar-lg {
     height: 36px
 }
@@ -145,6 +157,9 @@
 .ax-h-full {
     height: 100%
 }
+.ax-h-image-lg {
+    height: 128px
+}
 .ax-h-lg {
     height: var(--ax-space-lg)
 }
@@ -160,6 +175,9 @@
 .ax-h-xs {
     height: var(--ax-space-xs)
 }
+.ax-max-h-composer-phone {
+    max-height: min(25vh, 200px)
+}
 .ax-max-h-full {
     max-height: 100%
 }
@@ -168,6 +186,12 @@
 }
 .ax-max-h-popover {
     max-height: min(50vh, var(--radix-popover-content-available-height))
+}
+.ax-min-h-composer-roomy {
+    min-height: 164px
+}
+.ax-min-h-frame {
+    min-height: 480px
 }
 .ax-min-h-none {
     min-height: var(--ax-space-none)
@@ -180,6 +204,9 @@
 }
 .ax-w-9\/10 {
     width: 90%
+}
+.ax-w-auto {
+    width: auto
 }
 .ax-w-avatar-lg {
     width: 36px
@@ -201,6 +228,9 @@
 }
 .ax-w-full {
     width: 100%
+}
+.ax-w-image-lg {
+    width: 128px
 }
 .ax-w-lg {
     width: var(--ax-space-lg)
@@ -229,6 +259,9 @@
 .ax-min-w-trigger {
     min-width: var(--radix-dropdown-menu-trigger-width)
 }
+.ax-max-w-bubble {
+    max-width: 80%
+}
 .ax-max-w-content {
     max-width: var(--ax-width-content)
 }
@@ -252,6 +285,9 @@
 }
 .ax-shrink-0 {
     flex-shrink: 0
+}
+.ax-basis-full {
+    flex-basis: 100%
 }
 .ax-border-collapse {
     border-collapse: collapse
@@ -280,6 +316,9 @@
 }
 .ax-select-none {
     user-select: none
+}
+.ax-resize-none {
+    resize: none
 }
 .ax-resize-y {
     resize: vertical
@@ -328,6 +367,9 @@
 }
 .ax-flex-wrap {
     flex-wrap: wrap
+}
+.ax-content-between {
+    align-content: space-between
 }
 .ax-items-start {
     align-items: flex-start
@@ -593,6 +635,10 @@
     padding-top: var(--ax-space-sm);
     padding-bottom: var(--ax-space-sm)
 }
+.ax-py-xl {
+    padding-top: var(--ax-space-xl);
+    padding-bottom: var(--ax-space-xl)
+}
 .ax-py-xs {
     padding-top: var(--ax-space-xs);
     padding-bottom: var(--ax-space-xs)
@@ -635,6 +681,9 @@
 }
 .ax-ps-xl {
     padding-inline-start: var(--ax-space-xl)
+}
+.ax-ps-xs {
+    padding-inline-start: var(--ax-space-xs)
 }
 .ax-pt-sm {
     padding-top: var(--ax-space-sm)
@@ -698,6 +747,11 @@
     font-size: var(--ax-text-body-strong-size);
     line-height: var(--ax-text-body-strong-line);
     font-weight: var(--ax-text-body-strong-weight)
+}
+.ax-text-body-touch {
+    font-size: var(--ax-text-body-touch-size);
+    line-height: var(--ax-text-body-line);
+    font-weight: var(--ax-text-body-weight)
 }
 .ax-text-caption {
     font-size: var(--ax-text-caption-size);
@@ -799,6 +853,12 @@
 .ax-accent-action {
     accent-color: hsl(var(--ax-action) / 1)
 }
+.ax-opacity-0 {
+    opacity: 0
+}
+.ax-opacity-100 {
+    opacity: 1
+}
 .ax-opacity-50 {
     opacity: 0.5
 }
@@ -824,6 +884,13 @@
     transition-property: color, background-color, border-color, text-decoration-color, fill, stroke;
     transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1)
 }
+.ax-transition-opacity {
+    transition-property: opacity;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1)
+}
+.ax-duration-base {
+    transition-duration: var(--ax-motion-base)
+}
 .ax-duration-fast {
     transition-duration: var(--ax-motion-fast)
 }
@@ -833,6 +900,17 @@
 .ax-search-no-cancel::-webkit-search-cancel-button {
     -webkit-appearance: none;
     appearance: none
+}
+.ax-invert {
+    --tw-ax-invert: invert(100%);
+    filter: var(--tw-ax-invert,) var(--tw-ax-hue-rotate,)
+}
+.ax-hue-rotate-180 {
+    --tw-ax-hue-rotate: hue-rotate(180deg);
+    filter: var(--tw-ax-invert,) var(--tw-ax-hue-rotate,)
+}
+.ax-field-sizing-content {
+    field-sizing: content
 }
 .placeholder\:ax-text-fg-muted::placeholder {
     --tw-text-opacity: 1;
@@ -933,6 +1011,10 @@
 .checked\:before\:ax-start-md:checked::before {
     content: var(--tw-content);
     inset-inline-start: var(--ax-space-md)
+}
+.read-only\:ax-text-fg-muted:read-only {
+    --tw-text-opacity: 1;
+    color: hsl(var(--ax-fg-muted) / var(--tw-text-opacity, 1))
 }
 .hover\:ax-bg-action-hover:hover {
     --tw-bg-opacity: 1;
@@ -1127,6 +1209,9 @@
     }
 }
 @media (min-width: 768px) {
+    .md\:ax-max-h-composer {
+        max-height: min(40vh, 320px)
+    }
     .md\:ax-min-h-control-md {
         min-height: 40px
     }

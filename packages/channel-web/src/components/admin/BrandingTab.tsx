@@ -20,7 +20,7 @@ import {
   ALLOWED_LOGO_TYPES,
   type PutBrandingInput,
 } from '@/lib/branding';
-import { Button as AxButton, Inline, List, ListRow, Notice, Section, Select, SettingsPage, Stack, Text, TextField } from '@project-ax/ui';
+import { Button as AxButton, FilePicker, Image, Inline, List, ListRow, Notice, Section, Select, SettingsPage, Stack, Text, TextField } from '@project-ax/ui';
 import { useAdminPage } from './admin-page';
 
 interface PendingLogo {
@@ -60,7 +60,6 @@ function LogoField({
   onChoose,
   onRemove,
 }: LogoFieldProps) {
-  const inputRef = useRef<HTMLInputElement>(null);
   const present =
     change !== null && change !== 'clear'
       ? true
@@ -76,23 +75,16 @@ function LogoField({
         {hint !== undefined && <Text role="caption">{hint}</Text>}
       </Stack>
       <Inline gap="sm" wrap>
-        {/* The labelled button owns the file picker; its plumbing is not a tab stop. */}
-        <input
-          ref={inputRef}
-          type="file"
+        <FilePicker
+          label={present ? 'Replace' : 'Upload'}
+          aria-label={`${present ? 'Replace' : 'Upload'} ${subject}`}
           accept={ACCEPT}
-          aria-label={`${label} file`}
-          className="sr-only"
-          tabIndex={-1}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
+          size="sm"
+          onFiles={(files) => {
+            const [file] = files;
             if (file !== undefined) onChoose(file);
-            e.target.value = '';
           }}
         />
-        <AxButton size="sm" aria-label={`${present ? 'Replace' : 'Upload'} ${subject}`} onClick={() => inputRef.current?.click()}>
-          {present ? 'Replace' : 'Upload'}
-        </AxButton>
         {present && (
           <AxButton intent="quiet" size="sm" aria-label={`Remove ${subject}`} onClick={onRemove}>
             Remove
@@ -124,9 +116,6 @@ function PreviewTile({
 }) {
   const display = name.length > 0 ? name : 'ax';
   const textClass = surface === 'light' ? 'text-zinc-900' : 'text-white';
-  const imgStyle = invert
-    ? { filter: 'invert(1) hue-rotate(180deg)' }
-    : undefined;
   const word = (
     <span
       className={cn(
@@ -150,24 +139,14 @@ function PreviewTile({
     );
   } else if (logoType === 'icon') {
     mark = (
-      <span className="flex items-center">
-        <img
-          src={src}
-          alt=""
-          className="size-5 object-contain mr-2"
-          style={imgStyle}
-        />
+      <span className="flex items-center gap-2">
+        <Image src={src} alt="" size="sm" invert={invert} />
         {word}
       </span>
     );
   } else {
     mark = (
-      <img
-        src={src}
-        alt={display}
-        className="h-[26px] object-contain"
-        style={imgStyle}
-      />
+      <Image src={src} alt={display} size="md" shape="wide" invert={invert} />
     );
   }
   return (

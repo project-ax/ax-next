@@ -37,6 +37,15 @@ describe('renderThemeCss', () => {
     expect(css).toContain('--ax-text-body-size: 15px;');
   });
 
+  it('a text field is 16px below md (iOS Safari zooms into a focused field under 16px), and body size from md', () => {
+    expect(block(':root {')).toContain('--ax-text-body-touch-size: 16px;');
+    expect(css).toMatch(/@media \(min-width: 768px\) \{\s+:root \{/);
+    const md = block('@media (min-width: 768px) {\n  :root {');
+    expect(md.trim()).toBe('--ax-text-body-touch-size: var(--ax-text-body-size);');
+    // After the :root default, so it wins from md up.
+    expect(css.indexOf('--ax-text-body-touch-size: 16px;')).toBeLessThan(css.indexOf('@media (min-width: 768px)'));
+  });
+
   it('reduced motion zeroes the timed motion tokens', () => {
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s+:root \{/);
     const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));

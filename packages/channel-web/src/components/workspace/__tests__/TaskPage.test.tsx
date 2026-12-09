@@ -1661,7 +1661,7 @@ describe('TaskPage: replies and checking in now (TASK-931)', () => {
     const helper = screen.getByText(
       'Quill reads your replies every time it checks in. Sending one starts a check-in, or queues it if one is running.',
     );
-    expect(helper).toHaveClass('sr-only');
+    expect(helper).toHaveClass('ax-sr-only');
     expect(box).toHaveAccessibleDescription(helper.textContent!);
     // Send is an icon, named and in a tooltip.
     expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('aria-disabled', 'true');
@@ -3298,9 +3298,8 @@ describe('TaskPage: the minimal header and the ⋯ menu (2026-10-29)', () => {
     }
     // On a phone the visual order is the DOM order (WCAG 1.3.2, 2.4.3): nothing is moved by `order`
     // at any width, or flattened by `display: contents` below the widths that place cards on a grid.
-    // Package components' classes (`ax-` prefixed) are checked too. Only the compact reply box's InputGroup
-    // end addon (shadcn until S7) is left out: it's `order-last`, and it's already last.
-    const moved = [...container.querySelectorAll('[class]:not([data-slot="input-group-addon"])')].filter((el) =>
+    // Package components' classes (`ax-` prefixed) are checked too, the compact reply box's Composer included.
+    const moved = [...container.querySelectorAll('[class]')].filter((el) =>
       /(^|\s)(\S+:)?(ax-)?order-\S+|(^|\s)(ax-)?contents(\s|$)/.test(el.getAttribute('class') ?? ''),
     );
     expect(moved).toEqual([]);

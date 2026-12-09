@@ -17,7 +17,7 @@
  * shadcn primitives + semantic tokens only (invariant #6). No raw colors.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
+import { Inline, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { getOAuthStatus, type OAuthStatus } from '@/lib/connectors-oauth';
@@ -157,19 +157,19 @@ export function ConnectorOAuthConnect({
           <Notice tone="info">
             {`Signing in lets this agent use your ${serviceName} account for everyone who uses this agent. Only people already on it are affected.`}
           </Notice>
-          <div className="flex justify-end">
+          <Inline gap="none" justify="end">
             <Button onClick={() => setConsented(true)}>Continue</Button>
-          </div>
+          </Inline>
         </Stack>
       ) : (
-        <div className="flex justify-end">
+        <Inline gap="none" justify="end">
           <Button
             onClick={() => void handleConnect()}
             disabled={busy || status === 'checking'}
           >
             {connectLabel}
           </Button>
-        </div>
+        </Inline>
       )}
     </Stack>
   );

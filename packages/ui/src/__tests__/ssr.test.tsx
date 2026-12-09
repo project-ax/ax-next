@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { Copy, Plus, Search } from 'lucide-react';
-import { AppShell, Button, Checkbox, Combobox, Divider, Fieldset, Form, FormActions, RadioGroup, Switch, Grid, Heading, IconButton, Inline, ListPage, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Tooltip } from '../index.js';
+import { Copy, Paperclip, Plus, Search } from 'lucide-react';
+import { AppShell, Button, Checkbox, Combobox, Composer, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, ListPage, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -293,6 +293,104 @@ describe('SSR', () => {
     expect(out[3]).toContain('aria-invalid="true"');
   });
 
+  it('Frame renders no inline style in either mode, loading or not; its height is an attribute', () => {
+    const doc = '<!doctype html><p>chart</p>';
+    const address = 'https://content.example/v/tok';
+    const out = [
+      renderToString(<Frame srcdoc={doc} title="Chart" />),
+      renderToString(<Frame srcdoc={doc} title="Chart" height={50_000} description="Down 12%." loading loadingLabel="Loading visual" onMessage={() => {}} />),
+      renderToString(<Frame url={address} title="Report" />),
+      renderToString(<Frame url={address} title="Report" description="The Q3 numbers." loading onLoad={() => {}} />),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      expect(html).not.toContain('allow-same-origin');
+      // React writes the camelCase name on the server; HTML attribute names are case-insensitive.
+      expect(html).toMatch(/<iframe[^>]*referrerpolicy="no-referrer"/i);
+      expect(html).toContain(`allow="camera &#x27;none&#x27;; microphone &#x27;none&#x27;; display-capture &#x27;none&#x27;; geolocation &#x27;none&#x27;"`);
+    }
+    expect(out[0]).toMatch(/<iframe[^>]*sandbox="allow-scripts"[^>]*height="280"|<iframe[^>]*height="280"[^>]*sandbox="allow-scripts"/);
+    expect(out[1]).toMatch(/<iframe[^>]*height="1200"/);
+    expect(out[1]).toContain('role="status"');
+    expect(out[2]).toMatch(/<iframe[^>]*sandbox="allow-scripts allow-downloads"/);
+    expect(out[2]).not.toMatch(/<iframe[^>]*height=/);
+    // A refused address renders nothing on the server either.
+    expect(renderToString(<Frame url="javascript:alert(1)" title="Report" />)).toBe('');
+  });
+
+  it('Image renders no inline style in any size, shape or state; it sends no referrer', () => {
+    const src = 'data:image/png;base64,AAAA';
+    const out = [
+      renderToString(<Image src={src} alt="" size="sm" />),
+      renderToString(<Image src={src} alt="Logo" size="md" shape="wide" invert />),
+      renderToString(<Image src={src} alt="The new picture" size="lg" framed />),
+      renderToString(<Image src={src} alt="Chart" size="fit" />),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      expect(html).not.toMatch(/\s(width|height)=/);
+      expect(html).toMatch(/referrerpolicy="no-referrer"/i);
+    }
+    expect(out[0]).toContain('aria-hidden="true"');
+    expect(out[1]).toContain('ax-invert');
+  });
+
+  it('Progress renders no inline style, empty, partial, full or over its max; the value is an attribute', () => {
+    const out = [
+      renderToString(<Progress label="Upload" value={0} />),
+      renderToString(<Progress label="Upload" value={50} />),
+      renderToString(<Progress label="Upload" value={100} />),
+      renderToString(<Progress label="Storage used" value={9} max={5} valueText="9 GB of 5 GB used" />),
+    ];
+    for (const html of out) expect(html).not.toContain('style=');
+    expect(out[1]).toMatch(/<progress[^>]*value="50"/);
+    expect(out[3]).toMatch(/<progress[^>]*max="5"/);
+    expect(out[3]).toMatch(/<progress[^>]*value="5"/);
+    expect(out[3]).toContain('aria-valuetext="9 GB of 5 GB used"');
+  });
+
+  it('FilePicker renders no inline style, labelled, icon-only or disabled; the input is hidden from assistive technology', () => {
+    const out = [
+      renderToString(<FilePicker label="Upload" accept="image/png" onFiles={() => {}} />),
+      renderToString(<FilePicker label="Replace" aria-label="Replace logo" accept="image/png" intent="primary" size="sm" multiple onFiles={() => {}} />),
+      renderToString(<FilePicker label="Attach a file" hideLabel icon={Paperclip} accept="image/png" onFiles={() => {}} />),
+      renderToString(<FilePicker label="Upload" accept="image/png" disabled onFiles={() => {}} />),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      expect(html).toMatch(/<input[^>]*type="file"/);
+      expect(html).toMatch(/<input[^>]*aria-hidden="true"/);
+    }
+  });
+
+  it('Composer renders no inline style: default, spacious, busy, Stop, stopping, a reason, with an error', () => {
+    const base = { label: 'Message Quill', value: '', onChange: () => {}, onSend: () => {} };
+    const attach = { accept: 'image/*', multiple: true, onFiles: () => {} };
+    const out = [
+      renderToString(<Composer {...base} />),
+      renderToString(<Composer {...base} hideLabel spacious attach={attach} tools={<span>Auto</span>} leading={<span>*</span>} />),
+      renderToString(<Composer {...base} value={'one\ntwo'} busy sendDisabled />),
+      renderToString(<Composer {...base} disabled attach={attach} onStop={() => {}} />),
+      renderToString(<Composer {...base} onStop={() => {}} stopping />),
+      renderToString(<Composer {...base} sendDisabled sendDisabledReason="Write a reply first." />),
+      renderToString(<Composer {...base} description="It’s paused." error="Too long." aria-describedby="x" />),
+      renderToString(<Composer {...base} error="We couldn’t send that." invalid={false} />),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      expect(html).toMatch(/<div[^>]*role="group"[^>]*aria-label="Message Quill"/);
+      expect(html).toMatch(/<textarea[^>]*class="[^"]*ax-field-sizing-content/);
+    }
+    // Growing without a measured height: a row per line is an attribute, never a style.
+    expect(out[0]).toMatch(/<textarea[^>]*rows="1"/);
+    expect(out[2]).toMatch(/<textarea[^>]*rows="2"/);
+    expect(out[2]).toMatch(/<textarea[^>]*readOnly=""/);
+    const stop = out[4]!.match(/<button[^>]*aria-label="Stop"[^>]*>/)?.[0] ?? '';
+    expect(stop).toContain('aria-busy="true"');
+    expect(stop).not.toMatch(/ disabled=""/);
+    expect(out[6]).toContain('role="alert"');
+  });
+
   it('Markdown renders no inline style: aligned cells, a footnote, code, a link and a task list', () => {
     const doc = [
       '| left | center | right |',
@@ -325,5 +423,52 @@ describe('SSR', () => {
       expect(html).not.toContain('<img');
       expect(html).not.toContain('tracker.example');
     }
+  });
+
+  it('Thread renders no inline style, centered or not, with or without a footer; the region is named, focusable by code and marked', () => {
+    const base = { label: 'Conversation with Quill', conversationKey: 'c1', contentKey: '1' };
+    const out = [
+      renderToString(<Thread {...base}><p>hi</p></Thread>),
+      renderToString(<Thread {...base} id="agent-conversation-a-quill" footer={<p>composer</p>}><p>hi</p></Thread>),
+      renderToString(<Thread {...base} centered footer={<p>composer</p>}><p>hi</p></Thread>),
+      renderToString(<Thread {...base} centered><p>hi</p></Thread>),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      const region = html.match(/<div[^>]*role="region"[^>]*>/)?.[0] ?? '';
+      expect(region).toContain('aria-label="Conversation with Quill"');
+      expect(region).toContain('tabindex="-1"');
+      expect(region).toContain('data-thread=""');
+      // Nothing the server can't know: no live or busy state on the transcript.
+      expect(region).not.toMatch(/aria-(live|busy)/);
+    }
+    expect(out[0]).not.toContain(' id=');
+    expect(out[1]).toMatch(/<div[^>]*role="region"[^>]*id="agent-conversation-a-quill"|<div[^>]*id="agent-conversation-a-quill"[^>]*role="region"/);
+    expect(out[1]).toContain('composer');
+  });
+
+  it('Message renders no inline style in any state; a person’s words reach the HTML escaped, in a dir=auto bubble', () => {
+    const at = '2025-10-23T19:13:00.000Z';
+    const out = [
+      renderToString(<Message from="person" text={'**b** <img src=x>\nsecond line'} />),
+      renderToString(<Message from="person" text="" attachments={<span>notes.txt</span>} />),
+      renderToString(<Message from="person" text="See attached" attachments={[<span key="a">a.txt</span>, <span key="b">b.txt</span>]} />),
+      renderToString(<Message from="agent" author="Quill" time={at}><p>Done.</p></Message>),
+      renderToString(<Message from="agent" author="Quill" time=""><p>Working</p></Message>),
+      renderToString(<Message from="agent" author="Quill" time="nope"><p>Working</p></Message>),
+      renderToString(<Message from="agent" author="Quill"><p>Working</p></Message>),
+    ];
+    for (const html of out) expect(html).not.toContain('style=');
+    // Escaped text, never a tag; the line break is kept as a character.
+    expect(out[0]).toContain('**b** &lt;img src=x&gt;\nsecond line');
+    expect(out[0]).not.toContain('<img');
+    expect(out[0]).not.toContain('<strong');
+    expect(out[0]).toMatch(/<div[^>]*dir="auto"[^>]*>\*\*b\*\*/);
+    // A file-only turn draws no bubble.
+    expect(out[1]).not.toContain('dir="auto"');
+    expect(out[1]).toContain('notes.txt');
+    // The clock only for a parseable instant.
+    expect(out[3]).toContain('<time');
+    for (const html of out.slice(4)) expect(html).not.toContain('<time');
   });
 });

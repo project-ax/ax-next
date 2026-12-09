@@ -3,10 +3,11 @@
  * link, "from your message" or "from my reply" (TASK-627, TASK-642).
  *
  * The rail and the thread are siblings under `AgentView`, so this works from
- * the DOM: every message carries `data-turn-id`, and a pointed-at message
- * gets `data-memory-source`, which `AgentConversation` styles with a
- * warning-soft highlight. No prop threads through the thread, so hovering a
- * row in the rail does not re-render every message.
+ * the DOM: every message sits in a `TurnAnchor` (`composites/`) that carries
+ * `data-turn-id`, and a pointed-at message gets `data-highlight`, which the
+ * anchor paints with the preset's `highlight:` variant. No prop threads
+ * through the thread, so hovering a row in the rail does not re-render every
+ * message.
  *
  * Ids are compared with `getAttribute`, never spliced into a selector: a turn
  * id is opaque, and an opaque string inside a CSS selector needs escaping
@@ -22,15 +23,11 @@ export const TURN_ID_ATTR = 'data-turn-id';
  * and a source link to any of them has to land on it.
  */
 export const TURN_IDS_ATTR = 'data-turn-ids';
-export const MEMORY_SOURCE_ATTR = 'data-memory-source';
-
 /**
- * How a pointed-at message looks: a warning-soft fill and a warning edge.
- * Only a tint BEHIND the message — nothing is painted as warning text on it,
- * so there is no new contrast pair.
+ * Set on a pointed-at turn: "preview" while the rail's link is hovered, "flash" for a
+ * moment after a jump. The preset's `highlight:` variant matches it; keep the two strings in step.
  */
-export const MEMORY_SOURCE_CLASS =
-  'transition-colors data-[memory-source]:bg-warning-soft data-[memory-source]:ring-1 data-[memory-source]:ring-warning';
+export const HIGHLIGHT_ATTR = 'data-highlight';
 
 /** How long a jumped-to message stays highlighted. */
 export const SOURCE_FLASH_MS = 2_000;
@@ -54,9 +51,9 @@ export function previewSource(turnId: string, on: boolean): void {
   const el = findTurn(turnId);
   if (el === null) return;
   if (on) {
-    if (!el.hasAttribute(MEMORY_SOURCE_ATTR)) el.setAttribute(MEMORY_SOURCE_ATTR, 'preview');
-  } else if (el.getAttribute(MEMORY_SOURCE_ATTR) === 'preview') {
-    el.removeAttribute(MEMORY_SOURCE_ATTR);
+    if (!el.hasAttribute(HIGHLIGHT_ATTR)) el.setAttribute(HIGHLIGHT_ATTR, 'preview');
+  } else if (el.getAttribute(HIGHLIGHT_ATTR) === 'preview') {
+    el.removeAttribute(HIGHLIGHT_ATTR);
   }
 }
 
@@ -74,14 +71,14 @@ export function jumpToSource(turnId: string): boolean {
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
   }
-  el.setAttribute(MEMORY_SOURCE_ATTR, 'flash');
+  el.setAttribute(HIGHLIGHT_ATTR, 'flash');
   const prev = flashTimers.get(el);
   if (prev !== undefined) clearTimeout(prev);
   flashTimers.set(
     el,
     setTimeout(() => {
       flashTimers.delete(el);
-      if (el.getAttribute(MEMORY_SOURCE_ATTR) === 'flash') el.removeAttribute(MEMORY_SOURCE_ATTR);
+      if (el.getAttribute(HIGHLIGHT_ATTR) === 'flash') el.removeAttribute(HIGHLIGHT_ATTR);
     }, SOURCE_FLASH_MS),
   );
   return true;

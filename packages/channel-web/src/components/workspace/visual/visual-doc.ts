@@ -51,17 +51,30 @@ export const VISUAL_FRAME_CSP =
  */
 export const APP_FRAME_CSP = "frame-src 'none'";
 
-/** Scripts only. Never add allow-same-origin: with it, the frame could reach the app. */
+/**
+ * Scripts only. Never add the same-origin token: with it, the frame could
+ * reach the app. The standalone download's frame uses this, and so does the
+ * hostile browser suite when it mounts a visual; the app's own visual frame is
+ * the package Frame's srcdoc frame, and the root drift guard
+ * (scripts/__tests__/artifact-frame-strings-drift.test.js) keeps its sandbox
+ * equal to this one.
+ */
 export const VISUAL_IFRAME_SANDBOX = 'allow-scripts';
 
 /**
- * The `allow` attribute for every frame that holds agent HTML (visuals and
- * artifacts). Browsers already deny these to a cross-origin frame unless the
- * embedder delegates them. This says so explicitly, so a later `allow` added
- * for some other reason can't hand one over by accident.
+ * The `allow` attribute for every frame that holds agent HTML. This file's
+ * standalone download uses it; the app's frames (visuals and artifacts) get
+ * the same string from the package Frame, and the content origin's wrapper
+ * page restates it. The root drift guard keeps all three equal. Browsers
+ * already deny these to a cross-origin frame unless the embedder delegates
+ * them. This says so explicitly, so a later `allow` added for some other
+ * reason can't hand one over by accident.
  */
 export const UNTRUSTED_FRAME_ALLOW = "camera 'none'; microphone 'none'; display-capture 'none'; geolocation 'none'";
 
+// A visual's height in CSS pixels. clampHeight holds a frame's size reports to
+// this range, and the package Frame holds its height attribute to the same one
+// (the root drift guard keeps the two equal).
 export const VISUAL_MIN_HEIGHT = 48;
 export const VISUAL_DEFAULT_HEIGHT = 280;
 export const VISUAL_MAX_HEIGHT = 1200;

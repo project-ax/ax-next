@@ -88,7 +88,7 @@ tester.run('no-raw-elements', plugin.rules['no-raw-elements'], {
     { code: 'const a = <svg />;' },
     { code: 'const a = <Stack />;' },
     { code: 'const a = <a href="/x" />;' },
-    { code: 'const a = <img src="x" />;' },
+    { code: 'const a = <video src="x" />;' },
     { code: 'const a = <Foo.div />;' },
     { code: 'const a = <svg />;', languageOptions: tsLanguageOptions, filename: 'a.tsx' },
   ],
@@ -111,9 +111,9 @@ tester.run('no-raw-elements', plugin.rules['no-raw-elements'], {
     { code: 'const a = <h2>hi</h2>;', errors: [{ message: /Section/ }] },
     { code: 'const a = <button />;', errors: [{ message: /IconButton/ }] },
     { code: 'const a = <input />;', errors: [{ message: /TextField/ }] },
-    // S6a-2: each form tag names its own replacement; a bare <input> may be any of four controls.
-    { code: 'const a = <input />;', errors: [{ message: /Use TextField \/ Checkbox \/ Switch \/ RadioGroup from/ }] },
-    { code: 'const a = <textarea />;', errors: [{ message: /Use TextArea from/ }] },
+    // S6a-2: each form tag names its own replacement; a bare <input> may be any of five controls.
+    { code: 'const a = <input />;', errors: [{ message: /Use TextField \/ Checkbox \/ Switch \/ RadioGroup \/ FilePicker from/ }] },
+    { code: 'const a = <textarea />;', errors: [{ message: /Use TextArea \/ Composer from/ }] },
     { code: 'const a = <select />;', errors: [{ message: /Use Select from/ }] },
     { code: 'const a = <label />;', errors: [{ message: /Use a field component's `label` from/ }] },
     { code: 'const a = <form />;', errors: [{ message: /Use Form from/ }] },
@@ -125,6 +125,10 @@ tester.run('no-raw-elements', plugin.rules['no-raw-elements'], {
     { code: 'const a = <td />;', errors: [{ message: /DataTable/ }] },
     { code: 'const a = <dl />;', errors: [{ message: /KeyValueList/ }] },
     { code: 'const a = <time />;', errors: [{ message: /Timestamp/ }] },
+    // S7-2: each media tag names its own replacement.
+    { code: 'const a = <img src="x" alt="" />;', errors: [{ message: /Raw <img> .*Use Image from/ }] },
+    { code: 'const a = <iframe title="x" />;', errors: [{ message: /Raw <iframe> .*Use Frame from/ }] },
+    { code: 'const a = <progress value={1} />;', errors: [{ message: /Raw <progress> .*Use Progress from/ }] },
     {
       code: 'const a = <div>x</div>;',
       languageOptions: tsLanguageOptions,

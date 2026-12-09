@@ -3,6 +3,7 @@ import { CLICK_LAYER } from '../internal/click-layer.js';
 import { cx } from '../internal/cx.js';
 import { fileIcon, formatFileSize, splitFileName } from '../internal/file.js';
 import { Spinner } from '../internal/Spinner.js';
+import { Progress } from './Progress.js';
 
 export type FileTileVariant = 'card' | 'row' | 'chip';
 export type FileTileStatus = 'ready' | 'working' | 'failed';
@@ -99,10 +100,6 @@ const IMAGE_FIT: Record<'cover' | 'contain', string> = {
   // A preview shows the whole picture, as large as fits the box.
   contain: 'ax-block ax-max-h-full ax-max-w-full ax-object-contain',
 };
-
-const PROGRESS =
-  'ax-mt-xs ax-block ax-h-xs ax-w-full ax-appearance-none ax-overflow-hidden ax-rounded-full ax-border-0 ax-bg-muted ' +
-  'progress-track:ax-bg-muted progress-fill:ax-rounded-full progress-fill:ax-bg-accent';
 
 // 0–100, whole numbers. NaN (a fraction of a zero total) reads as 0: `value="NaN"` would leave the bar indeterminate.
 function percent(progress: number): number {
@@ -207,7 +204,9 @@ export function FileTile({
       {primary}
       {metaNode}
       {working && progress !== undefined ? (
-        <progress max={100} value={percent(progress)} aria-label={name} className={PROGRESS} />
+        <div className="ax-mt-xs">
+          <Progress label={name} value={percent(progress)} />
+        </div>
       ) : null}
     </div>
   );

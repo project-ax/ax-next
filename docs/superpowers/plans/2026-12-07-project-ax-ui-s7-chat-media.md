@@ -1064,7 +1064,7 @@ export interface ComposerProps extends FieldBaseProps {
 
 - [ ] **Step 1: Run the Walk with the base checklist, plus:**
   - Enter sends. Shift+Enter adds a line, and the bubble shows it. With a Japanese IME, Enter commits the text and doesn't send.
-  - Stop: focus stays on the button while it is busy. After the reply stops, the button is Send again and focus is unchanged.
+  - Stop: focus stays on the button while it is busy. After the reply stops, the button is Send again and focus moves to the field (the TASK-688/790 restore, as before).
   - Attach: Enter or Space on the button opens the picker. Picking the same file twice works.
   - Today's composer:
     - the agent picker (one agent, and several);

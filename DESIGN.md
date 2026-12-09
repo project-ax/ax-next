@@ -13,7 +13,6 @@ colors:
   light-action-foreground: "hsl(0.00 0.00% 100.00%)"
   light-brand: "hsl(244.09 57.14% 30.20%)"
   light-input: "hsl(245.14 100.00% 93.14%)"
-  light-send: "hsl(242.71 63.03% 58.63%)"
   dark-canvas: "hsl(230.00 15.00% 7.84%)"
   dark-panel: "hsl(226.67 15.25% 11.57%)"
   dark-card: "hsl(226.15 14.94% 17.06%)"
@@ -25,7 +24,6 @@ colors:
   dark-action-foreground: "hsl(200.00 11.54% 10.20%)"
   dark-brand: "hsl(248.11 100.00% 92.75%)"
   dark-input: "hsl(250.00 18.99% 30.98%)"
-  dark-send: "hsl(250.86 50.00% 54.51%)"
 typography:
   welcome:
     fontFamily: "Inter, sans-serif"
@@ -48,12 +46,10 @@ typography:
 rounded:
   control: "9px"
   panel: "16px"
-  composer-well: "22px"
 spacing:
   canvas-inset: "16px"
   panel-gap: "16px"
   sidebar-inset: "20px"
-  composer-inset: "10px"
 components:
   button-primary:
     backgroundColor: "{colors.light-action}"
@@ -81,7 +77,7 @@ Key characteristics:
 
 - Cool layered surfaces in both light and dark themes.
 - Inter typography, soft corners, and quiet shadows.
-- Violet selection and Send; monochrome primary actions.
+- Violet selection; monochrome primary actions.
 - Original AX mark and pearl orb exported from Figma.
 
 ## Colors
@@ -104,7 +100,7 @@ These are the reference values, mapped to AX's semantic roles:
 
 The implementation darkens light secondary text to `hsl(201.18 8% 41%)` so small text clears 4.5:1 on muted and canvas surfaces. Error and warning colors are AX extensions because the reference does not specify operational states. Error red is `hsl(0 60% 49%)` in light and `hsl(4 86% 66%)` in dark; both normal and hover treatments are covered by the contrast tests.
 
-The dark Send fill uses `#6651C5` with white text, rather than the pale emphasis token. Keep `--send` separate from `--primary`; their foreground requirements differ. Primary-action buttons use `--action`, not the selection color. Hover, border, rule, message-bubble, and popover tokens are implementation extensions in `index.css`. Automatic theme and explicit light/dark overrides share the same values.
+Primary-action buttons use `--action`, not the selection color. Hover, border, rule, and popover tokens are implementation extensions in `index.css`. Automatic theme and explicit light/dark overrides share the same values.
 
 ## Typography
 
@@ -112,7 +108,7 @@ Inter is the display, navigation, and body family, self-hosted in regular, mediu
 
 - Welcome title: 30px / 41px, semibold.
 - Workspace wordmark: 29px, semibold; compact settings and authentication marks retain their existing size variants.
-- Body: 15px, regular, 1.5 line-height.
+- Body: 15px, regular, 1.5 line-height. The composer's field is 16px below md so iOS doesn't zoom on focus (`ax-text-body-touch`); other fields are still 15px (a follow-up).
 - Navigation: labels use the `body` text role, `body-strong` when selected.
 - Section labels: 12px, regular, normal tracking and case.
 
@@ -122,27 +118,27 @@ Use the shared label and brand components so scale changes remain consistent. Op
 
 The reference desktop is 1440 × 960. AX uses 16px outer padding (the `lg` token), a 16px panel gap, a 258px expanded sidebar, and 16px panel corners. Workspace and Settings share this frame. The collapsed sidebar and the agent details rail retain their existing behavior.
 
-The reference composer is 820 × 220 inside an 840 × 240 well. AX uses a responsive, centered content column capped at 900px including its gutters; the inner composer has a 220px minimum height only for a confirmed empty, editable conversation. Active conversations and Today keep the compact composer. Approval, streaming, error, and past-conversation states retain their existing guards.
+The reference composer is 820 × 220. AX uses a responsive, centered content column capped at 900px including its gutters; the inner composer is the spacious (welcome) `Composer`, at least 164px tall at every width (`ax-min-h-composer-roomy`), only for a confirmed empty, editable conversation. Active conversations and Today keep the compact composer. Approval, streaming, error, and past-conversation states retain their existing guards.
 
-Below 768px, outer padding and panel gaps disappear, panels become full-screen, navigation moves into the AppShell drawer, and details keep their existing sheet. The welcome composer has a 164px minimum height and a 6px well inset. Interactive mobile controls retain at least 44px targets. These responsive choices adapt the desktop-only reference to AX's current mobile flows.
+Below 768px, outer padding and panel gaps disappear, panels become full-screen, navigation moves into the AppShell drawer, and details keep their existing sheet. The welcome composer has a 164px minimum height. Interactive mobile controls retain at least 44px targets. These responsive choices adapt the desktop-only reference to AX's current mobile flows.
 
 On tablets below 1024px, agent details use the existing sheet while the navigation sidebar stays inline. This leaves room for the conversation and its composer when both desktop side columns would squeeze them. Agent settings keep their existing 768px breakpoint. The welcome group centers only when it fits; shorter windows keep its beginning reachable through normal scrolling.
 
 ## Elevation & Depth
 
-Depth combines tonal layering and diffuse shadows. Panels float slightly above the canvas; small action controls have a raised upper edge and short lower shadow. The composer has its own low-contrast violet well. Shadows are semantic tokens, with separate light/dark values.
+Depth combines tonal layering and diffuse shadows. Panels float slightly above the canvas; small action controls have a raised upper edge and short lower shadow. Shadows are semantic tokens, with separate light/dark values.
 
 - Panel: light `0 7px 18px hsl(222 18% 72% / 0.08)`; dark `0 7px 18px hsl(0 0% 0% / 0.22)`.
 - Raised key: light `0 -1px 2px hsl(0 0% 100% / 0.85), 0 3px 7px hsl(220 18% 59% / 0.14)`; dark `0 -1px 1px hsl(0 0% 100% / 0.06), 0 3px 8px hsl(0 0% 0% / 0.42)`.
-- Primary action, composer, and popover shadows extend this vocabulary through `--shadow-action`, `--shadow-composer`, and `--shadow-popover`.
+- Primary action and popover shadows extend this vocabulary through `--shadow-action` and `--shadow-popover`.
 
 ## Shapes
 
-Use 9px control corners, 16px panel/composer corners, and 22px well corners. The standard Tailwind `rounded-sm` and `rounded-lg` remain derived variants for existing compact and large controls. Borders use semantic `border-border` or `border-input`; the main floating panels rely on tone and shadow.
+Use 9px control corners and 16px panel/composer corners. The standard Tailwind `rounded-sm` and `rounded-lg` remain derived variants for existing compact and large controls. Borders use semantic `border-border` or `border-input`; the main floating panels rely on tone and shadow.
 
 ## Components
 
-**Buttons.** The shared `Button` default variant uses monochrome action tokens. `secondary` and `outline` are subtly raised. `send` uses the dedicated violet fill. Preserve visible focus rings and disabled behavior.
+**Buttons.** The shared `Button` default variant uses monochrome action tokens. `secondary` and `outline` are subtly raised. Preserve visible focus rings and disabled behavior.
 
 **Cards and fields.** `Card` uses the raised surface with panel corners and shadow. Fields come from `@project-ax/ui` (`TextField`, `TextArea`, `Select`, `Combobox`, `Checkbox`, `Switch`, `RadioGroup`, `Fieldset`, `Form`, `FormActions`); each takes a required `label`.
 
@@ -152,9 +148,11 @@ Use 9px control corners, 16px panel/composer corners, and 22px well corners. The
 
 **Sections.** `Section` is the one way to title a block. Its heading level comes from how deeply it is nested. `scope="workspace"` adds the marker "Workspace setting — applies to everyone". `titleHidden` keeps the heading for screen readers only.
 
-**Composer.** `ChatComposer` composes `InputGroup`, `InputGroupInput`, `InputGroupAddon`, and `Button`. The soft gradient well wraps a bordered surface with the small AX mark, attachment action, optional agent selector, and Send/Stop. Draft ownership, Enter submission, file selection, and Stop behavior stay with their existing callers.
+**Composer.** The package `Composer`: a bordered, growing field with Attach (through `FilePicker`), any tools and Send/Stop; Enter sends and Shift+Enter adds a line. Draft ownership, file validation and Stop behavior stay with its callers.
 
-**Brand and welcome artwork.** `AxDesignMark` chooses the original light/dark Figma SVG. `BrandMark` continues honoring operator-provided icon or full logos. The pearl orb is decorative and appears only in the confirmed empty conversation. SVG assets are in `src/assets/design`; asset provenance is recorded there.
+**Conversation.** The package `Thread` scrolls the turns and keeps the newest line in view while you're at the end (it stays put once you scroll up); the composer sits in its footer. Each turn is a package `Message`: a person's words in a capped bubble (plain text, line breaks kept), an agent's reply beside its avatar with one clock under it. `TurnAnchor` marks a turn so a memory can jump to it and highlight it.
+
+**Brand and welcome artwork.** `AxDesignMark` chooses the original light/dark Figma SVG. `BrandMark` continues honoring operator-provided icon or full logos; in dark mode a logo with no dark variant is inverted (`Image invert`). All three draw through the package `Image`, at token sizes. The pearl orb is decorative and appears only in the confirmed empty conversation. SVG assets are in `src/assets/design`; asset provenance is recorded there.
 
 **Motion.** Keep existing brief interaction transitions. Global reduced-motion preferences shorten transitions and animations and disable smooth scrolling.
 

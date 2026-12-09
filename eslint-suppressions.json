@@ -7,11 +7,6 @@
       "count": 6
     }
   },
-  "packages/channel-web/src/components/AxDesignMark.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/BootScreen.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 2
@@ -31,13 +26,10 @@
       "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 8
+      "count": 6
     },
     "ax-ui/no-raw-elements": {
       "count": 6
-    },
-    "ax-ui/no-style-prop": {
-      "count": 3
     }
   },
   "packages/channel-web/src/components/ErrorBoundary.tsx": {
@@ -131,16 +123,13 @@
   },
   "packages/channel-web/src/components/admin/BrandingTab.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 10
+      "count": 7
     },
     "ax-ui/no-raw-elements": {
-      "count": 8
-    },
-    "ax-ui/no-style-prop": {
-      "count": 2
+      "count": 7
     }
   },
   "packages/channel-web/src/components/admin/BundleDiffView.tsx": {
@@ -287,10 +276,10 @@
   },
   "packages/channel-web/src/components/routines/AgentSelfImprovementSection.tsx": {
     "ax-ui/no-classname": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/routines/FireNowControl.tsx": {
@@ -333,10 +322,10 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 4
     }
   },
   "packages/channel-web/src/components/routines/RunWarning.tsx": {
@@ -380,11 +369,8 @@
     }
   },
   "packages/channel-web/src/components/settings/ConnectorOAuthConnect.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 1
     }
   },
   "packages/channel-web/src/components/settings/ConnectorToolPermissions.tsx": {
@@ -416,10 +402,10 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 22
+      "count": 15
     },
     "ax-ui/no-raw-elements": {
-      "count": 29
+      "count": 22
     }
   },
   "packages/channel-web/src/components/settings/RememberedSitesPanel.tsx": {
@@ -435,10 +421,10 @@
       "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 9
+      "count": 8
     },
     "ax-ui/no-raw-elements": {
-      "count": 14
+      "count": 13
     }
   },
   "packages/channel-web/src/components/settings/RequestLeftOutNotice.tsx": {
@@ -521,13 +507,13 @@
   },
   "packages/channel-web/src/components/workspace/AgentActivity.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 7
+      "count": 6
     },
     "ax-ui/no-classname": {
-      "count": 8
+      "count": 7
     },
     "ax-ui/no-raw-elements": {
-      "count": 9
+      "count": 8
     }
   },
   "packages/channel-web/src/components/workspace/AgentAdvancedLimits.tsx": {
@@ -535,10 +521,10 @@
       "count": 3
     },
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 2
     }
   },
   "packages/channel-web/src/components/workspace/AgentApps.tsx": {
@@ -575,17 +561,14 @@
     }
   },
   "packages/channel-web/src/components/workspace/AgentConversation.tsx": {
-    "ax-ui/composites-only-preset": {
-      "count": 1
-    },
     "ax-ui/no-arbitrary-values": {
-      "count": 26
+      "count": 17
     },
     "ax-ui/no-classname": {
-      "count": 52
+      "count": 35
     },
     "ax-ui/no-raw-elements": {
-      "count": 53
+      "count": 36
     }
   },
   "packages/channel-web/src/components/workspace/AgentFiles.tsx": {
@@ -601,10 +584,10 @@
   },
   "packages/channel-web/src/components/workspace/AgentInstructions.tsx": {
     "ax-ui/no-classname": {
-      "count": 4
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/workspace/AgentRail.tsx": {
@@ -650,10 +633,10 @@
   },
   "packages/channel-web/src/components/workspace/AgentSlackBotChanges.tsx": {
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/workspace/AgentSlackDms.tsx": {
@@ -710,13 +693,13 @@
   },
   "packages/channel-web/src/components/workspace/ArtifactPreview.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 6
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 2
     }
   },
   "packages/channel-web/src/components/workspace/ArtifactViewer.tsx": {
@@ -724,24 +707,10 @@
       "count": 3
     },
     "ax-ui/no-classname": {
-      "count": 11
+      "count": 10
     },
     "ax-ui/no-raw-elements": {
-      "count": 11
-    }
-  },
-  "packages/channel-web/src/components/workspace/ChatComposer.tsx": {
-    "ax-ui/composites-only-preset": {
-      "count": 4
-    },
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-internal-imports": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 10
     }
   },
   "packages/channel-web/src/components/workspace/ChatPanelToggles.tsx": {
@@ -757,13 +726,13 @@
   },
   "packages/channel-web/src/components/workspace/ConnectorDetails.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 13
+      "count": 12
     },
     "ax-ui/no-classname": {
-      "count": 21
+      "count": 20
     },
     "ax-ui/no-raw-elements": {
-      "count": 21
+      "count": 20
     }
   },
   "packages/channel-web/src/components/workspace/ConnectorsTab.tsx": {
@@ -828,13 +797,13 @@
   },
   "packages/channel-web/src/components/workspace/GrantRow.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 12
+      "count": 10
     },
     "ax-ui/no-classname": {
-      "count": 20
+      "count": 18
     },
     "ax-ui/no-raw-elements": {
-      "count": 21
+      "count": 19
     }
   },
   "packages/channel-web/src/components/workspace/HomeComposer.tsx": {
@@ -853,10 +822,10 @@
       "count": 6
     },
     "ax-ui/no-classname": {
-      "count": 10
+      "count": 6
     },
     "ax-ui/no-raw-elements": {
-      "count": 15
+      "count": 11
     }
   },
   "packages/channel-web/src/components/workspace/MemoryCorrection.tsx": {
@@ -991,21 +960,18 @@
       "count": 18
     },
     "ax-ui/no-classname": {
-      "count": 42
+      "count": 40
     },
     "ax-ui/no-raw-elements": {
-      "count": 41
+      "count": 39
     }
   },
   "packages/channel-web/src/components/workspace/TaskReplyBox.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 4
+      "count": 1
     },
     "ax-ui/no-classname": {
       "count": 1
-    },
-    "ax-ui/no-internal-imports": {
-      "count": 2
     },
     "ax-ui/no-raw-elements": {
       "count": 1
@@ -1049,10 +1015,10 @@
       "count": 6
     },
     "ax-ui/no-classname": {
-      "count": 13
+      "count": 12
     },
     "ax-ui/no-raw-elements": {
-      "count": 14
+      "count": 13
     }
   },
   "packages/channel-web/src/components/workspace/TodayView.tsx": {
@@ -1107,17 +1073,6 @@
       "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
-  "packages/channel-web/src/components/workspace/visual/VisualFrame.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    },
-    "ax-ui/no-style-prop": {
       "count": 2
     }
   }

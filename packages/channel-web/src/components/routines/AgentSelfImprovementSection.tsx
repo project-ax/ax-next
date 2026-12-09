@@ -190,11 +190,11 @@ export function AgentSelfImprovementSection({
   if (agentId) return <Stack gap="lg">
     <AgentToggleRow key={agentId} agentId={agentId} agentName={agentName ?? 'This agent'} onChanged={onChanged} focused />
     <Separator />
-    <div className="flex flex-col items-start gap-2">
+    <Stack gap="sm" align="start">
       <p className="text-sm">Skills {agentName ?? 'this agent'} writes</p>
       <Text role="meta">Find {agentName ?? 'this agent'}’s authored skills in Skills → Installed.</Text>
       {onViewSkills && <Button variant="outline" onClick={onViewSkills}>View skills</Button>}
-    </div>
+    </Stack>
   </Stack>;
 
   return (

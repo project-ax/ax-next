@@ -178,7 +178,8 @@ describe('the Stop control follows the reply', () => {
     await startStreaming();
     expect(stopBtn()).not.toBeNull();
     expect(sendBtn()).toBeNull();
-    expect(field()).toBeDisabled();
+    // Read-only rather than disabled, so a keyboard user's focus stays put.
+    expect(field()).toHaveAttribute('readonly');
   });
 });
 
@@ -214,15 +215,16 @@ describe('clicking Stop', () => {
       }),
     );
     await clickStop();
-    const stopping = screen.getByRole('button', { name: 'Stopping' });
-    expect(stopping).toBeDisabled();
+    // Still named "Stop", now busy: a new name would be a second announcement.
+    const stopping = screen.getByRole('button', { name: 'Stop' });
+    expect(stopping).toHaveAttribute('aria-busy', 'true');
     expect(screen.getByTestId('composer-announcer').textContent).toBe('Stopping.');
 
     await act(async () => answer({ interrupted: true }));
     // Queued is not stopped: no note yet, the stream has not said so.
     expect(note()).toBeNull();
-    expect(screen.getByRole('button', { name: 'Stopping' })).toBeDisabled();
-    expect(field()).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Stop' })).toHaveAttribute('aria-busy', 'true');
+    expect(field()).toHaveAttribute('readonly');
   });
 });
 
@@ -238,9 +240,9 @@ describe('when the turn ends after a Stop', () => {
     await waitFor(() => expect(note()).not.toBeNull());
     expect(note()).toHaveTextContent(STOPPED_NOTICE);
     expect(stopBtn()).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Stopping' })).toBeNull();
     expect(sendBtn()).not.toBeNull();
     expect(field()).not.toBeDisabled();
+    expect(field()).not.toHaveAttribute('readonly');
     // Told twice, once each way: a visible note and a polite announcement.
     expect(screen.getByTestId('composer-announcer').textContent).toBe('Stopped.');
     // A stop is not a failure: nothing red, nothing offering a Resend.
@@ -395,7 +397,7 @@ describe('the never-stuck fallback', () => {
     });
     // Not yet: still waiting on the stream's own `done`.
     expect(live!.signal.aborted).toBe(false);
-    expect(screen.getByRole('button', { name: 'Stopping' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Stop' })).toHaveAttribute('aria-busy', 'true');
     expect(note()).toBeNull();
 
     agentMock.mockClear();
@@ -406,9 +408,9 @@ describe('the never-stuck fallback', () => {
 
     expect(live!.signal.aborted).toBe(true);
     expect(stopBtn()).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Stopping' })).toBeNull();
     expect(sendBtn()).not.toBeNull();
     expect(field()).not.toBeDisabled();
+    expect(field()).not.toHaveAttribute('readonly');
     expect(note()).toHaveTextContent(STOPPED_NOTICE);
     // The half-reply was a transient copy: the durable thread is re-read —
     // the chat on screen, by name.

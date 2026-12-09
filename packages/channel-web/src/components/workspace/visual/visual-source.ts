@@ -4,9 +4,11 @@
 // guard-page copy (TASK-1300), so we ask for the stored bytes with
 // `&as=source`: text/plain + nosniff, saved as a `.txt` if anyone opens the
 // URL, so the browser never renders it on its own. We only ever read it as
-// text and hand it to buildVisualDocument. Both caches are module-level so a
-// thread re-render or a remount (scrolling, switching chats) doesn't refetch
-// or jump.
+// text and hand it to buildVisualDocument. Both caches are module-level, so a
+// thread re-render or a remount (scrolling, switching chats) doesn't refetch,
+// and the frame opens at the height it last reported. The card still steps
+// once on a remount: VisualFrame shows its loading skeleton until the cached
+// promise resolves, then the frame appears at that height and fades in.
 
 import { HttpError, httpFetch } from '@/lib/http';
 

@@ -1,4 +1,4 @@
-import { Card, InsetBlock, Stack, StatusMark } from '@project-ax/ui';
+import { Card, InsetBlock, Stack, StatusMark, Text } from '@project-ax/ui';
 import { useAgentRail } from '@/lib/workspace-rail';
 import type { AgentDetail, AgentRailData } from '@/lib/workspace-api';
 import { Elapsed, SectionLabel, STATE_TONE, stateWord } from './bits';
@@ -88,9 +88,9 @@ function RightNow({
           */}
           {!loading &&
             (error !== null || rail?.activity.status === 'failed') && (
-              <p className="text-[11.5px] text-muted-foreground">
+              <Text role="caption">
                 We couldn&apos;t read what it&apos;s doing just now.
-              </p>
+              </Text>
             )}
         </Stack>
       </InsetBlock>

@@ -40,25 +40,24 @@
  * so every outcome remains visible and announced.
  *
  * COMPACT (the minimal redesign, 2026-10-29). The task page's reply box is
- * `compact`: one line that grows as you type, a send icon inside it, Enter to
- * send (Shift+Enter for a new line), and its label hidden. Its helper line is
- * hidden too, still its description, except while the task is paused: then it
- * says the reply waits for Resume, which is state the person needs to see.
- * The sent and failure lines show as they always did. Today keeps the full box.
+ * `compact`, the package Composer: one line that grows as you type, a send
+ * icon inside it, Enter to send (Shift+Enter for a new line; never the Enter
+ * that commits an input-method composition), and its label hidden. Its helper
+ * line is hidden too, still its description, except while the task is paused:
+ * then it says the reply waits for Resume, which is state the person needs to
+ * see. The sent and failure lines show as they always did. Today keeps the
+ * full box.
  *
- * WHERE FOCUS GOES. A clicked Send goes disabled while it sends (and stays
- * disabled once the box clears), which drops focus on `<body>`. When the send
+ * WHERE FOCUS GOES. The full box's Send is busy while it sends and disabled
+ * once the box clears, which drops focus on `<body>`; the compact Send stays
+ * focusable throughout (busy, then disabled with its reason). When the send
  * settles, if focus is on `<body>` or on Send it moves back to the textarea,
  * so the next reply can be typed at once. Someone who moved on meanwhile stays
  * where they went (TaskPage's rule).
  */
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type Ref } from 'react';
 import { RoutineReplyTextSchema } from '@ax/routines-contract';
-import { SendHorizontal } from 'lucide-react';
-import { Button as AxButton, Form, IconButton, Inline, TextArea } from '@project-ax/ui';
-// The compact composer keeps its shadcn field parts until S7 (the composer carve-out).
-import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field';
-import { InputGroup, InputGroupAddon, InputGroupTextarea } from '@/components/ui/input-group';
+import { Button as AxButton, Composer, Form, Inline, Text, TextArea } from '@project-ax/ui';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
 import { workspaceApi } from '@/lib/workspace-api';
 import { cn } from '@/lib/utils';
@@ -166,7 +165,6 @@ export function TaskReplyBox({
 }) {
   const ids = useId();
   const helperId = `${ids}-helper`;
-  const errorId = `${ids}-error`;
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   // The answer, with whether the task ran at send time: a pause or resume while the line shows
@@ -246,10 +244,10 @@ export function TaskReplyBox({
     }
   };
 
+  // The full box sends on Ctrl/Cmd+Enter (Enter adds a line). The compact box's Enter is the Composer's.
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
-    // The compact box sends on Enter, as a one-line box does; the full box on Ctrl/Cmd+Enter.
-    if (compact ? e.shiftKey : !(e.ctrlKey || e.metaKey)) return;
+    if (!(e.ctrlKey || e.metaKey)) return;
     e.preventDefault();
     void send();
   };
@@ -262,52 +260,43 @@ export function TaskReplyBox({
 
   const label =
     mode === 'reply' ? `Reply to ${agentName} about this task` : `What’s left for ${agentName} to do?`;
-  const describedBy = failure === null ? helperId : `${helperId} ${errorId}`;
   const onChange = (value: string) => {
     setText(value);
     setSent(null);
     setFailure(null);
   };
 
+  const helper = helperLine(agentName, enabled, canStart, mode);
   const form = compact ? (
+    // Nothing in this form submits: the Composer's Send is a plain button that calls send(), as its Enter does. The
+    // Form stays for `formHidden`, as the full box's does.
     <Form hidden={formHidden} onSubmit={() => void send()}>
-      <Field data-invalid={failure?.rule === true ? true : undefined} className="gap-1.5">
-        <FieldLabel htmlFor={`${ids}-text`} className="sr-only">
-          {label}
-        </FieldLabel>
-        <InputGroup className="has-[>textarea]:h-auto">
-          <InputGroupTextarea
-            id={`${ids}-text`}
-            ref={setTextarea}
-            rows={1}
-            placeholder="Reply…"
-            value={text}
-            readOnly={sending}
-            className="max-h-40 min-h-0 py-2.5 text-[14px] [field-sizing:content]"
-            aria-describedby={describedBy}
-            aria-invalid={failure?.rule === true ? true : undefined}
-            onChange={(e) => onChange(e.target.value)}
-            onKeyDown={onKeyDown}
-          />
-          <InputGroupAddon align="inline-end" className="self-end pb-1.5">
-            <IconButton
-              ref={sendButton}
-              type="submit"
-              icon={SendHorizontal}
-              label="Send"
-              intent="primary"
-              disabled={sending || text.trim() === ''}
-              disabledReason={sending ? undefined : 'Write a reply first.'}
-              busy={sending}
-            />
-          </InputGroupAddon>
-        </InputGroup>
-        <FieldDescription id={helperId} className={cn('text-[12px]', enabled && 'sr-only')}>
-          {helperLine(agentName, enabled, canStart, mode)}
-        </FieldDescription>
-        {failure !== null && <FieldError id={errorId}>{failure.line}</FieldError>}
-        {mode === 'reply' && receipt}
-      </Field>
+      {/* The paused line is on screen, so it is the box's description; otherwise the helper is read but hidden.
+          A reply the rule refuses is the box's own problem; a send that failed isn't the text's fault. */}
+      <Composer
+        label={label}
+        hideLabel
+        id={`${ids}-text`}
+        fieldRef={setTextarea}
+        actionRef={sendButton}
+        value={text}
+        onChange={onChange}
+        placeholder="Reply…"
+        onSend={() => void send()}
+        busy={sending}
+        sendDisabled={text.trim() === ''}
+        sendDisabledReason="Write a reply first."
+        description={enabled ? undefined : helper}
+        aria-describedby={enabled ? helperId : undefined}
+        error={failure?.line}
+        invalid={failure?.rule === true}
+      />
+      {enabled && (
+        <Text visuallyHidden id={helperId}>
+          {helper}
+        </Text>
+      )}
+      {mode === 'reply' && receipt}
     </Form>
   ) : (
     <Form hidden={formHidden} onSubmit={() => void send()}>
@@ -319,7 +308,7 @@ export function TaskReplyBox({
         rows={3}
         value={text}
         readOnly={sending}
-        description={helperLine(agentName, enabled, canStart, mode)}
+        description={helper}
         error={failure?.line}
         invalid={failure?.rule}
         onChange={onChange}

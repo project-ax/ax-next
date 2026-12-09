@@ -185,7 +185,6 @@ const THEMES: ReadonlyArray<readonly [string, string]> = [
 const ACCENT_PAIRS = [
   ['--primary', '--primary-foreground'],
   ['--action', '--action-foreground'],
-  ['--send', '--send-foreground'],
   ['--destructive', '--destructive-foreground'],
   ['--warning', '--warning-foreground'],
   // The Download button on the Files tab is `variant="secondary"` (TASK-355),
@@ -657,7 +656,7 @@ describe('--state-quiet is a fill, never ink', () => {
     // (`bg-state-quiet` itself has no live user since the status marks moved
     // to `@project-ax/ui`, so the proof uses a fill the tree still paints.)
     expect(filesPainting('bg-primary')).toEqual(
-      expect.arrayContaining(['components/ui/progress.tsx']),
+      expect.arrayContaining(['components/BrandMark.tsx']),
     );
   });
 
@@ -1269,7 +1268,6 @@ describe('bgFill', () => {
 const HOVER_SITES = [
   ['components/ui/button.tsx', 'default'],
   ['components/ui/button.tsx', 'destructive'],
-  ['components/ui/button.tsx', 'send'],
 ] as const;
 
 /**

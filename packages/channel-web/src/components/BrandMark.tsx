@@ -17,7 +17,7 @@
  * `size` tracks the call-sites: `md` (19px wordmark) for sidebar headers, `xl`
  * (28px) for the login + setup cards. The logo height tracks the wordmark.
  */
-import type { CSSProperties } from 'react';
+import { Image } from '@project-ax/ui';
 import { cn } from '@/lib/utils';
 import { useBranding } from '@/lib/branding-context';
 import { logoUrl } from '@/lib/branding';
@@ -33,23 +33,19 @@ export interface BrandMarkProps {
 
 const SIZE: Record<
   BrandMarkSize,
-  { dot: CSSProperties; word: string; logoHeight: string }
+  { dot: string; word: string; logo: 'sm' | 'md' }
 > = {
   md: {
-    dot: { width: '5px', height: '5px' },
+    dot: 'size-1.5',
     word: 'text-[19px] font-medium tracking-[-0.015em] leading-none',
-    logoHeight: '20px',
+    logo: 'sm',
   },
   xl: {
-    dot: { width: '7px', height: '7px' },
+    dot: 'size-2',
     word: 'text-[28px] font-medium tracking-[-0.015em] leading-none',
-    logoHeight: '30px',
+    logo: 'md',
   },
 };
-
-// Defang a light-only logo for dark mode. Ideal for monochrome marks; a
-// multi-color logo should supply an explicit dark variant instead.
-const INVERT_FILTER = 'invert(1) hue-rotate(180deg)';
 
 export function BrandMark({ size = 'md', className, workspace = false }: BrandMarkProps & { workspace?: boolean }) {
   const cfg = SIZE[size];
@@ -61,7 +57,7 @@ export function BrandMark({ size = 'md', className, workspace = false }: BrandMa
   if (!showLogo) {
     return (
       <span className={cn('flex items-center gap-2.5', className)}>
-        {name === 'ax' ? <AxDesignMark /> : <span aria-hidden="true" className="inline-block rounded-full bg-primary" style={cfg.dot} />}
+        {name === 'ax' ? <AxDesignMark /> : <span aria-hidden="true" className={cn('inline-block rounded-full bg-primary', cfg.dot)} />}
         <span className={cn(cfg.word, 'ax-brand font-brand', workspace && 'text-[29px] font-semibold tracking-[-0.02em]')}>{name}</span>
       </span>
     );
@@ -72,31 +68,21 @@ export function BrandMark({ size = 'md', className, workspace = false }: BrandMa
   const invert = dark && !branding.dark;
   const src = logoUrl(variant, branding.version);
 
+  // A light-only logo is inverted in dark mode (`invert`): ideal for monochrome marks; a multi-color
+  // logo should supply an explicit dark variant instead.
   if (branding.logoType === 'icon') {
-    const iconStyle: CSSProperties = invert
-      ? { height: cfg.logoHeight, width: cfg.logoHeight, filter: INVERT_FILTER }
-      : { height: cfg.logoHeight, width: cfg.logoHeight };
     return (
       <span className={cn('flex items-center gap-2.5', className)}>
-        <img
-          src={src}
-          alt=""
-          aria-hidden="true"
-          className="mr-2 object-contain"
-          style={iconStyle}
-        />
+        <Image src={src} alt="" size={cfg.logo} invert={invert} />
         <span className={cn(cfg.word, 'text-foreground', workspace && 'font-brand text-[15px] font-semibold tracking-normal')}>{name}</span>
       </span>
     );
   }
 
   // logoType === 'full' — the logo carries its own wordmark, so render it alone.
-  const fullStyle: CSSProperties = invert
-    ? { height: cfg.logoHeight, width: 'auto', filter: INVERT_FILTER }
-    : { height: cfg.logoHeight, width: 'auto' };
   return (
     <span className={cn('flex items-center gap-2.5', className)}>
-      <img src={src} alt={name} className="object-contain" style={fullStyle} />
+      <Image src={src} alt={name} size={cfg.logo} shape="wide" invert={invert} />
     </span>
   );
 }

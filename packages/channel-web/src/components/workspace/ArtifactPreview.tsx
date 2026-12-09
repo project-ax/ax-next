@@ -5,34 +5,36 @@
  * WHAT IT DRAWS IS UNTRUSTED (I5, spec §6.5). An agent wrote these bytes, and
  * an agent can be talked into anything by what it read. So:
  *
- *   - HTML is never put into this document. It loads in an iframe from a
- *     minted address on the CONTENT origin — a different site — with
- *     `sandbox="allow-scripts allow-downloads"`. Never `allow-same-origin`
- *     (the page would get an origin it could use), never
- *     `allow-top-navigation` (it could navigate this tab to a look-alike
- *     sign-in page). No referrer, and no `message` listener here at all:
+ *   - HTML is never put into this document. It loads in the package `Frame`,
+ *     by url, from a minted address on the CONTENT origin — a different site.
+ *     How the frame holds it is Frame's, not a prop: scripts and downloads
+ *     and nothing else (§6.5). Never the same-origin token (the page would
+ *     get an origin it could use), never top navigation (it could navigate
+ *     this tab to a look-alike sign-in page). No camera, microphone, display
+ *     capture or geolocation, and no referrer. Those strings live in the
+ *     package's Frame.tsx. The root drift guard
+ *     (scripts/__tests__/artifact-frame-strings-drift.test.js) pins its
+ *     sandbox and `allow` strings to the content origin's own wrapper page,
+ *     which restates them. No `onMessage` here at all:
  *     there is no channel for the page to talk back on. The page is also
  *     guarded server-side (WebRTC locked, child frames cut: @ax/frame-guard,
  *     applied by the content origin), because CSP doesn't cover WebRTC.
- *   - Images load from the same kind of address, with no referrer.
+ *   - Images load from the same kind of address, through the package
+ *     `Image`, with no referrer.
  *   - Markdown goes through `Markdown`: no raw HTML, images as alt text,
  *     unsafe links blanked.
  *   - Text is text, in a `<pre>`.
  *   - PDFs and anything else are not previewed (D11) — Download only.
  *
  * Tokens live five minutes, so one is minted every time this mounts (or the
- * version changes, which hands us a new `loadToken`): an iframe opened later
+ * version changes, which hands us a new `loadToken`): a frame opened later
  * never reuses an expired address.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AsyncState, EmptyState, Markdown, Text } from '@project-ax/ui';
+import { AsyncState, EmptyState, Frame, Image, Markdown, Stack, Text } from '@project-ax/ui';
 import { checkContentOriginUrl } from '@/lib/file-download';
 import { logRequestFailure } from '@/lib/http';
-import { UNTRUSTED_FRAME_ALLOW } from './visual/visual-doc';
 import type { ArtifactPreviewKind } from '@/lib/workspace-types';
-
-/** Exactly these two, nothing more (§6.5). Pinned by the "iframe sandbox and referrer policy" test. */
-const IFRAME_SANDBOX = 'allow-scripts allow-downloads';
 
 type Load<T> = { state: 'loading' } | { state: 'ready'; value: T } | { state: 'failed' };
 
@@ -80,14 +82,16 @@ function FromContentOrigin({
 }) {
   // A minted address is checked before it is used: content origin, /v/, never
   // the app's own origin. Anything else fails closed into the error state.
+  // What loads is the checked address's parsed href, not the raw string, so
+  // the image and the frame load exactly what was checked. Frame checks
+  // again, generically: an absolute http(s) address or nothing.
   const load = useCallback(async () => {
     const token = await loadToken('view');
-    checkContentOriginUrl(token.url, 'view');
-    return token;
+    return checkContentOriginUrl(token.url, 'view').href;
   }, [loadToken]);
-  const [token, retry] = useLoad(load, 'artifact-view-token');
-  if (token.state === 'loading') return <AsyncState status="loading" skeleton="block" loadingLabel="Loading preview" />;
-  if (token.state === 'failed') return (
+  const [address, retry] = useLoad(load, 'artifact-view-token');
+  if (address.state === 'loading') return <AsyncState status="loading" skeleton="block" loadingLabel="Loading preview" />;
+  if (address.state === 'failed') return (
       <AsyncState
         status="error"
         skeleton="block"
@@ -96,22 +100,14 @@ function FromContentOrigin({
       />
     );
   if (preview === 'image') {
+    // The picture, centered: Stack aligns across its column (Inline's `justify` has no center).
     return (
-      <div className="flex flex-1 items-start justify-center py-2">
-        <img src={token.value.url} alt={title} referrerPolicy="no-referrer" className="h-auto max-w-full rounded-md" />
-      </div>
+      <Stack align="center">
+        <Image src={address.value} alt={title} size="fit" />
+      </Stack>
     );
   }
-  return (
-    <iframe
-      src={token.value.url}
-      sandbox={IFRAME_SANDBOX}
-      allow={UNTRUSTED_FRAME_ALLOW}
-      referrerPolicy="no-referrer"
-      title={title}
-      className="min-h-[480px] w-full flex-1 rounded-md border border-border bg-background"
-    />
-  );
+  return <Frame url={address.value} title={title} />;
 }
 
 function AsText({

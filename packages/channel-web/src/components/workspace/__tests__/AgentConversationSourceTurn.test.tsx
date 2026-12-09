@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { AgentConversation } from '../AgentConversation';
 import type { ThreadMessage, WorkspaceAgent } from '@/lib/workspace-api';
-import { jumpToSource, MEMORY_SOURCE_ATTR, TURN_ID_ATTR } from '@/lib/thread-jump';
+import { jumpToSource, HIGHLIGHT_ATTR, TURN_ID_ATTR } from '@/lib/thread-jump';
 
 const quill: WorkspaceAgent = {
   id: 'a1',
@@ -69,7 +69,7 @@ describe('AgentConversation — turn ids the rail can jump to', () => {
     // The tool-only turn is folded into the reply it belongs to, so it has no
     // element of its own — a jump to it lands on that reply instead.
     expect(jumpToSource('t3')).toBe(true);
-    expect(byTurn(container, 't2')?.getAttribute(MEMORY_SOURCE_ATTR)).toBe('flash');
+    expect(byTurn(container, 't2')?.getAttribute(HIGHLIGHT_ATTR)).toBe('flash');
   });
 
   it('a jump to the agent’s reply lands and highlights it', () => {
@@ -77,6 +77,18 @@ describe('AgentConversation — turn ids the rail can jump to', () => {
       { kind: 'agent', id: 't2', text: 'Got it — Oct 14.', at: '2026-09-28T06:38:00.000Z' },
     ]);
     expect(jumpToSource('t2')).toBe(true);
-    expect(byTurn(container, 't2')?.getAttribute(MEMORY_SOURCE_ATTR)).toBe('flash');
+    expect(byTurn(container, 't2')?.getAttribute(HIGHLIGHT_ATTR)).toBe('flash');
+  });
+  it('draws a pointed-at turn through the preset highlight, on the person’s message and on the reply', () => {
+    const { container } = renderThread([
+      { kind: 'user', id: 't1', text: 'Our go-live moved to Oct 14' },
+      { kind: 'agent', id: 't2', text: 'Got it — Oct 14.', at: '2026-09-28T06:38:00.000Z' },
+    ]);
+    for (const id of ['t1', 't2']) {
+      const classes = byTurn(container, id)?.className.split(/\s+/) ?? [];
+      for (const c of ['highlight:ax-bg-status-warning-soft', 'highlight:ax-ring-1', 'highlight:ax-ring-status-warning']) {
+        expect(classes, `${id}: ${c}`).toContain(c);
+      }
+    }
   });
 });

@@ -243,8 +243,8 @@ describe('StorageTab — Your storage, for everyone', () => {
     expect(screen.getByText('2.3 GB of 5 GB used')).toBeInTheDocument();
 
     const bar = screen.getByRole('progressbar', { name: 'Storage used' });
-    expect(bar).toHaveAttribute('aria-valuemax', String(5 * GB));
-    expect(bar).toHaveAttribute('aria-valuenow', String(mine.usedBytes));
+    expect(bar).toHaveAttribute('max', String(5 * GB));
+    expect(bar).toHaveAttribute('value', String(mine.usedBytes));
     // A screen reader hears the same sentence a sighted person reads.
     expect(bar).toHaveAttribute('aria-valuetext', '2.3 GB of 5 GB used');
   });
@@ -305,13 +305,20 @@ describe('StorageTab — Your storage, for everyone', () => {
     expect(screen.getByText('6 GB of 5 GB used')).toBeInTheDocument();
     const bar = screen.getByRole('progressbar', { name: 'Storage used' });
     // `Progress` clamps to its own max: the bar tops out at the end of the track.
-    expect(bar).toHaveAttribute('aria-valuenow', String(5 * GB));
+    expect(bar).toHaveAttribute('max', String(5 * GB));
+    expect(bar).toHaveAttribute('value', String(5 * GB));
+    expect(bar).toHaveAttribute('aria-valuetext', '6 GB of 5 GB used');
   });
 
   it('does not break on a limit of zero', async () => {
     mine = makeMine({ usedBytes: 0, limitBytes: 0, warnBytes: 0, workspaceBytes: 0, fileBytes: 0 });
     await renderPerson();
     expect(screen.getByText('0 B of 0 B used')).toBeInTheDocument();
+    // With no limit there is nothing to fill: an empty bar on a scale of 1.
+    const bar = screen.getByRole('progressbar', { name: 'Storage used' });
+    expect(bar).toHaveAttribute('value', '0');
+    expect(bar).toHaveAttribute('max', '1');
+    expect(bar).toHaveAttribute('aria-valuetext', '0 B of 0 B used');
   });
 
   it('says what happened and offers Try again when the load fails, then recovers', async () => {

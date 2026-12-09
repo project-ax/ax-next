@@ -36,7 +36,7 @@
  */
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BotTokenReplaceDialog } from '@/components/slack/BotTokenReplaceDialog';
-import { Button, Form, FormActions, Notice, TextField } from '@project-ax/ui';
+import { FilePicker, Form, FormActions, Image, Notice, TextField } from '@project-ax/ui';
 import {
   Dialog,
   DialogContent,
@@ -287,7 +287,6 @@ function PictureForm({
   onSaved: () => void;
   onStale: () => void;
 }) {
-  const fileRef = useRef<HTMLInputElement>(null);
   // The latest pick wins: a slower drawing of an earlier one is dropped.
   const pickRef = useRef(0);
   // undefined: nothing picked. null: the browser couldn't draw it. string: the PNG Slack gets.
@@ -330,28 +329,18 @@ function PictureForm({
         </DialogDescription>
       </DialogHeader>
       <div className="flex flex-col items-start gap-3">
-        <input
-          ref={fileRef}
-          type="file"
+        <FilePicker
+          label={png === undefined ? 'Choose an image' : 'Choose another'}
           accept={ALLOWED_LOGO_TYPES.join(',')}
-          aria-label="Image file"
-          className="sr-only"
-          tabIndex={-1}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
+          intent="secondary"
+          disabled={busy}
+          onFiles={(files) => {
+            const [file] = files;
             if (file !== undefined) void choose(file);
-            e.target.value = '';
           }}
         />
-        <Button type="button" intent="secondary" onClick={() => fileRef.current?.click()} disabled={busy}>
-          {png === undefined ? 'Choose an image' : 'Choose another'}
-        </Button>
         {typeof png === 'string' && (
-          <img
-            src={`data:image/png;base64,${png}`}
-            alt="The new picture"
-            className="size-32 rounded-md border border-border"
-          />
+          <Image src={`data:image/png;base64,${png}`} alt="The new picture" size="lg" framed />
         )}
       </div>
       {(png === null || error !== null) && (
