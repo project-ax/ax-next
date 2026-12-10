@@ -42,6 +42,10 @@ const STICKY = 'ax-sticky ax-top-none ax-z-10';
 // no outline (the caller moves focus here to announce the page, not to start keyboard work from it).
 const TITLE = cx('ax-m-none ax-min-w-none ax-break-words ax-text-fg focus:ax-outline-none', HEADING_ROLE.title);
 
+// The status never shrinks below its content: when the row runs out of room, the title (min-w-none, break-words) wraps
+// instead, so the badge never cuts its word to "N…".
+const STATUS = 'ax-flex ax-shrink-0';
+
 // The back control: the quiet small button look on a button or an anchor. It may shrink below its label (the label
 // truncates on one line; the full text stays in the name and title).
 const BACK = cx(buttonLookClass('quiet', 'sm'), 'ax-max-w-full ax-no-underline');
@@ -111,7 +115,7 @@ export function PageHeader({
           <h1 ref={titleRef} tabIndex={-1} className={TITLE}>
             {title}
           </h1>
-          {status}
+          {status ? <span className={STATUS}>{status}</span> : null}
         </Inline>
         {controls ? (
           <Inline gap="sm" wrap>

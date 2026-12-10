@@ -579,6 +579,32 @@ test('components-radiogroup--segmented-no-icons: arrow keys move the pick betwee
   await expect(keep).toBeFocused();
 });
 
+// PageHeader's status keeps its whole word beside a long title: the title wraps instead (jsdom can't measure). Before,
+// the status shrank with the title and its badge cut the word to "N…". A phone is compact, so 390px uses that story.
+for (const [story, viewport] of [
+  ['long-title-and-status-phone', { width: 390, height: 844 }],
+  ['long-title-and-status', { width: 1440, height: 900 }],
+] as const) {
+  test(`components-detailpage--${story}: the status is never clipped at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto(`/iframe.html?id=components-detailpage--${story}&viewMode=story`);
+    const title = page.getByRole('heading', { level: 1 });
+    await title.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const word = page.locator('header span[title="Needs you"]');
+    await expect(word).toHaveText('Needs you');
+    const fits = await word.evaluate((n) => ({ scroll: n.scrollWidth, client: n.clientWidth }));
+    expect(fits.client, 'the status word is not cut').toBeGreaterThanOrEqual(fits.scroll);
+    expect(fits.client).toBeGreaterThan(0);
+    // The whole badge is on screen, and the title really wrapped to make room (it's long at both widths).
+    const badge = (await word.locator('xpath=..').boundingBox())!;
+    expect(badge.x).toBeGreaterThanOrEqual(0);
+    expect(badge.x + badge.width).toBeLessThanOrEqual(viewport.width);
+    const lineHeight = await title.evaluate((n) => parseFloat(getComputedStyle(n).lineHeight));
+    expect((await title.boundingBox())!.height).toBeGreaterThan(lineHeight * 1.5);
+  });
+}
+
 // The highlighted item in an overlay is the keyboard's place. Its fill differs from the overlay by hue alone in dark
 // (accent-soft on the overlay, ratio ~1.01) and is repainted away under forced colours, so it also carries an inset ring;
 // no other item does.

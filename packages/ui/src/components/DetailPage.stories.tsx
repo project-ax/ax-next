@@ -23,9 +23,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-function Shell({ children }: { children: ReactNode }) {
+function Shell({ compact = false, children }: { compact?: boolean; children: ReactNode }) {
   return (
     <AppShell
+      compact={compact}
       navLabel="Navigation"
       sidebar={
         <Sidebar label="Workspace" header={<Text role="body-strong">Acme</Text>}>
@@ -88,4 +89,44 @@ export const LinkBackStatusAndActions: Story = {
       </DetailPage>
     </Shell>
   ),
+};
+
+// A title long enough to wrap, with a status and actions, as an agent-written task name is. The title gives way: it
+// wraps, and the status keeps its whole word beside it.
+function LongTitlePage({ compact = false }: { compact?: boolean }) {
+  return (
+    <Shell compact={compact}>
+      <DetailPage
+        title="Reconcile every March vendor invoice against its purchase order and flag the ones that don’t match"
+        back={{ label: 'Tasks', href: '/workspace/tasks', onNavigate: (e) => e.preventDefault() }}
+        status={<StatusBadge tone="warning">Needs you</StatusBadge>}
+        description="Quill started this on Monday."
+        actions={<Button intent="quiet">Stop</Button>}
+        primaryAction={<Button intent="primary">Check in</Button>}
+      >
+        <Section title="About">
+          <Card>
+            <KeyValueList
+              items={[
+                { label: 'Agent', value: 'Quill' },
+                { label: 'Started', value: 'Monday' },
+              ]}
+            />
+          </Card>
+        </Section>
+      </DetailPage>
+    </Shell>
+  );
+}
+
+export const LongTitleAndStatus: Story = {
+  name: 'Long title and status',
+  render: () => <LongTitlePage />,
+};
+
+// The same page on a phone (compact), where the row is narrowest.
+export const LongTitleAndStatusPhone: Story = {
+  name: 'Long title and status, phone',
+  tags: ['phone'],
+  render: () => <LongTitlePage compact />,
 };

@@ -417,4 +417,31 @@ describe('scroll padding under the sticky header', () => {
     render(<ListPage title="Ship it" status={<StatusBadge tone="warning">Needs you</StatusBadge>}>x</ListPage>);
     expect(screen.getByRole('heading', { level: 1 }).parentElement!.textContent).toContain('Needs you');
   });
+
+  // The real-layout half (the word is never cut beside a long title) is a story test:
+  // components-detailpage--long-title-and-status.
+  it('keeps the status right after the title in a box that never shrinks, in the same node when compact flips', () => {
+    const page = (compact: boolean) => (
+      <AppShell compact={compact} sidebar={<div />} navLabel="Navigation">
+        <DetailPage
+          title="Ship it"
+          back={{ label: 'Tasks', onBack: () => {} }}
+          status={<StatusBadge tone="warning">Needs you</StatusBadge>}
+        >
+          x
+        </DetailPage>
+      </AppShell>
+    );
+    const { rerender } = render(page(false));
+    const box = screen.getByRole('heading', { level: 1 }).nextElementSibling!;
+    expect(box.classList.contains('ax-shrink-0')).toBe(true);
+    expect(box.textContent).toBe('Needs you');
+    rerender(page(true));
+    expect(screen.getByRole('heading', { level: 1 }).nextElementSibling).toBe(box);
+  });
+
+  it('adds no status box when there is no status', () => {
+    render(<ListPage title="Ship it">x</ListPage>);
+    expect(screen.getByRole('heading', { level: 1 }).nextElementSibling).toBeNull();
+  });
 });
