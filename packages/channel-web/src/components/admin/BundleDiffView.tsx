@@ -1,5 +1,4 @@
-import { cn } from '@/lib/utils';
-import { Stack, StatusBadge, type StatusTone } from '@project-ax/ui';
+import { CodeBlock, codeRows, InsetBlock, Inline, Stack, StatusBadge, Text, type CodeLine, type StatusTone } from '@project-ax/ui';
 import { diffLines, type BundleFileEntry } from '@/lib/bundle-diff';
 
 const STATUS_TONE: Record<BundleFileEntry['status'], StatusTone> = {
@@ -10,53 +9,54 @@ const STATUS_TONE: Record<BundleFileEntry['status'], StatusTone> = {
 };
 
 /**
- * Cap on the number of diff lines RENDERED as DOM nodes. Bundle contents are
+ * Cap on the number of diff rows RENDERED as DOM nodes. Bundle contents are
  * UNTRUSTED and a single file may be up to 256 KiB — a file that is mostly
  * newlines yields hundreds of thousands of diff lines. diffLines already bounds
- * the *computation*, but rendering one <div> per line would still freeze the
- * admin review dialog when an admin opens such a share. Above this cap we render
- * the first MAX_RENDERED_DIFF_LINES rows and a truncation notice — the reviewer
- * sees the file is oversized and is told the remainder is not shown inline
- * (honest, never silent, and bounded DOM).
+ * the *computation*, but rendering one line element per line would still freeze
+ * the admin review dialog when an admin opens such a share. Above this cap we
+ * render the first MAX_RENDERED_DIFF_ROWS rows and a truncation notice — the
+ * reviewer sees the file is oversized and is told the remainder is not shown
+ * inline (honest, never silent, and bounded DOM).
+ *
+ * It counts ROWS, not diff lines. diffLines splits on LF only, but `CodeBlock`
+ * starts a row (one element) after every mandatory line break — CR, VT, FF,
+ * NEL, U+2028 and U+2029 too — so a classic Mac file (CR only) or a share of
+ * vertical tabs is ONE diff line drawn as many rows. `codeRows` is the split
+ * CodeBlock itself uses, so this count and the drawing can't disagree.
  */
-const MAX_RENDERED_DIFF_LINES = 500;
+const MAX_RENDERED_DIFF_ROWS = 500;
+
+function toCodeLine(line: ReturnType<typeof diffLines>[number]): CodeLine {
+  if (line.type === 'add') return { text: line.text, change: 'added' };
+  if (line.type === 'remove') return { text: line.text, change: 'removed' };
+  return { text: line.text };
+}
 
 /**
  * Renders one bundle file's body. Contents are UNTRUSTED — they render as
- * escaped text inside a <pre> (React text nodes), never as HTML.
+ * escaped text in `CodeBlock` (React text nodes), never as HTML.
  */
 function FileBody({ entry }: { entry: BundleFileEntry }) {
   if (entry.status === 'unchanged') {
-    return <p className="text-xs text-muted-foreground px-3 py-2">Unchanged.</p>;
+    return <Text role="meta">Unchanged.</Text>;
   }
   // added → all-add diff; removed → all-remove diff; modified → real diff.
-  const lines = diffLines(entry.before ?? '', entry.after ?? '');
-  const shown = lines.slice(0, MAX_RENDERED_DIFF_LINES);
-  const hidden = lines.length - shown.length;
+  // Each line becomes the rows CodeBlock draws for it, marked like the line.
+  const rows = diffLines(entry.before ?? '', entry.after ?? '')
+    .map(toCodeLine)
+    .flatMap((line) => codeRows(line.text).map((text) => ({ ...line, text })));
+  const shown = rows.slice(0, MAX_RENDERED_DIFF_ROWS);
+  const hidden = rows.length - shown.length;
   return (
-    <pre className="font-mono text-xs leading-relaxed overflow-auto max-h-[320px] m-0 p-0">
-      {shown.map((l, i) => (
-        <div
-          key={i}
-          data-diff-line
-          className={cn(
-            'px-3 whitespace-pre-wrap break-words',
-            l.type === 'add' && 'bg-primary-soft text-primary',
-            l.type === 'remove' && 'bg-destructive-soft text-destructive',
-            l.type === 'context' && 'text-muted-foreground',
-          )}
-        >
-          {l.type === 'add' ? '+ ' : l.type === 'remove' ? '- ' : '  '}
-          {l.text}
-        </div>
-      ))}
+    <>
+      <CodeBlock lines={shown} bounded />
       {hidden > 0 && (
-        <div className="px-3 py-1.5 text-xs text-muted-foreground bg-muted/40 border-t border-border">
+        <Text role="meta">
           … {hidden.toLocaleString()} more line{hidden === 1 ? '' : 's'} not shown inline (file too
           large to diff in full).
-        </div>
+        </Text>
       )}
-    </pre>
+    </>
   );
 }
 
@@ -64,13 +64,16 @@ export function BundleDiffView({ entries }: { entries: BundleFileEntry[] }) {
   return (
     <Stack gap="md">
       {entries.map((entry) => (
-        <div key={entry.path} className="rounded-md border border-border overflow-hidden">
-          <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-muted/40 border-b border-border">
-            <span className="font-mono text-xs truncate">{entry.path}</span>
-            <StatusBadge tone={STATUS_TONE[entry.status]}>{entry.status}</StatusBadge>
-          </div>
-          <FileBody entry={entry} />
-        </div>
+        <InsetBlock key={entry.path}>
+          <Stack gap="sm">
+            {/* `wrap`: a path too long to share its row pushes the badge under it, whole, instead of squeezing it. */}
+            <Inline justify="between" align="start" gap="sm" wrap>
+              <Text role="code">{entry.path}</Text>
+              <StatusBadge tone={STATUS_TONE[entry.status]}>{entry.status}</StatusBadge>
+            </Inline>
+            <FileBody entry={entry} />
+          </Stack>
+        </InsetBlock>
       ))}
     </Stack>
   );

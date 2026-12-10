@@ -132,17 +132,6 @@
       "count": 7
     }
   },
-  "packages/channel-web/src/components/admin/BundleDiffView.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
-    "ax-ui/no-classname": {
-      "count": 7
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 6
-    }
-  },
   "packages/channel-web/src/components/admin/DefaultRoutinesSection.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 2

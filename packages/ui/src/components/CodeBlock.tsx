@@ -65,11 +65,20 @@ const TONE: Record<LineKind, string> = {
 // place, so each is keyed by its line's index and its own.
 const ROW_END = /(?<=\r\n|\r(?!\n)|[\n\v\f\u0085\u2028\u2029])/;
 
+/**
+ * The rows one diff line's text draws, each its own element: a row ends after each mandatory line break, the break kept
+ * at the end of its row, so the rows join back to the text. A caller that bounds what it draws counts these rows, not
+ * its lines: a file split by CR or VT alone is one line of many rows.
+ */
+export function codeRows(text: string): string[] {
+  return text.split(ROW_END);
+}
+
 function diffRows(lines: readonly CodeLine[]): ReactElement[] {
   return lines.flatMap((line, i) => {
     // Anything but the two changes draws as unchanged, so a stray value can't lose a line or its marker.
     const kind: LineKind = line.change === 'added' || line.change === 'removed' ? line.change : 'same';
-    return line.text.split(ROW_END).map((row, j) => (
+    return codeRows(line.text).map((row, j) => (
       <span key={`${i}.${j}`} data-line={kind} className={cx(LINE, TONE[kind])}>
         {MARKER[kind] + row}
       </span>

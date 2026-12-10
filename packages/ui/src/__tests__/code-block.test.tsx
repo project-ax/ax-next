@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CodeBlock, type CodeLine } from '../index.js';
+import { CodeBlock, codeRows, type CodeLine } from '../index.js';
 
 afterEach(cleanup);
 
@@ -167,6 +167,28 @@ describe('CodeBlock: diff lines', () => {
     expect(spans.map((s) => s.getAttribute('data-line'))).toEqual(['same', 'same']);
     expect(spans.map((s) => s.textContent)).toEqual(['  x', '  y']);
     expect(container.innerHTML).not.toContain('undefined');
+  });
+});
+
+// A caller that bounds what it draws (BundleDiffView renders at most 500 rows of an untrusted share) has to count what
+// CodeBlock draws, and a line can draw many rows: a classic Mac file (CR only) or a share of vertical tabs is one diff
+// line. codeRows is the split CodeBlock itself uses, so the caller's count and the drawing can't disagree.
+describe('codeRows: the rows one diff line draws', () => {
+  it('ends a row after each mandatory line break, keeps the break, and joins back to the text', () => {
+    expect(codeRows('')).toEqual(['']);
+    expect(codeRows('one row')).toEqual(['one row']);
+    // A break at the very end adds no row.
+    expect(codeRows('crlf\r\n')).toEqual(['crlf\r\n']);
+    const text = 'a\nb\r\nc\rd\ve\ff\u0085g\u2028h\u2029i';
+    expect(codeRows(text)).toEqual(['a\n', 'b\r\n', 'c\r', 'd\v', 'e\f', 'f\u0085', 'g\u2028', 'h\u2029', 'i']);
+    expect(codeRows(text).join('')).toBe(text);
+  });
+
+  it('is what CodeBlock draws: one element per row', () => {
+    const text = 'a\vb\r\nc\rd';
+    expect(codeRows(text)).toEqual(['a\v', 'b\r\n', 'c\r', 'd']);
+    const { container } = render(<CodeBlock lines={[{ text, change: 'added' }]} />);
+    expect([...preOf(container).children].map((row) => row.textContent)).toEqual(['+ a\v', '+ b\r\n', '+ c\r', '+ d']);
   });
 });
 
