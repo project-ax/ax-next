@@ -78,10 +78,10 @@ Each PR is cut from `origin/main` only after the previous one has merged. Each o
 
 ### Not in S7
 
-- **S7b "Consent + activity"** (a new roadmap card, depends on S7 and S6b). The AX chat composites that the spec lists for S7:
+- **S7b "Consent + activity"** (a new roadmap card; it depends on S7 only, see `2026-12-09-project-ax-ui-s7b-consent-activity.md`). The AX chat composites that the spec lists for S7:
   - `ApprovalCard`, `GrantRow`, the decision blocks, `MemoryUsedChip`, the activity steps and the in-thread approval row.
 
-  Moving them needs package `Disclosure`, `Popover` and `CodeBlock`, none of which exists. S2b-2 is editing ApprovalCard and GrantRow right now. Their rows stay frozen inside `Message` children.
+  Moving them needs package `Disclosure` and `CodeBlock` (`Popover`'s callers are settings popovers), none of which exists. S2b-2 is editing ApprovalCard and GrantRow right now. Their rows stay frozen inside `Message` children.
 - **`Chart`**: there is no caller. Chat visuals draw their charts inside the sandboxed frame with the vendored chart.js. The roadmap rule is "a component lands in the same PR as its first channel-web callers".
 - **The welcome hero** (follow-ups line 13) stays open.
 - **The workspace page frame** around chat belongs to S5b. `Thread` is the conversation column inside AgentView's page body.
