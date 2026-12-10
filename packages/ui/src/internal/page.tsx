@@ -21,12 +21,15 @@ export type PageWidth = Extract<WidthToken, 'wide' | 'content'>;
 
 type Mode = 'desktop' | 'compact';
 
+// A page's side padding: narrower below md.
+const GUTTER: Record<Mode, string> = {
+  desktop: 'ax-px-xl',
+  compact: 'ax-px-lg',
+};
+
 // The one scroll container: header and body scroll together, so nothing remounts when `compact` flips. It fills main
 // (a flex column that only clips). Its side padding sits outside the column, so the column's width is the token's.
-const SCROLLER = {
-  desktop: 'ax-box-border ax-flex-1 ax-h-full ax-min-h-none ax-overflow-y-auto ax-px-xl',
-  compact: 'ax-box-border ax-flex-1 ax-h-full ax-min-h-none ax-overflow-y-auto ax-px-lg',
-} as const;
+const SCROLLER = 'ax-box-border ax-flex-1 ax-h-full ax-min-h-none ax-overflow-y-auto';
 
 const COLUMN = 'ax-mx-auto ax-w-full';
 const WIDTH: Record<PageWidth, string> = {
@@ -35,6 +38,21 @@ const WIDTH: Record<PageWidth, string> = {
 };
 // A flex column at the `section` gap, so a page's direct children are spaced by the frame, not by a wrapper.
 const BODY = 'ax-flex ax-flex-col ax-gap-section ax-pb-section';
+
+/** The page's own scope: the nesting guard, and the context that makes a page inside it throw. */
+function PageScope({ name, children }: { name: string; children: ReactNode }) {
+  usePageGuard(name);
+  return <PageContext.Provider value={true}>{children}</PageContext.Provider>;
+}
+
+/** The body opens at heading level 2, under the header's h1. */
+function PageBody({ children }: { children: ReactNode }) {
+  return <HeadingLevelContext.Provider value={2}>{children}</HeadingLevelContext.Provider>;
+}
+
+function useMode(): Mode {
+  return useContext(ShellContext)?.compact ? 'compact' : 'desktop';
+}
 
 export interface PageFrameProps extends PageHeaderProps {
   /** The page type's name, for the nesting error. */
@@ -48,10 +66,17 @@ export interface PageFrameProps extends PageHeaderProps {
  * header is sticky at the top of the scroller; compact, it scrolls away. Only classes change between the two.
  * The body opens at heading level 2, under the header's h1, and spaces its direct children at the `section` gap.
  */
-export function PageFrame({ name, width, children, ...header }: PageFrameProps) {
-  usePageGuard(name);
-  const compact = useContext(ShellContext)?.compact ?? false;
-  const mode: Mode = compact ? 'compact' : 'desktop';
+export function PageFrame({ name, ...frame }: PageFrameProps) {
+  return (
+    <PageScope name={name}>
+      <ScrollFrame {...frame} />
+    </PageScope>
+  );
+}
+
+function ScrollFrame({ width, children, ...header }: Omit<PageFrameProps, 'name'>) {
+  const mode = useMode();
+  const compact = mode === 'compact';
   const scrollerRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   // WCAG 2.4.11: the sticky header must not cover the control that has focus. The scroller's scroll-padding-top tracks
@@ -73,15 +98,64 @@ export function PageFrame({ name, width, children, ...header }: PageFrameProps) 
     };
   }, [compact]);
   return (
-    <PageContext.Provider value={true}>
-      <div ref={scrollerRef} className={SCROLLER[mode]}>
-        <div className={cx(COLUMN, WIDTH[width])}>
-          <PageHeader {...header} sticky={!compact} headerRef={headerRef} />
-          <div className={BODY}>
-            <HeadingLevelContext.Provider value={2}>{children}</HeadingLevelContext.Provider>
-          </div>
+    <div ref={scrollerRef} className={cx(SCROLLER, GUTTER[mode])}>
+      <div className={cx(COLUMN, WIDTH[width])}>
+        <PageHeader {...header} sticky={!compact} headerRef={headerRef} />
+        <div className={BODY}>
+          <PageBody>{children}</PageBody>
         </div>
       </div>
-    </PageContext.Provider>
+    </div>
+  );
+}
+
+export interface WorkspaceFrameProps extends PageHeaderProps {
+  /** `scroll`: the body scrolls in the `wide` column. `fill`: a bounded flex column whose child scrolls itself. */
+  body: 'scroll' | 'fill';
+  top: ReactNode;
+  footer: ReactNode;
+  children: ReactNode;
+}
+
+// Fills main. Only the body between the bands shrinks; nothing outside it scrolls.
+const WORKSPACE = 'ax-flex ax-flex-1 ax-flex-col ax-min-h-none';
+// The padded `wide` column. Padded inside the column, as Thread's column is, so the header lines up with a `fill` body's
+// thread.
+const PADDED_WIDE = cx('ax-box-border', COLUMN, WIDTH.wide);
+// A band (header, top, footer): it never shrinks, so only the body gives way to a short window.
+const BAND = cx(PADDED_WIDE, 'ax-shrink-0');
+const WORKSPACE_BODY = {
+  scroll: 'ax-flex-1 ax-min-h-none ax-overflow-y-auto',
+  fill: 'ax-flex ax-flex-1 ax-min-h-none ax-flex-col',
+} as const;
+
+const present = (node: ReactNode): boolean => node !== undefined && node !== null && node !== false;
+
+/**
+ * The frame for a working surface (Today, a task check-in): header, `top`, body and `footer` stacked in a column that
+ * fills main, and only the body scrolls. `scroll` puts the body in the padded `wide` column at the `section` gap;
+ * `fill` gives it no padding, width or overflow, so its child (a Thread) is the scroller and centres its own column.
+ * The header is never sticky: nothing scrolls under it. The tree is the same whatever `body` and `compact` are; only
+ * classes change, so a draft in the footer or a stream in the body survives either flipping.
+ */
+export function WorkspaceFrame({ body, top, footer, children, ...header }: WorkspaceFrameProps) {
+  const mode = useMode();
+  const band = cx(BAND, GUTTER[mode]);
+  const fill = body === 'fill';
+  return (
+    <PageScope name="WorkspacePage">
+      <div className={WORKSPACE}>
+        <div className={band}>
+          <PageHeader {...header} sticky={false} />
+        </div>
+        {present(top) ? <div className={cx(band, 'ax-pb-lg')}>{top}</div> : null}
+        <div className={WORKSPACE_BODY[body]}>
+          <div className={fill ? WORKSPACE_BODY.fill : cx(PADDED_WIDE, GUTTER[mode], BODY)}>
+            <PageBody>{children}</PageBody>
+          </div>
+        </div>
+        {present(footer) ? <div className={cx(band, 'ax-pb-lg')}>{footer}</div> : null}
+      </div>
+    </PageScope>
   );
 }

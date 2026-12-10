@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -304,6 +304,25 @@ describe('shell props', () => {
       { title: 'Skills', description: undefined, back: undefined, actions: undefined, primaryAction: undefined, scope: undefined, titleRef: undefined, children: 'b' },
     ];
     void [lp1, sp1, lp2, sp2, lp3, sp3, lp4, pageOk];
+  });
+
+  it('DetailPage needs back; WorkspacePage takes no className or style', () => {
+    type P<T extends (props: never) => unknown> = Parameters<T>[0];
+    // @ts-expect-error back is required: a detail page is always reached from somewhere
+    const dp1: P<typeof DetailPage> = { title: 'x', children: 'b' };
+    // @ts-expect-error className is not a prop
+    const wp1: P<typeof WorkspacePage> = { title: 'x', className: 'y', children: 'b' };
+    // @ts-expect-error style is not a prop
+    const wp2: P<typeof WorkspacePage> = { title: 'x', style: {}, children: 'b' };
+    // @ts-expect-error body is scroll or fill
+    const wp3: P<typeof WorkspacePage> = { title: 'x', body: 'auto', children: 'b' };
+    const dpOk: P<typeof DetailPage> = { title: 'x', back: { label: 'Tasks', href: '/t' }, status: createElement('b'), children: 'b' };
+    const wpOk: P<typeof WorkspacePage>[] = [
+      { title: 'Today', children: 'b' },
+      { title: 'Check-in', back: { label: 'Tasks', href: '/t' }, body: 'fill', top: createElement('p'), footer: createElement('p'), children: 'b' },
+      { title: 'Today', body: undefined, top: undefined, footer: undefined, children: 'b' },
+    ];
+    void [dp1, wp1, wp2, wp3, dpOk, wpOk];
   });
 
   it('Menu parts take no className, style or as; an item takes icon or leading, and a string label', () => {

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AppShell, ListPage, Section, SettingsPage, StatusBadge } from '../index.js';
+import { AppShell, DetailPage, ListPage, Section, SettingsPage, StatusBadge, WorkspacePage } from '../index.js';
 import { navTriggerLabel } from '../internal/shell.js';
 
 afterEach(() => {
@@ -158,6 +158,134 @@ describe('ListPage and SettingsPage', () => {
     expect(list.querySelector('.ax-max-w-wide')?.contains(list.querySelector('h1'))).toBe(true);
     const { container: settings } = render(<SettingsPage title="Storage">x</SettingsPage>);
     expect(settings.querySelector('.ax-max-w-content')?.contains(settings.querySelector('h1'))).toBe(true);
+  });
+});
+
+describe('DetailPage and WorkspacePage', () => {
+  it('DetailPage renders the one h1 and the back', () => {
+    render(
+      <DetailPage title="Ship it" back={{ label: 'Tasks', onBack: () => {} }}>
+        <Section title="Steps">x</Section>
+      </DetailPage>,
+    );
+    expect(screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent)).toEqual(['Ship it']);
+    expect(screen.getByRole('heading', { name: 'Steps' }).tagName).toBe('H2');
+    expect(screen.getByRole('button', { name: 'Back to Tasks' })).toBeTruthy();
+  });
+
+  it('DetailPage uses the wide column', () => {
+    const { container } = render(
+      <DetailPage title="Ship it" back={{ label: 'Tasks', onBack: () => {} }}>
+        x
+      </DetailPage>,
+    );
+    expect(container.querySelector('.ax-max-w-wide')?.contains(container.querySelector('h1'))).toBe(true);
+  });
+
+  // Review Focus 2: a page-level scroller around a Thread would break stick-to-bottom.
+  it('WorkspacePage fill puts no scroller around its body', () => {
+    render(
+      <WorkspacePage title="Check-in" body="fill">
+        <div data-testid="thread" />
+      </WorkspacePage>,
+    );
+    for (let el = screen.getByTestId('thread').parentElement; el; el = el.parentElement) {
+      expect(el.className).not.toMatch(/overflow-y-auto/);
+    }
+  });
+
+  it('WorkspacePage scroll scrolls the body and never the header, top or footer', () => {
+    render(
+      <WorkspacePage title="Today" top={<p>top</p>} footer={<p>composer</p>}>
+        <p>queue</p>
+      </WorkspacePage>,
+    );
+    const scroller = screen.getByText('queue').closest('.ax-overflow-y-auto');
+    expect(scroller).not.toBeNull();
+    for (const t of ['top', 'composer']) expect(scroller!.contains(screen.getByText(t))).toBe(false);
+    expect(scroller!.contains(screen.getByRole('heading', { level: 1 }))).toBe(false);
+  });
+
+  it('WorkspacePage puts the header, top, body and footer in that order, header not sticky', () => {
+    const { container } = render(
+      <WorkspacePage title="Today" top={<p>top</p>} footer={<p>composer</p>}>
+        <Section title="Queue">queue</Section>
+      </WorkspacePage>,
+    );
+    const order = [container.querySelector('h1')!, screen.getByText('top'), screen.getByText('queue'), screen.getByText('composer')];
+    for (let i = 1; i < order.length; i++) {
+      expect(order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(container.querySelector('header')!.className).not.toContain('ax-sticky');
+    expect(screen.getByRole('heading', { name: 'Queue' }).tagName).toBe('H2');
+    for (const t of ['top', 'queue', 'composer']) {
+      expect(screen.getByText(t).closest('.ax-max-w-wide')).not.toBeNull();
+    }
+  });
+
+  // Review Focus 3
+  it('WorkspacePage keeps footer and body mounted when compact or body flips', () => {
+    const page = (fill: boolean) => (
+      <WorkspacePage title="Today" body={fill ? 'fill' : 'scroll'} footer={<input aria-label="Message" />}>
+        <input aria-label="Draft" />
+      </WorkspacePage>
+    );
+    const { rerender } = render(
+      <AppShell sidebar={<div />} navLabel="Navigation">
+        {page(false)}
+      </AppShell>,
+    );
+    const msg = screen.getByRole('textbox', { name: 'Message' }) as HTMLInputElement;
+    const draft = screen.getByRole('textbox', { name: 'Draft' });
+    fireEvent.change(msg, { target: { value: 'half a sentence' } });
+    rerender(
+      <AppShell compact sidebar={<div />} navLabel="Navigation">
+        {page(true)}
+      </AppShell>,
+    );
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBe(msg);
+    expect(screen.getByRole('textbox', { name: 'Draft' })).toBe(draft);
+    expect(msg.value).toBe('half a sentence');
+  });
+
+  // Today's read failure arrives in `top` while a message is half-typed in the footer.
+  it('WorkspacePage keeps the footer mounted when top comes and goes', () => {
+    const page = (failed: boolean) => (
+      <WorkspacePage title="Today" top={failed ? <p>failed</p> : null} footer={<input aria-label="Message" />}>
+        x
+      </WorkspacePage>
+    );
+    const { rerender } = render(page(false));
+    const msg = screen.getByRole('textbox', { name: 'Message' });
+    rerender(page(true));
+    expect(screen.getByText('failed')).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBe(msg);
+    rerender(page(false));
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBe(msg);
+  });
+
+  it('a WorkspacePage inside a page throws', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() =>
+      render(
+        <ListPage title="A">
+          <WorkspacePage title="B">x</WorkspacePage>
+        </ListPage>,
+      ),
+    ).toThrow('WorkspacePage: a page cannot render inside another page');
+  });
+
+  it('a page inside a WorkspacePage throws', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() =>
+      render(
+        <WorkspacePage title="A">
+          <DetailPage title="B" back={{ label: 'A', onBack: () => {} }}>
+            x
+          </DetailPage>
+        </WorkspacePage>,
+      ),
+    ).toThrow('DetailPage: a page cannot render inside another page');
   });
 });
 

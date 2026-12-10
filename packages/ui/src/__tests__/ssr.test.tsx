@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Paperclip, Plus, Search } from 'lucide-react';
-import { AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, ListPage, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip } from '../index.js';
+import { AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, ListPage, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -42,12 +42,24 @@ describe('SSR', () => {
       renderToString(<ListPage title="x" {...header}>y</ListPage>),
       renderToString(<SettingsPage title="x">y</SettingsPage>),
       renderToString(<SettingsPage title="x" {...header}>y</SettingsPage>),
+      renderToString(<DetailPage title="x" {...header}>y</DetailPage>),
+      renderToString(<DetailPage title="x" {...header} back={{ label: 'Tasks', href: '/t' }} status={<b>s</b>}>y</DetailPage>),
     );
+    for (const body of ['scroll', 'fill'] as const)
+      out.push(
+        renderToString(<WorkspacePage title="x" body={body}>y</WorkspacePage>),
+        renderToString(<WorkspacePage title="x" body={body} {...header} top={<p>t</p>} footer={<p>f</p>}>y</WorkspacePage>),
+      );
     for (const compact of [false, true])
       out.push(
         renderToString(
           <AppShell sidebar={<div />} compact={compact} navLabel="Navigation">
             <ListPage title="x" {...header}>y</ListPage>
+          </AppShell>,
+        ),
+        renderToString(
+          <AppShell sidebar={<div />} compact={compact} navLabel="Navigation">
+            <WorkspacePage title="x" {...header} top={<p>t</p>} footer={<p>f</p>}>y</WorkspacePage>
           </AppShell>,
         ),
       );
