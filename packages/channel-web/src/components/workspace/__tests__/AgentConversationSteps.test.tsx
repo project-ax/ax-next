@@ -99,7 +99,7 @@ function openAll(panel: HTMLElement): void {
 }
 
 /** Radix's own size variables for a collapsible's open and close animation, and nothing else (or nothing at all). */
-const RADIX_SIZES = /^\s*(?:--radix-collapsible-content-(?:height|width)\s*:[^;]*;?\s*)*$/;
+const RADIX_SIZES = /^\s*(?:--radix-collapsible-content-(?:height|width)\s*:\s*(?:\d+(?:\.\d+)?px)?\s*;?\s*)*$/;
 
 /**
  * What cuts or hides text in the panel (`hidingParts`), with one exception
@@ -122,6 +122,13 @@ function cutOrHidden(panel: HTMLElement): string[] {
 }
 
 /** Task 1's hostile string: markup, a markdown link, emphasis and an entity. None of them may become what it spells. */
+// Every attribute name an opened panel may carry: Radix's disclosure state, the marks' SVG, and our test hooks.
+const PANEL_ATTRIBUTES = new Set<string>([
+  ...['aria-controls', 'aria-expanded', 'data-state', 'id', 'style', 'type'], // Radix's disclosure (ids are its own)
+  ...['aria-hidden', 'role', 'focusable', 'data-shape', 'data-tone', 'translate'], // marks and code
+  ...['class', 'data-testid'],
+  ...['d', 'fill', 'height', 'stroke', 'stroke-linecap', 'stroke-linejoin', 'stroke-width', 'viewBox', 'width', 'x', 'xmlns', 'y'], // SVG
+]);
 const HOSTILE = '<img src=x onerror=alert(1)> [x](javascript:alert(1)) **bold** &lt;b&gt;';
 
 /**
@@ -443,7 +450,7 @@ describe('the step panel', () => {
     const held = rowFor(container, 'Sending the email');
     expect(held.querySelector('svg[data-tone="warning"][data-shape="diamond"]')).not.toBeNull();
     expect(held.querySelector('[data-tone="danger"]')).toBeNull();
-    // Shut, the title raises the hold too, with the same diamond: it needs the reader.
+    // The title raises the hold too, with the same diamond, so it shows while the panel is shut: it needs the reader.
     const title = panelOf(container).querySelector('button')!;
     expect(title.querySelector('svg[data-tone="warning"][data-shape="diamond"]')).not.toBeNull();
   });
@@ -476,6 +483,9 @@ describe('the step panel', () => {
         .map((name) => `${el.tagName} ${name}`),
     );
     expect(holding).toEqual([]);
+    // And no attribute a transform of it could hide in (a slug, a lowercased or cut copy): only these names appear.
+    const names = new Set([panel, ...panel.querySelectorAll('*')].flatMap((el) => el.getAttributeNames()));
+    expect([...names].filter((name) => !PANEL_ATTRIBUTES.has(name)).sort()).toEqual([]);
     expect(panel.textContent).toContain(HOSTILE);
     // Whole, as one text, in all eight places it was given: four rows' words
     // (the plain row, the failed row, the folded row, the summarised command),
