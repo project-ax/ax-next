@@ -15,7 +15,7 @@ function preOf(container: HTMLElement): HTMLPreElement {
   if (pre === null) throw new Error('no pre');
   return pre;
 }
-const classesOf = (el: Element): string[] => el.className.split(/\s+/).filter(Boolean);
+const classesOf = (el: Element): string[] => (el.getAttribute('class') ?? '').split(/\s+/).filter(Boolean);
 
 describe('CodeBlock: untrusted text', () => {
   it('draws hostile text as one text node', () => {
@@ -72,14 +72,52 @@ describe('CodeBlock: untrusted text', () => {
 // The request block shows the whole input it was sent (TASK-1046's requestShownInFull assumes it): a bounded block caps
 // its height and scrolls; nothing in it ever clips, truncates or clamps.
 describe('CodeBlock: bounded', () => {
-  // Any variant prefix too (md:, hover:, group-…:): a clip that applies only at some width still clips.
-  const CLIPS = /^(?:[^:\s]+:)*ax-(?:overflow(?:-[xy])?-(?:hidden|clip)|truncate|line-clamp(?:-.+)?|text-ellipsis|text-clip)$/;
+  // Any variant prefix too (md:, hover:, group-…:): a clip that applies only at some width still clips. A local copy of
+  // channel-web's `hidingParts` (`src/test-utils/hides-content.ts`, its twin: keep the two lists the same), which a
+  // package test can't import. Packages' own classes carry `ax-`; `!` is Tailwind's important.
+  const CLIPS =
+    /^(?:[^:\s]+:)*!?ax-(?:overflow(?:-[xy])?-(?:hidden|clip)|truncate|line-clamp(?!-none$)(?:-.+)?|text-ellipsis|text-clip|sr-only|invisible|collapse|hidden|opacity-(?:0|5|10)|scale-(?:[xy]-)?0|text-transparent|\[display:none\]|\[visibility:hidden\])$|^(?:[^:\s]+:)*!?-(?:ax-)?(?:indent|translate-[xy]|inset|left|top)-\S+$/;
+  // Attributes that hide text, on an element that holds some (a bare icon wrapper hides nothing); `style` anywhere.
+  const hidingAttrs = (el: Element): string[] => {
+    const found: string[] = [];
+    if (el.hasAttribute('style')) found.push('style');
+    if (el.closest('svg') || (el.textContent ?? '').trim() === '') return found;
+    if (el.hasAttribute('hidden')) found.push('hidden');
+    if (el.hasAttribute('aria-hidden') && el.getAttribute('aria-hidden')?.trim().toLowerCase() !== 'false') found.push('aria-hidden');
+    if (el.hasAttribute('inert')) found.push('inert');
+    return found;
+  };
+  // Everything on `root` or inside it that clips or hides: classes, attributes, a closed details or dialog.
+  const clipsIn = (root: Element): string[] => {
+    const found: string[] = [];
+    for (const el of [root, ...root.querySelectorAll('*')]) {
+      for (const cls of classesOf(el)) if (CLIPS.test(cls)) found.push(`${el.tagName}.${cls}`);
+      for (const attr of hidingAttrs(el)) found.push(`${el.tagName}[${attr}]`);
+      if ((el.tagName === 'DETAILS' || el.tagName === 'DIALOG') && !el.hasAttribute('open')) found.push(`${el.tagName}:not([open])`);
+    }
+    return found;
+  };
 
   it('the clip pattern catches a clip behind a variant prefix', () => {
     for (const cls of ['ax-overflow-hidden', 'md:ax-overflow-hidden', 'md:hover:ax-truncate', 'group-hover:ax-line-clamp-2', 'sm:ax-overflow-y-clip']) {
       expect(cls).toMatch(CLIPS);
     }
-    for (const cls of ['ax-overflow-y-auto', 'md:ax-overflow-y-auto', 'ax-max-h-code', 'focus-visible:ax-outline']) expect(cls).not.toMatch(CLIPS);
+    for (const base of ['sr-only', 'invisible', 'collapse', 'hidden', 'opacity-0', 'opacity-5', 'opacity-10', 'scale-0', 'text-transparent', '[display:none]', '[visibility:hidden]']) {
+      for (const cls of [`ax-${base}`, `!ax-${base}`, `md:ax-${base}`, `md:hover:!ax-${base}`]) expect(cls).toMatch(CLIPS);
+    }
+    for (const base of ['indent-4', 'translate-x-2', 'translate-y-2', 'inset-0', 'left-2', 'top-2']) {
+      for (const cls of [`-${base}`, `-ax-${base}`, `md:!-${base}`]) expect(cls).toMatch(CLIPS);
+    }
+    for (const cls of ['ax-overflow-y-auto', 'md:ax-overflow-y-auto', 'ax-max-h-code', 'focus-visible:ax-outline', 'ax-indent-diff-row', 'ax-opacity-50', 'ax-line-clamp-none']) {
+      expect(cls).not.toMatch(CLIPS);
+    }
+  });
+
+  it('the attribute check catches hidden text and ignores empty icon wrappers', () => {
+    document.body.innerHTML = `<div id="r"><p hidden>a</p><p aria-hidden="true">b</p><p inert>c</p><p style="x:y">d</p>
+      <details><summary>s</summary>e</details><span aria-hidden="true"></span><span aria-hidden="false">f</span><svg aria-hidden="true"></svg></div>`;
+    expect(clipsIn(document.getElementById('r')!)).toEqual(['P[hidden]', 'P[aria-hidden]', 'P[inert]', 'P[style]', 'DETAILS:not([open])']);
+    document.body.innerHTML = '';
   });
   const LINES: CodeLine[] = [{ text: 'a', change: 'removed' }, { text: 'b', change: 'added' }, { text: 'c' }];
 
@@ -88,9 +126,7 @@ describe('CodeBlock: bounded', () => {
       const { container, unmount } = render(block);
       const pre = preOf(container);
       expect(classesOf(pre)).toEqual(expect.arrayContaining(['ax-max-h-code', 'ax-overflow-y-auto']));
-      for (const el of [pre, ...pre.querySelectorAll('*')]) {
-        for (const cls of classesOf(el)) expect(cls, el.tagName).not.toMatch(CLIPS);
-      }
+      expect(clipsIn(pre)).toEqual([]);
       unmount();
     }
     for (const block of [<CodeBlock key="text" text={'one\ntwo'} />, <CodeBlock key="lines" lines={LINES} />]) {
@@ -98,9 +134,7 @@ describe('CodeBlock: bounded', () => {
       const pre = preOf(container);
       expect(classesOf(pre)).not.toContain('ax-overflow-y-auto');
       expect(classesOf(pre).filter((c) => c.startsWith('ax-max-h-'))).toEqual([]);
-      for (const el of [pre, ...pre.querySelectorAll('*')]) {
-        for (const cls of classesOf(el)) expect(cls, el.tagName).not.toMatch(CLIPS);
-      }
+      expect(clipsIn(pre)).toEqual([]);
       unmount();
     }
   });

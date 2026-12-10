@@ -67,6 +67,8 @@ describe('BundleDiffView', () => {
     // test keeps it whole by wrapping it under the path).
     const badge = screen.getByText('modified').parentElement;
     expect(badge).not.toBeNull();
+    // The exception covers the badge and nothing else: the path is not inside it.
+    expect(badge!.contains(screen.getByText(path))).toBe(false);
     expect(container.querySelectorAll('[data-line]').length).toBeGreaterThan(0);
     expect(hidingParts(container, { except: badge })).toEqual([]);
   });
