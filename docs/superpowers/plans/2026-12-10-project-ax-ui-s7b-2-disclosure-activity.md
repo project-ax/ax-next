@@ -13,7 +13,7 @@
 - **`Disclosure` wraps Radix Collapsible inside the package,** the way `ListRow`'s expandable row and `Nav`'s collapsible group already do.
   - Its summary is a native `button`, and Radix gives it `aria-expanded` and `aria-controls`.
   - Its chevron swaps by state.
-  - Its content unmounts while closed.
+  - Its content's children unmount while closed. Radix keeps an empty, `hidden` content box, the one `aria-controls` names.
   - It builds no attribute from its summary.
 - **The shimmer becomes `Text working`:** a preset keyframe and a plugin utility that paint the text through `background-clip: text`. They make the glyph fill transparent, not the `color`. Reduced motion and forced colours get plain text.
 - **Three small composites hold what no package component fits.** Each is wrapped in `CustomSection` where it is used.
@@ -143,7 +143,7 @@ The S7b plan's Global Constraints apply verbatim: Process, Package rules, Compos
 
 | Export | DOM / role | Name | Keyboard | State |
 |---|---|---|---|---|
-| `Disclosure` | The Radix root `div`; a `button` (the summary, then a decorative chevron); the content `div`, rendered only while open | The summary's text. Nothing is copied into a `title` or `aria-label` | Tab reaches the summary, and Enter and Space toggle it. It has the package outline ring, and is 44px tall below md | `aria-expanded`, `aria-controls` (the content's id), `data-state` |
+| `Disclosure` | The Radix root `div`; a `button` (the summary, then a decorative chevron); the content `div`, whose children render only while open (closed, it is an empty `hidden` box) | The summary's text. Nothing is copied into a `title` or `aria-label` | Tab reaches the summary, and Enter and Space toggle it. It has the package outline ring, and is 44px tall below md | `aria-expanded`, `aria-controls` (the content's id), `data-state` |
 | `Text working` | The same element and role | Unchanged | — | Visual only: a band in the text's own colours sweeps across it. With reduced motion, nothing moves and the text is plain. In forced colours the treatment is off, and the system text colour draws the words |
 
 ---

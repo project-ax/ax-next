@@ -49,6 +49,7 @@ describe('Disclosure', () => {
     const chevron = (): Element => button.lastElementChild!;
     expect(chevron().tagName.toLowerCase()).toBe('svg');
     expect(chevron().getAttribute('aria-hidden')).toBe('true');
+    expect(chevron().getAttribute('focusable')).toBe('false');
     expect(classesOf(chevron())).toContain('lucide-chevron-right');
     fireEvent.click(button);
     expect(chevron().getAttribute('aria-hidden')).toBe('true');
@@ -56,9 +57,13 @@ describe('Disclosure', () => {
     expect(classesOf(chevron())).not.toContain('lucide-chevron-right');
   });
 
-  it('draws a hostile summary as text, and builds no attribute from it', () => {
+  // A summary is a ReactNode: an element (as the callers pass it) or a bare string. Neither may reach an attribute.
+  it.each([
+    ['an element', <Text inline>{HOSTILE}</Text>],
+    ['a bare string', HOSTILE],
+  ] as const)('draws a hostile summary (%s) as text, and builds no attribute from it', (_kind, summary) => {
     const { container } = render(
-      <Disclosure summary={<Text inline>{HOSTILE}</Text>}>
+      <Disclosure summary={summary}>
         <p>inside</p>
       </Disclosure>,
     );
@@ -83,6 +88,13 @@ describe('Disclosure', () => {
     const button = summaryButton();
     expect(classesOf(button)).toContain('ax-break-anywhere');
     expect(classesOf(button).filter((c) => /^ax-(truncate|line-clamp|overflow-hidden)/.test(c))).toEqual([]);
+  });
+
+  it('is a 44px touch target below md, with the outline focus ring', () => {
+    renderCommands();
+    expect(classesOf(summaryButton())).toEqual(
+      expect.arrayContaining(['ax-min-h-touch', 'md:ax-min-h-none', 'focus-visible:ax-outline', 'focus-visible:ax-outline-line-ring']),
+    );
   });
 
   it('hands the summary button to summaryRef', () => {
