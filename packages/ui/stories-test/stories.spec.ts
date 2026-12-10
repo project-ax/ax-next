@@ -560,6 +560,44 @@ const working = async (page: Page): Promise<Working> => {
 };
 const TRANSPARENT = 'rgba(0, 0, 0, 0)';
 
+// S5b-3: full-screen pages. A phone-height page taller than the screen starts at the top and scrolls to its last
+// control; a name with no spaces wraps instead of widening the page; the shared page's body fills the window.
+test('components-focuspage--step-phone starts at the top and scrolls to its last control', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto('/iframe.html?id=components-focuspage--step-phone&viewMode=story');
+  const h1 = page.getByRole('heading', { level: 1 });
+  await h1.waitFor();
+  const docHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+  expect(docHeight).toBeGreaterThan(600);
+  const top = await h1.boundingBox();
+  expect(top!.y).toBeGreaterThanOrEqual(0);
+  const last = page.getByRole('button').last();
+  await last.scrollIntoViewIfNeeded();
+  const box = await last.boundingBox();
+  expect(box!.y + box!.height).toBeLessThanOrEqual(600);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('components-focuspage--long-unbroken-name-phone stays inside its 390px box', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto('/iframe.html?id=components-focuspage--long-unbroken-name-phone&viewMode=story');
+  const h1 = page.getByRole('heading', { level: 1 });
+  await h1.waitFor();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const box = await h1.boundingBox();
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+});
+
+test('components-basepage--shared-page: the body fills the screen', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 1000 });
+  await page.goto('/iframe.html?id=components-basepage--shared-page&viewMode=story');
+  const body = page.locator('main header + *');
+  await body.waitFor();
+  const box = await body.boundingBox();
+  expect(box!.y + box!.height).toBeGreaterThanOrEqual(1000 - 33);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(1000);
+});
+
 test.describe('forced colors', () => {
   test.beforeEach(async ({ page }) => page.emulateMedia({ forcedColors: 'active' }));
 

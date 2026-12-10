@@ -3,6 +3,7 @@ import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
 import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure } from '../index.js';
 
+import { BasePage, FocusPage } from '../index.js';
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
     type P<T extends (props: never) => unknown> = Parameters<T>[0];
@@ -1135,5 +1136,40 @@ describe('field props', () => {
       { summary: 'Ran 2 commands', children: [createElement('p', { key: 'a' }, 'ls'), 'more'] },
     ];
     void [d1, d2, d3, d4, d5, d6, dOk];
+  });
+});
+
+describe('full-screen page props', () => {
+  it('FocusPage and BasePage take a title and a few slots, nothing else', () => {
+    type FP = ComponentProps<typeof FocusPage>;
+    type BP = ComponentProps<typeof BasePage>;
+    // @ts-expect-error title is required
+    const f1: FP = {};
+    // @ts-expect-error title is required, not undefined
+    const f2: FP = { title: undefined };
+    // @ts-expect-error step is a { current, total } pair
+    const f3: FP = { title: 'x', step: 2 };
+    // @ts-expect-error a full-screen page has no back button
+    const f4: FP = { title: 'x', back: { label: 'chat', onBack: () => {} } };
+    // @ts-expect-error no className passthrough
+    const f5: FP = { title: 'x', className: 'y' };
+    const fOk: FP[] = [
+      { title: 'Sign in' },
+      { title: 'Sign in', brand: createElement('span'), description: 'd', step: { current: 1, total: 3 }, children: 'x' },
+      { title: createElement('span', null, 'rich'), description: undefined, brand: undefined, step: undefined },
+    ];
+    // @ts-expect-error no back button
+    const b1: BP = { title: 'x', children: 'b', back: { label: 'chat', onBack: () => {} } };
+    // @ts-expect-error no secondary actions
+    const b2: BP = { title: 'x', children: 'b', actions: createElement('span') };
+    // @ts-expect-error no scope marker
+    const b3: BP = { title: 'x', children: 'b', scope: 'workspace' };
+    // @ts-expect-error the title is text
+    const b4: BP = { title: createElement('span'), children: 'b' };
+    const bOk: BP[] = [
+      { title: 'Q3 pipeline', children: 'b' },
+      { title: 'Q3 pipeline', description: 'd', primaryAction: createElement('button'), children: 'b' },
+    ];
+    void [f1, f2, f3, f4, f5, fOk, b1, b2, b3, b4, bOk];
   });
 });
