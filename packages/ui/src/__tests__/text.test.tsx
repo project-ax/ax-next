@@ -42,6 +42,18 @@ describe('Text', () => {
     const { container } = render(<Text truncate>x</Text>);
     expect(container.firstElementChild!.className).toContain('ax-truncate');
   });
+  // Every string wraps: a long path or token in a flex row shrinks and wraps instead of pushing the row wider. truncate
+  // still wins where a caller asks for it (nowrap leaves nothing to wrap).
+  it('code wraps anywhere, block and inline', () => {
+    for (const inline of [false, true]) {
+      const r = render(<Text role="code" inline={inline}>x</Text>);
+      expect(r.container.firstElementChild!.className.split(' '), `inline=${inline}`).toContain('ax-break-anywhere');
+      r.unmount();
+    }
+    const truncated = render(<Text role="code" truncate>x</Text>).container.firstElementChild!.className.split(' ');
+    expect(truncated).toContain('ax-break-anywhere');
+    expect(truncated).toContain('ax-truncate');
+  });
 });
 
 describe('Heading', () => {

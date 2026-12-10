@@ -19,7 +19,9 @@ const ROLE: Record<TextRoleName, string> = {
   meta: 'ax-text-meta ax-text-fg-muted ax-font-sans',
   // fg-muted, not fg-subtle: subtle is under 4.5:1 on light surfaces, too faint for 12px text (ruling R7).
   caption: 'ax-text-caption ax-text-fg-muted ax-font-sans',
-  code: 'ax-text-code ax-text-fg ax-font-mono',
+  // Code wraps anywhere, block or inline: a long path or token is often one unbroken run, and in a flex row it then
+  // shrinks and wraps instead of pushing the row wider than the screen. `truncate` still wins (nowrap: nothing to wrap).
+  code: 'ax-text-code ax-text-fg ax-font-mono ax-break-anywhere',
 };
 
 export function Text({ role = 'body', inline, truncate, id, visuallyHidden, children }: TextProps) {

@@ -817,3 +817,69 @@ test('components-message--long-word-phone wraps a long run inside the bubble at 
   expect(b.height).toBeGreaterThan(60);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+// CodeBlock in a real browser (Review Focus 1, 3 and 5; code-block.test.tsx fakes the layout in jsdom). A bounded block
+// caps at 20rem and scrolls down; while it overflows it is one Tab stop, and the keyboard reaches its last line. The text
+// is one node, so the last line is found by scroll position, never by getByText.
+const codeBlock = (page: Page): Locator => page.locator('#storybook-root pre');
+// Two frames: the block measures itself after its render and again when its ResizeObserver reports.
+const twoFrames = (page: Page): Promise<void> =>
+  page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+
+test('components-codeblock--bounded-long caps at 20rem and scrolls; the keyboard reaches its last line', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-codeblock--bounded-long&viewMode=story');
+  const pre = codeBlock(page);
+  await pre.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  expect((await pre.boundingBox())!.height).toBeLessThanOrEqual(320.5);
+  expect(await pre.evaluate((n) => n.scrollHeight > n.clientHeight)).toBe(true);
+  await expect(pre).toHaveAttribute('tabindex', '0');
+  await page.keyboard.press('Tab');
+  await expect(pre).toBeFocused();
+  await page.keyboard.press('End');
+  await expect.poll(() => pre.evaluate((n) => n.scrollTop)).toBeGreaterThan(0);
+  await expect.poll(() => pre.evaluate((n) => n.scrollTop + n.clientHeight >= n.scrollHeight - 1)).toBe(true);
+  const atEnd = await pre.evaluate((n) => {
+    n.scrollTop = n.scrollHeight;
+    return n.scrollTop + n.clientHeight >= n.scrollHeight - 1;
+  });
+  expect(atEnd).toBe(true);
+});
+
+test('components-codeblock--bounded-short fits, so it is no Tab stop', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-codeblock--bounded-short&viewMode=story');
+  const pre = codeBlock(page);
+  await pre.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await twoFrames(page);
+  expect(await pre.evaluate((n) => n.scrollHeight <= n.clientHeight)).toBe(true);
+  expect(await pre.getAttribute('tabindex')).toBeNull();
+});
+
+test('components-codeblock--long-word-phone wraps a 300-character run inside the box at 390px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto('/iframe.html?id=components-codeblock--long-word-phone&viewMode=story');
+  const pre = codeBlock(page);
+  await pre.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  // Wrapped, not painted outside the box: nothing overflows it, and it took several lines.
+  expect(await pre.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
+  expect((await pre.boundingBox())!.height).toBeGreaterThan(60);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= 390)).toBe(true);
+});
+
+// A bundle review's file header (BundleDiffView's composition): a StatusBadge shrinks in a flex row, so beside a long
+// path it would lose its word. The row wraps instead: the status stays whole, and the path wraps inside the row.
+test('components-codeblock--diff-in-inset keeps the status whole beside a 120-character path, at 800px and 390px', async ({ page }) => {
+  for (const width of [800, 390]) {
+    await page.setViewportSize({ width, height: 600 });
+    await page.goto('/iframe.html?id=components-codeblock--diff-in-inset&viewMode=story');
+    const path = page.locator('#storybook-root code');
+    await path.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const status = page.locator('#storybook-root span[title="modified"]');
+    expect(await status.evaluate((n) => n.scrollWidth <= n.clientWidth), `status at ${width}px`).toBe(true);
+    expect(await path.evaluate((n) => n.scrollWidth <= n.clientWidth), `path at ${width}px`).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `page at ${width}px`).toBe(true);
+  }
+});

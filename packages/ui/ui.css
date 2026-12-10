@@ -175,6 +175,9 @@
 .ax-h-xs {
     height: var(--ax-space-xs)
 }
+.ax-max-h-code {
+    max-height: 20rem
+}
 .ax-max-h-composer-phone {
     max-height: min(25vh, 200px)
 }
