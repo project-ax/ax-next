@@ -449,7 +449,8 @@ export function useMemoryReceipt(
     /**
      * The surface's heading, for a surface that can't carry
      * `data-memory-heading` (a package `Disclosure`'s summary). Used before
-     * the attribute.
+     * the attribute. Pass a stable ref (`useRef`): it is a layout-effect
+     * dependency, so a new object each render would re-run the landing early.
      */
     heading?: RefObject<HTMLElement | null>;
   },
