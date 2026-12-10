@@ -200,6 +200,8 @@ describe('Text working in ui.css', () => {
         gates,
         clip: [value('-webkit-background-clip'), value('background-clip')],
         band: value('background-image')?.startsWith('linear-gradient(') ?? false,
+        // Never `color`: composites.css re-emits text colours after ui.css, which would paint solid words over the band.
+        color: value('color'),
       });
     });
     expect(fills).toEqual([
@@ -213,6 +215,7 @@ describe('Text working in ui.css', () => {
         ],
         clip: ['text', 'text'],
         band: true,
+        color: undefined,
       },
     ]);
   });

@@ -13,7 +13,8 @@ export interface TextProps {
   /**
    * Still going: a band of light sweeps across the words (the shimmer alone says 'working'; Vinay, 2026-11-08). Nothing
    * moves with reduced motion, and forced colours show the words plain. Ignored with `visuallyHidden`. The element and
-   * its role stay the same; the words sit in an inline span inside it, which carries the band.
+   * its role stay the same; the words sit in an inline span inside it, which carries the band. While the band runs,
+   * the words rest in the muted colour whatever the role, as the old `.shimmer` did; plain, they keep the role's colour.
    */
   working?: boolean;
   children?: ReactNode;

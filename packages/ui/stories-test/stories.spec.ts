@@ -538,6 +538,8 @@ interface Working {
   backgroundImage: string;
   backgroundClip: string;
   webkitBackgroundClip: string;
+  /** The story still asks for the treatment: without this, the plain-text tests would pass on a story that dropped it. */
+  treated: boolean;
 }
 const working = async (page: Page): Promise<Working> => {
   await page.goto('/iframe.html?id=components-text--working&viewMode=story');
@@ -552,6 +554,7 @@ const working = async (page: Page): Promise<Working> => {
       backgroundImage: s.backgroundImage,
       backgroundClip: s.backgroundClip,
       webkitBackgroundClip: s.getPropertyValue('-webkit-background-clip'),
+      treated: n.classList.contains('motion-safe:ax-text-working'),
     };
   });
 };
@@ -564,6 +567,7 @@ test.describe('forced colors', () => {
   // the system text colour draws the words.
   test('components-text--working: forced colours show plain text', async ({ page }) => {
     const s = await working(page);
+    expect(s.treated).toBe(true);
     expect(s.fill).not.toBe(TRANSPARENT);
     expect(s.backgroundImage).toBe('none');
   });
@@ -1168,6 +1172,7 @@ test('components-text--working: the band is sized to the words, not to the parag
 test('components-text--working: reduced motion shows plain muted text', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const s = await working(page);
+  expect(s.treated).toBe(true);
   expect(s.animationName).toBe('none');
   expect(s.backgroundImage).toBe('none');
   expect(s.fill).toBe(s.color);
