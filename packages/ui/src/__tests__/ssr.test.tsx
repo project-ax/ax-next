@@ -503,4 +503,16 @@ describe('SSR', () => {
     expect(html).not.toContain('style=');
     expect(html).not.toContain('inside');
   });
+
+  it('Text working is classes on the server, in every role, never an inline style', () => {
+    for (const role of ['body', 'body-strong', 'meta', 'caption', 'code'] as const) {
+      const html = renderToString(
+        <Text role={role} working>
+          Thinking…
+        </Text>,
+      );
+      expect(html, role).toContain('motion-safe:ax-text-working');
+      expect(html, role).not.toContain('style=');
+    }
+  });
 });

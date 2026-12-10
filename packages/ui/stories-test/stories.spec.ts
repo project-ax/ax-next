@@ -529,8 +529,44 @@ const paint = (el: Locator): Promise<Paint> =>
     };
   });
 
+// Text working: what the treatment paints. `fill` is the glyphs' own paint (-webkit-text-fill-color), apart from
+// `color`. Transparent, it lets the gradient clipped to the text show through, so the moving band draws the words.
+interface Working {
+  animationName: string;
+  fill: string;
+  color: string;
+  backgroundImage: string;
+  backgroundClip: string;
+  webkitBackgroundClip: string;
+}
+const working = async (page: Page): Promise<Working> => {
+  await page.goto('/iframe.html?id=components-text--working&viewMode=story');
+  const words = page.getByText('Thinking…');
+  await words.waitFor();
+  return words.evaluate((n) => {
+    const s = getComputedStyle(n);
+    return {
+      animationName: s.animationName,
+      fill: s.getPropertyValue('-webkit-text-fill-color'),
+      color: s.color,
+      backgroundImage: s.backgroundImage,
+      backgroundClip: s.backgroundClip,
+      webkitBackgroundClip: s.getPropertyValue('-webkit-background-clip'),
+    };
+  });
+};
+const TRANSPARENT = 'rgba(0, 0, 0, 0)';
+
 test.describe('forced colors', () => {
   test.beforeEach(async ({ page }) => page.emulateMedia({ forcedColors: 'active' }));
+
+  // Forced colours drop a gradient background, and nothing promises to force the glyph fill, so the treatment is off:
+  // the system text colour draws the words.
+  test('components-text--working: forced colours show plain text', async ({ page }) => {
+    const s = await working(page);
+    expect(s.fill).not.toBe(TRANSPARENT);
+    expect(s.backgroundImage).toBe('none');
+  });
 
   test('a Switch keeps an outlined track and a visible thumb, and on and off differ', async ({ page }) => {
     const read = async (story: string) => {
@@ -1087,4 +1123,53 @@ test('components-disclosure--long-phone: a 300-character word wraps inside 390px
   expect(inside.x + inside.width).toBeLessThanOrEqual(390.5);
   expect(await code.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
   expect(inside.height).toBeGreaterThan(60);
+});
+
+// Text working (Review Focus 3): while something is in progress, a band in the text's colours sweeps across the words.
+// The glyph fill is transparent and the gradient is clipped to the text, so the moving band is what draws them.
+test('components-text--working: the band sweeps, and the words are painted through it', async ({ page }) => {
+  const s = await working(page);
+  expect(s.animationName).toBe('ax-working');
+  expect(s.fill).toBe(TRANSPARENT);
+  expect(s.backgroundImage).toContain('linear-gradient');
+  expect([s.backgroundClip, s.webkitBackgroundClip]).toContain('text');
+});
+
+// The gradient is twice the width of the box it paints, so that box has to be the words. A Text is a block paragraph
+// (or, in a flex column such as Message's body, a stretched item) far wider than "Thinking…": a band sized to it would
+// cross the words for a moment in each sweep, and the rest of the time they'd look plain. So the band is painted on an
+// inline box around the words.
+test('components-text--working: the band is sized to the words, not to the paragraph around them', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-text--working&viewMode=story');
+  await page.getByText('Thinking…').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const m = await page.evaluate(() => {
+    const animations = document.getAnimations();
+    const band = (animations[0]?.effect as KeyframeEffect | null | undefined)?.target;
+    const paragraph = document.querySelector('#storybook-root p')!;
+    const words = document.createRange();
+    words.selectNodeContents(paragraph);
+    return {
+      animations: animations.length,
+      band: band?.getBoundingClientRect().width ?? 0,
+      paragraph: paragraph.getBoundingClientRect().width,
+      words: words.getBoundingClientRect().width,
+    };
+  });
+  expect(m.animations).toBe(1);
+  // The case that matters: the paragraph is many times wider than its words.
+  expect(m.paragraph).toBeGreaterThan(m.words * 4);
+  expect(m.band).toBeGreaterThan(0);
+  expect(m.band).toBeLessThanOrEqual(m.words + 1);
+});
+
+// With reduced motion nothing moves, and nothing is painted through the words: they are the plain muted text, drawn in
+// their own colour.
+test('components-text--working: reduced motion shows plain muted text', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const s = await working(page);
+  expect(s.animationName).toBe('none');
+  expect(s.backgroundImage).toBe('none');
+  expect(s.fill).toBe(s.color);
+  expect(s.fill).not.toBe(TRANSPARENT);
 });

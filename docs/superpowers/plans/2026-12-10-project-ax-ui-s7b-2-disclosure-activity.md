@@ -16,6 +16,7 @@
   - Its content's children unmount while closed. Radix keeps an empty, `hidden` content box, the one `aria-controls` names.
   - It builds no attribute from its summary.
 - **The shimmer becomes `Text working`:** a preset keyframe and a plugin utility that paint the text through `background-clip: text`. They make the glyph fill transparent, not the `color`. Reduced motion and forced colours get plain text.
+  - They sit on an inline `span` around the words, not on the `Text` element. The gradient is twice the width of the box it paints, and a block `p` (or a stretched item in `Message`'s body) is far wider than its words.
 - **Three small composites hold what no package component fits.** Each is wrapped in `CustomSection` where it is used.
   - `ActivitySteps`: the step rail.
   - `StillWorking`: "Thinking…" after a pause.
@@ -144,7 +145,7 @@ The S7b plan's Global Constraints apply verbatim: Process, Package rules, Compos
 | Export | DOM / role | Name | Keyboard | State |
 |---|---|---|---|---|
 | `Disclosure` | The Radix root `div`; a `button` (the summary, then a decorative chevron); the content `div`, whose children render only while open (closed, it is an empty `hidden` box) | The summary's text. Nothing is copied into a `title` or `aria-label` | Tab reaches the summary, and Enter and Space toggle it. It has the package outline ring, and is 44px tall below md | `aria-expanded`, `aria-controls` (the content's id), `data-state` |
-| `Text working` | The same element and role | Unchanged | — | Visual only: a band in the text's own colours sweeps across it. With reduced motion, nothing moves and the text is plain. In forced colours the treatment is off, and the system text colour draws the words |
+| `Text working` | The same element and role. The words sit in an inline `span` inside it (no role), which carries the band | Unchanged | — | Visual only: a band in the text's own colours sweeps across it. With reduced motion, nothing moves and the text is plain. In forced colours the treatment is off, and the system text colour draws the words |
 
 ---
 
@@ -258,7 +259,8 @@ The S7b plan's Global Constraints apply verbatim: Process, Package rules, Compos
 
 **Interfaces:**
 - Produces: `TextProps.working?: boolean`. Its doc comment: "Still going: a band of light sweeps across the words (the shimmer alone says 'working'; Vinay, 2026-11-08). Nothing moves with reduced motion. Ignored with `visuallyHidden`."
-- **Classes:** `working` adds `motion-safe:ax-text-working motion-safe:ax-animate-working` after the role classes. `visuallyHidden` still renders `ax-sr-only` alone.
+- **Classes:** `working` wraps the words in an inline `span` with `motion-safe:ax-text-working motion-safe:ax-animate-working`. The `Text` element keeps only its role classes. `visuallyHidden` still renders `ax-sr-only` alone, with no `span`.
+  - Built: the plan first put both classes on the `Text` element. Measured in the `Working` story, the `p` is 768px wide and its words 62px, so the band crossed them for about 200ms of each 2s sweep. On the inline `span` it crosses them for about 1.1s, as the old `.shimmer` span did.
 - **Preset values,** copied from `index.css:146-164`:
   - `animation.working`: `'working 2s linear infinite'`.
   - `keyframes.working`: `{ from: { backgroundPosition: '100% 0' }, to: { backgroundPosition: '-100% 0' } }`. Tailwind prefixes the name, so it becomes `@keyframes ax-working`.
@@ -279,9 +281,9 @@ The S7b plan's Global Constraints apply verbatim: Process, Package rules, Compos
 
 - [ ] **Step 1: Write the failing tests:**
   - In `text.test.tsx`, `it('working sweeps a band across the words, only where motion is allowed')`:
-    - the class list of `<Text role="meta" working>Thinking…</Text>` contains `motion-safe:ax-text-working`, `motion-safe:ax-animate-working` and `ax-text-fg-muted`;
+    - `<Text role="meta" working>Thinking…</Text>` is a `p` that keeps `ax-text-fg-muted` and has no `working` class. `getByText('Thinking…')` is a `span` inside it whose class list is exactly `motion-safe:ax-text-working motion-safe:ax-animate-working`;
     - without `working`, it contains neither `working` class.
-  - `it('a visually hidden Text ignores working')`: the `className` of `<Text visuallyHidden working>x</Text>` is exactly `ax-sr-only`.
+  - `it('a visually hidden Text ignores working')`: the `className` of `<Text visuallyHidden working>x</Text>` is exactly `ax-sr-only`, and it has no child element.
   - In `ssr.test.tsx`: `renderToString(<Text role="meta" working>Thinking…</Text>)` contains no `style=`.
   - In `stories.spec.ts`, against `components-text--working`. Read `getComputedStyle` with `el.evaluate`. `fill` means `getPropertyValue('-webkit-text-fill-color')`.
     - `test('components-text--working: the band sweeps, and the words are painted through it')`:
@@ -289,6 +291,7 @@ The S7b plan's Global Constraints apply verbatim: Process, Package rules, Compos
       - `fill` is `rgba(0, 0, 0, 0)`;
       - `backgroundImage` contains `linear-gradient`;
       - `backgroundClip` or `webkitBackgroundClip` is `text`.
+    - `test('components-text--working: the band is sized to the words, not to the paragraph around them')`: the one running animation's target is no wider than the paragraph's words (a `Range` over them), and the paragraph is more than four times wider than its words.
     - `test('components-text--working: reduced motion shows plain muted text')`: with `emulateMedia({ reducedMotion: 'reduce' })`, `animationName` is `none`, `backgroundImage` is `none`, and `fill` equals `color` and isn't `rgba(0, 0, 0, 0)`.
     - `test('components-text--working: forced colours show plain text')`:
       - put it in the existing `test.describe('forced colors')` block, which already calls `emulateMedia({ forcedColors: 'active' })`;
