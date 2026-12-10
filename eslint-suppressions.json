@@ -755,11 +755,8 @@
     }
   },
   "packages/channel-web/src/components/workspace/DecisionRequestBlock.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 2
-    },
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
       "count": 1
