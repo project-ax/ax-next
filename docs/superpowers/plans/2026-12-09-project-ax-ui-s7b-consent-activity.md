@@ -815,7 +815,9 @@ for (const f of process.argv.slice(1)) {
    components/settings/ConnectorToolPermissions.tsx
 
 # Raw <pre> left in channel-web source (comment lines excluded). S7b-1's lock needs this empty.
-grep -rnE "<pre[ >/]" packages/channel-web/src --include='*.tsx' \
+# `$` catches a `<pre` that ends its line (attributes on the next lines). The grep is a quick look only;
+# the Node-API probe (Task 6) is the authoritative check.
+grep -rnE "<pre([ >/]|$)" packages/channel-web/src --include='*.tsx' \
   | grep -vE "__tests__|\.test\.|/components/ui/|/composites/" | grep -vE "^[^:]+:[0-9]+:\s*(\*|//)"
 ```
 

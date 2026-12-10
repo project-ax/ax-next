@@ -320,10 +320,13 @@ export default tseslint.config(
     // field components, Form and Fieldset for input, textarea, select, label,
     // form, fieldset and legend (S6a-2), and Image, Frame and Progress for
     // img, iframe and progress (S7-2; a raw iframe would skip Frame's
-    // sandbox, permissions and referrer policy and its message gate). The
-    // element list and component className widen as replacements ship, per
-    // area in S5b–S8; S8 ends with the full lists. Existing violations are
-    // frozen either way; S7-2's widening froze none.
+    // sandbox, permissions and referrer policy and its message gate), and
+    // CodeBlock for pre (S7b-1; a raw pre would draw tool input,
+    // file text or a bundle diff without CodeBlock's text-node, ltr and
+    // translate="no" handling). The element list and component className
+    // widen as replacements ship, per area in S5b–S8; S8 ends with the full
+    // lists. Existing violations are frozen either way; neither S7-2's nor
+    // S7b-1's widening froze any.
     // no-internal-imports is on for Radix, @project-ax/ui internals and the
     // shadcn modules replaced so far (alert, skeleton, empty — S3; badge,
     // card — S4; dropdown-menu, tooltip, tabs, table — S6a-1, by Menu,
@@ -356,9 +359,10 @@ export default tseslint.config(
       // (S4); aside, main, footer, nav (S5a); table, thead, tbody, tr, td, th
       // (S6a-1); input, textarea, select, label, form, fieldset, legend
       // (S6a-2; file inputs stay raw and frozen); img, iframe, progress
-      // (S7-2, none frozen). header, section, article and h1 wait for S5b's
-      // PageHeader / Section; button comes later.
-      'ax-ui/no-raw-elements': ['error', { elements: ['div', 'span', 'p', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'time', 'h2', 'h3', 'h4', 'h5', 'h6', 'aside', 'main', 'footer', 'nav', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'input', 'textarea', 'select', 'label', 'form', 'fieldset', 'legend', 'img', 'iframe', 'progress'] }],
+      // (S7-2, none frozen); pre (S7b-1, by CodeBlock, none frozen). header,
+      // section, article and h1 wait for S5b's PageHeader / Section; button
+      // comes later.
+      'ax-ui/no-raw-elements': ['error', { elements: ['div', 'span', 'p', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'time', 'h2', 'h3', 'h4', 'h5', 'h6', 'aside', 'main', 'footer', 'nav', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'input', 'textarea', 'select', 'label', 'form', 'fieldset', 'legend', 'img', 'iframe', 'progress', 'pre'] }],
       // Radix, @project-ax/ui internals, and the shadcn modules S3, S4, S6a-1, S6a-2 and S7-2 replaced.
       // Widens per area in S5–S8 (spinner stays: whole-page boot + in-button).
       'ax-ui/no-internal-imports': ['error', { uiModules: ['alert', 'skeleton', 'empty', 'badge', 'card', 'dropdown-menu', 'tooltip', 'tabs', 'table', 'input', 'textarea', 'label', 'select', 'checkbox', 'switch', 'radio-group', 'field', 'input-group', 'command', 'progress'] }],

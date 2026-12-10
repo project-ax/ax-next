@@ -141,6 +141,18 @@ describe('ui lint wiring', () => {
     }
   });
 
+  // S7b-1: CodeBlock replaces the raw <pre>. It draws tool input, file text and bundle diffs as text nodes,
+  // ltr and translate="no", so a raw <pre> in a page is code without those.
+  it('a new channel-web file with a raw <pre> errors', async () => {
+    const messages = await lint(
+      'export const X = () => <pre>x</pre>;',
+      'packages/channel-web/src/components/NewThing.tsx',
+    );
+    const hit = messages.find((m) => m.ruleId === 'ax-ui/no-raw-elements' && m.message.includes('<pre>'));
+    expect(hit).toBeDefined();
+    expect(hit.severity).toBe(2);
+  });
+
   it('a new channel-web file importing the shadcn progress errors', async () => {
     const messages = await lint(
       "import * as M from '@/components/ui/progress';\nexport const X = M;\n",
