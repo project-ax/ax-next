@@ -2,9 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { BundleDiffView } from '../BundleDiffView';
 import type { BundleFileEntry } from '@/lib/bundle-diff';
-
-// A class that hides part of what it holds: an ellipsis, a line clamp or a clip, under any variant prefix.
-const CLIPS = /(^|\s)(?:[a-z-]+:)*(ax-)?(truncate|line-clamp-\S+|overflow-hidden|overflow-clip|text-ellipsis)(\s|$)/;
+import { hidingParts } from '@/test-utils/hides-content';
 
 describe('BundleDiffView', () => {
   it('renders the per-file status badge and a real line diff', () => {
@@ -55,14 +53,14 @@ describe('BundleDiffView', () => {
     const path = 'skills/' + 'a'.repeat(200) + '/SKILL.md';
     const { container } = render(<BundleDiffView entries={[{ path, status: 'modified', before: 'x', after: 'y' }]} />);
     expect(screen.getByText(path).textContent).toBe(path);
-    // Nothing in the file's frame cuts any of it off: not the path, not a wrapper around it. Any variant prefix counts.
-    // The status badge is the one exception: its label is one of four fixed words, and truncates only to fit a
-    // narrow badge (the next test keeps it whole by wrapping it under the path).
+    // Nothing in the file's frame cuts or hides any of it: not the path, not the diff, not a wrapper around either.
+    // No clip on either axis, no ellipsis or clamp, no visual hiding, no hidden or aria-hidden. The status badge is
+    // the one exception: its label is one of four fixed words, and truncates only to fit a narrow badge (the next
+    // test keeps it whole by wrapping it under the path).
     const badge = screen.getByText('modified').parentElement;
-    for (const el of container.querySelectorAll('*')) {
-      if (badge?.contains(el)) continue;
-      expect(el.getAttribute('class') ?? '').not.toMatch(CLIPS);
-    }
+    expect(badge).not.toBeNull();
+    expect(container.querySelectorAll('[data-line]').length).toBeGreaterThan(0);
+    expect(hidingParts(container, { except: badge })).toEqual([]);
   });
 
   it('puts the status under a path too long to share its row, rather than squeezing it', () => {

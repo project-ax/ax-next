@@ -39,6 +39,7 @@ import {
   DECISION_TOOL_ERROR_NOTE,
 } from '../decision-copy';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
+import { hidingParts } from '@/test-utils/hides-content';
 import {
   DECISION_REQUEST_HEADING,
   DECISION_REQUEST_NO_INPUT,
@@ -486,8 +487,6 @@ describe('TASK-699 — both renderers show which tool and what it will send', ()
   // fence (40 lines, about 2,000 characters).
   const TOOL = 'mcp.' + 'x'.repeat(116);
   const INPUT = Array.from({ length: 40 }, (_, i) => `${String(i + 1).padStart(2, '0')} ${'y'.repeat(46)}`).join('\n');
-  // A class that hides part of what it holds: an ellipsis, a line clamp or a clip.
-  const CLIPS = /(^|\s)(ax-)?(truncate|line-clamp-\S+|overflow-hidden|overflow-clip|text-ellipsis)(\s|$)/;
 
   /** Each part is in `text`, and each starts after the one before it. */
   function expectInOrder(text: string, parts: readonly string[]) {
@@ -513,8 +512,9 @@ describe('TASK-699 — both renderers show which tool and what it will send', ()
       expect(pre?.textContent).toBe(INPUT);
       // A long input scrolls inside its box…
       expect(pre?.classList.contains('ax-overflow-y-auto')).toBe(true);
-      // …and nothing in the block cuts any of it off: not the tool, not the input, not a wrapper.
-      for (const el of [block, ...block.querySelectorAll('*')]) expect(el.getAttribute('class') ?? '').not.toMatch(CLIPS);
+      // …and nothing in the block cuts or hides any of it: not the tool, not the input, not a wrapper, the block's own
+      // root included. No clip on either axis, no ellipsis or clamp, no visual hiding, no hidden or aria-hidden.
+      expect(hidingParts(block)).toEqual([]);
       expect(block.querySelector('a, img, [href], [src], [style]')).toBeNull();
       unmount();
     }
@@ -531,6 +531,7 @@ describe('TASK-699 — both renderers show which tool and what it will send', ()
         DECISION_REQUEST_PROVENANCE,
       ]);
       expect(block.querySelector('pre')).toBeNull();
+      expect(hidingParts(block)).toEqual([]);
       unmount();
     }
   });
