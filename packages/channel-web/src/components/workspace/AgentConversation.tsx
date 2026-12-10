@@ -10,12 +10,12 @@
  * it with this component, read-only. That is why `agent` is only an id and a
  * name.
  */
+import { StillWorking } from '@/composites/StillWorking';
 import { TurnAnchor } from '@/composites/TurnAnchor';
 import { groupReplies, liveNote, type ActivityEntry, type ReplyGroup } from '@/lib/reply-groups';
 import {
   Fragment,
   lazy,
-  useEffect,
   Suspense,
   useId,
   useLayoutEffect,
@@ -33,7 +33,7 @@ import {
   Square,
   type LucideIcon,
 } from 'lucide-react';
-import { Avatar, AsyncState, Composer, CustomSection, EmptyState, fileIcon, Image, Inline, List, Markdown, Message, Notice, Stack, Thread } from '@project-ax/ui';
+import { Avatar, AsyncState, Composer, CustomSection, EmptyState, fileIcon, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
@@ -1248,12 +1248,13 @@ function ThreadRow({
 
   if (m.kind === 'status') {
     return (
-      // Takes the activity title's place once a step lands. (Its bottom margin
-      // is frozen from before S7-4; Activity itself now relies on Message's
-      // gap, so the two no longer line up exactly. Look only; S7b.)
-      <div className="mb-2.5 inline-flex items-center gap-1.5 py-0.5 text-[13.5px] text-muted-foreground">
-        <span className="shimmer">{m.text}</span>
-      </div>
+      // The words sit in the agent's turn, where the activity title lands once
+      // a step does; Message spaces them.
+      <Message from="agent" author={agent.name}>
+        <Text role="meta" working>
+          {m.text}
+        </Text>
+      </Message>
     );
   }
 
@@ -1500,7 +1501,9 @@ function AgentReply({
             gap after words.
           */}
           {r.at === '' && r.parts[r.parts.length - 1]?.kind === 'text' && (
-            <StillWorking text={(r.parts[r.parts.length - 1] as { text: string }).text} />
+            <CustomSection reason="No package pattern says that a live reply has paused between its words and its next step.">
+              <StillWorking text={(r.parts[r.parts.length - 1] as { text: string }).text} />
+            </CustomSection>
           )}
 
           {/*
@@ -1770,32 +1773,6 @@ function GroupRow({ row }: { row: Extract<ActivityRow, { kind: 'group' }> }) {
         </CollapsibleContent>
       </Collapsible>
     </li>
-  );
-}
-
-/**
- * How long words must sit still before "Thinking…" appears under them. While
- * text streams, the growing text is the indicator; a line under every word
- * would flicker.
- */
-export const STILL_WORKING_AFTER_MS = 1200;
-
-/** "Thinking…" under a live message that has stopped growing. */
-function StillWorking({ text }: { text: string }) {
-  const [quiet, setQuiet] = useState(false);
-  useEffect(() => {
-    setQuiet(false);
-    const t = setTimeout(() => setQuiet(true), STILL_WORKING_AFTER_MS);
-    return () => clearTimeout(t);
-  }, [text]);
-  if (!quiet) return null;
-  return (
-    <div
-      data-testid="still-working"
-      className="inline-flex animate-in fade-in items-center gap-1.5 py-0.5 text-[13.5px] text-muted-foreground duration-300"
-    >
-      <span className="shimmer">Thinking…</span>
-    </div>
   );
 }
 
