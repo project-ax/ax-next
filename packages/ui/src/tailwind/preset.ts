@@ -171,7 +171,8 @@ export const axPreset: Config = {
     // at least as wide as their trigger. Popover publishes its own variables, so it has its own keys. A url Frame (an
     // artifact preview) is never shorter than 480px. The large Image is 128px square. A Composer grows to 40% of the viewport
     // or 320px, whichever is smaller (below md, where the keyboard takes half the screen, 25% or 200px), then scrolls;
-    // the spacious (welcome) one is at least 164px tall.
+    // the spacious (welcome) one is at least 164px tall. A bounded CodeBlock (a request's input, a diff) grows to 20rem,
+    // then scrolls.
     extend: {
       height: { ...CONTROL, ...AVATAR, ...IMAGE, 'skeleton-block': '160px', 'file-preview': '200px' },
       width: { ...CONTROL, ...AVATAR, ...IMAGE, '9/10': '90%', sidebar: '258px', 'sidebar-collapsed': '56px' },
@@ -186,6 +187,7 @@ export const axPreset: Config = {
         popover: 'min(50vh, var(--radix-popover-content-available-height))',
         composer: 'min(40vh, 320px)',
         'composer-phone': 'min(25vh, 200px)',
+        code: '20rem',
       },
       // A shrink-to-fit inline box (StatusBadge) caps at its container so its text can truncate. A file chip is inline
       // too: it hugs a short name and caps at 280px, or at its container when that is narrower.
@@ -197,6 +199,13 @@ export const axPreset: Config = {
       // (negative offset) so a flush Card's overflow-hidden can't clip it.
       content: { empty: "''" },
       outlineOffset: { inset: '-2px' },
+      // A CodeBlock diff row hangs its wrapped lines under its text. Its start padding holds the xs gutter plus the
+      // two-character marker (2ch, in the row's own monospace font), and its first line is pulled back by the same 2ch,
+      // so the marker sits in the gutter and every later line starts at the text. A changed row's 2px rail
+      // (ax-border-s-2) takes room an unchanged row doesn't have, so an unchanged row pads 2px more and every row's text
+      // starts in one column.
+      padding: { 'diff-row': `calc(${v('space-xs')} + 2ch)`, 'diff-row-same': `calc(${v('space-xs')} + 2ch + 2px)` },
+      textIndent: { 'diff-row': '-2ch' },
     },
   },
   plugins: [

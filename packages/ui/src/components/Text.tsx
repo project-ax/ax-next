@@ -22,14 +22,23 @@ const ROLE: Record<TextRoleName, string> = {
   code: 'ax-text-code ax-text-fg ax-font-mono',
 };
 
+// Block code wraps anywhere: a long path or token is often one unbroken run, and in a flex row it then shrinks and wraps
+// instead of pushing the row wider than the screen. Inline code (a name in a sentence or a table cell) keeps its words
+// whole and breaks only one too long for its line: anywhere would drop its min-content width to one character, so a
+// DataTable column sized to content could collapse and split a name mid-word. `truncate` still wins (nowrap: nothing to
+// wrap).
+const CODE_BLOCK = 'ax-block ax-break-anywhere';
+const CODE_INLINE = 'ax-break-words';
+
 export function Text({ role = 'body', inline, truncate, id, visuallyHidden, children }: TextProps) {
   // Drop the role classes: .ax-m-none comes after .ax-sr-only in ui.css and would cancel its margin:-1px.
   const className = visuallyHidden
     ? 'ax-sr-only'
-    : cx('ax-m-none', ROLE[role], role === 'code' && !inline && 'ax-block', truncate && 'ax-truncate');
+    : cx('ax-m-none', ROLE[role], role === 'code' && (inline ? CODE_INLINE : CODE_BLOCK), truncate && 'ax-truncate');
   if (role === 'code') {
+    // translate="no": code is read exactly (an approval's tool name), so browser page translation must not rewrite it.
     return (
-      <code id={id} className={className}>
+      <code id={id} className={className} translate="no">
         {children}
       </code>
     );

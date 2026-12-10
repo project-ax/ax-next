@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -1047,5 +1047,46 @@ describe('field props', () => {
       { from: 'agent', author: 'Quill', time: undefined, children: [reply, 'more'] },
     ];
     void [m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, mOk];
+  });
+  it('CodeBlock draws text or lines, never both, with a bounded switch and no styling knobs or attribute passthrough', () => {
+    type P = Parameters<typeof CodeBlock>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<CodeLine>().toEqualTypeOf<{ text: string; change?: 'added' | 'removed' }>();
+    // @ts-expect-error className is not a prop
+    const cb1: P = { text: 'x', className: 'x' };
+    // @ts-expect-error style is not a prop
+    const cb2: P = { text: 'x', style: {} };
+    // @ts-expect-error as is not a prop
+    const cb3: P = { text: 'x', as: 'div' };
+    // @ts-expect-error text and lines together: a block draws one or the other
+    const cb4: P = { text: 'x', lines: [{ text: 'x' }] };
+    // @ts-expect-error one of them is required
+    const cb5: P = {};
+    // @ts-expect-error bounded alone draws nothing
+    const cb6: P = { bounded: true };
+    // @ts-expect-error a line is added, removed, or unchanged (no change)
+    const cb7: P = { lines: [{ text: 'x', change: 'modified' }] };
+    // @ts-expect-error the text is a string, never markup
+    const cb8: P = { text: createElement('b') };
+    // @ts-expect-error so is a line's
+    const cb9: P = { lines: [{ text: createElement('b') }] };
+    // @ts-expect-error lines are a list, not one string to split
+    const cb10: P = { lines: 'a\nb' };
+    // @ts-expect-error code reads left to right: dir is the package's
+    const cb11: P = { text: 'x', dir: 'rtl' };
+    // @ts-expect-error no attribute passthrough: nothing (a title, a label) is built from the text
+    const cb12: P = { text: 'x', title: 'x' };
+    // @ts-expect-error bounded is a switch
+    const cb13: P = { text: 'x', bounded: 'yes' };
+    const cbOk: P[] = [
+      { text: '' },
+      { text: '{\n  "a": 1\n}', bounded: true },
+      { lines: [] },
+      { lines: [{ text: 'a', change: 'removed' }, { text: 'b', change: 'added' }, { text: '' }], bounded: false },
+      { lines: [{ text: 'a' }] as const },
+    ];
+    void [cb1, cb2, cb3, cb4, cb5, cb6, cb7, cb8, cb9, cb10, cb11, cb12, cb13, cbOk];
   });
 });

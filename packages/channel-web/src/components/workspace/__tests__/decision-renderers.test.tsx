@@ -39,9 +39,11 @@ import {
   DECISION_TOOL_ERROR_NOTE,
 } from '../decision-copy';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
+import { hidingParts } from '@/test-utils/hides-content';
 import {
   DECISION_REQUEST_HEADING,
   DECISION_REQUEST_NO_INPUT,
+  DECISION_REQUEST_PROVENANCE,
   DECISION_REQUEST_TRUNCATED,
 } from '../DecisionRequestBlock';
 import {
@@ -104,6 +106,22 @@ function cardText(d: Decision): string {
   unmount();
   return text;
 }
+
+/** Both renderers of one row, to render one at a time and look inside. */
+const both = (d: Decision) => [
+  <DecisionRow
+    key="q"
+    decision={d}
+    agent={agent}
+    expanded
+    onToggle={vi.fn()}
+    onOpenAgent={vi.fn()}
+    onApprove={vi.fn()}
+    onDismiss={vi.fn()}
+    onUndo={vi.fn()}
+  />,
+  <ApprovalCard key="c" decision={d} onApprove={vi.fn()} onDismiss={vi.fn()} onUndo={vi.fn()} />,
+];
 
 describe('one row, three renderers — the outcome line', () => {
   const cases: Array<{ name: string; decision: Decision; line: string }> = [
@@ -455,9 +473,65 @@ describe('TASK-699 — both renderers show which tool and what it will send', ()
     ]) {
       const { container, unmount } = render(ui);
       expect(container.querySelector('img')).toBeNull();
-      const pre = screen.getByTestId('decision-request-input');
-      expect(pre.tagName).toBe('PRE');
-      expect(pre.textContent).toBe(HOSTILE);
+      const pre = screen.getByTestId('decision-request').querySelector('pre');
+      expect(pre?.tagName).toBe('PRE');
+      expect(pre?.textContent).toBe(HOSTILE);
+      unmount();
+    }
+  });
+
+  // The request block is what a person reads before they say yes, and the host
+  // replays a held connector call only when the card showed it whole (TASK-1046
+  // `requestShownInFull`). So: every part, in this order, none of it cut. The
+  // tool is the server's longest (120 characters) and the input sits at its
+  // fence (40 lines, about 2,000 characters).
+  const TOOL = 'mcp.' + 'x'.repeat(116);
+  const INPUT = Array.from({ length: 40 }, (_, i) => `${String(i + 1).padStart(2, '0')} ${'y'.repeat(46)}`).join('\n');
+
+  /** Each part is in `text`, and each starts after the one before it. */
+  function expectInOrder(text: string, parts: readonly string[]) {
+    const at = parts.map((part) => text.indexOf(part));
+    expect(at.every((i) => i >= 0), `a part is missing: ${JSON.stringify(at)}`).toBe(true);
+    expect(at.every((i, n) => n === 0 || i > at[n - 1]!), `out of order: ${JSON.stringify(at)}`).toBe(true);
+  }
+
+  it('reads heading, tool, input, truncated note and provenance in that order, whole, in both renderers', () => {
+    expect([TOOL.length, INPUT.length]).toEqual([120, 1999]);
+    for (const ui of both(decisionFixture({ ...held, request: { tool: TOOL, input: INPUT, truncated: true } }))) {
+      const { unmount } = render(ui);
+      const block = screen.getByTestId('decision-request');
+      expectInOrder(block.textContent ?? '', [
+        DECISION_REQUEST_HEADING,
+        TOOL,
+        INPUT,
+        DECISION_REQUEST_TRUNCATED,
+        DECISION_REQUEST_PROVENANCE,
+      ]);
+      expect(block.querySelector('code')?.textContent).toBe(TOOL);
+      const pre = block.querySelector('pre');
+      expect(pre?.textContent).toBe(INPUT);
+      // A long input scrolls inside its box…
+      expect(pre?.classList.contains('ax-overflow-y-auto')).toBe(true);
+      // …and nothing in the block cuts or hides any of it: not the tool, not the input, not a wrapper, the block's own
+      // root included. No clip on either axis, no ellipsis or clamp, no visual hiding, no hidden or aria-hidden.
+      expect(hidingParts(block)).toEqual([]);
+      expect(block.querySelector('a, img, [href], [src], [style]')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('with no input, reads heading, tool, "No details" and provenance, with no code box', () => {
+    for (const ui of both(decisionFixture({ ...held, request: { tool: TOOL, input: null, truncated: false } }))) {
+      const { unmount } = render(ui);
+      const block = screen.getByTestId('decision-request');
+      expectInOrder(block.textContent ?? '', [
+        DECISION_REQUEST_HEADING,
+        TOOL,
+        DECISION_REQUEST_NO_INPUT,
+        DECISION_REQUEST_PROVENANCE,
+      ]);
+      expect(block.querySelector('pre')).toBeNull();
+      expect(hidingParts(block)).toEqual([]);
       unmount();
     }
   });
@@ -513,22 +587,6 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
     routineOperation: 'routine_create',
     task,
   });
-
-  /** Both renderers of one row, to render one at a time and look inside. */
-  const both = (d: Decision) => [
-    <DecisionRow
-      key="q"
-      decision={d}
-      agent={agent}
-      expanded
-      onToggle={vi.fn()}
-      onOpenAgent={vi.fn()}
-      onApprove={vi.fn()}
-      onDismiss={vi.fn()}
-      onUndo={vi.fn()}
-    />,
-    <ApprovalCard key="c" decision={d} onApprove={vi.fn()} onDismiss={vi.fn()} onUndo={vi.fn()} />,
-  ];
 
   it('uses the decided words', () => {
     expect([
@@ -800,20 +858,6 @@ describe('TASK-948 — both renderers say which kind of task is proposed', () =>
   };
   const held = (task: NonNullable<Decision['task']>) =>
     decisionFixture({ summary: 'Wants to start a task', routineOperation: 'routine_create', task });
-  const both = (d: Decision) => [
-    <DecisionRow
-      key="q"
-      decision={d}
-      agent={agent}
-      expanded
-      onToggle={vi.fn()}
-      onOpenAgent={vi.fn()}
-      onApprove={vi.fn()}
-      onDismiss={vi.fn()}
-      onUndo={vi.fn()}
-    />,
-    <ApprovalCard key="c" decision={d} onApprove={vi.fn()} onDismiss={vi.fn()} onUndo={vi.fn()} />,
-  ];
   const terms = () => [...screen.getByTestId('decision-task').querySelectorAll('dt')].map((dt) => dt.textContent);
 
   it('names the kind first, in its own words', () => {

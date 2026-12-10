@@ -401,4 +401,35 @@ describe('Markdown: scrolling blocks and the keyboard', () => {
     // The focus ring stays on the box.
     for (const el of scrollers(container)) expect(el.className, el.tagName).toContain('focus-visible:ax-outline');
   });
+
+  // Dropping the tabindex of the focused element sends focus to <body>, so a focused block that stops overflowing (the
+  // window got wider) stays a Tab stop until focus leaves it. Only the block's own focus counts: a link inside a table
+  // doesn't hold its scroller's Tab stop.
+  it('keeps a focused block a Tab stop until focus leaves it, so focus never falls to the page', () => {
+    fakeLayout();
+    scrollWidth = 400;
+    const { container } = render(
+      <>
+        <Markdown text={'```\nconst a = 1;\n```\n\n| [docs](https://example.com/docs) |\n| - |\n| 1 |'} />
+        <button type="button">Next</button>
+      </>,
+    );
+    const [pre, table] = scrollers(container);
+    const link = table!.querySelector('a')!;
+    act(() => pre!.focus());
+    scrollWidth = 100;
+    resize();
+    expect(pre!.getAttribute('tabindex')).toBe('0');
+    expect(document.activeElement).toBe(pre);
+    expect(table!.hasAttribute('tabindex')).toBe(false);
+
+    act(() => link.focus());
+    expect(pre!.hasAttribute('tabindex')).toBe(false);
+    scrollWidth = 400;
+    resize();
+    scrollWidth = 100;
+    resize();
+    expect(table!.hasAttribute('tabindex')).toBe(false);
+    expect(document.activeElement).toBe(link);
+  });
 });

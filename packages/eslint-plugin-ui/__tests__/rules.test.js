@@ -129,6 +129,8 @@ tester.run('no-raw-elements', plugin.rules['no-raw-elements'], {
     { code: 'const a = <img src="x" alt="" />;', errors: [{ message: /Raw <img> .*Use Image from/ }] },
     { code: 'const a = <iframe title="x" />;', errors: [{ message: /Raw <iframe> .*Use Frame from/ }] },
     { code: 'const a = <progress value={1} />;', errors: [{ message: /Raw <progress> .*Use Progress from/ }] },
+    // S7b-1: CodeBlock replaces the raw <pre>; it keeps code text a text node, ltr and untranslated.
+    { code: 'const a = <pre>x</pre>;', errors: [{ message: /Raw <pre> .*Use CodeBlock from @project-ax\/ui\.$/ }] },
     {
       code: 'const a = <div>x</div>;',
       languageOptions: tsLanguageOptions,

@@ -52,10 +52,11 @@ const DATA_ACTIVE = /data-active/;
 const SELECTED_BY_HAND =
   /(['"`])(?:(?:(?!\1)[^])*?\s)?(?:bg-primary-soft(?=\s|\1)(?:(?!\1)[^])*?\stext-primary(?=\s|\1)|text-primary(?=\s|\1)(?:(?!\1)[^])*?\sbg-primary-soft(?=\s|\1))/;
 
-/** Exact files that may hold both tokens in one class string — and why. Anything else fails. */
-const SELECTED_KEEPERS: Record<string, string> = {
-  'components/admin/BundleDiffView.tsx': "an added diff line's tint, not a row state",
-};
+/**
+ * Exact files that may hold both tokens in one class string — and why. Anything else fails. Empty since S7b-1: the
+ * last keeper, BundleDiffView's added-line tint, now draws through the package `CodeBlock`.
+ */
+const SELECTED_KEEPERS: Record<string, string> = {};
 
 function offenders(pattern: RegExp, allow: Record<string, string>): string[] {
   return sources()

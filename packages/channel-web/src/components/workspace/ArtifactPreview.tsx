@@ -23,7 +23,7 @@
  *     `Image`, with no referrer.
  *   - Markdown goes through `Markdown`: no raw HTML, images as alt text,
  *     unsafe links blanked.
- *   - Text is text, in a `<pre>`.
+ *   - Text is text, in the package `CodeBlock`.
  *   - PDFs and anything else are not previewed (D11) — Download only.
  *
  * Tokens live five minutes, so one is minted every time this mounts (or the
@@ -31,7 +31,7 @@
  * never reuses an expired address.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AsyncState, EmptyState, Frame, Image, Markdown, Stack, Text } from '@project-ax/ui';
+import { AsyncState, CodeBlock, EmptyState, Frame, Image, Markdown, Stack, Text } from '@project-ax/ui';
 import { checkContentOriginUrl } from '@/lib/file-download';
 import { logRequestFailure } from '@/lib/http';
 import type { ArtifactPreviewKind } from '@/lib/workspace-types';
@@ -128,16 +128,16 @@ function AsText({
       />
     );
   return (
-    <div className="flex flex-col gap-2 py-2">
+    <Stack gap="sm">
       {text.value.truncated && (
         <Text role="meta">Showing the beginning of this file.</Text>
       )}
       {preview === 'markdown' ? (
         <Markdown text={text.value.text} />
       ) : (
-        <pre className="whitespace-pre-wrap break-words font-mono text-[12px] text-foreground">{text.value.text}</pre>
+        <CodeBlock text={text.value.text} />
       )}
-    </div>
+    </Stack>
   );
 }
 

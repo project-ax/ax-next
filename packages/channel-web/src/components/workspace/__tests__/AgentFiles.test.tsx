@@ -212,6 +212,34 @@ describe('AgentFiles: the agent\u2019s files', () => {
     expect(container.textContent).toContain('onerror');
   });
 
+  it('renders a plain-text file body as text, never markup', async () => {
+    // Markup, a markdown heading and a script link: in a .txt file all three are
+    // just characters the agent wrote, so they reach the screen as written.
+    const body = '<b>bold?</b>\n# not a heading\n[x](javascript:alert(1))';
+    durableTree({
+      '': {
+        kind: 'dir',
+        path: '',
+        name: '',
+        entries: [{ path: 'notes.txt', name: 'notes.txt', kind: 'file' }],
+        truncated: false,
+      },
+      'notes.txt': {
+        kind: 'file',
+        path: 'notes.txt',
+        name: 'notes.txt',
+        body,
+        clipped: null,
+      },
+    });
+    const { container } = renderTab();
+    fireEvent.click(await screen.findByText('notes.txt'));
+    await waitFor(() => expect(container.querySelector('pre')?.textContent).toBe(body));
+    expect(container.querySelector('pre b, pre h1, pre a')).toBeNull();
+    // Code reads left to right, isolated from the text around it.
+    expect(container.querySelector('pre')?.getAttribute('dir')).toBe('ltr');
+  });
+
   it('a 404 on the ROOT is the empty state, with no hedge left in it', async () => {
     /*
       TASK-403. This used to be the ambiguous case: the hook answered one word

@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Paperclip, Plus, Search } from 'lucide-react';
-import { AppShell, Button, Checkbox, Combobox, Composer, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, ListPage, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip } from '../index.js';
+import { AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, ListPage, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -470,5 +470,26 @@ describe('SSR', () => {
     // The clock only for a parseable instant.
     expect(out[3]).toContain('<time');
     for (const html of out.slice(4)) expect(html).not.toContain('<time');
+  });
+
+  it('CodeBlock renders no inline style and no tabindex, text or lines, bounded or not; its text reaches the HTML escaped', () => {
+    const lines = [{ text: 'a', change: 'removed' }, { text: 'b', change: 'added' }, { text: '' }] as const;
+    const out = [
+      renderToString(<CodeBlock text="x" />),
+      renderToString(<CodeBlock text="x" bounded />),
+      renderToString(<CodeBlock lines={lines} />),
+      renderToString(<CodeBlock lines={lines} bounded />),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      // A bounded block is a Tab stop only once the browser has measured that it overflows.
+      expect(html).not.toContain('tabindex');
+      expect(html).toMatch(/^<pre[^>]*dir="ltr"/);
+      // A static attribute, so page translation never rewrites the code, before or after hydration.
+      expect(html).toMatch(/^<pre[^>]*translate="no"/);
+    }
+    const hostile = renderToString(<CodeBlock text={'<img src=x onerror=alert(1)>'} />);
+    expect(hostile).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(hostile).not.toContain('<img');
   });
 });

@@ -23,6 +23,7 @@ add('table|thead|tbody|tr|td|th', 'DataTable');
 add('img', 'Image');
 add('iframe', 'Frame');
 add('progress', 'Progress');
+add('pre', 'CodeBlock');
 
 /** @type {import('eslint').Rule.RuleModule} */
 export default {
