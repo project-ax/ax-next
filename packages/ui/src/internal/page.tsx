@@ -119,8 +119,9 @@ export interface WorkspaceFrameProps extends PageHeaderProps {
 
 // Fills main. Only the body between the bands shrinks; nothing outside it scrolls.
 const WORKSPACE = 'ax-flex ax-flex-1 ax-flex-col ax-min-h-none';
-// The padded `wide` column. Padded inside the column, as Thread's column is, so the header lines up with a `fill` body's
-// thread.
+// The padded `wide` column. Padded inside the column, as Thread's column is, so on desktop the header lines up with a
+// `fill` body's thread. Compact it doesn't quite: the bands use the `ax-px-lg` gutter while Thread keeps `ax-px-xl`
+// (aligning the compact gutter is an S5b-2b follow-up).
 const PADDED_WIDE = cx('ax-box-border', COLUMN, WIDTH.wide);
 // A band (header, top, footer): it never shrinks, so only the body gives way to a short window.
 const BAND = cx(PADDED_WIDE, 'ax-shrink-0');
@@ -133,7 +134,7 @@ const present = (node: ReactNode): boolean => node !== undefined && node !== nul
 
 /**
  * The frame for a working surface (Today, a task check-in): header, `top`, body and `footer` stacked in a column that
- * fills main, and only the body scrolls. `scroll` puts the body in the padded `wide` column at the `section` gap;
+ * fills main, and only the body scrolls. `top`, the body and `footer` all open at heading level 2, under the h1. `scroll` puts the body in the padded `wide` column at the `section` gap;
  * `fill` gives it no padding, width or overflow, so its child (a Thread) is the scroller and centres its own column.
  * The header is never sticky: nothing scrolls under it. The tree is the same whatever `body` and `compact` are; only
  * classes change, so a draft in the footer or a stream in the body survives either flipping.
@@ -148,13 +149,21 @@ export function WorkspaceFrame({ body, top, footer, children, ...header }: Works
         <div className={band}>
           <PageHeader {...header} sticky={false} />
         </div>
-        {present(top) ? <div className={cx(band, 'ax-pb-lg')}>{top}</div> : null}
+        {present(top) ? (
+          <div className={cx(band, 'ax-pb-lg')}>
+            <PageBody>{top}</PageBody>
+          </div>
+        ) : null}
         <div className={WORKSPACE_BODY[body]}>
           <div className={fill ? WORKSPACE_BODY.fill : cx(PADDED_WIDE, GUTTER[mode], BODY)}>
             <PageBody>{children}</PageBody>
           </div>
         </div>
-        {present(footer) ? <div className={cx(band, 'ax-pb-lg')}>{footer}</div> : null}
+        {present(footer) ? (
+          <div className={cx(band, 'ax-pb-lg')}>
+            <PageBody>{footer}</PageBody>
+          </div>
+        ) : null}
       </div>
     </PageScope>
   );

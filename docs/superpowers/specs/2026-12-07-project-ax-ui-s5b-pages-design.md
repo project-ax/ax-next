@@ -130,7 +130,7 @@ the header doesn't on desktop) and put `NavTrigger` at the start of the header r
 | `ListPage` | `wide` | `back?` | Skills, Sites, Agents (list), Routines, Connectors, AI model keys, Sign-in methods, Teams, Tasks |
 | `SettingsPage` | `content` | `nav?` (section menu), `back?` | Storage, Models, Helper model, Slack, Branding, Usage, Agent settings |
 | `DetailPage` | `wide` | `back` required | Task |
-| `WorkspacePage` | full | `aside?` (side panel), `footer?` (pinned below the scrolling body), compact header | Agent conversation + rail (chat and files tabs), agent load error, Today, Task check-in |
+| `WorkspacePage` | `wide` | `aside?` (side panel), `footer?` (pinned below the scrolling body), compact header | Agent conversation + rail (chat and files tabs), agent load error, Today, Task check-in |
 | `FocusPage` | `form` | `brand?` slot, `step?` ("Step n of 3") | Login, setup steps, onboarding, boot, workspace load error, Apps approve |
 | `BasePage` | `wide` | — (no shell required) | Shared artifact page |
 

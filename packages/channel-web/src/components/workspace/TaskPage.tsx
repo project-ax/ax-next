@@ -16,12 +16,11 @@
  * most one banner, the page's question: a Done task's Done line, else the
  * agent's claim that it's finished, else a missed check-in, else the agent's
  * ask with the reply box inside it. On a phone the header scrolls away with
- * the page. Then two
- * columns (one below `lg`): the latest update and the check-ins on the left;
- * a get-done task's steps and the About list on the right (on a phone the
- * steps come straight after the latest update, which is also their DOM
- * order: nothing is reordered with CSS). The About list opens each
- * row in place: how we'll know it's going well, the instructions, the agent's
+ * the page. Then two columns (one below `lg`): the latest update and the
+ * check-ins on the left; a get-done task's steps and the About list on the
+ * right (on a phone the steps come straight after the latest update, which is
+ * also their DOM order: nothing is reordered with CSS). The About list opens
+ * each row in place: how we'll know it's going well, the instructions, the agent's
  * notes, app updates, a Repeat job's memory, and a link to what the agent may
  * do without asking, which lives in the agent's Settings. A Repeat job has
  * the same header and About list around one Runs card (`RepeatTaskBody`). The

@@ -556,7 +556,7 @@ export function TodayView({
           role="group"
           aria-label="Your queue"
           className={RESOLUTION_FOCUS_RING}
-          >
+        >
           {(filter === 'needs' && readable
             ? !(checking && nothingListed)
             : readable ||

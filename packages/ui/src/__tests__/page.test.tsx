@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppShell, DetailPage, ListPage, Section, SettingsPage, StatusBadge, WorkspacePage } from '../index.js';
+import { HeadingLevelContext } from '../internal/heading-level.js';
 import { navTriggerLabel } from '../internal/shell.js';
 
 afterEach(() => {
@@ -246,6 +247,24 @@ describe('DetailPage and WorkspacePage', () => {
     expect(screen.getByRole('textbox', { name: 'Message' })).toBe(msg);
     expect(screen.getByRole('textbox', { name: 'Draft' })).toBe(draft);
     expect(msg.value).toBe('half a sentence');
+  });
+
+  // The bands sit outside the body, so they open at level 2 themselves, not by the context's default.
+  it('WorkspacePage opens top and footer at h2, even under a deeper heading level', () => {
+    render(
+      <HeadingLevelContext.Provider value={4}>
+        <WorkspacePage
+          title="Today"
+          top={<Section title="Notice">n</Section>}
+          footer={<Section title="Reply">r</Section>}
+        >
+          <Section title="Queue">q</Section>
+        </WorkspacePage>
+      </HeadingLevelContext.Provider>,
+    );
+    for (const name of ['Notice', 'Queue', 'Reply']) {
+      expect(screen.getByRole('heading', { name }).tagName).toBe('H2');
+    }
   });
 
   // Today's read failure arrives in `top` while a message is half-typed in the footer.
