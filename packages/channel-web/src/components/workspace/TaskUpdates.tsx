@@ -48,7 +48,7 @@
  */
 import { useId, useState } from 'react';
 import { ChevronRight, History } from 'lucide-react';
-import { Heading, StatusMark, StatusBadge, Text, Timeline, TimelineEntry } from '@project-ax/ui';
+import { Section, Stack, StatusMark, StatusBadge, Text, Timeline, TimelineEntry } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
@@ -107,7 +107,6 @@ export function TaskUpdates({
   /** A Done task's record: the whole list starts behind "N check-ins". */
   collapsed?: boolean;
 }) {
-  const headingId = useId();
   const restId = useId();
   const [open, setOpen] = useState(false);
   const links: EntryLinks = {
@@ -122,39 +121,38 @@ export function TaskUpdates({
   const rest = items.slice(head.length);
   const restCount = entryCount(rest);
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-1">
-      <Heading id={headingId} visuallyHidden>
-        Updates
-      </Heading>
-      {all.length === 0 ? (
-        <Text role="meta">No check-ins yet.</Text>
-      ) : (
-        <>
-          {head.length > 0 && <Entries label="Updates" items={head} now={now} links={links} />}
-          {rest.length > 0 && (
-            <>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="-ml-2 h-7 self-start px-2 text-[13px] font-normal text-muted-foreground"
-                aria-expanded={open}
-                aria-controls={restId}
-                onClick={() => setOpen((o) => !o)}
-              >
-                <History data-icon="inline-start" aria-hidden="true" />
-                {collapsed
-                  ? `${restCount} ${restCount === 1 ? 'check-in' : 'check-ins'}`
-                  : `${restCount} earlier`}
-              </Button>
-              <div id={restId} hidden={!open}>
-                {open && <Entries label="Earlier updates" items={rest} now={now} links={links} />}
-              </div>
-            </>
-          )}
-        </>
-      )}
-    </section>
+    <Section title="Updates" titleHidden>
+      <Stack gap="xs">
+        {all.length === 0 ? (
+          <Text role="meta">No check-ins yet.</Text>
+        ) : (
+          <>
+            {head.length > 0 && <Entries label="Updates" items={head} now={now} links={links} />}
+            {rest.length > 0 && (
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="-ml-2 h-7 self-start px-2 text-[13px] font-normal text-muted-foreground"
+                  aria-expanded={open}
+                  aria-controls={restId}
+                  onClick={() => setOpen((o) => !o)}
+                >
+                  <History data-icon="inline-start" aria-hidden="true" />
+                  {collapsed
+                    ? `${restCount} ${restCount === 1 ? 'check-in' : 'check-ins'}`
+                    : `${restCount} earlier`}
+                </Button>
+                <div id={restId} hidden={!open}>
+                  {open && <Entries label="Earlier updates" items={rest} now={now} links={links} />}
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </Stack>
+    </Section>
   );
 }
 

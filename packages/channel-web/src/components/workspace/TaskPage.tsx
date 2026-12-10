@@ -7,16 +7,16 @@
  * another way is words: the name, the agent's own words, the status pill, the
  * one thing the page wants from you, and the reply box. Everything else is an
  * icon (whose words are its tooltip and its accessible name, `task-bits`), a
- * position, or one click down. The page draws its own header inside the
- * scroll column: a back link to Tasks (beside the shell's nav trigger, which
- * below `md` is the only door to the sidebar, TASK-404; that row, with the
- * actions, stays at the top of a long page below `md`), the name as the H1
- * with the task's pill (`taskGroup`, the list's own grouping; "Scheduled" or
- * "Paused" for a Repeat job), a row of meta chips (the agent, the kind, how
- * often it checks in, a get-done task's finish date), and the actions on the
- * right. Under the header sits at most one banner, the page's question: a Done
- * task's Done line, else the agent's claim that it's finished, else a missed
- * check-in, else the agent's ask with the reply box inside it. Then two
+ * position, or one click down. The page is a `DetailPage`, whose header holds
+ * a back link to Tasks, the shell's nav trigger below `md` (the only door to
+ * the sidebar there, TASK-404), the name as the H1 with the task's pill
+ * (`taskGroup`, the list's own grouping; "Scheduled" or "Paused" for a Repeat
+ * job), and the actions. The body opens with a row of meta chips (the agent,
+ * the kind, how often it checks in, a get-done task's finish date), then at
+ * most one banner, the page's question: a Done task's Done line, else the
+ * agent's claim that it's finished, else a missed check-in, else the agent's
+ * ask with the reply box inside it. On a phone the header scrolls away with
+ * the page. Then two
  * columns (one below `lg`): the latest update and the check-ins on the left;
  * a get-done task's steps and the About list on the right (on a phone the
  * steps come straight after the latest update, which is also their DOM
@@ -121,9 +121,10 @@
  * answer, a refusal included, ends the request.
  *
  * WHAT IS SAID OUT LOUD, AND BY WHOM: each outcome once (TASK-651). The
- * page's lines are said by one polite live region in the header that is
- * mounted with the task, not inserted with its sentence (a region created and
- * filled together is the announcement screen readers drop most often). After
+ * page's lines are said by one polite live region at the top of the body that
+ * is mounted with the page, before the task arrives, not inserted with its
+ * sentence (a region created and filled together is the announcement screen
+ * readers drop most often). After
  * Check now or a reply starts a check-in it says "Checking in now…" while the
  * page reads the task again every 10 seconds (`useTaskPoll`, TASK-931), then
  * "{agent} finished checking in." when that check-in's update arrives, or "The
@@ -167,7 +168,6 @@ import {
 import {
   ArrowUpRight,
   Check,
-  ChevronLeft,
   Clock,
   Copy,
   FileText,
@@ -184,13 +184,13 @@ import {
   Target,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Avatar, Button as AxButton, Card, CustomSection, formatTimestamp, Grid, Heading, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, StatusBadge, StatusMark, Text, Timestamp } from '@project-ax/ui';
+import { AsyncState, Avatar, Button as AxButton, Card, CustomSection, DetailPage, formatTimestamp, Grid, Heading, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Stack, StatusBadge, StatusMark, Text, Timestamp } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { TaskReadingBlock } from '@/composites/TaskReadingBlock';
 import { RESOLUTION_FOCUS_RING, takeResolutionFocus } from '@/lib/consent-focus';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
 import { readNoticeTone, registerNoticeTone, type AlertRegister } from '@/lib/read-register';
-import { routeLinkProps } from '@/lib/route-link';
+import { linkOf, routeLinkProps } from '@/lib/route-link';
 import { routineApi, RoutineApiError } from '@/lib/routines';
 import { taskGroup, TASK_GROUP_LABELS, type TaskGroup } from '@/lib/task-groups';
 import { TASK_KIND_LABELS } from '@/lib/task-kinds';
@@ -265,7 +265,7 @@ const NOT_THEIRS = 'You can’t change this task any more.';
 const PAUSED_NOTE = 'Paused. It won’t check in until you resume it.';
 
 /**
- * Why a button is disabled, one line under the header, or null when nothing
+ * Why a button is disabled, one line under the meta chips, or null when nothing
  * is. For a task's owner `fire` and `stop` are both true or both false (both
  * need to manage the agent's tasks), so a few lines cover every state. A task
  * the host paused after missed check-ins says so first (TASK-930); resuming it
@@ -519,7 +519,6 @@ function useFocusAfterPress(
 export function TaskPage({
   agentId,
   routineId,
-  leading,
   onNavigate,
   onDuplicated,
   onTaskWriteSucceeded,
@@ -528,8 +527,6 @@ export function TaskPage({
 }: {
   agentId: string;
   routineId: string;
-  /** The shell's nav trigger below `md` (TASK-404), drawn before the back link. */
-  leading?: ReactNode;
   onNavigate: (route: WorkspaceRoute) => void;
   /** The copy Duplicate made (same agent): the shell opens it. */
   onDuplicated: (routineId: string) => void;
@@ -588,7 +585,7 @@ export function TaskPage({
 
   // Not yet and Reopen share one box under the banner (see FINISHING A TASK).
   const boxId = useId();
-  const tasksLinkRef = useRef<HTMLAnchorElement>(null);
+  const tasksLinkRef = useRef<HTMLElement>(null);
   const [inPlace, setInPlace] = useState<InPlaceBox | null>(null);
   const toggleBox = (mode: InPlaceBox['mode']) =>
     setInPlace((cur) =>
@@ -683,165 +680,136 @@ export function TaskPage({
           }}
         />
       )}
-      <div className="flex-1 overflow-y-auto">
-        {/*
-          In the DOM in the order a phone shows it: the back link and the actions (one row that
-          stays at the top below `md`, so the shell's nav trigger, the way back and the actions are
-          always in reach on a long page: it's a child of this tall column, since a sticky element
-          only sticks inside its parent), then the title, which scrolls away, then everything
-          else. From `md` the column is a grid, that row's wrapper steps aside (`md:contents`), and
-          the actions sit beside the title.
-        */}
-        <div className="mx-auto flex w-full max-w-[1000px] flex-col gap-4 px-4 pb-8 pt-3 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:gap-x-4 md:gap-y-2 md:px-6 md:pt-5">
-          <div className="sticky top-0 z-10 -mx-4 -mt-3 flex items-center gap-1 bg-background px-4 pb-1.5 pt-3 md:contents">
-            <div className="flex items-center gap-1 md:col-span-2 md:row-start-1">
-              {leading}
-              <a
-                ref={tasksLinkRef}
-                {...routeLinkProps({ kind: 'tasks' }, onNavigate)}
-                className={cn(
-                  '-ml-1 inline-flex items-center gap-0.5 rounded-sm px-1 py-0.5 text-[13px] text-muted-foreground hover:text-foreground',
-                  RESOLUTION_FOCUS_RING,
-                )}
-              >
-                <ChevronLeft aria-hidden="true" className="size-3.5" />
-                Tasks
-              </a>
-            </div>
+      <DetailPage
+        title={detail?.name ?? 'Task'}
+        back={{ label: 'Tasks', ...linkOf(routeLinkProps({ kind: 'tasks' }, onNavigate)) }}
+        backRef={tasksLinkRef}
+        status={detail !== null ? <StatusPill {...pillOf(detail)} /> : undefined}
+        actions={
+          detail !== null ? (
+            <TaskActions
+              detail={detail}
+              busy={busy}
+              acting={acting}
+              noteId={noteId}
+              refs={headerRefs}
+              onPress={onPress}
+              boxId={boxId}
+              reopenOpen={inPlace?.mode === 'reopen' && inPlace.open}
+              onReopen={() => toggleBox('reopen')}
+              onEdit={() => setEditing(true)}
+              onDelete={() => setDeleting(true)}
+            />
+          ) : undefined
+        }
+      >
+        <Stack gap="sm">
+          {detail !== null && (
+            <MetaRow
+              detail={detail}
+              agentId={agentId}
+              routineId={routineId}
+              now={now}
+              onFinishBySaved={onFinishBySaved}
+            />
+          )}
+          {note !== null && (
+            <p
+              ref={noteRef}
+              id={noteId}
+              tabIndex={-1}
+              className={cn(
+                'self-start rounded-sm text-[13px] text-muted-foreground',
+                RESOLUTION_FOCUS_RING,
+                note === PAUSED_NOTE && 'sr-only focus:not-sr-only',
+              )}
+            >
+              {note}
+            </p>
+          )}
+          {/* Mounted with the page, before the task arrives. Empty, and taking no room, until a check-in has something to say. */}
+          <p role="status" className="text-[13px] empty:-mt-2">
             {detail !== null && (
-              <div className="ml-auto flex shrink-0 items-center gap-2 md:col-start-2 md:row-start-2 md:self-start">
-                <TaskActions
-                  detail={detail}
-                  busy={busy}
-                  acting={acting}
-                  noteId={noteId}
-                  refs={headerRefs}
-                  onPress={onPress}
-                  boxId={boxId}
-                  reopenOpen={inPlace?.mode === 'reopen' && inPlace.open}
-                  onReopen={() => toggleBox('reopen')}
-                  onEdit={() => setEditing(true)}
-                  onDelete={() => setDeleting(true)}
-                />
-              </div>
+              <PollLine poll={poll} agentName={detail.agentName} repeat={detail.kind === 'repeat'} />
             )}
-          </div>
-          <header className="flex min-w-0 flex-col gap-2 md:col-start-1 md:row-start-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-              <h1 className="min-w-0 break-words text-[24px] font-semibold leading-tight tracking-[-0.01em]">
-                {detail?.name ?? 'Task'}
-              </h1>
-              {detail !== null && <StatusPill {...pillOf(detail)} />}
-            </div>
-            <Stack gap="sm">
-              {detail !== null && (
-                <MetaRow
-                  detail={detail}
+          </p>
+        </Stack>
+        <Stack gap="lg">
+          {state.kind === 'loading' && (
+            <AsyncState status="loading" skeleton="block" loadingLabel="Loading task" />
+          )}
+          {state.kind === 'failed' && (
+            <AsyncState
+              status="error"
+              skeleton="block"
+              loadingLabel="Loading task"
+              error={{
+                message: LOAD_COPY[state.error],
+                tone: readNoticeTone(state.error),
+                ...(state.error === 'failed' ? { onRetry: refresh } : {}),
+              }}
+            />
+          )}
+          {state.kind === 'ready' && (
+            <>
+              <PageAlerts
+                refreshFailed={state.refreshFailed}
+                refreshing={state.refreshing}
+                onRefresh={refresh}
+                copyLine={copyLine && !state.detail.enabled && state.detail.permissions.edit}
+                notice={notice}
+                onEdit={() => setEditing(true)}
+              />
+              {state.detail.kind === 'repeat' ? (
+                <Columns
+                  main={
+                    <RepeatTaskBody
+                      detail={state.detail}
+                      agentId={agentId}
+                      routineId={routineId}
+                      onNavigate={onNavigate}
+                      quiet={poll.phase === 'checking'}
+                    />
+                  }
+                  side={
+                    <AboutList
+                      detail={state.detail}
+                      agentId={agentId}
+                      routineId={routineId}
+                      onEdit={() => setEditing(true)}
+                      onNavigate={onNavigate}
+                      onRefresh={refresh}
+                    />
+                  }
+                />
+              ) : (
+                <TaskBody
                   agentId={agentId}
                   routineId={routineId}
+                  detail={state.detail}
                   now={now}
-                  onFinishBySaved={onFinishBySaved}
-                />
-              )}
-              {note !== null && (
-                <p
-                  ref={noteRef}
-                  id={noteId}
-                  tabIndex={-1}
-                  className={cn(
-                    'self-start rounded-sm text-[13px] text-muted-foreground',
-                    RESOLUTION_FOCUS_RING,
-                    note === PAUSED_NOTE && 'sr-only focus:not-sr-only',
-                  )}
-                >
-                  {note}
-                </p>
-              )}
-              {/* Empty, and taking no room, until a check-in has something to say. */}
-              <p role="status" className="text-[13px] empty:-mt-2">
-                {detail !== null && (
-                  <PollLine poll={poll} agentName={detail.agentName} repeat={detail.kind === 'repeat'} />
-                )}
-              </p>
-            </Stack>
-          </header>
-          <div className="flex min-w-0 flex-col gap-4 md:col-span-2 md:row-start-3 md:mt-2">
-            {state.kind === 'loading' && (
-              <AsyncState status="loading" skeleton="block" loadingLabel="Loading task" />
-            )}
-            {state.kind === 'failed' && (
-              <AsyncState
-                status="error"
-                skeleton="block"
-                loadingLabel="Loading task"
-                error={{
-                  message: LOAD_COPY[state.error],
-                  tone: readNoticeTone(state.error),
-                  ...(state.error === 'failed' ? { onRetry: refresh } : {}),
-                }}
-              />
-            )}
-            {state.kind === 'ready' && (
-              <>
-                <PageAlerts
-                  refreshFailed={state.refreshFailed}
+                  busy={busy}
                   refreshing={state.refreshing}
+                  refreshFailed={state.refreshFailed}
+                  poll={poll}
+                  boxId={boxId}
+                  inPlace={inPlace}
+                  onNotYet={() => toggleBox('not-yet')}
                   onRefresh={refresh}
-                  copyLine={copyLine && !state.detail.enabled && state.detail.permissions.edit}
-                  notice={notice}
+                  onPress={onPress}
+                  onReplySent={onReplySent}
+                  onReplySendStart={onReplySendStart}
+                  onTaskWriteSucceeded={onTaskWriteSucceeded}
+                  onStepsChanged={replaceSteps}
+                  onNavigate={onNavigate}
                   onEdit={() => setEditing(true)}
+                  replyFocus={replyFocus}
                 />
-                {state.detail.kind === 'repeat' ? (
-                  <Columns
-                    main={
-                      <RepeatTaskBody
-                        detail={state.detail}
-                        agentId={agentId}
-                        routineId={routineId}
-                        onNavigate={onNavigate}
-                        quiet={poll.phase === 'checking'}
-                      />
-                    }
-                    side={
-                      <AboutList
-                        detail={state.detail}
-                        agentId={agentId}
-                        routineId={routineId}
-                        onEdit={() => setEditing(true)}
-                        onNavigate={onNavigate}
-                        onRefresh={refresh}
-                      />
-                    }
-                  />
-                ) : (
-                  <TaskBody
-                    agentId={agentId}
-                    routineId={routineId}
-                    detail={state.detail}
-                    now={now}
-                    busy={busy}
-                    refreshing={state.refreshing}
-                    refreshFailed={state.refreshFailed}
-                    poll={poll}
-                    boxId={boxId}
-                    inPlace={inPlace}
-                    onNotYet={() => toggleBox('not-yet')}
-                    onRefresh={refresh}
-                    onPress={onPress}
-                    onReplySent={onReplySent}
-                    onReplySendStart={onReplySendStart}
-                    onTaskWriteSucceeded={onTaskWriteSucceeded}
-                    onStepsChanged={replaceSteps}
-                    onNavigate={onNavigate}
-                    onEdit={() => setEditing(true)}
-                    replyFocus={replyFocus}
-                  />
-                )}
-              </>
-            )}
-          </div>
-        </div>
-      </div>
+              )}
+            </>
+          )}
+        </Stack>
+      </DetailPage>
     </>
   );
 }
@@ -1330,33 +1298,37 @@ function TaskBody({
         is taller than the steps does About wait for it.
       */}
       <Grid columns={{ base: 1, lg: 2 }}>
+        {/*
+          One card, up to three regions in it, each an h2: the latest update, the reading and, on a
+          Done task, every check-in. So the latest update's Section sits inside the card, not around it.
+        */}
         <Card>
           <Stack gap="md">
-          <LatestUpdate
-            detail={detail}
-            now={now}
-            agentId={agentId}
-            routineId={routineId}
-            onNavigate={onNavigate}
-            onReply={() => replyRef.current?.focus()}
-            missLine={banner === 'claim' && detail.noRecentUpdate !== null ? missFix : null}
-          />
-          {/* Under a missed check-in too: its card still shows the last update this reading came with. */}
-          <CustomSection reason="No pattern shows an agent-reported number with its trend line.">
-            <TaskReadingBlock agentName={agentName} task={detail.task} updates={detail.updates} />
-          </CustomSection>
-          {done && (
-            <TaskUpdates
-              updates={detail.updates}
-              replies={detail.replies}
+            <LatestUpdate
+              detail={detail}
               now={now}
               agentId={agentId}
               routineId={routineId}
               onNavigate={onNavigate}
-              collapsed
+              onReply={() => replyRef.current?.focus()}
+              missLine={banner === 'claim' && detail.noRecentUpdate !== null ? missFix : null}
             />
-          )}
-        </Stack>
+            {/* Under a missed check-in too: its card still shows the last update this reading came with. */}
+            <CustomSection reason="No pattern shows an agent-reported number with its trend line.">
+              <TaskReadingBlock agentName={agentName} task={detail.task} updates={detail.updates} />
+            </CustomSection>
+            {done && (
+              <TaskUpdates
+                updates={detail.updates}
+                replies={detail.replies}
+                now={now}
+                agentId={agentId}
+                routineId={routineId}
+                onNavigate={onNavigate}
+                collapsed
+              />
+            )}
+          </Stack>
         </Card>
         {detail.kind === 'get-done' && (
           <TaskSteps
@@ -1384,18 +1356,18 @@ function TaskBody({
         {checkInsCard && (
           <Card>
             <Stack gap="md">
-            <TaskUpdates
-              updates={detail.updates}
-              replies={detail.replies}
-              now={now}
-              agentId={agentId}
-              routineId={routineId}
-              onNavigate={onNavigate}
-              latest={detail.task}
-              shown={3}
-            />
-            {banner !== 'ask' && replyBox}
-          </Stack>
+              <TaskUpdates
+                updates={detail.updates}
+                replies={detail.replies}
+                now={now}
+                agentId={agentId}
+                routineId={routineId}
+                onNavigate={onNavigate}
+                latest={detail.task}
+                shown={3}
+              />
+              {banner !== 'ask' && replyBox}
+            </Stack>
           </Card>
         )}
         <AboutList
@@ -1487,7 +1459,6 @@ function LatestUpdate({
   /** A miss the banner can't hold (a claim took it). */
   missLine: ReactNode;
 }) {
-  const headingId = useId();
   const { task, enabled, agentName } = detail;
   const done = detail.doneAt !== null;
   const fromCheckIn = latestUpdateCheckIn(task, detail.updates);
@@ -1496,50 +1467,49 @@ function LatestUpdate({
     enabled && detail.nextCheckAt !== null ? momentWords(detail.nextCheckAt, now) : null;
   const banner = bannerOf(detail);
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-2">
-      <Heading id={headingId} visuallyHidden>
-        Latest update
-      </Heading>
-      {missLine !== null && <div className="text-muted-foreground">{missLine}</div>}
-      {task === null ? (
-        <p className="flex items-center gap-2 text-[14px] text-muted-foreground">
-          <StatusMark tone="neutral" />
-          <span>{next === null || done ? 'No update yet.' : `No update yet. It’ll check in ${next}.`}</span>
-        </p>
-      ) : (
-        <div className="flex items-start gap-3">
-          <p
-            className={cn(
-              'min-w-0 flex-1 whitespace-pre-wrap break-words text-[15px] leading-6',
-              // Quote marks are for the agent's words; "It left an update we can't show." is ours.
-              cantShow ? 'text-muted-foreground' : "before:content-['“'] after:content-['”']",
-            )}
-          >
-            {cantShow ? CANT_SHOW : task.update}
+    <Section title="Latest update" titleHidden>
+      <Stack gap="sm">
+        {missLine !== null && <div className="text-muted-foreground">{missLine}</div>}
+        {task === null ? (
+          <p className="flex items-center gap-2 text-[14px] text-muted-foreground">
+            <StatusMark tone="neutral" />
+            <span>{next === null || done ? 'No update yet.' : `No update yet. It’ll check in ${next}.`}</span>
           </p>
-          <WhenLine
-            at={task.reportedAt}
-            now={now}
-            full={done ? `Last update ${momentWords(task.reportedAt, now) ?? ''}`.trim() : checkedSentence('Checked', task.reportedAt, enabled, next, now)}
-          />
-          {fromCheckIn === null ? null : (
-            <IconLink
-              icon={ArrowUpRight}
-              label="See what it did"
-              {...routeLinkProps({ kind: 'task-checkin', agentId, routineId, conversationId: fromCheckIn }, onNavigate)}
+        ) : (
+          <div className="flex items-start gap-3">
+            <p
+              className={cn(
+                'min-w-0 flex-1 whitespace-pre-wrap break-words text-[15px] leading-6',
+                // Quote marks are for the agent's words; "It left an update we can't show." is ours.
+                cantShow ? 'text-muted-foreground' : "before:content-['“'] after:content-['”']",
+              )}
+            >
+              {cantShow ? CANT_SHOW : task.update}
+            </p>
+            <WhenLine
+              at={task.reportedAt}
+              now={now}
+              full={done ? `Last update ${momentWords(task.reportedAt, now) ?? ''}`.trim() : checkedSentence('Checked', task.reportedAt, enabled, next, now)}
             />
-          )}
-        </div>
-      )}
-      {task?.ask != null && banner !== 'ask' && !done && (
-        <div className="flex items-start gap-2">
-          <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] leading-6 text-muted-foreground">
-            {`${agentName} asks: ${task.ask}`}
-          </p>
-          <IconButton icon={MessageSquare} label="Reply" intent="quiet" size="sm" onClick={onReply} />
-        </div>
-      )}
-    </section>
+            {fromCheckIn === null ? null : (
+              <IconLink
+                icon={ArrowUpRight}
+                label="See what it did"
+                {...routeLinkProps({ kind: 'task-checkin', agentId, routineId, conversationId: fromCheckIn }, onNavigate)}
+              />
+            )}
+          </div>
+        )}
+        {task?.ask != null && banner !== 'ask' && !done && (
+          <div className="flex items-start gap-2">
+            <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] leading-6 text-muted-foreground">
+              {`${agentName} asks: ${task.ask}`}
+            </p>
+            <IconButton icon={MessageSquare} label="Reply" intent="quiet" size="sm" onClick={onReply} />
+          </div>
+        )}
+      </Stack>
+    </Section>
   );
 }
 
@@ -1672,11 +1642,11 @@ function ClaimBanner({ detail, finish, unticked }: { detail: TaskDetail; finish:
           <span className="shrink-0">
             <Avatar name={agentName} size="sm" />
           </span>
-          <h2 id={headingId} className="min-w-0 break-words text-[15px] font-medium">
+          <Heading id={headingId} role="subheading">
             {detail.noRecentUpdate !== null
               ? `${agentName} said it thinks this is done.`
               : `${agentName} thinks this is done.`}
-          </h2>
+          </Heading>
         </div>
         <MarkDoneControls
           variant="claim"
@@ -1727,7 +1697,6 @@ function AboutList({
   onNavigate: (route: WorkspaceRoute) => void;
   onRefresh: () => void;
 }) {
-  const headingId = useId();
   const { agentName, brief, permissions } = detail;
   const repeat = detail.kind === 'repeat';
   const appOn = detail.appUpdates !== undefined || detail.repeat?.appUpdates === true;
@@ -1741,11 +1710,8 @@ function AboutList({
   const text = 'whitespace-pre-wrap break-words text-[13px] leading-relaxed';
   const settingsLink = routeLinkProps({ kind: 'agent-settings', id: agentId, section: 'routines' }, onNavigate);
   return (
-    <Card flush>
-      <section aria-labelledby={headingId} className="p-1.5">
-        <Heading id={headingId} visuallyHidden>
-          About this task
-        </Heading>
+    <Section title="About this task" titleHidden>
+      <Card flush>
         <List label="About this task">
           {!repeat &&
             (brief.goodWhen !== null ? (
@@ -1859,8 +1825,8 @@ function AboutList({
             onNavigate={settingsLink.onClick}
           />
         </List>
-      </section>
-    </Card>
+      </Card>
+    </Section>
   );
 }
 

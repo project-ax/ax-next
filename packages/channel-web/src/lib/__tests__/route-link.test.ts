@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type React from 'react';
-import { routeLinkProps } from '../route-link.js';
+import { linkOf, routeLinkProps } from '../route-link.js';
 import type { WorkspaceRoute } from '../workspace-route.js';
 
 const route: WorkspaceRoute = { kind: 'tasks' };
@@ -55,5 +55,13 @@ describe('routeLinkProps', () => {
     const { event } = click({ defaultPrevented: true });
     routeLinkProps(route, onNavigate).onClick(event);
     expect(onNavigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('linkOf', () => {
+  it('is the same link in a package link’s terms: its plain-click handler is `onNavigate`', () => {
+    const onNavigate = vi.fn();
+    const props = routeLinkProps(route, onNavigate);
+    expect(linkOf(props)).toEqual({ href: '/workspace/tasks', onNavigate: props.onClick });
   });
 });

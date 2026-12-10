@@ -832,7 +832,7 @@
       "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
       "count": 2
@@ -940,13 +940,13 @@
   },
   "packages/channel-web/src/components/workspace/TaskPage.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 18
+      "count": 14
     },
     "ax-ui/no-classname": {
-      "count": 40
+      "count": 27
     },
     "ax-ui/no-raw-elements": {
-      "count": 39
+      "count": 31
     }
   },
   "packages/channel-web/src/components/workspace/TaskReplyBox.tsx": {
@@ -962,21 +962,18 @@
   },
   "packages/channel-web/src/components/workspace/TaskSteps.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 4
+      "count": 3
     },
     "ax-ui/no-classname": {
-      "count": 11
+      "count": 8
     },
     "ax-ui/no-raw-elements": {
-      "count": 11
+      "count": 9
     }
   },
   "packages/channel-web/src/components/workspace/TaskUpdates.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 2
-    },
-    "ax-ui/no-classname": {
-      "count": 1
     },
     "ax-ui/no-raw-elements": {
       "count": 2

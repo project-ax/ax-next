@@ -1050,7 +1050,6 @@ function Inner({
           key={JSON.stringify([route.agentId, route.routineId])}
           agentId={route.agentId}
           routineId={route.routineId}
-          leading={navTrigger}
           onNavigate={navigate}
           onTaskWriteSucceeded={taskRead.reload}
           justCopied={freshCopy === JSON.stringify([route.agentId, route.routineId])}
