@@ -226,6 +226,8 @@ describe('the step panel', () => {
     const title = panelOf(container).querySelector('button')!;
     expect(title.textContent).toBe('Ran 3 commands');
     expect(title.querySelector('[data-tone]')).toBeNull();
+    // No icon of any kind for it either: with no hold and no published file, the chevron is the title's only icon.
+    expect(title.querySelectorAll('svg')).toHaveLength(1);
   });
 
   it('sits ABOVE the reply, and the reply\'s artifact sits below both', () => {
@@ -461,11 +463,17 @@ describe('the step panel', () => {
     const { container } = renderThread([
       steps({
         stepsLabel: '1 step, 1 in progress',
-        steps: [{ text: 'Bash: pnpm build — in progress', status: 'running' }],
+        steps: [
+          { text: 'Read README.md', status: 'done' },
+          { text: 'Bash: pnpm build — in progress', status: 'running' },
+        ],
       }),
     ]);
     const live = rowFor(container, 'pnpm build');
     expect(live.querySelector('svg')).toBeNull();
+    // The same words, in the same tone, as a finished step: running isn't a state to call out.
+    const words = (text: string): string => within(panelOf(container)).getByText(text).className;
+    expect(words('Bash: pnpm build — in progress')).toBe(words('Read README.md'));
   });
 
   it('draws hostile step text, details and summaries as text, and builds no attribute from them', () => {
