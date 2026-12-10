@@ -67,7 +67,7 @@ describe('DefaultRoutinesSection', () => {
       expect(screen.getByText('hourly-poll')).toBeTruthy();
     });
 
-    expect(within(screen.getByRole('table', { name: 'Default Routines' })).getAllByRole('row').slice(1)).toHaveLength(2);
+    expect(within(screen.getByRole('table', { name: 'Default routines' })).getAllByRole('row').slice(1)).toHaveLength(2);
     expect(screen.getByText('Daily check-in.')).toBeTruthy();
     expect(screen.getByText('Hourly poll.')).toBeTruthy();
     expect(screen.getByText('interval 1d')).toBeTruthy();

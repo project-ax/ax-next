@@ -86,45 +86,12 @@
       "count": 6
     }
   },
-  "packages/channel-web/src/components/admin/AdminPane.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
-  "packages/channel-web/src/components/admin/AdminPaneHeader.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
-    "ax-ui/no-classname": {
-      "count": 3
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
-  "packages/channel-web/src/components/admin/AdminShell.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/admin/AgentForm.tsx": {
-    "ax-ui/no-arbitrary-values": {
+    "ax-ui/no-classname": {
       "count": 1
     },
-    "ax-ui/no-classname": {
-      "count": 5
-    },
     "ax-ui/no-raw-elements": {
-      "count": 5
+      "count": 1
     }
   },
   "packages/channel-web/src/components/admin/AgentToolPicker.tsx": {
@@ -140,10 +107,10 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 3
     }
   },
   "packages/channel-web/src/components/admin/AuthoredSkillsSection.tsx": {
@@ -159,10 +126,10 @@
       "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 9
+      "count": 7
     },
     "ax-ui/no-raw-elements": {
-      "count": 9
+      "count": 7
     }
   },
   "packages/channel-web/src/components/admin/BundleDiffView.tsx": {
@@ -191,29 +158,18 @@
   },
   "packages/channel-web/src/components/admin/ModelConfigTab.tsx": {
     "ax-ui/no-classname": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/admin/ModelsTab.tsx": {
-    "ax-ui/no-arbitrary-values": {
+    "ax-ui/no-classname": {
       "count": 2
     },
-    "ax-ui/no-classname": {
-      "count": 4
-    },
     "ax-ui/no-raw-elements": {
-      "count": 4
-    }
-  },
-  "packages/channel-web/src/components/admin/ProvidersPanel.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
+      "count": 2
     }
   },
   "packages/channel-web/src/components/admin/RoleCard.tsx": {
@@ -261,37 +217,26 @@
   },
   "packages/channel-web/src/components/admin/SlackTab.tsx": {
     "ax-ui/no-classname": {
-      "count": 7
+      "count": 6
     },
     "ax-ui/no-raw-elements": {
-      "count": 15
+      "count": 14
     }
   },
   "packages/channel-web/src/components/admin/StorageTab.tsx": {
     "ax-ui/no-classname": {
-      "count": 4
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
-    }
-  },
-  "packages/channel-web/src/components/admin/TeamList.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/admin/UsageTab.tsx": {
-    "ax-ui/no-arbitrary-values": {
+    "ax-ui/no-classname": {
       "count": 1
     },
-    "ax-ui/no-classname": {
-      "count": 3
-    },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 4
     }
   },
   "packages/channel-web/src/components/credentials/ConnectorAccessNotice.tsx": {
@@ -407,14 +352,6 @@
       "count": 1
     }
   },
-  "packages/channel-web/src/components/settings/AllowedSitesPanel.tsx": {
-    "ax-ui/no-classname": {
-      "count": 3
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 3
-    }
-  },
   "packages/channel-web/src/components/settings/AwaitingReviewSection.tsx": {
     "ax-ui/no-classname": {
       "count": 2
@@ -446,10 +383,10 @@
   },
   "packages/channel-web/src/components/settings/ConnectorsTab.tsx": {
     "ax-ui/no-classname": {
-      "count": 5
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 5
+      "count": 4
     }
   },
   "packages/channel-web/src/components/settings/DirectoryListingRow.tsx": {
@@ -473,10 +410,10 @@
   },
   "packages/channel-web/src/components/settings/RememberedSitesPanel.tsx": {
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 1
     }
   },
   "packages/channel-web/src/components/settings/RemoteMcpConnectorForm.tsx": {
@@ -500,21 +437,13 @@
   },
   "packages/channel-web/src/components/settings/SettingsLayout.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 3
-    }
-  },
-  "packages/channel-web/src/components/settings/SitesTab.tsx": {
     "ax-ui/no-classname": {
       "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 1
+      "count": 2
     }
   },
   "packages/channel-web/src/components/settings/SkillForm.tsx": {
@@ -538,15 +467,7 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 7
-    },
-    "ax-ui/no-raw-elements": {
       "count": 4
-    }
-  },
-  "packages/channel-web/src/components/settings/SkillsTab.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
     },
     "ax-ui/no-raw-elements": {
       "count": 1
@@ -1080,13 +1001,13 @@
   },
   "packages/channel-web/src/components/workspace/TasksPage.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 7
+      "count": 3
     },
     "ax-ui/no-classname": {
-      "count": 11
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 16
+      "count": 9
     }
   },
   "packages/channel-web/src/components/workspace/TodayTaskGroup.tsx": {

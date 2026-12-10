@@ -9,6 +9,7 @@ import {
 } from '@testing-library/react';
 import { AgentForm } from '../AgentForm';
 import type { AdminAgent } from '@/lib/admin';
+import { headingOutline, headingOutlineProblems } from '@/test-utils/heading-outline';
 
 // Mock the wire clients at the lib boundary — no network.
 vi.mock('@/lib/admin', () => ({
@@ -191,6 +192,17 @@ describe('AgentForm — styled delete confirm', () => {
     });
   });
 
+  it('after an agent is deleted, focus lands on New agent', async () => {
+    render(<AgentForm isAdmin />);
+    await screen.findByText('Research Bot');
+    mockList.mockResolvedValue([]);
+    openAgentDetails();
+    fireEvent.click(screen.getByRole('button', { name: 'delete' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete agent' }));
+    await screen.findByText('No agents yet.');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New agent' })));
+  });
+
   it('cancel path → dialog closes and deleteAgent is NOT called', async () => {
     render(<AgentForm isAdmin />);
     await waitFor(() => {
@@ -210,6 +222,53 @@ describe('AgentForm — styled delete confirm', () => {
       expect(screen.queryByText('Delete agent?')).toBeNull();
     });
     expect(mockDelete).not.toHaveBeenCalled();
+  });
+});
+
+/*
+  THE EDIT SCREEN IS IN PLACE OF THE LIST (S5b, option A). The page keeps its
+  title; the screen's own title is a section under it, with its Back beside it.
+*/
+describe('AgentForm — the page and its edit screen', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(listAgentModelOptions).mockResolvedValue({ models: MODEL_OPTIONS, defaultModel: 'anthropic/claude-sonnet-4-6' });
+    vi.mocked(listTeams).mockResolvedValue([]);
+    vi.mocked(getAgentIdentity).mockResolvedValue({ identity: '', soul: '' });
+    mockList.mockResolvedValue([AGENT]);
+  });
+
+  it('the list is a page: h1 Agents, with New agent as its primary action', async () => {
+    render(<AgentForm isAdmin />);
+    await screen.findByText('Research Bot');
+    expect(headingOutline()).toEqual(['h1: Agents']);
+    const header = screen.getByRole('heading', { level: 1, name: 'Agents' }).closest('header')!;
+    expect(within(header).getByRole('button', { name: 'New agent' })).toBeInTheDocument();
+  });
+
+  it('the edit screen keeps the page title: h1 Agents, h2 Edit {name}; Back returns to the list', async () => {
+    render(<AgentForm isAdmin />);
+    await screen.findByText('Research Bot');
+    openAgentDetails();
+    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await screen.findByRole('heading', { level: 2, name: 'Edit Research Bot' });
+    expect(headingOutline()).toEqual(['h1: Agents', 'h2: Edit Research Bot']);
+    expect(headingOutlineProblems()).toEqual([]);
+    // The page's actions belong to the list.
+    expect(screen.queryByRole('button', { name: 'New agent' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByRole('list', { name: 'Agents' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Edit Research Bot' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'New agent' })).toBeInTheDocument();
+  });
+
+  it('a new agent’s screen is titled New agent under the page title', async () => {
+    render(<AgentForm isAdmin />);
+    await screen.findByText('Research Bot');
+    fireEvent.click(screen.getByRole('button', { name: 'New agent' }));
+    await screen.findByRole('heading', { level: 2, name: 'New agent' });
+    expect(headingOutline()).toEqual(['h1: Agents', 'h2: New agent']);
   });
 });
 

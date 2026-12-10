@@ -595,6 +595,20 @@ describe('ConnectorsTab', () => {
     );
   });
 
+  // S5b Review Focus 3: the deleted row took its opener with it, so focus parks on the page's primary action.
+  it('after a connector is deleted, focus lands on New connector', async () => {
+    vi.spyOn(connectorsLib, 'deleteConnector').mockResolvedValue();
+    render(<ConnectorsTab />);
+    await screen.findByText('My Notion');
+    vi.mocked(connectorsLib.listConnectors).mockResolvedValue([SHARED_CONN]);
+    fireEvent.click(within(tileOf('My Notion')).getByRole('button'));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^delete$/i }));
+    await screen.findByText(/delete connector\?/i);
+    fireEvent.click(screen.getAllByRole('button', { name: /^delete$/i }).at(-1)!);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'My Notion' })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New connector' })));
+  });
+
   it('a delete that lost the race to another admin says so plainly and reloads the list', async () => {
     vi.spyOn(connectorsLib, 'deleteConnector').mockRejectedValue(
       new Error(connectorsLib.CONNECTOR_GONE),
@@ -708,29 +722,26 @@ describe('ConnectorsTab', () => {
   /*
     THE TAB'S HEADING LEVELS (TASK-446).
 
-    A FRAGMENT, so the expected top level is 2, not 1: this body renders inside
-    `AdminPane`, under the pane title's `h1` ("Connectors"). It used to open at
-    `h3` with `h4` shelves under it, which — with no `h1` above it anywhere in
-    the shell — meant the tab's outline began two levels down from a heading
-    that did not exist.
-
-    The `h2` is the tab's one top-level section (the two site sections that
-    used to follow it moved to Settings › Sites in slice 2a); the `h3` is the
-    Awaiting approval shelf inside it. The connector list itself
-    is one flat list with no shelf headings (no Connected / Available split). Asserting the exact
-    list, not just "no skipped levels", is what stops the levels being fixed by
-    deleting a section heading.
+    The tab renders its own page (S5b), so it owns the `h1` ("Connectors") and
+    its Awaiting approval shelf is the `h2` under it. It used to open at `h3`
+    with `h4` shelves under it, which — with no `h1` above it anywhere in the
+    shell — meant the tab's outline began two levels down from a heading that
+    did not exist. The connector list itself is one flat list with no shelf
+    headings (no Connected / Available split). Asserting the exact list, not
+    just "no skipped levels", is what stops the levels being fixed by deleting
+    a section heading.
   */
-  it('opens at h2 and steps down one level to the Awaiting approval shelf', async () => {
+  it('opens at its h1 and steps down one level to the Awaiting approval shelf', async () => {
     vi.spyOn(connectorsLib, 'listAuthoredProposals').mockResolvedValue([
       REQUEST_LINEAR,
     ]);
     render(<ConnectorsTab />);
     await screen.findByText('My Notion');
 
-    expect(headingOutlineProblems(document.body, 2)).toEqual([]);
+    expect(headingOutlineProblems()).toEqual([]);
     expect(headingOutline()).toEqual([
-            'h2: Awaiting approval (1)',
+      'h1: Connectors',
+      'h2: Awaiting approval (1)',
     ]);
   });
 
@@ -798,6 +809,16 @@ describe('ConnectorsTab', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Back to connectors' }));
       expect(await screen.findByRole('button', { name: 'My Notion' })).toBeInTheDocument();
       expect(screen.queryByRole('heading', { name: 'Find a connector' })).toBeNull();
+    });
+
+    // The directory is a screen in place of the list: the page keeps its title, and the screen's is a section under it.
+    it('keeps the page title over the directory: h1 Connectors, h2 Find a connector', async () => {
+      render(<ConnectorsTab />);
+      await screen.findByRole('button', { name: 'My Notion' });
+      fireEvent.click(await screen.findByRole('button', FIND));
+      await screen.findByRole('heading', { name: 'Find a connector' });
+      expect(headingOutline()).toEqual(['h1: Connectors', 'h2: Find a connector']);
+      expect(headingOutlineProblems()).toEqual([]);
     });
 
     it('Set it up from a listing opens the create editor prefilled, and nothing is saved before Add', async () => {

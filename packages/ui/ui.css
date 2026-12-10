@@ -25,6 +25,9 @@
 .ax-relative {
     position: relative
 }
+.ax-sticky {
+    position: sticky
+}
 .ax-inset-none {
     inset: var(--ax-space-none)
 }
@@ -46,6 +49,9 @@
 }
 .ax-top-lg {
     top: var(--ax-space-lg)
+}
+.ax-top-none {
+    top: var(--ax-space-none)
 }
 .ax-top-xs {
     top: var(--ax-space-xs)
@@ -255,6 +261,9 @@
 }
 .ax-max-w-bubble {
     max-width: 80%
+}
+.ax-max-w-content {
+    max-width: var(--ax-width-content)
 }
 .ax-max-w-file-chip {
     max-width: min(100%, 280px)
@@ -640,6 +649,9 @@
 .ax-pb-md {
     padding-bottom: var(--ax-space-md)
 }
+.ax-pb-section {
+    padding-bottom: var(--ax-space-section)
+}
 .ax-pb-sm {
     padding-bottom: var(--ax-space-sm)
 }
@@ -675,6 +687,9 @@
 }
 .ax-pt-sm {
     padding-top: var(--ax-space-sm)
+}
+.ax-pt-xl {
+    padding-top: var(--ax-space-xl)
 }
 .ax-pt-xs {
     padding-top: var(--ax-space-xs)

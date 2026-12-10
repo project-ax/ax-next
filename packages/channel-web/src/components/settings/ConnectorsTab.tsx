@@ -48,8 +48,8 @@
  * never raw HTML. shadcn primitives + semantic tokens
  * only (invariant #6).
  */
-import { useCallback, useEffect, useState } from 'react';
-import { AsyncState, ConfirmAction, EmptyState, Heading, List, Notice, Stack, Text, Timestamp } from '@project-ax/ui';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, List, ListPage, Notice, Section, Stack, Text, Timestamp } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   listConnectors,
@@ -71,7 +71,8 @@ import { ConnectorEditDialog, type NewConnectorKind } from './ConnectorEditDialo
 import { NewConnectorChooser } from './NewConnectorChooser';
 import { ConnectorDirectory } from './ConnectorDirectory';
 import { RoleCard } from '@/components/admin/RoleCard';
-import { SettingsActions, SheetRow } from './SettingsLayout';
+import { SheetRow } from './SettingsLayout';
+import { useAdminPage } from '@/components/admin/admin-page';
 import { Button } from '@/components/ui/button';
 
 /**
@@ -140,6 +141,9 @@ function askedByCaption(g: RequestGroup): string {
 const base: ConnectorWriteBase = '/admin/connectors';
 
 export function ConnectorsTab() {
+  const page = useAdminPage('connectors');
+  // The page's primary action: where focus parks after a removal.
+  const newRef = useRef<HTMLButtonElement>(null);
   const [connectors, setConnectors] = useState<ConnectorSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Authoring: the connector being created/edited (null = closed).
@@ -243,18 +247,18 @@ export function ConnectorsTab() {
       // (the reload clears any earlier error, so it goes first). The dialog closes.
       await refreshConnectors();
       setError(CONNECTOR_GONE_MESSAGE);
-      focusAfterRemoval('[data-return-focus="admin-connectors"]');
+      focusAfterRemoval(() => newRef.current);
       return;
     }
     await refreshConnectors();
     // The row that opened this is gone; park focus on the tab's primary action.
-    focusAfterRemoval('[data-return-focus="admin-connectors"]');
+    focusAfterRemoval(() => newRef.current);
   };
   const confirmDismiss = async () => {
     if (!dismissing) return;
     await dismissAuthoredProposal(dismissing.connectorId);
     void refreshRequests();
-    focusAfterRemoval('[data-return-focus="admin-connectors"]');
+    focusAfterRemoval(() => newRef.current);
   };
 
   const list = connectors ?? [];
@@ -288,8 +292,20 @@ export function ConnectorsTab() {
     );
   };
 
+  // The page's actions belong to the list; the directory is a screen in place of it, under the same title.
+  const listView = view === 'list';
   return (
-    <div className="flex flex-col gap-6">
+    <ListPage
+      {...page}
+      actions={listView && directoryOffered ? (
+        <AxButton intent="secondary" onClick={() => setView('directory')}>
+          Find in directory
+        </AxButton>
+      ) : undefined}
+      primaryAction={listView ? (
+        <AxButton intent="primary" ref={newRef} onClick={() => setChoosing(true)}>New connector</AxButton>
+      ) : undefined}
+    >
       {view === 'directory' ? (
         <ConnectorDirectory
           connectors={connectors ?? []}
@@ -302,15 +318,6 @@ export function ConnectorsTab() {
         />
       ) : (
         <>
-          <SettingsActions>
-            {directoryOffered && (
-              <Button variant="outline" onClick={() => setView('directory')}>
-                Find in directory
-              </Button>
-            )}
-            <Button data-return-focus="admin-connectors" onClick={() => setChoosing(true)}>New connector</Button>
-          </SettingsActions>
-
           {error && (
             <Notice
               tone="danger"
@@ -352,10 +359,7 @@ export function ConnectorsTab() {
           {/* Awaiting approval — every person's connector requests. Rendered only
               when there is at least one. */}
           {groups.length > 0 && (
-            <section className="flex flex-col gap-3.5">
-              <Heading>
-                Awaiting approval ({groups.length})
-              </Heading>
+            <Section title={`Awaiting approval (${groups.length})`}>
               {groups.map((g) => {
                 const r = g.newest;
                 const reach = proposalReach(r.proposal);
@@ -403,7 +407,7 @@ export function ConnectorsTab() {
                   </div>
                 );
               })}
-            </section>
+            </Section>
           )}
 
           {connectors !== null && list.length > 0 && (
@@ -479,6 +483,6 @@ export function ConnectorsTab() {
         errorMessage={(e) => (e instanceof Error ? e.message : String(e))}
         onConfirm={confirmDismiss}
       />
-    </div>
+    </ListPage>
   );
 }

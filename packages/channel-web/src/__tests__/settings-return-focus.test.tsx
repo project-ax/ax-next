@@ -75,14 +75,24 @@ vi.mock('../lib/workspace-api', async (importOriginal) => {
 // wiring is half the subject. Only its DEFAULT TAB's body is stubbed: the
 // skills app-store has its own data layer and its own tests, and mounting it
 // here trips the workspace error boundary on an unmocked catalog fetch, which
-// would replace the shell (back button included) with a fallback.
-vi.mock('../components/settings/SkillsTab', () => ({
-  SkillsTab: () => <div data-testid="skills-tab-stub" />,
-}));
+// would replace the shell (back button included) with a fallback. The tab
+// renders its own page (S5b), and the page's `h1` is what Settings focuses, so
+// the stub keeps the real page frame and stubs only what is inside it.
+vi.mock('../components/settings/SkillsTab', async () => {
+  const { ListPage } = await import('@project-ax/ui');
+  const { useAdminPage } = await import('../components/admin/admin-page');
+  return {
+    SkillsTab: () => <ListPage {...useAdminPage('skills')}><div data-testid="skills-tab-stub" /></ListPage>,
+  };
+});
 // Same reason, for the tab the TASK-510 tab-switch case moves to.
-vi.mock('../components/settings/ConnectorsTab', () => ({
-  ConnectorsTab: () => <div data-testid="connectors-tab-stub" />,
-}));
+vi.mock('../components/settings/ConnectorsTab', async () => {
+  const { ListPage } = await import('@project-ax/ui');
+  const { useAdminPage } = await import('../components/admin/admin-page');
+  return {
+    ConnectorsTab: () => <ListPage {...useAdminPage('connectors')}><div data-testid="connectors-tab-stub" /></ListPage>,
+  };
+});
 
 const mockGetSession = vi.mocked(getSession);
 const mockFetchBootstrapStatus = vi.mocked(fetchBootstrapStatus);

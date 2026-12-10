@@ -13,13 +13,16 @@ import { UsageOverrideEditor } from './UsageOverrideEditor';
  * load, there is one error with a Try again button and NOTHING else: no
  * editable limits, no Pause buttons on a table we cannot read.
  *
- * Layout mirrors the other admin tabs: an `h1` from the pane header, then the
- * cards. Card titles carry `role="heading"` (level 2) so the outline stays
- * h1 → h2 without the `h5` that `AlertTitle` would add (see TASK-446).
+ * Layout mirrors the other admin tabs: the page's `h1` comes from
+ * `SettingsPage`, and "Last 24 hours", "Limits" and "Model prices" are
+ * `Section`s, so their headings take their level from where they sit
+ * (`h2` on this page, including Model prices inside the Advanced row) and the
+ * outline never skips one.
+ * The page frame spaces the blocks.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { AsyncState, Button as AxButton, Card, EmptyState, Heading, Inline, List, ListRow, Notice, Stack, StatusBadge, type StatusTone, Text, toast } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, Card, EmptyState, Inline, List, ListRow, Notice, Section, SettingsPage, Stack, StatusBadge, type StatusTone, Text, toast } from '@project-ax/ui';
 import {
   fetchUsage,
   resumeUser,
@@ -41,6 +44,7 @@ import {
 } from '@/lib/usage-copy';
 import { PauseAgentsDialog } from './PauseAgentsDialog';
 import { UsageLimitsCard } from './UsageLimitsCard';
+import { useAdminPage } from './admin-page';
 
 type LoadState =
   | { kind: 'loading' }
@@ -72,6 +76,7 @@ interface PauseTarget {
 }
 
 export function UsageTab() {
+  const page = useAdminPage('usage');
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
   const [overrideUserId, setOverrideUserId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -222,37 +227,31 @@ export function UsageTab() {
 
   if (state.kind === 'error') {
     return (
-      <div className="max-w-[960px] mx-auto font-sans">
+      <SettingsPage {...page}>
         <AsyncState
           status="error"
           skeleton="rows"
           loadingLabel="Loading usage…"
           error={{ message: state.message, onRetry: () => void load('first') }}
         />
-      </div>
+      </SettingsPage>
     );
   }
 
   const report = state.kind === 'ready' ? state.report : null;
 
   return (
-    <div className="flex flex-col gap-8 font-sans">
-
+    <SettingsPage {...page}>
       {report?.fleetBlocked && (
         <Notice tone="danger">
           The workspace has reached its daily spend limit. New model calls are paused for everyone
           until usage frees up or an admin raises the limit.
         </Notice>
       )}
-      <Card>
-        <Stack gap="lg">
-        <Inline justify="between" align="start">
-          <Stack gap="xs">
-            <Heading>Last 24 hours</Heading>
-            {report !== null && report.users.length > 0 && (
-              <Text role="meta">{summaryLine(report.totals)}</Text>
-            )}
-          </Stack>
+      <Section
+        title="Last 24 hours"
+        description={report !== null && report.users.length > 0 ? summaryLine(report.totals) : undefined}
+        action={
           <AxButton
             intent="quiet"
             size="sm"
@@ -265,41 +264,43 @@ export function UsageTab() {
           >
             Refresh
           </AxButton>
-        </Inline>
-        <Stack gap="md">
-          {refreshError !== null && (
-            <Notice tone="danger">{refreshError}</Notice>
-          )}
-          {actionError !== null && (
-            <Notice tone="danger">{actionError}</Notice>
-          )}
-          {report === null ? (
-            <AsyncState status="loading" skeleton="rows" loadingLabel="Loading usage…" />
-          ) : report.users.length === 0 ? (
-            <EmptyState
-              title="No usage in the last 24 hours"
-              description="When people start chatting, they'll show up here."
-            />
-          ) : (
-            <>
-              <List label="Estimated usage per person, last 24 hours">
-                {report.users.map((u) => <UsageRow key={u.userId} user={u} limits={u.limits ?? report.limits}
-                  busy={busyUserId === u.userId} onPause={() => openPause(u)} onResume={() => resume(u)}
-                  onEditLimits={() => setOverrideUserId(u.userId)} />)}
-              </List>
-              {report.users.filter((u) => u.userId === overrideUserId).map((u) => (
-                <UsageOverrideEditor key={u.userId} user={u}
-                  onCancel={() => setOverrideUserId(null)}
-                  onSaved={() => { supersedeReads(); setOverrideUserId(null); void load('again'); }} />
-              ))}
-              {report.truncated && (
-                <Text role="meta">Showing the 200 biggest users.</Text>
-              )}
-            </>
-          )}
-        </Stack>
-      </Stack>
-      </Card>
+        }
+      >
+        <Card>
+          <Stack gap="md">
+            {refreshError !== null && (
+              <Notice tone="danger">{refreshError}</Notice>
+            )}
+            {actionError !== null && (
+              <Notice tone="danger">{actionError}</Notice>
+            )}
+            {report === null ? (
+              <AsyncState status="loading" skeleton="rows" loadingLabel="Loading usage…" />
+            ) : report.users.length === 0 ? (
+              <EmptyState
+                title="No usage in the last 24 hours"
+                description="When people start chatting, they'll show up here."
+              />
+            ) : (
+              <>
+                <List label="Estimated usage per person, last 24 hours">
+                  {report.users.map((u) => <UsageRow key={u.userId} user={u} limits={u.limits ?? report.limits}
+                    busy={busyUserId === u.userId} onPause={() => openPause(u)} onResume={() => resume(u)}
+                    onEditLimits={() => setOverrideUserId(u.userId)} />)}
+                </List>
+                {report.users.filter((u) => u.userId === overrideUserId).map((u) => (
+                  <UsageOverrideEditor key={u.userId} user={u}
+                    onCancel={() => setOverrideUserId(null)}
+                    onSaved={() => { supersedeReads(); setOverrideUserId(null); void load('again'); }} />
+                ))}
+                {report.truncated && (
+                  <Text role="meta">Showing the 200 biggest users.</Text>
+                )}
+              </>
+            )}
+          </Stack>
+        </Card>
+      </Section>
 
       <UsageLimitsCard
         limits={report?.limits ?? null}
@@ -331,7 +332,7 @@ export function UsageTab() {
         onConfirm={(note) => void confirmPause(note)}
         onCancel={() => setPauseOpen(false)}
       />
-    </div>
+    </SettingsPage>
   );
 }
 

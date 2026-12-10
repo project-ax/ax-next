@@ -18,12 +18,12 @@
  *
  * Every sentence comes from `lib/slack-bot-requests.ts` or the three
  * templated lines below; nothing from a response is shown but names and dates.
- * Card titles carry `role="heading"` (level 2) to keep the h1 -> h2 outline
- * (see TASK-446).
+ * The list is a `Section`, so its title takes its heading level from where it
+ * sits (h2 under the Slack page's h1) and the outline never skips one.
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
-import { Button as AxButton, Card, Form, FormActions, formatTimestamp, Heading, List, ListRow, Notice, Stack, Text } from '@project-ax/ui';
+import { Button as AxButton, Card, Form, FormActions, formatTimestamp, List, ListRow, Notice, Section, Stack, Text } from '@project-ax/ui';
 import {
   Dialog,
   DialogContent,
@@ -133,51 +133,49 @@ export function SlackBotRequests() {
 
   return (
     <>
-      <Card>
-        <Stack gap="lg">
-        <Stack gap="xs">
-          <Heading>{COPY['title']}</Heading>
-          <Text role="meta">{COPY['description']}</Text>
-        </Stack>
-        <Stack gap="md">
-          {changed && (
-            <Notice tone="info">{COPY['changed']}</Notice>
-          )}
-          <List label={COPY['title'] ?? 'Slack bot requests'}>
-            {requests.map((request) => (
-              <ListRow
-                key={request.requestId}
-                title={`${request.botName} for ${request.agentName}${request.teamName !== null ? ` · ${request.teamName}` : ''}`}
-                meta={`Asked by ${request.requestedBy} ${formatTimestamp(request.requestedAt) ?? request.requestedAt}.`}
-                trailing={<>
-                  {/* Every row's buttons read the same, so each names its bot for a screen reader. */}
-                  <Button
-                    size="sm"
-                    aria-label={`Approve ${request.botName}`}
-                    disabled={declining !== null}
-                    onClick={() => setApproving(request)}
-                  >
-                    Approve…
-                  </Button>
-                  <AxButton
-                    size="sm"
-                    intent="secondary"
-                    aria-label={`Decline ${request.botName}`}
-                    busy={declining === request.requestId}
-                    disabled={declining !== null && declining !== request.requestId}
-                    onClick={() => void decline(request)}
-                  >
-                    Decline
-                  </AxButton>
-                </>}
-                {...(declineFailed === request.requestId ? { below: <Notice tone="danger">{COPY['declineFailed']}</Notice> } : {})}
-              />
-            ))}
-          </List>
-          {truncated && <Text role="meta">{COPY['more']}</Text>}
-        </Stack>
-      </Stack>
-      </Card>
+      <Section title={COPY['title'] ?? 'Slack bot requests'} description={COPY['description']}>
+        <Card>
+          <Stack gap="lg">
+            <Stack gap="md">
+              {changed && (
+                <Notice tone="info">{COPY['changed']}</Notice>
+              )}
+              <List label={COPY['title'] ?? 'Slack bot requests'}>
+                {requests.map((request) => (
+                  <ListRow
+                    key={request.requestId}
+                    title={`${request.botName} for ${request.agentName}${request.teamName !== null ? ` · ${request.teamName}` : ''}`}
+                    meta={`Asked by ${request.requestedBy} ${formatTimestamp(request.requestedAt) ?? request.requestedAt}.`}
+                    trailing={<>
+                      {/* Every row's buttons read the same, so each names its bot for a screen reader. */}
+                      <Button
+                        size="sm"
+                        aria-label={`Approve ${request.botName}`}
+                        disabled={declining !== null}
+                        onClick={() => setApproving(request)}
+                      >
+                        Approve…
+                      </Button>
+                      <AxButton
+                        size="sm"
+                        intent="secondary"
+                        aria-label={`Decline ${request.botName}`}
+                        busy={declining === request.requestId}
+                        disabled={declining !== null && declining !== request.requestId}
+                        onClick={() => void decline(request)}
+                      >
+                        Decline
+                      </AxButton>
+                    </>}
+                    {...(declineFailed === request.requestId ? { below: <Notice tone="danger">{COPY['declineFailed']}</Notice> } : {})}
+                  />
+                ))}
+              </List>
+              {truncated && <Text role="meta">{COPY['more']}</Text>}
+            </Stack>
+          </Stack>
+        </Card>
+      </Section>
       <ApproveDialog
         request={approving}
         configTokenStored={configTokenStored}

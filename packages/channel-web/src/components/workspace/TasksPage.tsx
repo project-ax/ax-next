@@ -30,7 +30,7 @@
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Bot, ChevronDown, ListChecks, MessageSquare, Plus, Repeat2 } from 'lucide-react';
-import { AsyncState, Avatar, Button as AxButton, Card, EmptyState, IconButton, List, ListRow, Menu, MenuRadioGroup, Notice, Stack, StatusBadge, StatusMark, Text, Tooltip } from '@project-ax/ui';
+import { AsyncState, Avatar, Button as AxButton, Card, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuRadioGroup, Notice, Section, Stack, StatusBadge, StatusMark, Text, Tooltip } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Collapsible,
@@ -82,14 +82,12 @@ type TaskRoute = Extract<WorkspaceRoute, { kind: 'task' }>;
 export function TasksPage({
   state,
   retry,
-  leading,
   onNavigate,
   onReply,
   onTaskWriteSucceeded,
 }: {
   state: TasksState;
   retry: () => void;
-  leading?: ReactNode;
   onNavigate: (route: WorkspaceRoute) => void;
   /** A needs-you row's Reply: the shell opens the task with its reply box focused, once. */
   onReply: (route: TaskRoute) => void;
@@ -104,64 +102,46 @@ export function TasksPage({
   const [picked, setPicked] = useState(ALL_AGENTS);
   const agent = agents.length > 1 ? (agents.find((a) => a.agentId === picked) ?? null) : null;
   return (
-    <>
-      {/*
-        The shared `WorkspaceHeader`'s 15px title is the other pages' metric;
-        this page's title is 24px. The header sits in the rows' centred column,
-        so the title and New task line up with the list's edges. It stays
-        outside the scroller, and below `md` the shell's nav trigger
-        (`leading`, TASK-404) still leads it.
-      */}
-      <header className="shrink-0 pb-2 pt-4">
-        <div className="mx-auto flex min-h-10 w-full max-w-[900px] items-center gap-3 px-6">
-          {leading}
-          <h1 className="text-[24px] font-semibold tracking-[-0.01em]">Tasks</h1>
-          <div className="ml-auto flex items-center gap-2">
-            {agents.length > 1 && (
-              <AgentFilter agents={agents} agent={agent} onValueChange={setPicked} />
-            )}
-            <Button ref={createRef} onClick={() => setCreating(true)}>
-              <Plus data-icon="inline-start" aria-hidden="true" />
-              <span className="max-sm:sr-only">New task</span>
-            </Button>
-          </div>
-        </div>
-      </header>
+    <ListPage
+      title="Tasks"
+      actions={agents.length > 1 ? <AgentFilter agents={agents} agent={agent} onValueChange={setPicked} /> : undefined}
+      primaryAction={
+        <AxButton intent="primary" icon={Plus} ref={createRef} onClick={() => setCreating(true)}>
+          New task
+        </AxButton>
+      }
+    >
       <TaskDialog open={creating} onOpenChange={setCreating} onWriteSucceeded={onTaskWriteSucceeded}
         onSaved={(agentId, routineId) => onNavigate({ kind: 'task', agentId, routineId })}
         onClosed={() => createRef.current?.focus()} />
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[900px] flex-col gap-4 px-6 pb-6">
-          {state.kind === 'loading' && (
-            <AsyncState status="loading" skeleton="rows" loadingLabel="Loading tasks" />
-          )}
-          {state.kind === 'failed' && (
-            <AsyncState
-              status="error"
-              skeleton="block"
-              loadingLabel="Loading tasks"
-              error={{
-                message: LOAD_COPY[state.error],
-                tone: readNoticeTone(state.error),
-                ...(state.error === 'failed' ? { onRetry: retry } : {}),
-              }}
-            />
-          )}
-          {state.kind === 'ready' && (
-            <TaskBoard
-              tasks={state.tasks}
-              agent={agent}
-              unavailableAgents={state.unavailableAgents}
-              refreshing={state.refreshing}
-              refreshFailed={state.refreshFailed}
-              onNavigate={onNavigate}
-              onReply={onReply}
-              onRetry={retry}
-            />
-          )}
-        </div>
-      </div>
-    </>
+      {state.kind === 'loading' && (
+        <AsyncState status="loading" skeleton="rows" loadingLabel="Loading tasks" />
+      )}
+      {state.kind === 'failed' && (
+        <AsyncState
+          status="error"
+          skeleton="block"
+          loadingLabel="Loading tasks"
+          error={{
+            message: LOAD_COPY[state.error],
+            tone: readNoticeTone(state.error),
+            ...(state.error === 'failed' ? { onRetry: retry } : {}),
+          }}
+        />
+      )}
+      {state.kind === 'ready' && (
+        <TaskBoard
+          tasks={state.tasks}
+          agent={agent}
+          unavailableAgents={state.unavailableAgents}
+          refreshing={state.refreshing}
+          refreshFailed={state.refreshFailed}
+          onNavigate={onNavigate}
+          onReply={onReply}
+          onRetry={retry}
+        />
+      )}
+    </ListPage>
   );
 }
 
@@ -373,17 +353,19 @@ function RowSection({
   /** Only the active groups' rows can need you, so only they take a Reply. */
   onReply?: (route: TaskRoute) => void;
 }) {
-  const headingId = useId();
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-2">
-      <h2 id={headingId} className="flex items-center gap-2 text-[13px] font-medium text-muted-foreground">
-        {mark}
-        <span>
-          {title} <span className="font-normal tabular-nums">{rows.length}</span>
-        </span>
-      </h2>
+    <Section
+      title={
+        <>
+          {mark}
+          <span>
+            {title} <Text inline role="meta">{rows.length}</Text>
+          </span>
+        </>
+      }
+    >
       <TaskList rows={rows} now={now} onNavigate={onNavigate} onReply={onReply} label={title} />
-    </section>
+    </Section>
   );
 }
 

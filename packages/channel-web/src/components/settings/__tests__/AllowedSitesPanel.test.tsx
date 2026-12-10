@@ -117,6 +117,20 @@ describe('AllowedSitesPanel', () => {
     expect(connLib.setSiteAgents).toHaveBeenCalledTimes(1);
   });
 
+  it('after a site is removed, focus lands on Add a site', async () => {
+    render(<AllowedSitesPanel />);
+    const oneRow = await findRow('one.example.com');
+    vi.mocked(connLib.listAllAllowedSites).mockResolvedValue([
+      { host: 'all.example.com', agentId: 'a1', grantedAt: 't' },
+      { host: 'all.example.com', agentId: 'a2', grantedAt: 't' },
+    ]);
+    fireEvent.click(within(oneRow).getByRole('button', { name: 'Remove' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Remove one.example.com?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove site' }));
+    await waitFor(() => expect(queryRow('one.example.com')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add a site' })));
+  });
+
   it('Cancel on the remove dialog revokes nothing', async () => {
     render(<AllowedSitesPanel />);
     const allRow = await findRow('all.example.com');

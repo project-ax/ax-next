@@ -6,7 +6,8 @@ import {
   AgentDefaultControls,
 } from './AgentSelfImprovementSection';
 import { RoutineConsentSection } from './RoutineConsentSection';
-import { Stack, Tabs, Text } from '@project-ax/ui';
+import { ListPage, Stack, Tabs, Text } from '@project-ax/ui';
+import { useAdminPage } from '@/components/admin/admin-page';
 import { DefaultRoutinesSection } from '@/components/admin/DefaultRoutinesSection';
 
 export function RoutinesTab({
@@ -20,21 +21,24 @@ export function RoutinesTab({
   agentName?: string | undefined;
   onViewSkills?: (() => void) | undefined;
 }) {
+  const page = useAdminPage('routines');
   const [category, setCategory] = useState('scheduled');
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = () => setRefreshKey((n) => n + 1);
   if (!agentId) {
     return (
-      <Tabs
-        label="Routine categories"
-        value={category}
-        onChange={setCategory}
-        tabs={[
-          { value: 'scheduled', label: 'Scheduled', panel: <RoutinesList refreshKey={refreshKey} isAdmin={isAdmin} onFired={refresh} /> },
-          { value: 'self-improvement', label: 'Self-improvement', panel: <AgentSelfImprovementSection onChanged={refresh} /> },
-          ...(isAdmin ? [{ value: 'defaults', label: 'Workspace defaults', panel: <DefaultRoutinesSection /> }] : []),
-        ]}
-      />
+      <ListPage {...page}>
+        <Tabs
+          label="Routine categories"
+          value={category}
+          onChange={setCategory}
+          tabs={[
+            { value: 'scheduled', label: 'Scheduled', panel: <RoutinesList refreshKey={refreshKey} isAdmin={isAdmin} onFired={refresh} /> },
+            { value: 'self-improvement', label: 'Self-improvement', panel: <AgentSelfImprovementSection onChanged={refresh} /> },
+            ...(isAdmin ? [{ value: 'defaults', label: 'Workspace defaults', panel: <DefaultRoutinesSection /> }] : []),
+          ]}
+        />
+      </ListPage>
     );
   }
   return (

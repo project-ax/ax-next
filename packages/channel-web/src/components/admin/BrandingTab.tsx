@@ -20,7 +20,8 @@ import {
   ALLOWED_LOGO_TYPES,
   type PutBrandingInput,
 } from '@/lib/branding';
-import { Button as AxButton, FilePicker, Image, Inline, List, ListRow, Notice, Select, Stack, Text, TextField } from '@project-ax/ui';
+import { Button as AxButton, FilePicker, Image, Inline, List, ListRow, Notice, Section, Select, SettingsPage, Stack, Text, TextField } from '@project-ax/ui';
+import { useAdminPage } from './admin-page';
 
 interface PendingLogo {
   contentType: string;
@@ -161,6 +162,7 @@ function PreviewTile({
 }
 
 export function BrandingTab() {
+  const page = useAdminPage('branding');
   const { branding, loaded, refresh } = useBranding();
   const [name, setName] = useState('');
   const [logoType, setLogoType] = useState<'full' | 'icon'>('full');
@@ -292,7 +294,7 @@ export function BrandingTab() {
   const darkInvert = darkChosen === null && lightSrc !== null;
 
   return (
-    <div className="font-sans">
+    <SettingsPage {...page}>
       <Stack gap="md">
         <TextField
           id="branding-name"
@@ -315,61 +317,76 @@ export function BrandingTab() {
             { value: 'icon', label: 'Icon and name' },
           ]}
         />
-        <h2 className="mt-6 text-sm font-medium">Logo</h2>
-        <LogoField
-          label="Light logo"
-          hasCurrent={loaded && branding.light}
-          change={light}
-          onChoose={(f) => onChoose('light', f)}
-          onRemove={() => setLight('clear')}
-        />
-
-        {fileError !== null && (
-          <Notice tone="danger">{fileError}</Notice>
-        )}
-
-        <List label="More logo options">
-        <ListRow title="Dark logo" meta={darkChosen ? 'Custom' : 'Automatic'} expandable={{ content: (<>
-        <LogoField
-          label="Dark logo"
-          hint="Optional — leave empty and we'll auto-invert the light logo for dark mode."
-          hasCurrent={loaded && branding.dark}
-          change={dark}
-          onChoose={(f) => onChoose('dark', f)}
-          onRemove={() => setDark('clear')}
-        />
-
-        </>) }} />
-        <ListRow title="Preview" expandable={{ content: (<>
-          <div className="grid grid-cols-2 gap-3">
-            <PreviewTile
-              surface="light"
-              src={lightSrc}
-              invert={false}
-              name={name}
-              logoType={logoType}
+        <Section title="Logo">
+          <Stack gap="md">
+            <LogoField
+              label="Light logo"
+              hasCurrent={loaded && branding.light}
+              change={light}
+              onChoose={(f) => onChoose('light', f)}
+              onRemove={() => setLight('clear')}
             />
-            <PreviewTile
-              surface="dark"
-              src={darkSrc}
-              invert={darkInvert}
-              name={name}
-              logoType={logoType}
-            />
-          </div>
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={handleClear}
-          disabled={saving}
-        >
-          Clear branding
-        </Button>
-        </>) }} />
-        </List>
+
+            {fileError !== null && (
+              <Notice tone="danger">{fileError}</Notice>
+            )}
+
+            <List label="More logo options">
+              <ListRow
+                title="Dark logo"
+                meta={darkChosen ? 'Custom' : 'Automatic'}
+                expandable={{
+                  content: (
+                    <LogoField
+                      label="Dark logo"
+                      hint="Optional — leave empty and we'll auto-invert the light logo for dark mode."
+                      hasCurrent={loaded && branding.dark}
+                      change={dark}
+                      onChoose={(f) => onChoose('dark', f)}
+                      onRemove={() => setDark('clear')}
+                    />
+                  ),
+                }}
+              />
+              <ListRow
+                title="Preview"
+                expandable={{
+                  content: (
+                    <>
+                      <div className="grid grid-cols-2 gap-3">
+                        <PreviewTile
+                          surface="light"
+                          src={lightSrc}
+                          invert={false}
+                          name={name}
+                          logoType={logoType}
+                        />
+                        <PreviewTile
+                          surface="dark"
+                          src={darkSrc}
+                          invert={darkInvert}
+                          name={name}
+                          logoType={logoType}
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={handleClear}
+                        disabled={saving}
+                      >
+                        Clear branding
+                      </Button>
+                    </>
+                  ),
+                }}
+              />
+            </List>
+          </Stack>
+        </Section>
       </Stack>
 
-      <div className="mt-6 flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         {(name !== branding.name || logoType !== branding.logoType || light !== null || dark !== null || savedOk) && <AxButton intent="primary" onClick={handleSave} busy={saving}>
           {savedOk ? 'Saved' : 'Save changes'}
         </AxButton>}
@@ -383,6 +400,6 @@ export function BrandingTab() {
           <Notice tone="danger">{saveError}</Notice>
         )}
       </div>
-    </div>
+    </SettingsPage>
   );
 }

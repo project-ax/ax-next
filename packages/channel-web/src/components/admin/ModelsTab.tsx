@@ -7,9 +7,7 @@
  * chat (resolved at chat time on the server, never rewritten).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { SettingsActions } from '../settings/SettingsLayout';
-import { AsyncState, Button as AxButton, Fieldset, Notice, Tabs } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, Fieldset, Notice, SettingsPage, Stack, Tabs } from '@project-ax/ui';
 import {
   fetchCatalog,
   fetchImpact,
@@ -39,6 +37,7 @@ import {
   type Draft,
 } from '@/lib/models-picker';
 import { toast } from '@project-ax/ui';
+import { useAdminPage } from './admin-page';
 import { ModelCatalogPane } from './ModelCatalogPane';
 import { SaveImpactDialog, type ImpactLine } from './SaveImpactDialog';
 import { SelectedModelsPane } from './SelectedModelsPane';
@@ -51,6 +50,7 @@ type Load =
 const draftOf = (p: ModelPolicy): Draft => ({ allowed: [...p.allowed], default: p.default });
 
 export function ModelsTab({ onOpenKeys }: { onOpenKeys?: () => void }) {
+  const page = useAdminPage('models');
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [category, setCategory] = useState('enabled');
@@ -161,14 +161,14 @@ export function ModelsTab({ onOpenKeys }: { onOpenKeys?: () => void }) {
 
   if (load.kind === 'loading' || load.kind === 'error') {
     return (
-      <div className="mx-auto max-w-[960px] font-sans">
+      <SettingsPage {...page}>
         <AsyncState
           status={load.kind}
           skeleton="block"
           loadingLabel="Loading models…"
           error={{ message: load.kind === 'error' ? load.message : '', onRetry: () => void loadAll() }}
         />
-      </div>
+      </SettingsPage>
     );
   }
 
@@ -177,89 +177,93 @@ export function ModelsTab({ onOpenKeys }: { onOpenKeys?: () => void }) {
   const defaultLabel = labelFor(current.default, providers);
 
   return (
-    <div className="mx-auto flex max-w-[960px] flex-col gap-4 pb-4 font-sans">
-      <SettingsActions><Button type="button" onClick={() => setCategory('catalog')}>Add models</Button></SettingsActions>
+    <SettingsPage
+      {...page}
+      primaryAction={<AxButton intent="primary" onClick={() => setCategory('catalog')}>Add models</AxButton>}
+    >
+      <Stack gap="md">
 
-      {load.policy.warning === 'saved-policy-unreadable' ? (
-        <Notice tone="info">{UNREADABLE_NOTICE}</Notice>
-      ) : (
-        load.policy.source === 'builtin' && (
-          <Notice tone="info">{BUILTIN_NOTICE}</Notice>
-        )
-      )}
-      {load.catalogFailed && (
-        <Notice tone="info" action={{ label: 'Try again', busy: retrying, onClick: () => void retryCatalog() }}>
-          {CATALOG_LOAD_FAILED}
-        </Notice>
-      )}
+        {load.policy.warning === 'saved-policy-unreadable' ? (
+          <Notice tone="info">{UNREADABLE_NOTICE}</Notice>
+        ) : (
+          load.policy.source === 'builtin' && (
+            <Notice tone="info">{BUILTIN_NOTICE}</Notice>
+          )
+        )}
+        {load.catalogFailed && (
+          <Notice tone="info" action={{ label: 'Try again', busy: retrying, onClick: () => void retryCatalog() }}>
+            {CATALOG_LOAD_FAILED}
+          </Notice>
+        )}
 
-      <Tabs
-        label="Model categories"
-        value={category}
-        onChange={setCategory}
-        tabs={[
-          { value: 'enabled', label: 'Enabled', panel: (
-            <Fieldset legend="Enabled models" hideLegend disabled={checking || saving || confirm !== null}>
-              <SelectedModelsPane
-                draft={current}
-                providers={providers}
-                onSetDefault={(ref) => setDraft((d) => setDefault(d ?? current, ref))}
-                onRemove={(ref) => setDraft((d) => removeModel(d ?? current, ref))}
-              />
-            </Fieldset>
-          ) },
-          { value: 'catalog', label: 'Catalog', panel: (
-            <Fieldset legend="Model catalog" hideLegend disabled={checking || saving || confirm !== null}>
-              <ModelCatalogPane
-                providers={providers}
-                shown={filterProviders(providers, query)}
-                selected={new Set(current.allowed)}
-                query={query}
-                onQueryChange={setQuery}
-                onToggle={(ref) => setDraft((d) => toggleModel(d ?? current, ref))}
-                onSelectAllShown={(refs) => setDraft((d) => addModels(d ?? current, refs))}
-                onRetry={() => void retryCatalog()}
-                retrying={retrying}
-                {...(onOpenKeys !== undefined ? { onOpenKeys } : {})}
-                nowMs={Date.now()}
-              />
-            </Fieldset>
-          ) },
-        ]}
-      />
+        <Tabs
+          label="Model categories"
+          value={category}
+          onChange={setCategory}
+          tabs={[
+            { value: 'enabled', label: 'Enabled', panel: (
+              <Fieldset legend="Enabled models" hideLegend disabled={checking || saving || confirm !== null}>
+                <SelectedModelsPane
+                  draft={current}
+                  providers={providers}
+                  onSetDefault={(ref) => setDraft((d) => setDefault(d ?? current, ref))}
+                  onRemove={(ref) => setDraft((d) => removeModel(d ?? current, ref))}
+                />
+              </Fieldset>
+            ) },
+            { value: 'catalog', label: 'Catalog', panel: (
+              <Fieldset legend="Model catalog" hideLegend disabled={checking || saving || confirm !== null}>
+                <ModelCatalogPane
+                  providers={providers}
+                  shown={filterProviders(providers, query)}
+                  selected={new Set(current.allowed)}
+                  query={query}
+                  onQueryChange={setQuery}
+                  onToggle={(ref) => setDraft((d) => toggleModel(d ?? current, ref))}
+                  onSelectAllShown={(refs) => setDraft((d) => addModels(d ?? current, refs))}
+                  onRetry={() => void retryCatalog()}
+                  retrying={retrying}
+                  {...(onOpenKeys !== undefined ? { onOpenKeys } : {})}
+                  nowMs={Date.now()}
+                />
+              </Fieldset>
+            ) },
+          ]}
+        />
 
-      {saveError !== null && (
-        <Notice
-          tone="danger"
-          {...(saveError.stale ? { action: { label: 'Reload and discard my changes', onClick: () => void loadAll() } } : {})}
-        >
-          {saveError.message}
-        </Notice>
-      )}
+        {saveError !== null && (
+          <Notice
+            tone="danger"
+            {...(saveError.stale ? { action: { label: 'Reload and discard my changes', onClick: () => void loadAll() } } : {})}
+          >
+            {saveError.message}
+          </Notice>
+        )}
 
-      {dirty && <div className="sticky bottom-0 -mx-1 flex flex-wrap items-center justify-end gap-3 border-t border-border bg-background px-1 py-3">
-        {dirty && <span className="mr-auto text-sm text-muted-foreground">Unsaved changes</span>}
-        <AxButton disabled={!dirty || saving || checking || confirm !== null} onClick={() => setDraft(draftOf(load.policy))}>
-          Cancel
-        </AxButton>
-        <AxButton
-          intent="primary"
-          busy={saving || checking}
-          disabled={!dirty || current.allowed.length === 0}
-          onClick={() => void onSave()}
-        >
-          Save changes
-        </AxButton>
-      </div>}
+        {dirty && <div className="sticky bottom-0 -mx-1 flex flex-wrap items-center justify-end gap-3 border-t border-border bg-background px-1 py-3">
+          {dirty && <span className="mr-auto text-sm text-muted-foreground">Unsaved changes</span>}
+          <AxButton disabled={!dirty || saving || checking || confirm !== null} onClick={() => setDraft(draftOf(load.policy))}>
+            Cancel
+          </AxButton>
+          <AxButton
+            intent="primary"
+            busy={saving || checking}
+            disabled={!dirty || current.allowed.length === 0}
+            onClick={() => void onSave()}
+          >
+            Save changes
+          </AxButton>
+        </div>}
 
-      <SaveImpactDialog
-        open={confirm !== null}
-        lines={confirm?.lines ?? null}
-        defaultLabel={defaultLabel}
-        saving={saving}
-        onConfirm={() => void commit()}
-        onCancel={() => setConfirm(null)}
-      />
-    </div>
+        <SaveImpactDialog
+          open={confirm !== null}
+          lines={confirm?.lines ?? null}
+          defaultLabel={defaultLabel}
+          saving={saving}
+          onConfirm={() => void commit()}
+          onCancel={() => setConfirm(null)}
+        />
+      </Stack>
+    </SettingsPage>
   );
 }

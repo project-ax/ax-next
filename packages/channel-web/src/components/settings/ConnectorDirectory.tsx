@@ -33,8 +33,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, Search } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { AsyncState, Button as AxButton, EmptyState, formatTimestamp, Heading, List, Notice, Stack, Text, TextField, Timestamp } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, EmptyState, formatTimestamp, List, Notice, Section, Stack, Text, TextField, Timestamp } from '@project-ax/ui';
 import {
   DIRECTORY_QUERY_MAX,
   connectorServerAddresses,
@@ -398,24 +397,18 @@ export function ConnectorDirectory({
     );
   }
 
+  // A screen in place of the connectors list: its title is a section under the page's, with the way back beside it.
   return (
-    <Stack gap="xl">
-      <Stack gap="xs" align="start">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="-ml-3"
-          aria-label="Back to connectors"
-          onClick={onBack}
-        >
-          <ChevronLeft data-icon="inline-start" aria-hidden="true" />
+    <Section
+      title="Find a connector"
+      description={INTRO}
+      action={
+        <AxButton intent="quiet" size="sm" icon={ChevronLeft} aria-label="Back to connectors" onClick={onBack}>
           Connectors
-        </Button>
-        <Heading>Find a connector</Heading>
-        <Text role="meta">{INTRO}</Text>
-      </Stack>
+        </AxButton>
+      }
+    >
       {body}
-    </Stack>
+    </Section>
   );
 }

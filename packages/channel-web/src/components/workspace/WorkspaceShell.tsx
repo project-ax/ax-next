@@ -1036,7 +1036,6 @@ function Inner({
         <TasksPage
           state={taskRead.state}
           retry={taskRead.retry}
-          leading={navTrigger}
           onNavigate={navigate}
           onReply={(to) => {
             // Both setters run in this one callback, so the effect above never sees the flag beside the list's route.

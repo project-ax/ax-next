@@ -25,12 +25,25 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render as renderComponent, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AdminShell } from '../AdminShell';
+import type { AdminTabId } from '../AdminSidebar';
 import { UserProvider } from '../../../lib/user-context';
 import type { AuthUser } from '../../../lib/auth';
+import { routineApi } from '@/lib/routines';
+import { listDefaultRoutines } from '@/lib/default-routines';
 import {
   headingOutline,
   headingOutlineProblems,
 } from '@/test-utils/heading-outline';
+
+// Routines reads through these two lib modules rather than bare fetch (routines-default-parity.test.tsx mocks the same).
+vi.mock('@/lib/routines', async (original) => ({
+  ...(await original<typeof import('@/lib/routines')>()),
+  routineApi: { list: vi.fn(), recentFires: vi.fn(), fireNow: vi.fn(), listAgentDefaults: vi.fn(), setAgentDefaultEnabled: vi.fn(), getConsent: vi.fn() },
+}));
+vi.mock('@/lib/default-routines', async (original) => ({
+  ...(await original<typeof import('@/lib/default-routines')>()),
+  listDefaultRoutines: vi.fn(),
+}));
 
 /*
   Every tab fetches on mount. These stubs answer with empty collections so the
@@ -108,6 +121,9 @@ function emptyResponse(url: string): Response {
 }
 
 beforeEach(() => {
+  vi.mocked(routineApi.list).mockResolvedValue({ routines: [], unreadable: [] });
+  vi.mocked(routineApi.listAgentDefaults).mockResolvedValue([]);
+  vi.mocked(listDefaultRoutines).mockResolvedValue([]);
   fetchMock.mockReset();
   globalThis.fetch = fetchMock as unknown as typeof fetch;
   fetchMock.mockImplementation((input: RequestInfo | URL) =>
@@ -161,6 +177,8 @@ const TABS: ReadonlyArray<readonly [nav: string, title: string]> = [
   ['Storage', 'Storage'],
 ];
 
+const SCOPE_MARKER = 'Workspace setting — applies to everyone';
+
 describe('AdminShell heading outline', () => {
   for (const [nav, title] of TABS) {
     it(`heads the ${nav} tab with a single h1 and no skipped levels`, async () => {
@@ -196,14 +214,14 @@ describe('AdminShell heading outline', () => {
   });
 
   /*
-    USAGE, spelled out (TASK-692). Its two cards are `div`s with
-    `role="heading"` at level 2, so the outline steps h1 -> h2 -> h2. The trap
-    it avoids is `AlertTitle`, which is hard-coded to `<h5>` and would have put
-    an h2 -> h5 jump into the outline the first time the load-error Alert grew a
-    title. Pinning the exact outline (rather than "no problems") also stops a
-    future edit from passing the generic guard by deleting the card headings.
+    USAGE, spelled out (TASK-692). Its two blocks are `Section`s under the page,
+    so their titles are real h2s and the outline steps h1 -> h2 -> h2. Model
+    prices is a Section too, but inside the collapsed Advanced row, so it isn't
+    in the outline. Pinning the exact outline (rather than "no problems") also
+    stops a future edit from passing the generic guard by dropping a Section
+    title.
   */
-  it('gives Usage and limits one h1 and its two cards as h2s', async () => {
+  it('gives Usage and limits one h1 and its two sections as h2s', async () => {
     renderShell();
     fireEvent.click(screen.getByRole('button', { name: 'Usage' }));
 
@@ -218,15 +236,15 @@ describe('AdminShell heading outline', () => {
   });
 
   /*
-    STORAGE, spelled out (TASK-690). Same construction as Usage: card titles are
-    `div`s at `role="heading"` level 2, so the outline steps h1 -> h2 and never
-    borrows the `h5` in `AlertTitle`. An admin's tab has three cards; an
-    ordinary person's has one, and that one is the same card. Pinning both
-    outlines exactly (rather than "no problems") also stops an edit from
-    passing the generic guard by deleting the card headings, and pins that the
-    admin half is ADDED to the person's card rather than replacing it.
+    STORAGE, spelled out (TASK-690). Same construction as Usage: each block is a
+    `Section` under the page, so its title is an h2. An admin's page has two
+    (Your storage, then Workspace, whose limits and everyone's storage are rows
+    inside it); an ordinary person's has one, and that one is the same Section.
+    Pinning both outlines exactly (rather than "no problems") also stops an edit
+    from passing the generic guard by dropping a Section title, and pins that
+    the admin half is ADDED to the person's Section rather than replacing it.
   */
-  it('gives an admin Storage one h1 and its three cards as h2s', async () => {
+  it('gives an admin Storage one h1 and its two sections as h2s', async () => {
     renderShell();
     fireEvent.click(screen.getByRole('button', { name: 'Storage' }));
 
@@ -238,6 +256,9 @@ describe('AdminShell heading outline', () => {
       ]),
     );
     expect(headingOutlineProblems()).toEqual([]);
+    // Storage is not in the Administration group, so the page carries no marker; only the Workspace section does.
+    expect(screen.getAllByText(SCOPE_MARKER)).toHaveLength(1);
+    expect(screen.getByRole('region', { name: 'Workspace' })).toHaveTextContent(SCOPE_MARKER);
   });
 
   it('gives an ordinary person Storage one h1 and just their own card', async () => {
@@ -252,6 +273,98 @@ describe('AdminShell heading outline', () => {
       expect(headingOutline()).toEqual(['h1: Storage', 'h2: Your storage']),
     );
     expect(headingOutlineProblems()).toEqual([]);
+    expect(screen.queryByText(SCOPE_MARKER)).toBeNull();
+  });
+
+  /*
+    SLACK, spelled out. Unconnected, the connect card is a Section under the page: h1 -> h2. The page is in the
+    Administration group, so it carries the scope marker once, from the page header.
+  */
+  it('gives an unconnected Slack one h1 and the connect card as an h2', async () => {
+    renderShell();
+    fireEvent.click(screen.getByRole('button', { name: 'Slack' }));
+
+    await waitFor(() =>
+      expect(headingOutline()).toEqual([
+        'h1: Slack',
+        'h2: Connect a Slack workspace',
+      ]),
+    );
+    expect(headingOutlineProblems()).toEqual([]);
+    expect(screen.getAllByText(SCOPE_MARKER)).toHaveLength(1);
+  });
+
+  /*
+    ROUTINES, spelled out. The page is a ListPage with the category tabs in it. "Workspace defaults" is the admin's
+    panel, and its Section is the one place on this page that says it applies to everyone. A non-admin has no such tab.
+  */
+  it('gives Routines one h1, and an admin the Default routines section only on its own tab', async () => {
+    renderShell();
+    fireEvent.click(screen.getByRole('button', { name: 'Routines' }));
+
+    await waitFor(() => expect(headingOutline()[0]).toBe('h1: Routines'));
+    // Every Tabs panel stays mounted, so the defaults panel is in the DOM; it is just hidden until its tab opens.
+    expect(screen.getByText(SCOPE_MARKER)).not.toBeVisible();
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Workspace defaults' }));
+    await waitFor(() =>
+      expect(headingOutline()).toEqual(['h1: Routines', 'h2: Default routines']),
+    );
+    expect(headingOutlineProblems()).toEqual([]);
+    expect(screen.getAllByText(SCOPE_MARKER)).toHaveLength(1);
+    expect(screen.getByText(SCOPE_MARKER)).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Default routines' })).toHaveTextContent(SCOPE_MARKER);
+  });
+
+  it('gives a non-admin Routines no Workspace defaults tab', async () => {
+    render(
+      <UserProvider value={{ ...fakeUser, role: 'user' }}>
+        <AdminShell isAdmin={false} onClose={vi.fn()} />
+      </UserProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Routines' }));
+
+    await waitFor(() => expect(headingOutline()[0]).toBe('h1: Routines'));
+    expect(screen.queryByRole('tab', { name: 'Workspace defaults' })).toBeNull();
+    expect(screen.queryByText(SCOPE_MARKER)).toBeNull();
+  });
+
+  /*
+    OPENING SETTINGS ON ANY TAB, WHILE IT IS STILL LOADING (S5b Review Focus 1).
+    Settings takes focus to the page title on open (TASK-510), deep links
+    included (`/?admin=slack`, the rail's "Fix this" → AI model keys). Once a
+    tab renders its own page type, a tab whose loading or error branch returned
+    outside that page would have no h1 at mount and leave focus on `<body>`.
+    `fetch` never resolves here, so every tab is mid-load at mount.
+  */
+  const ALL_TABS: ReadonlyArray<readonly [id: AdminTabId, title: string]> = [
+    ['skills', 'Skills'],
+    ['sites', 'Sites'],
+    ['agents', 'Agents'],
+    ['routines', 'Routines'],
+    ['storage', 'Storage'],
+    ['connectors', 'Connectors'],
+    ['providers', 'AI model keys'],
+    ['models', 'Available models'],
+    ['model-config', 'Helper model'],
+    ['auth-providers', 'Sign-in methods'],
+    ['teams', 'Teams'],
+    ['slack', 'Slack'],
+    ['branding', 'Branding'],
+    ['usage', 'Usage and limits'],
+  ];
+
+  it.each(ALL_TABS)('focuses the %s page title on open, while the tab is still loading', (id, title) => {
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+    renderComponent(
+      <UserProvider value={fakeUser}>
+        <AdminShell isAdmin initialTab={id} onClose={vi.fn()} />
+      </UserProvider>,
+    );
+    const h1s = screen.getAllByRole('heading', { level: 1 });
+    expect(h1s).toHaveLength(1);
+    expect(document.activeElement).toBe(h1s[0]);
+    expect(h1s[0]?.textContent).toBe(title);
   });
 
   /*

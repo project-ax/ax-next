@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Paperclip, Plus, Search } from 'lucide-react';
-import { Button, Checkbox, Combobox, Composer, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Select, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip } from '../index.js';
+import { AppShell, Button, Checkbox, Combobox, Composer, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, ListPage, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -22,6 +22,35 @@ describe('SSR', () => {
       out.push(renderToString(<Text role={role}>x</Text>), renderToString(<Text role={role} inline truncate>x</Text>));
     for (const role of ['display', 'title', 'heading', 'subheading'] as const) out.push(renderToString(<Heading role={role}>x</Heading>));
     out.push(renderToString(<Heading>x</Heading>));
+    out.push(
+      renderToString(<Section title="x">y</Section>),
+      renderToString(
+        <Section title="x" titleHidden scope="workspace" description="d" action={<button>a</button>}>
+          y
+        </Section>,
+      ),
+    );
+    const header = {
+      description: 'd',
+      back: { label: 'chat', onBack: () => {} },
+      actions: <button>a</button>,
+      primaryAction: <button>p</button>,
+      scope: 'workspace',
+    } as const;
+    out.push(
+      renderToString(<ListPage title="x">y</ListPage>),
+      renderToString(<ListPage title="x" {...header}>y</ListPage>),
+      renderToString(<SettingsPage title="x">y</SettingsPage>),
+      renderToString(<SettingsPage title="x" {...header}>y</SettingsPage>),
+    );
+    for (const compact of [false, true])
+      out.push(
+        renderToString(
+          <AppShell sidebar={<div />} compact={compact} navLabel="Navigation">
+            <ListPage title="x" {...header}>y</ListPage>
+          </AppShell>,
+        ),
+      );
     expect(out.length).toBeGreaterThan(50);
     for (const html of out) expect(html).not.toContain('style=');
   });

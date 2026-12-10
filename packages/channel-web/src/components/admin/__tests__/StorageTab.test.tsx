@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { StorageTab } from '../StorageTab';
 import { toast } from '@project-ax/ui';
+import { headingOutline } from '@/test-utils/heading-outline';
 import type { AdminStorage, MyStorage, StorageOwner } from '@/lib/storage-api';
 
 /*
@@ -403,7 +404,18 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
     const titles = screen
       .getAllByRole('heading')
       .map((h) => h.textContent);
-    expect(titles).toEqual(['Your storage', 'Workspace', 'Storage limits', "Everyone's storage"]);
+    expect(titles).toEqual(['Storage', 'Your storage', 'Workspace', 'Storage limits', "Everyone's storage"]);
+  });
+
+  it('nests Storage limits and Everyone\'s storage as h3s under the Workspace h2', async () => {
+    await renderAdmin();
+    expect(headingOutline()).toEqual([
+      'h1: Storage',
+      'h2: Your storage',
+      'h2: Workspace',
+      'h3: Storage limits',
+      "h3: Everyone's storage",
+    ]);
   });
 
   describe('everyone\'s storage', () => {
@@ -527,7 +539,12 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
       expect(table.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       // The last thing in the card's content, with nothing after it.
       expect(line.nextElementSibling).toBeNull();
-      expect(screen.queryAllByRole('region').filter((card) => card.contains(line))).toEqual([]);
+      // It belongs to the Workspace section as a whole, not to the Everyone's storage section: Workspace is the one
+      // region it sits in.
+      expect(everyoneCard().contains(line)).toBe(false);
+      expect(screen.getAllByRole('region').filter((r) => r.contains(line))).toEqual([
+        screen.getByRole('region', { name: 'Workspace' }),
+      ]);
     });
 
     it('reads the same when there is one file, and groups a big count', async () => {

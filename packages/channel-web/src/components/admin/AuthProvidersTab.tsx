@@ -6,11 +6,10 @@
  * Each mutation triggers `auth:providers-changed` server-side and the
  * better-auth handler hot-reloads — no kernel restart needed (I10).
  */
-import { useEffect, useState } from 'react';
-import { SettingsActions } from '../settings/SettingsLayout';
+import { useEffect, useRef, useState } from 'react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
-import { AsyncState, ConfirmAction, List, ListRow, Notice, Switch } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, ConfirmAction, List, ListPage, ListRow, Notice, Switch } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   listAuthProviders,
@@ -20,6 +19,7 @@ import {
   type AuthProviderKind,
 } from '@/lib/auth-providers';
 import { AddProviderForm } from './AddProviderForm';
+import { useAdminPage } from './admin-page';
 
 const KIND_LABEL: Record<AuthProviderKind, string> = {
   google: 'Google',
@@ -57,7 +57,7 @@ export function AuthProvidersTab() {
   const [pendingDelete, setPendingDelete] = useState<AuthProviderEntry | null>(
     null,
   );
-
+  const addRef = useRef<HTMLButtonElement>(null);
 
   const fetchProviders = async () => {
     setLoading(true);
@@ -127,13 +127,14 @@ export function AuthProvidersTab() {
     await deleteAuthProvider(pendingDelete.kind);
     await fetchProviders();
     // The provider's row is gone with it; park focus on the page's primary action.
-    focusAfterRemoval('[data-return-focus="auth-providers"]');
+    focusAfterRemoval(() => addRef.current);
   };
 
   return (
-    <div className="font-sans">
-      <SettingsActions><Button type="button" data-return-focus="auth-providers" onClick={() => setAdding(true)}>Add provider</Button></SettingsActions>
-
+    <ListPage
+      {...useAdminPage('auth-providers')}
+      primaryAction={<AxButton intent="primary" ref={addRef} onClick={() => setAdding(true)}>Add provider</AxButton>}
+    >
       {loading && <AsyncState status="loading" skeleton="rows" loadingLabel="Loading providers…" />}
 
       {/* The raw message went to the console with TASK-342; the button says "Try again", the label the audit and
@@ -238,6 +239,6 @@ export function AuthProvidersTab() {
         errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
         onConfirm={confirmDelete}
       />
-    </div>
+    </ListPage>
   );
 }

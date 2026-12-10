@@ -16,7 +16,8 @@
  */
 import { useEffect, useState } from 'react';
 import { listTeams, type Team } from '../../lib/admin';
-import { AsyncState, formatTimestamp, List, ListRow } from '@project-ax/ui';
+import { AsyncState, formatTimestamp, List, ListPage, ListRow } from '@project-ax/ui';
+import { useAdminPage } from './admin-page';
 
 /**
  * When the team was created, in the reader's own locale — the one fact on the
@@ -61,9 +62,7 @@ export function TeamList() {
   }
 
   return (
-    <div className="font-sans">
-      <p className="mb-6 text-sm text-muted-foreground">Teams are view-only for now.</p>
-
+    <ListPage {...useAdminPage('teams')}>
       <AsyncState
         status={error ? 'error' : teams === null ? 'loading' : teams.length === 0 ? 'empty' : 'ready'}
         skeleton="rows"
@@ -79,6 +78,6 @@ export function TeamList() {
           {teams?.map((t) => <ListRow key={t.id} title={t.displayName} meta={teamCaption(t)} />)}
         </List>
       </AsyncState>
-    </div>
+    </ListPage>
   );
 }

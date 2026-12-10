@@ -9,7 +9,6 @@
  * short fact, the case asks for the role and accessible name, or the hidden
  * sentence the short fact stands for.
  */
-import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
@@ -22,6 +21,7 @@ import type {
 } from '@/lib/workspace-types';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import { useTasks, type TasksState } from '@/lib/workspace-tasks';
+import { AppShell } from '@project-ax/ui';
 import { TasksPage } from '../TasksPage';
 
 vi.mock('@/lib/workspace-api', async () => {
@@ -82,23 +82,21 @@ function deferred<T>() {
 
 /** The shell's side of the page: it owns the read and hands the state down (TASK-933). */
 function Harness({
-  leading,
   onNavigate,
   onReply,
 }: {
-  leading?: ReactNode;
   onNavigate: (route: WorkspaceRoute) => void;
   onReply: (route: { kind: 'task'; agentId: string; routineId: string }) => void;
 }) {
   const { state, retry, reload } = useTasks();
-  return <TasksPage state={state} retry={retry} leading={leading} onNavigate={onNavigate} onReply={onReply} onTaskWriteSucceeded={reload} />;
+  return <TasksPage state={state} retry={retry} onNavigate={onNavigate} onReply={onReply} onTaskWriteSucceeded={reload} />;
 }
 
 /** The page, with the shell's `navigate` and its Reply stood in for by spies. */
-function renderPage(leading?: ReactNode) {
+function renderPage() {
   const onNavigate = vi.fn<(route: WorkspaceRoute) => void>();
   const onReply = vi.fn<(route: { kind: 'task'; agentId: string; routineId: string }) => void>();
-  const view = render(<Harness leading={leading} onNavigate={onNavigate} onReply={onReply} />);
+  const view = render(<Harness onNavigate={onNavigate} onReply={onReply} />);
   return { ...view, onNavigate, onReply };
 }
 
@@ -166,23 +164,52 @@ describe('TasksPage (TASK-909)', () => {
 
   it('shows the title, and no subtitle, while it loads', () => {
     tasksMock.mockReturnValue(new Promise<TasksResponse>(() => {}));
-    renderPage(<button type="button">Open navigation</button>);
+    renderPage();
     const title = screen.getByRole('heading', { level: 1, name: 'Tasks' });
-    expect(title).toHaveClass('text-[24px]');
-    // The title and New task sit in the rows' centred column, nav trigger first.
-    const column = title.parentElement as HTMLElement;
-    expect(column).toHaveClass('mx-auto', 'max-w-[900px]', 'px-6');
-    expect(within(column).getByRole('button', { name: 'New task' })).toBeInTheDocument();
-    expect(column.firstElementChild).toBe(screen.getByRole('button', { name: 'Open navigation' }));
+    expect(title).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New task' })).toBeInTheDocument();
     const loading = screen.getByRole('status');
     expect(loading).toHaveAttribute('aria-busy', 'true');
     expect(loading).toHaveTextContent('Loading tasks');
-    expect(loading.closest('.max-w-\\[900px\\]')).not.toBeNull();
     expect(screen.queryByText('What your agents are looking after')).not.toBeInTheDocument();
-    // Below `md` the shell's nav trigger is the only door to the sidebar.
-    expect(screen.getByRole('button', { name: 'Open navigation' })).toBeInTheDocument();
     // No agent filter until there are rows from more than one agent.
     expect(screen.queryByRole('button', { name: 'Filter by agent' })).not.toBeInTheDocument();
+  });
+
+  // On a phone the sidebar is a closed drawer: its trigger sits in the page header, beside the title.
+  it('puts the nav trigger in the page header in a compact shell', () => {
+    render(
+      <AppShell compact navLabel="Navigation" sidebar={<nav aria-label="Workspace" />}>
+        <TasksPage onTaskWriteSucceeded={vi.fn()} state={ready([])} retry={vi.fn()} onNavigate={vi.fn()} onReply={vi.fn()} />
+      </AppShell>,
+    );
+    const main = screen.getByRole('main');
+    const trigger = within(main).getByRole('button', { name: 'Open navigation' });
+    const header = trigger.closest('header');
+    expect(header).not.toBeNull();
+    expect(within(header as HTMLElement).getByRole('heading', { level: 1, name: 'Tasks' })).toBeInTheDocument();
+  });
+
+  it('outlines as one h1, then one h2 per group named by its label and count', async () => {
+    tasksMock.mockResolvedValue(page([row('Weekly digest'), row('Morning inbox', { task: report('needs-you') })]));
+    renderPage();
+    await screen.findByRole('link', { name: 'Morning inbox' });
+    const outline = screen.getAllByRole('heading').map((h) => [h.tagName, h.textContent?.trim()]);
+    expect(outline).toEqual([['H1', 'Tasks'], ['H2', 'Needs you 1'], ['H2', 'No update yet 1']]);
+    expect(screen.getByRole('region', { name: 'Needs you 1' })).toBeInTheDocument();
+  });
+
+  it('returns focus to New task when its dialog closes', async () => {
+    tasksMock.mockResolvedValue(page([]));
+    vi.mocked(workspaceApi.taskAgents).mockResolvedValue({ agents: [] });
+    renderPage();
+    await screen.findByText('No tasks yet');
+    const create = screen.getByRole('button', { name: 'New task' });
+    fireEvent.click(create);
+    const dialog = await screen.findByRole('dialog', { name: 'New task' });
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(create).toHaveFocus());
   });
 
   it('groups tasks under Needs you, Off track, On track and No update yet, with counts, hiding empty groups', async () => {

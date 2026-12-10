@@ -36,7 +36,7 @@
  * shadcn primitives + semantic tokens only (invariant #6).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, Heading, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Select, Stack, StatusBadge, Tabs, Text, TextField } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, IconButton, Inline, List, ListPage, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Select, Stack, StatusBadge, Tabs, Text, TextField } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   Trash2,
@@ -82,7 +82,8 @@ import {
 import { listAdminAgents, patchAgentSkillAttachments } from '@/lib/admin';
 import type { SkillSummary, AuthoredSkillListing } from '@ax/skills';
 import { SkillForm } from './SkillForm';
-import { SettingsActions, SheetRow } from './SettingsLayout';
+import { SheetRow } from './SettingsLayout';
+import { useAdminPage } from '@/components/admin/admin-page';
 import { DialogDescription } from '@/components/ui/dialog';
 import { humanizeId } from '@/lib/humanize';
 import type { SkillEditorApi } from '@/components/admin/SkillEditor';
@@ -119,6 +120,9 @@ function SkillListRow({ sheet, title, meta, description, actions }: {
 
 export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { isAdmin: boolean; agentId?: string; agentName?: string }) {
   const [tab, setTab] = useState('installed');
+  const page = useAdminPage('skills');
+  // The page's primary action (or, in an agent's settings, the tabs' action): where focus parks after a removal.
+  const createRef = useRef<HTMLButtonElement>(null);
   const currentAgent = useRef(fixedAgentId ?? '');
   const scopedApi = useMemo<SkillEditorApi>(() => ({
     ...userSkillsApi,
@@ -313,7 +317,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
     }
     await Promise.all([refreshInstalled(agentId), refreshCatalog(), refreshOwn()]);
     // The row that opened the confirmation is gone; park focus on the page's primary action.
-    focusAfterRemoval('[data-return-focus="skills-create"]');
+    focusAfterRemoval(() => createRef.current);
   }
 
   async function handleShare(skillId: string): Promise<void> {
@@ -405,7 +409,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
       await deleteAuthoredSkill(a.agentId, a.skillId);
       await refreshOwn();
       // The draft's row is gone; park focus on the page's primary action.
-      focusAfterRemoval('[data-return-focus="skills-create"]');
+      focusAfterRemoval(() => createRef.current);
     } finally {
       setDismissing(null);
     }
@@ -433,14 +437,10 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
 
   function renderAuthored(rows: AuthoredSkillListing[]) {
     return rows.length > 0 && (
-            <Stack gap="xs">
-              <h3 className="text-xs font-medium text-muted-foreground">
-                Authored by your agents
-              </h3>
-              <Text role="meta">
-                Skills your agents drafted. Edit one to make an editable copy you
-                own.
-              </Text>
+            <Section
+              title="Authored by your agents"
+              description="Skills your agents drafted. Edit one to make an editable copy you own."
+            >
               <List label="Authored by your agents">
                 {rows.map((a) => {
                   const key = `${a.agentId}/${a.skillId}`;
@@ -481,14 +481,12 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                   );
                 })}
               </List>
-            </Stack>
+            </Section>
           );
   }
 
-  const installedPanel = (
+  const installedBody = (
     <Stack gap="md">
-          {!fixedAgentId && <Heading visuallyHidden>Installed{installedCount > 0 ? ` (${installedCount})` : ''}</Heading>}
-
           {readError ? null : !fixedAgentId && agentsLoaded && agents.length === 0 ? (
             <EmptyState
               title="You don’t have an assistant yet"
@@ -669,6 +667,11 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
           {renderAuthored(visibleAuthored.filter((a) => a.status === 'active'))}
     </Stack>
   );
+  const installedPanel = fixedAgentId ? installedBody : (
+    <Section title={`Installed${installedCount > 0 ? ` (${installedCount})` : ''}`} titleHidden>
+      {installedBody}
+    </Section>
+  );
   const reviewPanel = (
     <Stack gap="lg">
           {renderAuthored(visibleAuthored.filter((a) => a.status !== 'active'))}
@@ -683,27 +686,20 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
     </Stack>
   );
   const browsePanel = (
-    <Stack gap="md">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-medium text-foreground">
-              {catalog !== null &&
-              agentsLoaded &&
-              (installed !== null || agents.length === 0)
-                ? (fixedAgentId ? 'Available in your workspace' : `Not installed · available in your workspace (${notInstalledCount})`)
-                : 'Not installed · available in your workspace'}
-            </h2>
-            {isAdmin && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setEditor({ mode: 'create-admin' })}
-              >
-                <Plus className="h-3.5 w-3.5 mr-1" />
-                Add to workspace
-              </Button>
-            )}
-          </div>
-
+    <Section
+      title={
+        catalog !== null &&
+        agentsLoaded &&
+        (installed !== null || agents.length === 0)
+          ? (fixedAgentId ? 'Available in your workspace' : `Not installed · available in your workspace (${notInstalledCount})`)
+          : 'Not installed · available in your workspace'
+      }
+      action={isAdmin && (
+        <AxButton size="sm" icon={Plus} onClick={() => setEditor({ mode: 'create-admin' })}>
+          Add to workspace
+        </AxButton>
+      )}
+    >
           {fixedAgentId && <Text role="meta">Install a skill for {agentName ?? 'this agent'}. Review the services it uses before adding it.</Text>}
           <TextField
             type="search"
@@ -816,10 +812,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
             </List>
           )}
 
-          {/* Admin-only: the folded admit queue (the old "Skills awaiting
-              review" surface, now an inline affordance). */}
-
-    </Stack>
+    </Section>
   );
 
   // A tab that is not rendered (Review, once nothing awaits review) can't stay selected: the package Tabs hides every
@@ -832,7 +825,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   }, [activeTab, tab]);
   // Agent settings mounts only the active panel (lazy); the workspace surface keeps every panel mounted.
   const panelFor = (name: string, panel: ReactNode) => (fixedAgentId && activeTab !== name ? null : panel);
-  const createButton = <Button data-return-focus="skills-create" onClick={() => setEditor({ mode: 'create-user' })}>Create</Button>;
+  const createButton = <AxButton intent="primary" ref={createRef} onClick={() => setEditor({ mode: 'create-user' })}>Create</AxButton>;
   const agentPicker = agents.length > 1 ? (
     // Switches which agent's skills the page shows (a view, not an action), so a native select is right.
     <Select
@@ -845,10 +838,9 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
     />
   ) : undefined;
 
-  return (
+  const body = (
     <>
       <Stack gap={fixedAgentId ? 'lg' : 'xl'}>
-        {!fixedAgentId && <SettingsActions>{createButton}</SettingsActions>}
         {readError && (
           <Notice tone="danger" action={{ label: 'Try again', busy: retryingReads, onClick: retryReads }}>
             {readError}
@@ -1004,4 +996,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
       )}
     </>
   );
+
+  // In an agent's settings the body sits under that page's own title; the workspace's Skills is a page of its own.
+  return fixedAgentId ? body : <ListPage {...page} primaryAction={createButton}>{body}</ListPage>;
 }

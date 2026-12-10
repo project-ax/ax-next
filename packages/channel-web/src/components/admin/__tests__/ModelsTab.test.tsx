@@ -104,6 +104,20 @@ describe('ModelsTab — loading', () => {
     expect(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ })).not.toBeChecked();
   });
 
+  // The page's primary action is the way into the catalog: it switches tabs, it doesn't open anything new.
+  it('Add models switches to the Catalog tab', async () => {
+    await ready();
+    expect(screen.getByRole('tab', { name: 'Enabled' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Add models' }));
+    const catalog = screen.getByRole('tab', { name: 'Catalog' });
+    expect(catalog).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Enabled' })).toHaveAttribute('aria-selected', 'false');
+    const panel = screen.getByRole('tabpanel', { name: 'Catalog' });
+    expect(panel).toBeVisible();
+    expect(catalog).toHaveAttribute('aria-controls', panel.id);
+    expect(within(panel).getByRole('checkbox', { name: /Claude Opus 4\.7/ })).toBeVisible();
+  });
+
   it('tells the admin they are on the built-in list until they save', async () => {
     pol = policy({ source: 'builtin', version: 0 });
     await ready();
