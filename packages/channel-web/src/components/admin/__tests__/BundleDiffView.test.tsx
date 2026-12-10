@@ -3,6 +3,9 @@ import { render, screen } from '@testing-library/react';
 import { BundleDiffView } from '../BundleDiffView';
 import type { BundleFileEntry } from '@/lib/bundle-diff';
 
+// A class that hides part of what it holds: an ellipsis, a line clamp or a clip, under any variant prefix.
+const CLIPS = /(^|\s)(?:[a-z-]+:)*(ax-)?(truncate|line-clamp-\S+|overflow-hidden|overflow-clip|text-ellipsis)(\s|$)/;
+
 describe('BundleDiffView', () => {
   it('renders the per-file status badge and a real line diff', () => {
     const entries: BundleFileEntry[] = [
@@ -50,8 +53,16 @@ describe('BundleDiffView', () => {
     // A path in an untrusted share is the reviewer's only name for the file, and
     // a cut-off one can hide a misleading end.
     const path = 'skills/' + 'a'.repeat(200) + '/SKILL.md';
-    render(<BundleDiffView entries={[{ path, status: 'modified', before: 'x', after: 'y' }]} />);
-    expect(screen.getByText(path).className).not.toMatch(/(^|\s)(ax-)?truncate(\s|$)/);
+    const { container } = render(<BundleDiffView entries={[{ path, status: 'modified', before: 'x', after: 'y' }]} />);
+    expect(screen.getByText(path).textContent).toBe(path);
+    // Nothing in the file's frame cuts any of it off: not the path, not a wrapper around it. Any variant prefix counts.
+    // The status badge is the one exception: its label is one of four fixed words, and truncates only to fit a
+    // narrow badge (the next test keeps it whole by wrapping it under the path).
+    const badge = screen.getByText('modified').parentElement;
+    for (const el of container.querySelectorAll('*')) {
+      if (badge?.contains(el)) continue;
+      expect(el.getAttribute('class') ?? '').not.toMatch(CLIPS);
+    }
   });
 
   it('puts the status under a path too long to share its row, rather than squeezing it', () => {
@@ -74,6 +85,10 @@ describe('BundleDiffView', () => {
     ];
     const { container } = render(<BundleDiffView entries={entries} />);
     expect(container.querySelectorAll('[data-line]').length).toBe(500);
+    // The 500 rows scroll inside a box of bounded height: they never grow the page.
+    const box = container.querySelector('pre')?.classList;
+    expect(box?.contains('ax-overflow-y-auto')).toBe(true);
+    expect(box?.contains('ax-max-h-code')).toBe(true);
     // A truncation notice tells the reviewer the rest is not shown inline, outside
     // the scroll box, so nobody has to scroll 500 lines to learn there is more.
     expect(screen.getByText(/not shown inline/i).closest('pre')).toBeNull();
