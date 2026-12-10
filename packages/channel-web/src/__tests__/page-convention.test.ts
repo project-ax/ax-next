@@ -56,7 +56,7 @@ const ALLOWED: Record<string, Array<[string, string]>> = {
 const MUST_SWEEP = [
   'TasksPage', 'SkillsAppStore', 'SitesTab', 'ConnectorsTab', 'AgentForm', 'RoutinesTab', 'TeamList',
   'ProvidersPanel', 'AuthProvidersTab', 'ModelsTab', 'ModelConfigTab', 'SlackTab', 'BrandingTab', 'UsageTab',
-  'StorageTab',
+  'StorageTab', 'TodayView', 'TaskPage', 'TaskCheckinPage',
 ];
 
 const pageFiles = sources().filter(({ src }) => PAGE_TYPE.test(src));

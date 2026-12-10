@@ -991,25 +991,11 @@
     }
   },
   "packages/channel-web/src/components/workspace/TodayView.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 3
-    },
     "ax-ui/no-classname": {
-      "count": 4
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 7
-    }
-  },
-  "packages/channel-web/src/components/workspace/WorkspaceHeader.tsx": {
-    "ax-ui/no-arbitrary-values": {
       "count": 3
-    },
-    "ax-ui/no-classname": {
-      "count": 4
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
     }
   },
   "packages/channel-web/src/components/workspace/WorkspaceShell.tsx": {
