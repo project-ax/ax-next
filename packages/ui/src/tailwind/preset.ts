@@ -199,6 +199,13 @@ export const axPreset: Config = {
       // (negative offset) so a flush Card's overflow-hidden can't clip it.
       content: { empty: "''" },
       outlineOffset: { inset: '-2px' },
+      // A CodeBlock diff row hangs its wrapped lines under its text. Its start padding holds the xs gutter plus the
+      // two-character marker (2ch, in the row's own monospace font), and its first line is pulled back by the same 2ch,
+      // so the marker sits in the gutter and every later line starts at the text. A changed row's 2px rail
+      // (ax-border-s-2) takes room an unchanged row doesn't have, so an unchanged row pads 2px more and every row's text
+      // starts in one column.
+      padding: { 'diff-row': `calc(${v('space-xs')} + 2ch)`, 'diff-row-same': `calc(${v('space-xs')} + 2ch + 2px)` },
+      textIndent: { 'diff-row': '-2ch' },
     },
   },
   plugins: [

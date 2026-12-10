@@ -505,6 +505,9 @@
 .ax-border-solid {
     border-style: solid
 }
+.ax-border-dashed {
+    border-style: dashed
+}
 .ax-border-line-border {
     --tw-border-opacity: 1;
     border-color: hsl(var(--ax-line-border) / var(--tw-border-opacity, 1))
@@ -520,6 +523,10 @@
 .ax-border-status-danger {
     --tw-border-opacity: 1;
     border-color: hsl(var(--ax-status-danger) / var(--tw-border-opacity, 1))
+}
+.ax-border-status-success {
+    --tw-border-opacity: 1;
+    border-color: hsl(var(--ax-status-success) / var(--tw-border-opacity, 1))
 }
 .ax-border-transparent {
     border-color: transparent
@@ -661,6 +668,9 @@
 .ax-pb-xs {
     padding-bottom: var(--ax-space-xs)
 }
+.ax-pe-xs {
+    padding-inline-end: var(--ax-space-xs)
+}
 .ax-pl-md {
     padding-left: var(--ax-space-md)
 }
@@ -678,6 +688,12 @@
 }
 .ax-pr-xs {
     padding-right: var(--ax-space-xs)
+}
+.ax-ps-diff-row {
+    padding-inline-start: calc(var(--ax-space-xs) + 2ch)
+}
+.ax-ps-diff-row-same {
+    padding-inline-start: calc(var(--ax-space-xs) + 2ch + 2px)
 }
 .ax-ps-md {
     padding-inline-start: var(--ax-space-md)
@@ -708,6 +724,9 @@
 }
 .ax-text-start {
     text-align: start
+}
+.ax-indent-diff-row {
+    text-indent: -2ch
 }
 .ax-align-top {
     vertical-align: top
