@@ -5,8 +5,8 @@
  * picker, no chat, no list. A dead link says so in one plain sentence (§6.6).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { SharedArtifactPage } from '../components/SharedArtifactPage';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { LINK_DEAD, SHARED_PAGE_TITLE, SharedArtifactPage } from '../components/SharedArtifactPage';
 import { beforeNoon, freezeClock, thawClock, visibleText } from '@/test-utils/time';
 
 const CODE = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123_-';
@@ -143,5 +143,57 @@ describe('SharedArtifactPage', () => {
     routes.view = ok(artifact());
     fireEvent.click(retry);
     expect(await screen.findByRole('heading', { name: 'Q3 pipeline' })).toBeTruthy();
+  });
+
+  describe('one page frame in every state (BasePage)', () => {
+    // One main landmark and one h1, whatever the link turned out to be.
+    function expectOnePage(title: string) {
+      expect(document.querySelectorAll('main')).toHaveLength(1);
+      const h1s = screen.getAllByRole('heading', { level: 1 });
+      expect(h1s).toHaveLength(1);
+      expect(h1s[0]?.textContent).toBe(title);
+    }
+
+    it('loading: the page title, one main, one h1', () => {
+      fetchMock.mockImplementationOnce(() => new Promise<Response>(() => {}));
+      render(<SharedArtifactPage code={CODE} />);
+      expect(screen.getByText('Loading this shared page')).toBeTruthy();
+      expectOnePage(SHARED_PAGE_TITLE);
+    });
+
+    it('ready: the artifact title is the one h1, and Download sits in its header', async () => {
+      render(<SharedArtifactPage code={CODE} />);
+      const h1 = await screen.findByRole('heading', { level: 1, name: 'Q3 pipeline' });
+      expectOnePage('Q3 pipeline');
+      const header = h1.closest('header');
+      expect(header).not.toBeNull();
+      expect(within(header as HTMLElement).getByRole('button', { name: /Download/ })).toBeTruthy();
+    });
+
+    it('dead: the page title, and the dead-link sentence is announced as a status with no Download or Try again', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      routes.view = { status: 404, body: { error: 'link-not-found' } };
+      render(<SharedArtifactPage code={CODE} />);
+      await waitFor(() => expect(screen.getByRole('status').textContent).toContain(LINK_DEAD));
+      expectOnePage(SHARED_PAGE_TITLE);
+      expect(screen.queryByRole('button', { name: /Download/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    });
+
+    it('rate-limited: the page title, one main, one h1, Try again', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      routes.view = { status: 429, body: { error: 'rate-limited', message: 'slow down' } };
+      render(<SharedArtifactPage code={CODE} />);
+      expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
+      expectOnePage(SHARED_PAGE_TITLE);
+    });
+
+    it('failed: the page title, one main, one h1, Try again', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      routes.view = ok({ nope: true });
+      render(<SharedArtifactPage code={CODE} />);
+      expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
+      expectOnePage(SHARED_PAGE_TITLE);
+    });
   });
 });
