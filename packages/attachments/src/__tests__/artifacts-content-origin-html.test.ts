@@ -398,6 +398,7 @@ describe('content origin: what the bytes are, as text', () => {
     const base = await start();
     put('a', { bytes: Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(PAGE)]) });
     const body = await (await fetch(tokenUrl(base, 'a'), AS_FRAME)).text();
+    // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- an assertion on the page the server sent back (the guard wrapper's fixed prefix); nothing here is rendered
     expect(body.startsWith('<!DOCTYPE html><html><head><script>')).toBe(true);
     expect(body).toContain('<p>héllo 日本語 😀</p>');
   });
