@@ -283,6 +283,17 @@ describe('MemoryUsedChip — where focus goes when the dialog closes (TASK-644)'
     await waitFor(() => expect(document.activeElement).toBe(fix));
   });
 
+  it('Escape returns focus to the Fix button it came from', async () => {
+    render(<MemoryUsedChip used={used([boston])} agentId="a1" />);
+    open();
+    const fix = await screen.findByRole('button', { name: memoryFixLabel('Boston') });
+    press(fix);
+    await screen.findByRole('dialog');
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(fix));
+  });
+
   it('Cancel goes back to its opener even while an earlier fix\'s receipt is showing', async () => {
     render(<MemoryUsedChip used={used([boston, tea])} agentId="a1" />);
     open();
@@ -342,6 +353,21 @@ describe('MemoryUsedChip — where focus goes after Undo or when the receipt run
     });
     await waitFor(() => expect(screen.queryByText(MEMORY_UPDATED)).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole('group', { name: memoryStatementText(boston) }));
+  });
+
+  it("a receipt that runs out after its row is gone hands focus to the chip's summary", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { rerender } = render(<MemoryUsedChip used={used([boston, tea])} agentId="a1" />);
+    open();
+    await fixBoston();
+    // The answer's list is re-drawn without the fixed row: there is no row left to land on.
+    rerender(<MemoryUsedChip used={used([tea])} agentId="a1" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(11_000);
+    });
+    await waitFor(() => expect(screen.queryByText(MEMORY_UPDATED)).toBeNull());
+    // The heading is the backstop: focus lands on the summary, never on <body>.
+    expect(document.activeElement).toBe(trigger());
   });
 
   it('a receipt that runs out while focus is elsewhere leaves focus alone', async () => {

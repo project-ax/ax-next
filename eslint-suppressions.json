@@ -820,9 +820,6 @@
     }
   },
   "packages/channel-web/src/components/workspace/MemoryUsedChip.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 3
-    },
     "ax-ui/no-raw-elements": {
       "count": 1
     }

@@ -442,15 +442,23 @@ export function useMemoryReceipt(
      * receipt holds focus and goes away under it — an Undo, or its ten
      * seconds running out — focus lands on the affected row's line
      * (`memoryRowLanding`) or, when that row is gone, on the list heading
-     * (`memoryHeadingLanding`) inside it, instead of falling to `<body>`.
+     * (`memoryHeadingLanding`, or the `heading` ref) inside it, instead of
+     * falling to `<body>`.
      */
     scope?: RefObject<HTMLElement | null>;
+    /**
+     * The surface's heading, for a surface that can't carry
+     * `data-memory-heading` (a package `Disclosure`'s summary). Used before
+     * the attribute.
+     */
+    heading?: RefObject<HTMLElement | null>;
   },
 ) {
   const [receipt, setReceipt] = useState<MemoryReceiptState | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const onFixUndone = options?.onFixUndone;
   const scope = options?.scope;
+  const headingRef = options?.heading;
 
   /*
     WHERE FOCUS GOES WHEN THE RECEIPT GOES (TASK-651). TASK-644 put focus on
@@ -492,7 +500,8 @@ export function useMemoryReceipt(
         return;
       }
     }
-    const heading = root.querySelector<HTMLElement>(`[${MEMORY_HEADING_ATTR}]`);
+    const heading =
+      headingRef?.current ?? root.querySelector<HTMLElement>(`[${MEMORY_HEADING_ATTR}]`);
     takeResolutionFocus(heading);
     if (!plan.wait || heading === null || plan.rows.length === 0) return;
     // The row is on its way (a re-read): move on to it when it is drawn — but
@@ -517,7 +526,7 @@ export function useMemoryReceipt(
     }
     stopWaiting.current = stop;
     observer.observe(root, { childList: true, subtree: true });
-  }, [receipt, scope]);
+  }, [receipt, scope, headingRef]);
   useEffect(() => () => stopWaiting.current?.(), []);
 
   const timed = receipt !== null && !isUndoFailed(receipt);
