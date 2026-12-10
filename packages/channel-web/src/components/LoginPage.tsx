@@ -18,8 +18,7 @@
  * dead end rather than an annoyance: there is nowhere else to go from here.
  */
 import { useState } from 'react';
-import { Card, Notice, Stack, Text } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { Button, FocusPage, Notice, Stack } from '@project-ax/ui';
 import { HTTP_SESSION_ENDED } from '../lib/http';
 import { signInWithGoogle } from '../lib/auth';
 import { BrandMark } from './BrandMark';
@@ -43,12 +42,8 @@ export function LoginPage({ sessionExpired = false }: { sessionExpired?: boolean
   const [failed, setFailed] = useState(false);
 
   return (
-    <div className="flex items-center justify-center min-h-screen p-6 bg-canvas">
-      
-      <Card>
-      <Stack gap="md" align="center">
-        <BrandMark size="xl" />
-        <Text role="meta">Sign in to start chatting</Text>
+    <FocusPage brand={<BrandMark size="xl" />} title="Sign in to start chatting">
+      <Stack gap="md">
         {/* (B1) A session that ends mid-use swaps the whole app for this
             screen. Landing on a bare sign-in page with no explanation reads as
             "something broke and threw me out" — so say what happened. Not
@@ -63,6 +58,7 @@ export function LoginPage({ sessionExpired = false }: { sessionExpired?: boolean
             brightness and shadow — invariant 6, on the first button anyone ever
             touches in this product. */}
         <Button
+          intent="primary"
           onClick={() => {
             // On success this navigates away, so nothing below it runs. On a
             // misconfigured provider or an unreachable host it throws, and the
@@ -82,8 +78,6 @@ export function LoginPage({ sessionExpired = false }: { sessionExpired?: boolean
           <Notice tone="danger">{SIGN_IN_FAILED}</Notice>
         )}
       </Stack>
-      </Card>
-      
-    </div>
+    </FocusPage>
   );
 }

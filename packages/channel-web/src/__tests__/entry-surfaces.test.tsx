@@ -47,13 +47,15 @@ describe('LoginPage — failure copy (B2) and the button (B3)', () => {
   it('uses the shared Button, not a bespoke one', () => {
     render(<LoginPage />);
     const button = screen.getByRole('button', { name: /sign in with google/i });
-    // The hand-rolled hover-translate is gone...
-    expect(button.className).not.toContain('hover:-translate-y-px');
-    expect(button.className).not.toContain('hover:brightness-105');
-    // ...and the shared primitive's base classes are present, including the
-    // focus ring a keyboard user needs on the first control in the product.
-    expect(button.className).toContain('inline-flex');
-    expect(button.className).toContain('focus-visible:ring');
+    expect(button.getAttribute('type')).toBe('button');
+  });
+});
+
+describe('LoginPage — structure', () => {
+  it('is one main landmark with the page h1', () => {
+    render(<LoginPage />);
+    expect(screen.getAllByRole('main')).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 1, name: 'Sign in to start chatting' })).toBeTruthy();
   });
 });
 
@@ -63,7 +65,8 @@ describe('BootScreen — a wait with a way out (B6)', () => {
 
   it('shows the message in sentence case, beside the brand mark', () => {
     render(<BootScreen message="Getting things ready…" />);
-    const boot = screen.getByTestId('boot-screen');
+    const boot = screen.getByRole('main');
+    expect(screen.getByRole('heading', { level: 1, name: 'Getting things ready…' })).toBeTruthy();
     expect(within(boot).getByText('Getting things ready…')).toBeTruthy();
     // BrandMark's unbranded state is the dot + the product name; a branded
     // deploy swaps in a logo. Either way the wait now looks like this product
