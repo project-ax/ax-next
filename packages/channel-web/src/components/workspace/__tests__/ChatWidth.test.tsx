@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { space, width } from '@project-ax/ui';
 import { AgentConversation } from '../AgentConversation';
 import { HomeComposer } from '../HomeComposer';
-import { CHAT_CONTENT_CLASS } from '@/lib/chat-layout';
+import { TodayView } from '../TodayView';
 import type { ThreadMessage, WorkspaceAgent } from '@/lib/workspace-api';
 
 /**
@@ -12,8 +11,8 @@ import type { ThreadMessage, WorkspaceAgent } from '@/lib/workspace-api';
  *
  * S7-4: the chat's transcript and its composer sit in the package `Thread`'s column (the composer is its footer), so the
  * shared column is the package's, pinned below as the classes its own `thread.test.tsx` pins on both boxes ("scrolls, in
- * a column as wide as the chat", "renders the footer after the region, inside the column"). Today's composer still takes
- * `CHAT_CONTENT_CLASS` until S5b moves it, and the last test keeps that string at the package's width.
+ * a column as wide as the chat", "renders the footer after the region, inside the column"). Today's composer sits in its
+ * `WorkspacePage`'s footer, which is the same `wide` column.
  */
 const quill: WorkspaceAgent = {
   id: 'a-quill',
@@ -29,7 +28,6 @@ const turn: ThreadMessage = { kind: 'user', id: 'u1', text: 'hello' };
 
 /** The package Thread's column: the transcript's box and its footer's both carry these. */
 const THREAD_COLUMN = ['ax-mx-auto', 'ax-w-full', 'ax-max-w-wide', 'ax-px-xl'];
-const chatClasses = CHAT_CONTENT_CLASS.split(/\s+/).filter(Boolean);
 
 /** The nearest ancestor (or the element itself) that carries every one of `classes`, or null. */
 function widthBox(el: HTMLElement, classes: readonly string[]): HTMLElement | null {
@@ -79,21 +77,47 @@ describe('the shared chat width', () => {
     const group = screen.getByRole('group', { name: 'Message Quill' });
     const column = widthBox(group, THREAD_COLUMN)!;
     for (let node = group.parentElement; node !== null && node !== column; node = node.parentElement) {
-      for (const c of [...THREAD_COLUMN, ...chatClasses]) expect(node.classList.contains(c), `${c} on ${node.outerHTML.slice(0, 80)}`).toBe(false);
+      for (const c of THREAD_COLUMN) expect(node.classList.contains(c), `${c} on ${node.outerHTML.slice(0, 80)}`).toBe(false);
     }
   });
 
-  it("is on Today's composer wrapper", () => {
-    render(<HomeComposer agents={[quill]} onSend={vi.fn()} />);
-    expect(widthBox(screen.getByRole('group', { name: 'Message Quill' }), chatClasses)).not.toBeNull();
-  });
-
-  it("keeps Today's composer as wide as the chat: the same cap and side padding as the Thread column", () => {
-    // Two strings until S5b moves Today's composer: CHAT_CONTENT_CLASS, and the package column (`ax-max-w-wide`,
-    // `ax-px-xl`). They stay one width by both standing on the package's tokens: the cap is `width.wide`, and
-    // Tailwind's `px-6` (1.5rem at the 16px root) is `space.xl`.
-    expect(chatClasses).toContain(`max-w-[${width.wide}]`);
-    expect(chatClasses).toContain('px-6');
-    expect(space.xl).toBe('24px');
+  it("sits in Today's page footer column, the same width token as the Thread column", () => {
+    render(
+      <TodayView
+        decisions={[]}
+        grants={[]}
+        onGrantResolved={vi.fn()}
+        onGranted={vi.fn(async () => true)}
+        agents={[quill]}
+        filter="needs"
+        expandedId={null}
+        onExpand={vi.fn()}
+        onOpenAgent={vi.fn()}
+        onNavigate={vi.fn()}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={vi.fn()}
+        tasks={[]}
+        tasksError={null}
+        tasksRefreshing={false}
+        tasksChecking={false}
+        unavailableTaskAgents={[]}
+        onRetryTasks={vi.fn()}
+        onReplied={vi.fn()}
+        onPollTasks={vi.fn()}
+        date="Friday, August 21"
+        filterControl={null}
+        composer={<HomeComposer agents={[quill]} onSend={vi.fn()} />}
+      />,
+    );
+    const group = screen.getByRole('group', { name: 'Message Quill' });
+    const column = widthBox(group, ['ax-max-w-wide']);
+    expect(column, "Today's composer sits in the page's wide column").not.toBeNull();
+    // The footer column, not the body's: the composer is pinned below the queue.
+    expect(column!.contains(screen.getByRole('group', { name: 'Your queue' }))).toBe(false);
+    // Padded once: nothing between the composer and that column brings a width or side padding of its own.
+    for (let node = group.parentElement; node !== null && node !== column; node = node.parentElement) {
+      expect(node.className, node.outerHTML.slice(0, 80)).not.toMatch(/(^|\s)(ax-)?(max-w-|px-)/);
+    }
   });
 });

@@ -561,6 +561,24 @@ test.describe('forced colors', () => {
   });
 });
 
+// Arrow keys move the pick between a segmented group's options: the browser's own radio group does it, which jsdom
+// can't model. Two options with the first checked, as Today's Needs you / Working filter is.
+test('components-radiogroup--segmented-no-icons: arrow keys move the pick between the options', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-radiogroup--segmented-no-icons&viewMode=story');
+  const keep = page.getByRole('radio', { name: 'Keep' });
+  const fresh = page.getByRole('radio', { name: 'Start fresh' });
+  await keep.waitFor();
+  await expect(keep).toBeChecked();
+  await keep.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(fresh).toBeChecked();
+  await expect(fresh).toBeFocused();
+  await expect(keep).not.toBeChecked();
+  await page.keyboard.press('ArrowLeft');
+  await expect(keep).toBeChecked();
+  await expect(keep).toBeFocused();
+});
+
 // The highlighted item in an overlay is the keyboard's place. Its fill differs from the overlay by hue alone in dark
 // (accent-soft on the overlay, ratio ~1.01) and is repainted away under forced colours, so it also carries an inset ring;
 // no other item does.

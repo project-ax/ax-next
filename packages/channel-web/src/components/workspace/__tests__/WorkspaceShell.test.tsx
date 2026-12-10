@@ -304,10 +304,8 @@ describe('WorkspaceShell', () => {
     boardMock.mockResolvedValue({ agents: [] });
 
     renderShell();
-    const tab = await screen.findByRole('radio', { name: /Needs you/ });
-
-    expect(tab.textContent).toBe('Needs you');
-    expect(tab.textContent).not.toMatch(/0/);
+    expect(await screen.findByRole('radio', { name: 'Needs you' })).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /Needs you \d/ })).toBeNull();
   });
 
   it('never claims the queue is empty when the queue read FAILED', async () => {
@@ -549,7 +547,7 @@ describe('tasks on Today, and one count (TASK-933)', () => {
     renderShell();
 
     expect(await screen.findByText('Two things are waiting on you.')).toBeTruthy();
-    expect(screen.getByRole('radio', { name: /Needs you/ }).textContent).toBe('Needs you2');
+    expect(screen.getByRole('radio', { name: 'Needs you 2' })).toBeInTheDocument();
     expect(badge()?.textContent).toBe('2');
   });
 
@@ -948,7 +946,7 @@ describe('tasks on Today, and one count (TASK-933)', () => {
     expect(tasksMock).toHaveBeenCalledTimes(3);
     expect(screen.getByText('B needs your answer about the new reply.')).toBeInTheDocument();
     expect(screen.getByText('One thing is waiting on you.')).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: /Needs you/ }).textContent).toBe('Needs you1');
+    expect(screen.getByRole('radio', { name: 'Needs you 1' })).toBeInTheDocument();
     expect(badge()?.textContent).toBe('1');
     view.unmount();
   });
@@ -1037,7 +1035,7 @@ describe("agents' changes to themselves on Today (TASK-990)", () => {
     expect(await screen.findByText('changed its personality')).toBeTruthy();
     expect(screen.getByText('changed how it describes itself')).toBeTruthy();
     expect(screen.getByText('One thing is waiting on you.')).toBeTruthy();
-    expect(screen.getByRole('radio', { name: /Needs you/ }).textContent).toBe('Needs you1');
+    expect(screen.getByRole('radio', { name: 'Needs you 1' })).toBeInTheDocument();
   });
 
   it('Review opens Settings on the Agents tab', async () => {

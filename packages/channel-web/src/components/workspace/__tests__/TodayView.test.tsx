@@ -102,10 +102,40 @@ function renderToday(
       onRetryTasks={vi.fn()}
       onReplied={vi.fn()}
       onPollTasks={vi.fn()}
+      date="Friday, August 21"
+      filterControl={null}
+      composer={null}
       {...over}
     />,
   );
 }
+
+describe('the page', () => {
+  it('is the Today page: one h1, named Today, with the date and the headline under it', () => {
+    renderToday();
+    expect(screen.getByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
+    // The headline used to be a second h1. It is the page's description now, still its own text node.
+    expect(screen.queryAllByRole('heading', { level: 1 })).toHaveLength(1);
+    const header = screen.getByRole('heading', { level: 1, name: 'Today' }).closest('header')!;
+    expect(within(header).getByText('Nothing is waiting on you.')).toBeInTheDocument();
+    expect(header.textContent).toContain('Friday, August 21 · Nothing is waiting on you.');
+  });
+
+  it('puts the filter in the header and the composer below the body', () => {
+    renderToday({
+      filterControl: <button type="button">Filter stub</button>,
+      composer: <div role="group" aria-label="Composer stub" />,
+    });
+    const header = screen.getByRole('heading', { level: 1, name: 'Today' }).closest('header')!;
+    expect(within(header).getByRole('button', { name: 'Filter stub' })).toBeInTheDocument();
+    const composer = screen.getByRole('group', { name: 'Composer stub' });
+    expect(header.contains(composer)).toBe(false);
+    // After the queue in document order: the composer is pinned below the body, not in it.
+    const queue = screen.getByRole('group', { name: 'Your queue' });
+    expect(queue.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(queue.parentElement!.contains(composer)).toBe(false);
+  });
+});
 
 describe('the summary line', () => {
   it('renders no row of zeros, and no tick over one', () => {
@@ -295,7 +325,8 @@ describe('the first read, before it lands', () => {
     expect(screen.getByText(/Checking what is waiting on you/)).toBeTruthy();
     expect(screen.queryByText(/wants your OK on/)).toBeNull();
     // TASK-939: the headline says it, once, and the list draws nothing yet.
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(CHECKING);
+    expect(screen.getByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
+    expect(screen.getByText(CHECKING)).toBeInTheDocument();
     expect(screen.getAllByText(CHECKING)).toHaveLength(1);
     expect(screen.queryByText('Nothing is waiting on you.')).toBeNull();
     expect(screen.getByRole('group', { name: 'Your queue' })).toBeEmptyDOMElement();
@@ -752,7 +783,10 @@ describe('what tasks need from you (TASK-933)', () => {
         unavailableTaskAgents={[]}
         onRetryTasks={onRetryTasks}
         onReplied={vi.fn()}
-      onPollTasks={vi.fn()}
+        onPollTasks={vi.fn()}
+        date="Friday, August 21"
+        filterControl={null}
+        composer={null}
       />,
     );
     expect(button()).not.toHaveAttribute('aria-busy');
@@ -842,7 +876,10 @@ describe('what tasks need from you (TASK-933)', () => {
         unavailableTaskAgents={[]}
         onRetryTasks={vi.fn()}
         onReplied={vi.fn()}
-      onPollTasks={vi.fn()}
+        onPollTasks={vi.fn()}
+        date="Friday, August 21"
+        filterControl={null}
+        composer={null}
       />,
     );
     expect(screen.queryByRole('group', { name: /Zero open support tickets/ })).toBeNull();
@@ -876,7 +913,8 @@ describe('what tasks need from you (TASK-933)', () => {
 describe('while the first tasks read runs (TASK-939)', () => {
   it('says it is still checking, not that nothing is waiting', () => {
     renderToday({ tasksChecking: true });
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(CHECKING);
+    expect(screen.getByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
+    expect(screen.getByText(CHECKING)).toBeInTheDocument();
     expect(screen.getAllByText(CHECKING)).toHaveLength(1);
     expect(screen.queryByText('Nothing is waiting on you.')).toBeNull();
     expect(screen.queryByText(/wants your OK on/)).toBeNull();
@@ -885,19 +923,22 @@ describe('while the first tasks read runs (TASK-939)', () => {
 
   it('counts what it has already read: the count is a floor', () => {
     renderToday({ tasksChecking: true, decisions: [decision()] });
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('One thing is waiting on you.');
+    expect(screen.getByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
+    expect(screen.getByText('One thing is waiting on you.')).toBeInTheDocument();
     expect(screen.queryByText(CHECKING)).toBeNull();
     expect(screen.getByText('Send the reply to Dana?')).toBeInTheDocument();
   });
 
   it('a grants read that failed outranks a tasks read still running', () => {
     renderToday({ tasksChecking: true, grantsError: 'failed' });
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(COULD_NOT_CHECK);
+    expect(screen.getByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
+    expect(screen.getByText(COULD_NOT_CHECK)).toBeInTheDocument();
   });
 
   it('a queue read that failed outranks a tasks read still running', () => {
     renderToday({ tasksChecking: true, error: { kind: 'failed', detail: 'boom' } });
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(COULD_NOT_CHECK);
+    expect(screen.getByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
+    expect(screen.getByText(COULD_NOT_CHECK)).toBeInTheDocument();
   });
 
   it('the Working filter still lists who is working', () => {
@@ -946,14 +987,16 @@ describe('the changes agents made to themselves', () => {
 
   it('never counts as waiting', () => {
     const first = renderToday({ selfChanges: [soulChange] });
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Nothing is waiting on you.');
+    expect(screen.getByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
+    expect(screen.getByText('Nothing is waiting on you.')).toBeInTheDocument();
     expect(screen.queryByText(/\d waiting on you/)).toBeNull();
     // Positive control: the row really rendered, so "not waiting" is meaningful.
     expect(screen.getByText('changed its personality')).toBeInTheDocument();
     first.unmount();
 
     renderToday({ decisions: [decision()], selfChanges: [soulChange] });
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('One thing is waiting on you.');
+    expect(screen.getByRole('heading', { level: 1, name: 'Today' })).toBeInTheDocument();
+    expect(screen.getByText('One thing is waiting on you.')).toBeInTheDocument();
     expect(screen.getByText('1 waiting on you')).toBeInTheDocument();
     expect(screen.getByText('changed its personality')).toBeInTheDocument();
   });
