@@ -870,6 +870,28 @@ test('components-codeblock--bounded-long caps at 20rem and scrolls; the keyboard
   expect(atEnd).toBe(true);
 });
 
+// A focused block that stops overflowing keeps its Tab stop until focus leaves it. Dropping the tabindex of the focused
+// element sends focus to <body>, which TASK-427 treats as a consent bug. Here the block stops overflowing because its cap
+// is lifted (the column grew), and its ResizeObserver reports.
+test('components-codeblock--bounded-long keeps focus when it stops overflowing, and drops its Tab stop once focus leaves', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-codeblock--bounded-long&viewMode=story');
+  const pre = codeBlock(page);
+  await pre.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(pre).toHaveAttribute('tabindex', '0');
+  await page.keyboard.press('Tab');
+  await expect(pre).toBeFocused();
+  await pre.evaluate((n) => {
+    n.style.maxHeight = 'none';
+  });
+  await expect.poll(() => pre.evaluate((n) => n.scrollHeight <= n.clientHeight)).toBe(true);
+  await twoFrames(page);
+  await expect(pre).toBeFocused();
+  await expect(pre).toHaveAttribute('tabindex', '0');
+  await pre.evaluate((n) => n.blur());
+  await expect(pre).not.toHaveAttribute('tabindex');
+});
+
 test('components-codeblock--bounded-short fits, so it is no Tab stop', async ({ page }) => {
   await page.goto('/iframe.html?id=components-codeblock--bounded-short&viewMode=story');
   const pre = codeBlock(page);

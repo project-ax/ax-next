@@ -295,6 +295,43 @@ describe('CodeBlock: the keyboard', () => {
     for (const pre of unbounded) expect(pre.hasAttribute('tabindex')).toBe(false);
   });
 
+  // A focused block that stops overflowing (the window got wider) keeps its Tab stop until focus leaves it. Dropping the
+  // tabindex under focus sends focus to <body>, and on a consent surface that loses the person's place (TASK-427).
+  it('keeps its Tab stop while it has focus, and drops it once focus leaves a block that no longer overflows', () => {
+    fakeLayout();
+    scrollHeight = 400;
+    const { container } = render(
+      <>
+        <CodeBlock text={LONG} bounded />
+        <button type="button">Next</button>
+      </>,
+    );
+    const pre = preOf(container);
+    const next = container.querySelector('button')!;
+    act(() => pre.focus());
+    expect(document.activeElement).toBe(pre);
+
+    scrollHeight = 320;
+    resize();
+    expect(pre.getAttribute('tabindex')).toBe('0');
+    expect(document.activeElement).toBe(pre);
+    // The window losing focus isn't focus leaving the block: the browser hands focus back to it on return.
+    act(() => {
+      pre.dispatchEvent(new FocusEvent('blur'));
+    });
+    expect(pre.getAttribute('tabindex')).toBe('0');
+
+    act(() => next.focus());
+    expect(pre.hasAttribute('tabindex')).toBe(false);
+
+    // Focus leaving a block that still overflows leaves it a Tab stop.
+    scrollHeight = 400;
+    resize();
+    act(() => pre.focus());
+    act(() => next.focus());
+    expect(pre.getAttribute('tabindex')).toBe('0');
+  });
+
   it('is no Tab stop with the real jsdom layout (no ResizeObserver, nothing measured)', () => {
     const { container } = render(
       <>
