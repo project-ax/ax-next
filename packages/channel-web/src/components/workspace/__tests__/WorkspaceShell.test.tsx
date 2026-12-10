@@ -465,9 +465,24 @@ describe('WorkspaceShell', () => {
     renderShell();
 
     expect(
-      await screen.findByText('We could not load your workspace.'),
+      await screen.findByRole('heading', { level: 1, name: 'We could not load your workspace.' }),
     ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
+  it('Try again reads the board again and the workspace appears', async () => {
+    boardMock.mockRejectedValueOnce(new Error('workspace /state → 503'));
+
+    renderShell();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+
+    await waitFor(() => expect(boardMock).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('heading', { level: 1, name: 'We could not load your workspace.' }),
+      ).toBeNull(),
+    );
   });
 });
 

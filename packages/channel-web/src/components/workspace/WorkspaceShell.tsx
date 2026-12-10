@@ -24,7 +24,6 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell, RadioGroup } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
 import { useIsCompact } from '@/lib/use-compact';
 import { focusFirstWhenReady, NAV_TRIGGER_ATTR } from '@/lib/focus-when-ready';
 import {
@@ -69,6 +68,8 @@ import { HomeComposer } from './HomeComposer';
 import { TodayView } from './TodayView';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import type { AdminTabId } from '../admin/AdminSidebar';
+import { BootScreen } from '../BootScreen';
+import { WorkspaceLoadError } from './WorkspaceLoadError';
 
 /** "Friday, August 21" — the date the queue is describing. */
 function today(): string {
@@ -840,36 +841,9 @@ function Inner({
     // resend, so a changed identity re-running this effect is harmless.
   }, [kickoffAgentId, startTurn, navigate, onKickoffConsumed, onKickoffRouted]);
 
-  if (error) {
-    return (
-      <div className="flex h-screen items-center justify-center bg-background px-6">
-        <div className="flex max-w-[440px] flex-col items-center gap-4 text-center">
-          <h1 className="text-[17px] font-medium">
-            We could not load your workspace.
-          </h1>
-          <p className="text-[13.5px] leading-relaxed text-muted-foreground">
-            The server did not answer when we asked what your agents are up to.
-            It is usually a blip. Nothing is lost — your agents keep whatever
-            they were doing, and this page only reads.
-          </p>
-          <Button onClick={() => void refresh()}>Try again</Button>
-          {/*
-            The raw detail used to print here (`workspace /board → 401`). It is
-            a request path and a number — nothing a reader can act on — and
-            `lib/http.ts` sends it to the console for operators now (TASK-288).
-          */}
-        </div>
-      </div>
-    );
-  }
+  if (error) return <WorkspaceLoadError reason="failed" onRetry={() => void refresh()} />;
 
-  if (loading && !board) {
-    return (
-      <div className="flex h-screen items-center justify-center bg-background text-[13px] text-muted-foreground">
-        Loading your workspace…
-      </div>
-    );
-  }
+  if (loading && !board) return <BootScreen message="Loading your workspace…" slowHintAfterMs={null} />;
 
   if (!board) {
     /*
@@ -878,14 +852,7 @@ function Inner({
       show yet" reads as a verdict on their workspace when it is a verdict on
       our fetch.
     */
-    return (
-      <div className="flex h-screen items-center justify-center gap-3 bg-background text-[13px] text-muted-foreground">
-        <span>We couldn&rsquo;t find anything to load. Refreshing usually sorts it.</span>
-        <Button variant="secondary" size="sm" onClick={() => void refresh()}>
-          Try again
-        </Button>
-      </div>
-    );
+    return <WorkspaceLoadError reason="empty" onRetry={() => void refresh()} />;
   }
 
   /*
