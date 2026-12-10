@@ -63,15 +63,28 @@ const TONE: Record<LineKind, string> = {
 // Firefox and WebKit: under pre-wrap only LF (and CRLF) forces a row; the others draw on one row today. They're split
 // anyway, so an engine that does break on them still shows a marker on every row. Rows have no identity beyond their
 // place, so each is keyed by its line's index and its own.
-const ROW_END = /(?<=\r\n|\r(?!\n)|[\n\v\f\u0085\u2028\u2029])/;
+// Scanned by hand, not split on a regex: a lookbehind literal is a SyntaxError in Safari before 16.4 and, at module
+// scope, would take the whole bundle down at load.
+const ROW_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/;
 
 /**
  * The rows one diff line's text draws, each its own element: a row ends after each mandatory line break, the break kept
  * at the end of its row, so the rows join back to the text. A caller that bounds what it draws counts these rows, not
  * its lines: a file split by CR or VT alone is one line of many rows.
  */
-export function codeRows(text: string): string[] {
-  return text.split(ROW_END);
+export function codeRows(text: string): readonly string[] {
+  const rows: string[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charAt(i);
+    if (!ROW_BREAK.test(ch)) continue;
+    // CR LF is one break, so it stays together on one row.
+    if (ch === '\r' && text.charAt(i + 1) === '\n') i++;
+    rows.push(text.slice(start, i + 1));
+    start = i + 1;
+  }
+  if (start < text.length || rows.length === 0) rows.push(text.slice(start));
+  return rows;
 }
 
 function diffRows(lines: readonly CodeLine[]): ReactElement[] {
