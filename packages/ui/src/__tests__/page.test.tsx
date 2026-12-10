@@ -459,6 +459,15 @@ describe('scroll padding under the sticky header', () => {
     expect(screen.getByRole('heading', { level: 1 }).nextElementSibling).toBe(box);
   });
 
+  // The real-layout half (nothing scrolls sideways at 390px) is a story test:
+  // components-detailpage--long-unbroken-title-and-status-phone.
+  it('lets the title group shrink and the title break inside a long token', () => {
+    render(<ListPage title="https://reports.example.com/finance/2026/q1/vendor-invoices/march/export">x</ListPage>);
+    const h1 = screen.getByRole('heading', { level: 1 });
+    expect(h1.parentElement!.classList.contains('ax-min-w-none')).toBe(true);
+    expect(h1.classList.contains('ax-break-anywhere')).toBe(true);
+  });
+
   it('adds no status box when there is no status', () => {
     render(<ListPage title="Ship it">x</ListPage>);
     expect(screen.getByRole('heading', { level: 1 }).nextElementSibling).toBeNull();

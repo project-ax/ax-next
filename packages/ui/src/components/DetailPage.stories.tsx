@@ -91,13 +91,18 @@ export const LinkBackStatusAndActions: Story = {
   ),
 };
 
+const LONG_TITLE = 'Reconcile every March vendor invoice against its purchase order and flag the ones that don’t match';
+// A task named after a link: one 123-character token with no spaces, which can't wrap at a word.
+const UNBROKEN_TITLE =
+  'https://reports.example.com/finance/2026/q1/vendor-invoices/march/reconciliation-export?format=csv&include=unmatched&page=1';
+
 // A title long enough to wrap, with a status and actions, as an agent-written task name is. The title gives way: it
 // wraps, and the status keeps its whole word beside it.
-function LongTitlePage({ compact = false }: { compact?: boolean }) {
+function LongTitlePage({ compact = false, title = LONG_TITLE }: { compact?: boolean; title?: string }) {
   return (
     <Shell compact={compact}>
       <DetailPage
-        title="Reconcile every March vendor invoice against its purchase order and flag the ones that don’t match"
+        title={title}
         back={{ label: 'Tasks', href: '/workspace/tasks', onNavigate: (e) => e.preventDefault() }}
         status={<StatusBadge tone="warning">Needs you</StatusBadge>}
         description="Quill started this on Monday."
@@ -129,4 +134,18 @@ export const LongTitleAndStatusPhone: Story = {
   name: 'Long title and status, phone',
   tags: ['phone'],
   render: () => <LongTitlePage compact />,
+};
+
+// A title that is one long unbroken token (a link). It breaks inside the token rather than pushing the status off-screen
+// or making the page scroll sideways.
+export const LongUnbrokenTitleAndStatus: Story = {
+  name: 'Long unbroken title and status',
+  render: () => <LongTitlePage title={UNBROKEN_TITLE} />,
+};
+
+// The same page on a phone (compact).
+export const LongUnbrokenTitleAndStatusPhone: Story = {
+  name: 'Long unbroken title and status, phone',
+  tags: ['phone'],
+  render: () => <LongTitlePage compact title={UNBROKEN_TITLE} />,
 };

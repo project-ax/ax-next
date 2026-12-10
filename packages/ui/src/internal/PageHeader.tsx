@@ -39,11 +39,17 @@ export interface PageHeaderProps {
 const HEADER = 'ax-flex ax-flex-col ax-gap-sm ax-pt-xl ax-pb-lg ax-bg-surface';
 const STICKY = 'ax-sticky ax-top-none ax-z-10';
 // Heading's title role on a raw h1: it takes a ref and tabIndex, which Heading doesn't. Focus is programmatic only, so
-// no outline (the caller moves focus here to announce the page, not to start keyboard work from it).
-const TITLE = cx('ax-m-none ax-min-w-none ax-break-words ax-text-fg focus:ax-outline-none', HEADING_ROLE.title);
+// no outline (the caller moves focus here to announce the page, not to start keyboard work from it). `break-anywhere`,
+// not `break-words`: a title that is one long token (a link, an identifier) breaks inside it, so its longest word
+// doesn't set the row's minimum width and push the status off a phone screen.
+const TITLE = cx('ax-m-none ax-min-w-none ax-break-anywhere ax-text-fg focus:ax-outline-none', HEADING_ROLE.title);
 
-// The status never shrinks below its content: when the row runs out of room, the title (min-w-none, break-words) wraps
-// instead, so the badge never cuts its word to "N…".
+// The nav trigger, the title and the status. `min-w-none` lets the group shrink to the row's width (a flex item's
+// minimum is otherwise its content's), so the title wraps instead of the page scrolling sideways.
+const TITLE_GROUP = 'ax-flex ax-min-w-none ax-items-center ax-gap-sm';
+
+// The status never shrinks below its content: when the row runs out of room, the title (min-w-none, break-anywhere)
+// wraps instead, so the badge never cuts its word to "N…".
 const STATUS = 'ax-flex ax-shrink-0';
 
 // The back control: the quiet small button look on a button or an anchor. It may shrink below its label (the label
@@ -110,13 +116,13 @@ export function PageHeader({
         </Inline>
       ) : null}
       <Inline gap="md" justify="between" wrap>
-        <Inline gap="sm">
+        <div className={TITLE_GROUP}>
           {shell ? <NavTrigger label={navTriggerLabel(shell.navLabel)} /> : null}
           <h1 ref={titleRef} tabIndex={-1} className={TITLE}>
             {title}
           </h1>
           {status ? <span className={STATUS}>{status}</span> : null}
-        </Inline>
+        </div>
         {controls ? (
           <Inline gap="sm" wrap>
             {actions}

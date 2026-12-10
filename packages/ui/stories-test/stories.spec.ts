@@ -581,9 +581,12 @@ test('components-radiogroup--segmented-no-icons: arrow keys move the pick betwee
 
 // PageHeader's status keeps its whole word beside a long title: the title wraps instead (jsdom can't measure). Before,
 // the status shrank with the title and its badge cut the word to "N…". A phone is compact, so 390px uses that story.
+// The unbroken stories' title is one long link with no spaces: it breaks inside the token, so nothing scrolls sideways.
 for (const [story, viewport] of [
   ['long-title-and-status-phone', { width: 390, height: 844 }],
   ['long-title-and-status', { width: 1440, height: 900 }],
+  ['long-unbroken-title-and-status-phone', { width: 390, height: 844 }],
+  ['long-unbroken-title-and-status', { width: 1440, height: 900 }],
 ] as const) {
   test(`components-detailpage--${story}: the status is never clipped at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
@@ -602,6 +605,22 @@ for (const [story, viewport] of [
     expect(badge.x + badge.width).toBeLessThanOrEqual(viewport.width);
     const lineHeight = await title.evaluate((n) => parseFloat(getComputedStyle(n).lineHeight));
     expect((await title.boundingBox())!.height).toBeGreaterThan(lineHeight * 1.5);
+    // Nothing scrolls sideways: not the document, and not the page's scroller (a clipping main would hide the overflow
+    // from the document, so the scroller is checked too). The badge sits inside the scroller's box.
+    const sideways = await title.evaluate((h1) => {
+      let scroller: HTMLElement | null = h1.parentElement;
+      while (scroller && getComputedStyle(scroller).overflowY !== 'auto') scroller = scroller.parentElement;
+      const doc = document.documentElement;
+      const box = scroller!.getBoundingClientRect();
+      return {
+        doc: { scroll: doc.scrollWidth, client: doc.clientWidth },
+        scroller: { scroll: scroller!.scrollWidth, client: scroller!.clientWidth, left: box.left, right: box.right },
+      };
+    });
+    expect(sideways.doc.scroll, 'the document does not scroll sideways').toBeLessThanOrEqual(sideways.doc.client);
+    expect(sideways.scroller.scroll, 'the page does not scroll sideways').toBeLessThanOrEqual(sideways.scroller.client);
+    expect(badge.x).toBeGreaterThanOrEqual(sideways.scroller.left);
+    expect(badge.x + badge.width).toBeLessThanOrEqual(sideways.scroller.right);
   });
 }
 
