@@ -285,8 +285,8 @@ describe('shell props', () => {
     const lp3: P<typeof ListPage> = { title: 'x', back: { label: 'chat' }, children: 'b' };
     // @ts-expect-error workspace is the only scope
     const sp3: P<typeof SettingsPage> = { title: 'x', scope: 'agent', children: 'b' };
-    // @ts-expect-error status is not a prop (yet)
-    const lp4: P<typeof ListPage> = { title: 'x', status: 'running', children: 'b' };
+    // @ts-expect-error the two back forms are exclusive
+    const lp4: P<typeof ListPage> = { title: 'x', back: { label: 'x', onBack: () => {}, href: '/x' }, children: 'b' };
     const pageOk: P<typeof ListPage>[] = [
       { title: 'Skills', children: 'b' },
       {
@@ -299,6 +299,7 @@ describe('shell props', () => {
         titleRef: createRef<HTMLHeadingElement>(),
         children: 'b',
       },
+      { title: 'Ship it', back: { label: 'Tasks', href: '/t', onNavigate: () => {} }, status: createElement('b'), backRef: createRef<HTMLElement>(), children: 'b' },
       // A caller may spread a computed header: undefined fields mean "not shown".
       { title: 'Skills', description: undefined, back: undefined, actions: undefined, primaryAction: undefined, scope: undefined, titleRef: undefined, children: 'b' },
     ];

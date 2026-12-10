@@ -52,6 +52,13 @@ const ICON_ONLY_SIZE: Record<ButtonBaseSize, string> = {
 
 const GLYPH = 'ax-h-lg ax-w-lg ax-shrink-0';
 
+// Internal: the idle look of a button, for a link or other element that must look like one (PageHeader's link back).
+// The glyph class goes on its icon.
+export function buttonLookClass(intent: ButtonBaseIntent, size: ButtonBaseSize): string {
+  return cx(BASE, INTENT[intent], SIZE[size], SPACING_IDLE);
+}
+export const BUTTON_GLYPH = GLYPH;
+
 // Busy buttons stay focusable (a `disabled` attribute would drop focus to <body>), so clicks, and form submits, are swallowed here.
 function suppress(e: MouseEvent<HTMLButtonElement>) {
   e.preventDefault();

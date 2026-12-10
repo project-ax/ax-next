@@ -1,24 +1,30 @@
 import { ChevronLeft } from 'lucide-react';
-import { useContext, type ReactNode, type Ref } from 'react';
+import { useContext, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { NavTrigger } from '../components/AppShell.js';
-import { Button } from '../components/Button.js';
 import { HEADING_ROLE } from '../components/Heading.js';
 import { Text } from '../components/Text.js';
 import { Inline } from '../layout/Inline.js';
+import { BUTTON_GLYPH, buttonLookClass } from './ButtonBase.js';
 import { cx } from './cx.js';
 import { ScopeMarker } from './ScopeMarker.js';
 import { navTriggerLabel, ShellContext } from './shell.js';
 
-export interface PageBack {
-  /** Where back goes, in words: "chat", "Tasks". The button reads "‹ {label}" and is named "Back to {label}". */
-  label: string;
-  onBack: () => void;
-}
+/**
+ * Where back goes, in words: "chat", "Tasks". It reads "‹ {label}" and is named "Back to {label}". A button (`onBack`)
+ * or a real link (`href`, with the caller's `onNavigate` for plain clicks, as `ListRow` does); never both.
+ */
+export type PageBack =
+  | { label: string; onBack: () => void; href?: never; onNavigate?: never }
+  | { label: string; href: string; onNavigate?: (event: MouseEvent<HTMLAnchorElement>) => void; onBack?: never };
 
 export interface PageHeaderProps {
   title: string;
   description?: ReactNode | undefined;
+  /** A StatusBadge, beside the title. */
+  status?: ReactNode | undefined;
   back?: PageBack | undefined;
+  /** For a caller that moves focus to back. The header never focuses itself. */
+  backRef?: Ref<HTMLElement> | undefined;
   /** Secondary or quiet controls, placed before `primaryAction`. */
   actions?: ReactNode | undefined;
   /** The page's one `intent="primary"` Button. */
@@ -36,12 +42,53 @@ const STICKY = 'ax-sticky ax-top-none ax-z-10';
 // no outline (the caller moves focus here to announce the page, not to start keyboard work from it).
 const TITLE = cx('ax-m-none ax-min-w-none ax-break-words ax-text-fg focus:ax-outline-none', HEADING_ROLE.title);
 
+// The back control: the quiet small button look on a button or an anchor. It may shrink below its label (the label
+// truncates on one line; the full text stays in the name and title).
+const BACK = cx(buttonLookClass('quiet', 'sm'), 'ax-max-w-full ax-no-underline');
+
+function Back({ back, backRef }: { back: PageBack; backRef: Ref<HTMLElement> | undefined }) {
+  const label = (
+    <>
+      <ChevronLeft aria-hidden="true" className={BUTTON_GLYPH} />
+      <span className="ax-min-w-none ax-truncate">{back.label}</span>
+    </>
+  );
+  if (back.href !== undefined) {
+    return (
+      <a
+        ref={backRef as Ref<HTMLAnchorElement> | undefined}
+        href={back.href}
+        aria-label={`Back to ${back.label}`}
+        title={back.label}
+        className={BACK}
+        onClick={back.onNavigate}
+      >
+        {label}
+      </a>
+    );
+  }
+  return (
+    <button
+      ref={backRef as Ref<HTMLButtonElement> | undefined}
+      type="button"
+      aria-label={`Back to ${back.label}`}
+      title={back.label}
+      className={BACK}
+      onClick={back.onBack}
+    >
+      {label}
+    </button>
+  );
+}
+
 // Internal: a page type is the only way to get a page title (one h1 per page). `sticky` is the frame's call, and so is
 // `headerRef` (the frame measures the header to keep focus out from under it).
 export function PageHeader({
   title,
   description,
+  status,
   back,
+  backRef,
   actions,
   primaryAction,
   scope,
@@ -55,9 +102,7 @@ export function PageHeader({
     <header ref={headerRef} className={cx(HEADER, sticky && STICKY)}>
       {back ? (
         <Inline>
-          <Button intent="quiet" size="sm" icon={ChevronLeft} aria-label={`Back to ${back.label}`} onClick={back.onBack}>
-            {back.label}
-          </Button>
+          <Back back={back} backRef={backRef} />
         </Inline>
       ) : null}
       <Inline gap="md" justify="between" wrap>
@@ -66,6 +111,7 @@ export function PageHeader({
           <h1 ref={titleRef} tabIndex={-1} className={TITLE}>
             {title}
           </h1>
+          {status}
         </Inline>
         {controls ? (
           <Inline gap="sm" wrap>

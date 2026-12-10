@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AppShell, ListPage, Section, SettingsPage } from '../index.js';
+import { AppShell, ListPage, Section, SettingsPage, StatusBadge } from '../index.js';
 import { navTriggerLabel } from '../internal/shell.js';
 
 afterEach(() => {
@@ -251,5 +251,42 @@ describe('scroll padding under the sticky header', () => {
     stubHeaderHeight(() => 80);
     const { container } = render(<SettingsPage title="Storage">x</SettingsPage>);
     expect(scrollerOf(container).style.scrollPaddingTop).toBe('80px');
+  });
+
+  it('renders a link back that keeps its href and hands plain clicks to the caller', () => {
+    const onNavigate = vi.fn((e: React.MouseEvent) => e.preventDefault());
+    render(<ListPage title="Ship it" back={{ label: 'Tasks', href: '/workspace/tasks', onNavigate }}>x</ListPage>);
+    const link = screen.getByRole('link', { name: 'Back to Tasks' });
+    expect(link.getAttribute('href')).toBe('/workspace/tasks');
+    expect(link.hasAttribute('style')).toBe(false);
+    fireEvent.click(link);
+    expect(onNavigate).toHaveBeenCalledOnce();
+  });
+
+  it('hands the caller a focusable back', () => {
+    const ref = createRef<HTMLElement>();
+    render(<ListPage title="x" back={{ label: 'Tasks', onBack: () => {} }} backRef={ref}>x</ListPage>);
+    ref.current!.focus();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Back to Tasks' }));
+  });
+
+  it('hands the caller a focusable link back', () => {
+    const ref = createRef<HTMLElement>();
+    render(<ListPage title="x" back={{ label: 'Tasks', href: '/t' }} backRef={ref}>x</ListPage>);
+    ref.current!.focus();
+    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Back to Tasks' }));
+  });
+
+  it('keeps a long back label whole in its name and title', () => {
+    const long = 'Summarise every customer call from last quarter into one page for the board';
+    render(<ListPage title="Check-in" back={{ label: long, onBack: () => {} }}>x</ListPage>);
+    const back = screen.getByRole('button', { name: `Back to ${long}` });
+    expect(back.getAttribute('title')).toBe(long);
+    expect(back.hasAttribute('style')).toBe(false);
+  });
+
+  it('puts the status beside the title', () => {
+    render(<ListPage title="Ship it" status={<StatusBadge tone="warning">Needs you</StatusBadge>}>x</ListPage>);
+    expect(screen.getByRole('heading', { level: 1 }).parentElement!.textContent).toContain('Needs you');
   });
 });
