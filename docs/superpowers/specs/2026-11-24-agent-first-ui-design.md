@@ -227,12 +227,12 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 allowlist, images as alt text; callers hide links with a `hideLink` predicate), plus `Frame` (sandboxed iframe: an already-prepared `srcdoc` with
 auto-height, or an absolute content-origin `url`; it owns the sandbox, permissions and referrer policy and the message
 gate), `Chart` (deferred: no caller yet; chat visuals draw charts inside the sandboxed frame), `Image` (token-sized, for operator logos and
-art), `Progress`, `FilePicker` (not in the first list: three raw file inputs needed it), and `CodeBlock` (untrusted code, file text and diffs as text nodes; a bounded block scrolls, never clips). They are **not** built on assistant-ui — the team rejected it (2026-09-12, TASK-405); they
+art), `Progress`, `FilePicker` (not in the first list: three raw file inputs needed it), `CodeBlock` (untrusted code, file text and diffs as text nodes; a bounded block scrolls, never clips), and `Disclosure` (a summary button that opens onto its content; nothing from the summary becomes an attribute). They are **not** built on assistant-ui — the team rejected it (2026-09-12, TASK-405); they
 wrap channel-web's own frame parser and renderer. *(My call: these are generic, and canopy-apps that want chat,
 charts or embedded frames should get them for free rather than each writing a composite.)*
 
-**AX-specific composites stay in channel-web**, in `packages/channel-web/src/composites/` — `TurnAnchor` (S7), then
-`ApprovalCard`, `GrantRow`, decision blocks, `MemoryUsedChip` and the activity steps (S7b). `ArtifactCard` is a
+**AX-specific composites stay in channel-web**, in `packages/channel-web/src/composites/` — `TurnAnchor` (S7); `ActivitySteps`,
+`StillWorking` and `MemoryUsedScope`, the memory chip's focus box (S7b-2); then `ApprovalCard`, `GrantRow` and the decision blocks (S7b-3 and S7b-4). `ArtifactCard` is a
 `FileTile` wrapper and needs no composite. (The visual-frame wiring is not one: since S7-2
 VisualFrame renders the package `Frame` on a `Card`.) Same folder, same rules
 as any app's composites (below), and the first candidates for promotion if something turns out to be generic.
@@ -421,7 +421,7 @@ column, not this numbering, decides what runs in parallel:
 6. **Forms + editing:** field components, `Form`, `FormActions`, `FormDialog`, `DataTable`. Migrate every editor
    and table (rules 4, 6).
 7. **Chat + media:** S7 shipped `Thread`, `Message`, `Composer`, `FilePicker`, `Markdown`, `Frame`, `Image`,
-   `Progress` (`Chart` waits for a caller); the AX chat composites move in S7b. `Frame` and `Markdown` render untrusted content — `security-checklist`. S7b-1 shipped `CodeBlock`.
+   `Progress` (`Chart` waits for a caller); the AX chat composites move in S7b. `Frame` and `Markdown` render untrusted content — `security-checklist`. S7b-1 shipped `CodeBlock`. S7b-2 shipped `Disclosure` and `Text working`.
 8. **Finish:** delete `src/components/ui/`; channel-web's Tailwind config shrinks to the restricted preset
    scanning only `src/composites/**`; lint rules flip to *error*;
    CLAUDE.md, shadcn skill, DESIGN.md updated; `ax-ui` skill + `build-skill.ts` + drift check land.

@@ -587,7 +587,7 @@ This task writes one-way ratchet state.
   - **Sandbox escape:** N/A. No frame, IPC, URL, process, file path or sandbox code changes.
   - **Prompt injection:**
     - Step text, details, summaries and memory statements stay text nodes.
-    - The PR removes five attribute sinks for step text: the `title`s on StepRow, GroupRow and the Activity title, and the summary row's `li[title]` and mark `aria-label`. Task 4's hostile and no-attribute tests pin this.
+    - The PR removes six attribute sinks for step text: the `title`s on StepRow, GroupRow and the Activity title, the summary row's `li[title]` and mark `aria-label`, and `Detail`'s `code[title]`. Task 4's hostile and no-attribute tests pin this.
     - Wrapped rows now show all of what `fenceLine` let through. Its caps (200, 120 and 120) and its bidi and zero-width handling are unchanged, upstream.
     - `Text working` makes the glyph fill transparent only where `background-clip: text` paints the band through it, and never with reduced motion or in forced colours (Task 2's browser tests).
     - Unchanged, and noted as a follow-up: MemoryUsedChip names its row landing and its Fix button from the memory value (`aria-label`).
