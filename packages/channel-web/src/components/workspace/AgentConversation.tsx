@@ -10,9 +10,10 @@
  * it with this component, read-only. That is why `agent` is only an id and a
  * name.
  */
+import { ActivitySteps } from '@/composites/ActivitySteps';
 import { StillWorking } from '@/composites/StillWorking';
 import { TurnAnchor } from '@/composites/TurnAnchor';
-import { groupReplies, liveNote, type ActivityEntry, type ReplyGroup } from '@/lib/reply-groups';
+import { groupReplies, type ReplyGroup } from '@/lib/reply-groups';
 import {
   Fragment,
   lazy,
@@ -24,31 +25,12 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
-import {
-  AlertTriangle,
-  ChevronRight,
-  Hand,
-  Layers,
-  Plus,
-  Square,
-  type LucideIcon,
-} from 'lucide-react';
-import { Avatar, AsyncState, Composer, CustomSection, EmptyState, fileIcon, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
+import { Layers, Plus, Square } from 'lucide-react';
+import { Avatar, AsyncState, Composer, CustomSection, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible';
 import { workspaceApi } from '@/lib/workspace-api';
 import { Separator } from '@/components/ui/separator';
 import { cn } from '@/lib/utils';
-import {
-  stepsTitle,
-  type StepKind,
-  type WorkspaceStep,
-  type WorkspaceStepStatus,
-} from '@/lib/workspace-steps';
 import { signInWithGoogle } from '@/lib/auth';
 import { readNoticeTone } from '@/lib/read-register';
 import { askOwnerInstead, turnErrorText } from '@/lib/turn-error-labels';
@@ -59,7 +41,7 @@ import {
   useWorkspaceAttachments,
   type SendableAttachment,
 } from '@/lib/workspace-attachments';
-import { isOpenDecision, type ThreadArtifact } from '@/lib/workspace-types';
+import { isOpenDecision } from '@/lib/workspace-types';
 import type { DecisionReadError } from '@/lib/workspace-decisions';
 import type {
   Decision,
@@ -1478,11 +1460,13 @@ function AgentReply({
             if (part.kind === 'activity') {
               return (
                 <Fragment key={`${i}-activity`}>
-                  <Activity
-                    entries={part.entries}
-                    live={r.at === '' && i === r.parts.length - 1}
-                    published={isLastActivity ? r.artifacts : []}
-                  />
+                  <CustomSection reason="No package pattern draws a turn's tool steps: one live title over a rail of nested step disclosures.">
+                    <ActivitySteps
+                      entries={part.entries}
+                      live={r.at === '' && i === r.parts.length - 1}
+                      published={isLastActivity ? r.artifacts : []}
+                    />
+                  </CustomSection>
                   {/*
                     The file it made, right under the work that made it and
                     ABOVE what it says about it, as Claude draws it.
@@ -1541,303 +1525,5 @@ function AgentReply({
         </Message>
       </TurnAnchor>
     </CustomSection>
-  );
-}
-
-/**
- * What the agent did, folded into one quiet line ABOVE its reply.
- *
- * CLOSED BY DEFAULT. This used to start open, on the argument that a
- * disclosure that starts shut answers "what did it do" only for people who
- * click. In practice a 48-step turn pushed the answer off screen under a wall
- * of shell commands. The title now answers the question on its own —
- * "Read a file, ran 2 commands", or, while it runs, what the agent says it is
- * doing — and the rows are one click away for whoever wants them.
- *
- * NO CARD. The title is plain muted text with a chevron, the way the reply's
- * own clock is plain text: chrome around it made a list of side effects look
- * like the main event.
- *
- * Inside, a run of the same kind of built-in step folds into one row ("Ran 6
- * commands"), and the raw command / path / query sits behind each row's own
- * chevron, in monospace — the words first, the machine's view on request.
- * A step's one-line summary takes the place of the rows it stands for, with
- * those steps inside it.
- *
- * EXCEPTIONS ARE MARKED WHERE THEY ARE. A failed step and a held one never
- * fold into a group and keep an icon AND a colour (a colour alone is not a
- * signal a colour-blind reader can read — TASK-419). Shut, only a HOLD shows
- * on the title, because only a hold needs the reader to do something; a
- * failed command the agent worked around is not news.
- */
-const STEP_MARK: Record<
-  WorkspaceStepStatus,
-  { Icon: LucideIcon; tone: string } | null
-> = {
-  done: null,
-  running: null,
-  // A hold that has since been answered (TASK-517): nothing left to do.
-  settled: null,
-  failed: { Icon: AlertTriangle, tone: 'text-destructive' },
-  waiting: { Icon: Hand, tone: 'text-warning' },
-};
-
-type ActivityRow =
-  /** A step summary and the steps it stands for: one row, the steps inside. */
-  | { kind: 'intent'; text: string; steps: WorkspaceStep[] }
-  | { kind: 'step'; step: WorkspaceStep }
-  | { kind: 'group'; stepKind: Exclude<StepKind, 'other'>; steps: WorkspaceStep[] };
-
-/** "Ran 6 commands" — how a folded run of one kind reads. */
-function groupLabel(kind: Exclude<StepKind, 'other'>, n: number): string {
-  switch (kind) {
-    case 'read':
-      return `Read ${n} files`;
-    case 'search':
-      return `Searched files ${n} times`;
-    case 'command':
-      return `Ran ${n} commands`;
-    case 'edit':
-      return `Made ${n} edits`;
-    case 'web':
-      return `Looked up ${n} things on the web`;
-  }
-}
-
-/**
- * Fold back-to-back finished steps of one built-in kind into a group. A step
- * that failed, is waiting or is still going stays its own row, and so does a
- * tool with words of its own (`other`).
- */
-function activityRows(entries: readonly ActivityEntry[]): ActivityRow[] {
-  const rows: ActivityRow[] = [];
-  // A summary names the steps after it, up to the next thing the agent said:
-  // "Checking for a virtual environment." IS "Ran 3 commands", so it takes
-  // that row's place instead of sitting on top of it.
-  let intent: Extract<ActivityRow, { kind: 'intent' }> | null = null;
-  for (const entry of entries) {
-    if (entry.kind === 'note') {
-      intent = { kind: 'intent', text: entry.text, steps: [] };
-      rows.push(intent);
-      continue;
-    }
-    if (intent !== null) {
-      intent.steps.push(entry.step);
-      continue;
-    }
-    const { step } = entry;
-    const kind = step.kind ?? 'other';
-    if (kind === 'other' || step.status !== 'done') {
-      rows.push(entry);
-      continue;
-    }
-    const prev = rows[rows.length - 1];
-    if (prev?.kind === 'group' && prev.stepKind === kind) {
-      prev.steps.push(step);
-    } else if (prev?.kind === 'step' && prev.step.status === 'done' && prev.step.kind === kind) {
-      rows[rows.length - 1] = { kind: 'group', stepKind: kind, steps: [prev.step, step] };
-    } else {
-      rows.push(entry);
-    }
-  }
-  return rows;
-}
-
-/** A chevron that turns when its disclosure opens. */
-function Chevron({ className }: { className?: string }) {
-  return (
-    <ChevronRight
-      size={13}
-      aria-hidden="true"
-      className={cn(
-        'shrink-0 transition-transform duration-150 group-data-[state=open]/row:rotate-90 motion-reduce:transition-none',
-        className,
-      )}
-    />
-  );
-}
-
-const ROW_TRIGGER =
-  'group/row flex w-full min-w-0 items-center gap-1.5 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
-
-/** The raw "which one", for whoever opened a row to see it. */
-function Detail({ text }: { text: string }) {
-  return (
-    <code
-      className="block truncate font-mono text-[12px] text-muted-foreground"
-      // The fence is the bound on what crosses (see `STEP_DETAIL_MAX_CHARS`);
-      // `title` recovers what the CSS clamp hides, up to it.
-      title={text}
-    >
-      {text}
-    </code>
-  );
-}
-
-function StepRow({ step }: { step: WorkspaceStep }) {
-  const mark = STEP_MARK[step.status];
-  const tone = mark === null ? 'text-muted-foreground' : mark.tone;
-  const words = (
-    <>
-      {mark !== null && <mark.Icon size={12} aria-hidden="true" className="shrink-0" />}
-      <span className="min-w-0 truncate" title={step.text}>
-        {step.text}
-      </span>
-    </>
-  );
-  if (step.detail === undefined) {
-    return <li className={cn('flex items-center gap-1.5', tone)}>{words}</li>;
-  }
-  return (
-    <li className={tone}>
-      <Collapsible>
-        {/* Hover brightens an ordinary row; a failed or held one keeps its tone. */}
-        <CollapsibleTrigger className={cn(ROW_TRIGGER, mark === null && 'hover:text-foreground')}>
-          {words}
-          <Chevron className="opacity-60" />
-        </CollapsibleTrigger>
-        <CollapsibleContent className="pt-1 pl-0.5">
-          <Detail text={step.detail} />
-        </CollapsibleContent>
-      </Collapsible>
-    </li>
-  );
-}
-
-/**
- * One summary row: "Checking for an available virtual environment." Opens
- * onto the steps it stands for, each still marked if it failed or is held.
- * A held step raises its mark on the row too, because that one needs the
- * reader; a failure stays inside, as in the title.
- */
-function IntentRow({ row }: { row: Extract<ActivityRow, { kind: 'intent' }> }) {
-  const waiting = row.steps.some((s) => s.status === 'waiting');
-  const Mark = waiting ? STEP_MARK.waiting : null;
-  if (row.steps.length === 0) {
-    return <li className="text-muted-foreground">{row.text}</li>;
-  }
-  return (
-    <li className="text-muted-foreground">
-      <Collapsible>
-        <CollapsibleTrigger className={cn(ROW_TRIGGER, 'items-start hover:text-foreground')}>
-          {Mark !== null && <Mark.Icon size={12} aria-hidden="true" className={cn('mt-[3px] shrink-0', Mark.tone)} />}
-          <span className="min-w-0">{row.text}</span>
-          <Chevron className="mt-[3px] opacity-60" />
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <ul className="flex flex-col gap-1.5 pt-1.5 pl-0.5">
-            {row.steps.map((s, i) => {
-              const key = `${i}-${s.text}-${s.detail ?? ''}`;
-              // "Ran a command" three times says nothing; the command does.
-              if (s.kind === 'command' && s.detail !== undefined) {
-                const mark = STEP_MARK[s.status];
-                return (
-                  <li key={key} className={cn('flex min-w-0 items-center gap-1.5', mark?.tone)} title={s.text}>
-                    {mark !== null && <mark.Icon size={12} aria-label={s.text} className="shrink-0" />}
-                    <Detail text={s.detail} />
-                  </li>
-                );
-              }
-              return <StepRow key={key} step={s} />;
-            })}
-          </ul>
-        </CollapsibleContent>
-      </Collapsible>
-    </li>
-  );
-}
-
-function GroupRow({ row }: { row: Extract<ActivityRow, { kind: 'group' }> }) {
-  return (
-    <li className="text-muted-foreground">
-      <Collapsible>
-        <CollapsibleTrigger className={cn(ROW_TRIGGER, 'hover:text-foreground')}>
-          <span className="min-w-0 truncate">{groupLabel(row.stepKind, row.steps.length)}</span>
-          <Chevron className="opacity-60" />
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <ul className="flex flex-col gap-1 pt-1 pl-0.5">
-            {row.steps.map((s, i) => (
-              <li key={`${i}-${s.text}-${s.detail ?? ''}`} className="min-w-0">
-                {/* A command's row says "Ran a command" six times; its detail is the useful part. */}
-                {s.detail !== undefined ? (
-                  <Detail text={s.detail} />
-                ) : (
-                  <span className="block truncate text-[12.5px]" title={s.text}>
-                    {s.text}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </CollapsibleContent>
-      </Collapsible>
-    </li>
-  );
-}
-
-/**
- * The finished title's file icon: the last card the reply published, picked
- * by `fileIcon` from its extension, exactly as `FileTile` picks that card's.
- */
-function PublishedMark({ artifacts }: { artifacts: readonly ThreadArtifact[] }) {
-  const Icon = fileIcon(artifacts[artifacts.length - 1]!.extension);
-  return <Icon size={13} aria-hidden="true" className="shrink-0" />;
-}
-
-function Activity({
-  entries,
-  live,
-  published = [],
-}: {
-  entries: readonly ActivityEntry[];
-  live: boolean;
-  /** Cards the reply published: the finished title ends with the kind's icon, as Claude's does. */
-  published?: readonly ThreadArtifact[];
-}) {
-  const steps = entries.flatMap((e) => (e.kind === 'step' ? [e.step] : []));
-  const rows = activityRows(entries);
-  const waiting = steps.some((s) => s.status === 'waiting');
-  // While the reply streams, the title and its dot hold steady between one
-  // call's result and the next call (see `stepsTitle`).
-  const title = stepsTitle(steps, { live, note: live ? liveNote(entries) : undefined });
-  // Still going: the title shimmers. No dot beside it (Vinay, 2026-11-08);
-  // the shimmer alone says "working", the way Claude's title does.
-  const running = !waiting && (live || steps.some((s) => s.status === 'running'));
-  // Only a hold marks the title: it needs the reader. A failed step is marked
-  // on its own row inside, not raised here (see `stepsTitle`).
-  const TitleMark = waiting ? STEP_MARK.waiting : null;
-  return (
-    <Collapsible data-testid="workspace-steps" className="max-w-[604px]">
-      <CollapsibleTrigger
-        className={cn(
-          'group/row inline-flex max-w-full items-center gap-1.5 rounded-sm py-0.5 text-[13.5px] text-muted-foreground',
-          'transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        )}
-      >
-        {TitleMark !== null && (
-          <TitleMark.Icon size={13} aria-hidden="true" className={cn('shrink-0', TitleMark.tone)} />
-        )}
-        {/*
-          Keyed on the words, so each new title fades in rather than
-          snapping; the shimmer says "still going" without a spinner.
-        */}
-        {/* Two spans: the fade and the shimmer are both CSS animations. */}
-        <span key={title} className="min-w-0 truncate animate-in fade-in duration-300" title={title}>
-          <span className={cn(running && 'shimmer')}>{title}</span>
-        </span>
-        {!live && published.length > 0 && <PublishedMark artifacts={published} />}
-        <Chevron />
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <ul className="mt-2 ml-[5px] flex flex-col gap-2 border-l border-border pl-4 text-[13px]">
-          {rows.map((row, i) => {
-            if (row.kind === 'intent') return <IntentRow key={`${i}-intent`} row={row} />;
-            if (row.kind === 'group') return <GroupRow key={`${i}-group`} row={row} />;
-            return <StepRow key={`${i}-${row.step.text}`} step={row.step} />;
-          })}
-        </ul>
-      </CollapsibleContent>
-    </Collapsible>
   );
 }

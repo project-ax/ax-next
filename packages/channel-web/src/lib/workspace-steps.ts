@@ -275,12 +275,12 @@ export interface WorkspaceStepPanel {
  * carried the characters it removed, so a deep path or a long command was
  * unrecoverable by any means short of the API.
  *
- * So the line is now clamped in CSS (`truncate` on the row's span, with the
- * whole string in its `title`), and this number goes back to being what it
- * always should have been: the bound on how much untrusted text crosses onto
- * the surface at all (invariant 5). "However long the MCP server felt like"
- * is not a size — the same reasoning the decision caps in
- * `routes-workspace.ts` are written to.
+ * So the row now wraps instead (TASK-503): every character is on screen,
+ * nothing is clamped, and no `title` carries a second copy. This number goes
+ * back to being what it always should have been: the bound on how much
+ * untrusted text crosses onto the surface at all (invariant 5). "However
+ * long the MCP server felt like" is not a size — the same reasoning the
+ * decision caps in `routes-workspace.ts` are written to.
  *
  * WHY 200 AND NOT 400, which is what the decision/rail caps use. This one
  * still bounds untrusted text: `call.phrase` is host-authored, but
@@ -297,9 +297,9 @@ export const STEP_NAME_MAX_CHARS = 200;
  * How much of a call's INPUT reaches the row beside the tool name.
  *
  * SMALLER THAN THE NAME CAP ON PURPOSE, and the reason is no longer layout —
- * CSS clamps the line now, so this number governs only two things: how much
- * survives into the `title` (and therefore into a copy-paste), and how much
- * untrusted text is on the surface at all.
+ * the row wraps now, so this number governs only two things: how much of the
+ * input is on screen (and so in a copy-paste), and how much untrusted text is
+ * on the surface at all.
  *
  * Which makes it a SECURITY ceiling, because this is the model/tool-authored
  * half. Two of {@link DETAIL_KEYS} — `prompt` and `description` — hold text

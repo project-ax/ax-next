@@ -11,6 +11,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, within } from '@testing-library/react';
 import { AgentConversation } from '../AgentConversation';
 import type { ThreadMessage, WorkspaceAgent } from '@/lib/workspace-api';
+import { STEP_DETAIL_MAX_CHARS, STEP_NAME_MAX_CHARS, type WorkspaceStep } from '@/lib/workspace-steps';
+import { hidingParts } from '@/test-utils/hides-content';
 
 const quill: WorkspaceAgent = {
   id: 'a1',
@@ -66,12 +68,14 @@ function panelOf(container: HTMLElement): HTMLElement {
 
 /**
  * The agent's prose blocks, in order: each text part of a reply is the package
- * `Markdown`, whose root is the box carrying its wrap escape
- * (`ax-break-anywhere`; nothing else in a turn uses it). Until S7-4 each sat in
- * a frozen width wrapper, found by its `text-pretty`.
+ * `Markdown`, whose root is a `dir="auto"` box carrying its wrap escape
+ * (`ax-break-anywhere`; `Markdown.tsx`). The step panel's summary buttons,
+ * its `Text role="code"` inputs and its rows carry `ax-break-anywhere` too, so
+ * the class alone no longer finds prose. Until S7-4 each sat in a frozen width
+ * wrapper, found by its `text-pretty`.
  */
 const prose = (container: HTMLElement): HTMLElement[] => [
-  ...container.querySelectorAll<HTMLElement>('.ax-break-anywhere'),
+  ...container.querySelectorAll<HTMLElement>('div[dir="auto"].ax-break-anywhere'),
 ];
 
 /** Open the panel (it starts shut) and read its rows. */
@@ -81,14 +85,74 @@ function rows(container: HTMLElement): string[] {
   return [...panel.querySelectorAll('li')].map((li) => (li.textContent ?? '').trim());
 }
 
-/*
-  TASK-436 — WHAT THE CLAMP HIDES HAS TO BE RECOVERABLE.
+/**
+ * Open every row of an open panel. A row's own rows are drawn only once it
+ * opens, so this goes round again until nothing shut is left.
+ */
+function openAll(panel: HTMLElement): void {
+  for (let pass = 0; pass < 10; pass += 1) {
+    const shut = [...panel.querySelectorAll<HTMLElement>('li button[aria-expanded="false"]')];
+    if (shut.length === 0) return;
+    for (const button of shut) fireEvent.click(button);
+  }
+  throw new Error('a row of the step panel would not open');
+}
 
-  jsdom has no CSS and no layout, so nothing below asserts that anything is
-  visually truncated — there is nothing here to truncate it, and such an
-  assertion would be vacuous by construction. What IS assertable, and what
-  this card is actually about, is that the element doing the hiding carries
-  the WHOLE source string in `title`.
+/** Radix's own size variables for a collapsible's open and close animation, and nothing else (or nothing at all). */
+const RADIX_SIZES = /^\s*(?:--radix-collapsible-content-(?:height|width)\s*:[^;]*;?\s*)*$/;
+
+/**
+ * What cuts or hides text in the panel (`hidingParts`), with one exception
+ * checked rather than skipped. An open `Disclosure`'s content box carries a
+ * `style` that Radix writes for its animation: the measured
+ * `--radix-collapsible-content-height` and `-width` (empty in jsdom, which
+ * measures nothing). They hide nothing. So a `style` is let through only when
+ * it holds those variables alone and sits on the box a summary's
+ * `aria-controls` names; any other `style` is reported, whatever it holds.
+ */
+function cutOrHidden(panel: HTMLElement): string[] {
+  const radixBox = (el: Element): boolean =>
+    el.id !== '' &&
+    panel.querySelector(`[aria-controls="${el.id}"]`) !== null &&
+    RADIX_SIZES.test(el.getAttribute('style') ?? '');
+  const strayStyles = [panel, ...panel.querySelectorAll('[style]')]
+    .filter((el) => el.hasAttribute('style') && !radixBox(el))
+    .map((el) => `${el.tagName}[style="${el.getAttribute('style')}"]`);
+  return [...strayStyles, ...hidingParts(panel).filter((part) => !part.endsWith('[style]'))];
+}
+
+/** Task 1's hostile string: markup, a markdown link, emphasis and an entity. None of them may become what it spells. */
+const HOSTILE = '<img src=x onerror=alert(1)> [x](javascript:alert(1)) **bold** &lt;b&gt;';
+
+/**
+ * Every row shape a thread can draw, with `HOSTILE` wherever untrusted text
+ * goes: a plain row; a failed row that opens onto its input; two finished
+ * commands folded into one row (one shows its command, the other its words);
+ * and a summary standing for a failed command (its words above its command).
+ * The finished title names the one tool with words of its own ("…, ran 3
+ * commands"), so it carries `HOSTILE` too.
+ */
+const EVERY_ROW: WorkspaceStep[] = [
+  { text: HOSTILE, status: 'done' },
+  { text: HOSTILE, status: 'failed', detail: HOSTILE },
+  { text: 'Ran a command', status: 'done', kind: 'command', detail: HOSTILE },
+  { text: HOSTILE, status: 'done', kind: 'command' },
+  { text: HOSTILE, status: 'failed', kind: 'command', detail: HOSTILE, intent: HOSTILE },
+];
+
+/*
+  TASK-436, THEN TASK-503 — NOTHING IN A ROW IS CUT, AND NOTHING IS COPIED.
+
+  jsdom has no CSS and no layout, so nothing below can assert where a row
+  breaks: such an assertion would be vacuous by construction. What IS
+  assertable is what the panel is built of. Nothing in it carries a class or
+  an attribute that cuts or hides text (`hidingParts`, through `cutOrHidden`),
+  every word sits in a box that wraps anywhere, and no `title` holds a second
+  copy of a row.
+
+  TASK-436 put the whole string in a `title` to recover what a one-line clamp
+  cut. The row wraps now (TASK-503), so nothing is cut and there is nothing
+  left for a `title` to recover. Touch can't open one anyway.
 */
 
 describe('the step panel', () => {
@@ -151,11 +215,10 @@ describe('the step panel', () => {
       }),
     ]);
     expect(rows(container)).toEqual(['Ran a command', "Ran a command — didn't finish", 'Ran a command']);
-    // Shut, the title does not raise the failure — no words, no icon, no red.
+    // Shut, the title does not raise the failure — no words, no mark.
     const title = panelOf(container).querySelector('button')!;
     expect(title.textContent).toBe('Ran 3 commands');
-    expect(title.querySelector('svg.text-destructive')).toBeNull();
-    expect(title.className).not.toContain('text-destructive');
+    expect(title.querySelector('[data-tone]')).toBeNull();
   });
 
   it('sits ABOVE the reply, and the reply\'s artifact sits below both', () => {
@@ -234,8 +297,28 @@ describe('the step panel', () => {
       steps({ id: 't2', text: 'The first try failed; trying another way.', steps: [{ text: 'Read a.ts', status: 'done', kind: 'read' }] }),
       { kind: 'agent', id: 't3', text: 'Done.', at: '2026-09-17T16:12:03.000Z' } as ThreadMessage,
     ]);
-    const titles = [...container.querySelectorAll('[data-testid="workspace-steps"] > button')].map((b) => b.textContent);
+    const titles = [...container.querySelectorAll('[data-testid="workspace-steps"]')].map(
+      (p) => p.querySelector('button')!.textContent,
+    );
     expect(titles).toEqual(['Ran a command', 'Read a.ts']);
+  });
+
+  it('the title shimmers while the turn runs, and not once it ends', () => {
+    // Vinay, 2026-11-08: the shimmer alone says "working", with no dot. The
+    // live frame has no committed instant yet (`at` is '').
+    const working = (container: HTMLElement): Element | null =>
+      panelOf(container).querySelector('button')!.querySelector('[class*="ax-text-working"]');
+    const live = renderThread([steps({ text: '', at: '' })]);
+    expect(working(live.container)).not.toBeNull();
+    live.unmount();
+    const done = renderThread([steps({ text: '' })]);
+    expect(working(done.container)).toBeNull();
+    done.unmount();
+    // A hold is not work: the turn is parked on the reader, so the title stands still.
+    const held = renderThread([
+      steps({ text: '', at: '', steps: [{ text: 'Sending the email — waiting for you', status: 'waiting' }] }),
+    ]);
+    expect(working(held.container)).toBeNull();
   });
 
   it('lets a step summary stand in for the steps it names, one row each', () => {
@@ -256,9 +339,29 @@ describe('the step panel', () => {
     const panel = panelOf(container);
     fireEvent.click(within(panel).getByText('Checking for a virtual environment.'));
     expect(within(panel).getByText('which python')).toBeTruthy();
-    // The failed one still says so, in words, beside its command.
-    expect(within(panel).getByText('pip install x').closest('li')!.getAttribute('title')).toBe("Ran a command — didn't finish");
-    expect(within(panel).getByLabelText("Ran a command — didn't finish")).toBeTruthy();
+    // The failed one still says so, in words, on screen, above its command:
+    // a square mark and the row's own words, not a hover title and a label.
+    const li = within(panel).getByText('pip install x').closest('li')!;
+    expect(within(li).getByText("Ran a command — didn't finish").className).not.toContain('sr-only');
+    expect(li.querySelector('svg[data-tone="danger"][data-shape="square"]')).not.toBeNull();
+    expect(panel.querySelector('[title], [aria-label]')).toBeNull();
+  });
+
+  it('raises a hold on the summary row that holds it, and keeps a failure inside', () => {
+    // As on the title: a hold needs the reader, a failure the agent worked around does not.
+    const { container } = renderThread([
+      steps({
+        text: '',
+        steps: [
+          { text: 'Sending the email — waiting for you', status: 'waiting', intent: 'Sending the notes to the team.' },
+          { text: "Ran a command — didn't finish", status: 'failed', kind: 'command', detail: 'pip install x', intent: 'Installing the tools.' },
+        ],
+      }),
+    ]);
+    rows(container);
+    const summary = (text: string): HTMLElement => within(panelOf(container)).getByText(text).closest('button')!;
+    expect(summary('Sending the notes to the team.').querySelector('svg[data-tone="warning"][data-shape="diamond"]')).not.toBeNull();
+    expect(summary('Installing the tools.').querySelector('[data-tone]')).toBeNull();
   });
 
   it('draws no empty bubble above a turn that only ran tools', () => {
@@ -284,17 +387,12 @@ describe('the step panel', () => {
   // trailing words in exactly the same grey — no colour, no mark, nothing a
   // reader scanning a list would catch. "It tells you if you read every word"
   // is not a signal; it is a footnote on a claim of success.
-
-  /**
-   * The colour tokens on a row, and nothing else.
-   *
-   * `text-[12.5px]` is a SIZE wearing a `text-` prefix, so it is filtered out
-   * — otherwise every row would look like it had a tone.
-   */
-  const toneOf = (el: HTMLElement): string[] =>
-    el.className
-      .split(/\s+/)
-      .filter((c) => c.startsWith('text-') && !c.startsWith('text-['));
+  //
+  // So an exception carries a mark with a SHAPE and a COLOUR, and the row still
+  // says it in words: a square for a failure, a diamond for a hold. The row's
+  // words keep the ordinary muted colour; the mark carries the tone. The mark
+  // is the package `StatusMark`, and its `data-tone` and `data-shape` are its
+  // documented attributes, so these read what a reader sees, not a class name.
 
   /** The `li` for one row, by the text it carries. */
   function rowFor(container: HTMLElement, text: string): HTMLElement {
@@ -320,23 +418,10 @@ describe('the step panel', () => {
     const ok = rowFor(container, 'pnpm build');
     const bad = rowFor(container, 'not-a-command');
 
-    /*
-      THE ASSERTION THAT REDDENS AGAINST THE UNFIXED CODE. Compared on the
-      COLOUR tokens alone, not on the whole class string: rows after the first
-      also carry a separator class, so a raw string comparison would pass on
-      the unfixed code for a reason that has nothing to do with what a reader
-      sees. Measured — with the mark removed, both sides of this are
-      `['text-muted-foreground']`.
-    */
-    expect(toneOf(bad)).not.toEqual(toneOf(ok));
-    // And the difference is the token the rest of the product already uses for
-    // a failure, not an ad-hoc colour (invariant 6).
-    expect(bad.className).toContain('text-destructive');
-    expect(ok.className).toContain('text-muted-foreground');
-    expect(ok.className).not.toContain('text-destructive');
-    // Colour alone is not readable by everyone, so the row is marked twice:
-    // an icon as well as a tone. The successful row carries neither.
-    expect(bad.querySelector('svg')).not.toBeNull();
+    // A square in the danger colour: a shape, so it reads without the colour,
+    // and the colour the rest of the product uses for a failure.
+    expect(bad.querySelector('svg[data-tone="danger"][data-shape="square"]')).not.toBeNull();
+    // The successful row carries no mark at all.
     expect(ok.querySelector('svg')).toBeNull();
     // The words stay too — the mark is additive, never a replacement for
     // saying what happened.
@@ -356,9 +441,11 @@ describe('the step panel', () => {
       }),
     ]);
     const held = rowFor(container, 'Sending the email');
-    expect(held.className).toContain('text-warning');
-    expect(held.className).not.toContain('text-destructive');
-    expect(held.querySelector('svg')).not.toBeNull();
+    expect(held.querySelector('svg[data-tone="warning"][data-shape="diamond"]')).not.toBeNull();
+    expect(held.querySelector('[data-tone="danger"]')).toBeNull();
+    // Shut, the title raises the hold too, with the same diamond: it needs the reader.
+    const title = panelOf(container).querySelector('button')!;
+    expect(title.querySelector('svg[data-tone="warning"][data-shape="diamond"]')).not.toBeNull();
   });
 
   it('leaves a step still running in the ordinary tone', () => {
@@ -371,32 +458,60 @@ describe('the step panel', () => {
       }),
     ]);
     const live = rowFor(container, 'pnpm build');
-    expect(live.className).toContain('text-muted-foreground');
     expect(live.querySelector('svg')).toBeNull();
+  });
+
+  it('draws hostile step text, details and summaries as text, and builds no attribute from them', () => {
+    const { container } = renderThread([steps({ text: '', steps: EVERY_ROW })]);
+    rows(container);
+    const panel = panelOf(container);
+    openAll(panel);
+    expect(panel.querySelector('img, a, b, strong, script')).toBeNull();
+    expect(panel.querySelector('[title], [aria-label]')).toBeNull();
+    // Nor any other attribute, on any element: none holds a word of it.
+    const holding = [panel, ...panel.querySelectorAll('*')].flatMap((el) =>
+      el
+        .getAttributeNames()
+        .filter((name) => (el.getAttribute(name) ?? '').includes('alert(1)'))
+        .map((name) => `${el.tagName} ${name}`),
+    );
+    expect(holding).toEqual([]);
+    expect(panel.textContent).toContain(HOSTILE);
+    // Whole, as one text, in all eight places it was given: four rows' words
+    // (the plain row, the failed row, the folded row, the summarised command),
+    // three inputs, and the summary.
+    expect(within(panel).getAllByText(HOSTILE)).toHaveLength(8);
   });
 });
 
-describe('a clamped step row (TASK-436)', () => {
-  it('carries the whole row text in `title`', () => {
-    const row =
-      'Read: /permanent/projects/quarterly-review/2026-Q3/regional-breakdown-emea.csv';
+describe('a long step row (TASK-436, then TASK-503)', () => {
+  it('shows the whole row, wrapped, with nothing cut and no title', () => {
+    // Unbroken on purpose: a slash-separated path wraps at its slashes anyway
+    // (TASK-503's patterns), so it would prove nothing about a run that can't
+    // break. Each is as long as its fence lets it be.
+    const row = `Read ${'q'.repeat(STEP_NAME_MAX_CHARS - 5)}`;
+    const detail = 'z'.repeat(STEP_DETAIL_MAX_CHARS);
     const { container } = renderThread([
-      steps({ stepsLabel: '1 step', steps: [{ text: row, status: 'done' }] }),
+      steps({
+        stepsLabel: '2 steps',
+        steps: [
+          { text: row, status: 'done' },
+          { text: 'Ran a command', status: 'done', kind: 'command', detail },
+        ],
+      }),
     ]);
     rows(container);
-    const span = container.querySelector(
-      '[data-testid="workspace-steps"] li span[title]',
-    );
-    expect(span).toBeTruthy();
-    expect(span?.getAttribute('title')).toBe(row);
-    // And the element with the title is the one holding the text — a title on
-    // some ancestor is not a tooltip on the thing that got cut.
-    expect(span?.textContent).toBe(row);
+    const panel = panelOf(container);
+    openAll(panel);
+    expect(within(panel).getByText(row).textContent).toBe(row);
+    expect(within(panel).getByText(detail).textContent).toBe(detail);
+    expect(cutOrHidden(panel)).toEqual([]);
+    expect(panel.querySelector('[title]')).toBeNull();
   });
 
-  it('still says in words what a failed row did, title or no title', () => {
-    // The status suffix is part of the row, so it has to be inside `title`
-    // too: a reader recovering the row by hover must not lose the outcome.
+  it('says in words, on screen, what a failed row did', () => {
+    // The status suffix is part of the row's words, so the outcome is on
+    // screen with them, not only in a hover title.
     const { container } = renderThread([
       steps({
         stepsLabel: '1 step',
@@ -404,9 +519,30 @@ describe('a clamped step row (TASK-436)', () => {
       }),
     ]);
     rows(container);
-    const span = container.querySelector(
-      '[data-testid="workspace-steps"] li span[title]',
-    );
-    expect(span?.getAttribute('title')).toBe("Sending the email — didn't finish");
+    const panel = panelOf(container);
+    expect(within(panel).getByText("Sending the email — didn't finish").closest('[title]')).toBeNull();
+    expect(cutOrHidden(panel)).toEqual([]);
+  });
+
+  it('puts every word of an opened panel in a box that wraps anywhere, whatever row it is in', () => {
+    // A long unbroken run has to wrap where it is drawn, or it widens the
+    // turn: in a summary button, an input, a row of words, or a folded row.
+    const { container } = renderThread([steps({ text: '', steps: EVERY_ROW })]);
+    rows(container);
+    const panel = panelOf(container);
+    openAll(panel);
+    const words: Node[] = [];
+    const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      if ((node.textContent ?? '').trim() !== '') words.push(node);
+    }
+    // Not vacuous: every row shape is open. The title, four rows' words, three
+    // inputs, the summary and the folded row's "Ran 2 commands".
+    expect(words.length).toBeGreaterThanOrEqual(10);
+    const unwrapped = words.filter((node) => {
+      const box = node.parentElement?.closest('.ax-break-anywhere');
+      return box === null || box === undefined || !panel.contains(box);
+    });
+    expect(unwrapped.map((node) => node.textContent)).toEqual([]);
   });
 });
