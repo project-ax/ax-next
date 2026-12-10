@@ -3,7 +3,7 @@ import { cx } from '../internal/cx.js';
 import { useTabStopWhileScrolling } from '../internal/scroll-stop.js';
 
 export interface CodeLine {
-  /** The line's text, without its line break. A line break inside it draws as another row, marked like this line. */
+  /** The line's text, without its line break. A line break inside it starts another row, marked like this line. */
   text: string;
   /** What happened to the line. Leave it out for an unchanged one. */
   change?: 'added' | 'removed';
@@ -35,8 +35,8 @@ export type CodeBlockProps =
 //     says so in words, beside the box;
 //   - it reads left to right (dir="ltr"), isolated from the text around it, and page translation leaves it alone
 //     (translate="no");
-//   - a diff line's marker is on every row it draws: a line break inside a line's text starts a row with the same
-//     marker, so no row looks unchanged that isn't;
+//   - a diff line's marker is on every row it draws: a line break inside a line's text (any mandatory break, not only
+//     LF) starts a row with the same marker, so no row looks unchanged that isn't;
 //   - it wraps anywhere, so a long unbroken run (base64, a URL, a path) wraps inside the box instead of scrolling it, or
 //     the page, sideways.
 // Bidi controls and invisible characters are drawn the way the browser draws them: nothing here reveals them.
@@ -56,14 +56,20 @@ const TONE: Record<LineKind, string> = {
   same: 'ax-text-fg-muted',
 };
 
-// One line can draw as several rows: a line break inside `text` starts a new row with the line's own marker and
-// data-line, so an added line can't carry a row that looks unchanged. Every character stays (the breaks are where the
-// rows end). Rows have no identity beyond their place, so each is keyed by its line's index and its own.
+// One line can draw as several rows: each mandatory break inside `text` (UAX #14 BK, CR, LF, NL: LF, CR, CRLF, VT, FF,
+// NEL, U+2028, U+2029) ends a row, and the next row carries the line's own marker and data-line, so a removed line
+// can't carry a row that reads as unchanged. The break stays at the end of its row, so every character is kept (the
+// rows join back to the text); a break at a row's end adds no row. Measured 2026-12-10 in Playwright's Chromium,
+// Firefox and WebKit: under pre-wrap only LF (and CRLF) forces a row; the others draw on one row today. They're split
+// anyway, so an engine that does break on them still shows a marker on every row. Rows have no identity beyond their
+// place, so each is keyed by its line's index and its own.
+const ROW_END = /(?<=\r\n|\r(?!\n)|[\n\v\f\u0085\u2028\u2029])/;
+
 function diffRows(lines: readonly CodeLine[]): ReactElement[] {
   return lines.flatMap((line, i) => {
     // Anything but the two changes draws as unchanged, so a stray value can't lose a line or its marker.
     const kind: LineKind = line.change === 'added' || line.change === 'removed' ? line.change : 'same';
-    return line.text.split('\n').map((row, j) => (
+    return line.text.split(ROW_END).map((row, j) => (
       <span key={`${i}.${j}`} data-line={kind} className={cx(LINE, TONE[kind])}>
         {MARKER[kind] + row}
       </span>

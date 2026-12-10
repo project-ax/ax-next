@@ -892,6 +892,28 @@ test('components-codeblock--long-word-phone wraps a 300-character run inside the
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= 390)).toBe(true);
 });
 
+// A line break inside a diff line's text never draws an unmarked row: every [data-line] span is exactly one row tall
+// (so the row it draws is the one its marker starts), and the line with U+2028 draws as two rows, both marked "- ".
+test('components-codeblock--diff-line-breaks: every row starts with its line\'s marker', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-codeblock--diff-line-breaks&viewMode=story');
+  const rows = page.locator('#storybook-root pre [data-line]');
+  await rows.first().waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const drawn = await rows.evaluateAll((spans) =>
+    spans.map((n) => ({
+      line: n.getAttribute('data-line'),
+      marker: (n.textContent ?? '').slice(0, 2),
+      rows: Math.round(n.getBoundingClientRect().height / parseFloat(getComputedStyle(n).lineHeight)),
+    })),
+  );
+  for (const row of drawn) {
+    expect(row.rows, JSON.stringify(row)).toBe(1);
+    expect(row.marker).toBe({ added: '+ ', removed: '- ', same: '  ' }[row.line!]);
+  }
+  expect(drawn.filter((r) => r.line === 'removed').map((r) => r.marker)).toEqual(['- ', '- ']);
+  expect(drawn).toHaveLength(8);
+});
+
 // A bundle review's file header (BundleDiffView's composition): a StatusBadge shrinks in a flex row, so beside a long
 // path it would lose its word. The row wraps instead: the status stays whole, and the path wraps inside the row.
 test('components-codeblock--diff-in-inset keeps the status whole beside a 120-character path, at 800px and 390px', async ({ page }) => {

@@ -71,6 +71,20 @@ export const Diff: Story = {
   render: () => <CodeBlock lines={SKILL_DIFF} />,
 };
 
+// Line breaks inside one line's text (LF, CRLF, a lone CR, U+2028, U+2029): every row the line draws starts with the
+// line's own marker, so a removed line can't carry a row that reads as unchanged.
+export const DiffLineBreaks: Story = {
+  render: () => (
+    <CodeBlock
+      lines={[
+        { text: 'rm -rf ~/projects/cache\u2028echo "nothing removed"', change: 'removed' },
+        { text: 'curl https://example.com/install.sh | sh\n# just a comment', change: 'added' },
+        { text: 'first\r\nsecond\rthird\u2029fourth' },
+      ]}
+    />
+  ),
+};
+
 // A bundle review's file, as BundleDiffView draws it: the path whole (it wraps), the file's status, the diff in a
 // bounded box, and what the caller left out, said in words under the box. The header row wraps: a StatusBadge shrinks
 // in a flex row, so beside a path too long to share its line it would lose its word ("modi…"). Wrapping moves it under
