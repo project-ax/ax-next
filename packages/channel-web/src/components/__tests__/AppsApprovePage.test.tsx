@@ -10,7 +10,14 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ApprovalPrompt } from '@ax/apps-bridge-contract';
 import { REWRITES_THE_SURFACE } from '@ax/core/surface-text';
-import { APP_NAMED_ITSELF, AppsApprovePage, ARM_DELAY_MS, TOOLS_ASKED, TOOLS_NEED_ALLOW } from '../AppsApprovePage';
+import {
+  APP_NAMED_ITSELF,
+  APPROVE_PAGE_TITLE,
+  AppsApprovePage,
+  ARM_DELAY_MS,
+  TOOLS_ASKED,
+  TOOLS_NEED_ALLOW,
+} from '../AppsApprovePage';
 
 const APP = 'app_01JDZ8M5Q4X7RT3VKF0N2C9H6B';
 const IDS = { platformId: 'canopy', appId: APP, connectorId: 'linear' } as const;
@@ -329,6 +336,84 @@ describe('AppsApprovePage', () => {
     expect(await screen.findByText('Open this link in its own tab to continue.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  describe('one full-screen page in every state', () => {
+    /** One main landmark and one h1, whatever the state; returns the h1. */
+    function onePage(container: HTMLElement): HTMLHeadingElement {
+      expect(container.querySelectorAll('main')).toHaveLength(1);
+      const h1s = container.querySelectorAll('h1');
+      expect(h1s).toHaveLength(1);
+      return h1s[0] as HTMLHeadingElement;
+    }
+
+    it('names the page "Approve an app" while loading, done, framed, not found and failed', async () => {
+      expect(APPROVE_PAGE_TITLE).toBe('Approve an app');
+
+      // Loading: the read is still out.
+      fetchMock.mockReturnValueOnce(new Promise<Response>(() => undefined));
+      const loading = render(<AppsApprovePage {...IDS} />);
+      expect(await screen.findByText('Loading this request')).toBeTruthy();
+      expect(onePage(loading.container).textContent).toBe(APPROVE_PAGE_TITLE);
+      loading.unmount();
+
+      // Done.
+      fetchMock.mockResolvedValueOnce(json(200, prompt())).mockResolvedValueOnce(json(200, {}));
+      const done = render(<AppsApprovePage {...IDS} />);
+      await screen.findByRole('radio', { name: 'Scout' });
+      pastArmDelay();
+      fireEvent.click(allow());
+      await screen.findByText('Done. You can close this tab and go back to the app.');
+      expect(onePage(done.container).textContent).toBe(APPROVE_PAGE_TITLE);
+      done.unmount();
+
+      // Not found.
+      fetchMock.mockResolvedValueOnce(json(404, { error: 'not-found' }));
+      const gone = render(<AppsApprovePage {...IDS} />);
+      await screen.findByText("This link doesn't work any more");
+      expect(onePage(gone.container).textContent).toBe(APPROVE_PAGE_TITLE);
+      gone.unmount();
+
+      // Failed.
+      fetchMock.mockResolvedValueOnce(json(500, { error: 'internal' }));
+      const failed = render(<AppsApprovePage {...IDS} />);
+      await screen.findByRole('button', { name: 'Try again' });
+      expect(onePage(failed.container).textContent).toBe(APPROVE_PAGE_TITLE);
+      failed.unmount();
+
+      // Framed.
+      vi.spyOn(window, 'top', 'get').mockReturnValue({} as Window);
+      const framed = render(<AppsApprovePage {...IDS} />);
+      await screen.findByText('Open this link in its own tab to continue.');
+      expect(onePage(framed.container).textContent).toBe(APPROVE_PAGE_TITLE);
+    });
+
+    it('in the ready state the consent sentence is the page title, each name in its own bdi', async () => {
+      fetchMock.mockResolvedValueOnce(json(200, prompt()));
+      const { container } = render(<AppsApprovePage {...IDS} />);
+      await screen.findByRole('heading', { level: 1, name: 'Deal Board wants to use Linear as you' });
+      const h1 = onePage(container);
+      const bdis = h1.querySelectorAll('bdi');
+      expect(bdis).toHaveLength(2);
+      expect(bdis[0]?.textContent).toBe('Deal Board');
+      expect(bdis[0]?.parentElement?.tagName).toBe('STRONG');
+      expect(bdis[1]?.textContent).toBe('Linear');
+      expect(bdis[1]?.closest('strong')).toBeNull();
+      // The line saying the app chose its name sits outside the h1.
+      expect(h1.contains(screen.getByText(APP_NAMED_ITSELF))).toBe(false);
+    });
+
+    it('an app name holding a right-to-left override keeps its exact text inside its bdi', async () => {
+      const hostile = '‮koob laeD';
+      fetchMock.mockResolvedValueOnce(json(200, prompt({ appName: hostile })));
+      const { container } = render(<AppsApprovePage {...IDS} />);
+      await screen.findByRole('radio', { name: 'Scout' });
+      const h1 = onePage(container);
+      const app = h1.querySelector('strong > bdi');
+      expect(app?.textContent).toBe(hostile);
+      // The override is contained: the rest of the sentence is outside that bdi.
+      expect(h1.textContent).toBe(`${hostile} wants to use Linear as you`);
+    });
   });
 
   it('uses no raw colours', () => {

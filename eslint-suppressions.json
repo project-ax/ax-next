@@ -1,10 +1,10 @@
 {
   "packages/channel-web/src/components/AppsApprovePage.tsx": {
     "ax-ui/no-classname": {
-      "count": 6
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 2
     }
   },
   "packages/channel-web/src/components/BootScreen.tsx": {
