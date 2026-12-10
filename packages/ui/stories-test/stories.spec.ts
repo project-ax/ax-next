@@ -30,6 +30,8 @@ for (const { id, tags } of stories) {
       await page.locator('#storybook-root > *').first().waitFor();
       // A story tagged `opens` opens its popover in its play function: check and shoot it open.
       if (tags?.includes('opens')) await page.getByRole('dialog').waitFor();
+      // A story tagged `expands` opens its disclosure in its play function: shoot it open.
+      if (tags?.includes('expands')) await page.locator('#storybook-root [aria-expanded="true"]').first().waitFor();
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await page.evaluate(() => document.fonts.ready);
 
@@ -1046,4 +1048,43 @@ test('components-codeblock--diff-in-inset keeps the status whole beside a 120-ch
     expect(await path.evaluate((n) => n.scrollWidth <= n.clientWidth), `path at ${width}px`).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `page at ${width}px`).toBe(true);
   }
+});
+
+// Disclosure from the keyboard (Review Focus 5): Tab reaches the summary, which shows the outline ring, and Enter and
+// Space each toggle it.
+test('components-disclosure--closed: Tab reaches the summary, Enter and Space toggle it, and the ring shows', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-disclosure--closed&viewMode=story');
+  const button = page.getByRole('button', { name: 'Read a file, ran 2 commands' });
+  await button.waitFor();
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Tab');
+  await expect(button).toBeFocused();
+  expect((await paint(button)).outline).not.toBe('none');
+  await page.keyboard.press('Enter');
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByText('git status --short')).toBeVisible();
+  await page.keyboard.press('Space');
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByText('git status --short')).toHaveCount(0);
+});
+
+// Review Focus 1 at 390px: a 300-character run with no break opportunity, in the summary and inside, wraps (nothing
+// is cut: every box holds its text and took several lines), and the page never scrolls sideways.
+test('components-disclosure--long-phone: a 300-character word wraps inside 390px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto('/iframe.html?id=components-disclosure--long-phone&viewMode=story');
+  // The play function opens it.
+  const button = page.locator('#storybook-root [aria-expanded="true"]');
+  await button.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= 390)).toBe(true);
+  const box = (await button.boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(390.5);
+  expect(await button.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
+  expect(box.height).toBeGreaterThan(60);
+  const code = page.locator('#storybook-root code');
+  const inside = (await code.boundingBox())!;
+  expect(inside.x + inside.width).toBeLessThanOrEqual(390.5);
+  expect(await code.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
+  expect(inside.height).toBeGreaterThan(60);
 });
