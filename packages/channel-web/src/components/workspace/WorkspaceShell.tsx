@@ -951,8 +951,10 @@ function Inner({
   /*
     The only door to the nav once the rail is off-canvas, so it is rendered
     wherever a header is. It renders nothing above `md` (the sidebar is a column
-    then), so it is passed unconditionally. `AgentView` draws its own header and
-    places its own `NavTrigger`; both open the same drawer.
+    then), so it is passed unconditionally. Only Today's header still takes it:
+    a page type (Task, a task check-in, …) places its own in its header, and
+    `AgentView` draws its own header and places its own `NavTrigger`; all open
+    the same drawer.
 
     TASK-474 — it is also the compact stand-in restore target: the user menu
     Settings opens from lives in the drawer, which is unmounted while shut, so a
@@ -1080,7 +1082,6 @@ function Inner({
           agentId={route.agentId}
           routineId={route.routineId}
           conversationId={route.conversationId}
-          leading={navTrigger}
           onNavigate={navigate}
           decisions={queue.threadDecisions}
           onApprove={queue.approve}

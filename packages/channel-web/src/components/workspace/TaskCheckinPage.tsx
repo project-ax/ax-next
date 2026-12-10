@@ -25,25 +25,19 @@
  * to 40 code points, beside a finite number). Here they are only React text
  * children: never `dangerouslySetInnerHTML`, never the markdown renderer, so
  * `**bold**` or `<img>` shows as those characters, and the reading's line says
- * it is the agent's. The task's name is text too, and the
- * one attribute built from it is its crumb's inert `title`. The transcript is
+ * it is the agent's. The task's name is text too: it labels the header's link
+ * back to the task, and the only attributes built from it are that link's name
+ * ("Back to {name}") and its inert `title`, both set by the package. The transcript is
  * drawn only by `AgentConversation`, exactly as the agent view draws it: its
  * markdown shows an image as its alt text, so nothing a model wrote makes the
  * browser fetch, and it leaves file links out of prose.
  */
-import { useId, useLayoutEffect, useState, type ReactNode } from 'react';
-import { AsyncState, Heading, Notice, StatusMark } from '@project-ax/ui';
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb';
+import { useLayoutEffect, useState } from 'react';
+import { AsyncState, Notice, Section, Stack, StatusMark, Text, WorkspacePage } from '@project-ax/ui';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { momentWords } from '@/lib/moment-words';
 import { readNoticeTone } from '@/lib/read-register';
-import { routeLinkProps } from '@/lib/route-link';
+import { linkOf, routeLinkProps } from '@/lib/route-link';
 import { RUN_SOURCE_WORDS } from '@/lib/routines';
 import { TASK_GROUP_LABELS } from '@/lib/task-groups';
 import { readingText } from '@/lib/task-reading';
@@ -56,7 +50,6 @@ import { useTaskCheckin } from '@/lib/workspace-task-checkin';
 import type { TaskCheckin } from '@/lib/workspace-types';
 import { AgentConversation, approvalReadFrom } from './AgentConversation';
 import { STATE_TONE } from './bits';
-import { WorkspaceHeader } from './WorkspaceHeader';
 
 const LOAD_COPY: Record<TaskReadError, string> = {
   failed: 'We couldn’t load this check-in just now. Nothing was lost.',
@@ -88,7 +81,6 @@ export function TaskCheckinPage({
   agentId,
   routineId,
   conversationId,
-  leading,
   onNavigate,
   decisions,
   onApprove,
@@ -102,7 +94,6 @@ export function TaskCheckinPage({
   agentId: string;
   routineId: string;
   conversationId: string;
-  leading?: ReactNode;
   onNavigate: (route: WorkspaceRoute) => void;
   /*
     The decision queue's own members, typed as the queue types them. AgentView
@@ -128,126 +119,109 @@ export function TaskCheckinPage({
   useLayoutEffect(() => setNow(new Date()), [page]);
   const when = page === null ? null : momentWords(page.checkIn.firedAt, now);
 
+  // The transcript is the one child that scrolls itself: with it on screen the
+  // body is `fill`, so `Thread` stays the scroller and keeps to the newest line.
+  // Everything else (loading, a failed read, nothing to show) is a `scroll` body.
+  const transcriptShown = page !== null && page.thread.length > 0;
+
   return (
-    <>
-      <WorkspaceHeader
-        title={page?.kind === 'repeat' ? page.sharedThread ? 'Shared run thread' : 'Run transcript' : when === null ? 'Check-in' : `Check-in ${when}`}
-        leading={
-          <>
-            {leading}
-            <Breadcrumb>
-              <BreadcrumbList>
-                <BreadcrumbItem>
-                  <BreadcrumbLink asChild>
-                    <a {...routeLinkProps({ kind: 'tasks' }, onNavigate)}>Tasks</a>
-                  </BreadcrumbLink>
-                </BreadcrumbItem>
-                <BreadcrumbSeparator />
-                <BreadcrumbItem>
-                  <BreadcrumbLink asChild>
-                    <a
-                      {...routeLinkProps({ kind: 'task', agentId, routineId }, onNavigate)}
-                      className="max-w-[16rem] truncate"
-                      title={page?.taskName}
-                    >
-                      {page?.taskName ?? 'Task'}
-                    </a>
-                  </BreadcrumbLink>
-                </BreadcrumbItem>
-                <BreadcrumbSeparator />
-              </BreadcrumbList>
-            </Breadcrumb>
-          </>
-        }
-      />
-      <div className="flex min-h-0 flex-1 flex-col">
-        {state.kind !== 'ready' ? (
-          <div className="flex-1 overflow-y-auto">
-            <div className="mx-auto flex w-full max-w-[900px] flex-col gap-4 px-6 pb-6">
-              {state.kind === 'loading' ? (
-                <AsyncState status="loading" skeleton="block" loadingLabel="Loading check-in" />
-              ) : (
-                <AsyncState
-                  status="error"
-                  skeleton="block"
-                  loadingLabel="Loading check-in"
-                  error={{
-                    message: LOAD_COPY[state.error],
-                    tone: readNoticeTone(state.error),
-                    ...(state.error === 'failed' ? { onRetry: refresh } : {}),
-                  }}
-                />
-              )}
-            </div>
-          </div>
-        ) : (
-          <>
-            {/*
-              No title: this sits over a check-in the page can still show, and
-              it knows nothing about what it couldn't load (`lib/read-register.ts`).
-            */}
+    <WorkspacePage
+      title={page?.kind === 'repeat' ? page.sharedThread ? 'Shared run thread' : 'Run transcript' : when === null ? 'Check-in' : `Check-in ${when}`}
+      /*
+        Back goes to the task. Tasks is a click further, from the task's own
+        back or the sidebar. The label is "Task" until the check-in arrives
+        with the task's name.
+      */
+      back={{
+        label: page?.taskName ?? 'Task',
+        ...linkOf(routeLinkProps({ kind: 'task', agentId, routineId }, onNavigate)),
+      }}
+      body={transcriptShown ? 'fill' : 'scroll'}
+      /*
+        Above the body, so neither scrolls away with the transcript. The
+        refresh Notice has no title: it sits over a check-in the page can still
+        show, and knows nothing about what it couldn't load
+        (`lib/read-register.ts`).
+      */
+      top={
+        state.kind === 'ready' ? (
+          <Stack gap="md">
             {state.refreshFailed && (
-              <div className="px-6 pt-4">
-                <Notice
-                  tone="danger"
-                  action={{ label: 'Try again', onClick: refresh, busy: state.refreshing }}
-                >
-                  {REFRESH_FAILED}
-                </Notice>
-              </div>
+              <Notice
+                tone="danger"
+                action={{ label: 'Try again', onClick: refresh, busy: state.refreshing }}
+              >
+                {REFRESH_FAILED}
+              </Notice>
             )}
-            {state.page.kind === 'repeat' ? <p className="mx-auto w-full max-w-[900px] px-6 py-3 text-sm text-muted-foreground">
-              {state.page.sharedThread ? 'This shared thread can contain several runs. It is read-only.' : 'This run transcript is read-only.'}
-            </p> : <CheckinSummary page={state.page} />}
-            {state.page.thread.length === 0 ? (
-              <p className="mx-auto w-full max-w-[900px] px-6 py-6 text-[13px] text-muted-foreground">
-                {NOTHING_ELSE}
-              </p>
+            {state.page.kind === 'repeat' ? (
+              <Text role="meta">
+                {state.page.sharedThread ? 'This shared thread can contain several runs. It is read-only.' : 'This run transcript is read-only.'}
+              </Text>
             ) : (
-              /*
-                No `busy`, `onStop` or `stopping`: nothing is running here, since
-                a check-in reaches Updates only once it has finished. No
-                `conversationKey`: the shell mounts this page once per check-in,
-                so the thread never swaps under it. `settling` and
-                `failureStripShown` only quiet the empty-thread welcome, which
-                `readOnly` never draws. The conversation id is the one the
-                server found (it trims what it is handed), not the address as
-                typed, since file downloads are scoped by it. It is never null
-                here (the server answers only for a check-in with that id);
-                null would still fail safe: the agent's files wouldn't be
-                drawn, rather than download under the address as typed.
-              */
-              <AgentConversation
-                agent={{ id: agentId, name: state.page.agentName }}
-                thread={state.page.thread}
-                conversationId={state.page.checkIn.conversationId ?? null}
-                decisions={decisions}
-                readOnly
-                onSend={NO_SEND}
-                onApprove={onApprove}
-                onDismiss={onDismiss}
-                onUndo={onUndo}
-                {...(busyIds !== undefined ? { busyIds } : {})}
-                {...(notices !== undefined ? { notices } : {})}
-                approvalRead={approvalReadFrom(state.page.decisions.status, decisionsError)}
-                onRetryApprovals={() => {
-                  onRetryDecisions();
-                  refresh();
-                }}
-                grants={NO_GRANTS}
-                onGrantResolved={IGNORE}
-                onGranted={NOT_GRANTED}
-              />
+              <CheckinSummary page={state.page} />
             )}
-          </>
-        )}
-      </div>
-    </>
+          </Stack>
+        ) : undefined
+      }
+    >
+      {state.kind === 'loading' ? (
+        <AsyncState status="loading" skeleton="block" loadingLabel="Loading check-in" />
+      ) : state.kind === 'failed' ? (
+        <AsyncState
+          status="error"
+          skeleton="block"
+          loadingLabel="Loading check-in"
+          error={{
+            message: LOAD_COPY[state.error],
+            tone: readNoticeTone(state.error),
+            ...(state.error === 'failed' ? { onRetry: refresh } : {}),
+          }}
+        />
+      ) : state.page.thread.length === 0 ? (
+        <Text role="meta">{NOTHING_ELSE}</Text>
+      ) : (
+        /*
+          No `busy`, `onStop` or `stopping`: nothing is running here, since
+          a check-in reaches Updates only once it has finished. No
+          `conversationKey`: the shell mounts this page once per check-in,
+          so the thread never swaps under it. `settling` and
+          `failureStripShown` only quiet the empty-thread welcome, which
+          `readOnly` never draws. The conversation id is the one the
+          server found (it trims what it is handed), not the address as
+          typed, since file downloads are scoped by it. It is never null
+          here (the server answers only for a check-in with that id);
+          null would still fail safe: the agent's files wouldn't be
+          drawn, rather than download under the address as typed.
+        */
+        <AgentConversation
+          agent={{ id: agentId, name: state.page.agentName }}
+          thread={state.page.thread}
+          conversationId={state.page.checkIn.conversationId ?? null}
+          decisions={decisions}
+          readOnly
+          onSend={NO_SEND}
+          onApprove={onApprove}
+          onDismiss={onDismiss}
+          onUndo={onUndo}
+          {...(busyIds !== undefined ? { busyIds } : {})}
+          {...(notices !== undefined ? { notices } : {})}
+          approvalRead={approvalReadFrom(state.page.decisions.status, decisionsError)}
+          onRetryApprovals={() => {
+            onRetryDecisions();
+            refresh();
+          }}
+          grants={NO_GRANTS}
+          onGrantResolved={IGNORE}
+          onGranted={NOT_GRANTED}
+        />
+      )}
+    </WorkspacePage>
   );
 }
 
 /**
- * How the check-in went, in the agent view's past-conversation banner frame:
+ * How the check-in went, a region with a hidden heading above the transcript:
  * its mark and group word, what it said (an Updates entry's words), the
  * reading its report sent, if any, right under that, why it failed when it
  * did, and who ran it, why, and that this is read-only. People see no reply
@@ -259,46 +233,41 @@ export function TaskCheckinPage({
  * shows a reading does (`lib/task-reading.ts`).
  */
 function CheckinSummary({ page }: { page: TaskCheckin }) {
-  const headingId = useId();
   const { checkIn } = page;
   const { report } = checkIn;
   return (
-    <section
-      aria-labelledby={headingId}
-      className="flex shrink-0 flex-col gap-1 border-b border-border bg-muted px-6 py-3"
-    >
-      <Heading id={headingId} visuallyHidden>
-        How this check-in went
-      </Heading>
-      {report !== null ? (
-        <>
-          <p className="flex items-center gap-2 text-[12.5px] font-medium">
-            <StatusMark tone={STATE_TONE[report.status]} />
-            <span>{TASK_GROUP_LABELS[report.status]}</span>
-          </p>
-          <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed">
-            {updateText(checkIn)}
-          </p>
-          {report.reading !== null && (
-            <p className="break-words text-[13px] text-muted-foreground">
-              {`${page.agentName}’s reading · ${readingText(report.reading)}`}
+    <Section title="How this check-in went" titleHidden>
+      <Stack gap="xs">
+        {report !== null ? (
+          <>
+            <p className="flex items-center gap-2 text-[12.5px] font-medium">
+              <StatusMark tone={STATE_TONE[report.status]} />
+              <span>{TASK_GROUP_LABELS[report.status]}</span>
             </p>
-          )}
-        </>
-      ) : (
-        <p className="flex items-center gap-2 text-[13px] leading-relaxed">
-          <StatusMark tone="neutral" />
-          <span className="min-w-0 whitespace-pre-wrap break-words">{updateText(checkIn)}</span>
+            <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed">
+              {updateText(checkIn)}
+            </p>
+            {report.reading !== null && (
+              <p className="break-words text-[13px] text-muted-foreground">
+                {`${page.agentName}’s reading · ${readingText(report.reading)}`}
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="flex items-center gap-2 text-[13px] leading-relaxed">
+            <StatusMark tone="neutral" />
+            <span className="min-w-0 whitespace-pre-wrap break-words">{updateText(checkIn)}</span>
+          </p>
+        )}
+        {checkIn.status === 'error' && (
+          <p className="whitespace-pre-wrap break-words text-[12px] text-muted-foreground">
+            {checkIn.error === null ? NO_REASON : runFailureText(checkIn.error)}
+          </p>
+        )}
+        <p className="break-words text-[12px] text-muted-foreground">
+          {`${page.agentName} · ${RUN_SOURCE_WORDS[page.triggerSource]} · read-only`}
         </p>
-      )}
-      {checkIn.status === 'error' && (
-        <p className="whitespace-pre-wrap break-words text-[12px] text-muted-foreground">
-          {checkIn.error === null ? NO_REASON : runFailureText(checkIn.error)}
-        </p>
-      )}
-      <p className="break-words text-[12px] text-muted-foreground">
-        {`${page.agentName} · ${RUN_SOURCE_WORDS[page.triggerSource]} · read-only`}
-      </p>
-    </section>
+      </Stack>
+    </Section>
   );
 }

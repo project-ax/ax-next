@@ -878,13 +878,13 @@
   },
   "packages/channel-web/src/components/workspace/TaskCheckinPage.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 10
+      "count": 6
     },
     "ax-ui/no-classname": {
-      "count": 15
+      "count": 7
     },
     "ax-ui/no-raw-elements": {
-      "count": 14
+      "count": 8
     }
   },
   "packages/channel-web/src/components/workspace/TaskDialog.tsx": {
