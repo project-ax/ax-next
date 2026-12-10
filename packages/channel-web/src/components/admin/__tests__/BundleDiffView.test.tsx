@@ -1,8 +1,16 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import * as ui from '@project-ax/ui';
 import { BundleDiffView } from '../BundleDiffView';
 import type { BundleFileEntry } from '@/lib/bundle-diff';
 import { hidingParts } from '@/test-utils/hides-content';
+
+// The package's codeRows, wrapped in a spy so a test can count the rows BundleDiffView splits. CodeBlock's own split is
+// inside the package and isn't counted.
+vi.mock('@project-ax/ui', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@project-ax/ui')>();
+  return { ...actual, codeRows: vi.fn(actual.codeRows) };
+});
 
 describe('BundleDiffView', () => {
   it('renders the per-file status badge and a real line diff', () => {
@@ -107,5 +115,40 @@ describe('BundleDiffView', () => {
       500, 500,
     ]);
     expect(screen.getAllByText(/100 more lines not shown inline/)).toHaveLength(2);
+  });
+  it('says exactly how many rows it left out, when the cap falls inside a line of many rows', () => {
+    // 300 lines, then one line of 400 rows (split by vertical tabs), then 300 more lines: 1,000 rows. The cap falls
+    // inside the long line, after 200 of its rows.
+    const head = Array.from({ length: 300 }, (_, i) => `head ${i}`);
+    const tabs = Array.from({ length: 400 }, (_, i) => `tab ${i}`).join('\v');
+    const tail = Array.from({ length: 300 }, (_, i) => `tail ${i}`);
+    const { container } = render(
+      <BundleDiffView entries={[{ path: 'mixed.txt', status: 'added', before: null, after: [...head, tabs, ...tail].join('\n') }]} />,
+    );
+    const rows = [...container.querySelectorAll('[data-line]')];
+    expect(rows).toHaveLength(500);
+    expect(rows.at(-1)?.textContent).toBe('+ tab 199\v');
+    expect(screen.getByText(/not shown inline/).textContent).toContain('… 500 more lines not shown inline');
+  });
+
+  it('splits no more rows than it draws: the rest of an untrusted file is only counted', () => {
+    // One diff line of 100,001 rows (vertical tabs), as a 200 KB share could send. Splitting it whole would build
+    // 100,001 strings to draw 500.
+    vi.mocked(ui.codeRows).mockClear();
+    render(<BundleDiffView entries={[{ path: 'tabs.txt', status: 'added', before: null, after: 'x\v'.repeat(100_000) + 'end' }]} />);
+    const split = vi.mocked(ui.codeRows).mock.results.reduce((n, r) => n + (r.value as readonly string[]).length, 0);
+    expect(split).toBe(500);
+    expect(screen.getByText(/not shown inline/).textContent).toContain(`… ${(100_001 - 500).toLocaleString()} more lines`);
+  });
+
+  it('counts a 50,000-line file exactly', () => {
+    const huge = Array.from({ length: 50_000 }, (_, i) => `line ${i}`).join('\n');
+    render(<BundleDiffView entries={[{ path: 'big.txt', status: 'added', before: null, after: huge }]} />);
+    expect(screen.getByText(/not shown inline/).textContent).toContain(`… ${(49_500).toLocaleString()} more lines`);
+  });
+
+  it('says "line" for one row left out', () => {
+    render(<BundleDiffView entries={[{ path: 'one.txt', status: 'added', before: null, after: Array.from({ length: 501 }, (_, i) => `r${i}`).join('\n') }]} />);
+    expect(screen.getByText(/not shown inline/).textContent).toContain('… 1 more line not shown inline');
   });
 });

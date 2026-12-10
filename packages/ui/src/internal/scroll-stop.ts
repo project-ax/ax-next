@@ -11,14 +11,21 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
  * bubble, so a focused link inside a table doesn't hold its scroller's Tab stop.
  *
  * `axis` is the direction the box scrolls in, and the only overflow that counts: 'x' (the default; Markdown's code
- * blocks and tables) or 'y' (a bounded CodeBlock, which wraps and caps its height).
+ * blocks and tables) or 'y' (a bounded CodeBlock, which wraps and caps its height). Down, a box must overflow by more
+ * than a pixel: line boxes with fractional heights can round scrollHeight a pixel past clientHeight in a box that fits.
+ *
+ * `enabled` false (an unbounded CodeBlock, which never scrolls inside itself) turns it all off: no measuring, no
+ * ResizeObserver, no listeners, and never a Tab stop.
  *
  * Returns the ref for the box and the tabIndex to render: `undefined` on the server and until the browser has measured
  * the box, so SSR output carries no tabindex. It measures after every render (the content may have grown: streamed
  * text) and whenever the box or its children resize. Without a ResizeObserver (jsdom, an old browser) it measures only
  * after renders. Nothing here reads window or document during render or at module scope.
  */
-export function useTabStopWhileScrolling<T extends HTMLElement>(axis: 'x' | 'y' = 'x'): [RefObject<T | null>, 0 | undefined] {
+export function useTabStopWhileScrolling<T extends HTMLElement>(
+  axis: 'x' | 'y' = 'x',
+  enabled = true,
+): [RefObject<T | null>, 0 | undefined] {
   const ref = useRef<T>(null);
   const [scrolls, setScrolls] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -26,12 +33,12 @@ export function useTabStopWhileScrolling<T extends HTMLElement>(axis: 'x' | 'y' 
   // After every render: cheap, and setState bails out when nothing changed.
   useEffect(() => {
     const el = ref.current;
-    if (el) setScrolls(overflows(el, axis));
+    if (enabled && el) setScrolls(overflows(el, axis));
   });
 
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!enabled || !el) return;
     const onFocus = () => setFocused(true);
     // A window that loses focus blurs the box but leaves it the active element, and focuses it again on return: that
     // isn't focus leaving. Focus moving to another element is (during its blur, the active element is no longer the box).
@@ -50,11 +57,12 @@ export function useTabStopWhileScrolling<T extends HTMLElement>(axis: 'x' | 'y' 
       el.removeEventListener('blur', onBlur);
       observer?.disconnect();
     };
-  }, [axis]);
+  }, [axis, enabled]);
 
-  return [ref, scrolls || focused ? 0 : undefined];
+  return [ref, enabled && (scrolls || focused) ? 0 : undefined];
 }
 
 function overflows(el: HTMLElement, axis: 'x' | 'y'): boolean {
-  return axis === 'x' ? el.scrollWidth > el.clientWidth : el.scrollHeight > el.clientHeight;
+  // The same pixel of slack as DecisionTaskBlock's useOverflows. Sideways stays exact, as Markdown has always had it.
+  return axis === 'x' ? el.scrollWidth > el.clientWidth : el.scrollHeight > el.clientHeight + 1;
 }

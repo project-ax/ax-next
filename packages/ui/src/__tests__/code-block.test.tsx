@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CodeBlock, codeRows, type CodeLine } from '../index.js';
+import { CodeBlock, codeRowCount, codeRows, type CodeLine } from '../index.js';
 
 afterEach(cleanup);
 
@@ -222,6 +222,19 @@ describe('codeRows: the rows one diff line draws', () => {
     expect(codeRows(text).join('')).toBe(text);
   });
 
+  // A caller that caps what it draws (BundleDiffView, 500 rows of an untrusted share) splits only the rows it can show
+  // and counts the rest: one line of a quarter of a million vertical tabs is never split whole.
+  it('splits at most `max` rows, and codeRowCount counts them all without splitting', () => {
+    const text = 'a\nb\r\nc\rd\ve\ff\u0085g\u2028h\u2029i';
+    expect(codeRows(text, 3)).toEqual(['a\n', 'b\r\n', 'c\r']);
+    expect(codeRows(text, 0)).toEqual([]);
+    expect(codeRows(text, 99)).toEqual(codeRows(text));
+    for (const sample of ['', 'one row', 'crlf\r\n', '\n', '\r\n\r\n', 'a\n\nb', text, 'x\v'.repeat(1_000)]) {
+      expect(codeRowCount(sample), JSON.stringify(sample.slice(0, 12))).toBe(codeRows(sample).length);
+    }
+    expect(codeRowCount('x\v'.repeat(250_000))).toBe(250_000);
+  });
+
   it('is what CodeBlock draws: one element per row', () => {
     const text = 'a\vb\r\nc\rd';
     expect(codeRows(text)).toEqual(['a\v', 'b\r\n', 'c\r', 'd']);
@@ -330,6 +343,33 @@ describe('CodeBlock: the keyboard', () => {
     act(() => pre.focus());
     act(() => next.focus());
     expect(pre.getAttribute('tabindex')).toBe('0');
+  });
+
+  // Sub-pixel line boxes can round scrollHeight a pixel past clientHeight in a box that fits, which would add a Tab stop
+  // nobody can scroll (DecisionTaskBlock's useOverflows allows the same pixel).
+  it('is no Tab stop when it overflows by a pixel or less', () => {
+    fakeLayout();
+    scrollHeight = 321;
+    expect(preOf(render(<CodeBlock text={LONG} bounded />).container).hasAttribute('tabindex')).toBe(false);
+    cleanup();
+    scrollHeight = 322;
+    expect(preOf(render(<CodeBlock text={LONG} bounded />).container).getAttribute('tabindex')).toBe('0');
+  });
+
+  // An unbounded block never scrolls inside itself, so it has nothing to measure: no ResizeObserver, no layout read.
+  it('an unbounded block never measures itself or observes resizes', () => {
+    fakeLayout();
+    const reads = vi.fn(() => 400);
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get: reads });
+    const { container, rerender } = render(<CodeBlock text={LONG} />);
+    rerender(<CodeBlock lines={[{ text: 'a', change: 'added' }]} />);
+    expect(observers).toHaveLength(0);
+    expect(reads).not.toHaveBeenCalled();
+    expect(preOf(container).hasAttribute('tabindex')).toBe(false);
+    // Bounded later, it starts measuring.
+    rerender(<CodeBlock text={LONG} bounded />);
+    expect(observers).toHaveLength(1);
+    expect(preOf(container).getAttribute('tabindex')).toBe('0');
   });
 
   it('is no Tab stop with the real jsdom layout (no ResizeObserver, nothing measured)', () => {

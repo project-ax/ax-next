@@ -1,4 +1,4 @@
-import { CodeBlock, codeRows, InsetBlock, Inline, Stack, StatusBadge, Text, type CodeLine, type StatusTone } from '@project-ax/ui';
+import { CodeBlock, codeRowCount, codeRows, InsetBlock, Inline, Stack, StatusBadge, Text, type CodeLine, type StatusTone } from '@project-ax/ui';
 import { diffLines, type BundleFileEntry } from '@/lib/bundle-diff';
 
 const STATUS_TONE: Record<BundleFileEntry['status'], StatusTone> = {
@@ -23,6 +23,10 @@ const STATUS_TONE: Record<BundleFileEntry['status'], StatusTone> = {
  * NEL, U+2028 and U+2029 too — so a classic Mac file (CR only) or a share of
  * vertical tabs is ONE diff line drawn as many rows. `codeRows` is the split
  * CodeBlock itself uses, so this count and the drawing can't disagree.
+ *
+ * Only the rows that will be drawn are split. The rest are counted
+ * (`codeRowCount`), never built: one 256 KiB line of vertical tabs is a quarter
+ * of a million rows, and the note still says exactly how many were left out.
  */
 const MAX_RENDERED_DIFF_ROWS = 500;
 
@@ -41,12 +45,17 @@ function FileBody({ entry }: { entry: BundleFileEntry }) {
     return <Text role="meta">Unchanged.</Text>;
   }
   // added → all-add diff; removed → all-remove diff; modified → real diff.
-  // Each line becomes the rows CodeBlock draws for it, marked like the line.
-  const rows = diffLines(entry.before ?? '', entry.after ?? '')
-    .map(toCodeLine)
-    .flatMap((line) => codeRows(line.text).map((text) => ({ ...line, text })));
-  const shown = rows.slice(0, MAX_RENDERED_DIFF_ROWS);
-  const hidden = rows.length - shown.length;
+  // Each line becomes the rows CodeBlock draws for it, marked like the line,
+  // until the cap; past it, rows are only counted.
+  const shown: CodeLine[] = [];
+  let hidden = 0;
+  for (const diffLine of diffLines(entry.before ?? '', entry.after ?? '')) {
+    const line = toCodeLine(diffLine);
+    const room = MAX_RENDERED_DIFF_ROWS - shown.length;
+    const rows = room > 0 ? codeRows(line.text, room) : [];
+    for (const text of rows) shown.push({ ...line, text });
+    hidden += codeRowCount(line.text) - rows.length;
+  }
   return (
     <>
       <CodeBlock lines={shown} bounded />

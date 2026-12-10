@@ -84,24 +84,43 @@ const TONE: Record<LineKind, string> = {
 // scope, would take the whole bundle down at load.
 const ROW_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/;
 
+/** Where the row that starts at `start` ends: just after its mandatory break (CR LF is one break), or at the text's end. */
+function rowEnd(text: string, start: number): number {
+  for (let i = start; i < text.length; i++) {
+    const ch = text.charAt(i);
+    if (!ROW_BREAK.test(ch)) continue;
+    return ch === '\r' && text.charAt(i + 1) === '\n' ? i + 2 : i + 1;
+  }
+  return text.length;
+}
+
 /**
  * The rows one diff line's text draws, each its own element: a row ends after each mandatory line break, the break kept
  * at the end of its row, so the rows join back to the text. A caller that bounds what it draws counts these rows, not
- * its lines: a file split by CR or VT alone is one line of many rows.
+ * its lines: a file split by CR or VT alone is one line of many rows. `max` stops the split there (the first `max`
+ * rows), so a caller splits only what it will draw and counts the rest with `codeRowCount`.
  */
-export function codeRows(text: string): readonly string[] {
+export function codeRows(text: string, max = Infinity): readonly string[] {
   const rows: string[] = [];
   let start = 0;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text.charAt(i);
-    if (!ROW_BREAK.test(ch)) continue;
-    // CR LF is one break, so it stays together on one row.
-    if (ch === '\r' && text.charAt(i + 1) === '\n') i++;
-    rows.push(text.slice(start, i + 1));
-    start = i + 1;
+  // An empty text is one empty row; a break at the very end adds no row.
+  while (rows.length < max && (start < text.length || rows.length === 0)) {
+    const end = rowEnd(text, start);
+    rows.push(text.slice(start, end));
+    start = end;
   }
-  if (start < text.length || rows.length === 0) rows.push(text.slice(start));
   return rows;
+}
+
+/** How many rows `codeRows(text)` would return, without building them. */
+export function codeRowCount(text: string): number {
+  let count = 0;
+  let start = 0;
+  while (start < text.length || count === 0) {
+    start = rowEnd(text, start);
+    count++;
+  }
+  return count;
 }
 
 function diffRows(lines: readonly CodeLine[]): ReactElement[] {
@@ -117,14 +136,14 @@ function diffRows(lines: readonly CodeLine[]): ReactElement[] {
 }
 
 export function CodeBlock(props: CodeBlockProps): ReactElement {
-  // Always called (it is a hook); only a bounded block uses it. An unbounded block never scrolls inside itself, so it is
-  // never a Tab stop, whatever a measurement says.
-  const [ref, tabStop] = useTabStopWhileScrolling<HTMLPreElement>('y');
   const bounded = props.bounded === true;
+  // Always called (it is a hook), but on only for a bounded block. An unbounded block never scrolls inside itself, so it
+  // measures nothing, observes nothing and is never a Tab stop.
+  const [ref, tabStop] = useTabStopWhileScrolling<HTMLPreElement>('y', bounded);
   // `text` is the pre's only child, a string, so it is one text node. translate="no" is static, so browser page
   // translation never rewrites code a person is asked to consent to.
   return (
-    <pre ref={ref} tabIndex={bounded ? tabStop : undefined} dir="ltr" translate="no" className={cx(BASE, bounded && BOUNDED)}>
+    <pre ref={ref} tabIndex={tabStop} dir="ltr" translate="no" className={cx(BASE, bounded && BOUNDED)}>
       {props.lines === undefined ? props.text : diffRows(props.lines)}
     </pre>
   );

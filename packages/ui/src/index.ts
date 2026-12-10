@@ -5,7 +5,7 @@ export { Grid, type GridProps, type GridColumns } from './layout/Grid.js';
 export { Divider, type DividerProps } from './layout/Divider.js';
 export { Text, type TextProps, type TextRoleName } from './components/Text.js';
 export { Markdown, type MarkdownProps } from './components/Markdown.js';
-export { CodeBlock, codeRows, type CodeBlockProps, type CodeLine } from './components/CodeBlock.js';
+export { CodeBlock, codeRowCount, codeRows, type CodeBlockProps, type CodeLine } from './components/CodeBlock.js';
 export { Frame, type FrameProps, type FrameHandle } from './components/Frame.js';
 export { Image, type ImageProps } from './components/Image.js';
 export { FilePicker, type FilePickerProps } from './components/FilePicker.js';
