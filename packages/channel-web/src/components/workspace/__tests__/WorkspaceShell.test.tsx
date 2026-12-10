@@ -308,6 +308,22 @@ describe('WorkspaceShell', () => {
     expect(screen.queryByRole('radio', { name: /Needs you \d/ })).toBeNull();
   });
 
+  it('does not badge the Working option with a zero, and badges it with the count when someone is working', async () => {
+    boardMock.mockResolvedValue({ agents: [] });
+    const first = renderShell();
+    expect(await screen.findByRole('radio', { name: 'Working' })).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /Working \d/ })).toBeNull();
+    first.unmount();
+
+    boardMock.mockResolvedValue({
+      agents: [
+        { id: 'a-tern', name: 'Tern', state: 'working', now: null, counter: null, startedAt: null, stoppedReason: null },
+      ],
+    });
+    renderShell();
+    expect(await screen.findByRole('radio', { name: 'Working 1' })).toBeInTheDocument();
+  });
+
   it('never claims the queue is empty when the queue read FAILED', async () => {
     /*
       The roster loaded; the queue did not. "Nothing is waiting on you." here
