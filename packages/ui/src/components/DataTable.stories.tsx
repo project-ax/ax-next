@@ -1,7 +1,10 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Inbox } from 'lucide-react';
+import { Inline } from '../layout/Inline.js';
 import { Button } from './Button.js';
 import { DataTable, type DataTableColumn } from './DataTable.js';
+import { StatusBadge } from './StatusBadge.js';
+import { Text } from './Text.js';
 
 const meta = {
   title: 'Components/DataTable',
@@ -126,6 +129,64 @@ export const WideHiddenCaption: Story = {
       loadingLabel="Loading the team agents' own bots"
       error={null}
       empty={{ title: 'No team agent bots yet.' }}
+    />
+  ),
+};
+
+interface Routine {
+  id: string;
+  name: string;
+  enabled: boolean;
+  description: string;
+}
+
+// Admin › Default routines: a name as inline code (with a "disabled" badge beside it, in a wrapping row) in a column
+// sized to content, next to a long description in the grow column. The name keeps its words whole: inline code must not
+// wrap anywhere, or the grow column squeezes the name's column to one character and splits the name mid-word.
+export const CodeNameBesideLongText: Story = {
+  render: () => (
+    <DataTable<Routine>
+      caption="Default routines"
+      columns={[
+        {
+          key: 'name',
+          header: 'Name',
+          cell: (r) => (
+            <Inline gap="xs" wrap>
+              <Text role="code" inline>
+                {r.name}
+              </Text>
+              {!r.enabled && (
+                <StatusBadge tone="neutral" dot>
+                  disabled
+                </StatusBadge>
+              )}
+            </Inline>
+          ),
+        },
+        { key: 'description', header: 'Description', grow: true, cell: (r) => r.description },
+      ]}
+      rows={[
+        {
+          id: '1',
+          name: 'weekly_inbox_digest',
+          enabled: true,
+          description:
+            'Every Monday morning, reads the past week of the shared inbox, groups the threads by customer, and posts a short digest of what is still waiting on a reply to the support channel.',
+        },
+        {
+          id: '2',
+          name: 'stale-pull-request-nudge',
+          enabled: false,
+          description:
+            'Each weekday, finds pull requests nobody has looked at for three days and asks their authors whether they still need a review, a rebase, or a polite burial.',
+        },
+      ]}
+      rowKey={(r) => r.id}
+      loading={false}
+      loadingLabel="Loading default routines…"
+      error={null}
+      empty={{ title: 'No default routines yet.' }}
     />
   ),
 };

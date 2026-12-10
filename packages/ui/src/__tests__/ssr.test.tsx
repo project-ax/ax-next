@@ -485,6 +485,8 @@ describe('SSR', () => {
       // A bounded block is a Tab stop only once the browser has measured that it overflows.
       expect(html).not.toContain('tabindex');
       expect(html).toMatch(/^<pre[^>]*dir="ltr"/);
+      // A static attribute, so page translation never rewrites the code, before or after hydration.
+      expect(html).toMatch(/^<pre[^>]*translate="no"/);
     }
     const hostile = renderToString(<CodeBlock text={'<img src=x onerror=alert(1)>'} />);
     expect(hostile).toContain('&lt;img src=x onerror=alert(1)&gt;');

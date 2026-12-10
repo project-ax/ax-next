@@ -379,6 +379,30 @@ test('components-datatable--wide-hidden-caption scrolls inside its container and
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
+// DataTable: inline code in a column sized to content, beside a long grow column. Inline code must keep its words whole
+// (break-words, not break-anywhere): anywhere drops its min-content width to one character, the grow column then takes
+// all the width, and the name splits mid-word (Admin › Default routines). Each name is at least as wide as its longest
+// word, measured in its own font.
+test('components-datatable--code-name-beside-long-text keeps each code name\'s longest word whole', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-datatable--code-name-beside-long-text&viewMode=story');
+  const names = page.locator('#storybook-root td code');
+  await names.first().waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  expect(await names.count()).toBe(2);
+  for (const name of await names.all()) {
+    const { width, longest, word } = await name.evaluate((n) => {
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      ctx.font = getComputedStyle(n).font;
+      // A word ends at a space or just after a hyphen: the places a line may break without break-anywhere.
+      const words = (n.textContent ?? '').split(/\s+|(?<=-)/).filter(Boolean);
+      const widths = words.map((w) => ctx.measureText(w).width);
+      const i = widths.indexOf(Math.max(...widths));
+      return { width: n.getBoundingClientRect().width, longest: widths[i]!, word: words[i]! };
+    });
+    expect(width, `"${word}"`).toBeGreaterThanOrEqual(longest - 0.5);
+  }
+});
+
 // Menu is never modal (AXWM-3), so inside a modal Dialog (the phone drawer) its content needs its own scroll lock, or the
 // drawer's lock swallows the wheel and touch over it. jsdom can't see either lock, so this is a real-browser check.
 test('components-menu--inside-drawer: a long menu and its submenu scroll by wheel in the drawer, and the page is clickable after', async ({ page }) => {

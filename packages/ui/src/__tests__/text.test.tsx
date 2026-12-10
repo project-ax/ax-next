@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { Heading, Text } from '../index.js';
 import { HeadingLevelContext } from '../internal/heading-level.js';
@@ -42,17 +42,38 @@ describe('Text', () => {
     const { container } = render(<Text truncate>x</Text>);
     expect(container.firstElementChild!.className).toContain('ax-truncate');
   });
-  // Every string wraps: a long path or token in a flex row shrinks and wraps instead of pushing the row wider. truncate
-  // still wins where a caller asks for it (nowrap leaves nothing to wrap).
-  it('code wraps anywhere, block and inline', () => {
-    for (const inline of [false, true]) {
-      const r = render(<Text role="code" inline={inline}>x</Text>);
-      expect(r.container.firstElementChild!.className.split(' '), `inline=${inline}`).toContain('ax-break-anywhere');
-      r.unmount();
-    }
+  // Block code wraps anywhere: a long path or token is often one unbroken run, and in a flex row it then shrinks and
+  // wraps instead of pushing the row wider than the screen. Inline code keeps its words whole (break-words): anywhere
+  // would drop its min-content width to one character, so a DataTable column holding a name (sized to content) could
+  // collapse and split the name mid-word. truncate still wins where a caller asks for it (nowrap leaves nothing to wrap).
+  it('block code wraps anywhere; inline code breaks only a word too long for its line', () => {
+    const block = render(<Text role="code">x</Text>).container.firstElementChild!.className.split(' ');
+    expect(block).toContain('ax-break-anywhere');
+    expect(block).not.toContain('ax-break-words');
+    cleanup();
+    const inline = render(<Text role="code" inline>x</Text>).container.firstElementChild!.className.split(' ');
+    expect(inline).toContain('ax-break-words');
+    expect(inline).not.toContain('ax-break-anywhere');
+    cleanup();
     const truncated = render(<Text role="code" truncate>x</Text>).container.firstElementChild!.className.split(' ');
     expect(truncated).toContain('ax-break-anywhere');
     expect(truncated).toContain('ax-truncate');
+  });
+  // Code is what a person reads exactly (an approval's tool name): browser page translation must not rewrite it.
+  it('code is never translated; other roles are', () => {
+    for (const inline of [false, true]) {
+      const r = render(<Text role="code" inline={inline}>x</Text>);
+      expect(r.container.firstElementChild!.getAttribute('translate'), `inline=${inline}`).toBe('no');
+      r.unmount();
+    }
+    const hidden = render(<Text role="code" visuallyHidden>x</Text>);
+    expect(hidden.container.firstElementChild!.getAttribute('translate')).toBe('no');
+    hidden.unmount();
+    for (const role of ['body', 'body-strong', 'meta', 'caption'] as const) {
+      const r = render(<Text role={role}>x</Text>);
+      expect(r.container.firstElementChild!.hasAttribute('translate'), role).toBe(false);
+      r.unmount();
+    }
   });
 });
 

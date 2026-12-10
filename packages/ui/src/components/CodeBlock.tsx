@@ -3,7 +3,7 @@ import { cx } from '../internal/cx.js';
 import { useTabStopWhileScrolling } from '../internal/scroll-stop.js';
 
 export interface CodeLine {
-  /** The line's text, without its line break. */
+  /** The line's text, without its line break. A line break inside it draws as another row, marked like this line. */
   text: string;
   /** What happened to the line. Leave it out for an unchanged one. */
   change?: 'added' | 'removed';
@@ -27,13 +27,16 @@ export type CodeBlockProps =
 
 // THE SAFETY MODEL. Nobody here wrote what a CodeBlock shows: a held tool call's input in an approval, an agent's file
 // or artifact text, an untrusted share's diff. So:
-//   - it is text, never markup. `text` is the pre's one text node, and each line is one text node in its own span. No
+//   - it is text, never markup. `text` is the pre's one text node, and each diff row is one text node in its own span. No
 //     element, attribute or URL is ever built from it (no title, no label, no link), and on the server React escapes it;
 //   - it is whole. Nothing here drops a character or a line. A bounded block caps its height and scrolls, with no line
 //     cap, no ellipsis and no clip, so a consent block shows all it was sent: TASK-1046's requestShownInFull (the host
 //     replays a held call only when the card showed it whole) rests on that. A caller that passes less than it has
 //     says so in words, beside the box;
-//   - it reads left to right (dir="ltr"), isolated from the text around it;
+//   - it reads left to right (dir="ltr"), isolated from the text around it, and page translation leaves it alone
+//     (translate="no");
+//   - a diff line's marker is on every row it draws: a line break inside a line's text starts a row with the same
+//     marker, so no row looks unchanged that isn't;
 //   - it wraps anywhere, so a long unbroken run (base64, a URL, a path) wraps inside the box instead of scrolling it, or
 //     the page, sideways.
 // Bidi controls and invisible characters are drawn the way the browser draws them: nothing here reveals them.
@@ -53,14 +56,19 @@ const TONE: Record<LineKind, string> = {
   same: 'ax-text-fg-muted',
 };
 
-function DiffLine({ line }: { line: CodeLine }): ReactElement {
-  // Anything but the two changes draws as unchanged, so a stray value can't lose a line or its marker.
-  const kind: LineKind = line.change === 'added' || line.change === 'removed' ? line.change : 'same';
-  return (
-    <span data-line={kind} className={cx(LINE, TONE[kind])}>
-      {MARKER[kind] + line.text}
-    </span>
-  );
+// One line can draw as several rows: a line break inside `text` starts a new row with the line's own marker and
+// data-line, so an added line can't carry a row that looks unchanged. Every character stays (the breaks are where the
+// rows end). Rows have no identity beyond their place, so each is keyed by its line's index and its own.
+function diffRows(lines: readonly CodeLine[]): ReactElement[] {
+  return lines.flatMap((line, i) => {
+    // Anything but the two changes draws as unchanged, so a stray value can't lose a line or its marker.
+    const kind: LineKind = line.change === 'added' || line.change === 'removed' ? line.change : 'same';
+    return line.text.split('\n').map((row, j) => (
+      <span key={`${i}.${j}`} data-line={kind} className={cx(LINE, TONE[kind])}>
+        {MARKER[kind] + row}
+      </span>
+    ));
+  });
 }
 
 export function CodeBlock(props: CodeBlockProps): ReactElement {
@@ -68,11 +76,11 @@ export function CodeBlock(props: CodeBlockProps): ReactElement {
   // never a Tab stop, whatever a measurement says.
   const [ref, tabStop] = useTabStopWhileScrolling<HTMLPreElement>('y');
   const bounded = props.bounded === true;
-  // `text` is the pre's only child, a string, so it is one text node. Lines have no identity beyond their place (the
-  // same text can repeat), so each is keyed by its index.
+  // `text` is the pre's only child, a string, so it is one text node. translate="no" is static, so browser page
+  // translation never rewrites code a person is asked to consent to.
   return (
-    <pre ref={ref} tabIndex={bounded ? tabStop : undefined} dir="ltr" className={cx(BASE, bounded && BOUNDED)}>
-      {props.lines === undefined ? props.text : props.lines.map((line, i) => <DiffLine key={i} line={line} />)}
+    <pre ref={ref} tabIndex={bounded ? tabStop : undefined} dir="ltr" translate="no" className={cx(BASE, bounded && BOUNDED)}>
+      {props.lines === undefined ? props.text : diffRows(props.lines)}
     </pre>
   );
 }
