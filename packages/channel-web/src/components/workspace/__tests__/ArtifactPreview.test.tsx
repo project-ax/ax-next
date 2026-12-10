@@ -116,6 +116,17 @@ describe('ArtifactPreview', () => {
     expect(container.querySelector('pre')?.textContent).toBe('a,b\n1,2');
   });
 
+  it('renders a text artifact as text, never markup', async () => {
+    // An agent wrote it: markup, a markdown heading and a script link are just
+    // characters in a text artifact, and reach the screen as written.
+    const text = '<b>bold?</b>\n# not a heading\n[x](javascript:alert(1))';
+    const { container } = renderPreview({ preview: 'text', loadText: vi.fn(async () => ({ text, truncated: false })) });
+    await waitFor(() => expect(container.querySelector('pre')?.textContent).toBe(text));
+    expect(container.querySelector('pre b, pre h1, pre a')).toBeNull();
+    // Code reads left to right, isolated from the text around it.
+    expect(container.querySelector('pre')?.getAttribute('dir')).toBe('ltr');
+  });
+
   it('a whole text preview says nothing about the beginning', async () => {
     renderPreview({ preview: 'text', loadText: vi.fn(async () => ({ text: 'hello', truncated: false })) });
     expect(await screen.findByText('hello')).toBeTruthy();

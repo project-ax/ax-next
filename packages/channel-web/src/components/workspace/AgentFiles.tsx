@@ -40,7 +40,7 @@ import {
   FileText,
   Folder,
 } from 'lucide-react';
-import { AsyncState, Button as AxButton, EmptyState, Markdown, NavItem, NavSection, Notice, Stack, Text, StatusBadge } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, CodeBlock, EmptyState, Markdown, NavItem, NavSection, Notice, Stack, Text, StatusBadge } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import {
   Breadcrumb,
@@ -91,14 +91,12 @@ function FileBodyView({ file }: { file: UserFileBody }) {
   }
   const body = file.body ?? '';
   return (
-    <>
+    <Stack gap="md">
       {file.clipped === 'too-large' && (
-        <div className="mb-4">
-          <Notice tone="info">
-            This file is long, so we&rsquo;re showing the beginning of it. The
-            rest is still there — we just stopped reading at a sensible place.
-          </Notice>
-        </div>
+        <Notice tone="info">
+          This file is long, so we&rsquo;re showing the beginning of it. The
+          rest is still there — we just stopped reading at a sensible place.
+        </Notice>
       )}
       {body.trim().length === 0 ? (
         <Text role="meta">
@@ -107,11 +105,9 @@ function FileBodyView({ file }: { file: UserFileBody }) {
       ) : isMarkdown(file.path) ? (
         <Markdown text={body} />
       ) : (
-        <pre className="whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-muted-foreground">
-          {body}
-        </pre>
+        <CodeBlock text={body} />
       )}
-    </>
+    </Stack>
   );
 }
 
