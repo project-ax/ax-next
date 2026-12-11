@@ -210,7 +210,7 @@ Every guarantee below holds today. It must still hold after S7b-1, with a test t
   - Drop look-only class asserts (sizes, colours, widths).
   - Keep behavioural asserts, re-pinned to the package's class or attribute: scrolls (`ax-overflow-y-auto`), wraps, `data-line`.
 - **These names stay** (tests, scripts and `consent-focus.ts` use them):
-  - `data-testid` values `decision-request`, `thread-grants`, `workspace-steps`, `workspace-memory-used`, `still-working` and `composer-announcer`;
+  - `data-testid` values `decision-request`, `thread-grants`, `workspace-steps`, `workspace-memory-used` and `still-working`. (`composer-announcer` was on this list. S7b-4's planning re-pinned its 7 test readers to a `composerAnnouncer()` helper, because the package `Announcer` carries no `data-*`, and the id goes.)
   - the attributes `data-consent-region`, `data-thread` and `data-memory-heading`;
   - every exported copy constant (`DECISION_REQUEST_*`, `DECISION_TASK_*`, `GRANT_*`, `HOST_WALL_EXPLANATION`, `KEY_SAFETY`).
 
@@ -249,7 +249,7 @@ Each PR's done-when includes a before/after walk on kind (light and dark, 1440 a
 - **Today queue:**
   - The same decision's row opens with Enter and with Space.
   - It shows the same request block and the same buttons in the same order.
-- **Grants:** a host-access request in the thread's grants list. "Allow once", "Always" and "Not now" all work, and focus returns to the region.
+- **Grants:** a host-access request in the thread's grants list. "Just this once", "Always for this agent" and "Not now" all work, and focus returns to the region. Stub the grant writes in the browser, so that "Always for this agent" never keeps a site for real.
 - **Activity:**
   - A turn with several tool steps shows the step list, and a step expands.
   - While running, the title shimmers. With reduced motion it is plain text.
@@ -775,7 +775,7 @@ Every one runs `security-checklist`, and its tasks that move consent or untruste
 ### S7b-4 — Grants and the conversation footer
 
 - **`GrantRow`:**
-  - the host arm (`HOST_WALL_EXPLANATION`, the host badge, "Allow once", "Always", "Not now");
+  - the host arm (`HOST_WALL_EXPLANATION`, the host badge, "Just this once", "Always for this agent", "Not now");
   - the stalled arm;
   - the skill arm: description, authored notice, host badges, the key `TextField` with `KEY_SAFETY`, `ConnectorAccessNotice`, packages, `GRANT_REASSURANCE`, and the failure `section` that takes focus;
   - its shadcn buttons become package `Button`s. Decide how "Allowing…" and "Connecting…" map to `busy`, which keeps the name and sets `aria-busy`. The live region can say the progress.
@@ -794,6 +794,16 @@ Every one runs `security-checklist`, and its tasks that move consent or untruste
   - `NoteBox`;
   - the read-only Slack note's status, Stop and "New chat".
 - **`security-checklist`:** host names, skill descriptions, authored notices and connector names are third-party or model text in a consent UI, and the key field takes a secret.
+- **Corrected by S7b-4's planning** (`2026-12-11-project-ax-ui-s7b-4-grants-footer.md`):
+  - The host and reach badges and the saved-account badge were `StatusBadge`s, which truncate and copy their text into `title`. They become text (`Text role="code"` for hosts), whole and in no attribute.
+  - The buttons keep `disabled={busy}` and their "Allowing…" and "Connecting…" labels, like S7b-3's decision buttons. Moving all three consent surfaces to `busy` is a follow-up.
+  - The failure becomes a landing `Notice` that keeps its alert role. `AnswerNotice` is the pattern, not the part: it's `announce={false}`, because a decision speaks through `ConsentAnnouncement`, and a grant has no other voice.
+  - The grants box caps at `ax-max-h-composer` (`min(40vh, 320px)`), not 50vh.
+  - `composer-announcer` is re-pinned, not wrapped.
+  - The read-only note's Stop goes `busy`, like the composer's.
+  - The scope also takes AgentConversation's stopped, fold and error rows, its expired read, and TodayView's two tasks-notice spans, so all three files end clean.
+  - GrantRow doesn't have TASK-1321's retry bug.
+  - No package API is added. Four composites carry it: `ConsentRegion`, `GrantScope`, `ThreadGrants` and `NoteBox`.
 
 ### S7b-5 — `Popover`, and the remaining collapsibles
 
