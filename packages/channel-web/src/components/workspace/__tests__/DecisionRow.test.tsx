@@ -130,6 +130,20 @@ describe('DecisionRow — a click in flight', () => {
     expect(screen.queryByText('Nothing happens until you choose')).toBeNull();
   });
 
+  it('disables every answer while busy, and leaves the ways to the task and the agent live', () => {
+    // The four controls that answer go quiet together. Open task and Open {agent} answer nothing, so they stay live.
+    const checkIn = { routineId: 't1', taskName: 'Zero open support tickets' };
+    renderRow(decisionFixture({ approvalScopes: ['once', 'agent-routines'], checkIn }), true, {
+      busy: true,
+      onNavigate: vi.fn(),
+    });
+    for (const name of ['Move it', 'Always Allow', 'Pick another time', 'Leave it']) {
+      expect(screen.getByRole('button', { name })).toBeDisabled();
+    }
+    expect(screen.getByRole('button', { name: /^Open Scheduler/ })).toBeEnabled();
+    expect(screen.getByRole('link', { name: /^Open task/ })).toHaveAttribute('href', '/workspace/tasks/scheduler/t1');
+  });
+
   it('shows the notice from an action that failed or was refused', () => {
     renderRow(decisionFixture(), true, {
       notice: 'We could not reach the server, so nothing changed.',
@@ -215,6 +229,16 @@ describe('DecisionRow — resolved', () => {
       false,
     );
     expect(screen.queryByRole('button', { name: /Undo/ })).toBeNull();
+  });
+
+  it('builds no aria-label from the outcome line', () => {
+    // The line can carry a third-party tool's name, so it is text on the page and nothing else. An executed answer
+    // with no `pendingUntil` draws `approvedText` as its line.
+    const HOSTILE = '<img src=x onerror=alert(1)> [x](javascript:alert(1)) **b**';
+    const { container } = renderRow(resolvedFixture('executed', { approvedText: HOSTILE }), false);
+    expect(screen.getByText(HOSTILE)).toBeTruthy();
+    const labels = Array.from(container.querySelectorAll('[aria-label]'), (el) => el.getAttribute('aria-label') ?? '');
+    expect(labels.filter((label) => label.includes('onerror'))).toEqual([]);
   });
 });
 

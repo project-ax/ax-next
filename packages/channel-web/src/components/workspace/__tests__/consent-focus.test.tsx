@@ -570,6 +570,20 @@ describe('DecisionRow — the Today queue (site 3)', () => {
     expect(tabsToReach(undoButton())).toBe(1);
   });
 
+  it('the row’s receipt lands on its own words', () => {
+    // The landing is the receipt line itself, so landing on it reads out what happened. It used to be the status icon,
+    // named by an `aria-label` copied from the line: words in an attribute, and nothing to read on the page.
+    const resolved = resolvedFixture('executed');
+    render(<QueueHarness resolved={resolved} />);
+    expect(screen.getByTestId('decision-d-marcus')).toHaveAttribute('data-status', 'pending');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move it' }));
+
+    expect(screen.getByTestId('decision-d-marcus')).toHaveAttribute('data-status', 'executed');
+    expect(document.activeElement).toBe(rowLanding('d-marcus'));
+    expect(rowLanding('d-marcus').textContent).toBe(decisionOutcome(resolved, Date.now())!.line);
+  });
+
   it('Always Allow lands on the receipt, like the primary answer', () => {
     const scopes: Decision['approvalScopes'] = ['once', 'agent-routines'];
     render(

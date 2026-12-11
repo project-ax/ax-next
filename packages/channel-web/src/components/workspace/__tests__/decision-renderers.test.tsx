@@ -64,6 +64,7 @@ import {
   decisionTaskInstructionsLabel,
 } from '../DecisionTaskBlock';
 import { toWireDecision } from '@/server/routes-workspace';
+import { ROUTINE_NAME_MAX_CHARS } from '@ax/routines-contract';
 import type { Decision, WorkspaceAgent } from '@/lib/workspace-api';
 import { ROUTINE_FIRE_NOW_DETAIL, ROUTINE_KIND_CHANGE_SENTENCE, decisionText } from '../../../../../decisions/src/templates.js';
 
@@ -1032,6 +1033,21 @@ describe('TASK-932 — both renderers name the task a check-in raised it in', ()
       unmount();
     }
   });
+
+  it('wraps a long task name in the provenance line, in both renderers', () => {
+    // The server fences a check-in's task name at the routine name's cap, and a name that long can be one unbroken
+    // run. It has to wrap inside the row or the card, not push them wider than a phone. A check-in's line doesn't say
+    // the agent's name, so the card's default name changes nothing.
+    const name = 'n'.repeat(ROUTINE_NAME_MAX_CHARS);
+    const d = decisionFixture({ checkIn: { routineId: 't1', taskName: name } });
+    const line = decisionProvenance(d, agent.name);
+    expect(line).toContain(name);
+    for (const ui of both(d)) {
+      const { unmount } = render(ui);
+      expect(screen.getByText(line)).toHaveClass('ax-break-words');
+      unmount();
+    }
+  });
 });
 
 describe('a fire-now, before and while it waits (TASK-941)', () => {
@@ -1226,6 +1242,19 @@ describe('S7b-3 — each renderer keeps its order', () => {
     ]);
   });
 
+  it('the stale box a click lands on reads the sentence the region says, in both renderers', () => {
+    // `openNote` speaks the lead, the reason and the advice joined by single spaces. The box shows the same words.
+    for (const ui of both(decisionFixture({ status: 'stale', staleReason: STALE }))) {
+      const { unmount } = render(ui);
+      const boxes = Array.from(document.querySelectorAll<HTMLElement>('[tabindex="-1"]')).filter((el) =>
+        (el.textContent ?? '').includes(STALE),
+      );
+      expect(boxes).toHaveLength(1);
+      expect(boxes[0]!.textContent).toBe(`${DECISION_STALE_LEAD} ${STALE} ${DECISION_STALE_ADVICE}`);
+      unmount();
+    }
+  });
+
   it('the card’s controls, in order: the primary (or "… anyway"), Always Allow, Edit first, the ghost', () => {
     const card = (decision: Decision) => (
       <ApprovalCard
@@ -1272,5 +1301,85 @@ describe('S7b-3 — each renderer keeps its order', () => {
       'Open task',
       'Open Scheduler',
     ]);
+  });
+});
+
+/*
+  Every string on a decision comes from a person, a model or a third-party tool, by way of the server, and S7b-3 moves
+  both renderers onto package parts. None of it may become an element or an attribute on the way: not markup, not a
+  markdown link or bold, and not an `aria-label`. Each copy is tagged with its field, so a missing one says which.
+*/
+describe('S7b-3 — every field it was handed stays text', () => {
+  const HOSTILE = '<img src=x onerror=alert(1)> [x](javascript:alert(1)) **b**';
+  const as = (field: string) => `${field}: ${HOSTILE}`;
+  const fields = {
+    summary: as('summary'),
+    detail: as('detail'),
+    staleReason: as('stale reason'),
+    preview: { meta: as('preview meta'), body: as('preview body') },
+    approvedText: as('approved'),
+    dismissedText: as('dismissed'),
+  } satisfies Partial<Decision>;
+  const NOTICE = as('notice');
+  const BODY = ['detail', 'preview meta', 'preview body', 'notice'];
+  /** What each renderer draws in each state. The stale row's title is our own sentence, so it shows no summary. */
+  const cases: { state: string; d: Decision; row: string[]; card: string[] }[] = [
+    { state: 'open', d: decisionFixture(fields), row: ['summary', ...BODY], card: ['summary', ...BODY] },
+    {
+      state: 'stale',
+      d: decisionFixture({ ...fields, status: 'stale' }),
+      row: ['stale reason', ...BODY],
+      card: ['summary', 'stale reason', ...BODY],
+    },
+    { state: 'approved', d: resolvedFixture('executed', fields), row: ['approved', 'notice'], card: ['approved', 'notice'] },
+    { state: 'dismissed', d: resolvedFixture('dismissed', fields), row: ['dismissed', 'notice'], card: ['dismissed', 'notice'] },
+  ];
+
+  it('draws every field it was handed as text, in both renderers, open and answered', () => {
+    for (const c of cases) {
+      const renderers = [
+        {
+          name: 'row',
+          shown: c.row,
+          ui: (
+            <DecisionRow
+              decision={c.d}
+              agent={agent}
+              expanded
+              onToggle={vi.fn()}
+              onOpenAgent={vi.fn()}
+              onApprove={vi.fn()}
+              onDismiss={vi.fn()}
+              onUndo={vi.fn()}
+              notice={NOTICE}
+            />
+          ),
+        },
+        {
+          name: 'card',
+          shown: c.card,
+          ui: (
+            <ApprovalCard decision={c.d} notice={NOTICE} onApprove={vi.fn()} onDismiss={vi.fn()} onUndo={vi.fn()} />
+          ),
+        },
+      ];
+      for (const r of renderers) {
+        const at = `${r.name}, ${c.state}`;
+        const { container, unmount } = render(r.ui);
+        expect(container.querySelector('img, [src], [style], a[href^="javascript"]'), at).toBeNull();
+        for (const field of r.shown) expect(container.textContent, `${at}: ${field}`).toContain(as(field));
+        const carrying = (attribute: string) =>
+          Array.from(container.querySelectorAll(`[${attribute}]`)).filter((el) =>
+            (el.getAttribute(attribute) ?? '').includes('onerror'),
+          );
+        expect(carrying('aria-label'), at).toEqual([]);
+        // The one `title` is ListRow's own contract for an actionable title: one line on screen, the whole of it in
+        // `title` (since S5a). Only the open row's title is the summary.
+        expect(carrying('title'), at).toEqual(
+          r.name === 'row' && c.state === 'open' ? [screen.getByRole('button', { name: fields.summary })] : [],
+        );
+        unmount();
+      }
+    }
   });
 });
