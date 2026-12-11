@@ -214,6 +214,12 @@ describe('AgentSettings — desktop', () => {
     expect(screen.getByText('Loading task permissions')).toBeVisible();
   });
 
+  it('the Default routines Section is an h3 under the routines section’s h2', async () => {
+    render(<Harness initial="routines" />);
+    expect(await screen.findByRole('heading', { level: 3, name: 'Default routines' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Housekeeping' })).toBeInTheDocument();
+  });
+
   it('draws the memories list it is given under Memory', () => {
     render(<Harness initial="memory" memory={<p>the memories list</p>} />);
     expect(screen.getByText('the memories list')).toBeTruthy();
