@@ -1052,8 +1052,14 @@ function themeToken(selector: string, token: string): string | undefined {
  */
 const TINT_BACKDROPS = ['--background', '--card'] as const;
 
-/** Every token the card paints as readable text on that tint. */
-const TINTED_TEXT = ['--muted-foreground', '--destructive'] as const;
+/**
+ * Every token the card paints as readable text on that tint. Since S7b-3 its words are the package `Text` roles and
+ * its secondary and quiet buttons, in the ui theme's two text colours: `--ax-fg-default` (body text, the question,
+ * those buttons) and `--ax-fg-muted` (meta and caption: the detail, where it was held, the expiry). Words on a fill
+ * of their own (the inset blocks holding the preview, the brief and the held call; the danger `Notice`s; the badge;
+ * the primary button) are measured against that fill by the package's contrast test.
+ */
+const TINTED_TEXT = ['--ax-fg-default', '--ax-fg-muted'] as const;
 
 /**
  * Same dropped-loop hazard the quiet-text loop documents, same guard. This file
@@ -1080,7 +1086,7 @@ describe("ApprovalCard's surface", () => {
           const tint = approvalCardTint();
           const tintV = tint.token.startsWith('--ax-') ? themeToken(selector, tint.token) : tokens.get(tint.token);
           const underV = tokens.get(under);
-          const textV = tokens.get(text);
+          const textV = text.startsWith('--ax-') ? themeToken(selector, text) : tokens.get(text);
           expect(tintV, `${tint.token} missing from ${selector}`).toBeDefined();
           expect(underV, `${under} missing from ${selector}`).toBeDefined();
           expect(textV, `${text} missing from ${selector}`).toBeDefined();

@@ -241,6 +241,9 @@ describe.each([
     // the receipt's politeness (TASK-540 changes only the open branch).
     expect(politeness(before)).toBe(ASSERTIVE);
     expect(said('open')).toBe('');
+    // And the region is its one voice: the danger box drawn under the receipt
+    // has no live role of its own (S7b-3: a `Notice` with `announce={false}`).
+    expect(voicesSaying(DECISION_UNDO_TOO_LATE)).toEqual([before]);
   });
 
   it('a receipt drawn on page load announces nothing', () => {

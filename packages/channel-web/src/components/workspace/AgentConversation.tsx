@@ -26,7 +26,7 @@ import {
   type Ref,
 } from 'react';
 import { Layers, Plus, Square } from 'lucide-react';
-import { Avatar, AsyncState, Composer, CustomSection, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
+import { AsyncState, Composer, CustomSection, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { workspaceApi } from '@/lib/workspace-api';
 import { Separator } from '@/components/ui/separator';
@@ -1013,6 +1013,11 @@ export function AgentConversation({
  * One approval card's row in the transcript, and where its focus goes when it
  * leaves (TASK-536).
  *
+ * The row is an agent turn (`Message`): the agent is the one asking. Its root,
+ * which holds the avatar and the card, is what `Message`'s `ref` reaches, and
+ * its column lets the card narrow to the thread, so a long tool name in the
+ * card wraps instead of widening the transcript.
+ *
  * A receipt does retire: once its row is no longer just-resolved, the next
  * thread read stops carrying it (`keepAnsweredApprovals`), and a keyboard user
  * may still be standing on it. The browser's rule for a focused node that
@@ -1024,7 +1029,7 @@ export function AgentConversation({
  * A LAYOUT effect's cleanup, because React runs it while the row is still in
  * the document — `closest` cannot walk up from a detached node.
  */
-function ThreadApproval({ children }: { children: ReactNode }) {
+function ThreadApproval({ agentName, children }: { agentName: string; children: ReactNode }) {
   const row = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const node = row.current;
@@ -1035,9 +1040,9 @@ function ThreadApproval({ children }: { children: ReactNode }) {
     };
   }, []);
   return (
-    <div ref={row} className="flex gap-3">
+    <Message from="agent" author={agentName} ref={row}>
       {children}
-    </div>
+    </Message>
   );
 }
 
@@ -1323,8 +1328,7 @@ function ThreadRow({
     const d = decisions.find((x) => x.id === m.decisionId);
     if (!d) return null;
     return (
-      <ThreadApproval>
-        <Avatar name={agent.name} size="md" />
+      <ThreadApproval agentName={agent.name}>
         <ApprovalCard
           agentName={agent.name}
           decision={d}

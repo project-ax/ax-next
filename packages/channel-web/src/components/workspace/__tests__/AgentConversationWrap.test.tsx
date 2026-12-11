@@ -46,6 +46,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { AgentConversation } from '../AgentConversation';
 import type { ThreadMessage, WorkspaceAgent } from '@/lib/workspace-api';
+import { rowItemsThatWontShrink } from '@/test-utils/flex-shrink';
+import { decisionFixture } from './decision-fixture';
+import { cardLanding } from './decision-landing';
 
 const quill: WorkspaceAgent = {
   id: 'a-quill',
@@ -192,6 +195,24 @@ describe('the user bubble lets long text wrap', () => {
 
     expect(screen.getByTitle('notes.txt')).toBeInTheDocument();
     expect(bubble(text).className).toContain('ax-break-words');
+  });
+});
+
+/*
+  S7b-3 — the in-thread approval is an agent turn, the package `Message`, and that is what lets its card narrow to the
+  thread's column. The row it replaced was a bare flex row of the avatar and the card, and a flex row never makes an
+  item narrower than its min-content width: a long token in the card (an `mcp.` tool name in its question) held the
+  card, and the transcript, at the token's full width. `Message` sets a zero min-width on the column holding the card.
+*/
+describe('the in-thread approval lets a long token wrap', () => {
+  it('nothing between its question and the transcript holds it at the token’s width', () => {
+    const d = decisionFixture({ summary: `Wants to use mcp.${'c'.repeat(116)}` });
+    render(conversation({ thread: [{ kind: 'approval', id: `m-${d.id}`, decisionId: d.id }], decisions: [d] }));
+
+    const question = cardLanding(d.id);
+    expect(question.textContent).toBe(d.summary);
+    const transcript = screen.getByRole('region', { name: `Conversation with ${quill.name}` });
+    expect(rowItemsThatWontShrink(question, transcript)).toEqual([]);
   });
 });
 

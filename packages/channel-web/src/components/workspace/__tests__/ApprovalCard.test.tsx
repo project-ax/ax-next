@@ -16,7 +16,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { ApprovalCard } from '../ApprovalCard';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
+import { cardLanding } from './decision-landing';
 import { toWireDecision } from '@/server/routes-workspace';
+import type { Decision } from '@/lib/workspace-api';
+import { rowItemsThatWontShrink } from '@/test-utils/flex-shrink';
 
 describe('ApprovalCard — what each control does', () => {
   it('offers exactly two controls on an open decision: approve and dismiss', () => {
@@ -249,5 +252,64 @@ describe('ApprovalCard — attended vs unattended (TASK-911)', () => {
       screen.getByText('Held during an unattended run · Scheduler ended its turn rather than wait'),
     ).toBeVisible();
     expect(screen.queryByText(/checked against/)).toBeNull();
+  });
+});
+
+/*
+  S7b-3. The card is drawn from package parts, inside a `DecisionScope` that carries what tests read off it: its test
+  id, and the status an answer left the decision in.
+*/
+describe('ApprovalCard — on package parts (S7b-3)', () => {
+  const card = (d: Decision) => (
+    <ApprovalCard decision={d} onApprove={vi.fn()} onDismiss={vi.fn()} onUndo={vi.fn()} />
+  );
+
+  it("reads each decision's status off the card's scope, open and answered", () => {
+    for (const d of [
+      decisionFixture(),
+      decisionFixture({ status: 'stale', staleReason: 'Booked.' }),
+      resolvedFixture('executed'),
+      resolvedFixture('dismissed'),
+    ]) {
+      const { unmount } = render(card(d));
+      expect(screen.getByTestId(`approval-${d.id}`)).toHaveAttribute('data-status', d.status);
+      unmount();
+    }
+  });
+
+  it('the card wraps a long token in its question, detail and receipt line', () => {
+    /*
+      A held tool's name can be one unbroken run (an `mcp.` name carries a hash), and the summary, the detail and the
+      approved line can each say it. On a 390px phone it has to wrap inside the card, not push the card and the page
+      wider. jsdom lays nothing out, so this pins what the wrap depends on: the words' own box breaks a long token
+      (`ax-break-words`), and no flex row between it and the card holds that box at the token's full width
+      (`rowItemsThatWontShrink` says why, and what Chrome measured).
+    */
+    const TOKEN = `mcp.${'c'.repeat(116)}`;
+    expect(TOKEN).toHaveLength(120);
+    const words = {
+      summary: `Wants to use ${TOKEN}`,
+      detail: `It stopped before using ${TOKEN} and is waiting for your answer.`,
+      approvedText: `${TOKEN} ran`,
+    };
+
+    const open = decisionFixture(words);
+    const { unmount } = render(card(open));
+    const question = cardLanding(open.id);
+    expect(question.textContent).toBe(words.summary);
+    for (const el of [question, screen.getByText(words.detail)]) {
+      expect(el).toHaveClass('ax-break-words');
+      expect(rowItemsThatWontShrink(el, screen.getByTestId(`approval-${open.id}`))).toEqual([]);
+    }
+    unmount();
+
+    const answered = resolvedFixture('executed', words);
+    render(card(answered));
+    // Undo is on offer, so the line has a button beside it: the shape a row would hold wide.
+    expect(screen.getByRole('button', { name: /Undo/ })).toBeInTheDocument();
+    const line = cardLanding(answered.id);
+    expect(line.textContent).toBe(words.approvedText);
+    expect(line).toHaveClass('ax-break-words');
+    expect(rowItemsThatWontShrink(line, screen.getByTestId(`approval-${answered.id}`))).toEqual([]);
   });
 });
