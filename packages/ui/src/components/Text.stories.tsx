@@ -48,3 +48,12 @@ export const Truncate: Story = {
       'This line is far too long to fit in the frame, so it stops with an ellipsis instead of wrapping onto a second line, which is what truncate is for in lists and table cells where every row must stay one line tall.',
   },
 };
+
+export const WrittenText: Story = {
+  name: 'Written text',
+  args: {
+    wrap: 'lines',
+    children:
+      'Notes from the agent:\nsee https://example.com/a/very/long/path/that/has/no/spaces/in/it/at/all/and/keeps/going/and/going/forever\nthen reply.',
+  },
+};

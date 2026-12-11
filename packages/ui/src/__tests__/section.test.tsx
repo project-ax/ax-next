@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
+import { createRef } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Section } from '../index.js';
 
@@ -76,5 +77,32 @@ describe('Section', () => {
     const row = screen.getByRole('button', { name: 'Refresh' }).parentElement!;
     expect(row.contains(screen.getByRole('heading', { name: 'A long section title' }))).toBe(true);
     expect(row.className.split(' ')).toContain('ax-flex-wrap');
+  });
+
+  it('draws no title row for a hidden title with no action', () => {
+    render(
+      <Section title="Runs" titleHidden>
+        <p>body</p>
+      </Section>,
+    );
+    const section = screen.getByRole('heading', { name: 'Runs' }).closest('section')!;
+    expect(section.querySelector('.ax-justify-end')).toBeNull();
+  });
+
+  it('hands the caller a focusable title', () => {
+    const ref = createRef<HTMLHeadingElement>();
+    render(
+      <Section title="Apps" titleRef={ref}>
+        x
+      </Section>,
+    );
+    ref.current!.focus();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Apps' }));
+    expect(screen.getByRole('heading', { name: 'Apps' }).getAttribute('tabindex')).toBe('-1');
+  });
+
+  it('keeps a title out of the Tab order when no titleRef is given', () => {
+    render(<Section title="Apps">x</Section>);
+    expect(screen.getByRole('heading', { name: 'Apps' }).hasAttribute('tabindex')).toBe(false);
   });
 });

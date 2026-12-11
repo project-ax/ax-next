@@ -224,6 +224,16 @@ describe('DetailPage and WorkspacePage', () => {
     }
   });
 
+  it('draws no band for an empty-string top or footer', () => {
+    const a = render(
+      <WorkspacePage title="T" top="" footer="">
+        x
+      </WorkspacePage>,
+    );
+    const b = render(<WorkspacePage title="T">x</WorkspacePage>);
+    expect(a.container.querySelectorAll('div').length).toBe(b.container.querySelectorAll('div').length);
+  });
+
   // Review Focus 3
   it('WorkspacePage keeps footer and body mounted when compact or body flips', () => {
     const page = (fill: boolean) => (

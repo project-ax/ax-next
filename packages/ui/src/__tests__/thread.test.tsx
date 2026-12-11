@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Thread } from '../index.js';
+import { AppShell, Thread } from '../index.js';
 
 // The scroll cases are channel-web's AgentConversationAutoscroll suite (TASK-418, TASK-405), ported case for case onto
 // Thread with growing children: the hook moved here verbatim, so its tests move with it. The numbers are that walk's.
@@ -503,10 +503,29 @@ describe('Thread: the region', () => {
     // data-thread is public: channel-web's focus returns (after an approval, after creating an agent) find the region by it.
     expect(region.getAttribute('data-thread')).toBe('');
     expect(region.id).toBe('agent-conversation-a-quill');
-    // Focusable by code (a focus landing spot), never a Tab stop of its own.
-    expect(region.getAttribute('tabindex')).toBe('-1');
+    // In the Tab order, so a transcript with nothing focusable can still be scrolled from the keyboard.
+    expect(region.getAttribute('tabindex')).toBe('0');
     region.focus();
     expect(document.activeElement).toBe(region);
+  });
+
+  it('puts the transcript region in the Tab order', () => {
+    render(thread([ASKED]));
+    expect(scroller().tabIndex).toBe(0);
+  });
+
+  it('uses the compact gutter under a compact shell', () => {
+    const compact = render(
+      <AppShell compact sidebar={<div />} navLabel="Navigation">
+        {thread([ASKED])}
+      </AppShell>,
+    );
+    const col = scroller().firstElementChild as HTMLElement;
+    expect(col.className).toMatch(/ax-px-lg/);
+    expect(col.className).not.toMatch(/ax-px-xl/);
+    compact.unmount();
+    render(thread([ASKED]));
+    expect((scroller().firstElementChild as HTMLElement).className).toMatch(/ax-px-xl/);
   });
 
   it('has no id unless given one', () => {

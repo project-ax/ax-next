@@ -47,6 +47,8 @@ describe('props', () => {
     const t3: P<typeof Text> = { as: 'h1' };
     // @ts-expect-error title is a Heading role
     const t4: P<typeof Text> = { role: 'title' };
+    // @ts-expect-error wrap is words or lines
+    const t5: P<typeof Text> = { wrap: 'pre' };
     // @ts-expect-error className
     const h1: P<typeof Heading> = { className: 'x' };
     // @ts-expect-error style
