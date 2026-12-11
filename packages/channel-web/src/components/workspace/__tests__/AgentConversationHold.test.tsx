@@ -71,16 +71,18 @@ function sendButton() {
  * The hold announcer — the one polite `status` node this surface owns.
  *
  * Not simply `getByRole('status')`: since TASK-540 every approval card also
- * mounts its own polite `status` region (`data-consent-said="open"`) for what
- * its open branch picks up. That is the CARD's voice, asserted in
- * `consent-announce.test.tsx`; this file is about the composer hold's, so it
- * excludes the cards' and still insists there is exactly one left.
+ * mounts its own polite `status` region for what its open branch picks up.
+ * That is the CARD's voice, asserted in `consent-announce.test.tsx`; this file
+ * is about the composer hold's. The cards render inside the transcript (the
+ * package `Thread`, marked `data-thread`), and the composer's announcer renders
+ * in the Thread's footer, outside it. So this keeps the statuses outside the
+ * transcript, insists there is exactly one, and checks that it is the
+ * composer's announcer.
  */
 function holdAnnouncer(): HTMLElement {
-  const own = screen
-    .getAllByRole('status')
-    .filter((el) => !el.hasAttribute('data-consent-said'));
+  const own = screen.getAllByRole('status').filter((el) => el.closest('[data-thread]') === null);
   expect(own).toHaveLength(1);
+  expect(own[0]).toBe(screen.getByTestId('composer-announcer'));
   return own[0]!;
 }
 

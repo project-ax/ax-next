@@ -28,15 +28,19 @@ import {
   DECISION_GOING_OUT,
   DECISION_GOING_OUT_NOTE,
   DECISION_FAILED_NOTE,
+  DECISION_NOTHING_YET,
   DECISION_OUTCOME_UNKNOWN,
   DECISION_OUTCOME_UNKNOWN_NOTE,
   DECISION_PENDING_AGENT,
   DECISION_PENDING_AGENT_NOTE,
   DECISION_ROUTINE_UNDERWAY,
   DECISION_ROUTINE_UNDERWAY_NOTE,
+  DECISION_STALE_ADVICE,
   DECISION_STALE_LEAD,
+  DECISION_STALE_SUMMARY,
   DECISION_TOOL_ERROR,
   DECISION_TOOL_ERROR_NOTE,
+  decisionProvenance,
 } from '../decision-copy';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
 import { hidingParts } from '@/test-utils/hides-content';
@@ -122,6 +126,18 @@ const both = (d: Decision) => [
   />,
   <ApprovalCard key="c" decision={d} onApprove={vi.fn()} onDismiss={vi.fn()} onUndo={vi.fn()} />,
 ];
+
+/**
+ * Each part is in `text`, and each starts after the one before it.
+ *
+ * A part is found by its FIRST occurrence (`indexOf`), so a part that also appears earlier in `text` is measured at
+ * the wrong place. Pick parts that appear only once before their own place.
+ */
+function expectInOrder(text: string, parts: readonly string[]) {
+  const at = parts.map((part) => text.indexOf(part));
+  expect(at.every((i) => i >= 0), `a part is missing: ${JSON.stringify(at)}`).toBe(true);
+  expect(at.every((i, n) => n === 0 || i > at[n - 1]!), `out of order: ${JSON.stringify(at)}`).toBe(true);
+}
 
 describe('one row, three renderers — the outcome line', () => {
   const cases: Array<{ name: string; decision: Decision; line: string }> = [
@@ -487,13 +503,6 @@ describe('TASK-699 — both renderers show which tool and what it will send', ()
   // fence (40 lines, about 2,000 characters).
   const TOOL = 'mcp.' + 'x'.repeat(116);
   const INPUT = Array.from({ length: 40 }, (_, i) => `${String(i + 1).padStart(2, '0')} ${'y'.repeat(46)}`).join('\n');
-
-  /** Each part is in `text`, and each starts after the one before it. */
-  function expectInOrder(text: string, parts: readonly string[]) {
-    const at = parts.map((part) => text.indexOf(part));
-    expect(at.every((i) => i >= 0), `a part is missing: ${JSON.stringify(at)}`).toBe(true);
-    expect(at.every((i, n) => n === 0 || i > at[n - 1]!), `out of order: ${JSON.stringify(at)}`).toBe(true);
-  }
 
   it('reads heading, tool, input, truncated note and provenance in that order, whole, in both renderers', () => {
     expect([TOOL.length, INPUT.length]).toEqual([120, 1999]);
@@ -1072,5 +1081,167 @@ describe('a fire-now, before and while it waits (TASK-941)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/*
+  S7b-3 moves both renderers onto package parts and onto shared decision parts. What each one says, in what order,
+  and the order of its controls are function, not look: these are pinned on today's DOM first, and the move has to
+  keep them green.
+
+  Each renderer keeps its own head. The card reads question, detail, stale lead; the Today row reads title, stale lead,
+  detail. From the preview down, both read the same.
+*/
+describe('S7b-3 — each renderer keeps its order', () => {
+  // `expectInOrder` measures each part at its FIRST occurrence, so every part below appears only once before its own
+  // place. These strings are chosen for that: don't swap them for the file's other fixtures.
+  const STALE = 'Thursday 9:30 was booked.';
+  const NOTICE = 'We could not reach the server.';
+  // The TASK-906 fixture's shape.
+  const TASK = {
+    action: 'start',
+    kind: 'stay-on-top',
+    name: 'Zero open tickets',
+    instructions: { text: 'Check the queue.', truncated: false },
+    goodWhen: { text: 'Inbox empty.', truncated: false },
+    checksIn: 'Runs every hour',
+  } as const;
+  const REQUEST = { tool: 'calendar.move', input: '{"to":"Thu 9:30"}', truncated: false };
+  const CHECK_IN = { routineId: 'rtn_walk', taskName: 'Walk brief' };
+  const d = decisionFixture({
+    status: 'stale',
+    staleReason: STALE,
+    approvalScopes: ['once', 'agent-routines'],
+    preview: { meta: 'To: Marcus', body: 'Moving our 1:1 to Thursday 9:30.' },
+    task: TASK,
+    request: REQUEST,
+    checkIn: CHECK_IN,
+  });
+  /** A fresh question that offers Always Allow, with a preview, so the card can offer "Edit first". */
+  const asked = (over: Partial<Decision> = {}) =>
+    decisionFixture({ approvalScopes: ['once', 'agent-routines'], preview: { meta: '', body: 'b' }, ...over });
+  /** The `li` the Today row draws: the row box and its `below`. */
+  const rowOf = (id: string) => {
+    const li = screen.getByTestId(`decision-${id}`).closest('li');
+    if (li === null) throw new Error(`decision-${id} is not inside a list row`);
+    return li;
+  };
+
+  it('the card reads question, detail, stale lead, preview, task, request, provenance, expiry and notice, then its answers and the hint', () => {
+    render(
+      <ApprovalCard
+        decision={d}
+        agentName="Scheduler"
+        notice={NOTICE}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={vi.fn()}
+      />,
+    );
+    // The card's own scope, so its live regions can't interfere (they are empty at mount anyway).
+    expectInOrder(screen.getByTestId('approval-d-marcus').textContent ?? '', [
+      d.summary,
+      d.detail,
+      DECISION_STALE_LEAD,
+      STALE,
+      DECISION_STALE_ADVICE,
+      'To: Marcus',
+      'Moving our 1:1 to Thursday 9:30.',
+      DECISION_TASK_HEADING_START,
+      DECISION_REQUEST_HEADING,
+      decisionProvenance(d, 'Scheduler'),
+      'If nobody answers',
+      NOTICE,
+      'Move it anyway',
+      'Always Allow',
+      'Leave it',
+      `${DECISION_NOTHING_YET}.`,
+    ]);
+  });
+
+  it('the Today row reads its title, stale lead, detail, preview, task, request, provenance, expiry and notice, then its controls', () => {
+    render(
+      <DecisionRow
+        decision={d}
+        agent={agent}
+        expanded
+        onToggle={vi.fn()}
+        onOpenAgent={vi.fn()}
+        onNavigate={vi.fn()}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={vi.fn()}
+        notice={NOTICE}
+      />,
+    );
+    expectInOrder(rowOf('d-marcus').textContent ?? '', [
+      DECISION_STALE_SUMMARY,
+      'Scheduler',
+      DECISION_STALE_LEAD,
+      STALE,
+      d.detail,
+      'To: Marcus',
+      'Moving our 1:1 to Thursday 9:30.',
+      DECISION_TASK_HEADING_START,
+      DECISION_REQUEST_HEADING,
+      decisionProvenance(d, 'Scheduler'),
+      'If nobody answers',
+      NOTICE,
+      'Move it anyway',
+      'Always Allow',
+      'Pick another time',
+      'Leave it',
+      DECISION_NOTHING_YET,
+      'Open task',
+      'Open Scheduler',
+    ]);
+  });
+
+  it('the card’s controls, in order: the primary (or "… anyway"), Always Allow, Edit first, the ghost', () => {
+    const card = (decision: Decision) => (
+      <ApprovalCard
+        decision={decision}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={vi.fn()}
+        onEdit={vi.fn(async () => {})}
+      />
+    );
+    const buttons = () => screen.getAllByRole('button').map((b) => b.textContent);
+
+    const { unmount } = render(card(asked({ attendance: 'attended' })));
+    expect(buttons()).toEqual(['Move it', 'Always Allow', 'Edit first', 'Leave it']);
+    unmount();
+
+    // Stale: the primary says "anyway", and the card offers no "Edit first".
+    render(card(asked({ attendance: 'attended', status: 'stale', staleReason: STALE })));
+    expect(buttons()).toEqual(['Move it anyway', 'Always Allow', 'Leave it']);
+  });
+
+  it('the row’s controls, in order: title, primary, Always Allow, secondary, ghost, Open task, Open agent', () => {
+    // Unattended, the default: a check-in row is never anything else. The row's controls don't depend on it.
+    const row = asked({ checkIn: CHECK_IN });
+    render(
+      <DecisionRow
+        decision={row}
+        agent={agent}
+        expanded
+        onToggle={vi.fn()}
+        onOpenAgent={vi.fn()}
+        onNavigate={vi.fn()}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={vi.fn()}
+      />,
+    );
+    expect(Array.from(rowOf('d-marcus').querySelectorAll('button, a[href]'), (e) => e.textContent)).toEqual([
+      row.summary,
+      'Move it',
+      'Always Allow',
+      'Pick another time',
+      'Leave it',
+      'Open task',
+      'Open Scheduler',
+    ]);
   });
 });

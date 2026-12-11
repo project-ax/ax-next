@@ -63,27 +63,28 @@ const quill: WorkspaceAgent = {
 };
 
 /**
- * One of the card's two live regions, by the attribute the shared component
- * marks it with (TASK-540): `receipt` is the assertive one that says an
- * ANSWER, `open` the polite one that says what an open card picked up while
- * nobody pressed anything (a stale reason, a notice).
+ * One of the card's two live regions (TASK-540): `receipt` is the assertive one
+ * that says an ANSWER, `open` the polite one that says what an open card picked
+ * up while nobody pressed anything (a stale reason, a notice).
  *
- * NOT `getByRole('alert')`: until TASK-535, `DecisionRow`'s open branch drew
- * its stale reason and failed-POST notice inside shadcn's `Alert` WITH the
- * `role="alert"` shadcn gives it, and a role query would have been satisfied by
- * one of those. They have given the role up (the region is the one voice), but
- * the attribute stays the query: it names the node this file is about rather
- * than whichever live region happens to be on the page. The politeness IS
- * asserted — on the node that speaks, in the cases that make it speak.
+ * POLITENESS IS THE REGION'S IDENTITY, so that is the query. The card mounts
+ * exactly one assertive region and one polite one, and nothing else on it is a
+ * live region: since TASK-535 the stale reason and the notice are drawn without
+ * a live role of their own, so the region is the one voice. The query insists
+ * on exactly one of each, so a second voice fails here rather than being picked
+ * at random. It asks for `aria-live` rather than an attribute of ours: the
+ * package `Announcer` carries no AX attribute, and this file cares how the
+ * region speaks, not which component draws it. `politeness()` below still pins
+ * role and `aria-live` together, on the node that speaks, in the cases that
+ * make it speak.
  */
 type Voice = 'receipt' | 'open';
 
 function region(voice: Voice): HTMLElement {
-  const el = document.querySelector<HTMLElement>(`[data-consent-said="${voice}"]`);
-  if (el === null) {
-    throw new Error(`no ${voice} consent announcement region is mounted on this card`);
-  }
-  return el;
+  const live = voice === 'receipt' ? 'assertive' : 'polite';
+  const found = Array.from(document.querySelectorAll<HTMLElement>(`[aria-live="${live}"]`));
+  if (found.length !== 1) throw new Error(`expected one ${live} region on this card, found ${found.length}`);
+  return found[0]!;
 }
 
 /** What a screen reader would have just been handed, by that region. */

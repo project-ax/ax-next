@@ -52,6 +52,7 @@ import {
   decisionFixture,
   resolvedFixture,
 } from '../components/workspace/__tests__/decision-fixture';
+import { cardLanding, queryCardLanding } from '../components/workspace/__tests__/decision-landing';
 import { rail as railFixture } from '../components/workspace/__tests__/rail-fixture';
 
 async function settle(): Promise<void> {
@@ -143,7 +144,7 @@ async function approveInThread() {
   fireEvent.click(yes);
   await settle();
 
-  const outcome = screen.getByTestId(`approval-outcome-${open.id}`);
+  const outcome = cardLanding(open.id);
   // TASK-427's half, already correct before this card.
   expect(document.activeElement).toBe(outcome);
   return { view, outcome };
@@ -177,7 +178,7 @@ describe("in-thread receipt — survives the thread's own re-read (TASK-536)", (
     await settle();
 
     // THE BUG: on `main` the card is gone here and activeElement is <body>.
-    expect(screen.getByTestId(`approval-outcome-${open.id}`)).toBe(outcome);
+    expect(cardLanding(open.id)).toBe(outcome);
     expect(document.activeElement).toBe(outcome);
     // The continuation arrived too — the re-read was applied, not ignored.
     expect(screen.getByText('Thursday 9:30 works for both of you.')).toBeTruthy();
@@ -198,7 +199,9 @@ describe("in-thread receipt — survives the thread's own re-read (TASK-536)", (
     view.rerender(<Harness version={1} />);
     await settle();
 
-    const receipt = screen.getByTestId(`approval-outcome-${open.id}`);
+    const receipt = cardLanding(open.id);
+    // Still the receipt, not a card that went back to asking.
+    expect(receipt).toHaveTextContent(open.approvedText);
     const reply = screen.getByText('Thursday 9:30 works for both of you.');
     // DOCUMENT_POSITION_FOLLOWING: the reply comes after the receipt.
     expect(receipt.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -212,7 +215,7 @@ describe("in-thread receipt — survives the thread's own re-read (TASK-536)", (
     view.rerender(<Harness version={1} />);
     await settle();
 
-    expect(screen.queryByTestId(`approval-outcome-${open.id}`)).toBeNull();
+    expect(queryCardLanding(open.id)).toBeNull();
   });
 
   it('retires the receipt once it is older than JUST_RESOLVED_MS — without dropping focus on <body>', async () => {
@@ -233,7 +236,7 @@ describe("in-thread receipt — survives the thread's own re-read (TASK-536)", (
       spy.mockRestore();
     }
 
-    expect(screen.queryByTestId(`approval-outcome-${open.id}`)).toBeNull();
+    expect(queryCardLanding(open.id)).toBeNull();
     expect(document.activeElement).not.toBe(document.body);
     expect(document.activeElement).toBe(
       screen.getByRole('region', { name: `Conversation with ${quill.name}` }),
@@ -249,10 +252,10 @@ describe('durable late approval failure in the real thread', () => {
     listDecisions.mockResolvedValue({decisions:[]});
     agentRead.mockResolvedValue(detail([asked,pointer,replied]));
     view.rerender(<Harness version={10}/>); await settle();
-    expect(screen.getByTestId(`approval-outcome-${open.id}`)).toHaveTextContent(/did not work|failed/i);
+    expect(cardLanding(open.id)).toHaveTextContent(/did not work|failed/i);
     expect(screen.queryByRole('button',{name:/Undo/})).toBeNull();
     view.unmount(); render(<Harness version={11}/>); await settle();
-    expect(screen.getByTestId(`approval-outcome-${open.id}`)).toHaveTextContent(/did not work|failed/i);
+    expect(cardLanding(open.id)).toHaveTextContent(/did not work|failed/i);
     expect(screen.queryByRole('button',{name:/Undo/})).toBeNull();
     historyRead.mockResolvedValue({decisions:[]});
   });
@@ -281,7 +284,7 @@ describe('in-thread question — keeps its focus through a re-read after Undo (T
     undoDecision.mockResolvedValue({ decision: decisionFixture(), undone: true });
     fireEvent.click(screen.getByRole('button', { name: /Undo/ }));
     await settle();
-    const question = screen.getByTestId(`approval-question-${open.id}`);
+    const question = cardLanding(open.id);
     expect(document.activeElement).toBe(question);
 
     // A later re-read: the row is open, so the server carries its pointer — at
@@ -292,7 +295,7 @@ describe('in-thread question — keeps its focus through a re-read after Undo (T
     await settle();
 
     // THE BUG: on `main` the card remounts here and focus is on the region.
-    expect(screen.getByTestId(`approval-question-${open.id}`)).toBe(question);
+    expect(cardLanding(open.id)).toBe(question);
     expect(document.activeElement).toBe(question);
     // And it is still where the reader saw it: above the continuation.
     const reply = screen.getByText('Thursday 9:30 works for both of you.');
