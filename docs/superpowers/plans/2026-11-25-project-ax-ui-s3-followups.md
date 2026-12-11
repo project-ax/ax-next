@@ -234,7 +234,7 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 
 ## S7b-3 follow-ups
 
-- **TASK-1321: a retry after a failed answer leaves focus on `<body>` when it succeeds.** Pre-existing on main, found in Task 8. The click arms; clearing the notice unmounts it and the stable callback ref sets `answer.current = null`. The card has it, and the row probably does too.
+- **TASK-1321: a retry after a failed answer leaves focus on `<body>` when it succeeds.** Pre-existing on main, found in Task 8. The click arms and clears the notice; the key moves from `notice:…` to the `open:…` fallback, so the armed effect fires on the null ref (the notice has unmounted), focuses nothing and disarms, and the receipt's key finds nothing armed. The card has it; the row builds the same fallback key, so by reading it does too.
 - **TASK-1322: "Edit first" drops the cause of its first error.**
 - **TASK-1318: link-form `Button`.** `Button` has no link form, so DecisionRow's "Open task" stays a shadcn `Button asChild` with an `a`. The Today row says "Open task" where the thread says "Open {agent}"; settle the pair with the link form.
 - **MemoryUsedChip's landing stays** (see S7b-2 above): `MemoryCorrection` needs a ref-based lookup before `data-memory-row` can go.

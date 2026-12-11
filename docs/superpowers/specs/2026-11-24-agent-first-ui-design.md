@@ -232,7 +232,7 @@ wrap channel-web's own frame parser and renderer. *(My call: these are generic, 
 charts or embedded frames should get them for free rather than each writing a composite.)*
 
 **AX-specific composites stay in channel-web**, in `packages/channel-web/src/composites/` — `TurnAnchor` (S7); `ActivitySteps`,
-`StillWorking` and `MemoryUsedScope`, the memory chip's focus box (S7b-2); `DecisionScope` (the decision parts' test handles) and `TaskProseBox` (S7b-3; `ApprovalCard`, `DecisionRow` and the decision blocks are package parts around those two); then GrantRow's (S7b-4). `ArtifactCard` is a
+`StillWorking` and `MemoryUsedScope`, the memory chip's focus box (S7b-2); `DecisionScope` (the decision parts' test handles) and `TaskProseBox` (S7b-3; `ApprovalCard`, `DecisionRow` and the decision blocks are package parts around those two); then GrantRow's, if it needs one (S7b-4). `ArtifactCard` is a
 `FileTile` wrapper and needs no composite. (The visual-frame wiring is not one: since S7-2
 VisualFrame renders the package `Frame` on a `Card`.) Same folder, same rules
 as any app's composites (below), and the first candidates for promotion if something turns out to be generic.

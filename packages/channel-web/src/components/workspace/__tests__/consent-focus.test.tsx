@@ -603,9 +603,9 @@ describe('DecisionRow — the Today queue (site 3)', () => {
   });
 
   it('a resolve that did NOT land focuses the row\u2019s notice box', () => {
-    // `DecisionRow` renders its notice as a danger `Notice`, not a `<p>` as
-    // `ApprovalCard` does, so the ref lands on a different node and needs its
-    // own case — dropping it there would otherwise pass on the card's test.
+    // `DecisionRow` draws its notice only while the row is expanded, so the ref
+    // lands on a node the card's test never mounts and needs its own case —
+    // dropping it there would otherwise pass on the card's test.
     function FailQueueHarness() {
       const [notice, setNotice] = useState<string | null>(null);
       return (
@@ -633,8 +633,7 @@ describe('DecisionRow — the Today queue (site 3)', () => {
   });
 
   it('a REFUSED undo on the queue row focuses the same line', () => {
-    // Same second ending, on the row whose receipt-branch notice is a
-    // paragraph rather than a span.
+    // Same second ending, on the queue row's receipt-branch notice.
     function RefusedUndoQueueHarness() {
       const [notice, setNotice] = useState<string | null>(null);
       return (
@@ -713,7 +712,7 @@ describe('DecisionRow — the Today queue (site 3)', () => {
 
   it('approving into a STALE re-open focuses the row\u2019s stale box', () => {
     // Same answer-that-is-not-a-resolution as the in-thread card, on the queue
-    // row, where the sentence is a `Notice` rather than a paragraph.
+    // row, where the stale box is drawn only while the row is expanded.
     render(
       <QueueHarness
         resolved={decisionFixture({

@@ -717,14 +717,14 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
       expect([DECISION_TASK_VISIBLE_LINES, DECISION_TASK_LINE_COLUMNS]).toEqual([14, 28]);
     });
 
-    it('counts its lines from the cap it borrows: the composer token, read from the preset', () => {
+    it('counts its lines from the cap it borrows and the body line height, both read from the package', () => {
       // TaskProseBox borrows the composer's height cap and draws body text. Retune either and this count goes stale
       // silently, so read both: the cap's pixel bound over the body line height is the number of lines the box shows.
       const maxHeight = (axPreset.theme?.extend?.maxHeight ?? {}) as Record<string, string>;
-      const px = /(\d+)px/.exec(maxHeight.composer ?? '')?.[1];
+      const px = /(\d+(?:\.\d+)?)px/.exec(maxHeight.composer ?? '')?.[1];
       expect(px, 'the composer cap has a pixel bound').toBeDefined();
       const themeCss = readFileSync(join(__dirname, '..', '..', '..', '..', '..', 'ui', 'theme.css'), 'utf8');
-      const line = /--ax-text-body-line:\s*(\d+)px/.exec(themeCss)?.[1];
+      const line = /--ax-text-body-line:\s*(\d+(?:\.\d+)?)px/.exec(themeCss)?.[1];
       expect(line, 'the body line height is set in px').toBeDefined();
       expect(Math.floor(Number(px) / Number(line))).toBe(DECISION_TASK_VISIBLE_LINES);
     });

@@ -344,10 +344,11 @@ describe.each([
  * only runs from an `onClick`, so the TASK-427 focus landing never fires for
  * those — whatever voice the card has, it has to be a live region.
  *
- * The two renderers answer differently, and both answers are pinned:
+ * Both renderers draw them in the same danger `Notice`s (`DecisionParts`), and
+ * both are pinned, because they differ in WHEN they draw them:
  *
- *   - `ApprovalCard` draws the stale reason and the notice as plain
- *     paragraphs, so the shared region says them — in the node that was
+ *   - `ApprovalCard` always draws the stale reason and the notice, and the
+ *     shared region says them — in the node that was
  *     already there, which is the assertion a relocated or conditionally
  *     mounted region fails.
  *   - `DecisionRow` draws them inside a danger `Notice`, and only while the
@@ -446,7 +447,7 @@ describe('ApprovalCard — the open branch speaks when it changes on its own', (
     // THE LOAD-BEARING ASSERTION — see the block header.
     expect(region('open')).toBe(before);
     spokePolitely(before);
-    // And only once: the paragraph on screen is not a second live region.
+    // And only once: the box on screen is not a second live region.
     expect(voicesSaying(STALE_REASON)).toEqual([before]);
   });
 

@@ -76,7 +76,7 @@ export const CONSENT_REGION_ATTR = 'data-consent-region';
  * lands in the new agent's conversation (`new-agent-return-focus.ts`).
  *
  * The region is a consent region for the approval cards inside it: it outlives
- * every card, it is focusable by script (`tabIndex={-1}`), and its name
+ * every card, it is focusable (`tabIndex={0}` since S5b-2b), and its name
  * ("Conversation with {agent}") stays true with no card in it.
  */
 export const THREAD_ATTR = 'data-thread';
@@ -154,8 +154,10 @@ export function returnFocusToConsentRegion(
  * disarms when it fires, so it can never move focus twice for one click.
  *
  * A RETRY after a failed answer currently LOSES focus (it lands on `<body>`
- * when it succeeds): the click clears the notice, which unmounts the landing
- * and nulls the ref before the receipt mounts. Known; see TASK-1321.
+ * when it succeeds). The click arms and clears the notice; the key then moves
+ * from `notice:…` to the `open:…` fallback, so the armed effect fires while the
+ * ref is null (the notice has unmounted), focuses nothing and disarms. When the
+ * receipt's key arrives nothing is armed. Known; see TASK-1321.
  *
  * `answerRef` is a CALLBACK ref, and stable across renders, because the nodes
  * it has to attach to are different element types — a `Text` landing for the
