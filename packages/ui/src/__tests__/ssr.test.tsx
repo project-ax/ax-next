@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Paperclip, Plus, Search } from 'lucide-react';
-import { AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, ListPage, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage } from '../index.js';
+import { AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Disclosure, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, ListPage, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -503,5 +503,28 @@ describe('SSR', () => {
     const hostile = renderToString(<CodeBlock text={'<img src=x onerror=alert(1)>'} />);
     expect(hostile).toContain('&lt;img src=x onerror=alert(1)&gt;');
     expect(hostile).not.toContain('<img');
+  });
+
+  it('Disclosure renders closed on the server: its summary button, no content and no inline style', () => {
+    const html = renderToString(
+      <Disclosure summary={<Text inline>s</Text>}>
+        <p>inside</p>
+      </Disclosure>,
+    );
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain('style=');
+    expect(html).not.toContain('inside');
+  });
+
+  it('Text working is classes on the server, in every role, never an inline style', () => {
+    for (const role of ['body', 'body-strong', 'meta', 'caption', 'code'] as const) {
+      const html = renderToString(
+        <Text role={role} working>
+          Thinking…
+        </Text>,
+      );
+      expect(html, role).toContain('motion-safe:ax-text-working');
+      expect(html, role).not.toContain('style=');
+    }
   });
 });

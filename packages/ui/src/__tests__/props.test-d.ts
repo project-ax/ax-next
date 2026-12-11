@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine } from '../index.js';
+import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -1108,5 +1108,32 @@ describe('field props', () => {
       { lines: [{ text: 'a' }] as const },
     ];
     void [cb1, cb2, cb3, cb4, cb5, cb6, cb7, cb8, cb9, cb10, cb11, cb12, cb13, cbOk];
+  });
+  it('Disclosure takes a summary, its children and a summaryRef, with no styling knobs, root ref or open state', () => {
+    type P = Parameters<typeof Disclosure>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P>().not.toHaveProperty('ref');
+    expectTypeOf<P>().not.toHaveProperty('open');
+    const base = { summary: createElement(Text, { inline: true }, 'Ran 2 commands'), children: createElement('p', null, 'ls -la') };
+    // @ts-expect-error className is not a prop
+    const d1: P = { ...base, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const d2: P = { ...base, style: {} };
+    // @ts-expect-error as is not a prop
+    const d3: P = { ...base, as: 'details' };
+    // @ts-expect-error it opens itself: open is not a prop
+    const d4: P = { ...base, open: true };
+    // @ts-expect-error the summary is required: it names the button
+    const d5: P = { children: 'x' };
+    // @ts-expect-error no attribute passthrough: a caller that needs the button takes summaryRef
+    const d6: P = { ...base, 'data-memory-heading': '' };
+    const dOk: P[] = [
+      base,
+      { ...base, summaryRef: createRef<HTMLButtonElement>() },
+      { summary: 'Ran 2 commands', children: [createElement('p', { key: 'a' }, 'ls'), 'more'] },
+    ];
+    void [d1, d2, d3, d4, d5, d6, dOk];
   });
 });

@@ -38,6 +38,9 @@ export const InlineRoles: Story = {
   ),
 };
 
+// Still going: a band of light sweeps across the words. Reduced motion and forced colours show them plain.
+export const Working: Story = { args: { role: 'meta', working: true, children: 'Thinking…' } };
+
 export const Truncate: Story = {
   args: {
     truncate: true,

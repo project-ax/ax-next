@@ -103,6 +103,7 @@ describe('the phase status line', () => {
     await waitFor(() => {
       expect(screen.getByText('Getting set up…')).toBeTruthy();
     });
+    expect(screen.getByText('Getting set up…').className).toContain('motion-safe:ax-text-working');
   });
 
   it('says only "Thinking…" when no phase was reported', async () => {
@@ -110,6 +111,7 @@ describe('the phase status line', () => {
     await waitFor(() => {
       expect(screen.getByText('Thinking…')).toBeTruthy();
     });
+    expect(screen.getByText('Thinking…').className).toContain('motion-safe:ax-text-working');
     expect(screen.queryByText('Getting set up…')).toBeNull();
   });
 
@@ -272,6 +274,7 @@ describe('the phase status line', () => {
     expect(screen.queryByTestId('still-working')).toBeNull();
     // ...but once they stop, the turn says it is still working.
     await waitFor(() => expect(screen.getByTestId('still-working')).toBeTruthy(), { timeout: 3000 });
+    expect(within(screen.getByTestId('still-working')).getByText('Thinking…').className).toContain('motion-safe:ax-text-working');
     // The next call has its own live title; the extra line goes.
     act(() => handlers.onToolUse?.({ toolCallId: 'tu2', toolName: 'Read', detail: 'src/a.ts' }));
     await waitFor(() => expect(screen.queryByTestId('still-working')).toBeNull());

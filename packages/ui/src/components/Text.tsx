@@ -10,6 +10,13 @@ export interface TextProps {
   id?: string;
   /** Keep the words for screen readers only: a region's heading, or what an icon means. The element keeps its tag and `id`; its only class is `ax-sr-only`. */
   visuallyHidden?: boolean;
+  /**
+   * Still going: a band of light sweeps across the words (the shimmer alone says 'working'; Vinay, 2026-11-08). Nothing
+   * moves with reduced motion, and forced colours show the words plain. Ignored with `visuallyHidden`. The element and
+   * its role stay the same; the words sit in an inline span inside it, which carries the band. While the band runs,
+   * the words rest in the muted colour whatever the role, as the chat's old shimmer (deleted in S7b-2) did; plain, they keep the role's colour.
+   */
+  working?: boolean;
   children?: ReactNode;
 }
 
@@ -30,26 +37,34 @@ const ROLE: Record<TextRoleName, string> = {
 const CODE_BLOCK = 'ax-block ax-break-anywhere';
 const CODE_INLINE = 'ax-break-words';
 
-export function Text({ role = 'body', inline, truncate, id, visuallyHidden, children }: TextProps) {
+// Working: the preset's text-working paints the words through a moving gradient (workingUtilities in the preset). Both
+// classes are motion-safe, so with reduced motion the words are plain and still. They go on an inline span around the
+// words, not on the Text element: the gradient is twice the width of the box it paints, and a paragraph (or a stretched
+// flex item, like a line in Message's body) is far wider than its words, so the band would cross them only for a moment
+// in each sweep. An inline box is as wide as its words, across every line they wrap onto.
+const WORKING = 'motion-safe:ax-text-working motion-safe:ax-animate-working';
+
+export function Text({ role = 'body', inline, truncate, id, visuallyHidden, working, children }: TextProps) {
   // Drop the role classes: .ax-m-none comes after .ax-sr-only in ui.css and would cancel its margin:-1px.
   const className = visuallyHidden
     ? 'ax-sr-only'
     : cx('ax-m-none', ROLE[role], role === 'code' && (inline ? CODE_INLINE : CODE_BLOCK), truncate && 'ax-truncate');
+  const words = working && !visuallyHidden ? <span className={WORKING}>{children}</span> : children;
   if (role === 'code') {
     // translate="no": code is read exactly (an approval's tool name), so browser page translation must not rewrite it.
     return (
       <code id={id} className={className} translate="no">
-        {children}
+        {words}
       </code>
     );
   }
   return inline ? (
     <span id={id} className={className}>
-      {children}
+      {words}
     </span>
   ) : (
     <p id={id} className={className}>
-      {children}
+      {words}
     </p>
   );
 }

@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { cleanup, render, screen } from '@testing-library/react';
+import postcss from 'postcss';
 import { describe, expect, it } from 'vitest';
 import { Heading, Text } from '../index.js';
 import { HeadingLevelContext } from '../internal/heading-level.js';
@@ -75,6 +79,26 @@ describe('Text', () => {
       r.unmount();
     }
   });
+  // The shimmer alone says "working" (Vinay, 2026-11-08). Both classes are motion-safe: with reduced motion nothing is
+  // painted through the words and nothing moves. The browser tests check what each media setting paints.
+  it('working sweeps a band across the words, only where motion is allowed', () => {
+    const { container } = render(<Text role="meta" working>Thinking…</Text>);
+    const text = container.firstElementChild!;
+    // The Text element keeps its tag and its role's classes.
+    expect(text.tagName).toBe('P');
+    expect(text.className.split(' ')).toContain('ax-text-fg-muted');
+    expect(text.className).not.toContain('working');
+    // An inline span around the words carries the band. Its gradient is twice the width of the box it paints, and a
+    // block paragraph (or a stretched flex item) is far wider than its words, so the band is sized to the words instead.
+    const band = screen.getByText('Thinking…');
+    expect(band.tagName).toBe('SPAN');
+    expect(band.parentElement).toBe(text);
+    expect(band.className.split(' ')).toEqual(['motion-safe:ax-text-working', 'motion-safe:ax-animate-working']);
+    cleanup();
+    const off = render(<Text role="meta">Thinking…</Text>).container.firstElementChild!;
+    expect(off.className).not.toContain('working');
+    expect(off.children).toHaveLength(0);
+  });
 });
 
 describe('Heading', () => {
@@ -133,6 +157,11 @@ describe('visuallyHidden', () => {
     expect(codeEl.id).toBe('t');
     expect(codeEl.className).toBe('ax-sr-only');
   });
+  it('a visually hidden Text ignores working', () => {
+    const { container } = render(<Text role="meta" visuallyHidden working>x</Text>);
+    expect(container.firstElementChild!.className).toBe('ax-sr-only');
+    expect(container.firstElementChild!.children).toHaveLength(0);
+  });
   it('Heading keeps its level, name and id, and its only class is ax-sr-only', () => {
     render(<Heading id="h" visuallyHidden>Latest update</Heading>);
     const h = screen.getByRole('heading', { level: 2, name: 'Latest update' });
@@ -146,5 +175,48 @@ describe('visuallyHidden', () => {
     const el = container.firstElementChild!;
     expect(el.tagName).toBe('H3');
     expect(el.className).toBe('ax-sr-only');
+  });
+});
+
+// Text working paints untrusted words with a transparent glyph fill, so its fallbacks are part of its contract. The fill
+// may turn transparent only in the rule that clips the band to those glyphs, and only inside all three gates: motion
+// allowed, forced colours off (Chromium keeps a transparent fill there), and text clipping supported. The browser tests
+// can't see the last gate, because every engine they run clips text.
+describe('Text working in ui.css', () => {
+  it('turns the glyph fill transparent only inside all three gates, in the rule that clips the band to the words', () => {
+    const css = postcss.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../ui.css'), 'utf8'));
+    const fills: unknown[] = [];
+    css.walkDecls('-webkit-text-fill-color', (fill) => {
+      const rule = fill.parent as postcss.Rule;
+      const gates: string[] = [];
+      for (let p = rule.parent; p && p.type !== 'root'; p = p.parent) {
+        if (p.type === 'atrule') gates.unshift(`@${(p as postcss.AtRule).name} ${(p as postcss.AtRule).params}`);
+      }
+      const value = (prop: string): string | undefined =>
+        rule.nodes.find((n): n is postcss.Declaration => n.type === 'decl' && n.prop === prop)?.value;
+      fills.push({
+        selector: rule.selector,
+        fill: fill.value,
+        gates,
+        clip: [value('-webkit-background-clip'), value('background-clip')],
+        band: value('background-image')?.startsWith('linear-gradient(') ?? false,
+        // Never `color`: composites.css re-emits text colours after ui.css, which would paint solid words over the band.
+        color: value('color'),
+      });
+    });
+    expect(fills).toEqual([
+      {
+        selector: '.motion-safe\\:ax-text-working',
+        fill: 'transparent',
+        gates: [
+          '@media (prefers-reduced-motion: no-preference)',
+          '@media (forced-colors: none)',
+          '@supports ((-webkit-background-clip: text) or (background-clip: text))',
+        ],
+        clip: ['text', 'text'],
+        band: true,
+        color: undefined,
+      },
+    ]);
   });
 });

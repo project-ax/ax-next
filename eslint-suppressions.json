@@ -551,13 +551,13 @@
   },
   "packages/channel-web/src/components/workspace/AgentConversation.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 17
+      "count": 7
     },
     "ax-ui/no-classname": {
-      "count": 35
+      "count": 14
     },
     "ax-ui/no-raw-elements": {
-      "count": 36
+      "count": 16
     }
   },
   "packages/channel-web/src/components/workspace/AgentFiles.tsx": {
@@ -809,9 +809,6 @@
     }
   },
   "packages/channel-web/src/components/workspace/MemoryUsedChip.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 3
-    },
     "ax-ui/no-raw-elements": {
       "count": 1
     }

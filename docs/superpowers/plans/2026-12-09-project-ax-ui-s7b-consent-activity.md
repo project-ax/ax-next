@@ -285,7 +285,7 @@ Each PR's done-when includes a before/after walk on kind (light and dark, 1440 a
 | Export | DOM / role | Name | Keyboard | State |
 |---|---|---|---|---|
 | `CodeBlock` | `pre[dir=ltr]`. `text`: one text node. `lines`: one `span[data-line]` per line, its text starting with `+ `, `- ` or two spaces, so the change is never colour alone | — (the caller's heading precedes it) | A Tab stop only while a `bounded` block overflows, with the outline focus ring | — |
-| `Disclosure`, `Popover`, and S7b-3's live region and landing | Defined in their PR's plan | | | |
+| `Disclosure`: see `2026-12-10-project-ax-ui-s7b-2-disclosure-activity.md`; `Popover`, and S7b-3's live region and landing | Defined in their PR's plan | | | |
 
 ---
 
@@ -726,18 +726,18 @@ Every one runs `security-checklist`, and its tasks that move consent or untruste
 
 ### S7b-2 — `Disclosure` and the activity steps
 
-- **`Disclosure`** wraps Radix Collapsible inside the package. Its callers need:
+- **`Disclosure`** wraps Radix Collapsible inside the package. Its callers need (S7b-2 shipped the uncontrolled, unmount-while-closed shape its own callers use, with `summaryRef`. Controlled `open`, `defaultOpen` and kept-mounted content land with S7b-5's or S6b's callers.):
   - controlled and uncontrolled `open`;
   - content that unmounts while closed (AgentAdvancedLimits relies on it), and a kept-mounted case (TodayTaskGroup);
   - a trigger whose content is a slot (Activity's title has a mark, a keyed fade, the shimmer and a published mark);
   - `aria-expanded` and `aria-controls` from Radix;
-  - a root `ref`, and the `data-memory-heading` attribute on the trigger (`MEMORY_HEADING_ATTR`). It is where `MemoryCorrection`'s resolution focus lands after a Fix (`MemoryCorrection.tsx:495`).
+  - a root `ref`, and the `data-memory-heading` attribute on the trigger (`MEMORY_HEADING_ATTR`). In the chip it is only the backstop: after a Fix, focus lands on the receipt's outcome line, then on the row (TASK-644, TASK-651). S7b-2 passes the summary as a ref (`useMemoryReceipt`'s `heading`), not as an attribute.
 - **The callers:**
   - Activity, outer and nested: `StepRow`, `IntentRow`, `GroupRow`, and the `ROW_TRIGGER` chevron rotation;
   - `Detail`: today a truncated raw `code` with a `title` holding step text. Its replacement must not put untrusted text into an attribute;
   - the status row, and `StillWorking` ("Thinking…" after 1200ms);
   - `MemoryUsedChip`.
-- **The shimmer stays.** Vinay's 2026-11-08 note (`AgentConversation.tsx:1827`): the shimmer alone says "working", with no dot. Move `.shimmer` (`index.css:141-167`) into the package as a text treatment, with the gradient band, preset keyframes and the reduced-motion fallback (plain muted text), then delete it from `index.css`. It is not a `StatusMark`.
+- **The shimmer stays.** Vinay's 2026-11-08 note (`composites/ActivitySteps.tsx` since S7b-2): the shimmer alone says "working", with no dot. Move `.shimmer` (`index.css:139-167`, deleted in S7b-2) into the package as a text treatment, with the gradient band, preset keyframes and the reduced-motion fallback (plain muted text), then delete it from `index.css`. It is not a `StatusMark`.
 - Parts moved out of `Message` drop their margins (Composite rules).
 - **`security-checklist`:** step text and details are tool output and model-authored intent.
 - **Walk lines:**

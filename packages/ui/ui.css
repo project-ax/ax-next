@@ -1218,6 +1218,30 @@
 .focus-control\:ax-outline-line-ring:has(> :is(input, textarea):focus-visible) {
     outline-color: hsl(var(--ax-line-ring) / 1)
 }
+@media (prefers-reduced-motion: no-preference) {
+    @keyframes ax-working {
+        from {
+            background-position: 100% 0
+        }
+        to {
+            background-position: -100% 0
+        }
+    }
+    .motion-safe\:ax-animate-working {
+        animation: ax-working 2s linear infinite
+    }
+    @media (forced-colors: none) {
+        @supports ((-webkit-background-clip: text) or (background-clip: text)) {
+            .motion-safe\:ax-text-working {
+                background-image: linear-gradient(90deg, hsl(var(--ax-fg-muted)) 0%, hsl(var(--ax-fg-muted)) 40%, hsl(var(--ax-fg-default)) 50%, hsl(var(--ax-fg-muted)) 60%, hsl(var(--ax-fg-muted)) 100%);
+                background-size: 200% 100%;
+                -webkit-background-clip: text;
+                background-clip: text;
+                -webkit-text-fill-color: transparent
+            }
+        }
+    }
+}
 @media (prefers-reduced-motion: reduce) {
     .motion-reduce\:ax-animate-none {
         animation: none

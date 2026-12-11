@@ -96,6 +96,34 @@ const wrapUtilities: { handler: PluginHandler } = {
   },
 };
 
+// `text-working` (Text working): while something is in progress, a band of light sweeps across the words. A gradient in
+// the muted and default text colours is clipped to the glyphs, and the `working` keyframes move it.
+// - The glyph fill turns transparent only where the clip can paint the band through the glyphs (@supports), only when
+//   motion is allowed (Text adds both classes as motion-safe:), and never in forced colours.
+// - Forced colours drop gradient backgrounds (CSS Color Adjust), and the spec doesn't promise to force the fill colour.
+//   So the forced-colors: none gate keeps the words plain there, whatever the browser.
+// - It is the fill that turns transparent, not `color`, so a later `color` class can't put solid glyphs over the band
+//   (composites.css loads after ui.css and re-emits ax-text-fg and ax-text-fg-muted).
+const band = (name: string): string => `hsl(var(--ax-fg-${name}))`;
+const workingUtilities: { handler: PluginHandler } = {
+  handler: ({ addUtilities }) => {
+    const [muted, fg] = [band('muted'), band('default')];
+    addUtilities({
+      '@media (forced-colors: none)': {
+        '@supports ((-webkit-background-clip: text) or (background-clip: text))': {
+          '.text-working': {
+            backgroundImage: `linear-gradient(90deg, ${muted} 0%, ${muted} 40%, ${fg} 50%, ${muted} 60%, ${muted} 100%)`,
+            backgroundSize: '200% 100%',
+            '-webkit-background-clip': 'text',
+            backgroundClip: 'text',
+            '-webkit-text-fill-color': 'transparent',
+          },
+        },
+      },
+    });
+  },
+};
+
 // Tailwind's own invert and hue-rotate write `filter: var(--tw-blur) … var(--tw-invert) …` and expect the base layer to
 // have set every one of those variables. This package emits utilities only, so the base layer never runs, one unset
 // variable makes the whole `filter` invalid, and the picture is left as it was. These two compose through var()
@@ -159,10 +187,18 @@ export const axPreset: Config = {
     boxShadow: { flat: v('elevation-flat'), raised: v('elevation-raised'), overlay: v('elevation-overlay') },
     maxWidth: keyed(width, (k) => v(`width-${k}`)),
     transitionDuration: keyed(motion, (k) => v(`motion-${k}`)),
-    animation: { none: 'none', spin: 'spin 1s linear infinite', pulse: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite' },
+    // `working` moves Text working's band across the words, right to left over its double-width gradient (see
+    // workingUtilities). The keyframe name gets the prefix: ax-working.
+    animation: {
+      none: 'none',
+      spin: 'spin 1s linear infinite',
+      pulse: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+      working: 'working 2s linear infinite',
+    },
     keyframes: {
       spin: { to: { transform: 'rotate(360deg)' } },
       pulse: { '50%': { opacity: '0.5' } },
+      working: { from: { backgroundPosition: '100% 0' }, to: { backgroundPosition: '-100% 0' } },
     },
     // Added on top of the token scales: control heights (Button, IconButton), the 44px touch target below md, the
     // skeleton block height / 90% line width, FileTile's 200px image preview, and the sidebar column (258px expanded,
@@ -218,6 +254,7 @@ export const axPreset: Config = {
     focusControlVariant,
     highlightVariant,
     wrapUtilities,
+    workingUtilities,
     searchUtilities,
     filterUtilities,
     fieldSizingUtilities,
