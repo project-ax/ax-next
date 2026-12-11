@@ -17,6 +17,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { AgentConversation } from '../AgentConversation';
 import type { ThreadMessage, WorkspaceAgent } from '@/lib/workspace-api';
+import { composerAnnouncer } from './composer-announcer';
 import { decisionFixture } from './decision-fixture';
 import { STOPPED_NOTICE } from '../stop-copy';
 
@@ -62,7 +63,7 @@ function renderConversation(
 
 const stopButton = () => screen.queryByRole('button', { name: /^stop/i });
 const sendButton = () => screen.queryByRole('button', { name: 'Send' });
-const announcer = () => screen.getByTestId('composer-announcer');
+const announcer = () => composerAnnouncer();
 
 describe('AgentConversation — Stop is there exactly while a reply is running', () => {
   // WITHOUT THE CHANGE: there is no Stop control at all, so this passes for

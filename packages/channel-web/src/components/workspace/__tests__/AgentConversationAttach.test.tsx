@@ -27,7 +27,9 @@ import {
   ATTACHMENT_NEEDS_MESSAGE,
   ATTACHMENT_SEND_BLOCKED_FAILED,
 } from '@/lib/workspace-attachments';
+import { expectDocumentOrder } from '@/test-utils/document-order';
 import { COMPOSER_HOLD_COPY } from '../decision-copy';
+import { composerAnnouncer } from './composer-announcer';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
 
 /*
@@ -137,14 +139,18 @@ function uploadedAs(attachmentId: string): AttachmentUploadResult {
 
 /**
  * A held send says its reason twice on purpose: once as the line above the
- * field, and once in the sr-only live region. This asserts BOTH — that the
- * count is the two we meant, and that one of them is real, visible DOM text
+ * field, and once in the composer's live region, which draws nothing. This
+ * asserts all of it: that the count is the two we meant, that one of them is
+ * the composer's own voice, and that exactly one is real, visible DOM text
  * rather than an announcement nobody looking at the screen would ever get.
+ * Hidden means inside `.sr-only` or the package's `.ax-sr-only`, so the check
+ * holds whichever draws the live region.
  */
 function saysOnceVisibly(sentence: string) {
   const said = screen.getAllByText(sentence);
   expect(said).toHaveLength(2);
-  expect(said.some((n) => !n.classList.contains('sr-only'))).toBe(true);
+  expect(said).toContain(composerAnnouncer());
+  expect(said.filter((n) => n.closest('.sr-only, .ax-sr-only') === null)).toHaveLength(1);
 }
 
 /** This thread points at the fixture's open row (`d-marcus`). */
@@ -199,13 +205,12 @@ describe('AgentConversation — attaching a file', () => {
     expect(screen.getByText(COMPOSER_HOLD_COPY)).toBeTruthy();
     expect(screen.queryByText(ATTACHMENT_SEND_BLOCKED_FAILED)).toBeNull();
     /*
-      SCOPED. This surface can render more than one `role="status"` node, so an
-      unscoped query could match the wrong one and fail with something that
-      reads like an attachment bug.
+      SCOPED. This surface can render more than one `role="status"` node (the
+      chip's own line is one), so an unscoped query could match the wrong one
+      and fail with something that reads like an attachment bug.
     */
-    expect(
-      screen.getByTestId('composer-announcer').textContent,
-    ).toBe('Your agent is waiting for your approval.');
+    const voice = composerAnnouncer();
+    expect(voice.textContent).toBe('Your agent is waiting for your approval.');
 
     rerender(
       <AgentConversation
@@ -221,6 +226,8 @@ describe('AgentConversation — attaching a file', () => {
     expect(screen.queryByText(COMPOSER_HOLD_COPY)).toBeNull();
     fireEvent.change(box(), { target: { value: 'have a look at this' } });
     saysOnceVisibly(ATTACHMENT_SEND_BLOCKED_FAILED);
+    // On the node that said the approval: its words change in place, so the change is what's announced.
+    expect(composerAnnouncer()).toBe(voice);
     expect(sendButton()).toBeDisabled();
 
     fireEvent.click(sendButton());
@@ -296,5 +303,19 @@ describe('AgentConversation — attaching a file', () => {
     fireEvent.keyDown(box(), { key: 'Enter' });
 
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('draws the file, then the line saying why it can’t go yet, then the field', async () => {
+    upload.mockResolvedValue(uploadedAs('att-1'));
+    renderConversation();
+
+    pickFile();
+    await screen.findByText('Ready to send');
+
+    // The line on the page, not the composer's voice saying the same words out of sight.
+    const line = screen.getAllByText(ATTACHMENT_NEEDS_MESSAGE).filter((n) => n !== composerAnnouncer());
+    expect(line).toHaveLength(1);
+    // The chip's last control, so the whole chip comes first.
+    expectDocumentOrder([screen.getByRole('button', { name: 'Remove notes.pdf' }), line[0]!, box()]);
   });
 });

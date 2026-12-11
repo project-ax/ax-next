@@ -19,6 +19,7 @@ import { AgentView } from '../AgentView';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { AgentDetail, StreamHandlers, WorkspaceAgent } from '@/lib/workspace-api';
 import { HttpError } from '@/lib/http';
+import { composerAnnouncer } from './composer-announcer';
 import { rail as railFixture } from './rail-fixture';
 import { STOPPED_NOTICE, STOP_COPY, STOP_FALLBACK_MS } from '../stop-copy';
 import { KICKOFF_TEXT } from '@/lib/bootstrap-kickoff';
@@ -218,7 +219,7 @@ describe('clicking Stop', () => {
     // Still named "Stop", now busy: a new name would be a second announcement.
     const stopping = screen.getByRole('button', { name: 'Stop' });
     expect(stopping).toHaveAttribute('aria-busy', 'true');
-    expect(screen.getByTestId('composer-announcer').textContent).toBe('Stopping.');
+    expect(composerAnnouncer().textContent).toBe('Stopping.');
 
     await act(async () => answer({ interrupted: true }));
     // Queued is not stopped: no note yet, the stream has not said so.
@@ -244,7 +245,7 @@ describe('when the turn ends after a Stop', () => {
     expect(field()).not.toBeDisabled();
     expect(field()).not.toHaveAttribute('readonly');
     // Told twice, once each way: a visible note and a polite announcement.
-    expect(screen.getByTestId('composer-announcer').textContent).toBe('Stopped.');
+    expect(composerAnnouncer().textContent).toBe('Stopped.');
     // A stop is not a failure: nothing red, nothing offering a Resend.
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Resend' })).toBeNull();
@@ -260,7 +261,7 @@ describe('when the turn ends after a Stop', () => {
     await waitFor(() => expect(sendBtn()).not.toBeNull());
     expect(note()).toBeNull();
     expect(screen.queryByText(STOPPED_NOTICE)).toBeNull();
-    expect(screen.getByTestId('composer-announcer').textContent).toBe('');
+    expect(composerAnnouncer().textContent).toBe('');
   });
 
   // The stream's `done` can beat the POST's answer across the network. The

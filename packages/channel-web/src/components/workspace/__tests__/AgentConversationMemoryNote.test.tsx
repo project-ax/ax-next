@@ -55,7 +55,9 @@ describe('AgentConversation — the composer note (TASK-1203)', () => {
     const line = screen.getByText("Fern's memory is shared with anyone who talks to Fern.");
     expect(line.id).not.toBe('');
     expect(screen.getByPlaceholderText('Message Fern').getAttribute('aria-describedby')).toBe(line.id);
-    expect(line.className).toContain('text-muted-foreground');
+    // It describes the field; it doesn't announce. A live role would read it out on every open of a team agent's chat.
+    expect(line.getAttribute('role')).toBeNull();
+    expect(line.hasAttribute('aria-live')).toBe(false);
   });
 
   it("a personal agent's chat has no such line", () => {

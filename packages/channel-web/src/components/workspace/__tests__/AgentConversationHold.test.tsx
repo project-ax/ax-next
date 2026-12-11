@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { AgentConversation } from '../AgentConversation';
 import type { WorkspaceAgent } from '@/lib/workspace-api';
+import { composerAnnouncer } from './composer-announcer';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
 
 const quill: WorkspaceAgent = {
@@ -75,14 +76,17 @@ function sendButton() {
  * That is the CARD's voice, asserted in `consent-announce.test.tsx`; this file
  * is about the composer hold's. The cards render inside the transcript (the
  * package `Thread`, marked `data-thread`), and the composer's announcer renders
- * in the Thread's footer, outside it. So this keeps the statuses outside the
- * transcript, insists there is exactly one, and checks that it is the
- * composer's announcer.
+ * in the Thread's footer, outside it.
+ *
+ * The package `Announcer` carries no test id, so the node is found by scoping
+ * the statuses instead (`composerAnnouncer`, in `composer-announcer.ts`). This
+ * keeps the statuses outside the transcript, insists there is exactly one, so
+ * the hold is said once, and checks that it is the composer's announcer.
  */
 function holdAnnouncer(): HTMLElement {
   const own = screen.getAllByRole('status').filter((el) => el.closest('[data-thread]') === null);
   expect(own).toHaveLength(1);
-  expect(own[0]).toBe(screen.getByTestId('composer-announcer'));
+  expect(own[0]).toBe(composerAnnouncer());
   return own[0]!;
 }
 

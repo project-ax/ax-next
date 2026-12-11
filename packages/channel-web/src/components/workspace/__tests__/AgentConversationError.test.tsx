@@ -15,13 +15,16 @@
  * none is made. What is real is the ACCESSIBILITY TREE and the rendered text:
  * the row carries `role="alert"`, and it says the authored sentence for its
  * reason code rather than the code.
+ *
+ * The fold row's words are pinned here too (S7b-4): it's the other transcript
+ * row that moves onto package parts with this one.
  */
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { AgentConversation } from '../AgentConversation';
 import type { ThreadMessage, WorkspaceAgent } from '@/lib/workspace-api';
-import { DEFAULT_TURN_ERROR, ERROR_LABELS, askOwnerInstead } from '@/lib/turn-error-labels';
+import { DEFAULT_TURN_ERROR, ERROR_LABELS, askOwnerInstead, turnErrorText } from '@/lib/turn-error-labels';
 
 const quill: WorkspaceAgent = {
   id: 'a1',
@@ -137,6 +140,16 @@ describe('a replayed turn failure', () => {
     expect(alert).toHaveTextContent('kafka: no /opt');
   });
 
+  it('keeps the line break between our words and the detail', () => {
+    // `turnErrorText` joins the authored label and the untrusted detail with a newline, and a browser draws a newline
+    // in a text node as a space unless the text keeps its line breaks. So the break is the row's job, asked of whatever
+    // holds the words: the box around the alert today, or the text inside it once the row is on package parts.
+    renderThread([errorRow({ reason: 'dev-service-failed', detail: 'kafka: no /opt' })]);
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain(turnErrorText('dev-service-failed', 'kafka: no /opt'));
+    expect(alert.closest('[class*="whitespace-pre"]') ?? alert.querySelector('[class*="whitespace-pre"]')).not.toBeNull();
+  });
+
   it('draws the detail as TEXT, never as markup', () => {
     // Untrusted host output. It is bounded and sanitized server-side and React
     // escapes it here regardless; this is the assertion that says so out loud.
@@ -241,6 +254,19 @@ describe('a replayed turn failure', () => {
       errorRow({ id: 'turn-error:r2', reason: 'dev-service-failed' }),
     ]);
     expect(screen.getAllByRole('alert')).toHaveLength(2);
+  });
+});
+
+describe('a fold row', () => {
+  /*
+    Compaction's marker. Nothing produces one yet (`workspace-types.ts`, the
+    `fold` variant), but the renderer stays, and it's what S7b-4 moves onto
+    package parts: so its words are pinned, in the transcript where it is.
+  */
+  it('shows a fold row’s words', () => {
+    renderThread([{ kind: 'fold', id: 'f1', text: '12 earlier messages were summarised' }]);
+    const thread = screen.getByRole('region', { name: 'Conversation with Quill' });
+    expect(within(thread).getByText('12 earlier messages were summarised')).toBeInTheDocument();
   });
 });
 
