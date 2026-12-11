@@ -786,6 +786,8 @@ Every one runs `security-checklist`, and its tasks that move consent or untruste
   - a `Notice` with `tabIndex={-1}` for its failure `section`;
   - `Announcer` for the composer announcer and the read-only note's status.
   - `Announcer` carries no `data-*`, so the `composer-announcer` test id needs a wrapper or a re-pin.
+  - `DecisionParts`' `AnswerNotice` (a ringed `Notice`) is the pattern for the failure `section`; a `Text landing` or a landing `Notice` shares one `LANDING_RING`.
+  - GrantRow's buttons: `disabled={busy}`, not the package `busy` prop, was S7b-3's call for the decision buttons; decide it again here.
   - See that plan's Appendix B.
 - **The rest of the footer:**
   - the composer notes (`holdReason`, `composerNote`), the `composer-announcer` and the attachment chips row;

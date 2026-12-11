@@ -199,7 +199,7 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 
 ## S7b-1 follow-ups
 
-- **The request block doesn't say when its input box scrolls;** the task block does (`DECISION_TASK_SCROLL_NOTE`). S7b-3 decides whether `CodeBlock` grows the same note.
+- **The request block doesn't say when its input box scrolls;** the task block does (`DECISION_TASK_SCROLL_NOTE`). S7b-3 decides whether `CodeBlock` grows the same note. **S7b-3: not yet.** The note would add words to the request block, which is a change in function. It waits for a card of its own.
 - **Bidi-override and invisible characters display as-is in three `CodeBlock` surfaces** (Trojan-Source-style reordering), as before S7b-1: BundleDiffView (an untrusted share an admin approves into the org catalog), AgentFiles' plain-text file bodies, and ArtifactPreview's text (the public share page included). Tool input does not: `wireRequest` (`packages/channel-web/src/server/routes-workspace.ts`) fences it with `fenceBlock` (`packages/channel-web/src/lib/fence-line.ts`), which spells each such character as a visible `\uXXXX`, and fences the tool name with `fenceLine`, which turns them into spaces. `CodeBlock` keeps every row's diff marker, but a card should decide whether those three surfaces show these characters visibly, the bundle diff first. (Corrected in the S7b-1 review: this line first named tool input.)
 - **Markdown keeps its private fenced-code block.** Fold it into `CodeBlock` if a third shape appears.
 - **A focused bounded `CodeBlock` is a bare `pre[tabindex=0]`,** like Markdown's scroll box: no name or role announces it.
@@ -218,7 +218,7 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 
 ## S7b-2 follow-ups
 
-- MemoryUsedChip names its row landing (`role="group"`) and its Fix button from the memory value (`aria-label`). S7b-3's package landing could name the row by its text node instead.
+- MemoryUsedChip names its row landing (`role="group"`) and its Fix button from the memory value (`aria-label`). S7b-3's package landing could name the row by its text node instead. (S7b-3 shipped `Text landing` but left this landing. `MemoryCorrection` finds memory landings by `data-memory-row` across MemoryUsedChip, LearnedInChat and FactsMemory, so moving one needs a ref-based lookup first.)
 - `Disclosure` has no controlled mode, no `defaultOpen` and no kept-mounted content. LearnedInChat and TodayTaskGroup (S7b-5), and the editors (S6b), add them with their callers.
 - Below md, the summary button is 44px tall (the package's touch target), so an opened activity rail is taller on phones.
 - `hidingParts` can't see `ax-text-working`'s transparent fill. The band paints through the glyphs, so it isn't a hiding class: don't add it.
@@ -231,3 +231,24 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
   - "Thinking…" under a message in reduced motion (it never stalled long enough; it uses the same component and class as the status row, which was plain in both builds);
   - the fix appearing in "What I learned in this chat" (S7b-5's rail).
 - axe, in both builds: `label-content-name-mismatch` on the agent-switcher button. It is outside the panel and predates S7b-2.
+
+## S7b-3 follow-ups
+
+- **TASK-1321: a retry after a failed answer leaves focus on `<body>` when it succeeds.** Pre-existing on main, found in Task 8. The click arms; clearing the notice unmounts it and the stable callback ref sets `answer.current = null`. The card has it, and the row probably does too.
+- **TASK-1322: "Edit first" drops the cause of its first error.**
+- **TASK-1318: link-form `Button`.** `Button` has no link form, so DecisionRow's "Open task" stays a shadcn `Button asChild` with an `a`. The Today row says "Open task" where the thread says "Open {agent}"; settle the pair with the link form.
+- **MemoryUsedChip's landing stays** (see S7b-2 above): `MemoryCorrection` needs a ref-based lookup before `data-memory-row` can go.
+- **The request block's scroll note** (S7b-1 above) waits for a card of its own, since `CodeBlock` would add words to the block.
+- **TodayView's "Your queue" region** has no owner yet. It is S7b-4's, with the thread grants region (one composite can serve both).
+- **The Today row's body has no inset.** `ListRow`'s `below` adds none, so the body starts at the list's edge. A package inset for `below` would fix it. If the walk finds the old 660px reading width missed, the preset's `width.content` (680px) is the token.
+- **The task preview body wraps now.** The Today row's preview never overflowed before, so this is a change with no known bug behind it.
+- **The task prose box is not a Tab stop when it overflows.** The package's `useTabStopWhileScrolling` (`packages/ui/src/internal/scroll-stop.ts`, used by `CodeBlock` and `Markdown`) is the pattern. Promote a bounded prose block to the package when a second caller appears.
+- **`Announcer` carries no `data-*`.** S7b-4's `composer-announcer` test id needs the same re-pin `data-consent-said` got here, or a wrapper.
+- **`DecisionScope` and `TaskProseBox` have no composite tests of their own,** like `MemoryUsedScope`; the decision tests cover them.
+- **`theme-contrast.test.ts` still narrates `ApprovalCard`'s retired `bg-warning-soft/40` tint.** The package's contrast test now measures every pair the card paints, so a hygiene card can cut that section down to its guard.
+- The walk (30 rows) lost nothing: 19 same, 6 look-only, 5 better, 0 lost. The report is kept locally under `~/ax-ui-eval` and isn't committed.
+- The walk didn't exercise:
+  - Always Allow;
+  - "Ask for this version" (by rule);
+  - the row-level "Open task" link (neither build drew one);
+  - axe and reduced motion.

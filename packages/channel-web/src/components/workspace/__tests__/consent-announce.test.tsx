@@ -350,9 +350,9 @@ describe.each([
  *     paragraphs, so the shared region says them — in the node that was
  *     already there, which is the assertion a relocated or conditionally
  *     mounted region fails.
- *   - `DecisionRow` draws them inside shadcn's `Alert`, and only while the
+ *   - `DecisionRow` draws them inside a danger `Notice`, and only while the
  *     row is EXPANDED — collapsed, the Today default, it draws nothing. So
- *     the shared region says them there too (TASK-535), and the `Alert`s give
+ *     the shared region says them there too (TASK-535), and the `Notice`s give
  *     up their own `role="alert"` so that it stays ONE voice, expanded or
  *     collapsed.
  *
@@ -595,7 +595,7 @@ describe.each([
     // THE LOAD-BEARING ASSERTION — see the block header above.
     expect(region('open')).toBe(before);
     spokePolitely(before);
-    // ONE voice: the visible `Alert` (expanded) is not a second live region.
+    // ONE voice: the visible `Notice` (expanded) is not a second live region.
     expect(voicesSaying(STALE_REASON)).toEqual([before]);
     expect(document.activeElement).toBe(focused);
   });
@@ -676,7 +676,7 @@ describe.each([
     expect(region('receipt')).toBe(receipt);
   });
 
-  it('a row that MOUNTS stale stays quiet, and so does its Alert', () => {
+  it('a row that MOUNTS stale stays quiet, and so does its box', () => {
     /*
       An INVARIANT GUARD for the mount rule. On an expanded row it is also
       evidence for the fix: before TASK-535 the stale `Alert` mounted with

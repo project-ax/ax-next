@@ -226,7 +226,7 @@ const undoButton = () => screen.getByRole('button', { name: /Undo/ });
  */
 function visibleAlert(text: string): HTMLElement {
   /*
-    TASK-535: `DecisionRow`'s `Alert`s gave up their own `role="alert"` so the
+    TASK-535: `DecisionRow`'s danger `Notice`s gave up their own `role="alert"` so the
     shared region is the one voice, so a role query no longer finds them. What
     these cases are about is the VISIBLE box focus can land on, so ask for the
     focus destinations (`tabIndex={-1}`) that carry the sentence.
@@ -602,8 +602,8 @@ describe('DecisionRow — the Today queue (site 3)', () => {
     expect(tabsToReach(undoButton())).toBe(1);
   });
 
-  it('a resolve that did NOT land focuses the row\u2019s notice Alert', () => {
-    // `DecisionRow` renders its notice as an `Alert`, not a `<p>` as
+  it('a resolve that did NOT land focuses the row\u2019s notice box', () => {
+    // `DecisionRow` renders its notice as a danger `Notice`, not a `<p>` as
     // `ApprovalCard` does, so the ref lands on a different node and needs its
     // own case — dropping it there would otherwise pass on the card's test.
     function FailQueueHarness() {
@@ -711,9 +711,9 @@ describe('DecisionRow — the Today queue (site 3)', () => {
     ).toBeNull();
   });
 
-  it('approving into a STALE re-open focuses the row\u2019s stale Alert', () => {
+  it('approving into a STALE re-open focuses the row\u2019s stale box', () => {
     // Same answer-that-is-not-a-resolution as the in-thread card, on the queue
-    // row, where the sentence is an `Alert` rather than a paragraph.
+    // row, where the sentence is a `Notice` rather than a paragraph.
     render(
       <QueueHarness
         resolved={decisionFixture({

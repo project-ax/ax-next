@@ -153,13 +153,14 @@ export function returnFocusToConsentRegion(
  * already does), and it must survive the re-render the resolve causes. It
  * disarms when it fires, so it can never move focus twice for one click.
  *
- * A RETRY RE-FIRES on its own now: `workspace-decisions.ts` clears the notice
- * at the start of every action, so the key goes to `null` and back, and even if
- * that clear ever went away the key would still change with the answer.
+ * A RETRY after a failed answer currently LOSES focus (it lands on `<body>`
+ * when it succeeds): the click clears the notice, which unmounts the landing
+ * and nulls the ref before the receipt mounts. Known; see TASK-1321.
  *
  * `answerRef` is a CALLBACK ref, and stable across renders, because the nodes
- * it has to attach to are different element types — a `div` for the receipt, a
- * `p` for a stale reason, an `Alert` for a notice — and one object ref cannot
+ * it has to attach to are different element types — a `Text` landing for the
+ * receipt line or the question, a `Notice` for a stale reason or a notice, a
+ * `ListRow` title — and one object ref cannot
  * be handed to all of them without widening it to something no JSX site will
  * accept. Where two of them are on screen at once, the LAST in document order
  * wins the ref, so build `answerKey` in the same order of precedence.
