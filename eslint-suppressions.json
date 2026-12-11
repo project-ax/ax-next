@@ -502,13 +502,13 @@
   },
   "packages/channel-web/src/components/workspace/AgentConversation.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 6
+      "count": 3
     },
     "ax-ui/no-classname": {
-      "count": 10
+      "count": 5
     },
     "ax-ui/no-raw-elements": {
-      "count": 12
+      "count": 7
     }
   },
   "packages/channel-web/src/components/workspace/AgentFiles.tsx": {

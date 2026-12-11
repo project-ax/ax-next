@@ -28,7 +28,7 @@ import {
   type Ref,
 } from 'react';
 import { Layers, Plus, Square } from 'lucide-react';
-import { AsyncState, Composer, CustomSection, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
+import { Announcer, AsyncState, Composer, CustomSection, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { workspaceApi } from '@/lib/workspace-api';
 import { Separator } from '@/components/ui/separator';
@@ -706,9 +706,9 @@ export function AgentConversation({
         </div>
       )}
       {!readOnly && (
-        <div className="pt-3.5">
+        <Stack gap="sm">
           {attachments.length > 0 && (
-            <div className="mb-2 flex max-w-[720px] flex-wrap gap-2">
+            <Inline gap="sm" wrap>
               {attachments.map((a) => (
                 <WorkspaceAttachmentChip
                   key={a.id}
@@ -717,7 +717,7 @@ export function AgentConversation({
                   onRetry={() => retry(a.id)}
                 />
               ))}
-            </div>
+            </Inline>
           )}
           {/*
             TASK-275 — the hold reason, as real DOM text above the field: the
@@ -725,42 +725,34 @@ export function AgentConversation({
             never for `busy` (a reply on its way is not something the reader
             has to do anything about).
           */}
-          {holdReason !== null && (
-            <div className="mb-2 max-w-[720px] text-[12.5px] text-muted-foreground">
-              {holdReason}
-            </div>
-          )}
+          {holdReason !== null && <Text role="meta" wrap="words">{holdReason}</Text>}
           {/*
-            The announcer is a SEPARATE node from the cards above: one stable
+            The composer's voice: the package `Announcer`. Polite, in the DOM
+            for as long as the composer is, and changing its words in place,
+            because a region inserted WITH its words is the announcement screen
+            readers drop most often.
+
+            It is a SEPARATE node from the cards above (TASK-275): one stable
             sentence that changes only when the answer to "is something
-            waiting" changes, and deliberately outside any ticking counter (a
-            settled receipt's `Undo | Ns` re-renders once a second, which would
-            bury the sentence that mattered).
-          */}
-          {/*
-            `data-testid` because this surface renders more than one
-            `role="status"` node, so an unscoped `getByRole('status')` can
-            match the wrong one.
-          */}
-          {/*
+            waiting" changes, and outside any ticking counter (a settled
+            receipt's `Undo | Ns` re-renders once a second, which would bury
+            the sentence that mattered).
+
             TASK-688 — the same node says "Stopping." while a Stop is on its way
             and "Stopped." once the note is in the thread, rather than the note
-            carrying a live role of its own: a region inserted WITH its text is
-            the announcement screen readers drop most often, and this one has
-            been in the DOM the whole time.
+            carrying a live role of its own.
+
+            No test id: this surface renders other `status` nodes (each approval
+            card's, an attachment chip's line), so tests find this one with
+            `composerAnnouncer()`.
           */}
-          <span
-            data-testid="composer-announcer"
-            className="sr-only"
-            role="status"
-            aria-live="polite"
-          >
+          <Announcer>
             {stopping
               ? 'Stopping.'
               : held
                 ? 'Your agent is waiting for your approval.'
                 : (attachBlock ?? (stoppedShown ? 'Stopped.' : ''))}
-          </span>
+          </Announcer>
           <Composer
             spacious={welcome}
             label={`Message ${agent.name}`}
@@ -787,16 +779,16 @@ export function AgentConversation({
             stopping={stopping}
           />
           {composerNote !== undefined && (
-            <p id={composerNoteId} className="mt-2 text-[12.5px] text-muted-foreground">
+            <Text role="meta" wrap="words" id={composerNoteId}>
               {composerNote}
-            </p>
+            </Text>
           )}
           {/*
             No suggestion chips. They were authored prose in the prototype and
             the wire never carried them — a chip that puts words in the user's
             mouth is only worth it when something real proposes them.
           */}
-        </div>
+        </Stack>
       )}
     </Stack>
   );
