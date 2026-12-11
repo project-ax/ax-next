@@ -41,8 +41,9 @@ import {
   FileText,
   Folder,
 } from 'lucide-react';
-import { AsyncState, Button as AxButton, CodeBlock, EmptyState, Inline, Markdown, NavItem, NavSection, Notice, Stack, Text, StatusBadge } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, CodeBlock, CustomSection, EmptyState, Inline, Markdown, NavItem, NavSection, Notice, Stack, Text, StatusBadge } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
+import { FolderCrumb } from '@/composites/FolderCrumb';
 import { DOWNLOAD_STARTED_NOTE, useFileDownload } from '@/lib/file-download';
 import { useIsCompact } from '@/lib/use-compact';
 import { parentDirOf, useAgentUserFiles, type UserFileBody } from '@/lib/user-files';
@@ -277,10 +278,10 @@ export function AgentFiles({
                     </Text>
                   ) : (
                     <Inline key={c.path} gap="xs">
-                      <AxButton intent="quiet" size="sm" onClick={() => durable.openDir(c.path)}>
-                        {c.label}
-                      </AxButton>
-                      <ChevronRight aria-hidden="true" />
+                      <CustomSection reason="An ancestor folder name is agent-written and unbounded; the package Button never wraps or shrinks, so a long one ran off the panel.">
+                        <FolderCrumb label={c.label} onOpen={() => durable.openDir(c.path)} />
+                      </CustomSection>
+                      <ChevronRight size={13} aria-hidden="true" />
                     </Inline>
                   ),
                 )}
