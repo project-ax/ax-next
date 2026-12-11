@@ -53,6 +53,7 @@ import {
   grantTitle,
 } from '@/lib/grant-copy';
 import { connectorAccessCopy } from '@/lib/connector-access-copy';
+import { humanizeId, humanizeSlotLabel } from '@/lib/humanize';
 import { toast } from '@project-ax/ui';
 import type { PermissionRequest } from '@/server/types';
 import type { GrantResume } from '@/lib/workspace-resume';
@@ -172,6 +173,23 @@ const scopeOf = (request: PermissionRequest): HTMLElement => screen.getByTestId(
 /** The names of the buttons in a scope, in document order. */
 const buttonNames = (scope: HTMLElement): Array<string | null> =>
   within(scope).getAllByRole('button').map((b) => b.textContent);
+
+/**
+ * Every attribute in the row (its `li` and everything inside it) whose value holds `text`, as `tag[name]`.
+ *
+ * Not `data-testid`. The row's `grant-<key>` handle holds the host, because a host grant's key is `host:<host>` (and a
+ * skill grant's holds the skill id). It is test plumbing that nothing shows and assistive tech never reads, and the tests
+ * that find a row need it whole.
+ */
+function attributesHolding(li: Element, text: string): string[] {
+  const found: string[] = [];
+  for (const el of [li, ...Array.from(li.querySelectorAll('*'))]) {
+    for (const attr of Array.from(el.attributes)) {
+      if (attr.name !== 'data-testid' && attr.value.includes(text)) found.push(`${el.tagName.toLowerCase()}[${attr.name}]`);
+    }
+  }
+  return found;
+}
 
 describe('a payload the guard lets through but the row must survive', () => {
   /*
@@ -1080,6 +1098,41 @@ describe('S7b-4: each arm keeps its order, gating and busy state', () => {
       ]);
     });
 
+    test('a key the skill already has reads its name, then "you already saved", in its slot’s place', () => {
+      /*
+        The skill's OWN saved key: no account and no service, so it says "you already saved", where `fullSkillReq`'s
+        saved key is a connector's and says "already set up". A key to type comes before it and a connector key after
+        it, so this also holds the slots in the order the grant lists them.
+      */
+      const ownKeyReq: PermissionRequest = {
+        ...skillReq,
+        slots: [
+          { slot: 'client_id', kind: 'api-key' },
+          { slot: 'api_key', kind: 'api-key', haveExisting: true },
+          { slot: 'linear_token', kind: 'api-key', service: 'linear' },
+        ],
+      };
+      row(ownKeyReq);
+      const scope = scopeOf(ownKeyReq);
+      expectDocumentOrder([
+        screen.getByText(grantTitle(ownKeyReq)),
+        screen.getByText('File and read Linear issues'),
+        screen.getByText(REACH_LEAD_IN),
+        within(scope).getByText('api.linear.app'),
+        screen.getByLabelText('Client ID'),
+        // The saved key's name, then the sentence about it.
+        within(scope).getByText('API key'),
+        screen.getByText('Using the API key you already saved.'),
+        screen.getByText(connectorSetupHint('linear')),
+        screen.getByTestId('connector-access-notice'),
+        screen.getByText(GRANT_REASSURANCE),
+        screen.getByRole('button', { name: GRANT_CONNECT_LABEL }),
+        screen.getByRole('button', { name: GRANT_REJECT_LABEL }),
+        screen.getByText(SLOT_HINT),
+        screen.getByText(GRANT_REJECT_HINT),
+      ]);
+    });
+
     test('a failed Connect says so between the reassurance and Connect', async () => {
       vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 500 }));
       row(fullSkillReq);
@@ -1294,9 +1347,10 @@ describe('S7b-4: the key field, and text the row did not write', () => {
     The host, the skill's description and its reach hosts are chosen by the model, and the account and the connector
     service come off the wire. Each payload is the shape of one way text turns into something else: HTML that builds
     an element, a markdown link that builds an `href`, markdown emphasis that builds a `strong`. The row must show the
-    host and the description as given, build nothing from any of them, and put none of them where a browser loads
-    or names something. (Not `title` yet: the host badges copy their text into it today, and the move takes them
-    off. That pin comes with the move.)
+    host, the description and the reach hosts as given, and the account and the service as the words it makes of them,
+    build nothing from any of them, and put none of them where a browser loads or names something. Since the move took
+    the badges off, that means no attribute at all, `title` included: the skill grant's pin is below, and the host
+    arm's is in "the host arm on package parts".
   */
   const PAYLOADS = ['<img src=x onerror=alert(1)>', '[x](javascript:alert(1))', '**b**'] as const;
 
@@ -1320,7 +1374,7 @@ describe('S7b-4: the key field, and text the row did not write', () => {
     expectInert(li, payload);
     // The host, drawn whole as its own words (and in the question above it).
     expect(within(li).getAllByText(payload)).toHaveLength(1);
-    expect(li.textContent).toContain(`Allow access to ${payload}?`);
+    expect(li.textContent).toContain(grantTitle(request));
   });
 
   test.each(PAYLOADS)('%s in every field of a skill grant stays text', (payload) => {
@@ -1341,6 +1395,13 @@ describe('S7b-4: the key field, and text the row did not write', () => {
     // The description and the reach host, each drawn whole as its own words. The account and the connector service
     // are turned into words (`humanizeId`), so they can't show as given.
     expect(within(li).getAllByText(payload)).toHaveLength(2);
+    // Those words still show, as text: the account names the key the agent already has, the sentence after it says
+    // which key that is, and the service is named in the hint about adding it.
+    expect(within(li).getByText(humanizeId(payload))).toBeInTheDocument();
+    expect(within(li).getByText(`Using the ${humanizeSlotLabel('webhook_secret', payload)} that’s already set up.`)).toBeInTheDocument();
+    expect(within(li).getByText(connectorSetupHint(payload))).toBeInTheDocument();
+    // And none of it is in an attribute, `title` included.
+    expect(attributesHolding(li, payload)).toEqual([]);
   });
 
   test('the packages line says that something is downloaded, never what', () => {
@@ -1362,22 +1423,6 @@ describe('S7b-4: the key field, and text the row did not write', () => {
   the landing itself, and it is still the row's one alert.
 */
 describe('S7b-4: the host arm on package parts', () => {
-  /**
-   * Every attribute in the row (its `li` and everything inside it) whose value holds `text`, as `tag[name]`.
-   *
-   * Not `data-testid`. The row's `grant-<key>` handle holds the host, because a host grant's key is `host:<host>`. It is
-   * test plumbing that nothing shows and assistive tech never reads, and the tests that find a row need it whole.
-   */
-  function attributesHolding(li: Element, text: string): string[] {
-    const found: string[] = [];
-    for (const el of [li, ...Array.from(li.querySelectorAll('*'))]) {
-      for (const attr of Array.from(el.attributes)) {
-        if (attr.name !== 'data-testid' && attr.value.includes(text)) found.push(`${el.tagName.toLowerCase()}[${attr.name}]`);
-      }
-    }
-    return found;
-  }
-
   /** The host the fixtures ask about, then the three hostile shapes the text pins above use. */
   const HOSTS = ['example.org', '<img src=x onerror=alert(1)>', '[x](javascript:alert(1))', '**b**'] as const;
 
@@ -1437,7 +1482,137 @@ describe('S7b-4: the host arm on package parts', () => {
     const landing = await waitFor(() => grantLanding(grantKey(request)));
     // Focus lands on the words that say what went wrong, not on a box around them.
     expect(landing.getAttribute('role')).toBe('alert');
-    expect(screen.getAllByRole('alert')).toEqual([landing]);
+    // The same node, not one that looks like it: `toEqual` would compare the two structurally.
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toBe(landing);
     expect(landing).toHaveTextContent(HTTP_SERVER_ERROR);
+  });
+});
+
+/*
+  S7b-4 moves the skill arm onto package parts, and one thing in it changes on purpose. The reach hosts and the saved
+  account were `StatusBadge`s, like the host arm's host: one line, a long name cut off with an ellipsis, and the whole
+  name copied into `title`. The hosts are what the skill will reach and the account is whose key it will use, so the end
+  of a long one is the part that matters. The hosts become code and the account becomes text: whole, wrapping, and in no
+  attribute.
+*/
+describe('S7b-4: the skill arm on package parts', () => {
+  /** Every element in the row that has a `title`, as `tag[title="…"]`: a badge copies its words there. */
+  function titlesIn(li: Element): string[] {
+    return Array.from(li.querySelectorAll('[title]'), (el) => `${el.tagName.toLowerCase()}[title="${el.getAttribute('title')}"]`);
+  }
+
+  /** `el`, then each of its ancestors below `stop`. */
+  function upTo(el: Element, stop: Element): Element[] {
+    const chain: Element[] = [];
+    for (let node: Element | null = el; node !== null && node !== stop; node = node.parentElement) chain.push(node);
+    return chain;
+  }
+
+  test('puts no text of the grant in a title', () => {
+    row(fullSkillReq);
+    expect(titlesIn(scopeOf(fullSkillReq).closest('li')!)).toEqual([]);
+  });
+
+  test('puts nothing it was handed in any attribute, the words it makes of them included', () => {
+    /*
+      One marker word in every field the row is handed: the skill id, the description, a reach host, the slot ids, a
+      saved key's account, a connector's service and a package. Some fields show as given, and some are turned into
+      words first ("account-quokka" reads "Account quokka"), so the check looks for the marker in either case, not for
+      each field as given. The raw-payload pins above can't see the second kind.
+    */
+    const request: PermissionRequest = {
+      kind: 'skill', skillId: 'skill-quokka', description: 'Reads quokka issues', hosts: ['api.quokka.example'],
+      slots: [
+        { slot: 'slot_quokka', kind: 'api-key' },
+        { slot: 'saved_quokka', kind: 'api-key', haveExisting: true },
+        { slot: 'webhook_secret', kind: 'api-key', haveExisting: true, account: 'account-quokka' },
+        { slot: 'token', kind: 'api-key', service: 'service-quokka' },
+      ],
+      packages: { npm: ['quokka-pad'], pypi: [] },
+    };
+    row(request);
+    const li = scopeOf(request).closest('li')!;
+
+    // Each field is on screen, so the check below can't pass by drawing nothing.
+    for (const words of [
+      'Connect Skill quokka',
+      'Reads quokka issues',
+      'api.quokka.example',
+      'Slot quokka',
+      'Using the Saved quokka you already saved.',
+      'Account quokka',
+      'Add Service quokka to this agent',
+    ]) {
+      expect(li.textContent).toContain(words);
+    }
+    expect([...attributesHolding(li, 'quokka'), ...attributesHolding(li, 'Quokka')]).toEqual([]);
+  });
+
+  test('shows each reach host whole, as code', () => {
+    if (fullSkillReq.kind !== 'skill') throw new Error('fullSkillReq is a skill grant');
+    row(fullSkillReq);
+    const scope = scopeOf(fullSkillReq);
+
+    for (const host of fullSkillReq.hosts) {
+      const code = within(scope).getByText(host);
+      expect(code.tagName).toBe('CODE');
+      expect(code.textContent).toBe(host);
+      // A name that has to be read exactly: page translation must not rewrite it.
+      expect(code).toHaveAttribute('translate', 'no');
+    }
+  });
+
+  test('lets long third-party names wrap inside the row, and cuts them nowhere', () => {
+    /*
+      Every name a skill grant shows can be one unbroken run: the skill id, the description and the reach hosts come
+      from the model, and the account, the key's slot id and the connector's service come off the wire. On a 390px
+      phone each has to wrap inside the row rather than push the row and the page wider, or end in an ellipsis. jsdom
+      lays nothing out, so this pins what the wrap depends on, as the host arm's pin does: the box breaks a long token
+      (the box itself or a box around it inside the row, since the break is inherited), no flex row between it and the
+      row holds it at the token's full width (`rowItemsThatWontShrink`), and nothing on the way keeps it to one line.
+    */
+    const run = (c: string): string => c.repeat(120);
+    const host = `${'h'.repeat(116)}.dev`;
+    const request: PermissionRequest = {
+      kind: 'skill', skillId: run('n'), description: run('d'), hosts: [host, 'uploads.linear.app'],
+      slots: [
+        { slot: run('k'), kind: 'api-key' },
+        { slot: 'webhook_secret', kind: 'api-key', haveExisting: true, account: run('a') },
+        { slot: 'linear_token', kind: 'api-key', service: run('s') },
+      ],
+    };
+    row(request);
+    const scope = scopeOf(request);
+    const li = scope.closest('li')!;
+
+    const names: Array<[string, HTMLElement]> = [
+      ['the title', within(li).getByText(grantTitle(request))],
+      ['the description', within(scope).getByText(run('d'))],
+      ['the reach host', within(scope).getByText(host)],
+      // The field's label: the words are in the label's `bdi`.
+      ['the key field label', within(scope).getByText(humanizeSlotLabel(run('k')))],
+      ['the saved account', within(scope).getByText(humanizeId(run('a')))],
+      ['the sentence about its key', within(scope).getByText(`Using the ${humanizeSlotLabel('webhook_secret', run('a'))} that’s already set up.`)],
+      // The words are the Notice's body.
+      ['the connector hint', within(scope).getByText(connectorSetupHint(run('s')))],
+    ];
+    const tag = (node: Element): string => `<${node.tagName.toLowerCase()}>`;
+    const breaks = (node: Element): boolean =>
+      node.classList.contains('ax-break-words') || node.classList.contains('ax-break-anywhere');
+    const oneLine = (c: string): boolean =>
+      ['ax-truncate', 'truncate', 'ax-whitespace-nowrap', 'whitespace-nowrap'].includes(c) || /^(ax-)?line-clamp/.test(c);
+    // Every problem, for every name, so a failure lists them all.
+    const problems: string[] = [];
+    for (const [name, el] of names) {
+      const chain = upTo(el, li);
+      for (const held of rowItemsThatWontShrink(el, li)) problems.push(`${name}: a row holds ${tag(held)} at full width`);
+      if (!chain.some(breaks)) problems.push(`${name}: nothing breaks a long token`);
+      for (const node of chain) {
+        for (const c of Array.from(node.classList).filter(oneLine)) problems.push(`${name}: ${tag(node)}.${c} keeps it to one line`);
+      }
+    }
+    expect(problems).toEqual([]);
   });
 });
