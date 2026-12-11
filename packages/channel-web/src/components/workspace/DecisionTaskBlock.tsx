@@ -162,7 +162,7 @@ export function DecisionTaskBlock({ task, agentName }: { task: DecisionTask; age
   }
   if (task.checksIn !== null) items.push({ label: DECISION_TASK_CHECKS_IN_LABEL, value: task.checksIn });
   return (
-    <CustomSection reason="No package part carries data attributes: tests find this decision part, and read its status, by them.">
+    <CustomSection reason="No package part carries data attributes: tests find this decision part by its test id.">
       <DecisionScope testId="decision-task">
         <InsetBlock>
           <Text role="meta">{task.action === 'start' ? DECISION_TASK_HEADING_START : DECISION_TASK_HEADING_CHANGE}</Text>

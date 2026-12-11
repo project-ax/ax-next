@@ -27,7 +27,7 @@ export const DECISION_REQUEST_PROVENANCE =
 
 export function DecisionRequestBlock({ request }: { request: NonNullable<Decision['request']> }) {
   return (
-    <CustomSection reason="No package part carries data attributes: tests find this decision part, and read its status, by them.">
+    <CustomSection reason="No package part carries data attributes: tests find this decision part by its test id.">
       <DecisionScope testId="decision-request">
         <InsetBlock>
           <Stack gap="sm">

@@ -17,6 +17,8 @@
  * it goes ahead only if a later run makes the identical call. Both renderers say exactly that, and
  * neither of them says "Sent".
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import axPreset from '@project-ax/ui/tailwind-preset';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -716,12 +718,15 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
     });
 
     it('counts its lines from the cap it borrows: the composer token, read from the preset', () => {
-      // TaskProseBox borrows the composer's height cap. Retune that token and this count goes stale silently,
-      // so read the token: its pixel bound over a 22px body line is the number of lines the box shows.
+      // TaskProseBox borrows the composer's height cap and draws body text. Retune either and this count goes stale
+      // silently, so read both: the cap's pixel bound over the body line height is the number of lines the box shows.
       const maxHeight = (axPreset.theme?.extend?.maxHeight ?? {}) as Record<string, string>;
       const px = /(\d+)px/.exec(maxHeight.composer ?? '')?.[1];
       expect(px, 'the composer cap has a pixel bound').toBeDefined();
-      expect(Math.floor(Number(px) / 22)).toBe(DECISION_TASK_VISIBLE_LINES);
+      const themeCss = readFileSync(join(__dirname, '..', '..', '..', '..', '..', 'ui', 'theme.css'), 'utf8');
+      const line = /--ax-text-body-line:\s*(\d+)px/.exec(themeCss)?.[1];
+      expect(line, 'the body line height is set in px').toBeDefined();
+      expect(Math.floor(Number(px) / Number(line))).toBe(DECISION_TASK_VISIBLE_LINES);
     });
 
     it('under each tall field, as muted text, for line breaks and for one long line', () => {
