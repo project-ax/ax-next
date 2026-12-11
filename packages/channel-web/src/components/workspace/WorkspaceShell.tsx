@@ -1105,7 +1105,7 @@ function Inner({
             mounted AgentView, never a sibling of it. Same element, same
             position, same key: React keeps the instance across the switch,
             so the conversation on screen (and a reply still streaming into
-            it) is exactly where "Back to chat" left it.
+            it) is exactly where "Back to {agent}" left it.
           */
           settingsSection={route.kind === 'agent-settings' ? route.section : null}
           onSettingsSection={(section) =>

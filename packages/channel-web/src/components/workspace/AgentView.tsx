@@ -926,9 +926,9 @@ export function AgentView({
     same wait-and-yield as the first step (`focusFirstWhenReady`), since the
     conversation may paint a frame after `detail` does.
 
-    If the read FAILS instead, the error pane replaces the loading one and
-    focus falls to `<body>` — where it was before TASK-539 on every slow
-    create, and where TASK-533 already accepted a failed read leaves it.
+    If the read FAILS instead, the error pane replaces the loading one, and
+    the load-error effect below moves focus to that page's title (its `h1`),
+    once per failure.
   */
   const loadingPaneHeldFocus = useRef(false);
   const hasDetail = detail !== null;
@@ -1686,7 +1686,9 @@ export function AgentView({
       The prose, then exactly one way out — and WHICH way out is the point.
 
       This page replaces the WHOLE pane, header and Back button included, so
-      whatever control it offers is the only one on screen. It used to offer
+      whatever control it offers is the only way out of the pane (below `md`
+      the header's menu button is there too, but it opens the navigation; it
+      does not leave this agent or retry the read). It used to offer
       "Try again" unconditionally over a sentence that said the agent "may have
       been removed": it knew a 404 was possible and still handed the reader a
       button that a 404 makes useless. So `gone` loses the retry (TASK-290's

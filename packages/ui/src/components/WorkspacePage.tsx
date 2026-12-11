@@ -13,8 +13,8 @@ export interface WorkspacePageProps extends PageHeaderProps {
   /** A side column beside the whole frame (header to footer). The caller leaves it out where it shows the panel some
    *  other way (a sheet below `lg`). */
   aside?: WorkspaceAside | undefined;
-  /** `compact`: a one-line header bar (the agent view). No description (it is not rendered); the title truncates on
-   *  one line with its full text in `title`. */
+  /** `compact`: a one-line header bar (the agent view). No description and no `back` (neither is rendered); the
+   *  title truncates on one line with its full text in `title`. */
   density?: 'default' | 'compact' | undefined;
   children: ReactNode;
 }
@@ -22,9 +22,10 @@ export interface WorkspacePageProps extends PageHeaderProps {
 export type { WorkspaceAside };
 
 /**
- * A working surface: Today, a task check-in. The header (the page's only h1), `top` and `footer` stay put; only the body
- * between them scrolls, or, with `body="fill"`, hands scrolling to its child. Flipping `body` or `compact` changes only
- * classes, so a half-typed message or a streaming reply survives. Never renders inside another page.
+ * A working surface: Today, a task check-in, the agent view. The header (the page's only h1), `top` and `footer` stay
+ * put; only the body between them scrolls, or, with `body="fill"`, hands scrolling to its child. Flipping `body`,
+ * `aside`, `density` or the shell's `compact` changes only classes and optional slots in fixed positions, so a
+ * half-typed message or a streaming reply survives. Never renders inside another page.
  */
 export function WorkspacePage({ body = 'scroll', top, footer, ...props }: WorkspacePageProps) {
   return <WorkspaceFrame body={body} top={top} footer={footer} {...props} />;

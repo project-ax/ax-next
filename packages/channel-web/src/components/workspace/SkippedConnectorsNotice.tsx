@@ -6,8 +6,8 @@
  * rest. The reply simply won't use it, so the chat says so, once, above the
  * thread, with the one click that fixes it.
  *
- * NOT a failure, so none of the turn-error strip's register: the default
- * (non-destructive) `Alert`, and `role="note"` rather than shadcn's hard-coded
+ * NOT a failure, so none of the turn-error strip's register: the package
+ * `Notice` at `tone="info"`, which is a polite `role="status"`, never
  * `role="alert"` — nothing went wrong and nothing needs an assertive
  * announcement, the same call `AgentConversation` makes for "you stopped this
  * reply". It never blocks sending; the composer is a sibling this component
@@ -27,7 +27,7 @@
  * an operator), and a notice that was showing comes down rather than going
  * stale. The Connectors tab is where a read failure is told properly.
  *
- * DISMISSAL is remembered, in this component's state, for the SET of connectors
+ * DISMISSAL is remembered, in `useSkippedConnectors`' state, for the SET of connectors
  * it was dismissed over. A different set — one more connector becoming
  * unsigned, or the same one lapsing again after a sign-in — is news, so the
  * notice returns. Nothing is persisted: reloading the page asks again.
