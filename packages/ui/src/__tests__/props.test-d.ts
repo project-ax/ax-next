@@ -915,7 +915,7 @@ describe('field props', () => {
     const an4: P = { interrupt: 'assertive', children: 'w' };
     // @ts-expect-error no role or politeness knob: interrupt is the one choice
     const an5: P = { role: 'log', children: 'w' };
-    // @ts-expect-error no attribute passthrough: a test finds the region by its role or its politeness
+    // @ts-expect-error no data-* prop in object form (JSX compiles hyphenated attributes, and the component drops them): a test finds the region by its role or its politeness
     const an6: P = { 'data-consent-said': 'receipt', children: 'w' };
     const anOk: P[] = [{ interrupt: true, children: 'w' }, { children: 'w' }, { children: '' }, {}, { interrupt: false }];
     void [an1, an2, an3, an4, an5, an6, anOk];

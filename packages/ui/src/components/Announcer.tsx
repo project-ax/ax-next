@@ -1,7 +1,11 @@
 import type { ReactElement } from 'react';
 
 export interface AnnouncerProps {
-  /** Interrupt the reader (role=alert, aria-live=assertive): only for the answer to something the person just did. Default: wait for a pause (role=status, aria-live=polite). */
+  /**
+   * Interrupt the reader (role=alert, aria-live=assertive): only for the answer to something the person just did.
+   * Default: wait for a pause (role=status, aria-live=polite). Choose it once per region: a mounted region whose role
+   * changes isn't reliably announced, so a caller that needs both voices renders two Announcers.
+   */
   interrupt?: boolean;
   /** The words, as one text node. Only a change is announced: mount it empty, keep it mounted, and change its words. */
   children?: string;
