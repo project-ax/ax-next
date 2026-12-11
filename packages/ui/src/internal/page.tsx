@@ -146,8 +146,8 @@ export interface WorkspaceFrameProps extends PageHeaderProps {
 // content (a long code line), pushing the header's controls and the footer's right edge off a phone screen.
 const WORKSPACE = 'ax-flex ax-flex-1 ax-min-h-none ax-min-w-none';
 const WORKSPACE_COLUMN = 'ax-flex ax-flex-1 ax-flex-col ax-min-h-none ax-min-w-none';
-// A bounded flex column with a start border that never shrinks; its content scrolls itself.
-const ASIDE = 'ax-flex ax-flex-col ax-min-h-none ax-shrink-0 ax-overflow-hidden ax-box-border ax-border-0 ax-border-s ax-border-solid ax-border-line-border';
+// A bounded flex column with a left border (border-l, as the vertical Divider) that never shrinks; its content scrolls itself.
+const ASIDE = 'ax-flex ax-flex-col ax-min-h-none ax-shrink-0 ax-overflow-hidden ax-box-border ax-border-0 ax-border-l ax-border-solid ax-border-line-border';
 const ASIDE_WIDTH = { default: 'ax-w-narrow', wide: 'ax-w-1/2 ax-min-w-form' } as const;
 // The padded `wide` column. Padded inside the column, as Thread's column is, so on desktop the header lines up with a
 // `fill` body's thread; Thread takes the same gutter from ShellContext, so they line up compact too.
