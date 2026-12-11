@@ -4,7 +4,7 @@ const add = (tags, text) => {
 };
 add('div|section|article|header', 'Stack / Inline / Section / AppShell');
 add('aside', 'Sidebar');
-add('main', 'AppShell, or FocusPage / BasePage for a page with no shell');
+add('main', 'AppShell (or FocusPage / BasePage for a page with no shell)');
 add('footer', 'Sidebar (its footer slot)');
 add('nav', 'Sidebar / NavSection');
 add('span|p', 'Text');
