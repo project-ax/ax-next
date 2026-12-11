@@ -4,11 +4,12 @@ const add = (tags, text) => {
 };
 add('div|section|article|header', 'Stack / Inline / Section / AppShell');
 add('aside', 'Sidebar');
-add('main', 'AppShell');
+add('main', 'AppShell (or FocusPage / BasePage for a page with no shell)');
 add('footer', 'Sidebar (its footer slot)');
 add('nav', 'Sidebar / NavSection');
 add('span|p', 'Text');
-add('h1|h2|h3|h4|h5|h6', 'PageHeader / Section / Heading');
+add('h2|h3|h4|h5|h6', 'Section / Heading');
+add('h1', "a page type's title (ListPage, SettingsPage, DetailPage, WorkspacePage, FocusPage or BasePage)");
 add('ul|ol|li', 'List / ListRow');
 add('dl|dt|dd', 'KeyValueList');
 add('time', 'Timestamp');

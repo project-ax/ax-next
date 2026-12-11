@@ -22,6 +22,7 @@
  * of lie.
  */
 import { useEffect, useState } from 'react';
+import { FocusPage } from '@project-ax/ui';
 import { BrandMark } from './BrandMark';
 
 /** How long a boot wait may run before we admit something may be wrong. */
@@ -46,17 +47,10 @@ export function BootScreen({
   }, [slowHintAfterMs]);
 
   return (
-    <div
-      className="flex flex-col items-center justify-center gap-3 min-h-screen p-6 text-center"
-      data-testid="boot-screen"
-    >
-      <BrandMark size="xl" />
-      <p className="text-[13px] tracking-[-0.005em] text-muted-foreground">{message}</p>
-      {slow && (
-        <p className="text-[12.5px] text-muted-foreground/80 max-w-[280px]">
-          {BOOT_SLOW_HINT}
-        </p>
-      )}
-    </div>
+    <FocusPage
+      brand={<BrandMark size="xl" />}
+      title={message}
+      description={slow ? BOOT_SLOW_HINT : undefined}
+    />
   );
 }

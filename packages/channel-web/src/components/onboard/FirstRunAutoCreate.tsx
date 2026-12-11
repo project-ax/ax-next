@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button as AxButton, Inline, Notice, Stack, Text } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { Button, Inline, Notice, Stack, Text } from '@project-ax/ui';
 import { SetupShell } from '../setup/SetupShell';
 import {
   autoCreateBareAgent,
@@ -267,11 +266,11 @@ export function FirstRunAutoCreate({
             </Text>
           )}
           <Inline gap="sm" justify="end">
-            <AxButton busy={discarding} onClick={isAdd ? () => void cancel() : onBack}>
+            <Button busy={discarding} onClick={isAdd ? () => void cancel() : onBack}>
               {isAdd ? 'Cancel' : 'Change name'}
-            </AxButton>
+            </Button>
             <Button
-              type="button"
+              intent="primary"
               disabled={discarding}
               onClick={() => {
                 ran.current = false;
@@ -296,9 +295,9 @@ export function FirstRunAutoCreate({
           "taking longer than usual" here: spawning a fresh agent honestly takes
           a while, this step already has its own error state with a Try again,
           and crying wolf on a job that is working is its own kind of lie. */}
-      <div className="flex items-center justify-center py-6 text-[13px] text-muted-foreground">
-        Bringing your agent online…
-      </div>
+      <Stack align="center">
+        <Text role="meta">Bringing your agent online…</Text>
+      </Stack>
     </SetupShell>
   );
 }
