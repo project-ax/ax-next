@@ -41,6 +41,7 @@ import {
   DECISION_STALE_SUMMARY,
   DECISION_TOOL_ERROR,
   DECISION_TOOL_ERROR_NOTE,
+  DECISION_UNDO_TOO_LATE,
   decisionProvenance,
 } from '../decision-copy';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
@@ -1249,6 +1250,51 @@ describe('S7b-3 — each renderer keeps its order', () => {
       DECISION_NOTHING_YET,
       'Open task',
       'Open Scheduler',
+    ]);
+  });
+
+  it('each receipt keeps its order: the card reads line, Undo, note, notice; the row reads line, note, Undo, notice', () => {
+    // A deferred action inside its undo window, so the receipt has a note and Undo, and a refused undo's notice. The
+    // note says "Undo" too, so the button is found by its own "Undo · ".
+    const answered = resolvedFixture('executed', {
+      irreversible: true,
+      pendingUntil: new Date(Date.now() + 10_000).toISOString(),
+    });
+    const { unmount } = render(
+      <ApprovalCard
+        decision={answered}
+        notice={DECISION_UNDO_TOO_LATE}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={vi.fn()}
+      />,
+    );
+    expectInOrder(screen.getByTestId('approval-d-marcus').textContent ?? '', [
+      DECISION_GOING_OUT,
+      'Undo · ',
+      DECISION_GOING_OUT_NOTE,
+      DECISION_UNDO_TOO_LATE,
+    ]);
+    unmount();
+
+    render(
+      <DecisionRow
+        decision={answered}
+        agent={agent}
+        expanded
+        onToggle={vi.fn()}
+        onOpenAgent={vi.fn()}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={vi.fn()}
+        notice={DECISION_UNDO_TOO_LATE}
+      />,
+    );
+    expectInOrder(rowOf('d-marcus').textContent ?? '', [
+      DECISION_GOING_OUT,
+      DECISION_GOING_OUT_NOTE,
+      'Undo · ',
+      DECISION_UNDO_TOO_LATE,
     ]);
   });
 

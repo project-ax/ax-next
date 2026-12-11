@@ -146,6 +146,39 @@ describe('ApprovalCard — what each control does', () => {
     expect(onApprove).toHaveBeenCalledTimes(0);
     expect(onDismiss).toHaveBeenCalledTimes(0);
   });
+
+  it('a click in flight disables Edit first and Undo too, and says it is working', () => {
+    // The two controls the test above can't reach: "Edit first" needs a host preview and an edit handler, and Undo is on
+    // the receipt. While a click is in flight neither may do anything, as with every other control.
+    const onUndo = vi.fn();
+    const d = decisionFixture({ preview: { meta: '', body: 'Moving our 1:1 to Thursday 9:30.' } });
+    const { unmount } = render(
+      <ApprovalCard
+        decision={d}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={onUndo}
+        onEdit={vi.fn(async () => {})}
+        busy
+      />,
+    );
+    const buttons = screen.getAllByRole('button');
+    expect(buttons.map((b) => b.textContent)).toEqual([d.primaryLabel, 'Edit first', d.ghostLabel]);
+    for (const button of buttons) expect(button).toBeDisabled();
+    screen.getByRole('button', { name: 'Edit first' }).click();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // What a screen reader hears from the card while it waits.
+    expect(screen.getByText('Working on it…')).toBeInTheDocument();
+    unmount();
+
+    render(
+      <ApprovalCard decision={resolvedFixture('executed')} onApprove={vi.fn()} onDismiss={vi.fn()} onUndo={onUndo} busy />,
+    );
+    const undo = screen.getByRole('button', { name: /Undo/ });
+    expect(undo).toBeDisabled();
+    undo.click();
+    expect(onUndo).not.toHaveBeenCalled();
+  });
 });
 
 /*
