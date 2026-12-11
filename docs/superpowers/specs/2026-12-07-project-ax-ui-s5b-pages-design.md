@@ -164,6 +164,9 @@ Changes from the spec's mapping, all my calls:
   not a `FocusPage`.
 - **`FocusPage`'s `brand` is a slot.** channel-web passes its `BrandMark` (operator branding lives there); a package
   `Brand` waits until something else needs it.
+- **`FocusPage` renders its own centred title block (a level-1 `Heading`), not `PageHeader`;** its `title` takes inline
+  markup for Apps approve's per-name `<bdi>`.
+- **`BasePage` takes only `title`, `description` and `primaryAction`.**
 
 Widths change for some pages (admin pages 760 → 900 or 680; agent settings sections 720 → 680; Task 1000 → 900).
 That is look, not function, and accepted.
@@ -205,9 +208,9 @@ Three PRs, in order, never stacked; each ships its components with their first c
    - **S5b-2a:** `DetailPage`, `WorkspacePage` (`body`, `top`, `footer`), and `PageHeader` `status`, link `back` and
      `backRef`. Today (its double `h1` goes), Task and Task check-in. Deletes `WorkspaceHeader`.
    - **S5b-2b:** `SettingsPage nav`, `WorkspacePage aside`, `density="compact"`. The agent view (chat, files, rail panel
-     titles, load error) and Agent settings, with Connector details as a `Section`. Bans `header`.
+     titles, load error) and Agent settings, with Connector details as a `Section`. Bans `header`, and `h1` if S5b-3 has not (it merges first and its sites are not all gone).
 3. **S5b-3 — full-screen pages.** `FocusPage`, `BasePage`. Login (gains an `h1`), setup, onboarding, boot, the
-   workspace load error, Apps approve, the shared artifact page. Bans `h1`.
+   workspace load error, Apps approve, the shared artifact page. Bans `h1` (and `header`) if it merges after S5b-2b; otherwise S5b-2b does (Vinay 2026-12-09).
 
 Each PR: package stories with axe, story screenshots, channel-web tests moved to role/label queries, a before/after
 walk on kind judged on function, the roadmap and DESIGN.md updated, follow-ups recorded.

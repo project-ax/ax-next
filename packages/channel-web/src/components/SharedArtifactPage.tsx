@@ -14,7 +14,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
-import { AsyncState, Button as AxButton, Divider, EmptyState, formatTimestamp, Text, Timestamp } from '@project-ax/ui';
+import { AsyncState, BasePage, Button, formatTimestamp, Stack, Text, Timestamp } from '@project-ax/ui';
 import { saveFromContentOrigin } from '@/lib/file-download';
 import { HttpError, logRequestFailure } from '@/lib/http';
 import { sharedArtifactsApi } from '@/lib/shared-artifacts-api';
@@ -24,6 +24,8 @@ import { artifactPreviewKind, type ArtifactTokenPurpose, type SharedArtifactView
 import { ArtifactPreview } from './workspace/ArtifactPreview';
 import { DOWNLOAD_FAILED } from './workspace/ArtifactViewer';
 
+// The page's h1 until the artifact loads, and whenever the link turns out not to work.
+export const SHARED_PAGE_TITLE = 'Shared with you';
 export const LINK_DEAD = "This link doesn't work anymore — ask whoever sent it for a fresh one.";
 export const LINK_RATE_LIMITED = 'Too many tries — wait a minute and try again.';
 const LINK_FAILED = 'We couldn’t open this just now. Nothing was lost.';
@@ -91,65 +93,66 @@ function Shared({ code, artifact }: { code: string; artifact: SharedArtifactView
   }, [loadToken]);
 
   return (
-    <>
-      <header className="flex items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="truncate text-xl font-semibold text-foreground">{artifact.title}</h1>
-          <Text role="meta">
-            Made by {artifact.agentName ?? 'an agent'} · updated{' '}
-            {formatTimestamp(artifact.updatedAt) === null ? 'a while ago' : <Timestamp value={artifact.updatedAt} />}
-          </Text>
-        </div>
-        <AxButton icon={Download} busy={downloading} disabled={downloading} onClick={download}>
+    <BasePage
+      title={artifact.title}
+      description={
+        <>
+          Made by {artifact.agentName ?? 'an agent'} · updated{' '}
+          {formatTimestamp(artifact.updatedAt) === null ? 'a while ago' : <Timestamp value={artifact.updatedAt} />}
+        </>
+      }
+      primaryAction={
+        <Button intent="primary" icon={Download} busy={downloading} disabled={downloading} onClick={download}>
           Download
-        </AxButton>
-      </header>
-      <Divider />
-      <main className="flex min-h-0 flex-1 flex-col">
-        <ArtifactPreview
-          preview={artifactPreviewKind(artifact.preview)}
-          title={artifact.title}
-          loadToken={loadToken}
-          loadText={loadText}
-          onDownload={download}
-        />
-      </main>
-      <p className="text-center text-xs text-muted-foreground">Made with AI by a teammate</p>
-    </>
+        </Button>
+      }
+    >
+      <ArtifactPreview
+        preview={artifactPreviewKind(artifact.preview)}
+        title={artifact.title}
+        loadToken={loadToken}
+        loadText={loadText}
+        onDownload={download}
+      />
+      <Stack align="center">
+        <Text role="caption">Made with AI by a teammate</Text>
+      </Stack>
+    </BasePage>
   );
 }
 
 export function SharedArtifactPage({ code }: { code: string }) {
   const [state, retry] = useSharedArtifact(code);
+  if (state.status === 'ready') return <Shared code={code} artifact={state.artifact} />;
   return (
-    <div className="flex min-h-screen flex-col bg-background font-sans text-foreground">
-      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-6">
-        {state.status === 'loading' && (
-          <AsyncState status="loading" skeleton="block" loadingLabel="Loading this shared page" />
-        )}
-        {state.status === 'ready' && <Shared code={code} artifact={state.artifact} />}
-        {state.status === 'dead' && (
-          <div role="status" className="flex flex-1 items-center justify-center">
-            <EmptyState title={LINK_DEAD} />
-          </div>
-        )}
-        {state.status === 'rate-limited' && (
-          <AsyncState
-            status="error"
-            skeleton="block"
-            loadingLabel="Loading this shared page"
-            error={{ message: LINK_RATE_LIMITED, onRetry: retry }}
-          />
-        )}
-        {state.status === 'failed' && (
-          <AsyncState
-            status="error"
-            skeleton="block"
-            loadingLabel="Loading this shared page"
-            error={{ message: LINK_FAILED, onRetry: retry }}
-          />
-        )}
-      </div>
-    </div>
+    <BasePage title={SHARED_PAGE_TITLE}>
+      {state.status === 'loading' && (
+        <AsyncState status="loading" skeleton="block" loadingLabel="Loading this shared page" />
+      )}
+      {state.status === 'dead' && (
+        <AsyncState
+          status="error"
+          skeleton="block"
+          loadingLabel="Loading this shared page"
+          error={{ message: LINK_DEAD, tone: 'info' }}
+        />
+      )}
+      {state.status === 'rate-limited' && (
+        <AsyncState
+          status="error"
+          skeleton="block"
+          loadingLabel="Loading this shared page"
+          error={{ message: LINK_RATE_LIMITED, onRetry: retry }}
+        />
+      )}
+      {state.status === 'failed' && (
+        <AsyncState
+          status="error"
+          skeleton="block"
+          loadingLabel="Loading this shared page"
+          error={{ message: LINK_FAILED, onRetry: retry }}
+        />
+      )}
+    </BasePage>
   );
 }

@@ -360,9 +360,9 @@ export default tseslint.config(
       // (S6a-1); input, textarea, select, label, form, fieldset, legend
       // (S6a-2; file inputs stay raw and frozen); img, iframe, progress
       // (S7-2, none frozen); pre (S7b-1, by CodeBlock, none frozen); header
-      // (S5b-2b, by PageHeader; SharedArtifactPage's is frozen until S5b-3).
-      // section, article and h1 wait for S5b's Section; button comes later.
-      'ax-ui/no-raw-elements': ['error', { elements: ['div', 'span', 'p', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'time', 'h2', 'h3', 'h4', 'h5', 'h6', 'aside', 'main', 'footer', 'nav', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'input', 'textarea', 'select', 'label', 'form', 'fieldset', 'legend', 'img', 'iframe', 'progress', 'pre', 'header'] }],
+      // and h1 (S5b-2b, by the page types' PageHeader, none frozen). section
+      // and article wait for S5b's Section; button comes later.
+      'ax-ui/no-raw-elements': ['error', { elements: ['div', 'span', 'p', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'time', 'h2', 'h3', 'h4', 'h5', 'h6', 'aside', 'main', 'footer', 'nav', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'input', 'textarea', 'select', 'label', 'form', 'fieldset', 'legend', 'img', 'iframe', 'progress', 'pre', 'header', 'h1'] }],
       // Radix, @project-ax/ui internals, and the shadcn modules S3, S4, S6a-1, S6a-2, S7-2 and S5b-2b (breadcrumb) replaced.
       // Widens per area in S5–S8 (spinner stays: whole-page boot + in-button).
       'ax-ui/no-internal-imports': ['error', { uiModules: ['alert', 'skeleton', 'empty', 'badge', 'card', 'dropdown-menu', 'tooltip', 'tabs', 'table', 'input', 'textarea', 'label', 'select', 'checkbox', 'switch', 'radio-group', 'field', 'input-group', 'command', 'progress', 'breadcrumb'] }],

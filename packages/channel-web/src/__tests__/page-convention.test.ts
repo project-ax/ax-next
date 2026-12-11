@@ -58,6 +58,7 @@ const ALLOWED: Record<string, Array<[string, string]>> = {
 };
 
 const MUST_SWEEP = [
+  'LoginPage', 'BootScreen', 'SetupShell', 'WorkspaceLoadError', 'AppsApprovePage', 'SharedArtifactPage',
   'TasksPage', 'SkillsAppStore', 'SitesTab', 'ConnectorsTab', 'AgentForm', 'RoutinesTab', 'TeamList',
   'ProvidersPanel', 'AuthProvidersTab', 'ModelsTab', 'ModelConfigTab', 'SlackTab', 'BrandingTab', 'UsageTab',
   'StorageTab', 'TodayView', 'TaskPage', 'TaskCheckinPage',

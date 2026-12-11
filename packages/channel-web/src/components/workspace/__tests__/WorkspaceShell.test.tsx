@@ -465,9 +465,40 @@ describe('WorkspaceShell', () => {
     renderShell();
 
     expect(
-      await screen.findByText('We could not load your workspace.'),
+      await screen.findByRole('heading', { level: 1, name: 'We could not load your workspace.' }),
     ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
+  it('Try again reads the board again and the workspace appears', async () => {
+    boardMock.mockRejectedValueOnce(new Error('workspace /state → 503'));
+    boardMock.mockResolvedValue({
+      agents: [
+        {
+          id: 'a-quill',
+          name: 'Quill',
+          state: 'resting',
+          now: null,
+          counter: null,
+          startedAt: null,
+          stoppedReason: null,
+        },
+      ],
+    });
+
+    renderShell();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+
+    await waitFor(() => expect(boardMock).toHaveBeenCalledTimes(2));
+    // Real workspace content, not merely "the error went away".
+    expect((await screen.findAllByText('Quill')).length).toBeGreaterThan(0);
+    expect(
+      screen.queryByRole('heading', { level: 1, name: 'We could not load your workspace.' }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('heading', { level: 1, name: 'We couldn’t find anything to load.' }),
+    ).toBeNull();
   });
 });
 

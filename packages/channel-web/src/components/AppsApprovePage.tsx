@@ -42,8 +42,8 @@ import { replaceSurfaceRewriters } from '@ax/core/surface-text';
 import {
   AsyncState,
   Button as AxButton,
-  Card,
   EmptyState,
+  FocusPage,
   Inline,
   Notice,
   RadioGroup,
@@ -75,6 +75,8 @@ const LOAD_FAILED = "We couldn't load this just now.";
 const FRAMED = 'Open this link in its own tab to continue.';
 const CHANGED = 'Something changed while this page was open, so nothing was shared. Have another look.';
 export const APP_NAMED_ITSELF = 'The app chose this name.';
+/** The page's title in every state but the consent itself. */
+export const APPROVE_PAGE_TITLE = 'Approve an app';
 /** How long Allow ignores a press after the card appears, or after the tab comes back into view or focus. */
 export const ARM_DELAY_MS = 500;
 
@@ -109,6 +111,18 @@ function initialChoice(prompt: ApprovalPrompt): string | null {
   const earlier = prompt.approvedAgentId;
   if (earlier !== null && prompt.agents.some((a) => a.agentId === earlier)) return earlier;
   return prompt.agents.length === 1 ? (prompt.agents[0]?.agentId ?? null) : null;
+}
+
+/** The ready page's title: the consent sentence, each untrusted name in its own `<bdi>`, the app's in bold. */
+function consentTitle(prompt: ApprovalPrompt) {
+  return (
+    <>
+      <strong>
+        <bdi>{prompt.appName}</bdi>
+      </strong>{' '}
+      wants to use <bdi>{prompt.connectorName}</bdi> as you
+    </>
+  );
 }
 
 /** A finished or refused page: one line of what happened, no way forward from here. */
@@ -192,73 +206,60 @@ function Approve({
 
   const none = prompt.agents.length === 0;
   return (
-    <Card>
-      <Stack gap="lg">
-        <Stack gap="xs">
-          <h1>
-            <Text role="body-strong" inline>
-              <strong>
-                <bdi>{prompt.appName}</bdi>
-              </strong>{' '}
-              wants to use <bdi>{prompt.connectorName}</bdi> as you
+    <Stack gap="lg">
+      {none ? (
+        <Text role="meta">
+          None of your agents has <bdi>{prompt.connectorName}</bdi> yet. Add it to one of your agents, then open
+          this link again.
+        </Text>
+      ) : (
+        <>
+          <Stack gap="sm">
+            <Text id="apps-approve-tools" role="meta">
+              {TOOLS_ASKED}
             </Text>
-          </h1>
-          <Text role="meta">{APP_NAMED_ITSELF}</Text>
-        </Stack>
+            <ul aria-labelledby="apps-approve-tools" className="flex list-disc flex-col gap-1 pl-5 text-sm">
+              {prompt.tools.map((name) => (
+                <li key={name} className="break-all font-mono">
+                  <bdi>{name}</bdi>
+                </li>
+              ))}
+            </ul>
+          </Stack>
+          {/* The legend is one string, so the connector's name can't sit in a <bdi> of its own. The shared
+              surface-text class (one owner, @ax/core/surface-text) turns its bidi overrides and isolates into
+              spaces, so nothing in the name can reorder the sentence; the package wraps the whole legend in a
+              <bdi>. Agent names are each a radio's label, in a <bdi> of their own. */}
+          <RadioGroup
+            label={`Use ${replaceSurfaceRewriters(prompt.connectorName)} from`}
+            value={choice}
+            onChange={setChoice}
+            options={prompt.agents.map((agent) => ({ value: agent.agentId, label: agent.displayName }))}
+            description={TOOLS_NEED_ALLOW}
+            disabled={sending || refreshing}
+          />
+        </>
+      )}
+      {message !== null && (
+        <Notice tone="danger">{message}</Notice>
+      )}
+      <Inline justify="end">
         {none ? (
-          <Text role="meta">
-            None of your agents has <bdi>{prompt.connectorName}</bdi> yet. Add it to one of your agents, then open
-            this link again.
-          </Text>
+          <Button asChild variant="outline">
+            <a href={WORKSPACE_ROOT_PATH}>Go to your agents</a>
+          </Button>
         ) : (
           <>
-            <Stack gap="sm">
-              <Text id="apps-approve-tools" role="meta">
-                {TOOLS_ASKED}
-              </Text>
-              <ul aria-labelledby="apps-approve-tools" className="flex list-disc flex-col gap-1 pl-5 text-sm">
-                {prompt.tools.map((name) => (
-                  <li key={name} className="break-all font-mono">
-                    <bdi>{name}</bdi>
-                  </li>
-                ))}
-              </ul>
-            </Stack>
-            {/* The legend is one string, so the connector's name can't sit in a <bdi> of its own. The shared
-                surface-text class (one owner, @ax/core/surface-text) turns its bidi overrides and isolates into
-                spaces, so nothing in the name can reorder the sentence; the package wraps the whole legend in a
-                <bdi>. Agent names are each a radio's label, in a <bdi> of their own. */}
-            <RadioGroup
-              label={`Use ${replaceSurfaceRewriters(prompt.connectorName)} from`}
-              value={choice}
-              onChange={setChoice}
-              options={prompt.agents.map((agent) => ({ value: agent.agentId, label: agent.displayName }))}
-              description={TOOLS_NEED_ALLOW}
-              disabled={sending || refreshing}
-            />
+            <Button asChild variant="ghost">
+              <a href={WORKSPACE_ROOT_PATH}>Not now</a>
+            </Button>
+            <AxButton intent="primary" busy={sending} disabled={choice === null || sending || refreshing} onClick={allow}>
+              Allow
+            </AxButton>
           </>
         )}
-        {message !== null && (
-          <Notice tone="danger">{message}</Notice>
-        )}
-        <Inline justify="end">
-          {none ? (
-            <Button asChild variant="outline">
-              <a href={WORKSPACE_ROOT_PATH}>Go to your agents</a>
-            </Button>
-          ) : (
-            <>
-              <Button asChild variant="ghost">
-                <a href={WORKSPACE_ROOT_PATH}>Not now</a>
-              </Button>
-              <AxButton intent="primary" busy={sending} disabled={choice === null || sending || refreshing} onClick={allow}>
-                Allow
-              </AxButton>
-            </>
-          )}
-        </Inline>
-      </Stack>
-    </Card>
+      </Inline>
+    </Stack>
   );
 }
 
@@ -317,36 +318,33 @@ export function AppsApprovePage({ platformId, appId, connectorId }: ApprovePageI
   const done = useCallback(() => setState({ status: 'done' }), []);
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-background p-6 font-sans text-foreground">
+    <FocusPage
+      title={state.status === 'ready' ? consentTitle(state.prompt) : APPROVE_PAGE_TITLE}
+      description={state.status === 'ready' ? APP_NAMED_ITSELF : undefined}
+    >
       {state.status === 'loading' && (
-        <div className="w-full max-w-md">
-          <AsyncState status="loading" skeleton="block" loadingLabel="Loading this request" />
-        </div>
+        <AsyncState status="loading" skeleton="block" loadingLabel="Loading this request" />
       )}
       {state.status === 'ready' && (
-        <div className="w-full max-w-md">
-          <Approve
-            key={state.load}
-            ids={{ platformId, appId, connectorId }}
-            prompt={state.prompt}
-            message={state.message}
-            refreshing={state.refreshing}
-            onMessage={showMessage}
-            onDone={done}
-            onStale={refresh}
-          />
-        </div>
+        <Approve
+          key={state.load}
+          ids={{ platformId, appId, connectorId }}
+          prompt={state.prompt}
+          message={state.message}
+          refreshing={state.refreshing}
+          onMessage={showMessage}
+          onDone={done}
+          onStale={refresh}
+        />
       )}
       {state.status === 'done' && <Outcome title={APPROVE_DONE} />}
       {state.status === 'framed' && <Outcome title={FRAMED} />}
       {state.status === 'not-found' && <Outcome title={NOT_FOUND} description={NOTHING_SHARED} />}
       {state.status === 'failed' && (
-        <div className="w-full max-w-md">
-          <Notice tone="danger" title={LOAD_FAILED} action={{ label: 'Try again', onClick: retry }}>
-            {NOTHING_SHARED}
-          </Notice>
-        </div>
+        <Notice tone="danger" title={LOAD_FAILED} action={{ label: 'Try again', onClick: retry }}>
+          {NOTHING_SHARED}
+        </Notice>
       )}
-    </div>
+    </FocusPage>
   );
 }
