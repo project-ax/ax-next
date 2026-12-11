@@ -97,6 +97,13 @@ describe('Usage follow-ups', () => {
     await waitFor(()=>expect(onSaved).toHaveBeenCalled());
     expect(calls[0]!.body).toEqual({prices:[{...old,model:'vendor/new'}]});
   });
+  it('titles the editor with a Section: "Limits for {person}" is a heading naming the region around the fields', () => {
+    wire();
+    render(<UsageOverrideEditor user={user} onSaved={() => {}} onCancel={() => {}} />);
+    expect(screen.getByRole('heading', { level: 2, name: 'Limits for Sam' })).toBeInTheDocument();
+    const region = screen.getByRole('region', { name: 'Limits for Sam' });
+    expect(within(region).getByLabelText('Daily spend (USD)')).toBeInTheDocument();
+  });
   it('clearing a person’s fields removes overrides rather than saving zero limits', async () => {
     const calls = wire();
     const onSaved = vi.fn();

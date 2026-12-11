@@ -153,6 +153,28 @@ describe('ui lint wiring', () => {
     expect(hit.severity).toBe(2);
   });
 
+  // S5b-2b: the files trail is Inline + Button + Text, so the shadcn breadcrumb module is gone, and a raw <header>
+  // is a page header without PageHeader's single h1 and focus rules.
+  it('a new channel-web file with a raw <header> errors', async () => {
+    const messages = await lint(
+      'export const X = () => <header>x</header>;',
+      'packages/channel-web/src/components/NewThing.tsx',
+    );
+    const hit = messages.find((m) => m.ruleId === 'ax-ui/no-raw-elements' && m.message.includes('<header>'));
+    expect(hit).toBeDefined();
+    expect(hit.severity).toBe(2);
+  });
+
+  it('a new channel-web file importing the shadcn breadcrumb errors', async () => {
+    const messages = await lint(
+      "import * as M from '@/components/ui/breadcrumb';\nexport const X = M;\n",
+      'packages/channel-web/src/components/NewThing.tsx',
+    );
+    const hit = messages.find((m) => m.ruleId === 'ax-ui/no-internal-imports');
+    expect(hit).toBeDefined();
+    expect(hit.severity).toBe(2);
+  });
+
   it('a new channel-web file importing the shadcn progress errors', async () => {
     const messages = await lint(
       "import * as M from '@/components/ui/progress';\nexport const X = M;\n",

@@ -3,9 +3,9 @@
  * phone's list → section → list flow, and the heading outline.
  *
  * The URL half — deep links, canonical addresses, the rail's way in and
- * "Back to chat" keeping the conversation — is pinned from the shell's side in
+ * "Back to Quill" keeping the conversation — is pinned from the shell's side in
  * `WorkspaceShellRouting.test.tsx`. jsdom has no layout, so nothing here
- * claims anything about widths; the `compact` prop is the tree switch.
+ * claims anything about widths; the `stacked` prop says which flow is drawn.
  */
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -61,13 +61,13 @@ const quill: WorkspaceAgent = {
 /** The page with its section held in state, as the shell's URL would hold it. */
 function Harness({
   initial = 'instructions',
-  compact = false,
+  stacked = false,
   startOnList = true,
   memory = null,
   onBack = vi.fn(),
 }: {
   initial?: AgentSettingsSection;
-  compact?: boolean;
+  stacked?: boolean;
   startOnList?: boolean;
   memory?: React.ReactNode;
   onBack?: () => void;
@@ -79,7 +79,7 @@ function Harness({
       section={section}
       onSection={setSection}
       onBack={onBack}
-      compact={compact}
+      stacked={stacked}
       startOnList={startOnList}
       busy={false}
       instructions={<textarea aria-label="Instructions for Quill" />}
@@ -139,17 +139,38 @@ describe('AgentSettings — desktop', () => {
     expect(await screen.findByText("The apps platform isn't set up here")).toBeTruthy();
   });
 
-  it('names the section in the breadcrumb', () => {
-    render(<Harness initial="skills" />);
-    const crumbs = screen.getByRole('navigation', { name: 'breadcrumb' });
-    expect(crumbs).toHaveTextContent(/Quill.*Settings.*Skills/u);
+  it('marks the open section in the menu, with no breadcrumb', () => {
+    render(<Harness initial="model" />);
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+    const current = within(nav)
+      .getAllByRole('button')
+      .filter((b) => b.getAttribute('aria-current') !== null);
+    expect(current.map((b) => b.textContent)).toEqual(['Model']);
+    expect(screen.queryByRole('navigation', { name: 'breadcrumb' })).toBeNull();
   });
 
-  it('goes back to the chat from "Back to chat"', () => {
+  it('goes back to the agent from "Back to Quill"', () => {
     const onBack = vi.fn();
     render(<Harness onBack={onBack} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Quill' }));
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  /*
+    One tree in every mode: the menu beside the body comes and goes with
+    `stacked`, and the section under it is the same element, so an unsaved
+    Instructions edit survives a resize across lg.
+  */
+  it('keeps an unsaved edit when the menu goes away (stacked)', () => {
+    const view = render(<Harness initial="instructions" />);
+    const box = screen.getByRole('textbox', { name: 'Instructions for Quill' });
+    fireEvent.change(box, { target: { value: '- cc Priya' } });
+
+    view.rerender(<Harness initial="instructions" stacked />);
+
+    expect(screen.queryByRole('navigation', { name: 'Settings sections' })).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Instructions for Quill' })).toBe(box);
+    expect(box).toHaveValue('- cc Priya');
   });
 
   it('hosts the rules editor under Instructions, with the verbatim promise', () => {
@@ -193,6 +214,12 @@ describe('AgentSettings — desktop', () => {
     expect(screen.getByText('Loading task permissions')).toBeVisible();
   });
 
+  it('the Default routines Section is an h3 under the routines section’s h2', async () => {
+    render(<Harness initial="routines" />);
+    expect(await screen.findByRole('heading', { level: 3, name: 'Default routines' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Housekeeping' })).toBeInTheDocument();
+  });
+
   it('draws the memories list it is given under Memory', () => {
     render(<Harness initial="memory" memory={<p>the memories list</p>} />);
     expect(screen.getByText('the memories list')).toBeTruthy();
@@ -217,7 +244,7 @@ describe('AgentSettings — desktop', () => {
 
 describe('AgentSettings — phone', () => {
   it('shows the section list first, drills in on a tap, and comes back out', () => {
-    render(<Harness compact initial="instructions" />);
+    render(<Harness stacked initial="instructions" />);
 
     // The list, with a one-line summary per section and no nav column.
     expect(screen.queryByRole('navigation', { name: 'Settings sections' })).toBeNull();
@@ -230,26 +257,71 @@ describe('AgentSettings — phone', () => {
 
     fireEvent.click(within(list).getByRole('button', { name: /^Model/u }));
 
-    expect(headingOutline()).toEqual(['h1: Model']);
+    expect(headingOutline()).toEqual(['h1: Quill settings', 'h2: Model']);
     expect(screen.getByText('Using the workspace default')).toBeTruthy();
     expect(screen.queryByRole('list', { name: 'Settings sections' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Settings' }));
 
     expect(screen.getByRole('list', { name: 'Settings sections' })).toBeTruthy();
     expect(headingOutline()).toEqual(['h1: Quill settings']);
   });
 
-  it('goes back to the chat from the list', () => {
+  it('goes back to the agent from the list', () => {
     const onBack = vi.fn();
-    render(<Harness compact onBack={onBack} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Chat' }));
+    render(<Harness stacked onBack={onBack} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Quill' }));
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens drilled into the section without startOnList, and on the list with it', () => {
+    const view = render(<Harness stacked initial="model" startOnList={false} />);
+    expect(headingOutline()).toEqual(['h1: Quill settings', 'h2: Model']);
+    expect(screen.queryByRole('list', { name: 'Settings sections' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Back to Settings' })).toBeTruthy();
+    view.unmount();
+
+    render(<Harness stacked initial="model" startOnList />);
+    expect(headingOutline()).toEqual(['h1: Quill settings']);
+    expect(screen.getByRole('list', { name: 'Settings sections' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Back to Quill' })).toBeTruthy();
+  });
+
+  /*
+    R15 (a): below `lg` the drill swaps the list for the section and back, so the control that was clicked leaves the
+    document and focus would fall to <body>. The person's own drill-in lands on the open section's h2; drilling out
+    lands on the row of the section just left.
+  */
+  it('moves focus to the section title on drill-in, and to the row just left on drill-out', () => {
+    render(<Harness stacked initial="instructions" />);
+    const list = screen.getByRole('list', { name: 'Settings sections' });
+    const model = within(list).getByRole('button', { name: /^Model/u });
+    model.focus();
+
+    fireEvent.click(model);
+
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 2, name: 'Model' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Settings' }));
+
+    const back = within(screen.getByRole('list', { name: 'Settings sections' })).getByRole('button', { name: /^Model/u });
+    expect(document.activeElement).toBe(back);
+  });
+
+  it('does not move focus when it opens on a section (a deep link) or on the list', () => {
+    const view = render(<Harness stacked initial="model" startOnList={false} />);
+    expect(screen.getByRole('heading', { level: 2, name: 'Model' })).toBeTruthy();
+    expect(document.activeElement).toBe(document.body);
+    view.unmount();
+
+    render(<Harness stacked initial="model" startOnList />);
+    expect(screen.getByRole('list', { name: 'Settings sections' })).toBeTruthy();
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('keeps every row at least 44px tall', () => {
     // jsdom has no layout; this pins the touch-target class on the row box (ListRow's min-h-touch).
-    render(<Harness compact />);
+    render(<Harness stacked />);
     const list = screen.getByRole('list', { name: 'Settings sections' });
     for (const row of within(list).getAllByRole('button')) {
       expect(row.closest('li')!.firstElementChild!.className).toContain('ax-min-h-touch');
@@ -258,8 +330,9 @@ describe('AgentSettings — phone', () => {
 });
 
 it('opens the named section on a mobile direct link or reload', () => {
-  render(<Harness compact initial="model" startOnList={false} />);
-  expect(screen.getByRole('heading', { level: 1, name: 'Model' })).toBeTruthy();
+  render(<Harness stacked initial="model" startOnList={false} />);
+  expect(screen.getByRole('heading', { level: 1, name: 'Quill settings' })).toBeTruthy();
+  expect(screen.getByRole('heading', { level: 2, name: 'Model' })).toBeTruthy();
   expect(screen.getByText('Using the workspace default')).toBeTruthy();
 });
 

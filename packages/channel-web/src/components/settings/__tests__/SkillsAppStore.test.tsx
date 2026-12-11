@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { SkillsAppStore } from '../SkillsAppStore';
+import { AgentSettings } from '@/components/workspace/AgentSettings';
 import { humanizeId } from '@/lib/humanize';
 import type { ConnectionSkill, CatalogSkillListing } from '@/lib/connections';
 import type { SkillSummary, AuthoredSkillListing } from '@ax/skills';
@@ -344,6 +345,29 @@ describe('SkillsAppStore', () => {
     render(<SkillsAppStore isAdmin={false} agentId="a1" />);
     const list = await screen.findByRole('list', { name: 'Authored by your agents' });
     expect(within(list).getByRole('listitem')).toHaveTextContent('drafted · a1');
+  });
+
+  /*
+    In an agent's settings the shelf sits under the Skills section's h2, so it
+    is an h3. A raw h2 above it once left it at h2, beside its own parent.
+  */
+  it('heads the authored shelf at h3 under the Skills section in agent settings', async () => {
+    mockListAuthored.mockResolvedValue(AUTHORED);
+    render(
+      <AgentSettings
+        agent={{ id: 'a1', name: 'Quill', state: 'resting', now: null, counter: null, startedAt: null, stoppedReason: null }}
+        section="skills"
+        onSection={vi.fn()}
+        onBack={vi.fn()}
+        stacked={false}
+        busy={false}
+        instructions={null}
+        memory={null}
+      />,
+    );
+    await screen.findByRole('list', { name: 'Authored by your agents', hidden: true });
+    expect(screen.getByRole('heading', { level: 2, name: 'Skills' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Authored by your agents', hidden: true }).tagName).toBe('H3');
   });
 
   it('an authored draft shows an Edit (adopt-&-edit) button', async () => {

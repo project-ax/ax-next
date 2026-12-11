@@ -43,6 +43,16 @@ const OVERLAY = 'ax-fixed ax-inset-none ax-z-50 ax-bg-canvas/80';
 const DRAWER =
   'ax-fixed ax-inset-y-none ax-left-none ax-z-50 ax-w-sidebar ax-max-w-full ax-bg-surface ax-shadow-overlay focus:ax-outline-none';
 
+// Shown, as far as the box tree knows: neither it nor an ancestor is display:none (a `hidden` page). checkVisibility where
+// the browser has it; otherwise (jsdom) the same walk by hand.
+function isShown(el: HTMLElement): boolean {
+  if (typeof el.checkVisibility === 'function') return el.checkVisibility();
+  for (let node: Element | null = el; node !== null; node = node.parentElement) {
+    if (getComputedStyle(node).display === 'none') return false;
+  }
+  return true;
+}
+
 /**
  * The app frame: the canvas, the sidebar column and the one `<main>` around the page.
  *
@@ -74,6 +84,18 @@ export function AppShell({ sidebar, compact = false, navOpen, onNavOpenChange, n
     e.preventDefault();
     drawerRef.current?.focus();
   };
+  // On close, Radix focuses its one trigger ref, which the last NavTrigger to attach owns. A page can keep another page
+  // mounted but hidden (channel-web's agent settings over its conversation, so a draft survives), each with a trigger,
+  // and the hidden one may own the ref: focus would land on a button nobody can see (a browser drops it to <body>).
+  // So focus the first trigger in this frame that is shown. With none shown, Radix's own return stands.
+  const frameRef = useRef<HTMLDivElement>(null);
+  const focusTrigger = (e: Event) => {
+    const triggers = frameRef.current?.querySelectorAll<HTMLElement>('[data-nav-trigger]') ?? [];
+    const shown = [...triggers].find(isShown);
+    if (shown === undefined) return;
+    e.preventDefault();
+    shown.focus();
+  };
   // Radix's props are plain optionals, and exactOptionalPropertyTypes rejects an explicit undefined.
   const dialogState = {
     ...(navOpen === undefined ? {} : { open: navOpen }),
@@ -82,7 +104,7 @@ export function AppShell({ sidebar, compact = false, navOpen, onNavOpenChange, n
   return (
     <Dialog.Root {...dialogState}>
       <ShellContext.Provider value={frameState[mode]}>
-        <div className={FRAME[mode]}>
+        <div ref={frameRef} className={FRAME[mode]}>
           {!compact && sidebar}
           {compact && (
             <Dialog.Portal>
@@ -93,6 +115,7 @@ export function AppShell({ sidebar, compact = false, navOpen, onNavOpenChange, n
                 className={DRAWER}
                 aria-describedby={undefined}
                 onOpenAutoFocus={focusDrawer}
+                onCloseAutoFocus={focusTrigger}
               >
                 <Dialog.Title className="ax-sr-only">{navLabel}</Dialog.Title>
                 <ShellContext.Provider value={drawerState}>{sidebar}</ShellContext.Provider>
@@ -110,7 +133,8 @@ export function AppShell({ sidebar, compact = false, navOpen, onNavOpenChange, n
  * The hamburger that opens AppShell's drawer. Renders nothing unless the shell is compact, so a page can always place
  * it (beside its heading) and it appears only below md. Outside an AppShell it renders nothing.
  *
- * As the Dialog.Trigger it carries aria-haspopup/aria-expanded, and Radix returns focus to it when the drawer closes.
+ * As the Dialog.Trigger it carries aria-haspopup/aria-expanded. When the drawer closes, focus returns to the first
+ * NavTrigger in the frame that is shown (AppShell's onCloseAutoFocus), so a hidden page's trigger never takes it.
  */
 export function NavTrigger({ label }: NavTriggerProps) {
   const shell = useContext(ShellContext);

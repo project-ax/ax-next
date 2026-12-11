@@ -1010,11 +1010,18 @@ describe('TaskPage (TASK-910)', () => {
     taskMock.mockReturnValue(read.promise);
     renderPage();
     const line = pageStatus();
+    expect(screen.getByText('Loading task')).toBeInTheDocument();
     expect(line).not.toHaveAttribute('aria-busy');
     expect(line).toBeEmptyDOMElement();
+    // While loading there is no meta row and no note, so their Stack is absent, not an empty box whose gap would sit
+    // above the loading state: the live line is the page body's first child, and nothing beside it is empty.
+    expect(line.previousElementSibling).toBeNull();
+    expect([...line.parentElement!.children].filter((el) => el !== line && el.childElementCount === 0)).toEqual([]);
     await act(async () => read.resolve(detail()));
     await screen.findByRole('heading', { level: 1, name: 'Zero open support tickets' });
     expect(pageStatus()).toBe(line);
+    // Once the task is in, the meta row's Stack draws above the same line.
+    expect(line.previousElementSibling).not.toBeNull();
   });
 
   it('clearing the notes reads the task again', async () => {
@@ -2078,6 +2085,16 @@ describe('TaskPage: finishing a task (TASK-950)', () => {
   }
 
   const after = (a: Node, b: Node) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING;
+
+  it('under a claim, the missed check-in line sits in the latest update: its hidden heading is h3 under the h2 "Latest update"', async () => {
+    taskMock.mockResolvedValue(
+      claimed({ noRecentUpdate: { inARow: 1, reason: 'no-report', at: new Date(2026, 9, 22, 11, 2).toISOString(), autoPaused: false } }),
+    );
+    await renderReady();
+    const latest = latestUpdate();
+    expect(within(latest).getByRole('heading', { level: 2, name: 'Latest update' })).toBeInTheDocument();
+    expect(within(latest).getByRole('heading', { level: 3, name: 'Needs you' })).toHaveClass('ax-sr-only');
+  });
 
   it('a claimed task leads its latest update with the claim, and Mark done is the page’s one primary action', async () => {
     taskMock.mockResolvedValue(claimed());

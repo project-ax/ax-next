@@ -17,7 +17,7 @@
  * turn ends we re-read the detail so the server's durable thread replaces it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Avatar, AsyncState, Heading, Inline, NavTrigger, Notice, Stack } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, Heading, Inline, Notice, Stack, Text, WorkspacePage } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { usePanelPreference } from '@/lib/use-panel-preference';
@@ -82,12 +82,12 @@ import { AgentConversation, approvalReadFrom, type ApprovalRead } from './AgentC
 import { AgentFiles } from './AgentFiles';
 import { AgentArtifacts } from './AgentArtifacts';
 import { ArtifactViewer } from './ArtifactViewer';
-import { SkippedConnectorsNotice } from './SkippedConnectorsNotice';
+import { SkippedConnectorsNotice, useSkippedConnectors } from './SkippedConnectorsNotice';
 import { MemorySurface } from './FactsMemory';
 import { AgentInstructions } from './AgentInstructions';
 import { AgentSettings } from './AgentSettings';
 import { cn } from '@/lib/utils';
-import { AgentRail, AgentRailContent, isRailPanel, RAIL_PANEL_IDS, RAIL_PANELS, type RailPanel } from './AgentRail';
+import { AgentRailContent, isRailPanel, RAIL_PANEL_IDS, RAIL_PANELS, type RailPanel } from './AgentRail';
 import { AgentActivity } from './AgentActivity';
 import { ChatPanelToggles } from './ChatPanelToggles';
 import { LearnedAnnouncer, LearnedInChat } from './LearnedInChat';
@@ -404,6 +404,12 @@ export function AgentView({
     behaviour-preserving at all of them.
   */
   const [loadError, setLoadError] = useState<ReadOutcome | null>(null);
+  // One per failed agent read, so a retry that fails the same way still counts as news.
+  const [loadFailures, setLoadFailures] = useState(0);
+  const loadErrorTitleRef = useRef<HTMLHeadingElement>(null);
+  // The conversation's h1, and whether "Back to {agent}" from settings asked for it (R15 b).
+  const chatTitleRef = useRef<HTMLHeadingElement>(null);
+  const focusChatTitle = useRef(false);
   /**
    * Below `lg` the rail is an off-canvas panel rather than a column, and this
    * is whether it is open (TASK-404). It is not reset when the viewport widens
@@ -869,6 +875,7 @@ export function AgentView({
       // from the kind, not carried out of the error as a string.
       logRequestFailure(e, 'workspace-agent');
       setLoadError(toReadOutcome(e));
+      setLoadFailures((n) => n + 1);
     }
   }, [agentId, aimAt]);
 
@@ -922,9 +929,9 @@ export function AgentView({
     same wait-and-yield as the first step (`focusFirstWhenReady`), since the
     conversation may paint a frame after `detail` does.
 
-    If the read FAILS instead, the error pane replaces the loading one and
-    focus falls to `<body>` — where it was before TASK-539 on every slow
-    create, and where TASK-533 already accepted a failed read leaves it.
+    If the read FAILS instead, the error pane replaces the loading one, and
+    the load-error effect below moves focus to that page's title (its `h1`),
+    once per failure.
   */
   const loadingPaneHeldFocus = useRef(false);
   const hasDetail = detail !== null;
@@ -1651,6 +1658,38 @@ export function AgentView({
     chat instead.
   */
   const canManage = detail === null || canManageAgent(detail.agent);
+  /*
+    TASK-806 — "Gmail isn’t signed in yet, so it’s off for this chat." Read
+    here, not inside the notice, so the page knows whether its notice band has
+    anything in it. It is read once the agent has loaded, re-read when a turn
+    ends and when the tab changes — signing in on Connectors clears it on the
+    way back.
+  */
+  const skippedConnectors = useSkippedConnectors(
+    agentId,
+    `${turnsEnded}:${tab}:${settingsSection ?? 'chat'}`,
+    detail !== null,
+  );
+  /*
+    A failed load is announced by moving focus to the load-error page's title.
+    That page has no live region: a Notice around the title would say the
+    sentence twice. Once per failure, never on a plain re-render, so focus the
+    reader moved (to Try again) stays put until the next failure.
+  */
+  useEffect(() => {
+    if (loadError !== null) loadErrorTitleRef.current?.focus();
+  }, [loadError, loadFailures]);
+  /*
+    The same move for the way back from settings: the back control leaves the
+    document with the settings page, so focus would fall to `<body>`. Only the
+    back control asks for it (not a browser Back, not a first load), and it
+    runs after the commit that unhid the conversation, so the h1 is on screen.
+  */
+  useEffect(() => {
+    if (settingsSection !== null || !focusChatTitle.current) return;
+    focusChatTitle.current = false;
+    chatTitleRef.current?.focus();
+  }, [settingsSection]);
   useEffect(() => {
     // REPLACE: a push would leave the settings address one Back away, and Back would bounce straight here again.
     if (!canManage && settingsSection !== null) onTab('chat', { replace: true });
@@ -1660,8 +1699,10 @@ export function AgentView({
     /*
       The prose, then exactly one way out — and WHICH way out is the point.
 
-      This alert replaces the WHOLE pane, header and Back button included, so
-      whatever control it offers is the only one on screen. It used to offer
+      This page replaces the WHOLE pane, header and Back button included, so
+      whatever control it offers is the only way out of the pane (below `md`
+      the header's menu button is there too, but it opens the navigation; it
+      does not leave this agent or retry the read). It used to offer
       "Try again" unconditionally over a sentence that said the agent "may have
       been removed": it knew a 404 was possible and still handed the reader a
       button that a 404 makes useless. So `gone` loses the retry (TASK-290's
@@ -1679,34 +1720,23 @@ export function AgentView({
       how someone learns their session expired by reading a number.
       `logRequestFailure` puts it in the console for operators (TASK-288).
     */
+    /*
+      THIS PANE'S `h1` (TASK-446, review follow-up). This branch replaces the
+      WHOLE pane — header, agent name and Back button included — so without it
+      a reader whose agent will not load gets a surface with no page title at
+      all: the exact gap this card closes for the happy path, left open on the
+      state where someone is most likely to be hunting for their bearings. It
+      is the same call `WorkspaceShell` already makes on its board-read
+      failure, where the sentence IS the heading: the page's title.
+    */
     return (
-      <div className="flex flex-1 items-start justify-center p-6">
-        <div className="max-w-[520px]">
-          {/*
-            THIS PANE'S `h1` (TASK-446, review follow-up). This branch
-            replaces the WHOLE pane — header, agent name and Back button
-            included — so without it a reader whose agent will not load gets
-            a surface with no page title at all: the exact gap this card
-            closes for the happy path, left open on the state where someone
-            is most likely to be hunting for their bearings. It is the same
-            call `WorkspaceShell` already makes on its board-read failure,
-            where the sentence IS the heading.
-
-            NOT the Notice's `title`: that renders a paragraph, and this pane
-            needs a real level-1 heading, so the sentence is an `h1` in the body.
-          */}
-          <Notice
-            tone={readNoticeTone(loadError)}
-            action={
-              loadError === 'failed'
-                ? { label: 'Try again', onClick: () => void load() }
-                : { label: 'Back to agents', onClick: onBack }
-            }
-          >
-            <h1>{LOAD_COPY[loadError]}</h1>
-          </Notice>
-        </div>
-      </div>
+      <WorkspacePage title={LOAD_COPY[loadError]} titleRef={loadErrorTitleRef}>
+        <Inline>
+          <AxButton intent="primary" onClick={loadError === 'failed' ? () => void load() : () => onBack()}>
+            {loadError === 'failed' ? 'Try again' : 'Back to agents'}
+          </AxButton>
+        </Inline>
+      </WorkspacePage>
     );
   }
 
@@ -2028,8 +2058,11 @@ export function AgentView({
           agent={agent}
           section={settingsSection}
           onSection={onSettingsSection}
-          onBack={() => onTab('chat')}
-          compact={compact}
+          onBack={() => {
+            focusChatTitle.current = true;
+            onTab('chat');
+          }}
+          stacked={compactRail}
           startOnList={settingsListRequested || settingsStartOnList}
           busy={streaming || rereading}
           instructions={
@@ -2055,226 +2088,243 @@ export function AgentView({
           }
         />
   ) : null;
+  /*
+    The band above the conversation: up to three notes, spaced by one Stack.
+    Left out entirely when none of them shows, so no empty band sits under the
+    header.
+
+    TASK-806 — the skipped-connectors note never blocks the composer and reads
+    the same list the Connectors settings section draws (see
+    `skippedConnectors` above).
+  */
+  const top =
+    skippedConnectors !== null || turnError !== null || switchError !== null ? (
+      <Stack gap="sm">
+        <SkippedConnectorsNotice
+          skipped={skippedConnectors}
+          onOpenConnectors={canManage ? () => openSettings('connectors') : undefined}
+        />
+        {turnError !== null && (
+          /*
+            One sentence about one event, then the way out — and no
+            second line under it.
+
+            This used to concatenate our prose with whatever string the
+            transport handed back — "That reply did not finish. We lost
+            the connection before the reply finished. Send it again to
+            pick up where we left off. Send it again when you are ready."
+            — three sentences saying one thing twice, with a raw
+            `(500)` landing mid-paragraph. Worse, "send it again" meant
+            RETYPE: the composer clears its draft on send. We still hold
+            the text in `sent`, so the honest control is a button that
+            re-fires it.
+
+            The transport's sentence stays, on its own line, because
+            every producer of it is authored copy and one of them
+            (`ERROR_LABELS` + the TASK-160 `detail`) carries the only
+            actionable specifics the reader gets. What this card took off
+            the screen is the raw REASON CODE that used to arrive with it
+            — `workspace-api.ts` maps that to a label now — and the
+            request path and status on the other two alerts.
+          */
+          <Notice tone={readNoticeTone(turnError.kind)} onDismiss={() => setTurnError(null)}>
+            <Stack gap="sm" align="start">
+              <span>
+                {/*
+                  WHICH SENTENCE, in order of how specific it is:
+                  a refusal the server worded itself; then a failed
+                  STOP (its copy is about stopping, and must outrank
+                  the kickoff's, or a Stop pressed during the greeting
+                  would say "your agent's hello didn't come through");
+                  then the kickoff's own copy; then the turn's.
+                */}
+                {turnError.refusal ??
+                  (turnError.source === 'stop'
+                    ? STOP_COPY[turnError.kind]
+                    : sent?.hidden === true && turnError.kind === 'failed'
+                      ? KICKOFF_FAILED_COPY
+                      : TURN_COPY[turnError.kind])}
+              </span>
+              {/*
+                UNTRUSTED PLAIN TEXT, deliberately rendered as a text
+                node and never as markup — the contract in
+                `server/types.ts` says the host bounds and sanitizes
+                this, and React escapes it here regardless. It may
+                carry a newline (`label\ndetail`), hence
+                `wrap="lines"`.
+              */}
+              {turnError.sentence !== null && (
+                <Text role="meta" wrap="lines">
+                  {/* Someone who can't open Connectors is told who can. */}
+                  {canManage ? turnError.sentence : askOwnerInstead(turnError.sentence)}
+                </Text>
+              )}
+              <Inline gap="sm">
+                {/*
+                  RESEND ONLY WHEN RESENDING CAN WORK. On `gone` the
+                  conversation we aimed at is not there and on `expired`
+                  the session is not, so both would re-fire straight
+                  into the same status — the dead-button offer TASK-276
+                  spent a card removing. Dismiss survives on every
+                  branch: the strip sits over a live conversation the
+                  reader may want to carry on reading.
+                */}
+                {sent !== null &&
+                  sent.hidden !== true &&
+                  turnError.kind === 'failed' &&
+                  turnError.source === 'turn' &&
+                  turnError.readOnly !== true && (
+                  <Button
+                    size="sm"
+                    /*
+                      THE FILE GOES BACK WITH THE WORDS when
+                      `sent.resendable` (see its declaration): after a
+                      failed POST, or a refusal before the message was
+                      saved. After a failed stream the file already
+                      reached a saved message, so only the text goes
+                      back and the file is not attached twice.
+                    */
+                    onClick={() =>
+                      void send(
+                        sent.text,
+                        sent.resendable ? sent.attachments : undefined,
+                      )
+                    }
+                    disabled={streaming}
+                  >
+                    Resend
+                  </Button>
+                )}
+                {/*
+                  TASK-796 — the sentence says "Open Connectors", so
+                  the strip opens its settings section, where the
+                  connector's row carries Sign in / Reconnect. The strip stays up, so
+                  Resend is still here after they come back signed in.
+                */}
+                {canManage &&
+                  turnError.opensConnectors === true &&
+                  turnError.source === 'turn' && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => openSettings('connectors')}
+                  >
+                    Open Connectors
+                  </Button>
+                )}
+              </Inline>
+            </Stack>
+          </Notice>
+        )}
+        {switchError !== null && (
+          <Notice
+            tone={readNoticeTone(switchError.outcome)}
+            onDismiss={() => setSwitchError(null)}
+            {...(switchError.outcome === 'failed'
+              ? /* Nothing brings a deleted chat back, and a signed-out retry cannot work. */
+                { action: { label: 'Try again', onClick: () => void switchTo(switchError.conversationId) } }
+              : {})}
+          >
+            {SWITCH_COPY[switchError.outcome]}
+          </Notice>
+        )}
+      </Stack>
+    ) : null;
   return (
     <MemoryFixesContext.Provider value={learnedFixes}>
       {settingsPage}
-      {/* Keep the composer mounted: it owns draft files and pending uploads. */}
-      <div hidden={settingsPage !== null} className={cn('flex min-h-0 flex-1', settingsPage !== null && 'hidden')}>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border px-4">
-            {/* TASK-404 — the roster from inside a thread below `md`, without going Back first. Renders nothing above it. */}
-            <NavTrigger label="Open navigation" />
-            <Avatar name={agent.name} size="md" />
-            <h1 className="min-w-0 truncate font-brand text-[15px] font-semibold" title={agent.name}>{agent.name}</h1>
-            <div className="ml-auto">{panelToggles}</div>
-          </header>
+      {/*
+        Keep the composer mounted: it owns draft files and pending uploads.
+        A bounded column: `min-w-0` so a long code line or a wide table in the
+        thread can't make it wider than main and push the header's toggles and
+        the composer's right edge off a phone screen.
+      */}
+      <div hidden={settingsPage !== null} className={cn('flex min-h-0 min-w-0 flex-1 flex-col', settingsPage !== null && 'hidden')}>
+        {/*
+          The panel is the page's aside on desktop, a column beside the whole
+          frame. Below `lg` it is the sheet after this, and the aside is left
+          out, so the landmark exists only where the column does.
+        */}
+        <WorkspacePage
+          title={agent.name}
+          titleRef={chatTitleRef}
+          density="compact"
+          body="fill"
+          actions={panelToggles}
+          top={top}
+          aside={
+            !compactRail && shownPanel !== null
+              ? {
+                  label: RAIL_PANELS[shownPanel].label,
+                  size: wide ? 'wide' : 'default',
+                  content: <AgentRailContent panel={shownPanel} meta={panelMeta} bare={wide}>{panelBody}</AgentRailContent>,
+                }
+              : undefined
+          }
+        >
           <Heading visuallyHidden>Conversation</Heading>
-
-              {/*
-                TASK-806 — "Gmail isn’t signed in yet, so it’s off for this
-                chat." A connector never signed in to is skipped for the turn,
-                not a reason to refuse it; this says so, on every tab (the
-                thread is beside the rail), never blocks the composer, and
-                reads the same list the Connectors settings section draws.
-                It re-reads when a turn ends and when the tab changes — signing in
-                on Connectors clears it on the way back.
-              */}
-              <SkippedConnectorsNotice
-                agentId={agentId}
-                refreshKey={`${turnsEnded}:${tab}:${settingsSection ?? 'chat'}`}
-                onOpenConnectors={canManage ? () => openSettings('connectors') : undefined}
-              />
-              {turnError !== null && (
-                /*
-                  One sentence about one event, then the way out — and no
-                  second line under it.
-
-                  This used to concatenate our prose with whatever string the
-                  transport handed back — "That reply did not finish. We lost
-                  the connection before the reply finished. Send it again to
-                  pick up where we left off. Send it again when you are ready."
-                  — three sentences saying one thing twice, with a raw
-                  `(500)` landing mid-paragraph. Worse, "send it again" meant
-                  RETYPE: the composer clears its draft on send. We still hold
-                  the text in `sent`, so the honest control is a button that
-                  re-fires it.
-
-                  The transport's sentence stays, on its own line, because
-                  every producer of it is authored copy and one of them
-                  (`ERROR_LABELS` + the TASK-160 `detail`) carries the only
-                  actionable specifics the reader gets. What this card took off
-                  the screen is the raw REASON CODE that used to arrive with it
-                  — `workspace-api.ts` maps that to a label now — and the
-                  request path and status on the other two alerts.
-                */
-                <div className="px-6 pt-4">
-                  <Notice tone={readNoticeTone(turnError.kind)} onDismiss={() => setTurnError(null)}>
-                    <Stack gap="sm" align="start">
-                      <span>
-                        {/*
-                          WHICH SENTENCE, in order of how specific it is:
-                          a refusal the server worded itself; then a failed
-                          STOP (its copy is about stopping, and must outrank
-                          the kickoff's, or a Stop pressed during the greeting
-                          would say "your agent's hello didn't come through");
-                          then the kickoff's own copy; then the turn's.
-                        */}
-                        {turnError.refusal ??
-                          (turnError.source === 'stop'
-                            ? STOP_COPY[turnError.kind]
-                            : sent?.hidden === true && turnError.kind === 'failed'
-                              ? KICKOFF_FAILED_COPY
-                              : TURN_COPY[turnError.kind])}
-                      </span>
-                      {/*
-                        UNTRUSTED PLAIN TEXT, deliberately rendered as a text
-                        node and never as markup — the contract in
-                        `server/types.ts` says the host bounds and sanitizes
-                        this, and React escapes it here regardless. It may
-                        carry a newline (`label\ndetail`), hence
-                        `whitespace-pre-line`.
-                      */}
-                      {turnError.sentence !== null && (
-                        <span className="whitespace-pre-line text-muted-foreground">
-                          {/* Someone who can't open Connectors is told who can. */}
-                          {canManage ? turnError.sentence : askOwnerInstead(turnError.sentence)}
-                        </span>
-                      )}
-                      <Inline gap="sm">
-                        {/*
-                          RESEND ONLY WHEN RESENDING CAN WORK. On `gone` the
-                          conversation we aimed at is not there and on `expired`
-                          the session is not, so both would re-fire straight
-                          into the same status — the dead-button offer TASK-276
-                          spent a card removing. Dismiss survives on every
-                          branch: the strip sits over a live conversation the
-                          reader may want to carry on reading.
-                        */}
-                        {sent !== null &&
-                          sent.hidden !== true &&
-                          turnError.kind === 'failed' &&
-                          turnError.source === 'turn' &&
-                          turnError.readOnly !== true && (
-                          <Button
-                            size="sm"
-                            /*
-                              THE FILE GOES BACK WITH THE WORDS when
-                              `sent.resendable` (see its declaration): after a
-                              failed POST, or a refusal before the message was
-                              saved. After a failed stream the file already
-                              reached a saved message, so only the text goes
-                              back and the file is not attached twice.
-                            */
-                            onClick={() =>
-                              void send(
-                                sent.text,
-                                sent.resendable ? sent.attachments : undefined,
-                              )
-                            }
-                            disabled={streaming}
-                          >
-                            Resend
-                          </Button>
-                        )}
-                        {/*
-                          TASK-796 — the sentence says "Open Connectors", so
-                          the strip opens its settings section, where the
-                          connector's row carries Sign in / Reconnect. The strip stays up, so
-                          Resend is still here after they come back signed in.
-                        */}
-                        {canManage &&
-                          turnError.opensConnectors === true &&
-                          turnError.source === 'turn' && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => openSettings('connectors')}
-                          >
-                            Open Connectors
-                          </Button>
-                        )}
-                      </Inline>
-                    </Stack>
-                  </Notice>
-                </div>
-              )}
-              {switchError !== null && (
-                <div className="px-6 pt-4">
-                  <Notice
-                    tone={readNoticeTone(switchError.outcome)}
-                    onDismiss={() => setSwitchError(null)}
-                    {...(switchError.outcome === 'failed'
-                      ? /* Nothing brings a deleted chat back, and a signed-out retry cannot work. */
-                        { action: { label: 'Try again', onClick: () => void switchTo(switchError.conversationId) } }
-                      : {})}
-                  >
-                    {SWITCH_COPY[switchError.outcome]}
-                  </Notice>
-                </div>
-              )}
-              <AgentConversation
-                onOpenArtifact={(id) => { setOpenArtifactId(id); setArtifactOpens((n) => n + 1); setOpenPanel('artifacts'); }}
-                agent={agent}
-                thread={liveThread}
-                /*
-                  TASK-1017 — chips recheck their files once per successful
-                  DURABLE read (`threadReads`), and once per turn that failed
-                  (`failedTurns`, TASK-1019), not as `liveThread`'s live
-                  frames come and go while a turn streams.
-                */
-                fileRecheckKey={threadReads + failedTurns}
-                /*
-                  Whose conversation the thread on screen belongs to, so a
-                  person's own attachments can be downloaded from it
-                  (TASK-424). Read from the SAME detail the thread came from,
-                  because a file path scoped to one conversation
-                  answers 404 under another, and handing the wrong id here
-                  would turn a working thumbnail into a broken image.
-                */
-                conversationId={detail.conversationId ?? liveVisuals?.conversationId ?? null}
-                decisions={decisions}
-                readOnly={inSlack}
-                {...(inSlack ? { readOnlyNote: CONVERSATION_IN_SLACK, onNewChat: startNewChat } : {})}
-                {...(detail.memory?.factsVisibility === 'team'
-                  ? { composerNote: memorySharedWith(agent.name) }
-                  : {})}
-                busy={streaming || sending}
-                {...(streaming ? { onStop: () => void stop() } : {})}
-                stopping={stopping}
-                settling={rereading}
-                /* The failure strip above renders on exactly this (TASK-695). */
-                failureStripShown={turnError !== null}
-                onSend={(text, attachments) => void send(text, attachments)}
-                onApprove={onApprove}
-                onDismiss={onDismiss}
-                onUndo={onUndo}
-                {...(busyIds !== undefined ? { busyIds } : {})}
-                {...(notices !== undefined ? { notices } : {})}
-                approvalRead={approvalRead}
-                onRetryApprovals={retryApprovals}
-                grants={threadGrants}
-                onGrantResolved={onGrantResolved}
-                onGranted={onGranted}
-                /*
-                  WHICH conversation that `thread` is (TASK-418). This panel
-                  swaps it under a component that is mounted once and un-keyed,
-                  so without this the scroller keeps the previous conversation's
-                  pixel offset and a chat opens at an arbitrary point. An agent
-                  switch remounts the panel anyway; the agent id in the key is
-                  a second guard.
-                */
-                conversationKey={`${agent.id}:${detail.conversationId ?? ''}`}
-              />
-
-        </div>
+          <AgentConversation
+            onOpenArtifact={(id) => { setOpenArtifactId(id); setArtifactOpens((n) => n + 1); setOpenPanel('artifacts'); }}
+            agent={agent}
+            thread={liveThread}
+            /*
+              TASK-1017 — chips recheck their files once per successful
+              DURABLE read (`threadReads`), and once per turn that failed
+              (`failedTurns`, TASK-1019), not as `liveThread`'s live
+              frames come and go while a turn streams.
+            */
+            fileRecheckKey={threadReads + failedTurns}
+            /*
+              Whose conversation the thread on screen belongs to, so a
+              person's own attachments can be downloaded from it
+              (TASK-424). Read from the SAME detail the thread came from,
+              because a file path scoped to one conversation
+              answers 404 under another, and handing the wrong id here
+              would turn a working thumbnail into a broken image.
+            */
+            conversationId={detail.conversationId ?? liveVisuals?.conversationId ?? null}
+            decisions={decisions}
+            readOnly={inSlack}
+            {...(inSlack ? { readOnlyNote: CONVERSATION_IN_SLACK, onNewChat: startNewChat } : {})}
+            {...(detail.memory?.factsVisibility === 'team'
+              ? { composerNote: memorySharedWith(agent.name) }
+              : {})}
+            busy={streaming || sending}
+            {...(streaming ? { onStop: () => void stop() } : {})}
+            stopping={stopping}
+            settling={rereading}
+            /* The failure strip above renders on exactly this (TASK-695). */
+            failureStripShown={turnError !== null}
+            onSend={(text, attachments) => void send(text, attachments)}
+            onApprove={onApprove}
+            onDismiss={onDismiss}
+            onUndo={onUndo}
+            {...(busyIds !== undefined ? { busyIds } : {})}
+            {...(notices !== undefined ? { notices } : {})}
+            approvalRead={approvalRead}
+            onRetryApprovals={retryApprovals}
+            grants={threadGrants}
+            onGrantResolved={onGrantResolved}
+            onGranted={onGranted}
+            /*
+              WHICH conversation that `thread` is (TASK-418). This panel
+              swaps it under a component that is mounted once and un-keyed,
+              so without this the scroller keeps the previous conversation's
+              pixel offset and a chat opens at an arbitrary point. An agent
+              switch remounts the panel anyway; the agent id in the key is
+              a second guard.
+            */
+            conversationKey={`${agent.id}:${detail.conversationId ?? ''}`}
+          />
+        </WorkspacePage>
         <LearnedAnnouncer announcement={learned.announcement} />
         {compactRail ? <Sheet open={shownPanel !== null} onOpenChange={(open) => { if (!open) setSheetPanel(null); }}>
           <SheetContent side="right" aria-describedby={undefined} hideClose={wide} className={cn('flex max-w-[calc(100vw-24px)] flex-col gap-0 p-0', wide ? 'w-[calc(100vw-24px)]' : 'w-[320px]')}>
             {/* Named for the view, so the sheet and its heading agree. */}
             <SheetTitle className="sr-only">{shownPanel !== null ? `${RAIL_PANELS[shownPanel].label} panel` : 'Side panel'}</SheetTitle>
-            {shownPanel !== null && <AgentRailContent panel={shownPanel} meta={panelMeta} wide={wide} bare={wide}>{panelBody}</AgentRailContent>}
+            {shownPanel !== null && <AgentRailContent panel={shownPanel} meta={panelMeta} bare={wide}>{panelBody}</AgentRailContent>}
           </SheetContent>
-        </Sheet> : shownPanel !== null && <AgentRail panel={shownPanel} meta={panelMeta} wide={wide} bare={wide}>{panelBody}</AgentRail>}
+        </Sheet> : null}
       </div>
     </MemoryFixesContext.Provider>
   );

@@ -2,13 +2,59 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AppShell, DetailPage, ListPage, Section, SettingsPage, StatusBadge, WorkspacePage } from '../index.js';
+import { AppShell, DetailPage, ListPage, NavItem, NavSection, Section, SettingsPage, StatusBadge, WorkspacePage } from '../index.js';
 import { HeadingLevelContext } from '../internal/heading-level.js';
 import { navTriggerLabel } from '../internal/shell.js';
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe('SettingsPage nav', () => {
+  const menu = (label = 'Settings sections') => (
+    <NavSection label={label} hideLabel>
+      <NavItem label="Model" onSelect={() => {}} />
+    </NavSection>
+  );
+
+  it('puts the nav beside the body, after the header', () => {
+    render(
+      <SettingsPage title="Quill settings" nav={menu()}>
+        <Section title="Model">x</Section>
+      </SettingsPage>,
+    );
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+    const h1 = screen.getByRole('heading', { level: 1 });
+    expect(h1.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Model', level: 2 })).toBeTruthy();
+  });
+
+  it('keeps the body mounted, with its unsaved value, when nav comes and goes', () => {
+    const page = (withNav: boolean) => (
+      <SettingsPage title="Quill settings" nav={withNav ? menu('S') : undefined}>
+        <textarea aria-label="Instructions" />
+      </SettingsPage>
+    );
+    const { rerender } = render(page(true));
+    const box = screen.getByRole('textbox', { name: 'Instructions' }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'unsaved' } });
+    rerender(page(false));
+    expect(screen.getByRole('textbox', { name: 'Instructions' })).toBe(box);
+    expect(box.value).toBe('unsaved');
+    rerender(page(true));
+    expect(screen.getByRole('textbox', { name: 'Instructions' })).toBe(box);
+    expect(box.value).toBe('unsaved');
+  });
+
+  it('is wide with nav and content without it', () => {
+    const { container, rerender } = render(<SettingsPage title="A" nav={menu()}>x</SettingsPage>);
+    expect(container.querySelector('.ax-max-w-wide')?.contains(container.querySelector('h1'))).toBe(true);
+    expect(container.querySelector('.ax-max-w-content')).toBeNull();
+    rerender(<SettingsPage title="A">x</SettingsPage>);
+    expect(container.querySelector('.ax-max-w-content')?.contains(container.querySelector('h1'))).toBe(true);
+    expect(container.querySelector('.ax-max-w-wide')).toBeNull();
+  });
 });
 
 describe('ListPage and SettingsPage', () => {
@@ -222,6 +268,16 @@ describe('DetailPage and WorkspacePage', () => {
     for (const t of ['top', 'queue', 'composer']) {
       expect(screen.getByText(t).closest('.ax-max-w-wide')).not.toBeNull();
     }
+  });
+
+  it('draws no band for an empty-string top or footer', () => {
+    const a = render(
+      <WorkspacePage title="T" top="" footer="">
+        x
+      </WorkspacePage>,
+    );
+    const b = render(<WorkspacePage title="T">x</WorkspacePage>);
+    expect(a.container.querySelectorAll('div').length).toBe(b.container.querySelectorAll('div').length);
   });
 
   // Review Focus 3
@@ -471,5 +527,82 @@ describe('scroll padding under the sticky header', () => {
   it('adds no status box when there is no status', () => {
     render(<ListPage title="Ship it">x</ListPage>);
     expect(screen.getByRole('heading', { level: 1 }).nextElementSibling).toBeNull();
+  });
+});
+
+describe('WorkspacePage aside and compact header', () => {
+  it('puts the aside beside the frame, named', () => {
+    render(
+      <WorkspacePage title="Quill" body="fill" aside={{ label: 'Files', content: <p>files</p> }}>
+        <div data-testid="thread" />
+      </WorkspacePage>,
+    );
+    const aside = screen.getByRole('complementary', { name: 'Files' });
+    expect(aside.contains(screen.getByRole('heading', { level: 1 }))).toBe(false);
+    expect(aside.contains(screen.getByTestId('thread'))).toBe(false);
+  });
+
+  /*
+    The root is a flex item of whatever holds the page (main, or a caller's
+    flex wrapper). Without a zero min-width, a long code line or a wide table
+    in the body sets the root's minimum to its content's width, and on a phone
+    the header's controls and the composer's right edge are pushed off-screen.
+    jsdom can't measure, so the class is pinned.
+  */
+  it('its root may shrink below its content (min-width zero)', () => {
+    const { container } = render(
+      <WorkspacePage title="Quill" body="fill">
+        <div data-testid="thread" />
+      </WorkspacePage>,
+    );
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.contains(screen.getByTestId('thread'))).toBe(true);
+    expect(root.classList.contains('ax-min-w-none')).toBe(true);
+  });
+
+  it('keeps its column mounted when aside comes and goes', () => {
+    const page = (open: boolean) => (
+      <WorkspacePage title="Quill" body="fill" aside={open ? { label: 'Files', content: <p>files</p> } : undefined}>
+        <input aria-label="Message" />
+      </WorkspacePage>
+    );
+    const { rerender } = render(page(false));
+    const msg = screen.getByRole('textbox', { name: 'Message' }) as HTMLInputElement;
+    fireEvent.change(msg, { target: { value: 'half a sentence' } });
+    rerender(page(true));
+    rerender(page(false));
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBe(msg);
+    expect(msg.value).toBe('half a sentence');
+  });
+
+  it('a compact header keeps a long title on one line with its full text', () => {
+    const long = 'Quarterly revenue reconciliation assistant for the finance and operations teams';
+    render(
+      <WorkspacePage title={long} density="compact" actions={<button type="button">Files</button>}>
+        x
+      </WorkspacePage>,
+    );
+    const h1 = screen.getByRole('heading', { level: 1, name: long });
+    expect(h1.getAttribute('title')).toBe(long);
+    expect(h1.className).toMatch(/ax-truncate/);
+  });
+
+  it('a compact header shows no description', () => {
+    render(
+      <WorkspacePage title="Q" density="compact" description="hidden">
+        x
+      </WorkspacePage>,
+    );
+    expect(screen.queryByText('hidden')).toBeNull();
+  });
+
+  it.each(['default', 'compact'] as const)('a %s header never wraps its actions in display: contents', (density) => {
+    const { container } = render(
+      <WorkspacePage title="Quill" density={density} actions={<button type="button">Files</button>}>
+        x
+      </WorkspacePage>,
+    );
+    const offenders = [...container.querySelectorAll('header, header *')].filter((el) => /(^|\s)ax-contents(\s|$)/.test(el.getAttribute('class') ?? ''));
+    expect(offenders).toEqual([]);
   });
 });

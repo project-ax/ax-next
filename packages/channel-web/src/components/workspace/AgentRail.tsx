@@ -3,7 +3,7 @@ import { Activity, Brain, Folder, Shapes } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { CompactSurfaceContext } from '@/lib/use-compact';
 import type { GrantRow, GrantRef } from '@/lib/workspace-api';
-import { Text } from '@project-ax/ui';
+import { Heading, Inline, Text } from '@project-ax/ui';
 
 /**
  * What the side panel can show, each behind one of the chat header's icon
@@ -26,8 +26,6 @@ interface Props {
   panel: RailPanel;
   /** A muted aside next to the heading — e.g. "3 files". */
   meta?: string | null;
-  /** A wider column, for a panel showing something to read (an open artifact). */
-  wide?: boolean;
   /** No heading row: the content draws its own header (an open artifact's name and actions). */
   bare?: boolean;
   children: React.ReactNode;
@@ -67,32 +65,24 @@ export function useGrantRevoke(
 }
 
 /**
- * The desktop side panel. It has no tabs and no collapse control of its own:
- * the chat header's icons open it, switch it, and (pressed again) close it, so
+ * One panel body, for the desktop column (the page's aside) and the
+ * phone/tablet sheet. It has no tabs and no collapse control of its own: the
+ * chat header's icons open it, switch it, and (pressed again) close it, so
  * there is one place that answers "how do I get this back".
+ *
+ * The body scrolls itself: the panel is a bounded column, which a `Section`'s
+ * flow layout can't hold, so the title is a package `Heading` (its level from
+ * where the panel is placed).
  */
-export function AgentRail(props: Props) {
-  return (
-    <aside
-      aria-label={RAIL_PANELS[props.panel].label}
-      className={cn(
-        'flex min-h-0 shrink-0 flex-col border-l border-border',
-        props.wide ? 'w-1/2 min-w-[480px]' : 'w-[320px]',
-      )}
-    >
-      <AgentRailContent {...props} />
-    </aside>
-  );
-}
-
-/** One panel body for the desktop column and the phone/tablet sheet. */
 export function AgentRailContent({ panel, meta, bare = false, children }: Props) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {!bare && (
-        <div className="flex h-14 shrink-0 items-center gap-2 px-4 pr-14 lg:pr-4">
-          <h2 className="text-[14px] font-semibold">{RAIL_PANELS[panel].label}</h2>
-          {meta && <Text role="meta" inline>{meta}</Text>}
+        <div className="flex h-14 shrink-0 items-center px-4 pr-14 lg:pr-4">
+          <Inline>
+            <Heading>{RAIL_PANELS[panel].label}</Heading>
+            {meta && <Text role="meta" inline>{meta}</Text>}
+          </Inline>
         </div>
       )}
       <CompactSurfaceContext.Provider value={true}>

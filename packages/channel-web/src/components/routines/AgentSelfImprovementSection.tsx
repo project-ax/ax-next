@@ -21,7 +21,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
-import { AsyncState, Card, List, ListRow, Notice, Stack, Switch, Text } from '@project-ax/ui';
+import { AsyncState, Card, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
 import { useAgentStore } from '@/lib/agent-store';
 import { routineApi } from '@/lib/routines';
 
@@ -200,10 +200,7 @@ export function AgentSelfImprovementSection({
   return (
     <Card>
       <Stack gap="lg">
-      <Stack gap="xs">
-        <Text role="body-strong">Skill self-improvement</Text>
-        <Text role="meta">{HELP_COPY}</Text>
-      </Stack>
+      <Section title="Skill self-improvement" description={HELP_COPY}>
       <Stack gap="md">
         <AsyncState
           status={
@@ -230,6 +227,7 @@ export function AgentSelfImprovementSection({
           </List>
         </AsyncState>
       </Stack>
+      </Section>
     </Stack>
     </Card>
   );
@@ -269,10 +267,7 @@ export function AgentDefaultControls({ agentId, onChanged }: { agentId: string; 
   return (
     <Card>
       <Stack gap="lg">
-      <Stack gap="xs">
-        <Text role="body-strong">Default routines</Text>
-        <Text role="meta">Existing routines provided by the workspace.</Text>
-      </Stack>
+      <Section title="Default routines" description="Existing routines provided by the workspace.">
       <Stack gap="md">
         {readError !== null && (
           <AsyncState
@@ -331,6 +326,7 @@ export function AgentDefaultControls({ agentId, onChanged }: { agentId: string; 
           />
         ))}</List>}
       </Stack>
+      </Section>
     </Stack>
     </Card>
   );

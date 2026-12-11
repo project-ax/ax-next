@@ -1,4 +1,4 @@
-import { useContext, type ReactNode } from 'react';
+import { useContext, type ReactNode, type Ref } from 'react';
 import { cx } from '../internal/cx.js';
 import { HeadingLevelContext } from '../internal/heading-level.js';
 
@@ -9,6 +9,9 @@ export interface HeadingProps {
   id?: string;
   /** Keep the words for screen readers only: a region's heading, or what an icon means. The element keeps its tag and `id`; its only class is `ax-sr-only`. */
   visuallyHidden?: boolean;
+  /** Only `Section` passes these: a caller that moves focus to its title (`titleRef`) gets a heading that can take it. */
+  ref?: Ref<HTMLHeadingElement> | undefined;
+  tabIndex?: -1 | undefined;
   children?: ReactNode;
 }
 
@@ -22,12 +25,12 @@ export const HEADING_ROLE: Record<HeadingRole, string> = {
 
 const TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
 
-export function Heading({ role, id, visuallyHidden, children }: HeadingProps) {
+export function Heading({ role, id, visuallyHidden, ref, tabIndex, children }: HeadingProps) {
   const level = Math.min(6, Math.max(1, Math.trunc(useContext(HeadingLevelContext))));
   const Tag = TAGS[level - 1]!;
   const resolved: HeadingRole = role ?? (level === 1 ? 'title' : level === 2 ? 'heading' : 'subheading');
   return (
-    <Tag id={id} className={visuallyHidden ? 'ax-sr-only' : cx('ax-m-none ax-text-fg', HEADING_ROLE[resolved])}>
+    <Tag id={id} ref={ref} tabIndex={tabIndex} className={visuallyHidden ? 'ax-sr-only' : cx('ax-m-none ax-text-fg', HEADING_ROLE[resolved])}>
       {children}
     </Tag>
   );

@@ -865,14 +865,14 @@ describe('AgentFiles: the download state belongs to the file, not to the pane', 
 });
 
 /*
-  TASK-436 — the Files tab clamps in three more places than the rail row that
-  already had a `title`: both breadcrumb crumbs, the viewer's filename heading,
+  TASK-436 — the Files tab clamps in places beyond the rail row that
+  already had a `title`: the trail's crumbs, the viewer's filename heading,
   and the full path under it. jsdom has no CSS, so none of these assert the
   clamp; they assert that the string the clamp would hide is still on the
   element, where a hover (and most screen readers) can reach it.
 */
 describe('clamped labels in the Files tab (TASK-436)', () => {
-  it('puts each breadcrumb crumb in its own `title`', async () => {
+  it('names every crumb in full, hides its separators, with no breadcrumb landmark', async () => {
     const folder = 'quarterly-review-2026-Q3-regional-breakdown-emea';
     durableTree({
       '': {
@@ -894,12 +894,97 @@ describe('clamped labels in the Files tab (TASK-436)', () => {
     fireEvent.click(await screen.findByText(folder));
     await screen.findByText(/this folder is empty/i);
 
-    // Standing inside it: `Files` is the clickable crumb, the folder is the
-    // current page. Both are clamped, so both have to carry their own value.
+    // Standing inside it: `Files` is a button that opens the root, the folder
+    // is the current place (plain text, not a button), and the trail is no
+    // longer a `navigation` landmark.
     const root = screen.getByRole('button', { name: 'Files' });
-    expect(root.getAttribute('title')).toBe('Files');
-    const here = screen.getAllByText(folder).find((n) => n.hasAttribute('title'));
-    expect(here?.getAttribute('title')).toBe(folder);
+    expect(root).toBeTruthy();
+    expect(screen.queryByRole('button', { name: folder })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'breadcrumb' })).toBeNull();
+
+    // What TASK-436 protects: the long name is fully on screen, never clamped.
+    const here = screen.getByText(folder);
+    expect(here.textContent).toBe(folder);
+    expect(here.className).not.toMatch(/truncate/);
+
+    // The separator is decorative: hidden from assistive tech, so the trail's
+    // accessible text is the folder names only (no "/" and no chevron).
+    const trail = root.closest('div')?.parentElement as HTMLElement;
+    const seps = trail.querySelectorAll('svg');
+    expect(seps.length).toBe(1);
+    seps.forEach((svg) => expect(svg.getAttribute('aria-hidden')).toBe('true'));
+    // Sized for an `sm` control (lucide's default is 24px), the house size for a small chevron.
+    seps.forEach((svg) => expect(svg.getAttribute('width')).toBe('13'));
+    const visible = [...trail.querySelectorAll('button, p, span')]
+      .filter((n) => !n.closest('[aria-hidden="true"]'))
+      .map((n) => n.textContent);
+    expect(visible.join('|')).toBe(`Files|${folder}`);
+    expect(trail.textContent).not.toContain('/');
+  });
+
+  it('opens the nested ancestor a crumb names, not the root', async () => {
+    durableTree({
+      '': { kind: 'dir', path: '', name: '', entries: [{ path: 'a', name: 'a', kind: 'dir' }], truncated: false },
+      a: { kind: 'dir', path: 'a', name: 'a', entries: [{ path: 'a/b', name: 'b', kind: 'dir' }], truncated: false },
+      'a/b': {
+        kind: 'dir',
+        path: 'a/b',
+        name: 'b',
+        entries: [
+          { path: 'a/b/c', name: 'c', kind: 'dir' },
+          { path: 'a/b/notes.md', name: 'notes.md', kind: 'file' },
+        ],
+        truncated: false,
+      },
+      'a/b/c': { kind: 'dir', path: 'a/b/c', name: 'c', entries: [], truncated: false },
+    });
+    renderTab();
+    fireEvent.click(await screen.findByText('a'));
+    fireEvent.click(await screen.findByText('b'));
+    fireEvent.click(await screen.findByText('c'));
+    await screen.findByText(/this folder is empty/i);
+
+    // Standing in a/b/c, the trail is Files › a › b › c. Pick `b`: two levels up, and not the root.
+    userFilesMock.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'b' }));
+    expect(await screen.findByText('notes.md')).toBeTruthy();
+    expect(userFilesMock).toHaveBeenCalledWith('a-quill', 'a/b');
+    // `b` is now where we stand: plain text, no longer a button; the crumbs above it still are.
+    expect(screen.queryByRole('button', { name: 'b' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'a' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Files' })).toBeTruthy();
+  });
+
+  it('lets a long ANCESTOR name wrap inside the panel instead of running off it', async () => {
+    const folder = 'quarterly-review-2026-Q3-regional-breakdown-emea-with-adjustments';
+    durableTree({
+      '': { kind: 'dir', path: '', name: '', entries: [{ path: folder, name: folder, kind: 'dir' }], truncated: false },
+      [folder]: {
+        kind: 'dir',
+        path: folder,
+        name: folder,
+        entries: [{ path: `${folder}/inner`, name: 'inner', kind: 'dir' }],
+        truncated: false,
+      },
+      [`${folder}/inner`]: { kind: 'dir', path: `${folder}/inner`, name: 'inner', entries: [], truncated: false },
+    });
+    renderTab();
+    fireEvent.click(await screen.findByText(folder));
+    fireEvent.click(await screen.findByText('inner'));
+    await screen.findByText(/this folder is empty/i);
+
+    // jsdom can't measure, so this pins the class that makes the wrap happen. The package Button is
+    // `shrink-0 whitespace-nowrap` (one line, never narrower than its label), so a 60-character
+    // folder name pushed the trail past a 320px panel. The crumb is the FolderCrumb composite, which
+    // wraps anywhere (a folder name is often one unbroken run) and may shrink to the panel.
+    const crumb = screen.getByRole('button', { name: folder });
+    expect(crumb.textContent).toBe(folder);
+    const classes = crumb.className.split(' ');
+    expect(classes).toContain('ax-break-anywhere');
+    expect(classes).toContain('ax-min-w-none');
+    expect(classes).not.toContain('ax-whitespace-nowrap');
+    expect(classes).not.toContain('ax-shrink-0');
+    expect(classes).not.toContain('ax-truncate');
   });
 
   it('puts the viewer filename and its full path in `title`', async () => {

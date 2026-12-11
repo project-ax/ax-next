@@ -18,6 +18,7 @@ import { workspaceApi, WorkspaceApiError } from '@/lib/workspace-api';
 import {
   SkippedConnectorsNotice,
   skippedConnectorsSentence,
+  useSkippedConnectors,
 } from '../SkippedConnectorsNotice';
 
 vi.mock('@/lib/workspace-api', async () => {
@@ -95,6 +96,11 @@ describe('skippedConnectorsSentence', () => {
   });
 });
 
+// The caller's side: it holds the read and draws the notice from it, as the agent view does.
+function Held({ agentId, refreshKey, onOpenConnectors }: { agentId: string; refreshKey: string; onOpenConnectors?: () => void }) {
+  return <SkippedConnectorsNotice skipped={useSkippedConnectors(agentId, refreshKey)} onOpenConnectors={onOpenConnectors} />;
+}
+
 describe('SkippedConnectorsNotice', () => {
   beforeEach(() => {
     connectorsMock.mockReset();
@@ -112,12 +118,12 @@ describe('SkippedConnectorsNotice', () => {
       onOpenConnectors: vi.fn(),
       ...over,
     };
-    const utils = render(<SkippedConnectorsNotice {...props} />);
+    const utils = render(<Held {...props} />);
     return {
       ...utils,
       props,
       again: (next: Partial<typeof props>) =>
-        utils.rerender(<SkippedConnectorsNotice {...props} {...next} />),
+        utils.rerender(<Held {...props} {...next} />),
     };
   }
 

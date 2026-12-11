@@ -48,6 +48,8 @@ describe('props', () => {
     const t3: P<typeof Text> = { as: 'h1' };
     // @ts-expect-error title is a Heading role
     const t4: P<typeof Text> = { role: 'title' };
+    // @ts-expect-error wrap is words or lines
+    const t5: P<typeof Text> = { wrap: 'pre' };
     // @ts-expect-error className
     const h1: P<typeof Heading> = { className: 'x' };
     // @ts-expect-error style
@@ -193,7 +195,7 @@ describe('props', () => {
     void [ft1, ft2, ft3, ft4, ft5, ftOk];
     void [l1, l2, l3, lr1, lr2, lr3, lr4, lr5, lr6, lr7, lr8, lr9, lr10, lrOk];
     void [ts1, ts2, ts3, av1, av2, av3, kv1, kv2, cd1, cd2, ib4, ib5, sm1, sm2, sb1, sb2, sb3, b1, b2, b3, ib1, ib2, ib3, ibs, iba, tt1, tt2, tt3, tt4, tt5, n1, n2, n3, n4, e1, a1, a2, c1, c2, c3, c4, c5, c6, c7, ok1, ok2];
-    void [bad, i1, i2, i3, i4, g1, g2, g3, g4, d1, d2, d3, t1, t2, t3, t4, h1, h2, h3];
+    void [bad, i1, i2, i3, i4, g1, g2, g3, g4, d1, d2, d3, t1, t2, t3, t4, t5, h1, h2, h3];
   });
 });
 
@@ -304,7 +306,13 @@ describe('shell props', () => {
       // A caller may spread a computed header: undefined fields mean "not shown".
       { title: 'Skills', description: undefined, back: undefined, actions: undefined, primaryAction: undefined, scope: undefined, titleRef: undefined, children: 'b' },
     ];
-    void [lp1, sp1, lp2, sp2, lp3, sp3, lp4, pageOk];
+    const settingsOk: P<typeof SettingsPage>[] = [
+      { title: 'Quill settings', nav: createElement('nav'), children: 'b' },
+      { title: 'Quill settings', nav: undefined, children: 'b' },
+    ];
+    // @ts-expect-error only SettingsPage takes a nav
+    const lp5: P<typeof ListPage> = { title: 'x', nav: createElement('nav'), children: 'b' };
+    void [lp1, sp1, lp2, sp2, lp3, sp3, lp4, pageOk, settingsOk, lp5];
   });
 
   it('DetailPage needs back; WorkspacePage takes no className or style', () => {
@@ -317,13 +325,19 @@ describe('shell props', () => {
     const wp2: P<typeof WorkspacePage> = { title: 'x', style: {}, children: 'b' };
     // @ts-expect-error body is scroll or fill
     const wp3: P<typeof WorkspacePage> = { title: 'x', body: 'auto', children: 'b' };
+    // @ts-expect-error aside needs a label: it names the landmark
+    const wp4: P<typeof WorkspacePage> = { title: 'x', aside: { content: 'x' }, children: 'b' };
+    // @ts-expect-error density is a WorkspacePage prop only
+    const lpd: P<typeof ListPage> = { title: 'x', density: 'compact', children: 'b' };
     const dpOk: P<typeof DetailPage> = { title: 'x', back: { label: 'Tasks', href: '/t' }, status: createElement('b'), children: 'b' };
     const wpOk: P<typeof WorkspacePage>[] = [
       { title: 'Today', children: 'b' },
       { title: 'Check-in', back: { label: 'Tasks', href: '/t' }, body: 'fill', top: createElement('p'), footer: createElement('p'), children: 'b' },
       { title: 'Today', body: undefined, top: undefined, footer: undefined, children: 'b' },
+      { title: 'Quill', density: 'compact', aside: { label: 'Files', size: 'wide', content: 'x' }, children: 'b' },
+      { title: 'Quill', density: undefined, aside: undefined, children: 'b' },
     ];
-    void [dp1, wp1, wp2, wp3, dpOk, wpOk];
+    void [dp1, wp1, wp2, wp3, wp4, lpd, dpOk, wpOk];
   });
 
   it('Menu parts take no className, style or as; an item takes icon or leading, and a string label', () => {

@@ -12,7 +12,7 @@
  */
 import { useEffect, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { AsyncState, Inline, Notice, Stack, Text, TextField } from '@project-ax/ui';
+import { AsyncState, Inline, Notice, Section, Stack, Text, TextField } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { getAdminAgent, patchAgent, type RunnerSize } from '@/lib/admin';
@@ -191,12 +191,15 @@ function Limits({ agentId, agentName }: { agentId: string; agentName: string }) 
         `Raise this if ${agentName} runs long tests and gets cut off. Your admin sets a ceiling. Go over it and we'll use the ceiling.`, { min: 1 })}
       {num('Stays warm between messages (minutes)', 'idle',
         "While it's warm, files and running programs are still there for the next message. A longer time uses more of the workspace's resources.", { min: 1 })}
-      <h3 className="mt-2 text-[13px] font-semibold">Workspace size</h3>
-      <Text role="meta">
-        We can't show your admin's ceiling here. If you go over it, we'll use the ceiling.
-      </Text>
-      {num('Processor (cores)', 'cpu', 'More cores make builds and tests faster.', { min: 0, step: '0.1' })}
-      {num('Memory (GB)', 'mem', 'Raise this if tests crash with out-of-memory errors.', { min: 0, step: '0.5' })}
+      <Section
+        title="Workspace size"
+        description="We can't show your admin's ceiling here. If you go over it, we'll use the ceiling."
+      >
+        <Stack>
+          {num('Processor (cores)', 'cpu', 'More cores make builds and tests faster.', { min: 0, step: '0.1' })}
+          {num('Memory (GB)', 'mem', 'Raise this if tests crash with out-of-memory errors.', { min: 0, step: '0.5' })}
+        </Stack>
+      </Section>
       {error !== null && <Notice tone="danger">{error}</Notice>}
       <Inline gap="md">
         <Button type="button" onClick={() => void save()} disabled={busy}>

@@ -10,7 +10,8 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
-import { AgentRail } from '../AgentRail';
+import { AgentRailContent } from '../AgentRail';
+import { Section } from '@project-ax/ui';
 import { AgentSettings } from '../AgentSettings';
 import { describedRow, mcpRow, rail, siteGrant } from './rail-fixture';
 
@@ -50,7 +51,7 @@ function agent(over: Partial<WorkspaceAgent> = {}): WorkspaceAgent {
 function renderConnectorsSettings() {
   const r = render(
     <AgentSettings agent={agent()} section="connectors" onSection={vi.fn()}
-      onBack={vi.fn()} compact={false} busy={false} instructions={null} memory={null} />,
+      onBack={vi.fn()} stacked={false} busy={false} instructions={null} memory={null} />,
   );
   return { ...r, container: document.body };
 }
@@ -679,24 +680,33 @@ describe('AgentSettings — rules are disclosed behind "See everything it can do
   });
 });
 
-describe('AgentRail — the side panel shell', () => {
+/*
+  The panel body, shared by the desktop column (the page's aside, named for the
+  view by `AgentView`, so the landmark checks live in `AgentViewTabs.test.tsx`)
+  and the sheet below `lg`.
+*/
+describe('AgentRailContent — the side panel body', () => {
   const body = <p>Panel body fixture</p>;
 
-  it('is named for the view it shows, with that view as its heading', () => {
-    render(<AgentRail panel="files" meta="3 files">{body}</AgentRail>);
-    const panel = screen.getByRole('complementary', { name: 'Files' });
-    expect(panel).toContainElement(screen.getByText('Panel body fixture'));
-    expect(screen.getByRole('heading', { level: 2, name: 'Files' })).toBeTruthy();
-    expect(screen.getByText('3 files')).toBeTruthy();
+  it('heads the body with the view it shows, and its meta beside it', () => {
+    render(<AgentRailContent panel="files" meta="3 files">{body}</AgentRailContent>);
+    const heading = screen.getByRole('heading', { level: 2, name: 'Files' });
+    expect(heading.parentElement).toContainElement(screen.getByText('3 files'));
+    expect(screen.getByText('Panel body fixture')).toBeTruthy();
   });
 
   it.each([
     ['memory', 'Memory'],
     ['activity', 'Activity'],
   ] as const)('heads the %s view "%s"', (panel, label) => {
-    render(<AgentRail panel={panel}>{body}</AgentRail>);
-    expect(screen.getByRole('complementary', { name: label })).toBeTruthy();
+    render(<AgentRailContent panel={panel}>{body}</AgentRailContent>);
     expect(screen.getByRole('heading', { level: 2, name: label })).toBeTruthy();
+  });
+
+  // The level is the context's, not the call site's: a package Heading.
+  it('takes its heading level from where it is placed', () => {
+    render(<Section title="Outer"><AgentRailContent panel="files">{body}</AgentRailContent></Section>);
+    expect(screen.getByRole('heading', { level: 3, name: 'Files' })).toBeTruthy();
   });
 
   /*
@@ -705,15 +715,22 @@ describe('AgentRail — the side panel shell', () => {
     get this back".
   */
   it('has no tabs, no collapse control and no chats', () => {
-    render(<AgentRail panel="files">{body}</AgentRail>);
+    render(<AgentRailContent panel="files">{body}</AgentRailContent>);
     expect(screen.queryAllByRole('tab')).toHaveLength(0);
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByRole('button', { name: /Current conversation/ })).toBeNull();
   });
 
   it('draws no meta line when there is none to show', () => {
-    render(<AgentRail panel="files" meta={null}>{body}</AgentRail>);
+    render(<AgentRailContent panel="files" meta={null}>{body}</AgentRailContent>);
     expect(screen.getByRole('heading', { level: 2 }).parentElement?.textContent).toBe('Files');
+  });
+
+  // A bare panel's content draws its own header (an open artifact).
+  it('draws no heading row when bare', () => {
+    render(<AgentRailContent panel="artifacts" bare>{body}</AgentRailContent>);
+    expect(screen.queryByRole('heading')).toBeNull();
+    expect(screen.getByText('Panel body fixture')).toBeTruthy();
   });
 });
 

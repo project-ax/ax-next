@@ -1,4 +1,4 @@
-import { useContext, useId, type ReactNode } from 'react';
+import { useContext, useId, type ReactNode, type Ref } from 'react';
 import { HeadingLevelContext } from '../internal/heading-level.js';
 import { ScopeMarker } from '../internal/ScopeMarker.js';
 import { Inline } from '../layout/Inline.js';
@@ -14,30 +14,51 @@ export interface SectionProps {
   scope?: 'workspace' | undefined;
   /** Keep the heading for screen readers only. */
   titleHidden?: boolean | undefined;
+  /** A caller that moves focus to the title (a removal fallback). The heading takes `tabIndex={-1}` only when this is given; Section never focuses itself. */
+  titleRef?: Ref<HTMLHeadingElement> | undefined;
   children: ReactNode;
 }
 
 // A titled region. Its heading sits at the level the context gives; everything inside sees the next level down.
-export function Section({ title, description, action, scope, titleHidden, children }: SectionProps) {
+export function Section({ title, description, action, scope, titleHidden, titleRef, children }: SectionProps) {
   const headingId = useId();
   const level = useContext(HeadingLevelContext);
   const heading = (
-    <Heading id={headingId} visuallyHidden={titleHidden ?? false}>
+    <Heading
+      id={headingId}
+      visuallyHidden={titleHidden ?? false}
+      {...(titleRef !== undefined ? { ref: titleRef, tabIndex: -1 as const } : {})}
+    >
       {title}
     </Heading>
   );
+  const body = <HeadingLevelContext.Provider value={level + 1}>{children}</HeadingLevelContext.Provider>;
+  // A hidden title with nothing beside or under it sits outside the Stack: inside it, even a 0px-tall wrapper is a
+  // flex item, and the Stack draws its gap between that and the body. Out here the (absolute) heading costs no space.
+  if (titleHidden && !action && !description && scope !== 'workspace') {
+    return (
+      <section aria-labelledby={headingId}>
+        {heading}
+        <Stack gap="md">{body}</Stack>
+      </section>
+    );
+  }
   return (
     <section aria-labelledby={headingId}>
       <Stack gap="md">
         <Stack gap="xs">
-          <Inline justify={titleHidden ? 'end' : 'between'} wrap>
-            {heading}
-            {action}
-          </Inline>
+          {titleHidden && !action ? (
+            heading
+          ) : (
+            <Inline justify={titleHidden ? 'end' : 'between'} wrap>
+              {heading}
+              {action}
+            </Inline>
+          )}
           {description ? <Text role="meta">{description}</Text> : null}
           {scope === 'workspace' ? <ScopeMarker /> : null}
         </Stack>
-        <HeadingLevelContext.Provider value={level + 1}>{children}</HeadingLevelContext.Provider>
+        {body}
       </Stack>
     </section>
   );
