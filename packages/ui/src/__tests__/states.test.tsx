@@ -106,6 +106,37 @@ describe('Notice as a focus target', () => {
     expect(alert.hasAttribute('id')).toBe(false);
     expect(alert.hasAttribute('tabindex')).toBe(false);
   });
+
+  // A Notice that code moves focus to is a landing: it draws the package's outline ring, which shows on keyboard focus
+  // only. The ring doesn't depend on the live role, so a notice whose words something else speaks (announce={false})
+  // draws it too.
+  it('tabIndex={-1} draws the outline focus ring; without it, a Notice draws none', () => {
+    const ring = [
+      'focus-visible:ax-outline',
+      'focus-visible:ax-outline-2',
+      'focus-visible:ax-outline-offset-2',
+      'focus-visible:ax-outline-line-ring',
+    ];
+    for (const tone of ['info', 'warning', 'danger', 'success'] as const) {
+      for (const announce of [true, false]) {
+        const what = `${tone} announce=${announce}`;
+        const focusable = render(
+          <Notice tone={tone} announce={announce} tabIndex={-1}>
+            Answer
+          </Notice>,
+        );
+        expect(focusable.container.firstElementChild!.className.split(' '), what).toEqual(expect.arrayContaining(ring));
+        focusable.unmount();
+        const plain = render(
+          <Notice tone={tone} announce={announce}>
+            Answer
+          </Notice>,
+        );
+        expect(plain.container.firstElementChild!.className, what).not.toContain('ax-outline');
+        plain.unmount();
+      }
+    }
+  });
 });
 
 describe('Notice announce', () => {

@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { cx } from '../internal/cx.js';
+import { LANDING_RING } from '../internal/landing.js';
 
 export type TextRoleName = 'body' | 'body-strong' | 'meta' | 'caption' | 'code';
 
@@ -19,6 +20,13 @@ export interface TextProps {
    * the words rest in the muted colour whatever the role, as the chat's old shimmer (deleted in S7b-2) did; plain, they keep the role's colour.
    */
   working?: boolean;
+  /**
+   * A place code moves focus to when it has an answer to show (a receipt, a refusal): `tabIndex=-1`, so it is focusable
+   * by code and never a Tab stop, with the focus ring on keyboard focus. Ignored with `visuallyHidden`.
+   */
+  landing?: boolean;
+  /** Reaches the element in every shape (`p`, `span` with `inline`, `code`). Calling `focus()` on it moves focus only with `landing`. */
+  ref?: Ref<HTMLElement>;
   children?: ReactNode;
 }
 
@@ -47,7 +55,10 @@ const CODE_INLINE = 'ax-break-words';
 // in each sweep. An inline box is as wide as its words, across every line they wrap onto.
 const WORKING = 'motion-safe:ax-text-working motion-safe:ax-animate-working';
 
-export function Text({ role = 'body', inline, truncate, wrap, id, visuallyHidden, working, children }: TextProps) {
+// Landing: the package's outline ring. An outline follows the element's corners, so they are rounded a little.
+const LANDING = `ax-rounded-sm ${LANDING_RING}`;
+
+export function Text({ role = 'body', inline, truncate, wrap, id, visuallyHidden, working, landing, ref, children }: TextProps) {
   // Drop the role classes: .ax-m-none comes after .ax-sr-only in ui.css and would cancel its margin:-1px.
   const className = visuallyHidden
     ? 'ax-sr-only'
@@ -57,22 +68,25 @@ export function Text({ role = 'body', inline, truncate, wrap, id, visuallyHidden
         role === 'code' && (inline ? CODE_INLINE : CODE_BLOCK),
         truncate && 'ax-truncate',
         wrap && WRAP[wrap],
+        landing && LANDING,
       );
   const words = working && !visuallyHidden ? <span className={WORKING}>{children}</span> : children;
+  // Hidden words are never a landing: nobody would see where focus went.
+  const tabIndex = landing && !visuallyHidden ? -1 : undefined;
   if (role === 'code') {
     // translate="no": code is read exactly (an approval's tool name), so browser page translation must not rewrite it.
     return (
-      <code id={id} className={className} translate="no">
+      <code ref={ref} id={id} className={className} tabIndex={tabIndex} translate="no">
         {words}
       </code>
     );
   }
   return inline ? (
-    <span id={id} className={className}>
+    <span ref={ref as Ref<HTMLSpanElement> | undefined} id={id} className={className} tabIndex={tabIndex}>
       {words}
     </span>
   ) : (
-    <p id={id} className={className}>
+    <p ref={ref as Ref<HTMLParagraphElement> | undefined} id={id} className={className} tabIndex={tabIndex}>
       {words}
     </p>
   );

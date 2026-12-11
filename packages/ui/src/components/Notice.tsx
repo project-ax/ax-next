@@ -13,7 +13,10 @@ export interface NoticeProps {
   announce?: boolean;
   /** For a control's aria-describedby to point at. */
   id?: string | undefined;
-  /** -1: focusable by code only, for a form that moves focus to its own message (focus-the-first-problem). */
+  /**
+   * -1: focusable by code only, for a form that moves focus to its own message (focus-the-first-problem). The Notice
+   * then draws the focus ring. Pair it with `announce={false}` when something else speaks its words.
+   */
   tabIndex?: -1 | undefined;
   ref?: Ref<HTMLDivElement>;
 }

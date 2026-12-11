@@ -4,6 +4,7 @@ import { Button } from '../components/Button.js';
 import { IconButton } from '../components/IconButton.js';
 import type { NoticeProps, NoticeTone } from '../components/Notice.js';
 import { cx } from './cx.js';
+import { LANDING_RING } from './landing.js';
 
 const TONE: Record<NoticeTone, string> = {
   info: 'ax-bg-status-info-soft ax-text-status-info',
@@ -29,7 +30,7 @@ export function NoticeView({ tone, title, children, action, onDismiss, role, id:
   const bodyId = `${id}-body`;
   const describedBy = [title ? titleId : null, children ? bodyId : null].filter(Boolean).join(' ');
   return (
-    <div ref={ref} id={rootId} tabIndex={tabIndex} role={role} className={cx('ax-flex ax-items-start ax-gap-md ax-rounded-md ax-p-md', TONE[tone])}>
+    <div ref={ref} id={rootId} tabIndex={tabIndex} role={role} className={cx('ax-flex ax-items-start ax-gap-md ax-rounded-md ax-p-md', TONE[tone], tabIndex === -1 && LANDING_RING)}>
       <Icon aria-hidden="true" className="ax-h-lg ax-w-lg ax-shrink-0 ax-mt-xs" />
       <div className="ax-flex ax-min-w-none ax-flex-1 ax-flex-col ax-items-start ax-gap-sm">
         {title ? <p id={titleId} className="ax-m-none ax-break-words ax-text-body-strong ax-font-sans">{title}</p> : null}

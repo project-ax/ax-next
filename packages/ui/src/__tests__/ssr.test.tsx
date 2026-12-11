@@ -1,7 +1,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Copy, Paperclip, Plus, Search } from 'lucide-react';
-import { AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Disclosure, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, ListPage, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage } from '../index.js';
+import { AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Disclosure, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, ListPage, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Notice, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -69,6 +69,26 @@ describe('SSR', () => {
   it('visuallyHidden renders the bare ax-sr-only class on the server', () => {
     expect(renderToString(<Text visuallyHidden>x</Text>)).toBe('<p class="ax-sr-only">x</p>');
     expect(renderToString(<Heading visuallyHidden>x</Heading>)).toBe('<h2 class="ax-sr-only">x</h2>');
+  });
+  it('a Text landing and a focusable Notice are an attribute and classes on the server, never an inline style', () => {
+    for (const shape of [{}, { inline: true }, { role: 'code' }] as const) {
+      const html = renderToString(
+        <Text {...shape} landing>
+          x
+        </Text>,
+      );
+      expect(html, JSON.stringify(shape)).toContain('tabindex="-1"');
+      expect(html, JSON.stringify(shape)).toContain('focus-visible:ax-outline-line-ring');
+      expect(html, JSON.stringify(shape)).not.toContain('style=');
+    }
+    const notice = renderToString(
+      <Notice tone="danger" tabIndex={-1}>
+        x
+      </Notice>,
+    );
+    expect(notice).toContain('tabindex="-1"');
+    expect(notice).toContain('focus-visible:ax-outline-line-ring');
+    expect(notice).not.toContain('style=');
   });
 
   it('Tooltip and IconButton states emit no inline style', () => {

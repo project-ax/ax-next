@@ -1,5 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { useRef } from 'react';
 import { Stack } from '../layout/Stack.js';
+import { Button } from './Button.js';
 import { Text } from './Text.js';
 
 const meta = {
@@ -40,6 +42,22 @@ export const InlineRoles: Story = {
 
 // Still going: a band of light sweeps across the words. Reduced motion and forced colours show them plain.
 export const Working: Story = { args: { role: 'meta', working: true, children: 'Thinking…' } };
+
+// A landing: where code moves focus when it has an answer to show. Tab never stops on it; the button moves focus there,
+// and the ring shows when a key pressed the button.
+function LandingDemo() {
+  const answer = useRef<HTMLElement>(null);
+  return (
+    <Stack gap="md" align="start">
+      <Text landing ref={answer}>
+        Approved. Quill can send the weekly report to the team.
+      </Text>
+      <Button onClick={() => answer.current?.focus()}>Move focus to the answer</Button>
+    </Stack>
+  );
+}
+
+export const Landing: Story = { render: () => <LandingDemo /> };
 
 export const Truncate: Story = {
   args: {

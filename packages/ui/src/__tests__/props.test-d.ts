@@ -887,6 +887,18 @@ describe('field props', () => {
     void [cr1, cr2, cr3, cr4];
   });
 
+  it('Text takes landing, a flag, and a ref to its element in every shape', () => {
+    type P = Parameters<typeof Text>[0];
+    const tx1: P = { landing: true, ref: createRef<HTMLElement>(), children: 'x' };
+    const tx2: P = { role: 'code', inline: true, ref: (el: HTMLElement | null) => void el, children: 'x' };
+    const tx3: P = { landing: false, visuallyHidden: true, children: 'x' };
+    // @ts-expect-error landing is a flag
+    const tx4: P = { landing: 'yes', children: 'x' };
+    // @ts-expect-error the ref is to an element
+    const tx5: P = { ref: 'answer', children: 'x' };
+    void [tx1, tx2, tx3, tx4, tx5];
+  });
+
   it('Progress takes a label and a number, with no styling knobs and no way to be indeterminate', () => {
     type P = Parameters<typeof Progress>[0];
     expectTypeOf<P>().not.toHaveProperty('className');
