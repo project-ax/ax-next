@@ -98,8 +98,22 @@ function openAll(panel: HTMLElement): void {
   throw new Error('a row of the step panel would not open');
 }
 
-/** Radix's own size variables for a collapsible's open and close animation, and nothing else (or nothing at all). */
-const RADIX_SIZES = /^\s*(?:--radix-collapsible-content-(?:height|width)\s*:\s*(?:\d+(?:\.\d+)?px)?\s*;?\s*)*$/;
+/** One of Radix's own size variables for a collapsible's open and close animation. */
+const RADIX_SIZE = /^--radix-collapsible-content-(?:height|width)\s*:\s*(?:\d+(?:\.\d+)?px)?$/;
+
+/**
+ * True when a `style` holds Radix's size variables and nothing else (or nothing
+ * at all). It is checked one declaration at a time: a single regex over the whole
+ * string, repeating a group with optional separators, backtracks exponentially
+ * (CodeQL js/redos).
+ */
+function onlyRadixSizes(style: string): boolean {
+  return style
+    .split(';')
+    .map((declaration) => declaration.trim())
+    .filter((declaration) => declaration !== '')
+    .every((declaration) => RADIX_SIZE.test(declaration));
+}
 
 /**
  * What cuts or hides text in the panel (`hidingParts`), with one exception
@@ -114,7 +128,7 @@ function cutOrHidden(panel: HTMLElement): string[] {
   const radixBox = (el: Element): boolean =>
     el.id !== '' &&
     panel.querySelector(`[aria-controls="${el.id}"]`) !== null &&
-    RADIX_SIZES.test(el.getAttribute('style') ?? '');
+    onlyRadixSizes(el.getAttribute('style') ?? '');
   const strayStyles = [panel, ...panel.querySelectorAll('[style]')]
     .filter((el) => el.hasAttribute('style') && !radixBox(el))
     .map((el) => `${el.tagName}[style="${el.getAttribute('style')}"]`);
