@@ -16,7 +16,7 @@ import { artifactTypeLine, versionLabel } from '@/lib/artifact-labels';
 import { copyShareLink } from '@/lib/copy-share-link';
 import { saveFromContentOrigin } from '@/lib/file-download';
 import { logRequestFailure } from '@/lib/http';
-import { AsyncState, Button as AxButton, IconButton, Inline, InsetBlock, toast } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, Heading, IconButton, Inline, InsetBlock, toast } from '@project-ax/ui';
 import { useResolvedTheme } from '@/lib/theme';
 import { useArtifact } from '@/lib/use-artifact';
 import { workspaceApi } from '@/lib/workspace-api';
@@ -163,9 +163,7 @@ export function ArtifactViewer({
       <Inline gap="xs">
         {back}
         <div className="flex min-w-0 flex-1 flex-col px-1">
-          <h3 className="truncate text-[14px] font-medium leading-tight text-foreground">
-            {artifact.title}
-          </h3>
+          <Heading>{artifact.title}</Heading>
           <span className="truncate text-[12px] text-muted-foreground">{artifactTypeLine(artifact)}</span>
         </div>
         <IconButton

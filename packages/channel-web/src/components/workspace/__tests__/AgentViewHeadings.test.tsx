@@ -234,6 +234,23 @@ describe('AgentView heading outline', () => {
   });
 
   /*
+    The page is the message: its title is the sentence, and its one exit sits
+    in the body. No notice box around the h1.
+  */
+  it.each([
+    [500, 'Try again', 'Back to agents'],
+    [404, 'Back to agents', 'Try again'],
+  ] as const)('a %s gives the load-error page the h1 and one exit, "%s"', async (status, exit, absent) => {
+    agentMock.mockRejectedValue(new WorkspaceApiError('/agents/a-quill', status));
+    renderView();
+
+    const h1 = await screen.findByRole('heading', { level: 1 });
+    expect(h1.closest('[role="alert"], [role="status"]')).toBeNull();
+    expect(screen.getByRole('button', { name: exit })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: absent })).toBeNull();
+  });
+
+  /*
     REVIEW FOLLOW-UP. Below `lg` the panel is a `Sheet` whose
     `SheetTitle` renders an h2 of its own. It is named "<View> panel", not
     the view's bare name, so the sheet and the panel's own heading are not one

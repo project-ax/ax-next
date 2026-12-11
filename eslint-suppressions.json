@@ -580,14 +580,11 @@
     }
   },
   "packages/channel-web/src/components/workspace/AgentRail.tsx": {
-    "ax-ui/no-arbitrary-values": {
+    "ax-ui/no-classname": {
       "count": 3
     },
-    "ax-ui/no-classname": {
-      "count": 5
-    },
     "ax-ui/no-raw-elements": {
-      "count": 5
+      "count": 3
     }
   },
   "packages/channel-web/src/components/workspace/AgentSettings.tsx": {
@@ -638,13 +635,13 @@
   },
   "packages/channel-web/src/components/workspace/AgentView.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 6
+      "count": 4
     },
     "ax-ui/no-classname": {
-      "count": 12
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
-      "count": 11
+      "count": 4
     }
   },
   "packages/channel-web/src/components/workspace/AppGrantEditor.tsx": {
@@ -679,13 +676,13 @@
   },
   "packages/channel-web/src/components/workspace/ArtifactViewer.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 10
+      "count": 9
     },
     "ax-ui/no-raw-elements": {
-      "count": 10
+      "count": 9
     }
   },
   "packages/channel-web/src/components/workspace/ChatPanelToggles.tsx": {
@@ -828,14 +825,6 @@
     "ax-ui/no-arbitrary-values": {
       "count": 1
     },
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
-  "packages/channel-web/src/components/workspace/SkippedConnectorsNotice.tsx": {
     "ax-ui/no-classname": {
       "count": 1
     },

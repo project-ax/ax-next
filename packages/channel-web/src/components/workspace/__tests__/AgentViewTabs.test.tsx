@@ -19,6 +19,8 @@ import { workspaceApi, type AgentDetail, type WorkspaceAgent } from '@/lib/works
 import { AgentView } from '../AgentView';
 import { RAIL_PANELS } from '../AgentRail';
 import { rail as railFixture } from './rail-fixture';
+import { clearViewport, setViewport } from './viewport';
+import { headingOutlineProblems } from '@/test-utils/heading-outline';
 
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/workspace-api');
@@ -107,7 +109,10 @@ beforeEach(() => {
   vi.mocked(workspaceApi.artifacts).mockClear();
 });
 
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  localStorage.clear();
+  clearViewport();
+});
 
 describe('AgentView side-panel toggles — the accessibility tree', () => {
   it('draws one toggle per offered view, none pressed, and no tab set at all', async () => {
@@ -131,12 +136,10 @@ describe('AgentView side-panel toggles — the accessibility tree', () => {
   */
   it('leaves no aria-controls dangling in the header or the panel, open or closed', async () => {
     renderView();
-    const group = await screen.findByRole('group', { name: 'Side panel' });
-    const header = group.closest('header') as HTMLElement;
-    const scopes = () => [header, ...screen.queryAllByRole('complementary')];
+    await screen.findByRole('group', { name: 'Side panel' });
+    // The whole page: the header's toggles, the conversation and the panel.
     const dangling = () =>
-      scopes()
-        .flatMap((scope) => [...scope.querySelectorAll('[aria-controls]')])
+      [...document.body.querySelectorAll('[aria-controls]')]
         .map((el) => el.getAttribute('aria-controls') as string)
         .filter((id) => document.getElementById(id) === null);
 
@@ -186,7 +189,7 @@ describe('AgentView side-panel toggles — the accessibility tree', () => {
     expect(workspaceApi.rail).not.toHaveBeenCalled();
   });
 
-  it('the rail widens while the viewer is open and is 320px again after Back', async () => {
+  it('the rail widens while the viewer is open and is narrow again after Back', async () => {
     const summary = {
       artifactId: 'art-1',
       agentId: 'a-quill',
@@ -210,19 +213,22 @@ describe('AgentView side-panel toggles — the accessibility tree', () => {
     await screen.findByRole('group', { name: 'Side panel' });
     fireEvent.click(screen.getByRole('radio', { name: 'Artifacts' }));
     const rail = screen.getByRole('complementary', { name: 'Artifacts' });
-    expect(rail.className).toContain('w-[320px]');
+    expect(rail.className).toContain('ax-w-narrow');
     // The list has its heading; the open viewer draws its own header instead.
     expect(within(rail).getByRole('heading', { name: 'Artifacts' })).toBeTruthy();
 
     fireEvent.click(await within(rail).findByRole('button', { name: /Deal tracker/ }));
     expect(await within(rail).findByTitle('Deal tracker')).toBeTruthy();
     expect(within(rail).queryByRole('heading', { name: 'Artifacts' })).toBeNull();
-    expect(rail.className).toContain('w-1/2');
-    expect(rail.className).toContain('min-w-[480px]');
-    expect(rail.className).not.toContain('w-[320px]');
+    // The open artifact's name heads the bare panel, one level under the h1.
+    expect(within(rail).getByRole('heading', { level: 2, name: 'Deal tracker' })).toBeTruthy();
+    expect(headingOutlineProblems()).toEqual([]);
+    expect(rail.className).toContain('ax-w-1/2');
+    expect(rail.className).toContain('ax-min-w-form');
+    expect(rail.className).not.toContain('ax-w-narrow');
 
     fireEvent.click(within(rail).getByRole('button', { name: 'Back' }));
-    await waitFor(() => expect(screen.getByRole('complementary', { name: 'Artifacts' }).className).toContain('w-[320px]'));
+    await waitFor(() => expect(screen.getByRole('complementary', { name: 'Artifacts' }).className).toContain('ax-w-narrow'));
     expect(within(screen.getByRole('complementary', { name: 'Artifacts' })).getByRole('heading', { name: 'Artifacts' })).toBeTruthy();
   });
 
@@ -344,5 +350,56 @@ describe('AgentView side-panel toggles — the accessibility tree', () => {
     renderView();
     expect(await screen.findByRole('complementary', { name: 'Files' })).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Files' })).toHaveAttribute('aria-checked', 'true');
+  });
+});
+
+/*
+  The page frame: a compact one-line header, the panel in the page's aside on
+  desktop, and a sheet below `lg`.
+*/
+describe('AgentView page frame', () => {
+  // A long name keeps one line; its full text is still there to read.
+  it('truncates a long agent name in the h1 and keeps the panel toggles', async () => {
+    const name = 'Quill the extremely thorough quarterly planning and pipeline review assistant for sales HQ';
+    expect(name).toHaveLength(90);
+    agentMock.mockResolvedValue({ ...detail(), agent: { ...quill, name } });
+    renderView();
+
+    const h1 = await screen.findByRole('heading', { level: 1, name });
+    expect(h1).toHaveAttribute('title', name);
+    expect(screen.getByRole('group', { name: 'Side panel' })).toBeInTheDocument();
+    expect(toggles()).toHaveLength(3);
+  });
+
+  /*
+    Opening and closing the panel only adds and removes the aside: the
+    conversation column is not rebuilt, so a half-typed message survives.
+  */
+  it('opens the panel as the page aside on desktop, and the composer keeps its draft', async () => {
+    renderView();
+    const box = await screen.findByPlaceholderText('Message Quill');
+    fireEvent.change(box, { target: { value: 'half a thought' } });
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Files' }));
+    const aside = await screen.findByRole('complementary', { name: 'Files' });
+    expect(within(aside).getByRole('heading', { level: 2, name: 'Files' })).toBeTruthy();
+    expect(screen.getByPlaceholderText('Message Quill')).toBe(box);
+    expect(box).toHaveValue('half a thought');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Files' }));
+    await waitFor(() => expect(screen.queryByRole('complementary')).toBeNull());
+    expect(screen.getByPlaceholderText('Message Quill')).toBe(box);
+    expect(box).toHaveValue('half a thought');
+  });
+
+  // Below `lg` the panel is a sheet, and the landmark exists only where the column does.
+  it('shows the panel in a sheet below lg, with no aside', async () => {
+    setViewport(900);
+    renderView();
+    fireEvent.click(await screen.findByRole('radio', { name: 'Files' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Files panel' });
+    expect(within(dialog).getByRole('heading', { level: 2, name: 'Files' })).toBeTruthy();
+    expect(screen.queryByRole('complementary')).toBeNull();
   });
 });
