@@ -225,4 +225,9 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - Task 6 found SIX attribute sinks removed, not five: the `title`s on StepRow, GroupRow and the Activity title, the summary row's `li[title]` and mark `aria-label`, and `Detail`'s `code[title]`.
 - The shimmer's animation is gated by `motion-safe` only (not forced-colours or `@supports`), and printing mid-turn prints the working words transparent (parity with the old shimmer).
 - `MemoryUsedScope` has no composite test of its own (covered via the MemoryUsedChip tests).
-- Any lost or look-only items from the walk: <walk items — filled in after the walk>
+- The walk lost nothing: 12 same, 4 look-only, 3 better. The look-only items are the band's implementation, a focus outline in place of a box-shadow ring, and the diamond in place of the hand on a held title.
+- The walk didn't exercise three things:
+  - the published-file icon (no artifact turn was run);
+  - "Thinking…" under a message in reduced motion (it never stalled long enough; it uses the same component and class as the status row, which was plain in both builds);
+  - the fix appearing in "What I learned in this chat" (S7b-5's rail).
+- axe, in both builds: `label-content-name-mismatch` on the agent-switcher button. It is outside the panel and predates S7b-2.
