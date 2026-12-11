@@ -15,6 +15,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { GrantRow } from '../GrantRow';
 import { grantLanding } from './grant-landing';
 import { expectDocumentOrder } from '@/test-utils/document-order';
+import { rowItemsThatWontShrink } from '@/test-utils/flex-shrink';
 import { grantKey } from '@/lib/workspace-grant-store';
 import {
   getGrantDraft,
@@ -1346,5 +1347,97 @@ describe('S7b-4: the key field, and text the row did not write', () => {
     row(fullSkillReq);
     expect(screen.getByText(PACKAGES_LINE)).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('left-pad');
+  });
+});
+
+/*
+  S7b-4 moves the host arm onto package parts, and two things in it change on purpose.
+
+  The host was a `StatusBadge`, which draws one line, cuts a long name off with an ellipsis and copies the whole name
+  into `title`. On the one surface that asks "allow this site?", that hid the end of a long name, which is the part that
+  says where it really goes, and it put a name the model chose into an attribute. The host becomes code: whole,
+  wrapping, and in no attribute.
+
+  The failure was a `section` around the danger notice, so focus landed on a box that held the alert. Now the notice is
+  the landing itself, and it is still the row's one alert.
+*/
+describe('S7b-4: the host arm on package parts', () => {
+  /**
+   * Every attribute in the row (its `li` and everything inside it) whose value holds `text`, as `tag[name]`.
+   *
+   * Not `data-testid`. The row's `grant-<key>` handle holds the host, because a host grant's key is `host:<host>`. It is
+   * test plumbing that nothing shows and assistive tech never reads, and the tests that find a row need it whole.
+   */
+  function attributesHolding(li: Element, text: string): string[] {
+    const found: string[] = [];
+    for (const el of [li, ...Array.from(li.querySelectorAll('*'))]) {
+      for (const attr of Array.from(el.attributes)) {
+        if (attr.name !== 'data-testid' && attr.value.includes(text)) found.push(`${el.tagName.toLowerCase()}[${attr.name}]`);
+      }
+    }
+    return found;
+  }
+
+  /** The host the fixtures ask about, then the three hostile shapes the text pins above use. */
+  const HOSTS = ['example.org', '<img src=x onerror=alert(1)>', '[x](javascript:alert(1))', '**b**'] as const;
+
+  test.each(HOSTS)('shows the host %s whole, as code, in no attribute', (host) => {
+    const request: PermissionRequest = { ...hostReq, host };
+    row(request);
+    const scope = scopeOf(request);
+
+    // `title` included: that was the badge's copy.
+    expect(attributesHolding(scope.closest('li')!, host)).toEqual([]);
+    const code = within(scope).getByText(host);
+    expect(code.tagName).toBe('CODE');
+    // A name that has to be read exactly: page translation must not rewrite it.
+    expect(code).toHaveAttribute('translate', 'no');
+  });
+
+  test('lets a 120-character host wrap inside the row, and cuts it nowhere', () => {
+    /*
+      A host can be one unbroken run, and on a 390px phone it has to wrap inside the row, in the question and on its
+      own line, rather than push the row and the page wider or end in an ellipsis. jsdom lays nothing out, so this pins
+      what the wrap depends on: each box breaks a long token, no flex row between it and the row holds the box at the
+      token's full width (`rowItemsThatWontShrink` says why, and what Chrome measured), and nothing on the way clips it
+      to one line.
+    */
+    const host = `${'h'.repeat(116)}.dev`;
+    expect(host).toHaveLength(120);
+    const request: PermissionRequest = { ...hostReq, host };
+    row(request);
+    const scope = scopeOf(request);
+    const li = scope.closest('li')!;
+
+    const code = within(scope).getByText(host);
+    expect(code).toHaveClass('ax-break-anywhere');
+    const question = within(li).getByText(grantTitle(request));
+    expect(question).toHaveClass('ax-break-words');
+    for (const el of [question, code]) {
+      expect(rowItemsThatWontShrink(el, li)).toEqual([]);
+      for (let node: Element | null = el; node !== null && node !== li; node = node.parentElement) {
+        const classes = node.classList;
+        expect(['ax-truncate', 'truncate'].filter((c) => classes.contains(c)), `<${node.tagName.toLowerCase()}>`).toEqual([]);
+      }
+    }
+  });
+
+  /** A skill grant whose key is already saved, so Connect is live without typing. */
+  const savedKeyReq: PermissionRequest = { ...skillReq, slots: [{ slot: 'api_key', kind: 'api-key', haveExisting: true }] };
+
+  test.each([
+    ['host', hostReq, HOST_ALLOW_ONCE_LABEL],
+    ['skill', savedKeyReq, GRANT_CONNECT_LABEL],
+  ] as const)('makes the failure its own landing and still the one alert, on the %s arm', async (_arm, request, answer) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 500 }));
+    row(request);
+
+    fireEvent.click(screen.getByRole('button', { name: answer }));
+
+    const landing = await waitFor(() => grantLanding(grantKey(request)));
+    // Focus lands on the words that say what went wrong, not on a box around them.
+    expect(landing.getAttribute('role')).toBe('alert');
+    expect(screen.getAllByRole('alert')).toEqual([landing]);
+    expect(landing).toHaveTextContent(HTTP_SERVER_ERROR);
   });
 });

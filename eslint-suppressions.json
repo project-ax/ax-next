@@ -660,13 +660,13 @@
   },
   "packages/channel-web/src/components/workspace/GrantRow.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 10
+      "count": 7
     },
     "ax-ui/no-classname": {
-      "count": 18
+      "count": 9
     },
     "ax-ui/no-raw-elements": {
-      "count": 19
+      "count": 10
     }
   },
   "packages/channel-web/src/components/workspace/HomeComposer.tsx": {

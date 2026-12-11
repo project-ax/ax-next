@@ -34,13 +34,9 @@
  *     document. `lib/consent-focus.ts` carries the argument.
  */
 import { useRef, useState, type ReactElement } from 'react';
-import { Button } from '@/components/ui/button';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
-import {
-  RESOLUTION_FOCUS_RING,
-  returnFocusToConsentRegion,
-  useResolutionFocus,
-} from '@/lib/consent-focus';
+import { GrantScope } from '@/composites/GrantScope';
+import { returnFocusToConsentRegion, useResolutionFocus } from '@/lib/consent-focus';
 import {
   grantHost,
   setDestinationCredential,
@@ -82,7 +78,18 @@ import { accountOrSkillDestination, connectorServiceOf } from '@/lib/grant-desti
 import { slotAccount } from '@/lib/grant-shape';
 import { humanizeId, humanizeSlotLabel } from '@/lib/humanize';
 import { HttpError, httpFetch, userFacingMessage } from '@/lib/http';
-import { ListRow, Notice, toast, StatusBadge, Text, TextField } from '@project-ax/ui';
+import {
+  Button,
+  CustomSection,
+  Inline,
+  ListRow,
+  Notice,
+  Stack,
+  StatusBadge,
+  Text,
+  TextField,
+  toast,
+} from '@project-ax/ui';
 import { cn } from '@/lib/utils';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { WorkspaceGrant } from '@/lib/workspace-grant-store';
@@ -403,11 +410,18 @@ export function GrantRow({
     }
   }
 
+  /*
+    THE FAILURE IS ITS OWN LANDING. The danger `Notice` is the row's one alert, so
+    it says what went wrong as it mounts, and `answerRef` puts focus on those same
+    words: focusable by code, never a Tab stop, outlined on keyboard focus. Its
+    alert role stays on, unlike a decision's notice: a grant has no other voice
+    that would say it.
+  */
   const failure =
     error === null ? null : (
-      <section ref={answerRef} tabIndex={-1}>
-        <Notice tone="danger">{error}</Notice>
-      </section>
+      <Notice tone="danger" tabIndex={-1} ref={answerRef}>
+        {error}
+      </Notice>
     );
 
   if (request.kind === 'host') {
@@ -415,56 +429,67 @@ export function GrantRow({
       <ListRow
         title={grantTitle(request)}
         below={
-      <div ref={rowRef} className="px-3 pb-4" data-testid={`grant-${grant.key}`}>
-        <p className="text-[13px] leading-relaxed text-muted-foreground">
-          {HOST_WALL_EXPLANATION}
-        </p>
-        <div className={cn('mt-3 flex flex-wrap gap-1.5', error !== null && 'mb-3')}>
-          <StatusBadge tone="neutral">{request.host}</StatusBadge>
-        </div>
-        {failure}
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            disabled={busy}
-            onClick={() => {
-              armForResolution();
-              void allow(false);
-            }}
-          >
-            {busy ? HOST_ALLOWING_LABEL : HOST_ALLOW_ONCE_LABEL}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy}
-            onClick={() => {
-              armForResolution();
-              void allow(true);
-            }}
-          >
-            {HOST_ALLOW_ALWAYS_LABEL}
-          </Button>
-          {/*
-            No `armForResolution` on this one, unlike its two neighbours: the
-            host arm of `reject` cannot fail, so there is never an answer to
-            land on — the row goes and `resolveAndReturnFocus` hands focus to
-            the region above it.
-          */}
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() => {
-              void reject();
-            }}
-          >
-            {GRANT_REJECT_LABEL}
-          </Button>
-        </div>
-        {/* True here too — see `GRANT_REJECT_HINT`. */}
-        <p className="mt-2 text-[11.5px] text-muted-foreground">{GRANT_REJECT_HINT}</p>
-      </div>
+          <CustomSection reason="No package part gives a row's body a test id, a ref or an inset: tests find a grant by the id, and an answer that removes the row hands focus up from the ref.">
+            <GrantScope testId={`grant-${grant.key}`} scopeRef={rowRef}>
+              <Stack gap="md">
+                <Text role="meta" wrap="words">
+                  {HOST_WALL_EXPLANATION}
+                </Text>
+                {/*
+                  THE HOST, WHOLE, AS CODE. The model chose it, and it is the
+                  thing being allowed, so every character of it is on screen and
+                  none of it is in an attribute. It was a badge, which cut a long
+                  name off at one line and copied it into `title`. Code wraps
+                  anywhere, so a long one breaks across lines inside the row
+                  instead of pushing the row wider.
+                */}
+                <Text role="code">{request.host}</Text>
+                {failure}
+                <Inline gap="sm" wrap>
+                  <Button
+                    intent="primary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => {
+                      armForResolution();
+                      void allow(false);
+                    }}
+                  >
+                    {busy ? HOST_ALLOWING_LABEL : HOST_ALLOW_ONCE_LABEL}
+                  </Button>
+                  <Button
+                    intent="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => {
+                      armForResolution();
+                      void allow(true);
+                    }}
+                  >
+                    {HOST_ALLOW_ALWAYS_LABEL}
+                  </Button>
+                  {/*
+                    No `armForResolution` on this one, unlike its two neighbours: the
+                    host arm of `reject` cannot fail, so there is never an answer to
+                    land on — the row goes and `resolveAndReturnFocus` hands focus to
+                    the region above it.
+                  */}
+                  <Button
+                    intent="quiet"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => {
+                      void reject();
+                    }}
+                  >
+                    {GRANT_REJECT_LABEL}
+                  </Button>
+                </Inline>
+                {/* True here too — see `GRANT_REJECT_HINT`. */}
+                <Text role="caption">{GRANT_REJECT_HINT}</Text>
+              </Stack>
+            </GrantScope>
+          </CustomSection>
         }
       />
     );
@@ -525,25 +550,26 @@ export function GrantRow({
       <ListRow
         title={title}
         below={
-      <div ref={rowRef} className="px-3 pb-4" data-testid={`grant-${grant.key}`}>
-        <p
-          ref={answerRef}
-          tabIndex={-1}
-          className={`max-w-[660px] text-[13px] leading-relaxed text-muted-foreground ${RESOLUTION_FOCUS_RING}`}
-          data-testid="grant-not-resumed"
-        >
-          {stalled === 'elsewhere'
-            ? GRANT_NOT_RESUMED_ELSEWHERE
-            : stalled === 'busy'
-              ? GRANT_NOT_RESUMED_BUSY
-              : GRANT_NOT_RESUMED}
-        </p>
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="secondary" onClick={resolveAndReturnFocus}>
-            {GRANT_NOT_RESUMED_DISMISS}
-          </Button>
-        </div>
-      </div>
+          <CustomSection reason="No package part gives a row's body a test id, a ref or an inset: tests find a grant by the id, and an answer that removes the row hands focus up from the ref.">
+            <GrantScope testId={`grant-${grant.key}`} scopeRef={rowRef}>
+              <Stack gap="md">
+                {/* The landing: focusable by code, never a Tab stop. */}
+                <Text role="meta" wrap="words" landing ref={answerRef}>
+                  {stalled === 'elsewhere'
+                    ? GRANT_NOT_RESUMED_ELSEWHERE
+                    : stalled === 'busy'
+                      ? GRANT_NOT_RESUMED_BUSY
+                      : GRANT_NOT_RESUMED}
+                </Text>
+                {/* Its own row, so the button keeps its own width instead of stretching across the column. */}
+                <Inline>
+                  <Button intent="secondary" size="sm" onClick={resolveAndReturnFocus}>
+                    {GRANT_NOT_RESUMED_DISMISS}
+                  </Button>
+                </Inline>
+              </Stack>
+            </GrantScope>
+          </CustomSection>
         }
       />
     );
@@ -559,7 +585,8 @@ export function GrantRow({
     <ListRow
       title={title}
       below={
-    <div ref={rowRef} className="px-3 pb-4" data-testid={`grant-${grant.key}`}>
+    <CustomSection reason="No package part gives a row's body a test id, a ref or an inset: tests find a grant by the id, and an answer that removes the row hands focus up from the ref.">
+    <GrantScope testId={`grant-${grant.key}`} scopeRef={rowRef}>
       {/*
         A Notice has no margin of its own, so the element above it carries the gap: the last of
         description (/ hosts) takes `mb-3` when a notice follows.
@@ -686,6 +713,7 @@ export function GrantRow({
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button
+          intent="primary"
           size="sm"
           disabled={busy || !allSlotsFilled || conversationId === null}
           onClick={() => {
@@ -696,8 +724,8 @@ export function GrantRow({
           {busy ? GRANT_CONNECTING_LABEL : GRANT_CONNECT_LABEL}
         </Button>
         <Button
+          intent="quiet"
           size="sm"
-          variant="ghost"
           disabled={busy}
           onClick={() => {
             // Armed like the other async buttons: if the decline does not
@@ -728,7 +756,8 @@ export function GrantRow({
         them reading as one run-on line whenever both are on screen.
       */}
       <p className="mt-2 text-[11.5px] text-muted-foreground">{GRANT_REJECT_HINT}</p>
-    </div>
+    </GrantScope>
+    </CustomSection>
       }
     />
   );
