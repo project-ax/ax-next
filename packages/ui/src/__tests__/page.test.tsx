@@ -2,13 +2,59 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AppShell, DetailPage, ListPage, Section, SettingsPage, StatusBadge, WorkspacePage } from '../index.js';
+import { AppShell, DetailPage, ListPage, NavItem, NavSection, Section, SettingsPage, StatusBadge, WorkspacePage } from '../index.js';
 import { HeadingLevelContext } from '../internal/heading-level.js';
 import { navTriggerLabel } from '../internal/shell.js';
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe('SettingsPage nav', () => {
+  const menu = (label = 'Settings sections') => (
+    <NavSection label={label} hideLabel>
+      <NavItem label="Model" onSelect={() => {}} />
+    </NavSection>
+  );
+
+  it('puts the nav beside the body, after the header', () => {
+    render(
+      <SettingsPage title="Quill settings" nav={menu()}>
+        <Section title="Model">x</Section>
+      </SettingsPage>,
+    );
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' });
+    const h1 = screen.getByRole('heading', { level: 1 });
+    expect(h1.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Model', level: 2 })).toBeTruthy();
+  });
+
+  it('keeps the body mounted, with its unsaved value, when nav comes and goes', () => {
+    const page = (withNav: boolean) => (
+      <SettingsPage title="Quill settings" nav={withNav ? menu('S') : undefined}>
+        <textarea aria-label="Instructions" />
+      </SettingsPage>
+    );
+    const { rerender } = render(page(true));
+    const box = screen.getByRole('textbox', { name: 'Instructions' }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'unsaved' } });
+    rerender(page(false));
+    expect(screen.getByRole('textbox', { name: 'Instructions' })).toBe(box);
+    expect(box.value).toBe('unsaved');
+    rerender(page(true));
+    expect(screen.getByRole('textbox', { name: 'Instructions' })).toBe(box);
+    expect(box.value).toBe('unsaved');
+  });
+
+  it('is wide with nav and content without it', () => {
+    const { container, rerender } = render(<SettingsPage title="A" nav={menu()}>x</SettingsPage>);
+    expect(container.querySelector('.ax-max-w-wide')?.contains(container.querySelector('h1'))).toBe(true);
+    expect(container.querySelector('.ax-max-w-content')).toBeNull();
+    rerender(<SettingsPage title="A">x</SettingsPage>);
+    expect(container.querySelector('.ax-max-w-content')?.contains(container.querySelector('h1'))).toBe(true);
+    expect(container.querySelector('.ax-max-w-wide')).toBeNull();
+  });
 });
 
 describe('ListPage and SettingsPage', () => {

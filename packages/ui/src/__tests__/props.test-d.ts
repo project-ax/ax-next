@@ -305,7 +305,13 @@ describe('shell props', () => {
       // A caller may spread a computed header: undefined fields mean "not shown".
       { title: 'Skills', description: undefined, back: undefined, actions: undefined, primaryAction: undefined, scope: undefined, titleRef: undefined, children: 'b' },
     ];
-    void [lp1, sp1, lp2, sp2, lp3, sp3, lp4, pageOk];
+    const settingsOk: P<typeof SettingsPage>[] = [
+      { title: 'Quill settings', nav: createElement('nav'), children: 'b' },
+      { title: 'Quill settings', nav: undefined, children: 'b' },
+    ];
+    // @ts-expect-error only SettingsPage takes a nav
+    const lp5: P<typeof ListPage> = { title: 'x', nav: createElement('nav'), children: 'b' };
+    void [lp1, sp1, lp2, sp2, lp3, sp3, lp4, pageOk, settingsOk, lp5];
   });
 
   it('DetailPage needs back; WorkspacePage takes no className or style', () => {

@@ -38,6 +38,11 @@ const WIDTH: Record<PageWidth, string> = {
 };
 // A flex column at the `section` gap, so a page's direct children are spaced by the frame, not by a wrapper.
 const BODY = 'ax-flex ax-flex-col ax-gap-section ax-pb-section';
+// Under the header: the optional nav column, then the body. The row is always there, so the body's place in the tree
+// never depends on `nav`. The nav column takes the sidebar's width and does not shrink; it scrolls with the page (it is
+// not sticky: the sticky header's height is measured, and the preset cannot express an offset it does not know).
+const ROW = 'ax-flex ax-items-start ax-gap-xl';
+const NAV_COLUMN = 'ax-w-sidebar ax-shrink-0';
 
 /** The page's own scope: the nesting guard, and the context that makes a page inside it throw. */
 function PageScope({ name, children }: { name: string; children: ReactNode }) {
@@ -58,6 +63,9 @@ export interface PageFrameProps extends PageHeaderProps {
   /** The page type's name, for the nesting error. */
   name: string;
   width: PageWidth;
+  /** A menu in a column beside the body, under the header. Optional slot in a fixed position: the body keeps its DOM
+   *  whether it is there or not. */
+  nav?: ReactNode | undefined;
   children: ReactNode;
 }
 
@@ -74,7 +82,7 @@ export function PageFrame({ name, ...frame }: PageFrameProps) {
   );
 }
 
-function ScrollFrame({ width, children, ...header }: Omit<PageFrameProps, 'name'>) {
+function ScrollFrame({ width, nav, children, ...header }: Omit<PageFrameProps, 'name'>) {
   const mode = useMode();
   const compact = mode === 'compact';
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -101,8 +109,11 @@ function ScrollFrame({ width, children, ...header }: Omit<PageFrameProps, 'name'
     <div ref={scrollerRef} className={cx(SCROLLER, GUTTER[mode])}>
       <div className={cx(COLUMN, WIDTH[width])}>
         <PageHeader {...header} sticky={!compact} headerRef={headerRef} />
-        <div className={BODY}>
-          <PageBody>{children}</PageBody>
+        <div className={ROW}>
+          {present(nav) ? <div className={NAV_COLUMN}>{nav}</div> : null}
+          <div className={cx(BODY, 'ax-min-w-none ax-flex-1')}>
+            <PageBody>{children}</PageBody>
+          </div>
         </div>
       </div>
     </div>
