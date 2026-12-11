@@ -88,6 +88,15 @@ describe('AgentConversation — the footer under the transcript', () => {
     expectDocumentOrder([region, question, field()]);
   });
 
+  it('scrolls the grants box past a composer’s height', () => {
+    // Two grants each asking for a key are tall enough to push the composer off screen. A composer you can't reach is
+    // a worse bug than a list you have to scroll, so the box holding the list stops growing where the composer does.
+    renderConversation({ grants: [hostGrant] });
+    const box = screen.getByTestId('thread-grants');
+    expect(box).toHaveClass('ax-overflow-y-auto', 'ax-max-h-composer');
+    expect(within(box).getByRole('list', { name: 'Waiting on you in this chat' })).toBeInTheDocument();
+  });
+
   it('says the hold above the field and the composer note under it', () => {
     const note = memorySharedWith('Quill');
     renderConversation({ thread: heldThread, decisions: [decisionFixture()], composerNote: note });

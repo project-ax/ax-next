@@ -11,7 +11,9 @@
  * name.
  */
 import { ActivitySteps } from '@/composites/ActivitySteps';
+import { ConsentRegion } from '@/composites/ConsentRegion';
 import { StillWorking } from '@/composites/StillWorking';
+import { ThreadGrants } from '@/composites/ThreadGrants';
 import { TurnAnchor } from '@/composites/TurnAnchor';
 import { groupReplies, type ReplyGroup } from '@/lib/reply-groups';
 import {
@@ -581,12 +583,12 @@ export function AgentConversation({
   /*
     Under the transcript and in its column (`Thread`'s footer), so none of it
     scrolls away with what was said: the grants waiting on the reader, then the
-    composer, or the read-only note in the composer's slot. The column's width
-    and side padding, and the space under the composer, are the footer's own;
-    the wrappers below keep only the space between them.
+    composer, or the read-only note in the composer's slot. A `Stack` spaces
+    the footer's parts; the column's width and side padding, and the space
+    under the composer, are `Thread`'s.
   */
   const footer = (
-    <>
+    <Stack gap="md">
       {/*
         THE SECOND RENDER SITE (TASK-351). Above the composer, where chat put
         it, and OUT OF BAND: not a `ThreadMessage` variant and not a transcript
@@ -594,20 +596,17 @@ export function AgentConversation({
         said. (`kind: 'approval'` above is the `Decision` row and stays exactly
         that.)
 
-        Same `GrantRow` as Today, in the same bordered frame Today gives its
-        list, so it reads as the same kind of object in both places. A second,
-        reduced renderer on the surface most people use is how the two would
-        drift into asking the same question two different ways.
+        Same `GrantRow` as Today, in the frame Today gives its list
+        (`ThreadGrants`, which also caps it at a composer's height), so it
+        reads as the same kind of object in both places. A second, reduced
+        renderer on the surface most people use is how the two would drift
+        into asking the same question two different ways.
 
         NOT gated on `readOnly`. The composer is hidden while a Slack thread
         is open, but a grant is not about the transcript being read — it is a
         live question that stops this agent until it is answered, and hiding it
         because the thread on screen takes its messages elsewhere is exactly
         the orphaning this card exists to prevent.
-
-        Capped and scrollable, as chat's approval stack is: two grants each
-        asking for a key are tall enough to push the composer off screen, and a
-        composer you cannot reach is a worse bug than a card you must scroll.
 
         WRINKLE FIXED (TASK-389). Presence being continuous means switching
         browser tabs (or navigating away from this thread) unmounts this
@@ -620,41 +619,27 @@ export function AgentConversation({
         holds: `workspace-grant-store.ts` is the only place a grant's own
         state lives) — only of what was typed and not yet submitted anywhere.
       */}
-      {/*
-        THE CONSENT REGION (TASK-427), and it is deliberately OUTSIDE the
-        `grants.length > 0` gate. Answering the last grant removes the row AND
-        the box around it, so a region drawn inside the gate would unmount
-        along with the thing it was supposed to catch — handing focus straight
-        back to `<body>`, which is the bug. This wrapper carries no classes, so
-        an empty one costs nothing in layout.
-
-        `role="group"` rather than `region` so an empty grants area does not
-        add a permanent landmark to every agent thread.
-      */}
-      <div
-        data-consent-region=""
-        tabIndex={-1}
-        role="group"
-        aria-label={`Permission requests for ${agent.name}`}
-        className={RESOLUTION_FOCUS_RING}
-      >
-        {grants.length > 0 && (
-          <div className="pt-4" data-testid="thread-grants">
-            <div className="max-h-[50vh] max-w-[720px] overflow-y-auto rounded-lg border border-border bg-card shadow-sm [scrollbar-gutter:stable]">
-              <List label="Waiting on you in this chat">
-                {grants.map((g) => (
-                  <GrantRow
-                    key={g.key}
-                    grant={g}
-                    onResolved={onGrantResolved}
-                    onGranted={onGranted}
-                  />
-                ))}
-              </List>
-            </div>
-          </div>
-        )}
-      </div>
+      {/* The consent region (TASK-427) sits OUTSIDE the `grants.length > 0` gate, so it outlives the last grant: see `ConsentRegion`. */}
+      <CustomSection reason="No package part marks the box a consent answer hands focus back to: a named group that code can focus, drawn outside the gate so it outlives its rows.">
+        <ConsentRegion label={`Permission requests for ${agent.name}`}>
+          {grants.length > 0 && (
+            <CustomSection reason="No package part caps a card's body at a composer's height and scrolls it, or gives it a test id: tests find the thread's grants by it.">
+              <ThreadGrants>
+                <List label="Waiting on you in this chat">
+                  {grants.map((g) => (
+                    <GrantRow
+                      key={g.key}
+                      grant={g}
+                      onResolved={onGrantResolved}
+                      onGranted={onGranted}
+                    />
+                  ))}
+                </List>
+              </ThreadGrants>
+            </CustomSection>
+          )}
+        </ConsentRegion>
+      </CustomSection>
 
       {readOnly && readOnlyNote !== undefined && (
         /*
@@ -813,7 +798,7 @@ export function AgentConversation({
           */}
         </div>
       )}
-    </>
+    </Stack>
   );
 
   return (

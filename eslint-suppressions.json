@@ -502,13 +502,13 @@
   },
   "packages/channel-web/src/components/workspace/AgentConversation.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 7
+      "count": 6
     },
     "ax-ui/no-classname": {
-      "count": 13
+      "count": 10
     },
     "ax-ui/no-raw-elements": {
-      "count": 15
+      "count": 12
     }
   },
   "packages/channel-web/src/components/workspace/AgentFiles.tsx": {
@@ -846,14 +846,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 13
-    }
-  },
-  "packages/channel-web/src/components/workspace/TodayView.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 3
     }
   },
   "packages/channel-web/src/components/workspace/bits.tsx": {
