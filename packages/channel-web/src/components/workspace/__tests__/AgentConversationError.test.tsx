@@ -142,12 +142,16 @@ describe('a replayed turn failure', () => {
 
   it('keeps the line break between our words and the detail', () => {
     // `turnErrorText` joins the authored label and the untrusted detail with a newline, and a browser draws a newline
-    // in a text node as a space unless the text keeps its line breaks. So the break is the row's job, asked of whatever
-    // holds the words: the box around the alert today, or the text inside it once the row is on package parts.
+    // in a text node as a space unless the text keeps its line breaks. So the element whose own text carries that break
+    // and the DETAIL after it has to keep line breaks, itself or from a box around it: the box around the alert before
+    // S7b-4, the text inside the alert after. Asked of that element, not of anything under the alert: a wrap on our
+    // words alone still draws the break before the detail as a space.
     renderThread([errorRow({ reason: 'dev-service-failed', detail: 'kafka: no /opt' })]);
     const alert = screen.getByRole('alert');
     expect(alert.textContent).toContain(turnErrorText('dev-service-failed', 'kafka: no /opt'));
-    expect(alert.closest('[class*="whitespace-pre"]') ?? alert.querySelector('[class*="whitespace-pre"]')).not.toBeNull();
+    // Its own text, raw: the default normalizer would turn the newline into a space.
+    const breakAndDetail = within(alert).getByText((own) => own.includes('\nkafka: no /opt'), { normalizer: (s) => s });
+    expect(breakAndDetail.closest('[class*="whitespace-pre"]')).not.toBeNull();
   });
 
   it('draws the detail as TEXT, never as markup', () => {
