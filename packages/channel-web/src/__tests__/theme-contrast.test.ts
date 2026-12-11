@@ -1081,7 +1081,7 @@ describe("ApprovalCard's surface", () => {
     for (const under of TINT_BACKDROPS) {
       for (const text of TINTED_TEXT) {
         tintCasesRegistered.push(`${name}:${under}:${text}`);
-        it(`${name}: ${text} on the card's warning tint over ${under} clears AA`, () => {
+        it(`${name}: ${text} on the card's surface over ${under} clears AA`, () => {
           const tokens = tokensAfter(selector);
           const tint = approvalCardTint();
           const tintV = tint.token.startsWith('--ax-') ? themeToken(selector, tint.token) : tokens.get(tint.token);
