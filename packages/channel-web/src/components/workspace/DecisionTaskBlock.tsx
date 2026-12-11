@@ -48,9 +48,10 @@ export const DECISION_TASK_TRUNCATED = 'This is only the beginning. The full tex
 export const DECISION_TASK_VISIBLE_LINES = 14;
 /**
  * Where a line is taken to wrap, in columns, when the text alone has to say
- * whether a field fits its box. In a browser the note also follows the box's
- * measured overflow (`useOverflows`), so the estimate only has to err toward
- * "taller" where nothing is laid out. Prose in 15px Inter averages about 7.5px
+ * whether a field fits its box. The note shows when the box measurably
+ * overflows (`useOverflows`) OR the estimate says it would, so a wide screen
+ * can show the note over a box that doesn't scroll (the harmless direction);
+ * where nothing is laid out the estimate alone decides. Prose in 15px Inter averages about 7.5px
  * a character, so a line of 28 columns is about 210px of text.
  */
 export const DECISION_TASK_LINE_COLUMNS = 28;
