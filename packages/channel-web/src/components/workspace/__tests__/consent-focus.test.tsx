@@ -68,6 +68,8 @@ import { decisionOutcome } from '../decision-copy';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
 import { cardLanding, rowLanding } from './decision-landing';
 import { grantLanding } from './grant-landing';
+// The region the surfaces draw, not a copy of its attributes: the harnesses below test the real one.
+import { ConsentRegion } from '@/composites/ConsentRegion';
 import { grantKey, type WorkspaceGrant } from '@/lib/workspace-grant-store';
 import { resetGrantDraftsForTest } from '@/lib/workspace-grant-drafts';
 import {
@@ -826,7 +828,7 @@ describe('the host grant turned down (site 4)', () => {
     render(
       <div>
         <Decoys />
-        <div data-consent-region="" tabIndex={-1} role="group" aria-label="Your queue">
+        <ConsentRegion label="Your queue">
           <GrantRow
             grant={{
               key: grantKey(hostReq),
@@ -837,7 +839,7 @@ describe('the host grant turned down (site 4)', () => {
             onResolved={onResolved}
             onGranted={vi.fn(async () => true)}
           />
-        </div>
+        </ConsentRegion>
       </div>,
     );
 
@@ -988,7 +990,7 @@ describe('the host grant turned down (site 4)', () => {
     render(
       <div>
         <Decoys />
-        <div data-consent-region="" tabIndex={-1} role="group" aria-label="Your queue">
+        <ConsentRegion label="Your queue">
           <GrantRow
             grant={{
               key: grantKey(hostReq),
@@ -999,7 +1001,7 @@ describe('the host grant turned down (site 4)', () => {
             onResolved={vi.fn()}
             onGranted={vi.fn(async () => true)}
           />
-        </div>
+        </ConsentRegion>
       </div>,
     );
 
@@ -1043,7 +1045,7 @@ describe('the host grant turned down (site 4)', () => {
     render(
       <div>
         <Decoys />
-        <div data-consent-region="" tabIndex={-1} role="group" aria-label="Your queue">
+        <ConsentRegion label="Your queue">
           <GrantRow
             grant={{
               key: grantKey(skillReq),
@@ -1054,7 +1056,7 @@ describe('the host grant turned down (site 4)', () => {
             onResolved={vi.fn()}
             onGranted={vi.fn(async () => false)}
           />
-        </div>
+        </ConsentRegion>
       </div>,
     );
 
@@ -1102,7 +1104,7 @@ describe('the host grant turned down (site 4)', () => {
     render(
       <div>
         <Decoys />
-        <div data-consent-region="" tabIndex={-1} role="group" aria-label="Your queue">
+        <ConsentRegion label="Your queue">
           <GrantRow
             grant={{
               key: grantKey(skillReq),
@@ -1113,7 +1115,7 @@ describe('the host grant turned down (site 4)', () => {
             onResolved={vi.fn()}
             onGranted={vi.fn(async () => false)}
           />
-        </div>
+        </ConsentRegion>
       </div>,
     );
 
@@ -1182,7 +1184,7 @@ describe('S7b-4: every way a grant is answered lands somewhere', () => {
     return (
       <div>
         <Decoys />
-        <div data-consent-region="" tabIndex={-1} role="group" aria-label="Your queue">
+        <ConsentRegion label="Your queue">
           {open ? (
             <GrantRow
               grant={{ key: grantKey(request), request, conversationId: 'c1', agentId: 'scheduler' }}
@@ -1190,7 +1192,7 @@ describe('S7b-4: every way a grant is answered lands somewhere', () => {
               onGranted={onGranted}
             />
           ) : null}
-        </div>
+        </ConsentRegion>
       </div>
     );
   }
