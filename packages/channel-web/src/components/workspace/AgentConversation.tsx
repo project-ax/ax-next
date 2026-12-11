@@ -759,11 +759,13 @@ export function AgentConversation({
   return (
     /*
       The transcript is the package `Thread`: a scroll region named for the
-      agent, focusable BY CODE (`tabIndex={-1}`) without being a Tab stop — the
-      standard landing spot when a control that had focus is about to unmount —
-      and outlined when focused, so a sighted keyboard user sees where they
-      landed. The reader's next Tab then continues from the conversation
-      instead of from the top of the page. It follows the newest line (above).
+      agent. It is in the Tab order (`tabIndex={0}`, since S5b-2b), so a
+      keyboard can scroll a transcript with nothing focusable in it, and code
+      can still focus it: the standard landing spot when a control that had
+      focus is about to unmount. It is outlined when focused, so a sighted
+      keyboard user sees where they landed, and the reader's next Tab then
+      continues from the conversation instead of from the top of the page. It
+      follows the newest line (above).
 
       Two focus hand-offs land on it:
         - a finished create (TASK-533) finds it by its `id`
@@ -1133,13 +1135,17 @@ function ThreadRow({
   }
 
   if (m.kind === 'fold') {
+    // The two rules stay the app's `Separator`: the package `Divider` can't grow to fill a row. S8 settles them when
+    // it deletes `components/ui/`.
     return (
       <Inline gap="md">
         <Separator className="flex-1" />
-        <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
-          <Layers size={11} />
-          {m.text}
-        </span>
+        <Inline gap="xs">
+          <Layers size={11} aria-hidden="true" />
+          <Text role="caption" inline>
+            {m.text}
+          </Text>
+        </Inline>
         <Separator className="flex-1" />
       </Inline>
     );
@@ -1208,9 +1214,13 @@ function ThreadRow({
       generic sentence rather than putting `chat-run-dispatch-failed` in front
       of a person.
 
-      `whitespace-pre-line` because that helper may join an authored label and
-      the optional untrusted `detail` line with a newline. It is a text node,
-      never markup.
+      `wrap="lines"` on the words because that helper may join an authored
+      label and the optional untrusted `detail` line with a newline, and that
+      break is what puts the detail on a line of its own: `lines` keeps it
+      (otherwise a browser draws the newline as a space), and it wraps a long
+      unbroken token in the detail too. The sentence is one text node, never
+      markup. The live failure (`AgentView`) draws the same sentence the same
+      way.
 
       IT KEEPS ITS CLOCK, like the agent turn it stands in for (it is one: the
       package `Message`, `from="agent"`) — and for the same reason the row is
@@ -1221,13 +1231,13 @@ function ThreadRow({
     */
     return (
       <Message from="agent" author={agent.name} time={m.at}>
-        <div className="whitespace-pre-line">
-          <Notice tone="danger">
+        <Notice tone="danger">
+          <Text role="meta" wrap="lines">
             {canManageAgent(agent)
               ? turnErrorText(m.reason, m.detail)
               : askOwnerInstead(turnErrorText(m.reason, m.detail))}
-          </Notice>
-        </div>
+          </Text>
+        </Notice>
       </Message>
     );
   }
