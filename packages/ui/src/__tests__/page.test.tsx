@@ -577,4 +577,14 @@ describe('WorkspacePage aside and compact header', () => {
     );
     expect(screen.queryByText('hidden')).toBeNull();
   });
+
+  it.each(['default', 'compact'] as const)('a %s header never wraps its actions in display: contents', (density) => {
+    const { container } = render(
+      <WorkspacePage title="Quill" density={density} actions={<button type="button">Files</button>}>
+        x
+      </WorkspacePage>,
+    );
+    const offenders = [...container.querySelectorAll('header, header *')].filter((el) => /(^|\s)ax-contents(\s|$)/.test(el.getAttribute('class') ?? ''));
+    expect(offenders).toEqual([]);
+  });
 });

@@ -141,7 +141,7 @@ export function PageHeader({
           {status ? <span className={STATUS}>{status}</span> : null}
         </div>
         {controls ? (
-          <div className={compact ? 'ax-shrink-0' : 'ax-contents'}>
+          <div className={compact ? 'ax-shrink-0' : undefined}>
             <Inline gap="sm" wrap={!compact}>
               {actions}
               {primaryAction}

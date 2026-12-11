@@ -127,9 +127,6 @@
 .ax-grid {
     display: grid
 }
-.ax-contents {
-    display: contents
-}
 .ax-h-auto {
     height: auto
 }
