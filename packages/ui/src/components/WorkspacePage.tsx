@@ -1,0 +1,22 @@
+import type { ReactNode } from 'react';
+import { WorkspaceFrame } from '../internal/page.js';
+import type { PageHeaderProps } from '../internal/PageHeader.js';
+
+export interface WorkspacePageProps extends PageHeaderProps {
+  /** `scroll` (default): the body scrolls in the `wide` column. `fill`: the body is a bounded flex column and its child scrolls itself (a Thread). */
+  body?: 'scroll' | 'fill' | undefined;
+  /** Above the body, in the `wide` column; never scrolls. Read failures and notes about the body. */
+  top?: ReactNode | undefined;
+  /** Below the body, in the `wide` column; never scrolls. Today's composer. */
+  footer?: ReactNode | undefined;
+  children: ReactNode;
+}
+
+/**
+ * A working surface: Today, a task check-in. The header (the page's only h1), `top` and `footer` stay put; only the body
+ * between them scrolls, or, with `body="fill"`, hands scrolling to its child. Flipping `body` or `compact` changes only
+ * classes, so a half-typed message or a streaming reply survives. Never renders inside another page.
+ */
+export function WorkspacePage({ body = 'scroll', top, footer, ...props }: WorkspacePageProps) {
+  return <WorkspaceFrame body={body} top={top} footer={footer} {...props} />;
+}

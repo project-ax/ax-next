@@ -1,4 +1,3 @@
-import { CHAT_CONTENT_CLASS } from '@/lib/chat-layout';
 /**
  * Today — the queue of things waiting on a human and, below it, the changes
  * agents made to themselves, which are never counted as waiting.
@@ -27,9 +26,14 @@ import { CHAT_CONTENT_CLASS } from '@/lib/chat-layout';
  *      until then the headline says it is still checking (TASK-939). The
  *      grants read is the exception: it is one buffer read at mount, and its
  *      failure already stops the empty sentence.
+ *
+ * The page is a `WorkspacePage` titled "Today" (its one h1). The headline is
+ * the description under it, after the date; the filter is the header's action
+ * and the home composer its footer, which never scrolls.
  */
+import type { ReactNode } from 'react';
 import { CheckCircle2 } from 'lucide-react';
-import { Card, List, ListRow, Notice, Stack, StatusMark } from '@project-ax/ui';
+import { Card, EmptyState, Inline, List, ListRow, Notice, Stack, StatusMark, Text, WorkspacePage } from '@project-ax/ui';
 import { SignInAgainButton } from '@/components/SignInAgainButton';
 import type { Decision, WorkspaceAgent } from '@/lib/workspace-api';
 import type { DecisionReadError } from '@/lib/workspace-decisions';
@@ -86,6 +90,12 @@ const WORDS = [
 const AGENT_LIST = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
 
 interface Props {
+  /** The day, as the shell words it: "Friday, August 21". Before the headline in the header's description. */
+  date: string;
+  /** The shell's Needs you / Working filter, drawn in the header. */
+  filterControl: ReactNode;
+  /** The home composer, pinned in the page's footer under the body. */
+  composer: ReactNode;
   decisions: Decision[];
   /**
    * Open capability grants (TASK-350). A separate array from `decisions`
@@ -183,6 +193,9 @@ interface Props {
 }
 
 export function TodayView({
+  date,
+  filterControl,
+  composer,
   decisions,
   grants,
   onGrantResolved,
@@ -368,18 +381,22 @@ export function TodayView({
   };
 
   return (
-    <div className={`${CHAT_CONTENT_CLASS} py-6`}>
-      <div className="mb-6 flex flex-col gap-2.5">
-        <h1 className="max-w-[620px] text-[21px] font-medium leading-snug tracking-[-0.02em] text-pretty">
-          {headline}
-        </h1>
-        {readable && summary.length > 0 && (
-          <div className="flex items-center gap-2.5 text-[13.5px] text-muted-foreground">
-            <CheckCircle2 size={14} className="shrink-0 text-primary" />
-            <span>{summary.join(' · ')}</span>
-          </div>
-        )}
-      </div>
+    <WorkspacePage
+      title="Today"
+      description={
+        <>
+          {date} · <Text inline>{headline}</Text>
+        </>
+      }
+      actions={filterControl}
+      footer={composer}
+    >
+      {readable && summary.length > 0 && (
+        <Inline gap="sm">
+          <CheckCircle2 size={14} className="shrink-0 text-primary" />
+          <Text role="meta">{summary.join(' · ')}</Text>
+        </Inline>
+      )}
 
       {error !== null && (
         /*
@@ -396,46 +413,43 @@ export function TodayView({
           too, for the same reason this one does, and it stays neutral only
           while an attempt is genuinely still coming — a state this page is
           never in.
+
+          NOTHING RAW IS RENDERED HERE ANY MORE.
+
+          This box used to end with `{error}` — the thrown message, in mono,
+          verbatim. On a 401 that read "workspace /decisions → 401" to a
+          person, which is a request path and a status code standing in for
+          a sentence, on the one screen whose own comment already forbade
+          exactly that. The message now goes to a `console.warn` and the
+          reader gets authored copy instead.
+
+          Two branches, because the two need different people to act. A blip
+          is ours to retry. An expired session is not retryable at all —
+          every retry returns the same 401 — so the offer is to sign in.
         */
-        <div className="mb-4">
-          {/*
-            NOTHING RAW IS RENDERED HERE ANY MORE.
+        <Notice
+          tone={readNoticeTone(error.kind)}
+          {...(error.kind !== 'expired' && onRetry ? { action: { label: 'Try again', onClick: onRetry } } : {})}
+        >
+          {error.kind === 'expired' ? (
+            <Stack gap="sm" align="start">
+              {DECISION_SESSION_EXPIRED}
+              {/*
+                A console line was all a failed sign-in used to produce, on the
+                one screen where this is the only way forward (TASK-288). The
+                shared button owns the failure now.
 
-            This box used to end with `{error}` — the thrown message, in mono,
-            verbatim. On a 401 that read "workspace /decisions → 401" to a
-            person, which is a request path and a status code standing in for
-            a sentence, on the one screen whose own comment already forbade
-            exactly that. The message now goes to a `console.warn` and the
-            reader gets authored copy instead.
-
-            Two branches, because the two need different people to act. A blip
-            is ours to retry. An expired session is not retryable at all —
-            every retry returns the same 401 — so the offer is to sign in.
-          */}
-          <Notice
-            tone={readNoticeTone(error.kind)}
-            {...(error.kind !== 'expired' && onRetry ? { action: { label: 'Try again', onClick: onRetry } } : {})}
-          >
-            {error.kind === 'expired' ? (
-              <Stack gap="sm" align="start">
-                {DECISION_SESSION_EXPIRED}
-                {/*
-                  A console line was all a failed sign-in used to produce, on the
-                  one screen where this is the only way forward (TASK-288). The
-                  shared button owns the failure now.
-
-                  Rendered directly rather than through an `onSignIn` prop: there
-                  is exactly one way into this app, the in-thread card uses the
-                  same component, and an optional prop would be how a no-op
-                  default gets added later and swallows the click.
-                */}
-                <SignInAgainButton variant="secondary" />
-              </Stack>
-            ) : (
-              DECISION_READ_FAILED
-            )}
-          </Notice>
-        </div>
+                Rendered directly rather than through an `onSignIn` prop: there
+                is exactly one way into this app, the in-thread card uses the
+                same component, and an optional prop would be how a no-op
+                default gets added later and swallows the click.
+              */}
+              <SignInAgainButton variant="secondary" />
+            </Stack>
+          ) : (
+            DECISION_READ_FAILED
+          )}
+        </Notice>
       )}
 
       {grantsError !== null && (
@@ -452,23 +466,21 @@ export function TodayView({
           is the session running out, and every retry returns the same 401, so
           the offer there is sign-in rather than a button that cannot move.
         */
-        <div className="mb-4">
-          <Notice
-            tone={readNoticeTone(grantsError)}
-            {...(grantsError !== 'expired' && onRetryGrants
-              ? { action: { label: 'Try again', onClick: onRetryGrants } }
-              : {})}
-          >
-            {grantsError === 'expired' ? (
-              <Stack gap="sm" align="start">
-                {DECISION_SESSION_EXPIRED}
-                <SignInAgainButton variant="secondary" />
-              </Stack>
-            ) : (
-              GRANT_READ_FAILED
-            )}
-          </Notice>
-        </div>
+        <Notice
+          tone={readNoticeTone(grantsError)}
+          {...(grantsError !== 'expired' && onRetryGrants
+            ? { action: { label: 'Try again', onClick: onRetryGrants } }
+            : {})}
+        >
+          {grantsError === 'expired' ? (
+            <Stack gap="sm" align="start">
+              {DECISION_SESSION_EXPIRED}
+              <SignInAgainButton variant="secondary" />
+            </Stack>
+          ) : (
+            GRANT_READ_FAILED
+          )}
+        </Notice>
       )}
 
       {tasksUnknown && (
@@ -480,179 +492,170 @@ export function TodayView({
           draws the same failure the same way. Tasks we did read still show
           below; this says which part we couldn't check.
         */
-        <div className="mb-4">
-          <Notice
-            tone={readNoticeTone(tasksError ?? 'failed')}
-            {...(tasksError !== 'expired'
-              ? { action: { label: 'Try again', onClick: onRetryTasks, busy: tasksRefreshing } }
-              : {})}
-          >
-            {tasksError === 'expired' ? (
-              <Stack gap="sm" align="start">
-                {DECISION_SESSION_EXPIRED}
-                <SignInAgainButton variant="secondary" />
-              </Stack>
-            ) : (
-              <Stack gap="sm" align="start">
-                {tasksError === 'failed' && <span>We couldn’t check your tasks just now.</span>}
-                {unavailableTaskAgents.length > 0 && (
-                  <span>
-                    {`We couldn’t check tasks from ${AGENT_LIST.format(
-                      unavailableTaskAgents.map((a) => a.agentName),
-                    )}, so some may be missing.`}
-                  </span>
-                )}
-              </Stack>
-            )}
-          </Notice>
-        </div>
+        <Notice
+          tone={readNoticeTone(tasksError ?? 'failed')}
+          {...(tasksError !== 'expired'
+            ? { action: { label: 'Try again', onClick: onRetryTasks, busy: tasksRefreshing } }
+            : {})}
+        >
+          {tasksError === 'expired' ? (
+            <Stack gap="sm" align="start">
+              {DECISION_SESSION_EXPIRED}
+              <SignInAgainButton variant="secondary" />
+            </Stack>
+          ) : (
+            <Stack gap="sm" align="start">
+              {tasksError === 'failed' && <span>We couldn’t check your tasks just now.</span>}
+              {unavailableTaskAgents.length > 0 && (
+                <span>
+                  {`We couldn’t check tasks from ${AGENT_LIST.format(
+                    unavailableTaskAgents.map((a) => a.agentName),
+                  )}, so some may be missing.`}
+                </span>
+              )}
+            </Stack>
+          )}
+        </Notice>
       )}
 
-      {/*
-        The card is the list. With no list to show — the read failed and the
-        alert above has already said so — an empty bordered box adds a second
-        place for the eye to land and nothing for it to read there. The
-        "Working" filter is unaffected: it is built from the roster, which
-        loaded.
+      <Stack gap="sm">
+        {/*
+          The card is the list. With no list to show — the read failed and the
+          alert above has already said so — an empty bordered box adds a second
+          place for the eye to land and nothing for it to read there. The
+          "Working" filter is unaffected: it is built from the roster, which
+          loaded.
 
-        GRANTS SURVIVE AN UNREADABLE QUEUE. The decisions read and the grants
-        read are separate — a failure of one says nothing about the other — so
-        hiding a row we did read would re-create the exact dead-end this card
-        removes: an agent stopped at the wall, a person who cannot answer, and
-        a turn that goes nowhere, triggered by an unrelated failure on a
-        different route. When the GRANTS read itself is the one that failed,
-        the alert above says so; the headline refuses the empty sentence, and
-        this list simply shows whatever rows we do have.
-      */}
-      {/*
-        THE CONSENT REGION (TASK-427), OUTSIDE the gate below on purpose.
-        Answering a grant removes its row, and answering the last one can take
-        the whole list card with it — so a region drawn inside the gate would
-        unmount along with the thing it exists to catch, and focus would land
-        on `<body>` at the top of the document. This wrapper carries no
-        classes, so an empty one costs nothing in layout.
+          GRANTS SURVIVE AN UNREADABLE QUEUE. The decisions read and the grants
+          read are separate — a failure of one says nothing about the other — so
+          hiding a row we did read would re-create the exact dead-end this card
+          removes: an agent stopped at the wall, a person who cannot answer, and
+          a turn that goes nowhere, triggered by an unrelated failure on a
+          different route. When the GRANTS read itself is the one that failed,
+          the alert above says so; the headline refuses the empty sentence, and
+          this list simply shows whatever rows we do have.
+        */}
+        {/*
+          THE CONSENT REGION (TASK-427), OUTSIDE the gate below on purpose.
+          Answering a grant removes its row, and answering the last one can take
+          the whole list card with it — so a region drawn inside the gate would
+          unmount along with the thing it exists to catch, and focus would land
+          on `<body>` at the top of the document. This wrapper has no layout of
+          its own (its one class is the focus ring), so an empty one is
+          zero-height.
 
-        `role="group"` rather than `region` so an empty queue does not add a
-        permanent landmark, and the name stays true when it is empty: it is
-        still your queue when there is nothing in it. `DecisionRow` needs none
-        of this — its receipt replaces its controls in place, so it focuses its
-        own outcome line and Undo is one Tab from there.
-      */}
-      <div
-        data-consent-region=""
-        tabIndex={-1}
-        role="group"
-        aria-label="Your queue"
-        className={RESOLUTION_FOCUS_RING}
-      >
-      {(filter === 'needs' && readable
-        ? !(checking && nothingListed)
-        : readable ||
-          filter === 'working' ||
-          (filter === 'needs' && (grants.length > 0 || groups.length > 0))) && (
-        <Card flush>
-          {filter === 'needs' ? (
-            <>
-              {/*
-                One list for the whole queue, so the list owns the dividers between its rows whatever kind they are.
+          `role="group"` rather than `region` so an empty queue does not add a
+          permanent landmark, and the name stays true when it is empty: it is
+          still your queue when there is nothing in it. `DecisionRow` needs none
+          of this — its receipt replaces its controls in place, so it focuses its
+          own outcome line and Undo is one Tab from there.
+        */}
+        <div
+          data-consent-region=""
+          tabIndex={-1}
+          role="group"
+          aria-label="Your queue"
+          className={RESOLUTION_FOCUS_RING}
+        >
+          {(filter === 'needs' && readable
+            ? !(checking && nothingListed)
+            : readable ||
+              filter === 'working' ||
+              (filter === 'needs' && (grants.length > 0 || groups.length > 0))) && (
+            <Card flush>
+              {filter === 'needs' ? (
+                <>
+                  {/*
+                    One list for the whole queue, so the list owns the dividers between its rows whatever kind they are.
 
-                Grants sit above the decisions. A held action is waiting; an
-                agent that hit the wall is STOPPED until this is answered, so it
-                is the more urgent of the two and goes where the eye lands
-                first. They are also the rows most likely to be unfamiliar, and
-                burying an unfamiliar row under familiar ones is how it goes
-                unread.
-              */}
-              {(grants.length > 0 || groups.length > 0 || loose.length > 0) && (
-                <List label="Waiting on you">
-                  {grants.map((g) => (
-                    <GrantRow
-                      key={g.key}
-                      grant={g}
-                      onResolved={onGrantResolved}
-                      onGranted={onGranted}
+                    Grants sit above the decisions. A held action is waiting; an
+                    agent that hit the wall is STOPPED until this is answered, so it
+                    is the more urgent of the two and goes where the eye lands
+                    first. They are also the rows most likely to be unfamiliar, and
+                    burying an unfamiliar row under familiar ones is how it goes
+                    unread.
+                  */}
+                  {(grants.length > 0 || groups.length > 0 || loose.length > 0) && (
+                    <List label="Waiting on you">
+                      {grants.map((g) => (
+                        <GrantRow
+                          key={g.key}
+                          grant={g}
+                          onResolved={onGrantResolved}
+                          onGranted={onGranted}
+                        />
+                      ))}
+                      {/*
+                        Tasks that need you, then tasks there for their approvals
+                        (TASK-933). A task's approvals render as ONE array in queue
+                        order, so an answer turns a question into its receipt in place,
+                        under the same instance, and the receipt keeps focus.
+                      */}
+                      {groups.map((g) => (
+                        <TodayTaskGroup
+                          key={g.key}
+                          group={g}
+                          onNavigate={onNavigate}
+                          onReplied={onReplied}
+                          onCheckInStarted={() => replyPoll.start('reply')}
+                        >
+                          {g.decisions.map((d) => renderRow(d, isOpenDecision(d), { inBlock: true }))}
+                        </TodayTaskGroup>
+                      ))}
+                      {/*
+                        The other approvals, also as ONE array in queue order. They used
+                        to be open rows then receipts, two sibling arrays: an answer
+                        moved the row from one to the other, React mounted a new one,
+                        and focus fell to `<body>` with Undo out of reach (TASK-933,
+                        pinned in `consent-focus.test.tsx`).
+                      */}
+                      {loose.map((d) => renderRow(d, isOpenDecision(d)))}
+                    </List>
+                  )}
+                  {readable && nothingListed && !checking && (
+                    /*
+                      The headline already said the queue is empty. Saying it again
+                      two inches lower tells a first-timer nothing; what they do not
+                      know is what this list is FOR, and this is the one moment they
+                      have the attention to read it.
+
+                      While a read is in flight, the headline says it is still
+                      checking and nothing is drawn here: "nothing is waiting"
+                      flashing up before the rows arrive is the same claim, just
+                      briefer (TASK-939).
+                    */
+                    <EmptyState title="When an agent hits something it wants your OK on, it’ll wait for you here." />
+                  )}
+                </>
+              ) : working.length === 0 ? (
+                <EmptyState title="Nobody is mid-task right now." />
+              ) : (
+                <List label="Working now">
+                  {working.map((a) => (
+                    <ListRow
+                      key={a.id}
+                      title={a.name}
+                      leading={<StatusMark tone="info" />}
+                      // `now` is null until something real produces the activity line
+                      // (AW-8/AW-14). The name and the state dot already say "working";
+                      // a placeholder phrase here would read as a report.
+                      {...(a.now ? { description: a.now } : {})}
+                      meta={
+                        <>
+                          {a.counter ? `${a.counter.done} of ${a.counter.total} ${a.counter.unit} · ` : ''}
+                          <Elapsed since={a.startedAt} />
+                        </>
+                      }
+                      onOpen={() => onOpenAgent(a.id)}
                     />
                   ))}
-                  {/*
-                    Tasks that need you, then tasks there for their approvals
-                    (TASK-933). A task's approvals render as ONE array in queue
-                    order, so an answer turns a question into its receipt in place,
-                    under the same instance, and the receipt keeps focus.
-                  */}
-                  {groups.map((g) => (
-                    <TodayTaskGroup
-                      key={g.key}
-                      group={g}
-                      onNavigate={onNavigate}
-                      onReplied={onReplied}
-                      onCheckInStarted={() => replyPoll.start('reply')}
-                    >
-                      {g.decisions.map((d) => renderRow(d, isOpenDecision(d), { inBlock: true }))}
-                    </TodayTaskGroup>
-                  ))}
-                  {/*
-                    The other approvals, also as ONE array in queue order. They used
-                    to be open rows then receipts, two sibling arrays: an answer
-                    moved the row from one to the other, React mounted a new one,
-                    and focus fell to `<body>` with Undo out of reach (TASK-933,
-                    pinned in `consent-focus.test.tsx`).
-                  */}
-                  {loose.map((d) => renderRow(d, isOpenDecision(d)))}
                 </List>
               )}
-              {readable &&
-                nothingListed &&
-                !checking && (
-                /*
-                  The headline already said the queue is empty. Saying it again
-                  two inches lower tells a first-timer nothing; what they do not
-                  know is what this list is FOR, and this is the one moment they
-                  have the attention to read it.
-
-                  While a read is in flight, the headline says it is still
-                  checking and nothing is drawn here: "nothing is waiting"
-                  flashing up before the rows arrive is the same claim, just
-                  briefer (TASK-939).
-                */
-                <div className="px-5 py-10 text-center text-[13.5px] text-muted-foreground">
-                  When an agent hits something it wants your OK on, it’ll wait for you here.
-                  </div>
-                )}
-            </>
-          ) : working.length === 0 ? (
-            <div className="px-5 py-10 text-center text-[13.5px] text-muted-foreground">
-              Nobody is mid-task right now.
-            </div>
-          ) : (
-            <List label="Working now">
-              {working.map((a) => (
-                <ListRow
-                  key={a.id}
-                  title={a.name}
-                  leading={<StatusMark tone="info" />}
-                  // `now` is null until something real produces the activity line
-                  // (AW-8/AW-14). The name and the state dot already say "working";
-                  // a placeholder phrase here would read as a report.
-                  {...(a.now ? { description: a.now } : {})}
-                  meta={
-                    <>
-                      {a.counter ? `${a.counter.done} of ${a.counter.total} ${a.counter.unit} · ` : ''}
-                      <Elapsed since={a.startedAt} />
-                    </>
-                  }
-                  onOpen={() => onOpenAgent(a.id)}
-                />
-              ))}
-            </List>
+            </Card>
           )}
-        </Card>
-      )}
-      </div>
-
-      <div className="flex items-center gap-3 px-1 pt-3.5 text-[12.5px] text-muted-foreground">
-        {hint !== null && <span>{hint}</span>}
-
-      </div>
+        </div>
+        {hint !== null && <Text role="meta">{hint}</Text>}
+      </Stack>
 
       {/*
         TASK-990 — an FYI, not a row in the queue. Last child, outside the
@@ -660,6 +663,6 @@ export function TodayView({
         `waitingOnYou`, the headline or the summary above.
       */}
       <AgentSelfChanges rows={selfChangeRows(selfChanges, agents)} onReview={onReviewSelfChange} />
-    </div>
+    </WorkspacePage>
   );
 }

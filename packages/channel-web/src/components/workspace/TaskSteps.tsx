@@ -103,6 +103,8 @@ import {
   MenuGroup,
   MenuItem,
   Notice,
+  Section,
+  Stack,
   Text,
   TextField,
   Tooltip,
@@ -261,8 +263,6 @@ export function TaskSteps({
   /** Drawn last, under the steps and their controls (TASK-950: the page's Mark done). */
   footer?: ReactNode;
 }) {
-  const ids = useId();
-  const headingId = `${ids}-heading`;
   const [editor, setEditor] = useState<Editor | null>(null);
   // The change out, if any: where it came from says whose button spins (an editor's own), and a list
   // change says which step shows it on its way and keeps its control focusable.
@@ -278,7 +278,8 @@ export function TaskSteps({
   const pending = useRef<{ key: string; requestId: string } | null>(null);
   const inFlight = useRef(false);
   const focusNext = useRef<FocusTarget | null>(null);
-  const section = useRef<HTMLElement>(null);
+  // The card the steps and their controls sit in; Add a step is in the heading's row, outside it.
+  const card = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const boxes = useRef(new Map<string, HTMLInputElement>());
@@ -350,7 +351,7 @@ export function TaskSteps({
     if (target === null || busy !== null) return;
     focusNext.current = null;
     const at = document.activeElement;
-    if (at !== null && at !== document.body && !section.current?.contains(at)) return;
+    if (at !== null && at !== document.body && at !== addButton.current && !card.current?.contains(at)) return;
     const el = focusFor(target);
     if (el !== null && el !== at) el.focus();
   });
@@ -484,112 +485,117 @@ export function TaskSteps({
   };
 
   return (
-    <Card>
-      <section ref={section} aria-labelledby={headingId} className="flex flex-col gap-2">
-        <div className="flex min-h-7 items-center gap-2">
-          {/* Seen as "1/2"; heard as the whole count. */}
-          <h2 id={headingId} className="flex flex-1 items-center gap-1.5 text-[13px] font-medium text-muted-foreground">
-            <ListChecks aria-hidden="true" className="size-3.5" />
-            <span aria-hidden="true">{steps.length === 0 ? 'Steps' : `${done}/${steps.length}`}</span>
-            <Text inline visuallyHidden>
-              {steps.length === 0 ? 'Steps' : `Steps · ${done} of ${steps.length} done`}
-            </Text>
-          </h2>
-          {!readOnly && editor?.kind !== 'add' && (
-            <IconButton
-              ref={addButton}
-              icon={Plus}
-              label="Add a step"
-              intent="quiet"
-              size="sm"
-              disabledReason={atCap ? AT_CAP : undefined}
-              disabled={busy !== null || atCap}
-              onClick={() => openEditor({ kind: 'add', text: '', failure: null })}
-            />
-          )}
-        </div>
-        {steps.length === 0 ? (
-          <Text role="meta">
-            {readOnly ? 'No steps.' : `No steps yet. Add one, or ${agentName} drafts them at its next check-in.`}
+    <Section
+      title={
+        // Seen as "1/2"; heard as the whole count.
+        <>
+          <ListChecks aria-hidden="true" width={14} height={14} />{' '}
+          <span aria-hidden="true">{steps.length === 0 ? 'Steps' : `${done}/${steps.length}`}</span>
+          <Text inline visuallyHidden>
+            {steps.length === 0 ? 'Steps' : `Steps · ${done} of ${steps.length} done`}
           </Text>
-        ) : (
-          <ul className="flex flex-col gap-1">
-            {steps.map((step, index) => {
-              if (readOnly) return <DoneStep key={step.id} step={step} agentName={agentName} />;
-              const editing = editor?.kind === 'edit' && editor.id === step.id ? editor : null;
-              return (
-                <StepRow
-                  key={step.id}
-                  step={step}
-                  agentName={agentName}
-                  busy={busy !== null}
-                  sent={busy?.place === 'list' && busy.op.id === step.id ? busy.op.op : null}
-                  editing={editing !== null}
-                  boxRef={fileUnder(boxes.current, step.id)}
-                  optionsRef={fileUnder(optionButtons.current, step.id)}
-                  onTick={(checked) => tick(step, index, checked)}
-                  onEdit={() => {
-                    const text = step.text ?? '';
-                    openEditor({ kind: 'edit', id: step.id, text, opened: text, failure: null });
-                  }}
-                  onDelete={() => remove(step, index)}
-                >
-                  {editing !== null && (
-                    <StepEditor
-                      label="Edit step"
-                      submit="Save"
-                      text={editing.text}
-                      failure={editing.failure}
-                      note={step.byAgent ? `Once you save it, ${agentName} reads this as your words.` : null}
-                      busy={busy !== null}
-                      sending={busy?.place === 'editor'}
-                      canSubmit
-                      inputRef={input}
-                      onText={typed}
-                      onSubmit={save}
-                      onCancel={closeEditor}
-                    />
-                  )}
-                </StepRow>
-              );
-            })}
-          </ul>
-        )}
-        {listFailure !== null && (
-          <Notice tone={registerNoticeTone(listFailure.register)}>{listFailure.line}</Notice>
-        )}
-        {readOnly ? null : editor?.kind === 'add' ? (
-          <StepEditor
-            label="New step"
-            submit="Add"
-            text={editor.text}
-            failure={editor.failure}
-            note={atCap ? AT_CAP : null}
-            busy={busy !== null}
-            sending={busy?.place === 'editor'}
-            canSubmit={!atCap}
-            inputRef={input}
-            onText={typed}
-            onSubmit={add}
-            onCancel={closeEditor}
+        </>
+      }
+      action={
+        !readOnly && editor?.kind !== 'add' ? (
+          <IconButton
+            ref={addButton}
+            icon={Plus}
+            label="Add a step"
+            intent="quiet"
+            size="sm"
+            disabledReason={atCap ? AT_CAP : undefined}
+            disabled={busy !== null || atCap}
+            onClick={() => openEditor({ kind: 'add', text: '', failure: null })}
           />
-        ) : (
-          atCap && (
+        ) : undefined
+      }
+    >
+      <Card ref={card}>
+        <Stack gap="sm">
+          {steps.length === 0 ? (
             <Text role="meta">
-              {AT_CAP}
+              {readOnly ? 'No steps.' : `No steps yet. Add one, or ${agentName} drafts them at its next check-in.`}
             </Text>
-          )
-        )}
-        {/*
-          Mounted with the section, not with its sentence: a region created and
-          filled together is the announcement screen readers drop (TASK-651).
-        */}
-        <p role="status" className="text-[12px] text-muted-foreground empty:-mt-2">
-          {notSaved ? NOT_SAVED_DONE : (skipped ?? '')}
-        </p>
-        {footer}
-      </section>
-    </Card>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {steps.map((step, index) => {
+                if (readOnly) return <DoneStep key={step.id} step={step} agentName={agentName} />;
+                const editing = editor?.kind === 'edit' && editor.id === step.id ? editor : null;
+                return (
+                  <StepRow
+                    key={step.id}
+                    step={step}
+                    agentName={agentName}
+                    busy={busy !== null}
+                    sent={busy?.place === 'list' && busy.op.id === step.id ? busy.op.op : null}
+                    editing={editing !== null}
+                    boxRef={fileUnder(boxes.current, step.id)}
+                    optionsRef={fileUnder(optionButtons.current, step.id)}
+                    onTick={(checked) => tick(step, index, checked)}
+                    onEdit={() => {
+                      const text = step.text ?? '';
+                      openEditor({ kind: 'edit', id: step.id, text, opened: text, failure: null });
+                    }}
+                    onDelete={() => remove(step, index)}
+                  >
+                    {editing !== null && (
+                      <StepEditor
+                        label="Edit step"
+                        submit="Save"
+                        text={editing.text}
+                        failure={editing.failure}
+                        note={step.byAgent ? `Once you save it, ${agentName} reads this as your words.` : null}
+                        busy={busy !== null}
+                        sending={busy?.place === 'editor'}
+                        canSubmit
+                        inputRef={input}
+                        onText={typed}
+                        onSubmit={save}
+                        onCancel={closeEditor}
+                      />
+                    )}
+                  </StepRow>
+                );
+              })}
+            </ul>
+          )}
+          {listFailure !== null && (
+            <Notice tone={registerNoticeTone(listFailure.register)}>{listFailure.line}</Notice>
+          )}
+          {readOnly ? null : editor?.kind === 'add' ? (
+            <StepEditor
+              label="New step"
+              submit="Add"
+              text={editor.text}
+              failure={editor.failure}
+              note={atCap ? AT_CAP : null}
+              busy={busy !== null}
+              sending={busy?.place === 'editor'}
+              canSubmit={!atCap}
+              inputRef={input}
+              onText={typed}
+              onSubmit={add}
+              onCancel={closeEditor}
+            />
+          ) : (
+            atCap && (
+              <Text role="meta">
+                {AT_CAP}
+              </Text>
+            )
+          )}
+          {/*
+            Mounted with the section, not with its sentence: a region created and
+            filled together is the announcement screen readers drop (TASK-651).
+          */}
+          <p role="status" className="text-[12px] text-muted-foreground empty:-mt-2">
+            {notSaved ? NOT_SAVED_DONE : (skipped ?? '')}
+          </p>
+          {footer}
+        </Stack>
+      </Card>
+    </Section>
   );
 }
 

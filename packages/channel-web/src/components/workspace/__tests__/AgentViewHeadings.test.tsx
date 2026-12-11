@@ -151,7 +151,7 @@ describe('AgentView heading outline', () => {
 
   /*
     The agent is the page, so its NAME is the page title — the same call
-    `WorkspaceHeader` makes on Today and Activity. The shell hands the whole
+    `WorkspacePage` makes on Today. The shell hands the whole
     `main` to this component on the agent route and draws no header of its own,
     so nothing else is competing for the `h1`.
   */

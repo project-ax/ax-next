@@ -20,6 +20,7 @@
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { AppShell } from '@project-ax/ui';
 import { BRIEF_DIDNT_LOAD } from '../../../../../routines/src/brief.js';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { readingText } from '@/lib/task-reading';
@@ -98,6 +99,15 @@ const OPEN_ROW: ThreadMessage = { kind: 'approval', id: 'decision-d1', decisionI
 
 type Props = ComponentProps<typeof TaskCheckinPage>;
 
+/** The page inside the real shell, as the workspace draws it: the header places the nav trigger itself. */
+function inShell(props: Props) {
+  return (
+    <AppShell compact={false} sidebar={<div />} navLabel="Navigation">
+      <TaskCheckinPage {...props} />
+    </AppShell>
+  );
+}
+
 function renderPage(over: Partial<Props> = {}) {
   const onNavigate = vi.fn<(route: WorkspaceRoute) => void>();
   const onApprove = vi.fn<(id: string, scope?: 'once' | 'agent-routines') => void>();
@@ -108,7 +118,6 @@ function renderPage(over: Partial<Props> = {}) {
     agentId: 'a1',
     routineId: 't1',
     conversationId: 'c1',
-    leading: <button type="button">Open navigation</button>,
     onNavigate,
     decisions: [],
     onApprove,
@@ -118,8 +127,10 @@ function renderPage(over: Partial<Props> = {}) {
     onRetryDecisions,
     ...over,
   };
-  const view = render(<TaskCheckinPage {...props} />);
-  return { ...view, props, onNavigate, onApprove, onDismiss, onUndo, onRetryDecisions };
+  const view = render(inShell(props));
+  /** Render the page again with new props, in the same shell (a bare rerender would drop it and remount the page). */
+  const rerenderPage = (next: Props) => view.rerender(inShell(next));
+  return { ...view, props, rerenderPage, onNavigate, onApprove, onDismiss, onUndo, onRetryDecisions };
 }
 
 function summary(): HTMLElement {
@@ -295,21 +306,13 @@ describe('TaskCheckinPage (TASK-911)', () => {
 
     // The queue's in-flight rows and its notices reach the card.
     const notice = 'We couldn’t send that answer. Try again.';
-    view.rerender(
-      <TaskCheckinPage
-        {...view.props}
-        busyIds={new Set(['d1'])}
-        notices={new Map([['d1', notice]])}
-      />,
-    );
+    view.rerenderPage({ ...view.props, busyIds: new Set(['d1']), notices: new Map([['d1', notice]]) });
     expect(within(transcript()).getByRole('button', { name: 'Allow' })).toBeDisabled();
     // On the card itself; the card's live region says it once more, out of sight.
     expect(within(screen.getByTestId('approval-d1')).getByText(notice)).toBeInTheDocument();
 
     // And an answer is taken back through the queue too: here, the Leave it above.
-    view.rerender(
-      <TaskCheckinPage {...view.props} decisions={[resolvedFixture('dismissed', { id: 'd1' })]} />,
-    );
+    view.rerenderPage({ ...view.props, decisions: [resolvedFixture('dismissed', { id: 'd1' })] });
     fireEvent.click(within(transcript()).getByRole('button', { name: /^Undo/ }));
     expect(view.onUndo).toHaveBeenCalledWith('d1');
   });
@@ -423,23 +426,45 @@ describe('TaskCheckinPage (TASK-911)', () => {
     expect(screen.queryByText(/retry/i)).toBeNull();
   });
 
-  it('the crumbs lead back to Tasks and to the task', async () => {
+  it('back leads to the task', async () => {
     checkinMock.mockResolvedValue(page());
     const { onNavigate } = renderPage();
     await ready();
-    const crumbs = screen.getByRole('navigation', { name: 'breadcrumb' });
-    const tasks = within(crumbs).getByRole('link', { name: 'Tasks' });
-    const task = within(crumbs).getByRole('link', { name: TASK_NAME });
-    expect(tasks).toHaveAttribute('href', '/workspace/tasks');
-    expect(task).toHaveAttribute('href', '/workspace/tasks/a1/t1');
-    // Clamped on screen, so the whole name is on hover.
-    expect(task).toHaveAttribute('title', TASK_NAME);
-    fireEvent.click(tasks);
-    fireEvent.click(task);
-    expect(onNavigate.mock.calls).toEqual([
-      [{ kind: 'tasks' }],
-      [{ kind: 'task', agentId: 'a1', routineId: 't1' }],
-    ]);
+    const back = screen.getByRole('link', { name: `Back to ${TASK_NAME}` });
+    expect(back).toHaveAttribute('href', '/workspace/tasks/a1/t1');
+    // Truncated on screen, so the whole name is on hover.
+    expect(back).toHaveAttribute('title', TASK_NAME);
+    fireEvent.click(back);
+    expect(onNavigate.mock.calls).toEqual([[{ kind: 'task', agentId: 'a1', routineId: 't1' }]]);
+    // Anything but a plain click is the browser's: a new tab, not a route change here.
+    fireEvent.click(back, { ctrlKey: true });
+    fireEvent.click(back, { metaKey: true });
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('back keeps a long, agent-written task name whole in its name and title', async () => {
+    const long = `${'Keep every open support ticket answered within the hour '.repeat(3)}`.slice(0, 120);
+    expect(long).toHaveLength(120);
+    checkinMock.mockResolvedValue(page({ taskName: long }));
+    renderPage();
+    await ready();
+    const back = screen.getByRole('link', { name: `Back to ${long}` });
+    expect(back).toHaveAttribute('title', long);
+    expect(back).toHaveTextContent(long);
+  });
+
+  it('the transcript is its own scroller: nothing around it scrolls', async () => {
+    checkinMock.mockResolvedValue(page());
+    renderPage();
+    await ready();
+    // A page-level scroller around the thread would break its stick-to-bottom.
+    const scrollers: Element[] = [];
+    for (let el = transcript().parentElement; el !== null; el = el.parentElement) {
+      if (/overflow-y-auto/.test(el.className)) scrollers.push(el);
+    }
+    expect(scrollers).toEqual([]);
+    // The header and the summary sit outside the body, so they never scroll away with it.
+    expect(summary().contains(transcript())).toBe(false);
   });
 
   it('says only that it’s a check-in while it loads, and when its time can’t be read', async () => {
@@ -448,8 +473,7 @@ describe('TaskCheckinPage (TASK-911)', () => {
     expect(screen.getByRole('status')).toHaveAttribute('aria-busy', 'true');
     expect(screen.getByRole('status')).toHaveTextContent('Loading check-in');
     expect(screen.getByRole('heading', { level: 1, name: 'Check-in' })).toBeInTheDocument();
-    const crumbs = screen.getByRole('navigation', { name: 'breadcrumb' });
-    expect(within(crumbs).getByRole('link', { name: 'Task' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Back to Task' })).toHaveAttribute(
       'href',
       '/workspace/tasks/a1/t1',
     );

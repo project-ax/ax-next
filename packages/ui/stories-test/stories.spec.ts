@@ -603,6 +603,69 @@ test.describe('forced colors', () => {
   });
 });
 
+// Arrow keys move the pick between a segmented group's options: the browser's own radio group does it, which jsdom
+// can't model. Two options with the first checked, as Today's Needs you / Working filter is.
+test('components-radiogroup--segmented-no-icons: arrow keys move the pick between the options', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-radiogroup--segmented-no-icons&viewMode=story');
+  const keep = page.getByRole('radio', { name: 'Keep' });
+  const fresh = page.getByRole('radio', { name: 'Start fresh' });
+  await keep.waitFor();
+  await expect(keep).toBeChecked();
+  await keep.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(fresh).toBeChecked();
+  await expect(fresh).toBeFocused();
+  await expect(keep).not.toBeChecked();
+  await page.keyboard.press('ArrowLeft');
+  await expect(keep).toBeChecked();
+  await expect(keep).toBeFocused();
+});
+
+// PageHeader's status keeps its whole word beside a long title: the title wraps instead (jsdom can't measure). Before,
+// the status shrank with the title and its badge cut the word to "N…". A phone is compact, so 390px uses that story.
+// The unbroken stories' title is one long link with no spaces: it breaks inside the token, so nothing scrolls sideways.
+for (const [story, viewport] of [
+  ['long-title-and-status-phone', { width: 390, height: 844 }],
+  ['long-title-and-status', { width: 1440, height: 900 }],
+  ['long-unbroken-title-and-status-phone', { width: 390, height: 844 }],
+  ['long-unbroken-title-and-status', { width: 1440, height: 900 }],
+] as const) {
+  test(`components-detailpage--${story}: the status is never clipped at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto(`/iframe.html?id=components-detailpage--${story}&viewMode=story`);
+    const title = page.getByRole('heading', { level: 1 });
+    await title.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const word = page.locator('header span[title="Needs you"]');
+    await expect(word).toHaveText('Needs you');
+    const fits = await word.evaluate((n) => ({ scroll: n.scrollWidth, client: n.clientWidth }));
+    expect(fits.client, 'the status word is not cut').toBeGreaterThanOrEqual(fits.scroll);
+    expect(fits.client).toBeGreaterThan(0);
+    // The whole badge is on screen, and the title really wrapped to make room (it's long at both widths).
+    const badge = (await word.locator('xpath=..').boundingBox())!;
+    expect(badge.x).toBeGreaterThanOrEqual(0);
+    expect(badge.x + badge.width).toBeLessThanOrEqual(viewport.width);
+    const lineHeight = await title.evaluate((n) => parseFloat(getComputedStyle(n).lineHeight));
+    expect((await title.boundingBox())!.height).toBeGreaterThan(lineHeight * 1.5);
+    // Nothing scrolls sideways: not the document, and not the page's scroller (a clipping main would hide the overflow
+    // from the document, so the scroller is checked too). The badge sits inside the scroller's box.
+    const sideways = await title.evaluate((h1) => {
+      let scroller: HTMLElement | null = h1.parentElement;
+      while (scroller && getComputedStyle(scroller).overflowY !== 'auto') scroller = scroller.parentElement;
+      const doc = document.documentElement;
+      const box = scroller!.getBoundingClientRect();
+      return {
+        doc: { scroll: doc.scrollWidth, client: doc.clientWidth },
+        scroller: { scroll: scroller!.scrollWidth, client: scroller!.clientWidth, left: box.left, right: box.right },
+      };
+    });
+    expect(sideways.doc.scroll, 'the document does not scroll sideways').toBeLessThanOrEqual(sideways.doc.client);
+    expect(sideways.scroller.scroll, 'the page does not scroll sideways').toBeLessThanOrEqual(sideways.scroller.client);
+    expect(badge.x).toBeGreaterThanOrEqual(sideways.scroller.left);
+    expect(badge.x + badge.width).toBeLessThanOrEqual(sideways.scroller.right);
+  });
+}
+
 // The highlighted item in an overlay is the keyboard's place. Its fill differs from the overlay by hue alone in dark
 // (accent-soft on the overlay, ratio ~1.01) and is repainted away under forced colours, so it also carries an inset ring;
 // no other item does.

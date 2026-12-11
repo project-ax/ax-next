@@ -34,7 +34,6 @@ import {
 import { WorkspaceAttachmentChip } from './WorkspaceAttachmentChip';
 import { AxDesignMark } from '@/components/AxDesignMark';
 import { ATTACHMENT_ACCEPT } from '@/lib/attachment-upload';
-import { CHAT_CONTENT_CLASS } from '@/lib/chat-layout';
 
 interface Proposal {
   agentId: string;
@@ -200,8 +199,9 @@ export function HomeComposer({
     void dispatch(agentId, proposal.text);
   };
 
+  // No width or padding of its own: Today's page footer is the padded `wide` column, as wide as the chat's Thread.
   return (
-    <div className={`${CHAT_CONTENT_CLASS} pb-6`}>
+    <>
       {error !== null && (
         <div className="mb-2">
           <Notice tone="danger" onDismiss={() => setError(null)}>{error}</Notice>
@@ -345,6 +345,6 @@ export function HomeComposer({
           )
         }
       />
-    </div>
+    </>
   );
 }

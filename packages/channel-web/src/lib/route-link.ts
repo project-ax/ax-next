@@ -30,3 +30,14 @@ export function routeLinkProps(
     },
   };
 }
+
+/**
+ * The same link in the terms a package link takes (`PageBack`, `ListRow`):
+ * `href`, and the plain-click handler as `onNavigate`.
+ */
+export function linkOf({ href, onClick }: ReturnType<typeof routeLinkProps>): {
+  href: string;
+  onNavigate: (event: React.MouseEvent<HTMLAnchorElement>) => void;
+} {
+  return { href, onNavigate: onClick };
+}
