@@ -14,7 +14,7 @@
  */
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AgentView } from '../AgentView';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { AgentDetail, StreamHandlers, WorkspaceAgent } from '@/lib/workspace-api';
@@ -643,7 +643,18 @@ describe('a live turn in a Slack DM thread', () => {
     });
     expect(interruptMock).toHaveBeenCalledTimes(1);
     expect(interruptMock).toHaveBeenCalledWith('c1');
-    expect(screen.getByRole('button', { name: 'Stopping' })).toBeDisabled();
+    // Busy while the stop is on its way, as the composer's Stop is: the same button, still named "Stop", and still
+    // focusable (natively disabled, it would drop a keyboard user's focus to <body>).
+    const busyStop = within(note()!).getByRole('button', { name: 'Stop' });
+    expect(busyStop).toBe(stop);
+    expect(busyStop).toHaveAttribute('aria-busy', 'true');
+    expect(busyStop).toHaveAttribute('aria-disabled', 'true');
+    expect(busyStop).not.toBeDisabled();
+    // A second press doesn't ask again.
+    await act(async () => {
+      fireEvent.click(busyStop);
+    });
+    expect(interruptMock).toHaveBeenCalledTimes(1);
   });
 
   it('has no Stop once nothing is running', async () => {

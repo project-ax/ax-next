@@ -12,6 +12,7 @@
  */
 import { ActivitySteps } from '@/composites/ActivitySteps';
 import { ConsentRegion } from '@/composites/ConsentRegion';
+import { NoteBox } from '@/composites/NoteBox';
 import { StillWorking } from '@/composites/StillWorking';
 import { ThreadGrants } from '@/composites/ThreadGrants';
 import { TurnAnchor } from '@/composites/TurnAnchor';
@@ -25,14 +26,11 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type Ref,
 } from 'react';
 import { Layers, Plus, Square } from 'lucide-react';
-import { Announcer, AsyncState, Composer, CustomSection, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { Announcer, AsyncState, Button, Composer, CustomSection, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
 import { workspaceApi } from '@/lib/workspace-api';
 import { Separator } from '@/components/ui/separator';
-import { cn } from '@/lib/utils';
 import { signInWithGoogle } from '@/lib/auth';
 import { readNoticeTone } from '@/lib/read-register';
 import { askOwnerInstead, turnErrorText } from '@/lib/turn-error-labels';
@@ -53,10 +51,7 @@ import type {
 } from '@/lib/workspace-api';
 import type { WorkspaceGrant } from '@/lib/workspace-grant-store';
 import type { GrantResume } from '@/lib/workspace-resume';
-import {
-  RESOLUTION_FOCUS_RING,
-  returnFocusToConsentRegion,
-} from '@/lib/consent-focus';
+import { returnFocusToConsentRegion } from '@/lib/consent-focus';
 import { ApprovalCard } from './ApprovalCard';
 import { GrantRow } from './GrantRow';
 import { MemoryUsedChip } from './MemoryUsedChip';
@@ -363,36 +358,6 @@ interface Props {
   onOpenArtifact?: (artifactId: string) => void;
 }
 
-/**
- * A note in the thread (`role="note"`, not an assertive alert): the read-only
- * note in the composer's slot, and the "you stopped this reply" line. The first
- * is a focus target (`tabIndex={-1}`), because that is where focus lands after
- * Stop; the second is not.
- */
-function NoteBox({
-  ref,
-  focusable = false,
-  className,
-  children,
-}: {
-  ref?: Ref<HTMLDivElement>;
-  focusable?: boolean;
-  /** The width cap, written at the call site so the lint rules can read it. */
-  className: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      ref={ref}
-      role="note"
-      {...(focusable ? { tabIndex: -1 } : {})}
-      className={cn(className, focusable && RESOLUTION_FOCUS_RING)}
-    >
-      {children}
-    </div>
-  );
-}
-
 export function AgentConversation({
   onOpenArtifact,
   agent,
@@ -653,49 +618,46 @@ export function AgentConversation({
           stop from here — the interrupt route asks whose conversation it is,
           not where it came from. Without this, replacing the composer quietly
           took away a control that worked.
+
+          It behaves as the composer's Stop does. While a stop is on its way it
+          goes busy: still named "Stop", `aria-busy`, a second press ignored.
+          Not disabled, which would drop a keyboard user's focus to <body>.
+          When the turn ends the button goes, and focus moves to New chat, or
+          to the note when there is none (TASK-1093, above).
         */
-        <div className="pt-3.5">
-          <NoteBox ref={noteRef} focusable className="max-w-[720px]">
+        <CustomSection reason="No package part is a note that code can focus: the read-only note sits in the composer's slot, and focus lands on it after Stop when there is no New chat.">
+          <NoteBox focusable noteRef={noteRef}>
             {/*
               The composer announcer's twin, for the composer's Stop that lives
-              here now: in the DOM for as long as the note is, so "Stopping."
-              and "Stopped." are changes to a live region rather than a region
-              inserted with its text (the announcement screen readers drop).
-              Scoped to the note, so it never doubles the composer's — the two
-              are never on screen together.
+              here now: the package `Announcer`, in the DOM for as long as the
+              note is, so "Stopping." and "Stopped." are changes to a live
+              region rather than a region inserted with its words (the
+              announcement screen readers drop). Scoped to the note, so it
+              never doubles the composer's — the two are never on screen
+              together.
             */}
-            <span className="sr-only" role="status" aria-live="polite">
-              {stopping ? 'Stopping.' : stoppedShown ? 'Stopped.' : ''}
-            </span>
-            {/* No live role of its own: the note is not news on every open, and the status above speaks Stop. */}
+            <Announcer>{stopping ? 'Stopping.' : stoppedShown ? 'Stopped.' : ''}</Announcer>
+            {/* No live role of its own: the note is not news on every open, and the announcer above speaks Stop. */}
             <Notice tone="info" announce={false}>
               <Stack gap="sm" align="start">
-                <span>{readOnlyNote}</span>
+                <Text role="meta">{readOnlyNote}</Text>
                 <Inline gap="sm" wrap>
                   {showStop && onStop !== undefined && (
                     <Button
-                      type="button"
+                      intent="secondary"
                       size="sm"
-                      variant="outline"
-                      disabled={stopping}
+                      icon={Square}
+                      busy={stopping}
                       onClick={() => {
                         stopClicked.current = true;
                         onStop();
                       }}
                     >
-                      <Square fill="currentColor" aria-hidden="true" data-icon="inline-start" />
-                      {stopping ? 'Stopping' : 'Stop'}
+                      Stop
                     </Button>
                   )}
                   {onNewChat !== undefined && (
-                    <Button
-                      ref={noteNewChatRef}
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => onNewChat()}
-                    >
-                      <Plus aria-hidden="true" data-icon="inline-start" />
+                    <Button ref={noteNewChatRef} intent="secondary" size="sm" icon={Plus} onClick={() => onNewChat()}>
                       New chat
                     </Button>
                   )}
@@ -703,7 +665,7 @@ export function AgentConversation({
               </Stack>
             </Notice>
           </NoteBox>
-        </div>
+        </CustomSection>
       )}
       {!readOnly && (
         <Stack gap="sm">
@@ -952,34 +914,30 @@ export function AgentConversation({
           is unchanged. No `retrying` is passed because there is no
           automatic retry behind this read — `useDecisionQueue` never got
           one — so the failure is terminal until the reader clicks.
+
+          Either offer is the `Notice`'s own action, under its words.
         */
         <Notice
           tone={readNoticeTone(approvalRead)}
-          {...(approvalRead === 'failed' ? { action: { label: 'Try again', onClick: onRetryApprovals } } : {})}
+          action={
+            approvalRead === 'failed'
+              ? { label: 'Try again', onClick: onRetryApprovals }
+              : {
+                  label: 'Sign in',
+                  onClick: () => {
+                    // Fire-and-forget, exactly as Today and the in-thread
+                    // card do it: on success it navigates away, and a
+                    // misconfigured provider throws with nowhere here to say
+                    // why. Caught so that is a console line, not an unhandled
+                    // rejection.
+                    void signInWithGoogle().catch((err: unknown) => {
+                      console.warn('[decisions] could not start sign-in', err);
+                    });
+                  },
+                }
+          }
         >
-          {approvalRead === 'expired' ? (
-            <Stack gap="sm" align="start">
-              <span>{DECISION_SESSION_EXPIRED}</span>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  // Fire-and-forget, exactly as Today and the in-thread
-                  // card do it: on success it navigates away, and a
-                  // misconfigured provider throws with nowhere here to say
-                  // why. Caught so that is a console line, not an unhandled
-                  // rejection.
-                  void signInWithGoogle().catch((err: unknown) => {
-                    console.warn('[decisions] could not start sign-in', err);
-                  });
-                }}
-              >
-                Sign in
-              </Button>
-            </Stack>
-          ) : (
-            DECISION_THREAD_READ_FAILED
-          )}
+          {approvalRead === 'expired' ? DECISION_SESSION_EXPIRED : DECISION_THREAD_READ_FAILED}
         </Notice>
       )}
     </Thread>
@@ -1199,14 +1157,17 @@ function ThreadRow({
       more than a bare `div`.
 
       No control on it. The composer beneath is live again, and "send another
-      message to carry on" is the whole instruction.
+      message to carry on" is the whole instruction. Nor is it a focus target:
+      it is history, and nothing hands focus to it.
     */
     return (
-      <NoteBox className="max-w-[600px]">
-        <Notice tone="info" announce={false}>
-          {m.text}
-        </Notice>
-      </NoteBox>
+      <CustomSection reason="No package part is a note: the stopped line is a note about the thread, neither news that interrupts nor a status that speaks.">
+        <NoteBox>
+          <Notice tone="info" announce={false}>
+            {m.text}
+          </Notice>
+        </NoteBox>
+      </CustomSection>
     );
   }
 
