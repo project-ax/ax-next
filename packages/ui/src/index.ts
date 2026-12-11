@@ -37,6 +37,8 @@ export { SettingsPage, type SettingsPageProps } from './components/SettingsPage.
 export { DetailPage, type DetailPageProps } from './components/DetailPage.js';
 export { WorkspacePage, type WorkspacePageProps } from './components/WorkspacePage.js';
 export type { PageBack, PageHeaderProps } from './internal/PageHeader.js';
+export { FocusPage, type FocusPageProps } from './components/FocusPage.js';
+export { BasePage, type BasePageProps } from './components/BasePage.js';
 export { InsetBlock, type InsetBlockProps } from './components/InsetBlock.js';
 export { List, ListRow, type ListProps, type ListRowProps, type ListDensity } from './components/List.js';
 export { Disclosure, type DisclosureProps } from './components/Disclosure.js';

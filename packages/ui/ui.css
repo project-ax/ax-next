@@ -72,6 +72,10 @@
     margin-left: auto;
     margin-right: auto
 }
+.ax-my-auto {
+    margin-top: auto;
+    margin-bottom: auto
+}
 .ax-my-xs {
     margin-top: var(--ax-space-xs);
     margin-bottom: var(--ax-space-xs)
@@ -193,6 +197,9 @@
 .ax-min-h-composer-roomy {
     min-height: 164px
 }
+.ax-min-h-dvh {
+    min-height: 100dvh
+}
 .ax-min-h-frame {
     min-height: 480px
 }
@@ -273,6 +280,9 @@
 }
 .ax-max-w-file-preview {
     max-width: min(100%, 320px)
+}
+.ax-max-w-form {
+    max-width: var(--ax-width-form)
 }
 .ax-max-w-full {
     max-width: 100%
@@ -640,6 +650,10 @@
 .ax-py-none {
     padding-top: var(--ax-space-none);
     padding-bottom: var(--ax-space-none)
+}
+.ax-py-section {
+    padding-top: var(--ax-space-section);
+    padding-bottom: var(--ax-space-section)
 }
 .ax-py-sm {
     padding-top: var(--ax-space-sm);

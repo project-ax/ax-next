@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { Copy, Paperclip, Plus, Search } from 'lucide-react';
 import { AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Disclosure, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, ListPage, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage } from '../index.js';
 import type { SpaceToken } from '../index.js';
+import { BasePage, FocusPage } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
 
@@ -525,6 +526,38 @@ describe('SSR', () => {
       );
       expect(html, role).toContain('motion-safe:ax-text-working');
       expect(html, role).not.toContain('style=');
+    }
+  });
+
+  it('FocusPage and BasePage render no inline style, one main and one h1, on the server', () => {
+    const out = [
+      renderToString(
+        <FocusPage title="Create your admin account" brand={<span>Acme</span>} step={{ current: 2, total: 3 }} description="d">
+          <Section title="More">y</Section>
+        </FocusPage>,
+      ),
+      renderToString(
+        <FocusPage
+          title={
+            <>
+              <strong>
+                <bdi>Deal Board</bdi>
+              </strong>{' '}
+              wants to use <bdi>Linear</bdi>
+            </>
+          }
+        />,
+      ),
+      renderToString(
+        <BasePage title="Q3 pipeline" description="d" primaryAction={<button>p</button>}>
+          <Section title="Plan">y</Section>
+        </BasePage>,
+      ),
+    ];
+    for (const html of out) {
+      expect(html).not.toContain('style=');
+      expect(html.match(/<main/g)).toHaveLength(1);
+      expect(html.match(/<h1/g)).toHaveLength(1);
     }
   });
 });

@@ -311,3 +311,16 @@ describe('The wizard asks in labelled native fields, and its buttons keep their 
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1));
   });
 });
+
+describe('Every wizard screen is one focus page: one main, one h1', () => {
+  it.each([
+    ['StepGate', () => <StepGate autoToken={null} onClaimed={() => {}} />],
+    ['StepAdmin', () => <StepAdmin onCreated={() => {}} />],
+    ['StepModel', () => <StepModel onComplete={() => {}} />],
+    ['StepDone', () => <StepDone />],
+  ] as const)('%s', (_name, el) => {
+    const { container } = render(el());
+    expect(container.querySelectorAll('main')).toHaveLength(1);
+    expect(container.querySelectorAll('h1')).toHaveLength(1);
+  });
+});
