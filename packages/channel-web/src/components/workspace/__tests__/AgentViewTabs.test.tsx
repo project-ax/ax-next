@@ -460,6 +460,43 @@ describe('AgentView page frame', () => {
     expect(conversation.innerHTML).toBe(thread);
   });
 
+  /*
+    Tablet width (768–1023px) is not a phone, but the floating frame has no room for a section column beside the
+    settings page either, so settings stacks there too (Decision 2, spec §5.3). The stacking flag is the rail's
+    below-`lg` one, not the phone one: with the phone flag a tablet would get the cramped nav-beside layout back.
+  */
+  it('stacks settings at tablet width: the section list first, with no section nav column', async () => {
+    setViewport(900);
+    render(
+      <AgentView
+        agentId="a-quill"
+        tab="chat"
+        onTab={vi.fn()}
+        settingsSection="model"
+        onSettingsSection={vi.fn()}
+        settingsStartOnList
+        decisions={[]}
+        threadGrants={[]}
+        onGrantResolved={vi.fn()}
+        onGranted={vi.fn(async () => true)}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={vi.fn()}
+        onBack={vi.fn()}
+        decisionsError={null}
+        version={0}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(await screen.findByRole('heading', { level: 1, name: 'Quill settings' })).toBeTruthy();
+    // No section column beside the page...
+    expect(screen.queryByRole('navigation', { name: 'Settings sections' })).toBeNull();
+    // ...the sections are the page's body instead, as a list to drill into.
+    const list = screen.getByRole('list', { name: 'Settings sections' });
+    expect(within(list).getAllByRole('listitem').length).toBeGreaterThan(1);
+    expect(screen.getByRole('button', { name: 'Back to Quill' })).toBeTruthy();
+  });
+
   // Below `lg` the panel is a sheet, and the landmark exists only where the column does.
   it('shows the panel in a sheet below lg, with no aside', async () => {
     setViewport(900);
