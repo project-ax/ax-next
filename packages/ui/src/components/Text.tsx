@@ -7,6 +7,8 @@ export interface TextProps {
   role?: TextRoleName;
   inline?: boolean;
   truncate?: boolean;
+  /** Agent- or person-written text. `words` breaks a long token; `lines` also keeps the author's line breaks. */
+  wrap?: 'words' | 'lines' | undefined;
   id?: string;
   /** Keep the words for screen readers only: a region's heading, or what an icon means. The element keeps its tag and `id`; its only class is `ax-sr-only`. */
   visuallyHidden?: boolean;
@@ -35,6 +37,7 @@ const ROLE: Record<TextRoleName, string> = {
 // DataTable column sized to content could collapse and split a name mid-word. `truncate` still wins (nowrap: nothing to
 // wrap).
 const CODE_BLOCK = 'ax-block ax-break-anywhere';
+const WRAP = { words: 'ax-break-words', lines: 'ax-whitespace-pre-wrap ax-break-words' } as const;
 const CODE_INLINE = 'ax-break-words';
 
 // Working: the preset's text-working paints the words through a moving gradient (workingUtilities in the preset). Both
@@ -44,11 +47,17 @@ const CODE_INLINE = 'ax-break-words';
 // in each sweep. An inline box is as wide as its words, across every line they wrap onto.
 const WORKING = 'motion-safe:ax-text-working motion-safe:ax-animate-working';
 
-export function Text({ role = 'body', inline, truncate, id, visuallyHidden, working, children }: TextProps) {
+export function Text({ role = 'body', inline, truncate, wrap, id, visuallyHidden, working, children }: TextProps) {
   // Drop the role classes: .ax-m-none comes after .ax-sr-only in ui.css and would cancel its margin:-1px.
   const className = visuallyHidden
     ? 'ax-sr-only'
-    : cx('ax-m-none', ROLE[role], role === 'code' && (inline ? CODE_INLINE : CODE_BLOCK), truncate && 'ax-truncate');
+    : cx(
+        'ax-m-none',
+        ROLE[role],
+        role === 'code' && (inline ? CODE_INLINE : CODE_BLOCK),
+        truncate && 'ax-truncate',
+        wrap && WRAP[wrap],
+      );
   const words = working && !visuallyHidden ? <span className={WORKING}>{children}</span> : children;
   if (role === 'code') {
     // translate="no": code is read exactly (an approval's tool name), so browser page translation must not rewrite it.
