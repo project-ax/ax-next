@@ -106,6 +106,37 @@ describe('Notice as a focus target', () => {
     expect(alert.hasAttribute('id')).toBe(false);
     expect(alert.hasAttribute('tabindex')).toBe(false);
   });
+
+  // A Notice that code moves focus to is a landing: it draws the package's outline ring, which shows on keyboard focus
+  // only. The ring doesn't depend on the live role, so a notice whose words something else speaks (announce={false})
+  // draws it too.
+  it('tabIndex={-1} draws the outline focus ring; without it, a Notice draws none', () => {
+    const ring = [
+      'focus-visible:ax-outline',
+      'focus-visible:ax-outline-2',
+      'focus-visible:ax-outline-offset-2',
+      'focus-visible:ax-outline-line-ring',
+    ];
+    for (const tone of ['info', 'warning', 'danger', 'success'] as const) {
+      for (const announce of [true, false]) {
+        const what = `${tone} announce=${announce}`;
+        const focusable = render(
+          <Notice tone={tone} announce={announce} tabIndex={-1}>
+            Answer
+          </Notice>,
+        );
+        expect(focusable.container.firstElementChild!.className.split(' '), what).toEqual(expect.arrayContaining(ring));
+        focusable.unmount();
+        const plain = render(
+          <Notice tone={tone} announce={announce}>
+            Answer
+          </Notice>,
+        );
+        expect(plain.container.firstElementChild!.className, what).not.toContain('ax-outline');
+        plain.unmount();
+      }
+    }
+  });
 });
 
 describe('Notice announce', () => {
@@ -125,6 +156,20 @@ describe('Notice announce', () => {
 });
 
 describe('Notice body', () => {
+  it('caps its title and words at the column, so a long unbroken token wraps instead of widening the page', () => {
+    // The words column is `ax-items-start`, which sizes each item to its content. Measured in Chrome with ui.css
+    // (S7b-3): a 120-character token in a 300px frame held the body at 809px; capped at the column it wrapped at 248px.
+    const token = 'x'.repeat(120);
+    render(<Notice tone="danger" title={token}>{token}</Notice>);
+    const alert = screen.getByRole('alert');
+    const words = Array.from(alert.querySelectorAll('p, div')).filter((n) => n.textContent === token);
+    expect(words).toHaveLength(2);
+    for (const el of words) {
+      expect(el.parentElement?.classList.contains('ax-items-start')).toBe(true);
+      expect(['ax-max-w-full', 'ax-break-words'].every((c) => el.classList.contains(c))).toBe(true);
+    }
+  });
+
   it('accepts block content without invalid-nesting console errors', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     render(

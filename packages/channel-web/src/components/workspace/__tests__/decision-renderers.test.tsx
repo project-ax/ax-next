@@ -17,6 +17,9 @@
  * it goes ahead only if a later run makes the identical call. Both renderers say exactly that, and
  * neither of them says "Sent".
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import axPreset from '@project-ax/ui/tailwind-preset';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
@@ -28,15 +31,20 @@ import {
   DECISION_GOING_OUT,
   DECISION_GOING_OUT_NOTE,
   DECISION_FAILED_NOTE,
+  DECISION_NOTHING_YET,
   DECISION_OUTCOME_UNKNOWN,
   DECISION_OUTCOME_UNKNOWN_NOTE,
   DECISION_PENDING_AGENT,
   DECISION_PENDING_AGENT_NOTE,
   DECISION_ROUTINE_UNDERWAY,
   DECISION_ROUTINE_UNDERWAY_NOTE,
+  DECISION_STALE_ADVICE,
   DECISION_STALE_LEAD,
+  DECISION_STALE_SUMMARY,
   DECISION_TOOL_ERROR,
   DECISION_TOOL_ERROR_NOTE,
+  DECISION_UNDO_TOO_LATE,
+  decisionProvenance,
 } from '../decision-copy';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
 import { hidingParts } from '@/test-utils/hides-content';
@@ -60,6 +68,7 @@ import {
   decisionTaskInstructionsLabel,
 } from '../DecisionTaskBlock';
 import { toWireDecision } from '@/server/routes-workspace';
+import { ROUTINE_NAME_MAX_CHARS } from '@ax/routines-contract';
 import type { Decision, WorkspaceAgent } from '@/lib/workspace-api';
 import { ROUTINE_FIRE_NOW_DETAIL, ROUTINE_KIND_CHANGE_SENTENCE, decisionText } from '../../../../../decisions/src/templates.js';
 
@@ -122,6 +131,18 @@ const both = (d: Decision) => [
   />,
   <ApprovalCard key="c" decision={d} onApprove={vi.fn()} onDismiss={vi.fn()} onUndo={vi.fn()} />,
 ];
+
+/**
+ * Each part is in `text`, and each starts after the one before it.
+ *
+ * A part is found by its FIRST occurrence (`indexOf`), so a part that also appears earlier in `text` is measured at
+ * the wrong place. Pick parts that appear only once before their own place.
+ */
+function expectInOrder(text: string, parts: readonly string[]) {
+  const at = parts.map((part) => text.indexOf(part));
+  expect(at.every((i) => i >= 0), `a part is missing: ${JSON.stringify(at)}`).toBe(true);
+  expect(at.every((i, n) => n === 0 || i > at[n - 1]!), `out of order: ${JSON.stringify(at)}`).toBe(true);
+}
 
 describe('one row, three renderers — the outcome line', () => {
   const cases: Array<{ name: string; decision: Decision; line: string }> = [
@@ -488,13 +509,6 @@ describe('TASK-699 — both renderers show which tool and what it will send', ()
   const TOOL = 'mcp.' + 'x'.repeat(116);
   const INPUT = Array.from({ length: 40 }, (_, i) => `${String(i + 1).padStart(2, '0')} ${'y'.repeat(46)}`).join('\n');
 
-  /** Each part is in `text`, and each starts after the one before it. */
-  function expectInOrder(text: string, parts: readonly string[]) {
-    const at = parts.map((part) => text.indexOf(part));
-    expect(at.every((i) => i >= 0), `a part is missing: ${JSON.stringify(at)}`).toBe(true);
-    expect(at.every((i, n) => n === 0 || i > at[n - 1]!), `out of order: ${JSON.stringify(at)}`).toBe(true);
-  }
-
   it('reads heading, tool, input, truncated note and provenance in that order, whole, in both renderers', () => {
     expect([TOOL.length, INPUT.length]).toEqual([120, 1999]);
     for (const ui of both(decisionFixture({ ...held, request: { tool: TOOL, input: INPUT, truncated: true } }))) {
@@ -657,14 +671,34 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
     }
   });
 
-  // The box shows twelve lines and then scrolls, and on systems that hide
+  it('keeps the agent’s line breaks in a box that scrolls, and cuts or hides none of the brief', () => {
+    for (const ui of both(held)) {
+      const { unmount } = render(ui);
+      for (const id of ['decision-task-instructions', 'decision-task-good-when']) {
+        const box = screen.getByTestId(id);
+        expect(box).toHaveClass('ax-max-h-composer', 'ax-overflow-y-auto');
+        // The words are one paragraph that keeps the agent's line breaks and wraps a long run.
+        expect(box.children).toHaveLength(1);
+        expect(box.firstElementChild).toHaveClass('ax-whitespace-pre-wrap', 'ax-break-words');
+        expect(box.firstElementChild?.textContent).toBe(box.textContent);
+      }
+      expect(hidingParts(screen.getByTestId('decision-task'))).toEqual([]);
+      unmount();
+    }
+  });
+
+  // The box shows up to fourteen lines and then scrolls, and on systems that hide
   // scrollbars nothing else says there is more. A field the box can't show
   // whole says so under it, in both renderers. Two signals, either enough: the
   // browser's own layout (the box's content taller than the box), and an
-  // estimate from the text that errs toward "scroll" for the narrowest box we
-  // lay out (a 360px phone). jsdom has no layout, so these tests pin the
-  // estimate, and mock the layout to pin the other half.
+  // estimate from the text that errs toward "scroll", which is all there is
+  // where nothing is laid out. jsdom has no layout, so these tests pin the
+  // estimate at its edges, counted from the two constants, and mock the layout
+  // to pin the other half.
   describe('says when a field is taller than its box', () => {
+    /** The lines the box shows at most, and the columns a line is taken to hold. */
+    const V = DECISION_TASK_VISIBLE_LINES;
+    const C = DECISION_TASK_LINE_COLUMNS;
     const lines = (n: number, separator = '\n') => Array.from({ length: n }, (_, i) => `Step ${i + 1}.`).join(separator);
     const withFields = (instructions: string, goodWhen: string) =>
       decisionFixture({
@@ -679,13 +713,25 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
     /** CJK ideographs, which take two columns each. Built from code points so the source holds none. */
     const ideographs = (n: number) => Array.from({ length: n }, (_, i) => String.fromCodePoint(0x4e00 + (i % 200))).join('');
 
-    it('pins the box: twelve lines of 28 columns', () => {
-      expect([DECISION_TASK_VISIBLE_LINES, DECISION_TASK_LINE_COLUMNS]).toEqual([12, 28]);
+    it('pins the box: fourteen lines of 28 columns', () => {
+      expect([DECISION_TASK_VISIBLE_LINES, DECISION_TASK_LINE_COLUMNS]).toEqual([14, 28]);
+    });
+
+    it('counts its lines from the cap it borrows and the body line height, both read from the package', () => {
+      // TaskProseBox borrows the composer's height cap and draws body text. Retune either and this count goes stale
+      // silently, so read both: the cap's pixel bound over the body line height is the number of lines the box shows.
+      const maxHeight = (axPreset.theme?.extend?.maxHeight ?? {}) as Record<string, string>;
+      const px = /(\d+(?:\.\d+)?)px/.exec(maxHeight.composer ?? '')?.[1];
+      expect(px, 'the composer cap has a pixel bound').toBeDefined();
+      const themeCss = readFileSync(join(__dirname, '..', '..', '..', '..', '..', 'ui', 'theme.css'), 'utf8');
+      const line = /--ax-text-body-line:\s*(\d+(?:\.\d+)?)px/.exec(themeCss)?.[1];
+      expect(line, 'the body line height is set in px').toBeDefined();
+      expect(Math.floor(Number(px) / Number(line))).toBe(DECISION_TASK_VISIBLE_LINES);
     });
 
     it('under each tall field, as muted text, for line breaks and for one long line', () => {
-      // 13 short lines, and one 2,000-character line with no line break at all.
-      const tall = withFields(lines(13), 'x'.repeat(2000));
+      // One short line more than the box shows, and one 2,000-character line with no line break at all.
+      const tall = withFields(lines(V + 1), 'x'.repeat(2000));
       for (const ui of both(tall)) {
         const { unmount } = render(ui);
         const notes = screen.getAllByText(DECISION_TASK_SCROLL_NOTE);
@@ -694,36 +740,45 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
         expect(screen.getByTestId('decision-task-instructions').nextElementSibling).toBe(notes[0]);
         expect(screen.getByTestId('decision-task-good-when').nextElementSibling).toBe(notes[1]);
         for (const note of notes) expect(note).toHaveClass('ax-text-fg-muted');
+        // However much it holds, the box sets no tabindex of its own: it adds no Tab stop.
+        expect(screen.getByTestId('decision-task-instructions')).not.toHaveAttribute('tabindex');
+        expect(screen.getByTestId('decision-task-good-when')).not.toHaveAttribute('tabindex');
         unmount();
       }
     });
 
     it('counts wrapped lines: a line of 29 columns takes two', () => {
-      const wrapped = withFields(Array(7).fill('y'.repeat(29)).join('\n'), Array(6).fill('y'.repeat(29)).join('\n'));
+      const wrapped = withFields(
+        Array(Math.ceil((V + 1) / 2)).fill('y'.repeat(C + 1)).join('\n'),
+        Array(Math.floor(V / 2)).fill('y'.repeat(C + 1)).join('\n'),
+      );
       for (const text of [queueText(wrapped), cardText(wrapped)]) expect(noteCount(text)).toBe(1);
     });
 
     it('counts a wide character as two columns: CJK fills the box at half the characters', () => {
-      // 200 ideographs are 400 columns, fifteen lines; 200 narrow characters are eight.
-      const cjk = withFields(ideographs(200), 'z'.repeat(200));
+      // 197 ideographs are 394 columns, fifteen lines; 197 narrow characters are eight.
+      const cjk = withFields(ideographs((V * C) / 2 + 1), 'z'.repeat((V * C) / 2 + 1));
       for (const text of [queueText(cjk), cardText(cjk)]) expect(noteCount(text)).toBe(1);
       // The review's case: one line of 700 ideographs.
       const long = withFields(ideographs(700), 'Inbox at zero.');
       for (const text of [queueText(long), cardText(long)]) expect(noteCount(text)).toBe(1);
       // An emoji is wide too.
-      const emoji = withFields(Array.from({ length: 170 }, () => String.fromCodePoint(0x1f600)).join(''), 'Inbox at zero.');
+      const emoji = withFields(
+        Array.from({ length: (V * C) / 2 + 1 }, () => String.fromCodePoint(0x1f600)).join(''),
+        'Inbox at zero.',
+      );
       for (const text of [queueText(emoji), cardText(emoji)]) expect(noteCount(text)).toBe(1);
     });
 
     it('treats CR and CRLF as line breaks too', () => {
-      const cr = withFields(lines(13, '\r'), lines(13, '\r\n'));
+      const cr = withFields(lines(V + 1, '\r'), lines(V + 1, '\r\n'));
       for (const text of [queueText(cr), cardText(cr)]) expect(noteCount(text)).toBe(2);
     });
 
-    it('not for a field that fits: twelve lines, or one line of 336 columns', () => {
-      const fits = withFields(lines(12), 'z'.repeat(12 * 28));
+    it('not for a field that fits: V lines, or one line of V × C columns', () => {
+      const fits = withFields(lines(V), 'z'.repeat(V * C));
       for (const text of [queueText(fits), cardText(fits)]) expect(noteCount(text)).toBe(0);
-      const justOver = withFields(lines(12), 'z'.repeat(12 * 28 + 1));
+      const justOver = withFields(lines(V), 'z'.repeat(V * C + 1));
       for (const text of [queueText(justOver), cardText(justOver)]) expect(noteCount(text)).toBe(1);
       for (const text of [queueText(held), cardText(held)]) expect(noteCount(text)).toBe(0);
     });
@@ -759,8 +814,8 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
       const short = withFields('Keep the queue empty.', 'Inbox at zero.');
 
       it('a short text whose box overflows says so: the layout is enough', () => {
-        layout.scroll = 300;
-        layout.client = 256;
+        layout.scroll = 400;
+        layout.client = 320;
         for (const text of [queueText(short), cardText(short)]) expect(noteCount(text)).toBe(2);
       });
 
@@ -778,8 +833,8 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
         const { container, unmount } = render(both(short)[1]!);
         expect(noteCount(container.textContent ?? '')).toBe(0);
         expect(resized.length).toBeGreaterThan(0);
-        layout.scroll = 300;
-        layout.client = 256;
+        layout.scroll = 400;
+        layout.client = 320;
         act(() => {
           for (const callback of resized) callback();
         });
@@ -791,12 +846,12 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
 
       it('without ResizeObserver it still measures once, and the estimate still decides', () => {
         vi.stubGlobal('ResizeObserver', undefined);
-        layout.scroll = 300;
-        layout.client = 256;
+        layout.scroll = 400;
+        layout.client = 320;
         for (const text of [queueText(short), cardText(short)]) expect(noteCount(text)).toBe(2);
         layout.scroll = 0;
         layout.client = 0;
-        const tall = withFields(lines(13), 'Inbox at zero.');
+        const tall = withFields(lines(V + 1), 'Inbox at zero.');
         for (const text of [queueText(tall), cardText(tall)]) expect(noteCount(text)).toBe(1);
       });
     });
@@ -994,6 +1049,21 @@ describe('TASK-932 — both renderers name the task a check-in raised it in', ()
       unmount();
     }
   });
+
+  it('wraps a long task name in the provenance line, in both renderers', () => {
+    // The server fences a check-in's task name at the routine name's cap, and a name that long can be one unbroken
+    // run. It has to wrap inside the row or the card, not push them wider than a phone. A check-in's line doesn't say
+    // the agent's name, so the card's default name changes nothing.
+    const name = 'n'.repeat(ROUTINE_NAME_MAX_CHARS);
+    const d = decisionFixture({ checkIn: { routineId: 't1', taskName: name } });
+    const line = decisionProvenance(d, agent.name);
+    expect(line).toContain(name);
+    for (const ui of both(d)) {
+      const { unmount } = render(ui);
+      expect(screen.getByText(line)).toHaveClass('ax-break-words');
+      unmount();
+    }
+  });
 });
 
 describe('a fire-now, before and while it waits (TASK-941)', () => {
@@ -1071,6 +1141,306 @@ describe('a fire-now, before and while it waits (TASK-941)', () => {
       expect(container.textContent).not.toContain(DECISION_GOING_OUT);
     } finally {
       vi.useRealTimers();
+    }
+  });
+});
+
+/*
+  S7b-3 moves both renderers onto package parts and onto shared decision parts. What each one says, in what order,
+  and the order of its controls are function, not look: these are pinned on today's DOM first, and the move has to
+  keep them green.
+
+  Each renderer keeps its own head. The card reads question, detail, stale lead; the Today row reads title, stale lead,
+  detail. From the preview down, both read the same.
+*/
+describe('S7b-3 — each renderer keeps its order', () => {
+  // `expectInOrder` measures each part at its FIRST occurrence, so every part below appears only once before its own
+  // place. These strings are chosen for that: don't swap them for the file's other fixtures.
+  const STALE = 'Thursday 9:30 was booked.';
+  const NOTICE = 'We could not reach the server.';
+  // The TASK-906 fixture's shape.
+  const TASK = {
+    action: 'start',
+    kind: 'stay-on-top',
+    name: 'Zero open tickets',
+    instructions: { text: 'Check the queue.', truncated: false },
+    goodWhen: { text: 'Inbox empty.', truncated: false },
+    checksIn: 'Runs every hour',
+  } as const;
+  const REQUEST = { tool: 'calendar.move', input: '{"to":"Thu 9:30"}', truncated: false };
+  const CHECK_IN = { routineId: 'rtn_walk', taskName: 'Walk brief' };
+  const d = decisionFixture({
+    status: 'stale',
+    staleReason: STALE,
+    approvalScopes: ['once', 'agent-routines'],
+    preview: { meta: 'To: Marcus', body: 'Moving our 1:1 to Thursday 9:30.' },
+    task: TASK,
+    request: REQUEST,
+    checkIn: CHECK_IN,
+  });
+  /** A fresh question that offers Always Allow, with a preview, so the card can offer "Edit first". */
+  const asked = (over: Partial<Decision> = {}) =>
+    decisionFixture({ approvalScopes: ['once', 'agent-routines'], preview: { meta: '', body: 'b' }, ...over });
+  /** The `li` the Today row draws: the row box and its `below`. */
+  const rowOf = (id: string) => {
+    const li = screen.getByTestId(`decision-${id}`).closest('li');
+    if (li === null) throw new Error(`decision-${id} is not inside a list row`);
+    return li;
+  };
+
+  it('the card reads question, detail, stale lead, preview, task, request, provenance, expiry and notice, then its answers and the hint', () => {
+    render(
+      <ApprovalCard
+        decision={d}
+        agentName="Scheduler"
+        notice={NOTICE}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={vi.fn()}
+      />,
+    );
+    // The card's own scope, so its live regions can't interfere (they are empty at mount anyway).
+    expectInOrder(screen.getByTestId('approval-d-marcus').textContent ?? '', [
+      d.summary,
+      d.detail,
+      DECISION_STALE_LEAD,
+      STALE,
+      DECISION_STALE_ADVICE,
+      'To: Marcus',
+      'Moving our 1:1 to Thursday 9:30.',
+      DECISION_TASK_HEADING_START,
+      DECISION_REQUEST_HEADING,
+      decisionProvenance(d, 'Scheduler'),
+      'If nobody answers',
+      NOTICE,
+      'Move it anyway',
+      'Always Allow',
+      'Leave it',
+      `${DECISION_NOTHING_YET}.`,
+    ]);
+  });
+
+  it('the Today row reads its title, stale lead, detail, preview, task, request, provenance, expiry and notice, then its controls', () => {
+    render(
+      <DecisionRow
+        decision={d}
+        agent={agent}
+        expanded
+        onToggle={vi.fn()}
+        onOpenAgent={vi.fn()}
+        onNavigate={vi.fn()}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={vi.fn()}
+        notice={NOTICE}
+      />,
+    );
+    expectInOrder(rowOf('d-marcus').textContent ?? '', [
+      DECISION_STALE_SUMMARY,
+      'Scheduler',
+      DECISION_STALE_LEAD,
+      STALE,
+      d.detail,
+      'To: Marcus',
+      'Moving our 1:1 to Thursday 9:30.',
+      DECISION_TASK_HEADING_START,
+      DECISION_REQUEST_HEADING,
+      decisionProvenance(d, 'Scheduler'),
+      'If nobody answers',
+      NOTICE,
+      'Move it anyway',
+      'Always Allow',
+      'Pick another time',
+      'Leave it',
+      DECISION_NOTHING_YET,
+      'Open task',
+      'Open Scheduler',
+    ]);
+  });
+
+  it('each receipt keeps its order: the card reads line, Undo, note, notice; the row reads line, note, Undo, notice', () => {
+    // A deferred action inside its undo window, so the receipt has a note and Undo, and a refused undo's notice. The
+    // note says "Undo" too, so the button is found by its own "Undo · ".
+    const answered = resolvedFixture('executed', {
+      irreversible: true,
+      pendingUntil: new Date(Date.now() + 10_000).toISOString(),
+    });
+    const { unmount } = render(
+      <ApprovalCard
+        decision={answered}
+        notice={DECISION_UNDO_TOO_LATE}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={vi.fn()}
+      />,
+    );
+    expectInOrder(screen.getByTestId('approval-d-marcus').textContent ?? '', [
+      DECISION_GOING_OUT,
+      'Undo · ',
+      DECISION_GOING_OUT_NOTE,
+      DECISION_UNDO_TOO_LATE,
+    ]);
+    unmount();
+
+    render(
+      <DecisionRow
+        decision={answered}
+        agent={agent}
+        expanded
+        onToggle={vi.fn()}
+        onOpenAgent={vi.fn()}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={vi.fn()}
+        notice={DECISION_UNDO_TOO_LATE}
+      />,
+    );
+    expectInOrder(rowOf('d-marcus').textContent ?? '', [
+      DECISION_GOING_OUT,
+      DECISION_GOING_OUT_NOTE,
+      'Undo · ',
+      DECISION_UNDO_TOO_LATE,
+    ]);
+  });
+
+  it('the stale box a click lands on reads the sentence the region says, in both renderers', () => {
+    // `openNote` speaks the lead, the reason and the advice joined by single spaces. The box shows the same words.
+    for (const ui of both(decisionFixture({ status: 'stale', staleReason: STALE }))) {
+      const { unmount } = render(ui);
+      const boxes = Array.from(document.querySelectorAll<HTMLElement>('[tabindex="-1"]')).filter((el) =>
+        (el.textContent ?? '').includes(STALE),
+      );
+      expect(boxes).toHaveLength(1);
+      expect(boxes[0]!.textContent).toBe(`${DECISION_STALE_LEAD} ${STALE} ${DECISION_STALE_ADVICE}`);
+      unmount();
+    }
+  });
+
+  it('the card’s controls, in order: the primary (or "… anyway"), Always Allow, Edit first, the ghost', () => {
+    const card = (decision: Decision) => (
+      <ApprovalCard
+        decision={decision}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={vi.fn()}
+        onEdit={vi.fn(async () => {})}
+      />
+    );
+    const buttons = () => screen.getAllByRole('button').map((b) => b.textContent);
+
+    const { unmount } = render(card(asked({ attendance: 'attended' })));
+    expect(buttons()).toEqual(['Move it', 'Always Allow', 'Edit first', 'Leave it']);
+    unmount();
+
+    // Stale: the primary says "anyway", and the card offers no "Edit first".
+    render(card(asked({ attendance: 'attended', status: 'stale', staleReason: STALE })));
+    expect(buttons()).toEqual(['Move it anyway', 'Always Allow', 'Leave it']);
+  });
+
+  it('the row’s controls, in order: title, primary, Always Allow, secondary, ghost, Open task, Open agent', () => {
+    // Unattended, the default: a check-in row is never anything else. The row's controls don't depend on it.
+    const row = asked({ checkIn: CHECK_IN });
+    render(
+      <DecisionRow
+        decision={row}
+        agent={agent}
+        expanded
+        onToggle={vi.fn()}
+        onOpenAgent={vi.fn()}
+        onNavigate={vi.fn()}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={vi.fn()}
+      />,
+    );
+    expect(Array.from(rowOf('d-marcus').querySelectorAll('button, a[href]'), (e) => e.textContent)).toEqual([
+      row.summary,
+      'Move it',
+      'Always Allow',
+      'Pick another time',
+      'Leave it',
+      'Open task',
+      'Open Scheduler',
+    ]);
+  });
+});
+
+/*
+  Every string on a decision comes from a person, a model or a third-party tool, by way of the server, and S7b-3 moves
+  both renderers onto package parts. None of it may become an element or an attribute on the way: not markup, not a
+  markdown link or bold, and not an `aria-label`. Each copy is tagged with its field, so a missing one says which.
+*/
+describe('S7b-3 — every field it was handed stays text', () => {
+  const HOSTILE = '<img src=x onerror=alert(1)> [x](javascript:alert(1)) **b**';
+  const as = (field: string) => `${field}: ${HOSTILE}`;
+  const fields = {
+    summary: as('summary'),
+    detail: as('detail'),
+    staleReason: as('stale reason'),
+    preview: { meta: as('preview meta'), body: as('preview body') },
+    approvedText: as('approved'),
+    dismissedText: as('dismissed'),
+  } satisfies Partial<Decision>;
+  const NOTICE = as('notice');
+  const BODY = ['detail', 'preview meta', 'preview body', 'notice'];
+  /** What each renderer draws in each state. The stale row's title is our own sentence, so it shows no summary. */
+  const cases: { state: string; d: Decision; row: string[]; card: string[] }[] = [
+    { state: 'open', d: decisionFixture(fields), row: ['summary', ...BODY], card: ['summary', ...BODY] },
+    {
+      state: 'stale',
+      d: decisionFixture({ ...fields, status: 'stale' }),
+      row: ['stale reason', ...BODY],
+      card: ['summary', 'stale reason', ...BODY],
+    },
+    { state: 'approved', d: resolvedFixture('executed', fields), row: ['approved', 'notice'], card: ['approved', 'notice'] },
+    { state: 'dismissed', d: resolvedFixture('dismissed', fields), row: ['dismissed', 'notice'], card: ['dismissed', 'notice'] },
+  ];
+
+  it('draws every field it was handed as text, in both renderers, open and answered', () => {
+    for (const c of cases) {
+      const renderers = [
+        {
+          name: 'row',
+          shown: c.row,
+          ui: (
+            <DecisionRow
+              decision={c.d}
+              agent={agent}
+              expanded
+              onToggle={vi.fn()}
+              onOpenAgent={vi.fn()}
+              onApprove={vi.fn()}
+              onDismiss={vi.fn()}
+              onUndo={vi.fn()}
+              notice={NOTICE}
+            />
+          ),
+        },
+        {
+          name: 'card',
+          shown: c.card,
+          ui: (
+            <ApprovalCard decision={c.d} notice={NOTICE} onApprove={vi.fn()} onDismiss={vi.fn()} onUndo={vi.fn()} />
+          ),
+        },
+      ];
+      for (const r of renderers) {
+        const at = `${r.name}, ${c.state}`;
+        const { container, unmount } = render(r.ui);
+        expect(container.querySelector('img, [src], [style], a[href^="javascript"]'), at).toBeNull();
+        for (const field of r.shown) expect(container.textContent, `${at}: ${field}`).toContain(as(field));
+        const carrying = (attribute: string) =>
+          Array.from(container.querySelectorAll(`[${attribute}]`)).filter((el) =>
+            (el.getAttribute(attribute) ?? '').includes('onerror'),
+          );
+        expect(carrying('aria-label'), at).toEqual([]);
+        // The one `title` is ListRow's own contract for an actionable title: one line on screen, the whole of it in
+        // `title` (since S5a). Only the open row's title is the summary.
+        expect(carrying('title'), at).toEqual(
+          r.name === 'row' && c.state === 'open' ? [screen.getByRole('button', { name: fields.summary })] : [],
+        );
+        unmount();
+      }
     }
   });
 });

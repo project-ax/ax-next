@@ -232,7 +232,7 @@ wrap channel-web's own frame parser and renderer. *(My call: these are generic, 
 charts or embedded frames should get them for free rather than each writing a composite.)*
 
 **AX-specific composites stay in channel-web**, in `packages/channel-web/src/composites/` — `TurnAnchor` (S7); `ActivitySteps`,
-`StillWorking` and `MemoryUsedScope`, the memory chip's focus box (S7b-2); then `ApprovalCard`, `GrantRow` and the decision blocks (S7b-3 and S7b-4). `ArtifactCard` is a
+`StillWorking` and `MemoryUsedScope`, the memory chip's focus box (S7b-2); `DecisionScope` (the decision parts' test handles) and `TaskProseBox` (S7b-3; `ApprovalCard`, `DecisionRow` and the decision blocks are package parts around those two); then GrantRow's, if it needs one (S7b-4). `ArtifactCard` is a
 `FileTile` wrapper and needs no composite. (The visual-frame wiring is not one: since S7-2
 VisualFrame renders the package `Frame` on a `Card`.) Same folder, same rules
 as any app's composites (below), and the first candidates for promotion if something turns out to be generic.
@@ -421,7 +421,7 @@ column, not this numbering, decides what runs in parallel:
 6. **Forms + editing:** field components, `Form`, `FormActions`, `FormDialog`, `DataTable`. Migrate every editor
    and table (rules 4, 6).
 7. **Chat + media:** S7 shipped `Thread`, `Message`, `Composer`, `FilePicker`, `Markdown`, `Frame`, `Image`,
-   `Progress` (`Chart` waits for a caller); the AX chat composites move in S7b. `Frame` and `Markdown` render untrusted content — `security-checklist`. S7b-1 shipped `CodeBlock`. S7b-2 shipped `Disclosure` and `Text working`.
+   `Progress` (`Chart` waits for a caller); the AX chat composites move in S7b. `Frame` and `Markdown` render untrusted content — `security-checklist`. S7b-1 shipped `CodeBlock`. S7b-2 shipped `Disclosure` and `Text working`. S7b-3 shipped `Announcer` and focus landings (`Text landing`, a focusable `Notice`, a plain `ListRow` title).
 8. **Finish:** delete `src/components/ui/`; channel-web's Tailwind config shrinks to the restricted preset
    scanning only `src/composites/**`; lint rules flip to *error*;
    CLAUDE.md, shadcn skill, DESIGN.md updated; `ax-ui` skill + `build-skill.ts` + drift check land.

@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import { createContext, useContext, useId, useState, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { CLICK_LAYER } from '../internal/click-layer.js';
 import { cx } from '../internal/cx.js';
+import { TEXT_LANDING } from '../internal/landing.js';
 import { IconButton } from './IconButton.js';
 
 export type ListDensity = 'comfortable' | 'compact';
@@ -46,8 +47,9 @@ interface ListRowCommon {
   // with an action, a panel. It has no toggle (use `expandable` for that). The list's divider stays between li's, never
   // between a row and its own `below`.
   below?: ReactNode;
-  // Forwarded to the title control (the button, the link or the expand toggle), so a caller can focus it. Absent on a
-  // plain-text title (no control to focus).
+  // Forwarded to the title control (the button, the link or the expand toggle), so a caller can focus it. On a
+  // plain-text title it makes the title a focus landing: `tabIndex=-1`, focusable by code and never a Tab stop, with the
+  // focus ring. That's for a caller that moves focus to the row's words (an answer).
   titleRef?: Ref<HTMLElement>;
 }
 
@@ -83,7 +85,8 @@ type ListRowAction =
  * - The title control is described by the row's `meta` and `description` (aria-describedby), so rows whose titles
  *   match are told apart by what is under them. A plain-text title (no action, no `expandable`) wraps; a control's
  *   title stays on one line (full text in `title`).
- * - `titleRef` reaches the title control.
+ * - `titleRef` reaches the title control. On a plain-text title it makes the title a focus landing (`tabIndex=-1`, with
+ *   the focus ring), never a Tab stop: for a caller that moves focus to the row's words (an answer).
  * - `below` renders under the row box in the same li, outside the click layer: interactive content is fine there.
  * - Under `exactOptionalPropertyTypes`, pass a conditional action by spreading it, not as `onOpen={maybe}`:
  *   `<ListRow title={t} {...(canOpen ? { onOpen: () => open(id) } : {})} />`.
@@ -173,8 +176,13 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
       </Collapsible.Trigger>
     );
   } else {
+    // A plain title is the row's words. Given titleRef it is a landing: code focuses it, Tab never stops on it.
     titleNode = (
-      <span className={cx('ax-block ax-min-w-none ax-break-words ax-text-fg', TITLE_TEXT[density])}>
+      <span
+        ref={titleRef as Ref<HTMLSpanElement> | undefined}
+        tabIndex={titleRef ? -1 : undefined}
+        className={cx('ax-block ax-min-w-none ax-break-words ax-text-fg', TITLE_TEXT[density], titleRef && TEXT_LANDING)}
+      >
         {title}
       </span>
     );

@@ -15,7 +15,8 @@
  * ever hands it back anywhere as if a person had written it — which is why
  * "Edit first" stays keyed to the host-authored `preview`, never to this.
  */
-import { CodeBlock, InsetBlock, Stack, Text } from '@project-ax/ui';
+import { CodeBlock, CustomSection, InsetBlock, Stack, Text } from '@project-ax/ui';
+import { DecisionScope } from '@/composites/DecisionScope';
 import type { Decision } from '@/lib/workspace-api';
 
 export const DECISION_REQUEST_HEADING = 'What it wants to run';
@@ -24,28 +25,24 @@ export const DECISION_REQUEST_TRUNCATED = 'This is only the beginning. The full 
 export const DECISION_REQUEST_PROVENANCE =
   'Written by the agent. Have a read before you say yes.';
 
-export function DecisionRequestBlock({
-  request,
-  className = '',
-}: {
-  request: NonNullable<Decision['request']>;
-  className?: string;
-}) {
+export function DecisionRequestBlock({ request }: { request: NonNullable<Decision['request']> }) {
   return (
-    <div data-testid="decision-request" className={className}>
-      <InsetBlock>
-        <Stack gap="sm">
-          <Text role="meta">{DECISION_REQUEST_HEADING}</Text>
-          <Text role="code">{request.tool}</Text>
-          {request.input !== null ? (
-            <CodeBlock text={request.input} bounded />
-          ) : (
-            <Text role="meta">{DECISION_REQUEST_NO_INPUT}</Text>
-          )}
-          {request.truncated && <Text role="meta">{DECISION_REQUEST_TRUNCATED}</Text>}
-          <Text role="meta">{DECISION_REQUEST_PROVENANCE}</Text>
-        </Stack>
-      </InsetBlock>
-    </div>
+    <CustomSection reason="No package part carries data attributes: tests find this decision part by its test id.">
+      <DecisionScope testId="decision-request">
+        <InsetBlock>
+          <Stack gap="sm">
+            <Text role="meta">{DECISION_REQUEST_HEADING}</Text>
+            <Text role="code">{request.tool}</Text>
+            {request.input !== null ? (
+              <CodeBlock text={request.input} bounded />
+            ) : (
+              <Text role="meta">{DECISION_REQUEST_NO_INPUT}</Text>
+            )}
+            {request.truncated && <Text role="meta">{DECISION_REQUEST_TRUNCATED}</Text>}
+            <Text role="meta">{DECISION_REQUEST_PROVENANCE}</Text>
+          </Stack>
+        </InsetBlock>
+      </DecisionScope>
+    </CustomSection>
   );
 }

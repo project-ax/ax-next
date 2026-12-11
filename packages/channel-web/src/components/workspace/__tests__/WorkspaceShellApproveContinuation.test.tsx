@@ -28,6 +28,7 @@ import { continuationActions } from '@/lib/continuation-actions';
 import { WorkspaceShell } from '../WorkspaceShell';
 import { rail as railFixture } from './rail-fixture';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
+import { cardLanding } from './decision-landing';
 
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/workspace-api');
@@ -170,8 +171,10 @@ describe('approve in the agent thread → the continuation streams live (TASK-54
     expect(streamMock).toHaveBeenCalledWith('req-cont-1', expect.anything());
     const handlers = handlersFor('req-cont-1')!;
 
-    const outcome = screen.getByTestId(`approval-outcome-${open.id}`);
+    const outcome = cardLanding(open.id);
     expect(document.activeElement).toBe(outcome);
+    // The receipt line, not a card still asking (which would have a landing too: its question).
+    expect(outcome).toHaveTextContent(open.approvedText);
 
     act(() => handlers.onText(CONTINUATION));
     await settle();
@@ -193,7 +196,7 @@ describe('approve in the agent thread → the continuation streams live (TASK-54
     await settle();
 
     expect(screen.getAllByText(CONTINUATION)).toHaveLength(1);
-    expect(screen.getByTestId(`approval-outcome-${open.id}`)).toBe(outcome);
+    expect(cardLanding(open.id)).toBe(outcome);
     expect(document.activeElement).toBe(outcome);
   });
 
@@ -229,7 +232,8 @@ describe('approve in the agent thread → the continuation streams live (TASK-54
     act(() => cont.onText(CONTINUATION));
     await settle();
     expect(screen.getByText(CONTINUATION)).toBeTruthy();
-    expect(document.activeElement).toBe(screen.getByTestId(`approval-outcome-${open.id}`));
+    expect(document.activeElement).toBe(cardLanding(open.id));
+    expect(cardLanding(open.id)).toHaveTextContent(open.approvedText);
   });
 
   it('opens nothing when the approve answers no streamReqId', async () => {
@@ -240,7 +244,8 @@ describe('approve in the agent thread → the continuation streams live (TASK-54
     fireEvent.click(yes);
     await settle();
 
-    expect(screen.getByTestId(`approval-outcome-${open.id}`)).toBeTruthy();
+    // The answer landed: the card's first landing is its receipt line, not the question.
+    expect(cardLanding(open.id)).toHaveTextContent(open.approvedText);
     expect(streamMock).not.toHaveBeenCalled();
   });
 

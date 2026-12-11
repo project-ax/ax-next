@@ -16,7 +16,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { ApprovalCard } from '../ApprovalCard';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
+import { cardLanding } from './decision-landing';
 import { toWireDecision } from '@/server/routes-workspace';
+import type { Decision } from '@/lib/workspace-api';
+import { rowItemsThatWontShrink } from '@/test-utils/flex-shrink';
 
 describe('ApprovalCard — what each control does', () => {
   it('offers exactly two controls on an open decision: approve and dismiss', () => {
@@ -143,6 +146,39 @@ describe('ApprovalCard — what each control does', () => {
     expect(onApprove).toHaveBeenCalledTimes(0);
     expect(onDismiss).toHaveBeenCalledTimes(0);
   });
+
+  it('a click in flight disables Edit first and Undo too, and says it is working', () => {
+    // The two controls the test above can't reach: "Edit first" needs a host preview and an edit handler, and Undo is on
+    // the receipt. While a click is in flight neither may do anything, as with every other control.
+    const onUndo = vi.fn();
+    const d = decisionFixture({ preview: { meta: '', body: 'Moving our 1:1 to Thursday 9:30.' } });
+    const { unmount } = render(
+      <ApprovalCard
+        decision={d}
+        onApprove={vi.fn()}
+        onDismiss={vi.fn()}
+        onUndo={onUndo}
+        onEdit={vi.fn(async () => {})}
+        busy
+      />,
+    );
+    const buttons = screen.getAllByRole('button');
+    expect(buttons.map((b) => b.textContent)).toEqual([d.primaryLabel, 'Edit first', d.ghostLabel]);
+    for (const button of buttons) expect(button).toBeDisabled();
+    screen.getByRole('button', { name: 'Edit first' }).click();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // What a screen reader hears from the card while it waits.
+    expect(screen.getByText('Working on it…')).toBeInTheDocument();
+    unmount();
+
+    render(
+      <ApprovalCard decision={resolvedFixture('executed')} onApprove={vi.fn()} onDismiss={vi.fn()} onUndo={onUndo} busy />,
+    );
+    const undo = screen.getByRole('button', { name: /Undo/ });
+    expect(undo).toBeDisabled();
+    undo.click();
+    expect(onUndo).not.toHaveBeenCalled();
+  });
 });
 
 /*
@@ -249,5 +285,82 @@ describe('ApprovalCard — attended vs unattended (TASK-911)', () => {
       screen.getByText('Held during an unattended run · Scheduler ended its turn rather than wait'),
     ).toBeVisible();
     expect(screen.queryByText(/checked against/)).toBeNull();
+  });
+});
+
+/*
+  S7b-3. The card is drawn from package parts, inside a `DecisionScope` that carries what tests read off it: its test
+  id, and the status an answer left the decision in.
+*/
+describe('ApprovalCard — on package parts (S7b-3)', () => {
+  const card = (d: Decision) => (
+    <ApprovalCard decision={d} onApprove={vi.fn()} onDismiss={vi.fn()} onUndo={vi.fn()} />
+  );
+
+  it("reads each decision's status off the card's scope, open and answered", () => {
+    for (const d of [
+      decisionFixture(),
+      decisionFixture({ status: 'stale', staleReason: 'Booked.' }),
+      resolvedFixture('executed'),
+      resolvedFixture('dismissed'),
+    ]) {
+      const { unmount } = render(card(d));
+      expect(screen.getByTestId(`approval-${d.id}`)).toHaveAttribute('data-status', d.status);
+      unmount();
+    }
+  });
+
+  it('the card wraps a long token in its question, detail and receipt line', () => {
+    /*
+      A held tool's name can be one unbroken run (an `mcp.` name carries a hash), and the summary, the detail and the
+      approved line can each say it. On a 390px phone it has to wrap inside the card, not push the card and the page
+      wider. jsdom lays nothing out, so this pins what the wrap depends on: the words' own box breaks a long token
+      (`ax-break-words`), and no flex row between it and the card holds that box at the token's full width
+      (`rowItemsThatWontShrink` says why, and what Chrome measured).
+    */
+    const TOKEN = `mcp.${'c'.repeat(116)}`;
+    expect(TOKEN).toHaveLength(120);
+    const words = {
+      summary: `Wants to use ${TOKEN}`,
+      detail: `It stopped before using ${TOKEN} and is waiting for your answer.`,
+      approvedText: `${TOKEN} ran`,
+    };
+
+    const open = decisionFixture(words);
+    const { unmount } = render(card(open));
+    const question = cardLanding(open.id);
+    expect(question.textContent).toBe(words.summary);
+    for (const el of [question, screen.getByText(words.detail)]) {
+      expect(el).toHaveClass('ax-break-words');
+      expect(rowItemsThatWontShrink(el, screen.getByTestId(`approval-${open.id}`))).toEqual([]);
+    }
+    unmount();
+
+    const answered = resolvedFixture('executed', words);
+    render(card(answered));
+    // Undo is on offer. It sits on its own row under the line: beside it, in a row, the line would be held wide.
+    expect(screen.getByRole('button', { name: /Undo/ })).toBeInTheDocument();
+    const line = cardLanding(answered.id);
+    expect(line.textContent).toBe(words.approvedText);
+    expect(line).toHaveClass('ax-break-words');
+    expect(rowItemsThatWontShrink(line, screen.getByTestId(`approval-${answered.id}`))).toEqual([]);
+  });
+
+  it('the card wraps a long token in its stale reason and its notice, which a danger Notice draws', () => {
+    // The Notice's words sit in a column that doesn't stretch them; they wrap only if they cap themselves at it.
+    const TOKEN = `mcp.${'c'.repeat(116)}`;
+    const stale = decisionFixture({ status: 'stale', staleReason: `${TOKEN} changed.` });
+    render(
+      <ApprovalCard decision={stale} notice={`${TOKEN} is slow.`} onApprove={vi.fn()} onDismiss={vi.fn()} onUndo={vi.fn()} />,
+    );
+    const scope = screen.getByTestId(`approval-${stale.id}`);
+    for (const words of [`${TOKEN} changed.`, `${TOKEN} is slow.`]) {
+      // The deepest element in the card holding the sentence: the Notice's own words box.
+      const deepest = Array.from(scope.querySelectorAll('*')).filter(
+        (n) => (n.textContent ?? '').includes(words) && !Array.from(n.children).some((c) => (c.textContent ?? '').includes(words)),
+      );
+      expect(deepest, words).toHaveLength(1);
+      expect(rowItemsThatWontShrink(deepest[0]!, scope), words).toEqual([]);
+    }
   });
 });

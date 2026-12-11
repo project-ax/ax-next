@@ -9,6 +9,9 @@
  * know what approving will do, and it must not guess — `useDecisionQueue` posts
  * and swaps in whatever the server says, and `decision-copy.ts` turns a status
  * into words. This component's whole job is layout and which control to offer.
+ * What it draws the way the in-thread `ApprovalCard` does (the stale notice,
+ * the body from the preview down, the answers, Undo) comes from
+ * `DecisionParts`, so the two can't drift apart; the row keeps its own head.
  *
  * The states worth studying are the ones a happy-path mockup never shows:
  *
@@ -31,29 +34,23 @@
  * a blind crawl away. The row also declares no consent region of its own —
  * `TodayView` owns that, because the node has to outlive the row.
  */
-import type { ReactNode } from 'react';
-import { ArrowRight, RotateCcw } from 'lucide-react';
-import { InsetBlock, ListRow, Notice, StatusMark, Text, Timestamp } from '@project-ax/ui';
+import { ArrowRight } from 'lucide-react';
+import { Button as AxButton, CustomSection, Inline, ListRow, Stack, StatusMark, Text, Timestamp } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import {
-  RESOLUTION_FOCUS_RING,
-  useResolutionFocus,
-} from '@/lib/consent-focus';
+import { DecisionScope } from '@/composites/DecisionScope';
+import { useResolutionFocus } from '@/lib/consent-focus';
 import { routeLinkProps } from '@/lib/route-link';
 import type { Decision, WorkspaceAgent } from '@/lib/workspace-api';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import { STATE_TONE, stateWord } from './bits';
 import { ConsentAnnouncement } from './ConsentAnnouncement';
-import { DecisionRequestBlock } from './DecisionRequestBlock';
-import { DecisionTaskBlock } from './DecisionTaskBlock';
+import { AnswerNotice, DecisionAnswers, DecisionBody, DecisionStale, DecisionUndo } from './DecisionParts';
 import {
   DECISION_NOTHING_YET,
   DECISION_STALE_ADVICE,
   DECISION_STALE_LEAD,
   DECISION_STALE_SUMMARY,
-  alwaysAllowRoutinesLine,
   decisionOutcome,
-  decisionProvenance,
   expiresSoonNote,
   undoSecondsLeft,
   type DecisionOutcome,
@@ -160,12 +157,13 @@ export function DecisionRow({
     and `null` on toggle would announce the stale reason every time someone
     collapsed the row. The price of that is the next thing.
 
-    ONE VOICE, so the two `Alert`s below give up their own `role="alert"`
-    (`role={undefined}` overrides the one shadcn's `Alert` sets). Kept, they
+    ONE VOICE, so the two danger boxes below, the stale reason and the notice
+    (`DecisionStale` and `AnswerNotice` in `DecisionParts`), have no live role
+    of their own: each is a `Notice` with `announce={false}`. With one, they
     would be a second voice for the same sentence on an expanded row, and an
     expanded row that MOUNTS stale would read out on a page load — the shape
     `ConsentAnnouncement`'s mount rule exists to avoid. They are still the
-    visible red box and still the focus landing for a click (TASK-427).
+    visible danger box and still the focus landing for a click (TASK-427).
   */
   const openNote =
     notice !== null
@@ -180,45 +178,33 @@ export function DecisionRow({
   if (outcome !== null) {
     return (
       <ListRow
+        /*
+          THE FOCUS TARGET is the receipt line itself: the row's plain title, which `titleRef` makes a landing. Landing
+          on it reads out what happened. It is a destination rather than an extra stop in everyone else's Tab order
+          (`tabIndex={-1}`), and Undo is the very next tabbable thing after it, so one Tab reaches Undo, well inside the
+          ten seconds the window lasts.
+        */
         title={outcome.line}
+        titleRef={answerRef}
         // The row is one receipt: its mark, the authored line, the way back (Undo, only while the server says it can
         // still be taken back) and, under it, the note and any refusal.
         leading={
-          <span data-testid={`decision-${d.id}`} data-status={d.status}>
-            {/*
-              THE FOCUS TARGET. Undo is the very next tabbable thing after it, so one Tab reaches Undo, well
-              inside the ten seconds the window lasts. `tabIndex={-1}` keeps it a destination rather than an
-              extra stop in everyone else's Tab order. Named by the outcome line, so landing here reads it back.
-            */}
-            <span
-              ref={answerRef}
-              tabIndex={-1}
-              role="group"
-              aria-label={outcome.line}
-              data-testid={`decision-outcome-${d.id}`}
-              className={`inline-flex rounded-sm ${RESOLUTION_FOCUS_RING}`}
-            >
+          <CustomSection reason="No package part carries data attributes: tests find this decision part, and read its status, by them.">
+            <DecisionScope testId={`decision-${d.id}`} status={d.status}>
               <StatusMark tone={STATE_TONE[TONE_DOT[outcome.tone]]} />
-            </span>
-          </span>
+            </DecisionScope>
+          </CustomSection>
         }
         {...(outcome.note !== null ? { description: outcome.note } : {})}
         {...(undoLeft > 0
           ? {
               trailing: (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    armForResolution();
-                    onUndo();
-                  }}
-                  disabled={busy}
-                  className="h-7 gap-1.5 text-[12px] text-primary"
-                >
-                  <RotateCcw size={11} />
-                  Undo · {undoLeft}s
-                </Button>
+                <DecisionUndo
+                  secondsLeft={undoLeft}
+                  busy={busy}
+                  onUndo={onUndo}
+                  armForResolution={armForResolution}
+                />
               ),
             }
           : {})}
@@ -230,15 +216,7 @@ export function DecisionRow({
               Undo button has gone, and this line is the only thing that changed.
               Last among this branch's `answerRef` holders, so it wins the ref.
             */}
-            {notice !== null && (
-              <p
-                ref={answerRef}
-                tabIndex={-1}
-                className={`px-3 pb-3 text-[12px] leading-relaxed text-destructive ${RESOLUTION_FOCUS_RING}`}
-              >
-                {notice}
-              </p>
-            )}
+            {notice !== null && <AnswerNotice landingRef={answerRef}>{notice}</AnswerNotice>}
           </>
         }
       />
@@ -267,185 +245,95 @@ export function DecisionRow({
       */
       titleRef={answerRef}
       leading={
-        <span data-testid={`decision-${d.id}`} data-status={d.status}>
-          <StatusMark tone={STATE_TONE[stale ? 'stopped' : 'held']} />
-        </span>
+        <CustomSection reason="No package part carries data attributes: tests find this decision part, and read its status, by them.">
+          <DecisionScope testId={`decision-${d.id}`} status={d.status}>
+            <StatusMark tone={STATE_TONE[stale ? 'stopped' : 'held']} />
+          </DecisionScope>
+        </CustomSection>
       }
       below={
         <>
           {announcement}
           {expanded && (
-          <div className="px-3 pb-4">
-            {/*
-              A FOCUS TARGET, because this is an ANSWER (TASK-427) — approving a
-              row the guard trips re-opens it rather than resolving it, so there
-              is no receipt to land on and the person would otherwise be left on
-              `<body>` in front of a row that looks unchanged.
-            */}
-            {stale && d.staleReason && (
-              <AnswerNotice ref={answerRef} className="mb-4">
-                <strong className="font-medium">{DECISION_STALE_LEAD}</strong>{' '}
-                {d.staleReason} {DECISION_STALE_ADVICE}
-              </AnswerNotice>
-            )}
-
-            <p className="max-w-[660px] text-[13.5px] leading-relaxed text-muted-foreground">
-              {d.detail}
-            </p>
-
-            {d.preview && (
-              <div className="mt-3 max-w-[660px]">
-                <InsetBlock>
-                  <div className="mb-1.5 text-[11.5px] text-muted-foreground">
-                    {d.preview.meta}
-                  </div>
-                  <div className="text-[13px] leading-relaxed">{d.preview.body}</div>
-                </InsetBlock>
-              </div>
-            )}
-
-            {/* The brief it writes, in its own fields — agent-authored, server-fenced (TASK-906). */}
-            {d.task && (
-              <DecisionTaskBlock task={d.task} agentName={agent.name} className="mt-3 max-w-[660px]" />
-            )}
-
-            {/* The held call itself — agent-authored, server-fenced (TASK-699). */}
-            {d.request && (
-              <DecisionRequestBlock request={d.request} className="mt-3 max-w-[660px]" />
-            )}
-
-            {/*
-              Where it was held, and what it was checked against while that is
-              still true — `decisionProvenance` says why a stale row drops the
-              second half. Shared with `ApprovalCard`'s unattended card.
-            */}
-            <p className="mt-3 break-words text-[11.5px] text-muted-foreground">
-              {decisionProvenance(d, agent.name)}
-            </p>
-
-            {/*
-              Doing nothing is a choice, and it is the only one on this row whose
-              consequence is invisible. Shown only when the deadline is actually
-              near — see `expiresSoonNote`.
-            */}
-            {expiry !== null && (
-              <p className="mt-1.5 text-[11.5px] text-muted-foreground">{expiry}</p>
-            )}
-
-            {/*
-              The row stayed open because the resolve did not land. Focus comes
-              here for the same reason it goes to the receipt — the person
-              pressed something and this is the answer. Without it they are on
-              `<body>` with an unread error behind them.
-            */}
-            {notice !== null && (
-              <AnswerNotice ref={answerRef} className="mt-3 max-w-[660px]">{notice}</AnswerNotice>
-            )}
-
-            <div className="mt-4 flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                onClick={() => {
-                  armForResolution();
-                  onApprove();
-                }}
-                disabled={busy}
-              >
-                {stale ? `${d.primaryLabel} anyway` : d.primaryLabel}
-              </Button>
-            {d.approvalScopes?.includes('agent-routines') && <>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => { armForResolution(); onApprove('agent-routines'); }}>Always Allow</Button>
-              <Text role="caption">{alwaysAllowRoutinesLine(agent.name)}</Text>
-            </>}
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={onOpenAgent}
-                disabled={busy}
-              >
-                {d.secondaryLabel}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  armForResolution();
-                  onDismiss();
-                }}
-                disabled={busy}
-              >
-                {d.ghostLabel}
-              </Button>
-              <span className="ml-1 text-[11.5px] text-muted-foreground">
-                {/*
-                  While a click is in flight we say what we are doing instead of
-                  repeating a promise that is no longer the current state. The
-                  buttons are DISABLED, not removed — a control that vanishes
-                  under the cursor reads as a crash.
-                */}
-                {busy ? 'Working on it…' : DECISION_NOTHING_YET}
-              </span>
-              <div className="ml-auto flex items-center gap-1">
-                {/*
-                  TASK-932: the task this check-in's approval came from. Ghost,
-                  like its neighbour — Approve stays the one primary action —
-                  and BEFORE Open {agent} so Tab runs from the narrow place
-                  (this task) to the wide one (the whole agent). A real
-                  `<a href>`: a modified or middle click is the browser's.
-                */}
-                {checkIn !== null && onNavigate !== undefined && (
-                  <Button asChild size="sm" variant="ghost" className="gap-1.5 text-primary">
-                    <a
-                      {...routeLinkProps(
-                        { kind: 'task', agentId: d.agentId, routineId: checkIn.routineId },
-                        onNavigate,
-                      )}
-                    >
-                      Open task
-                      <ArrowRight size={11} />
-                    </a>
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={onOpenAgent}
-                  className="gap-1.5 text-primary"
-                >
-                  Open {agent.name}
-                  <ArrowRight size={11} />
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
+            <Stack gap="md">
+              {/*
+                A FOCUS TARGET, because this is an ANSWER (TASK-427) — approving a
+                row the guard trips re-opens it rather than resolving it, so there
+                is no receipt to land on and the person would otherwise be left on
+                `<body>` in front of a row that looks unchanged. It hangs after
+                the title and before the notice: the last holder wins the ref,
+                and `answerKey` ranks a notice above the stale reason.
+              */}
+              {stale && d.staleReason && <DecisionStale reason={d.staleReason} landingRef={answerRef} />}
+              {d.detail.length > 0 && (
+                <Text role="meta" wrap="words">
+                  {d.detail}
+                </Text>
+              )}
+              {/* The preview, the brief, the held call, where it was held, the deadline and the notice: as the card draws them. */}
+              <DecisionBody
+                decision={d}
+                agentName={agent.name}
+                showProvenance
+                expiry={expiry}
+                notice={notice}
+                landingRef={answerRef}
+              />
+              <Inline justify="between" align="center" wrap gap="sm">
+                <DecisionAnswers
+                  decision={d}
+                  agentName={agent.name}
+                  busy={busy}
+                  onApprove={onApprove}
+                  onDismiss={onDismiss}
+                  armForResolution={armForResolution}
+                  middle={
+                    <AxButton size="sm" disabled={busy} onClick={onOpenAgent}>
+                      {d.secondaryLabel}
+                    </AxButton>
+                  }
+                  after={
+                    /*
+                      While a click is in flight we say what we are doing instead of
+                      repeating a promise that is no longer the current state. The
+                      buttons are DISABLED, not removed — a control that vanishes
+                      under the cursor reads as a crash.
+                    */
+                    <Text role="caption" inline>
+                      {busy ? 'Working on it…' : DECISION_NOTHING_YET}
+                    </Text>
+                  }
+                />
+                <Inline gap="xs" align="center">
+                  {/*
+                    TASK-932: the task this check-in's approval came from. Ghost,
+                    like its neighbour — Approve stays the one primary action —
+                    and BEFORE Open {agent} so Tab runs from the narrow place
+                    (this task) to the wide one (the whole agent). A real
+                    `<a href>`: a modified or middle click is the browser's.
+                  */}
+                  {checkIn !== null && onNavigate !== undefined && (
+                    <Button asChild size="sm" variant="ghost" className="gap-1.5 text-primary">
+                      <a
+                        {...routeLinkProps(
+                          { kind: 'task', agentId: d.agentId, routineId: checkIn.routineId },
+                          onNavigate,
+                        )}
+                      >
+                        Open task
+                        <ArrowRight size={11} />
+                      </a>
+                    </Button>
+                  )}
+                  <AxButton intent="quiet" size="sm" onClick={onOpenAgent}>
+                    {`Open ${agent.name}`}
+                  </AxButton>
+                </Inline>
+              </Inline>
+            </Stack>
+          )}
         </>
       }
     />
-  );
-}
-
-/**
- * A danger note the person is moved to when an answer did not land (TASK-427).
- * It is a focus target (`tabIndex={-1}`, a destination rather than a Tab stop) and
- * is voiced by the shared region above, not here (TASK-535), so the Notice has no
- * live role of its own. One element for both sites that need it.
- */
-function AnswerNotice({
-  ref,
-  className,
-  children,
-}: {
-  ref: (node: HTMLElement | null) => void;
-  /** Spacing and width, written at the call site so the lint rules can read it. */
-  className: string;
-  children: ReactNode;
-}) {
-  return (
-    <div ref={ref} tabIndex={-1} className={`${className} ${RESOLUTION_FOCUS_RING}`}>
-      <Notice tone="danger" announce={false}>
-        {children}
-      </Notice>
-    </div>
   );
 }

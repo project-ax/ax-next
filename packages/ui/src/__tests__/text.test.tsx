@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cleanup, render, screen } from '@testing-library/react';
 import postcss from 'postcss';
+import { createRef } from 'react';
 import { describe, expect, it } from 'vitest';
 import { Heading, Text } from '../index.js';
 import { HeadingLevelContext } from '../internal/heading-level.js';
@@ -101,6 +102,67 @@ describe('Text', () => {
   });
 });
 
+// A landing is where code moves focus when it has an answer to show (a receipt, a refusal). It is never a Tab stop, and
+// it draws the package's outline ring, which shows on keyboard focus only.
+const LANDING_RING = [
+  'focus-visible:ax-outline',
+  'focus-visible:ax-outline-2',
+  'focus-visible:ax-outline-offset-2',
+  'focus-visible:ax-outline-line-ring',
+];
+
+describe('landing', () => {
+  it('is focusable by code only: tabIndex -1, the outline ring, and the ref reaches it', () => {
+    const ref = createRef<HTMLElement>();
+    const { container } = render(<Text landing ref={ref}>Answer</Text>);
+    const el = container.firstElementChild as HTMLElement;
+    expect(el.getAttribute('tabindex')).toBe('-1');
+    expect(el.className.split(' ')).toEqual(expect.arrayContaining(['ax-rounded-sm', ...LANDING_RING]));
+    expect(ref.current).toBe(el);
+    ref.current!.focus();
+    expect(document.activeElement).toBe(el);
+  });
+
+  it('the ref reaches p, span (inline) and code alike', () => {
+    const shapes = [
+      { props: {}, tag: 'P' },
+      { props: { inline: true }, tag: 'SPAN' },
+      { props: { role: 'code' }, tag: 'CODE' },
+      { props: { role: 'code', inline: true }, tag: 'CODE' },
+    ] as const;
+    for (const { props, tag } of shapes) {
+      for (const landing of [true, false]) {
+        const what = `${tag} ${JSON.stringify(props)} landing=${landing}`;
+        const ref = createRef<HTMLElement>();
+        const { container, unmount } = render(
+          <Text {...props} landing={landing} ref={ref}>
+            Answer
+          </Text>,
+        );
+        const el = container.firstElementChild as HTMLElement;
+        expect(el.tagName, what).toBe(tag);
+        expect(ref.current, what).toBe(el);
+        // Only a landing takes focus from code; without one, the element stays out of focus altogether.
+        ref.current!.focus();
+        expect(document.activeElement === el, what).toBe(landing);
+        expect(el.getAttribute('tabindex'), what).toBe(landing ? '-1' : null);
+        unmount();
+      }
+    }
+  });
+
+  it('without landing there is no tabindex and no ring', () => {
+    for (const el of [
+      render(<Text>Answer</Text>).container.firstElementChild!,
+      render(<Text landing={false}>Answer</Text>).container.firstElementChild!,
+    ]) {
+      expect(el.hasAttribute('tabindex')).toBe(false);
+      expect(el.className).not.toContain('ax-outline');
+      expect(el.className.split(' ')).not.toContain('ax-rounded-sm');
+    }
+  });
+});
+
 describe('Heading', () => {
   it('defaults to h2/heading', () => {
     const { container } = render(<Heading>x</Heading>);
@@ -161,6 +223,20 @@ describe('visuallyHidden', () => {
     const { container } = render(<Text role="meta" visuallyHidden working>x</Text>);
     expect(container.firstElementChild!.className).toBe('ax-sr-only');
     expect(container.firstElementChild!.children).toHaveLength(0);
+  });
+  // Nobody can see where focus went, so a hidden Text is never a landing.
+  it('a visually hidden Text ignores landing', () => {
+    for (const shape of [{}, { inline: true }, { role: 'code' }] as const) {
+      const { container, unmount } = render(
+        <Text {...shape} landing visuallyHidden>
+          x
+        </Text>,
+      );
+      const el = container.firstElementChild!;
+      expect(el.hasAttribute('tabindex'), JSON.stringify(shape)).toBe(false);
+      expect(el.className, JSON.stringify(shape)).toBe('ax-sr-only');
+      unmount();
+    }
   });
   it('Heading keeps its level, name and id, and its only class is ax-sr-only', () => {
     render(<Heading id="h" visuallyHidden>Latest update</Heading>);

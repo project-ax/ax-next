@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure } from '../index.js';
+import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure } from '../index.js';
 
 import { BasePage, FocusPage } from '../index.js';
 describe('props', () => {
@@ -902,6 +902,40 @@ describe('field props', () => {
     void [cr1, cr2, cr3, cr4];
   });
 
+  it('Text takes landing, a flag, and a ref to its element in every shape', () => {
+    type P = Parameters<typeof Text>[0];
+    const tx1: P = { landing: true, ref: createRef<HTMLElement>(), children: 'x' };
+    const tx2: P = { role: 'code', inline: true, ref: (el: HTMLElement | null) => void el, children: 'x' };
+    const tx3: P = { landing: false, visuallyHidden: true, children: 'x' };
+    // @ts-expect-error landing is a flag
+    const tx4: P = { landing: 'yes', children: 'x' };
+    // @ts-expect-error the ref is to an element
+    const tx5: P = { ref: 'answer', children: 'x' };
+    void [tx1, tx2, tx3, tx4, tx5];
+  });
+
+  it('Announcer says one string, politely or interrupting, with no styling knobs, markup or attribute passthrough', () => {
+    type P = Parameters<typeof Announcer>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P>().not.toHaveProperty('ref');
+    // @ts-expect-error live words are a string, never markup
+    const an1: P = { children: createElement('b', null, 'x') };
+    // @ts-expect-error one string, so one text node: `Waiting for {name}` in JSX is a list of parts, so pass a template string
+    const an2: P = { children: ['Waiting for ', 'Quill'] };
+    // @ts-expect-error no className
+    const an3: P = { className: 'x', children: 'w' };
+    // @ts-expect-error interrupt is a flag
+    const an4: P = { interrupt: 'assertive', children: 'w' };
+    // @ts-expect-error no role or politeness knob: interrupt is the one choice
+    const an5: P = { role: 'log', children: 'w' };
+    // @ts-expect-error no data-* prop in object form (JSX compiles hyphenated attributes, and the component drops them): a test finds the region by its role or its politeness
+    const an6: P = { 'data-consent-said': 'receipt', children: 'w' };
+    const anOk: P[] = [{ interrupt: true, children: 'w' }, { children: 'w' }, { children: '' }, {}, { interrupt: false }];
+    void [an1, an2, an3, an4, an5, an6, anOk];
+  });
+
   it('Progress takes a label and a number, with no styling knobs and no way to be indeterminate', () => {
     type P = Parameters<typeof Progress>[0];
     expectTypeOf<P>().not.toHaveProperty('className');
@@ -1040,12 +1074,14 @@ describe('field props', () => {
     ];
     void [t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, tOk];
   });
-  it('Message is a person’s text or an agent’s turn, with no styling knobs, ref or markup input', () => {
+  it('Message is a person’s text or an agent’s turn, with no styling knobs or markup input; only an agent’s turn takes a ref', () => {
     type P = Parameters<typeof Message>[0];
     expectTypeOf<P>().not.toHaveProperty('className');
     expectTypeOf<P>().not.toHaveProperty('style');
     expectTypeOf<P>().not.toHaveProperty('as');
-    expectTypeOf<P>().not.toHaveProperty('ref');
+    // keyof a union is only the keys every arm shares, so each arm is checked on its own.
+    expectTypeOf<Extract<P, { from: 'person' }>>().not.toHaveProperty('ref');
+    expectTypeOf<Extract<P, { from: 'agent' }>>().toHaveProperty('ref');
     const reply = createElement('p', null, 'Done.');
     // @ts-expect-error className is not a prop
     const m1: P = { from: 'person', text: 'hi', className: 'x' };
@@ -1073,6 +1109,10 @@ describe('field props', () => {
     const m12: P = { from: 'system', text: 'hi' };
     // @ts-expect-error no attribute passthrough: callers wrap a turn (TurnAnchor) for ids
     const m13: P = { from: 'person', text: 'hi', 'data-turn-id': 't1' };
+    // @ts-expect-error a person's turn takes no ref
+    const m14: P = { from: 'person', text: 'x', ref: createRef<HTMLDivElement>() };
+    // @ts-expect-error an agent turn's ref reaches its root, a div
+    const m15: P = { from: 'agent', author: 'Q', ref: createRef<HTMLButtonElement>(), children: 'x' };
     const mOk: P[] = [
       { from: 'person', text: 'hi' },
       { from: 'person', text: '', attachments: [reply] },
@@ -1080,8 +1120,11 @@ describe('field props', () => {
       { from: 'agent', author: 'Quill', children: reply },
       { from: 'agent', author: 'Quill', time: '2026-12-08T09:00:00Z', children: reply },
       { from: 'agent', author: 'Quill', time: undefined, children: [reply, 'more'] },
+      { from: 'agent', author: 'Q', ref: createRef<HTMLDivElement>(), children: 'x' },
+      { from: 'agent', author: 'Q', ref: (el: HTMLDivElement | null) => void el, children: 'x' },
+      { from: 'agent', author: 'Q', ref: undefined, children: 'x' },
     ];
-    void [m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, mOk];
+    void [m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, mOk];
   });
   it('CodeBlock draws text or lines, never both, with a bounded switch and no styling knobs or attribute passthrough', () => {
     type P = Parameters<typeof CodeBlock>[0];

@@ -35,7 +35,9 @@
  * sentence about an OUTCOME comes from `decision-copy.ts`, shared with
  * `DecisionRow`, and a test renders both from one fixture and compares what
  * they say. Two components deciding separately what "approved but not yet done"
- * means is how one of them ends up saying "Sent".
+ * means is how one of them ends up saying "Sent". What the two draw the same
+ * way (the stale notice, the body from the preview down, the answers, Undo)
+ * comes from `DecisionParts`; the card keeps its own head and its own receipt.
  *
  * IT MOVES FOCUS ONTO ITS OWN ANSWER (TASK-427). The controls are replaced by
  * the receipt, so without this the browser drops focus on `<body>` and the
@@ -44,28 +46,33 @@
  * itself.
  */
 import { useState } from 'react';
-import { Card, Form, FormActions, InsetBlock, Notice, Stack, StatusBadge, Text, TextArea } from '@project-ax/ui';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { RotateCcw } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import {
-  RESOLUTION_FOCUS_RING,
-  useResolutionFocus,
-} from '@/lib/consent-focus';
+  Button,
+  Card,
+  CustomSection,
+  Form,
+  FormActions,
+  Inline,
+  Notice,
+  Stack,
+  StatusBadge,
+  Text,
+  TextArea,
+} from '@project-ax/ui';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DecisionScope } from '@/composites/DecisionScope';
+import { useResolutionFocus } from '@/lib/consent-focus';
 import type { Decision } from '@/lib/workspace-api';
 import {
   DECISION_NOTHING_YET,
   DECISION_STALE_ADVICE,
   DECISION_STALE_LEAD,
-  alwaysAllowRoutinesLine,
   decisionOutcome,
-  decisionProvenance,
   expiresSoonNote,
   undoSecondsLeft,
 } from './decision-copy';
 import { ConsentAnnouncement } from './ConsentAnnouncement';
-import { DecisionRequestBlock } from './DecisionRequestBlock';
-import { DecisionTaskBlock } from './DecisionTaskBlock';
+import { AnswerNotice, DecisionAnswers, DecisionBody, DecisionStale, DecisionUndo } from './DecisionParts';
 import { useDecisionClock } from './use-decision-clock';
 
 interface Props {
@@ -152,10 +159,11 @@ export function ApprovalCard({
     settled receipts the deleted chat UI drew above its composer.
 
     THE OPEN BRANCH SPEAKS HERE TOO (TASK-473). Its stale reason and its
-    notice are plain paragraphs below, not `Alert`s, so nothing else on this
-    card says them when they appear without a click — a queue read bringing
-    back `stale`, say. Built notice-first, the order `answerKey` uses; the
-    stale sentence is the paragraph's own words, joined the way it draws them.
+    notice are danger `Notice`s below with no live role of their own
+    (`DecisionStale` and `AnswerNotice` in `DecisionParts`), so nothing else on
+    this card says them when they appear without a click — a queue read
+    bringing back `stale`, say. Built notice-first, the order `answerKey` uses;
+    the stale sentence is the notice's own words, joined the way it draws them.
   */
   const openNote =
     notice !== null
@@ -172,58 +180,46 @@ export function ApprovalCard({
     return (
       <>
         {announcement}
-        <div
-          className="flex flex-col gap-1 text-[13px] text-muted-foreground"
-          data-testid={`approval-${d.id}`}
-          data-status={d.status}
-        >
-          {/*
-            THE FOCUS TARGET, and the reason Undo lives inside it rather than
-            beside it: the first tabbable thing after this node has to BE Undo,
-            or the ten-second window is not one Tab away and the landing is
-            decoration. `tabIndex={-1}` keeps it out of everyone else's Tab
-            order — it is a destination, not a stop.
-          */}
-          <div
-            ref={answerRef}
-            tabIndex={-1}
-            data-testid={`approval-outcome-${d.id}`}
-            className={`flex items-center gap-2 ${RESOLUTION_FOCUS_RING}`}
-          >
-            <span>{outcome.line}</span>
-            {undoLeft > 0 && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  armForResolution();
-                  onUndo();
-                }}
-                disabled={busy}
-                className="h-6 gap-1.5 px-2 text-[12px] text-primary"
-              >
-                <RotateCcw size={10} />
-                Undo · {undoLeft}s
-              </Button>
-            )}
-          </div>
-          {outcome.note !== null && <span className="text-[12px]">{outcome.note}</span>}
-          {/*
-            A REFUSED UNDO lands here (TASK-427): the row is still resolved, the
-            Undo button has gone, and this line is the only thing that changed.
-            Last among this branch's `answerRef` holders, so it wins the ref over
-            the outcome line above — which is what the notice-first key asks for.
-          */}
-          {notice !== null && (
-            <span
-              ref={answerRef}
-              tabIndex={-1}
-              className={`text-[12px] text-destructive ${RESOLUTION_FOCUS_RING}`}
-            >
-              {notice}
-            </span>
-          )}
-        </div>
+        <CustomSection reason="No package part carries data attributes: tests find this decision part, and read its status, by them.">
+          <DecisionScope testId={`approval-${d.id}`} status={d.status}>
+            <Stack gap="xs">
+              {/*
+                THE FOCUS TARGET is the receipt line itself (TASK-427): landing on
+                it reads out what happened. It is a destination rather than a stop
+                in everyone else's Tab order (`landing` makes it `tabIndex={-1}`),
+                and Undo comes right after it with nothing tabbable between them,
+                so the ten-second window is one Tab away.
+
+                The line sits straight in the stack, with Undo under it, not beside
+                it in a row: a flex row never lets its words narrow below their
+                longest unbroken run, and a held tool's name can be one, 120
+                characters long, which would push the card wider than a phone.
+                Undo has an `Inline` of its own so it keeps its own width.
+              */}
+              <Text landing wrap="words" ref={answerRef}>
+                {outcome.line}
+              </Text>
+              {undoLeft > 0 && (
+                <Inline>
+                  <DecisionUndo
+                    secondsLeft={undoLeft}
+                    busy={busy}
+                    onUndo={onUndo}
+                    armForResolution={armForResolution}
+                  />
+                </Inline>
+              )}
+              {outcome.note !== null && <Text role="caption">{outcome.note}</Text>}
+              {/*
+                A REFUSED UNDO lands here (TASK-427): the row is still resolved, the
+                Undo button has gone, and this notice is the only thing that changed.
+                Last among this branch's `answerRef` holders, so it wins the ref over
+                the outcome line above — which is what the notice-first key asks for.
+              */}
+              {notice !== null && <AnswerNotice landingRef={answerRef}>{notice}</AnswerNotice>}
+            </Stack>
+          </DecisionScope>
+        </CustomSection>
       </>
     );
   }
@@ -231,153 +227,104 @@ export function ApprovalCard({
   return (
     <>
       {announcement}
-      <div data-testid={`approval-${d.id}`} data-status={d.status}>
-      <Card>
-          <StatusBadge tone="warning" dot>Waiting on you</StatusBadge>
-          {/*
-            THE QUESTION, and therefore a focus target (TASK-427). Undo re-opens
-            this card, which unmounts the receipt the person was standing on — so
-            this is where they land, hearing the question they are being asked
-            again. It is FIRST in document order among the nodes that share
-            `answerRef`, so a stale reason or a notice below it takes precedence,
-            which is the same order `answerKey` is built in.
-          */}
-          <div
-            ref={answerRef}
-            tabIndex={-1}
-            data-testid={`approval-question-${d.id}`}
-            className={`text-[14px] font-medium ${RESOLUTION_FOCUS_RING}`}
-          >
-            {d.summary}
-          </div>
-          {/*
-            The paragraph is shown OUTRIGHT here, where the queue row hides it
-            behind a disclosure. The queue is a list to triage; this is a
-            conversation the reader is already inside, and there is nothing below
-            it competing for the space.
-
-            It is also what lets this card drop the secondary button. `secondaryLabel`
-            is "Show me the details" — in the queue that opens the agent, and there
-            is nowhere for it to go from inside the thread. The version this
-            replaced wired it to DISMISS, so a person asking to see more would have
-            turned the request down instead. A control that does something other
-            than what it says is worse than no control, so the details are simply
-            here and the button is gone.
-          */}
-          {d.detail.length > 0 && (
-            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
-              {d.detail}
-            </p>
-          )}
-          {/*
-            A stale card in a live thread is rare — the agent is warm and the
-            world has had seconds, not hours, to move — but "rare" is not "never",
-            and a card that quietly acted on the new situation would be the worst
-            version of this surface. Same sentence the queue row leads with.
-          */}
-          {/*
-            A FOCUS TARGET, because this is an ANSWER (TASK-427). Approving a row
-            the guard trips re-opens it rather than resolving it, so there is no
-            receipt to land on and the controls the person was standing in are
-            still here — just re-worded. Unlike the queue row's version this is
-            a plain paragraph rather than an `Alert`, matching the compact
-            in-thread treatment the rest of this card uses, so it is not a live
-            region itself: `openNote` above is what reads it out when it
-            appears (TASK-473), click or no click.
-          */}
-          {stale && d.staleReason && (
-            <p
-              ref={answerRef}
-              tabIndex={-1}
-              className={`mt-2 text-[12.5px] leading-relaxed text-destructive ${RESOLUTION_FOCUS_RING}`}
-            >
-              <strong className="font-medium">{DECISION_STALE_LEAD}</strong>{' '}
-              {d.staleReason} {DECISION_STALE_ADVICE}
-            </p>
-          )}
-          {(d.preview || d.task || d.request) && (
+      <CustomSection reason="No package part carries data attributes: tests find this decision part, and read its status, by them.">
+        <DecisionScope testId={`approval-${d.id}`} status={d.status}>
+          <Card>
             <Stack gap="sm">
-              {d.preview && (
-                <InsetBlock>
-                  {d.preview.meta && <div className="mb-1.5 text-[11.5px] text-muted-foreground">
-                    {d.preview.meta}
-                  </div>}
-                  <div className="text-[13px] leading-relaxed">{d.preview.body}</div>
-                </InsetBlock>
+              {/* An `Inline`, so the badge keeps its own width: the stack would stretch it across the card. */}
+              <Inline>
+                <StatusBadge tone="warning" dot>
+                  Waiting on you
+                </StatusBadge>
+              </Inline>
+              {/*
+                THE QUESTION, and therefore a focus target (TASK-427). Undo re-opens
+                this card, which unmounts the receipt the person was standing on — so
+                this is where they land, hearing the question they are being asked
+                again. It is FIRST in document order among the nodes that share
+                `answerRef`, so a stale reason or a notice below it takes precedence,
+                as `answerKey` ranks them.
+              */}
+              <Text role="body-strong" landing wrap="words" ref={answerRef}>
+                {d.summary}
+              </Text>
+              {/*
+                The paragraph is shown OUTRIGHT here, where the queue row hides it
+                behind a disclosure. The queue is a list to triage; this is a
+                conversation the reader is already inside, and there is nothing below
+                it competing for the space.
+
+                It is also what lets this card drop the secondary button. `secondaryLabel`
+                is "Show me the details" — in the queue that opens the agent, and there
+                is nowhere for it to go from inside the thread. The version this
+                replaced wired it to DISMISS, so a person asking to see more would have
+                turned the request down instead. A control that does something other
+                than what it says is worse than no control, so the details are simply
+                here and the button is gone.
+              */}
+              {d.detail.length > 0 && (
+                <Text role="meta" wrap="words">
+                  {d.detail}
+                </Text>
               )}
-              {/* The brief it writes, in its own fields — agent-authored, server-fenced (TASK-906). */}
-              {d.task && <DecisionTaskBlock task={d.task} agentName={agentName} />}
-              {/* The held call itself — agent-authored, server-fenced (TASK-699). */}
-              {d.request && <DecisionRequestBlock request={d.request} />}
+              {/*
+                A stale card in a live thread is rare — the agent is warm and the
+                world has had seconds, not hours, to move — but "rare" is not "never",
+                and a card that quietly acted on the new situation would be the worst
+                version of this surface. Same notice the queue row leads its body
+                with, and a focus target for the same reason: approving a row the
+                guard trips re-opens it rather than resolving it, so there is no
+                receipt to land on. It has no live role of its own: `openNote` above
+                is what reads it out when it appears (TASK-473), click or no click.
+              */}
+              {stale && d.staleReason && <DecisionStale reason={d.staleReason} landingRef={answerRef} />}
+              {/*
+                The preview, the brief, the held call and, last, the notice: as the
+                Today row draws them. Where it was held and when it expires only for
+                an unattended decision, where nobody is parked on this card (TASK-911).
+              */}
+              <DecisionBody
+                decision={d}
+                agentName={agentName}
+                showProvenance={unattended}
+                expiry={expiry}
+                notice={notice}
+                landingRef={answerRef}
+              />
+              <DecisionAnswers
+                decision={d}
+                agentName={agentName}
+                busy={busy}
+                onApprove={onApprove}
+                onDismiss={onDismiss}
+                armForResolution={armForResolution}
+                middle={
+                  onEdit && d.preview && !stale ? (
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => {
+                        setDraft(d.preview?.body ?? '');
+                        setEditError(null);
+                        setEditing(true);
+                      }}
+                    >
+                      Edit first
+                    </Button>
+                  ) : null
+                }
+              />
+              <Text visuallyHidden>
+                {busy
+                  ? 'Working on it…'
+                  : unattended
+                    ? `${DECISION_NOTHING_YET}.`
+                    : 'Nothing is sent until you choose. I am holding here, so we can carry straight on.'}
+              </Text>
             </Stack>
-          )}
-          {/*
-            An unattended row says what the Today row says about where it came
-            from, and when doing nothing runs out (TASK-911).
-          */}
-          {unattended && (
-            <p className="mt-3 break-words text-[11.5px] text-muted-foreground">
-              {decisionProvenance(d, agentName)}
-            </p>
-          )}
-          {expiry !== null && (
-            <p className="mt-1.5 text-[11.5px] text-muted-foreground">{expiry}</p>
-          )}
-          {/*
-            The row stayed open because the resolve did not land. Focus comes
-            here for the same reason it goes to the receipt: the person pressed
-            something, and this is the answer. Without it they are on `<body>`
-            with an unread error behind them — the same bug, minus the receipt.
-          */}
-          {notice !== null && (
-            <p
-              ref={answerRef}
-              tabIndex={-1}
-              className={`mt-3 text-[12.5px] leading-relaxed text-destructive ${RESOLUTION_FOCUS_RING}`}
-            >
-              {notice}
-            </p>
-          )}
-          <div className="mt-3.5 flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              className="h-8 max-md:h-11"
-              onClick={() => {
-                armForResolution();
-                onApprove();
-              }}
-              disabled={busy}
-            >
-              {stale ? `${d.primaryLabel} anyway` : d.primaryLabel}
-            </Button>
-            {d.approvalScopes?.includes('agent-routines') && <>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => { armForResolution(); onApprove('agent-routines'); }}>Always Allow</Button>
-              <Text role="meta">{alwaysAllowRoutinesLine(agentName)}</Text>
-            </>}
-            {onEdit && d.preview && !stale && <Button size="sm" className="h-8 max-md:h-11" variant="outline" disabled={busy}
-              onClick={() => { setDraft(d.preview?.body ?? ''); setEditError(null); setEditing(true); }}>Edit first</Button>}
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-8 max-md:h-11"
-              onClick={() => {
-                armForResolution();
-                onDismiss();
-              }}
-              disabled={busy}
-            >
-              {d.ghostLabel}
-            </Button>
-          </div>
-          <Text visuallyHidden>
-            {busy
-              ? 'Working on it…'
-              : unattended
-                ? `${DECISION_NOTHING_YET}.`
-                : 'Nothing is sent until you choose. I am holding here, so we can carry straight on.'}
-          </Text>
-      </Card>
-      </div>
+          </Card>
+        </DecisionScope>
+      </CustomSection>
       <Dialog open={editing} onOpenChange={open => { if (!editBusy) setEditing(open); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Edit the draft</DialogTitle><DialogDescription>We’ll cancel the current draft and ask the agent to prepare this version. It will ask again before sending.</DialogDescription></DialogHeader>

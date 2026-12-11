@@ -285,7 +285,7 @@ Each PR's done-when includes a before/after walk on kind (light and dark, 1440 a
 | Export | DOM / role | Name | Keyboard | State |
 |---|---|---|---|---|
 | `CodeBlock` | `pre[dir=ltr]`. `text`: one text node. `lines`: one `span[data-line]` per line, its text starting with `+ `, `- ` or two spaces, so the change is never colour alone | — (the caller's heading precedes it) | A Tab stop only while a `bounded` block overflows, with the outline focus ring | — |
-| `Disclosure`: see `2026-12-10-project-ax-ui-s7b-2-disclosure-activity.md`; `Popover`, and S7b-3's live region and landing | Defined in their PR's plan | | | |
+| `Disclosure`: see `2026-12-10-project-ax-ui-s7b-2-disclosure-activity.md`; S7b-3's `Announcer` and focus landings (`Text landing`, a `Notice` with `tabIndex={-1}`, a plain `ListRow` title with `titleRef`, and `Message`'s agent `ref`): see `2026-12-11-project-ax-ui-s7b-3-approvals.md`; `Popover` | Defined in their PR's plan | | | |
 
 ---
 
@@ -751,19 +751,24 @@ Every one runs `security-checklist`, and its tasks that move consent or untruste
 
 - **Callers:**
   - `ApprovalCard`: the receipt and the open body. The "Edit first" `Dialog` stays for S6b;
-  - the in-thread approval row (`ThreadApproval`: `Avatar` plus the card, with a ref'd wrapper whose layout-effect cleanup calls `returnFocusToConsentRegion`). Use `Message from="agent"` if it can carry the ref; otherwise a composite;
+  - the in-thread approval row (`ThreadApproval`: `Avatar` plus the card, with a ref'd wrapper whose layout-effect cleanup calls `returnFocusToConsentRegion`). Use `Message from="agent"` if it can carry the ref; otherwise a composite. (It couldn't: `MessageProps` had no `ref`. S7b-3 adds one to the agent arm, so the row is a `Message`.);
   - `DecisionTaskBlock` (`TaskProse`, with its `useOverflows` scroll note);
   - `DecisionRequestBlock`'s root and `className` prop: `DecisionRow`'s spacing moves to a `Stack`;
   - `DecisionRow`'s decision body, shared with `ApprovalCard` (rule 8);
   - `ConsentAnnouncement`.
 - **Package needs** to decide:
-  - **A focus landing:** the `answerRef` targets (outcome, question, stale lead, notice) are `tabIndex=-1` text with `RESOLUTION_FOCUS_RING`. ApprovalCard, DecisionRow and GrantRow all use them, so it belongs in the package, for example `Text` with `ref` and a landing option that draws the outline ring.
+  - **A focus landing:** the `answerRef` targets (outcome, question, stale lead, notice).
+    - Corrected by S7b-3's planning: only ApprovalCard's targets are `tabIndex=-1` text with `RESOLUTION_FOCUS_RING`.
+    - DecisionRow's are an icon `span` named by `aria-label={outcome.line}`, the `ListRow` title button, and a ringed `div` around a danger `Notice`.
+    - GrantRow's failure landing is a ring-less `section` around a `Notice`.
+    - Eight files use `RESOLUTION_FOCUS_RING`, not three.
+    - So the landing takes three shapes: `Text landing` (with `ref`), a `Notice` with `tabIndex={-1}` that draws the outline ring, and a plain `ListRow` title given `titleRef`. See `2026-12-11-project-ax-ui-s7b-3-approvals.md`.
   - **A live region:** `ConsentAnnouncement`'s two always-mounted `sr-only` regions (`role=alert` receipt, `role=status` open), silent on mount, with notice-first precedence. Its later callers are S7b-4's composer announcer and read-only note.
 - **Pin:**
   - the card's text order: question, detail, stale lead, preview/task/request, provenance, expiry, notice;
-  - the button order: primary, or "… anyway" when stale; "Always allow"; "Edit first"; the ghost;
+  - the button order: primary, or "… anyway" when stale; "Always Allow"; "Edit first"; the ghost;
   - the hidden hint;
-  - focus after Approve, Decline, "Not now" and Undo (`consent-focus.ts`, `[data-consent-region]`, `[data-thread]`);
+  - focus after Approve, Decline, "Not now" and Undo (`consent-focus.ts`, `[data-consent-region]`, `[data-thread]`). "Not now" is GrantRow's label (S7b-4), so S7b-3 leaves its focus cases as they are; a decision's dismiss button is its server-given ghost label;
   - both live regions' text.
 - **Waits for S5b-2a.**
 
@@ -775,6 +780,15 @@ Every one runs `security-checklist`, and its tasks that move consent or untruste
   - the skill arm: description, authored notice, host badges, the key `TextField` with `KEY_SAFETY`, `ConnectorAccessNotice`, packages, `GRANT_REASSURANCE`, and the failure `section` that takes focus;
   - its shadcn buttons become package `Button`s. Decide how "Allowing…" and "Connecting…" map to `busy`, which keeps the name and sets `aria-busy`. The live region can say the progress.
 - **The thread grants region:** `data-consent-region`, `role=group`, and a scroll box capped at 50vh. Likely a composite, because the attribute is AX's.
+- **TodayView's "Your queue" region** (`TodayView.tsx:553-559`): the same `data-consent-region` group, with the same ring. No PR owned it until S7b-3's planning found it. One composite can serve both regions.
+- **Reuse S7b-3's parts:**
+  - `Text landing` for GrantRow's stalled line;
+  - a `Notice` with `tabIndex={-1}` for its failure `section`;
+  - `Announcer` for the composer announcer and the read-only note's status.
+  - `Announcer` carries no `data-*`, so the `composer-announcer` test id needs a wrapper or a re-pin.
+  - `DecisionParts`' `AnswerNotice` (a ringed `Notice`) is the pattern for the failure `section`; a `Text landing` or a landing `Notice` shares one `LANDING_RING`.
+  - GrantRow's buttons: `disabled={busy}`, not the package `busy` prop, was S7b-3's call for the decision buttons; decide it again here.
+  - See that plan's Appendix B.
 - **The rest of the footer:**
   - the composer notes (`holdReason`, `composerNote`), the `composer-announcer` and the attachment chips row;
   - `NoteBox`;

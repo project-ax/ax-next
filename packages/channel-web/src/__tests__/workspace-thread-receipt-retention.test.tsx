@@ -53,6 +53,7 @@ import {
   decisionFixture,
   resolvedFixture,
 } from '../components/workspace/__tests__/decision-fixture';
+import { cardLanding } from '../components/workspace/__tests__/decision-landing';
 
 async function settle(): Promise<void> {
   await act(async () => {
@@ -158,8 +159,10 @@ describe('in-thread receipt — survives the post-answer queue refresh (TASK-509
     await settle();
 
     // TASK-427's half, already correct before this card: focus is on the receipt.
-    const outcome = screen.getByTestId(`approval-outcome-${open.id}`);
+    const outcome = cardLanding(open.id);
     expect(document.activeElement).toBe(outcome);
+    // The receipt line, not a card still asking (which would have a landing too: its question).
+    expect(outcome).toHaveTextContent(open.approvedText);
 
     // The turn resumes and finishes; the shell re-reads the queue. The server's
     // open-only list no longer carries the row we just answered.
@@ -169,7 +172,7 @@ describe('in-thread receipt — survives the post-answer queue refresh (TASK-509
     });
 
     // THE BUG: on `main` the card is gone here and activeElement is <body>.
-    expect(screen.getByTestId(`approval-outcome-${open.id}`)).toBe(outcome);
+    expect(cardLanding(open.id)).toBe(outcome);
     expect(document.activeElement).not.toBe(document.body);
     expect(document.activeElement).toBe(outcome);
 

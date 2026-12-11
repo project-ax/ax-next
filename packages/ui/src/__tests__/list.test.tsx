@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Trash2 } from 'lucide-react';
-import type { MouseEvent } from 'react';
+import { createRef, type MouseEvent } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { IconButton, List, ListRow } from '../index.js';
@@ -147,18 +147,60 @@ describe('ListRow', () => {
     expect(only!.getAttribute('aria-describedby')?.split(' ')).toHaveLength(1);
   });
 
-  it('titleRef reaches the button, the link and the expand toggle', () => {
-    const refs = [{ current: null as HTMLElement | null }, { current: null as HTMLElement | null }, { current: null as HTMLElement | null }];
-    render(
+  it('titleRef reaches the button, the link, the expand toggle and a plain title', () => {
+    const refs = [0, 1, 2, 3].map(() => ({ current: null as HTMLElement | null }));
+    const { container } = render(
       <List label="L">
         <ListRow title="A" onOpen={() => {}} titleRef={refs[0]!} />
         <ListRow title="B" href="/b" titleRef={refs[1]!} />
         <ListRow title="C" expandable={{ content: 'c' }} titleRef={refs[2]!} />
+        <ListRow title="D" titleRef={refs[3]!} />
       </List>,
     );
     expect(refs[0]!.current).toBe(screen.getByRole('button', { name: 'A' }));
     expect(refs[1]!.current).toBe(screen.getByRole('link', { name: 'B' }));
     expect(refs[2]!.current).toBe(screen.getByRole('button', { name: 'C' }));
+    expect(refs[3]!.current).toBe(screen.getByText('D'));
+    // The controls stay Tab stops, in order; the plain title is a landing, never a Tab stop.
+    expect(tabOrder(container).map((el) => refs.findIndex((r) => r.current === el))).toEqual([0, 1, 2]);
+  });
+
+  // A landing is where code moves focus when it has an answer to show: here, the row's own words (a receipt). It draws
+  // the package's outline ring, which shows on keyboard focus only.
+  it('titleRef on a plain title makes it a landing: tabIndex -1 and the ring; without titleRef it has neither', () => {
+    const LANDING_RING = [
+      'focus-visible:ax-outline',
+      'focus-visible:ax-outline-2',
+      'focus-visible:ax-outline-offset-2',
+      'focus-visible:ax-outline-line-ring',
+    ];
+    const ref = createRef<HTMLElement>();
+    const { container } = render(
+      <List label="L">
+        <ListRow title="Approved: send the weekly digest" description="Quill sends it now" titleRef={ref} />
+        <ListRow title="Plain" description="Quill sends it now" />
+      </List>,
+    );
+    const landing = screen.getByText('Approved: send the weekly digest');
+    const plain = screen.getByText('Plain');
+    expect(ref.current).toBe(landing);
+    expect(landing.tagName).toBe('SPAN');
+    expect(landing.getAttribute('tabindex')).toBe('-1');
+    // Exactly the plain title's classes (it still wraps), plus the rounded corners and the ring.
+    expect(classes(landing).sort()).toEqual([...classes(plain), 'ax-rounded-sm', ...LANDING_RING].sort());
+    // Named by its own words, a text node: no title, aria-label or role carries them.
+    for (const attr of ['title', 'aria-label', 'role']) expect(landing.hasAttribute(attr), attr).toBe(false);
+    expect(Array.from(landing.childNodes).map((n) => n.nodeType)).toEqual([Node.TEXT_NODE]);
+    // Focusable by code, and never a Tab stop.
+    ref.current!.focus();
+    expect(document.activeElement).toBe(landing);
+    expect(tabOrder(container)).toEqual([]);
+    // Without titleRef: no tabindex, no ring, and code can't focus it.
+    landing.blur();
+    expect(plain.hasAttribute('tabindex')).toBe(false);
+    expect(classes(plain).filter((c) => c.includes('outline') || c === 'ax-rounded-sm')).toEqual([]);
+    plain.focus();
+    expect(document.activeElement).toBe(document.body);
   });
 
   // jsdom has no hit-testing, so this clicks the title; the click on the row body (off the title) is proven in

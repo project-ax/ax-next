@@ -402,13 +402,15 @@ describe('useDecisionQueue — the undo window is closed by the server, not the 
       TWO nodes carry that sentence since TASK-442: the line the person reads,
       and the `sr-only` live region that announces it to a screen reader. This
       case is about the VISIBLE one — the announcer is asserted in
-      `components/workspace/__tests__/consent-announce.test.tsx` — so it asks
-      for exactly that rather than for "an element with this text", and pins
-      the count so a third copy would fail here rather than pass quietly.
+      `components/workspace/__tests__/consent-announce.test.tsx` — so it drops
+      the live region (the one node with `aria-live`; the visible line has no
+      live role of its own) rather than asking for "an element with this text",
+      and pins the count so a third copy would fail here rather than pass
+      quietly.
     */
     const explanation = screen
       .getAllByText(DECISION_UNDO_TOO_LATE)
-      .filter((el) => !el.hasAttribute('data-consent-said'));
+      .filter((el) => !el.hasAttribute('aria-live'));
     expect(explanation).toHaveLength(1);
     // The receipt itself is untouched.
     expect(screen.getByTestId(`decision-${open.id}`).dataset.status).toBe('executed');

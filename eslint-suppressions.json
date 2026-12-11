@@ -505,10 +505,10 @@
       "count": 7
     },
     "ax-ui/no-classname": {
-      "count": 14
+      "count": 13
     },
     "ax-ui/no-raw-elements": {
-      "count": 16
+      "count": 15
     }
   },
   "packages/channel-web/src/components/workspace/AgentFiles.tsx": {
@@ -595,17 +595,6 @@
       "count": 5
     }
   },
-  "packages/channel-web/src/components/workspace/ApprovalCard.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 12
-    },
-    "ax-ui/no-classname": {
-      "count": 14
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 15
-    }
-  },
   "packages/channel-web/src/components/workspace/ArtifactPreview.tsx": {
     "ax-ui/no-classname": {
       "count": 1
@@ -656,41 +645,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 12
-    }
-  },
-  "packages/channel-web/src/components/workspace/ConsentAnnouncement.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
-  "packages/channel-web/src/components/workspace/DecisionRequestBlock.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
-  "packages/channel-web/src/components/workspace/DecisionRow.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 12
-    },
-    "ax-ui/no-classname": {
-      "count": 14
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 15
-    }
-  },
-  "packages/channel-web/src/components/workspace/DecisionTaskBlock.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
     }
   },
   "packages/channel-web/src/components/workspace/FactsMemory.tsx": {

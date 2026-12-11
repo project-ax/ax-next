@@ -1,4 +1,4 @@
-import { Children, type ReactElement, type ReactNode } from 'react';
+import { Children, type ReactElement, type ReactNode, type Ref } from 'react';
 import { toDate } from '../internal/time.js';
 import { Avatar } from './Avatar.js';
 import { Text } from './Text.js';
@@ -33,6 +33,11 @@ export type MessageProps =
       time?: string | undefined;
       /** The turn's content, as the caller renders it (`Markdown` for the agent's words, cards, files, a notice). */
       children: ReactNode;
+      /**
+       * Reaches the turn's root, which holds the avatar and the content. For a caller that has to know whether focus is
+       * inside the turn: an approval in the thread, which hands focus back when it goes.
+       */
+      ref?: Ref<HTMLDivElement> | undefined;
     };
 
 // The person's side: one column at the end of the thread, the files and then the words, each capped at 80% of it.
@@ -60,7 +65,7 @@ const BODY = 'ax-flex ax-min-w-none ax-flex-col ax-gap-md';
  *   caller renders the agent's words through `Markdown`), then the turn's clock.
  *
  * No role and no name: a turn is flow content in the thread region. Ids a caller needs on a turn (a jump target) go on a
- * wrapper the caller owns.
+ * wrapper the caller owns. An agent turn's `ref` reaches its root.
  */
 export function Message(props: MessageProps): ReactElement {
   if (props.from === 'person') {
@@ -79,11 +84,11 @@ export function Message(props: MessageProps): ReactElement {
     );
   }
 
-  const { author, time, children } = props;
+  const { author, time, children, ref } = props;
   // The same test Timestamp makes: it would render nothing, and an empty row would leave a sliver under a streaming reply.
   const hasClock = time !== undefined && toDate(time) !== null;
   return (
-    <div className={AGENT}>
+    <div ref={ref} className={AGENT}>
       <Avatar name={author} size="md" />
       <div className={AGENT_COLUMN}>
         <div className={BODY}>{children}</div>

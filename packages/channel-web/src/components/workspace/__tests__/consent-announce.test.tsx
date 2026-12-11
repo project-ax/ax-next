@@ -63,27 +63,28 @@ const quill: WorkspaceAgent = {
 };
 
 /**
- * One of the card's two live regions, by the attribute the shared component
- * marks it with (TASK-540): `receipt` is the assertive one that says an
- * ANSWER, `open` the polite one that says what an open card picked up while
- * nobody pressed anything (a stale reason, a notice).
+ * One of the card's two live regions (TASK-540): `receipt` is the assertive one
+ * that says an ANSWER, `open` the polite one that says what an open card picked
+ * up while nobody pressed anything (a stale reason, a notice).
  *
- * NOT `getByRole('alert')`: until TASK-535, `DecisionRow`'s open branch drew
- * its stale reason and failed-POST notice inside shadcn's `Alert` WITH the
- * `role="alert"` shadcn gives it, and a role query would have been satisfied by
- * one of those. They have given the role up (the region is the one voice), but
- * the attribute stays the query: it names the node this file is about rather
- * than whichever live region happens to be on the page. The politeness IS
- * asserted — on the node that speaks, in the cases that make it speak.
+ * POLITENESS IS THE REGION'S IDENTITY, so that is the query. The card mounts
+ * exactly one assertive region and one polite one, and nothing else on it is a
+ * live region: since TASK-535 the stale reason and the notice are drawn without
+ * a live role of their own, so the region is the one voice. The query insists
+ * on exactly one of each, so a second voice fails here rather than being picked
+ * at random. It asks for `aria-live` rather than an attribute of ours: the
+ * package `Announcer` carries no AX attribute, and this file cares how the
+ * region speaks, not which component draws it. `politeness()` below still pins
+ * role and `aria-live` together, on the node that speaks, in the cases that
+ * make it speak.
  */
 type Voice = 'receipt' | 'open';
 
 function region(voice: Voice): HTMLElement {
-  const el = document.querySelector<HTMLElement>(`[data-consent-said="${voice}"]`);
-  if (el === null) {
-    throw new Error(`no ${voice} consent announcement region is mounted on this card`);
-  }
-  return el;
+  const live = voice === 'receipt' ? 'assertive' : 'polite';
+  const found = Array.from(document.querySelectorAll<HTMLElement>(`[aria-live="${live}"]`));
+  if (found.length !== 1) throw new Error(`expected one ${live} region on this card, found ${found.length}`);
+  return found[0]!;
 }
 
 /** What a screen reader would have just been handed, by that region. */
@@ -240,6 +241,9 @@ describe.each([
     // the receipt's politeness (TASK-540 changes only the open branch).
     expect(politeness(before)).toBe(ASSERTIVE);
     expect(said('open')).toBe('');
+    // And the region is its one voice: the danger box drawn under the receipt
+    // has no live role of its own (S7b-3: a `Notice` with `announce={false}`).
+    expect(voicesSaying(DECISION_UNDO_TOO_LATE)).toEqual([before]);
   });
 
   it('a receipt drawn on page load announces nothing', () => {
@@ -340,15 +344,16 @@ describe.each([
  * only runs from an `onClick`, so the TASK-427 focus landing never fires for
  * those — whatever voice the card has, it has to be a live region.
  *
- * The two renderers answer differently, and both answers are pinned:
+ * Both renderers draw them in the same danger `Notice`s (`DecisionParts`), and
+ * both are pinned, because they differ in WHEN they draw them:
  *
- *   - `ApprovalCard` draws the stale reason and the notice as plain
- *     paragraphs, so the shared region says them — in the node that was
+ *   - `ApprovalCard` always draws the stale reason and the notice, and the
+ *     shared region says them — in the node that was
  *     already there, which is the assertion a relocated or conditionally
  *     mounted region fails.
- *   - `DecisionRow` draws them inside shadcn's `Alert`, and only while the
+ *   - `DecisionRow` draws them inside a danger `Notice`, and only while the
  *     row is EXPANDED — collapsed, the Today default, it draws nothing. So
- *     the shared region says them there too (TASK-535), and the `Alert`s give
+ *     the shared region says them there too (TASK-535), and the `Notice`s give
  *     up their own `role="alert"` so that it stays ONE voice, expanded or
  *     collapsed.
  *
@@ -442,7 +447,7 @@ describe('ApprovalCard — the open branch speaks when it changes on its own', (
     // THE LOAD-BEARING ASSERTION — see the block header.
     expect(region('open')).toBe(before);
     spokePolitely(before);
-    // And only once: the paragraph on screen is not a second live region.
+    // And only once: the box on screen is not a second live region.
     expect(voicesSaying(STALE_REASON)).toEqual([before]);
   });
 
@@ -591,7 +596,7 @@ describe.each([
     // THE LOAD-BEARING ASSERTION — see the block header above.
     expect(region('open')).toBe(before);
     spokePolitely(before);
-    // ONE voice: the visible `Alert` (expanded) is not a second live region.
+    // ONE voice: the visible `Notice` (expanded) is not a second live region.
     expect(voicesSaying(STALE_REASON)).toEqual([before]);
     expect(document.activeElement).toBe(focused);
   });
@@ -672,7 +677,7 @@ describe.each([
     expect(region('receipt')).toBe(receipt);
   });
 
-  it('a row that MOUNTS stale stays quiet, and so does its Alert', () => {
+  it('a row that MOUNTS stale stays quiet, and so does its box', () => {
     /*
       An INVARIANT GUARD for the mount rule. On an expanded row it is also
       evidence for the fix: before TASK-535 the stale `Alert` mounted with

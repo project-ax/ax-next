@@ -64,7 +64,9 @@ import { ApprovalCard } from '../ApprovalCard';
 import { DecisionRow } from '../DecisionRow';
 import { GrantRow } from '../GrantRow';
 import { TodayView } from '../TodayView';
+import { decisionOutcome } from '../decision-copy';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
+import { cardLanding, rowLanding } from './decision-landing';
 import { grantKey } from '@/lib/workspace-grant-store';
 import {
   GRANT_CONNECT_LABEL,
@@ -166,9 +168,12 @@ const skillReq: PermissionRequest = {
   slots: [{ slot: 'api_key', kind: 'api-key' }],
 };
 
-/** The in-thread card, driven the way `useConversationDecisions` drives it. */
-function ThreadHarness({ resolved }: { resolved: Decision }) {
-  const [d, setD] = useState<Decision>(decisionFixture());
+/**
+ * The in-thread card, driven the way `useConversationDecisions` drives it.
+ * `start` is the row it opens on (the plain fixture by default).
+ */
+function ThreadHarness({ resolved, start = decisionFixture() }: { resolved: Decision; start?: Decision }) {
+  const [d, setD] = useState<Decision>(start);
   return (
     <div>
       <Decoys />
@@ -182,9 +187,9 @@ function ThreadHarness({ resolved }: { resolved: Decision }) {
   );
 }
 
-/** The Today row, driven the way `useDecisionQueue` drives it. */
-function QueueHarness({ resolved }: { resolved: Decision }) {
-  const [d, setD] = useState<Decision>(decisionFixture());
+/** The Today row, driven the way `useDecisionQueue` drives it. `start` as for `ThreadHarness`. */
+function QueueHarness({ resolved, start = decisionFixture() }: { resolved: Decision; start?: Decision }) {
+  const [d, setD] = useState<Decision>(start);
   return (
     <div>
       <Decoys />
@@ -221,7 +226,7 @@ const undoButton = () => screen.getByRole('button', { name: /Undo/ });
  */
 function visibleAlert(text: string): HTMLElement {
   /*
-    TASK-535: `DecisionRow`'s `Alert`s gave up their own `role="alert"` so the
+    TASK-535: `DecisionRow`'s danger `Notice`s gave up their own `role="alert"` so the
     shared region is the one voice, so a role query no longer finds them. What
     these cases are about is the VISIBLE box focus can land on, so ask for the
     focus destinations (`tabIndex={-1}`) that carry the sentence.
@@ -231,11 +236,13 @@ function visibleAlert(text: string): HTMLElement {
   ).filter((el) => (el.textContent ?? '').includes(text));
   expect(visible).toHaveLength(1);
   // And only ONE danger box on the page, whatever it says — the uniqueness
-  // the role query used to pin before the role went. The focus destination is
-  // a plain wrapper now; the danger Notice (no live role of its own) sits in it.
+  // the role query used to pin before the role went. The focus destination is,
+  // or holds, the one danger box: the danger Notice (no live role of its own)
+  // either takes the focus itself or sits in a focusable wrapper.
+  const DANGER_BOX = '[class*="ax-bg-status-danger"]';
   expect(
     Array.from(document.querySelectorAll<HTMLElement>('[tabindex="-1"]')).filter(
-      (el) => el.querySelector('[class*="ax-bg-status-danger"]') !== null,
+      (el) => el.matches(DANGER_BOX) || el.querySelector(DANGER_BOX) !== null,
     ),
   ).toHaveLength(1);
   return visible[0]!;
@@ -251,7 +258,8 @@ afterEach(() => {
 
 describe('ApprovalCard — in-thread (sites 1 and 2)', () => {
   it('site 1: saying yes lands focus on the receipt, with Undo one Tab away', () => {
-    render(<ThreadHarness resolved={resolvedFixture('executed')} />);
+    const resolved = resolvedFixture('executed');
+    render(<ThreadHarness resolved={resolved} />);
 
     const yes = screen.getByRole('button', { name: 'Move it' });
     yes.focus();
@@ -259,25 +267,44 @@ describe('ApprovalCard — in-thread (sites 1 and 2)', () => {
 
     // The bug, stated plainly. On `main` this is the body element.
     expect(document.activeElement).not.toBe(document.body);
-    expect(document.activeElement).toBe(
-      screen.getByTestId('approval-outcome-d-marcus'),
-    );
+    expect(document.activeElement).toBe(cardLanding('d-marcus'));
+    // The landing is the receipt's own line: the words the person hears when focus arrives.
+    expect(cardLanding('d-marcus').textContent).toContain(decisionOutcome(resolved, Date.now())!.line);
     // And the property that actually matters: the ten-second control is one
     // keystroke from where we were put. On `main` it was DECOY_COUNT + 1.
     expect(tabsToReach(undoButton())).toBe(1);
   });
 
   it('site 2: saying no lands focus on the receipt too', () => {
-    render(<ThreadHarness resolved={resolvedFixture('dismissed')} />);
+    const resolved = resolvedFixture('dismissed');
+    render(<ThreadHarness resolved={resolved} />);
 
     const no = screen.getByRole('button', { name: 'Leave it' });
     no.focus();
     fireEvent.click(no);
 
     expect(document.activeElement).not.toBe(document.body);
-    expect(document.activeElement).toBe(
-      screen.getByTestId('approval-outcome-d-marcus'),
+    expect(document.activeElement).toBe(cardLanding('d-marcus'));
+    expect(cardLanding('d-marcus').textContent).toContain(decisionOutcome(resolved, Date.now())!.line);
+    expect(tabsToReach(undoButton())).toBe(1);
+  });
+
+  it('Always Allow lands on the receipt, like the primary answer', () => {
+    // A second yes, on a button of its own, so it has to arm the landing too.
+    const scopes: Decision['approvalScopes'] = ['once', 'agent-routines'];
+    render(
+      <ThreadHarness
+        start={decisionFixture({ approvalScopes: scopes })}
+        resolved={resolvedFixture('executed', { approvalScopes: scopes, approvalScope: 'agent-routines' })}
+      />,
     );
+
+    const always = screen.getByRole('button', { name: 'Always Allow' });
+    always.focus();
+    fireEvent.click(always);
+
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(cardLanding('d-marcus'));
     expect(tabsToReach(undoButton())).toBe(1);
   });
 
@@ -298,20 +325,16 @@ describe('ApprovalCard — in-thread (sites 1 and 2)', () => {
     // period — `undoable` is false and there is no button. The landing is not
     // pointless there: it is the only place the outcome sentence is announced,
     // and the alternative is still `<body>`.
-    render(
-      <ThreadHarness
-        resolved={resolvedFixture('executed', {
-          attendance: 'attended',
-          undoable: false,
-        })}
-      />,
-    );
+    const resolved = resolvedFixture('executed', {
+      attendance: 'attended',
+      undoable: false,
+    });
+    render(<ThreadHarness resolved={resolved} />);
     fireEvent.click(screen.getByRole('button', { name: 'Move it' }));
 
     expect(screen.queryByRole('button', { name: /Undo/ })).toBeNull();
-    expect(document.activeElement).toBe(
-      screen.getByTestId('approval-outcome-d-marcus'),
-    );
+    expect(document.activeElement).toBe(cardLanding('d-marcus'));
+    expect(cardLanding('d-marcus').textContent).toContain(decisionOutcome(resolved, Date.now())!.line);
   });
 
   it('the whole keyboard journey: approve \u2192 receipt \u2192 Tab \u2192 Undo \u2192 question', () => {
@@ -354,9 +377,9 @@ describe('ApprovalCard — in-thread (sites 1 and 2)', () => {
     expect(screen.getByRole('button', { name: 'Move it' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Undo/ })).toBeNull();
     expect(document.activeElement).not.toBe(document.body);
-    expect(document.activeElement).toBe(
-      screen.getByTestId('approval-question-d-marcus'),
-    );
+    expect(document.activeElement).toBe(cardLanding('d-marcus'));
+    // The question's own words and nothing else, so landing reads the question back.
+    expect(cardLanding('d-marcus').textContent).toBe(decisionFixture().summary);
   });
 
   it('a REFUSED undo focuses the line saying it was too late', () => {
@@ -543,16 +566,46 @@ describe('DecisionRow — the Today queue (site 3)', () => {
     fireEvent.click(yes);
 
     expect(document.activeElement).not.toBe(document.body);
-    expect(document.activeElement).toBe(
-      screen.getByTestId('decision-outcome-d-marcus'),
-    );
+    expect(document.activeElement).toBe(rowLanding('d-marcus'));
     expect(tabsToReach(undoButton())).toBe(1);
   });
 
-  it('a resolve that did NOT land focuses the row\u2019s notice Alert', () => {
-    // `DecisionRow` renders its notice as an `Alert`, not a `<p>` as
-    // `ApprovalCard` does, so the ref lands on a different node and needs its
-    // own case — dropping it there would otherwise pass on the card's test.
+  it('the row’s receipt lands on its own words', () => {
+    // The landing is the receipt line itself, so landing on it reads out what happened. It used to be the status icon,
+    // named by an `aria-label` copied from the line: words in an attribute, and nothing to read on the page.
+    const resolved = resolvedFixture('executed');
+    render(<QueueHarness resolved={resolved} />);
+    expect(screen.getByTestId('decision-d-marcus')).toHaveAttribute('data-status', 'pending');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move it' }));
+
+    expect(screen.getByTestId('decision-d-marcus')).toHaveAttribute('data-status', 'executed');
+    expect(document.activeElement).toBe(rowLanding('d-marcus'));
+    expect(rowLanding('d-marcus').textContent).toBe(decisionOutcome(resolved, Date.now())!.line);
+  });
+
+  it('Always Allow lands on the receipt, like the primary answer', () => {
+    const scopes: Decision['approvalScopes'] = ['once', 'agent-routines'];
+    render(
+      <QueueHarness
+        start={decisionFixture({ approvalScopes: scopes })}
+        resolved={resolvedFixture('executed', { approvalScopes: scopes, approvalScope: 'agent-routines' })}
+      />,
+    );
+
+    const always = screen.getByRole('button', { name: 'Always Allow' });
+    always.focus();
+    fireEvent.click(always);
+
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(rowLanding('d-marcus'));
+    expect(tabsToReach(undoButton())).toBe(1);
+  });
+
+  it('a resolve that did NOT land focuses the row\u2019s notice box', () => {
+    // `DecisionRow` draws its notice only while the row is expanded, so the ref
+    // lands on a node the card's test never mounts and needs its own case —
+    // dropping it there would otherwise pass on the card's test.
     function FailQueueHarness() {
       const [notice, setNotice] = useState<string | null>(null);
       return (
@@ -580,8 +633,7 @@ describe('DecisionRow — the Today queue (site 3)', () => {
   });
 
   it('a REFUSED undo on the queue row focuses the same line', () => {
-    // Same second ending, on the row whose receipt-branch notice is a
-    // paragraph rather than a span.
+    // Same second ending, on the queue row's receipt-branch notice.
     function RefusedUndoQueueHarness() {
       const [notice, setNotice] = useState<string | null>(null);
       return (
@@ -658,9 +710,9 @@ describe('DecisionRow — the Today queue (site 3)', () => {
     ).toBeNull();
   });
 
-  it('approving into a STALE re-open focuses the row\u2019s stale Alert', () => {
+  it('approving into a STALE re-open focuses the row\u2019s stale box', () => {
     // Same answer-that-is-not-a-resolution as the in-thread card, on the queue
-    // row, where the sentence is an `Alert` rather than a paragraph.
+    // row, where the stale box is drawn only while the row is expanded.
     render(
       <QueueHarness
         resolved={decisionFixture({
@@ -743,9 +795,7 @@ describe('DecisionRow — the Today queue (site 3)', () => {
     no.focus();
     fireEvent.click(no);
 
-    expect(document.activeElement).toBe(
-      screen.getByTestId('decision-outcome-d-marcus'),
-    );
+    expect(document.activeElement).toBe(rowLanding('d-marcus'));
     expect(tabsToReach(undoButton())).toBe(1);
   });
 });
@@ -1165,7 +1215,7 @@ describe('Today keeps an answered approval where it was (TASK-933)', () => {
     yes.focus();
     fireEvent.click(yes);
 
-    expect(document.activeElement).toBe(screen.getByTestId('decision-outcome-d1'));
+    expect(document.activeElement).toBe(rowLanding('d1'));
     expect(tabsToReach(undoButton())).toBe(1);
   });
 
@@ -1184,7 +1234,7 @@ describe('Today keeps an answered approval where it was (TASK-933)', () => {
     // The task stopped needing the person: its ask is gone and the heading lost its mark.
     expect(screen.queryByText('Want me to draft a reply to #4410?')).toBeNull();
     expect(heading()).not.toMatch(/needs you/i);
-    expect(document.activeElement).toBe(screen.getByTestId('decision-outcome-d1'));
+    expect(document.activeElement).toBe(rowLanding('d1'));
     expect(tabsToReach(undoButton())).toBe(1);
   });
 
@@ -1195,7 +1245,7 @@ describe('Today keeps an answered approval where it was (TASK-933)', () => {
     yes.focus();
     fireEvent.click(yes);
 
-    expect(document.activeElement).toBe(screen.getByTestId('decision-outcome-d1'));
+    expect(document.activeElement).toBe(rowLanding('d1'));
     expect(tabsToReach(undoButton())).toBe(1);
   });
 });
