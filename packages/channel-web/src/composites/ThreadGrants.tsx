@@ -7,9 +7,9 @@
  * for a key are tall enough to push the composer off screen, and a composer you can't reach is a worse bug than a list
  * you have to scroll. The box sets no tabindex of its own, since a control that takes focus scrolls itself into view.
  *
- * Its height cap is about the cascade as well as the look (`composites-css.test.ts`; Tailwind scans this comment too, so
- * the classes are described here, not named). It is the composer's own cap, which `TaskProseBox` already emits from
- * this build.
+ * The cap is the composer's own height cap (Tailwind scans this comment too, so the class is described here, not named).
+ * The preset has no half-screen height, and this build already emits this one for `TaskProseBox`, so the cascade guard
+ * (`composites-css.test.ts`) has passed it before.
  *
  * Tests find the box by its test id. It is never where focus goes: an answer that removes the last row hands focus to
  * the consent region around the frame, which outlives it.
