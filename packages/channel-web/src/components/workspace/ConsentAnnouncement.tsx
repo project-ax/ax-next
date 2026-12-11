@@ -43,11 +43,12 @@
  *      region wrapped around the receipt would read it out up to ten times and
  *      bury the reading that mattered. This is its own node, and the only
  *      thing in it is a sentence that changes when the ANSWER does.
- *   4. `sr-only`, not `hidden`. `display:none` takes a node straight back out
- *      of the accessibility tree, which would undo the fix while looking like
- *      it. `sr-only` is absolutely positioned, so it is also not a flex item
- *      and adds no gap to the `flex ... gap-2` containers these cards sit in —
- *      a 6px gap added twice over.
+ *   4. `ax-sr-only`, not `hidden`. Each region is the package `Announcer`,
+ *      which draws nothing on the page through `ax-sr-only`. `display:none`
+ *      takes a node straight back out of the accessibility tree, which would
+ *      undo the fix while looking like it. `ax-sr-only` is absolutely
+ *      positioned, so it is also not a flex item and adds no gap to the flex
+ *      containers these cards sit in: two regions in the flow would add two.
  *
  * ASSERTIVE FOR A RECEIPT, NOT POLITE. `role="alert"` interrupts, which is
  * usually the wrong manners for a confirmation. Here the answer is time-boxed:
@@ -60,15 +61,16 @@
  * POLITE FOR THE OPEN BRANCH (TASK-540). What an open card says — a stale
  * reason, a notice — has no undo window to race, and the human ruling on
  * TASK-275 is that a card which changes because of the agent is announced
- * politely and focus does not move. So the card has TWO regions: the assertive
- * one above (`data-consent-said="receipt"`) and a polite `role="status"` one
- * (`data-consent-said="open"`). A change is routed by the branch the card is
- * in when it happens, and the other region is emptied in the same commit so a
- * reader walking the page never finds a superseded sentence left behind.
- * Two nodes rather than one node whose `role`/`aria-live` flips: politeness
- * is read off the region as its content changes, and flipping it in the very
- * commit that fills it is exactly the kind of timing assistive tech handles
- * inconsistently. Both mount empty with the card, for rule 1.
+ * politely and focus does not move. So the card has TWO regions, each a package
+ * `Announcer`: the assertive one first (`interrupt`, so `role="alert"`) and a
+ * polite `role="status"` one after it. Politeness is the only thing that tells
+ * them apart, and the tests find each by it. A change is routed by the branch
+ * the card is in when it happens, and the other region is emptied in the same
+ * commit so a reader walking the page never finds a superseded sentence left
+ * behind. Two nodes rather than one `Announcer` whose `interrupt` flips:
+ * politeness is read off the region as its content changes, and flipping it in
+ * the very commit that fills it is exactly the kind of timing assistive tech
+ * handles inconsistently. Both mount empty with the card, for rule 1.
  *
  * THE COST, NAMED. Focus lands on the outcome line at almost the same moment,
  * so a screen reader may say the first sentence twice — once as the alert, once
@@ -78,7 +80,7 @@
  * carried the words anyway (see the `outcome.note` hole above).
  *
  * The same trade holds on `ApprovalCard`'s OPEN branch since TASK-473: press
- * "Move it" on a row whose guard trips and focus lands on the stale paragraph
+ * "Move it" on a row whose guard trips and focus lands on the stale reason
  * while the polite region says the same sentence. Twice on a click, once with no
  * click, never zero — do not "optimise" the click path back to silence here.
  *
@@ -88,14 +90,15 @@
  * the new status back), or pick up a notice with no press behind it. The
  * TASK-427 focus landing fires for the person's own click and nobody else's,
  * so without this region those changes were silent — on `ApprovalCard`, whose
- * open branch draws them as plain paragraphs, and on a COLLAPSED `DecisionRow`,
+ * open branch draws them with no live role, and on a COLLAPSED `DecisionRow`,
  * which does not draw them at all until it is expanded (and collapsed is the
  * Today default).
  *
  * So each renderer hands this `openNote`: the sentence its open branch has to
- * say. Both now pass the same notice-first sentence, and `DecisionRow`'s
- * `Alert`s drop the `role="alert"` shadcn gives them so that the polite region
- * stays the ONE voice for it, expanded or collapsed. The prop stays required: the
+ * say. Both now pass the same notice-first sentence, and neither draws its
+ * visible stale reason or notice with a live role of its own (where a danger
+ * `Notice` draws them, it is `announce={false}`), so the polite region stays
+ * the ONE voice for it, expanded or collapsed. The prop stays required: the
  * shared half owns the MECHANISM — the already-mounted region, the silent
  * mount — and only the renderer knows what its open branch says.
  *
@@ -115,6 +118,7 @@
  * would hand the announcement back to the surfaces and re-open the coupling.
  */
 import { useState } from 'react';
+import { Announcer } from '@project-ax/ui';
 import type { DecisionOutcome } from './decision-copy';
 
 /**
@@ -182,17 +186,8 @@ export function ConsentAnnouncement({ outcome, notice, openNote }: Props) {
 
   return (
     <>
-      <span
-        className="sr-only"
-        role="alert"
-        aria-live="assertive"
-        data-consent-said="receipt"
-      >
-        {receipt}
-      </span>
-      <span className="sr-only" role="status" aria-live="polite" data-consent-said="open">
-        {open}
-      </span>
+      <Announcer interrupt>{receipt}</Announcer>
+      <Announcer>{open}</Announcer>
     </>
   );
 }
