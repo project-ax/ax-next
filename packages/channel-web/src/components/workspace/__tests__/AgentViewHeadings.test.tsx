@@ -251,6 +251,35 @@ describe('AgentView heading outline', () => {
   });
 
   /*
+    The load-error page has no live region (the sentence would be said twice),
+    so its title takes focus: a screen reader hears that the agent did not load.
+    Once per failure: a re-render leaves focus where the reader put it, and a
+    retry that fails again moves it back to say so again.
+  */
+  it('moves focus to the load-error title once per failure', async () => {
+    agentMock.mockRejectedValue(new WorkspaceApiError('/agents/a-quill', 500));
+    const props: ComponentProps<typeof AgentView> = {
+      agentId: 'a-quill', tab: 'chat', onTab: vi.fn(), decisions: [], threadGrants: [],
+      onGrantResolved: vi.fn(), onGranted: vi.fn(async () => true), onApprove: vi.fn(),
+      onDismiss: vi.fn(), onUndo: vi.fn(), onBack: vi.fn(), decisionsError: null,
+      version: 0, onChanged: vi.fn(),
+    };
+    const view = render(<AgentView {...props} />);
+
+    const h1 = await screen.findByRole('heading', { level: 1, name: /We could not load this agent/ });
+    await waitFor(() => expect(document.activeElement).toBe(h1));
+
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    retry.focus();
+    view.rerender(<AgentView {...props} />);
+    expect(document.activeElement).toBe(retry);
+
+    fireEvent.click(retry);
+    await waitFor(() => expect(agentMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(document.activeElement).toBe(h1));
+  });
+
+  /*
     REVIEW FOLLOW-UP. Below `lg` the panel is a `Sheet` whose
     `SheetTitle` renders an h2 of its own. It is named "<View> panel", not
     the view's bare name, so the sheet and the panel's own heading are not one

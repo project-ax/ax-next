@@ -142,8 +142,9 @@ export interface WorkspaceFrameProps extends PageHeaderProps {
 
 // Fills main. Only the body between the bands shrinks; nothing outside it scrolls.
 // A row: the column (header, top, body, footer), then the optional aside. The column is always the first child, so it
-// never remounts when the aside comes and goes.
-const WORKSPACE = 'ax-flex ax-flex-1 ax-min-h-none';
+// never remounts when the aside comes and goes. `min-w-none`: as a flex item it would otherwise be as wide as its widest
+// content (a long code line), pushing the header's controls and the footer's right edge off a phone screen.
+const WORKSPACE = 'ax-flex ax-flex-1 ax-min-h-none ax-min-w-none';
 const WORKSPACE_COLUMN = 'ax-flex ax-flex-1 ax-flex-col ax-min-h-none ax-min-w-none';
 // A bounded flex column with a start border that never shrinks; its content scrolls itself.
 const ASIDE = 'ax-flex ax-flex-col ax-min-h-none ax-shrink-0 ax-overflow-hidden ax-box-border ax-border-0 ax-border-s ax-border-solid ax-border-line-border';

@@ -542,6 +542,24 @@ describe('WorkspacePage aside and compact header', () => {
     expect(aside.contains(screen.getByTestId('thread'))).toBe(false);
   });
 
+  /*
+    The root is a flex item of whatever holds the page (main, or a caller's
+    flex wrapper). Without a zero min-width, a long code line or a wide table
+    in the body sets the root's minimum to its content's width, and on a phone
+    the header's controls and the composer's right edge are pushed off-screen.
+    jsdom can't measure, so the class is pinned.
+  */
+  it('its root may shrink below its content (min-width zero)', () => {
+    const { container } = render(
+      <WorkspacePage title="Quill" body="fill">
+        <div data-testid="thread" />
+      </WorkspacePage>,
+    );
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.contains(screen.getByTestId('thread'))).toBe(true);
+    expect(root.classList.contains('ax-min-w-none')).toBe(true);
+  });
+
   it('keeps its column mounted when aside comes and goes', () => {
     const page = (open: boolean) => (
       <WorkspacePage title="Quill" body="fill" aside={open ? { label: 'Files', content: <p>files</p> } : undefined}>

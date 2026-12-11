@@ -404,6 +404,9 @@ export function AgentView({
     behaviour-preserving at all of them.
   */
   const [loadError, setLoadError] = useState<ReadOutcome | null>(null);
+  // One per failed agent read, so a retry that fails the same way still counts as news.
+  const [loadFailures, setLoadFailures] = useState(0);
+  const loadErrorTitleRef = useRef<HTMLHeadingElement>(null);
   /**
    * Below `lg` the rail is an off-canvas panel rather than a column, and this
    * is whether it is open (TASK-404). It is not reset when the viewport widens
@@ -869,6 +872,7 @@ export function AgentView({
       // from the kind, not carried out of the error as a string.
       logRequestFailure(e, 'workspace-agent');
       setLoadError(toReadOutcome(e));
+      setLoadFailures((n) => n + 1);
     }
   }, [agentId, aimAt]);
 
@@ -1663,6 +1667,15 @@ export function AgentView({
     `${turnsEnded}:${tab}:${settingsSection ?? 'chat'}`,
     detail !== null,
   );
+  /*
+    A failed load is announced by moving focus to the load-error page's title.
+    That page has no live region: a Notice around the title would say the
+    sentence twice. Once per failure, never on a plain re-render, so focus the
+    reader moved (to Try again) stays put until the next failure.
+  */
+  useEffect(() => {
+    if (loadError !== null) loadErrorTitleRef.current?.focus();
+  }, [loadError, loadFailures]);
   useEffect(() => {
     // REPLACE: a push would leave the settings address one Back away, and Back would bounce straight here again.
     if (!canManage && settingsSection !== null) onTab('chat', { replace: true });
@@ -1701,7 +1714,7 @@ export function AgentView({
       failure, where the sentence IS the heading: the page's title.
     */
     return (
-      <WorkspacePage title={LOAD_COPY[loadError]}>
+      <WorkspacePage title={LOAD_COPY[loadError]} titleRef={loadErrorTitleRef}>
         <Inline>
           <AxButton intent="primary" onClick={loadError === 'failed' ? () => void load() : () => onBack()}>
             {loadError === 'failed' ? 'Try again' : 'Back to agents'}
@@ -2201,8 +2214,13 @@ export function AgentView({
   return (
     <MemoryFixesContext.Provider value={learnedFixes}>
       {settingsPage}
-      {/* Keep the composer mounted: it owns draft files and pending uploads. */}
-      <div hidden={settingsPage !== null} className={cn('flex min-h-0 flex-1', settingsPage !== null && 'hidden')}>
+      {/*
+        Keep the composer mounted: it owns draft files and pending uploads.
+        A bounded column: `min-w-0` so a long code line or a wide table in the
+        thread can't make it wider than main and push the header's toggles and
+        the composer's right edge off a phone screen.
+      */}
+      <div hidden={settingsPage !== null} className={cn('flex min-h-0 min-w-0 flex-1 flex-col', settingsPage !== null && 'hidden')}>
         {/*
           The panel is the page's aside on desktop, a column beside the whole
           frame. Below `lg` it is the sheet after this, and the aside is left

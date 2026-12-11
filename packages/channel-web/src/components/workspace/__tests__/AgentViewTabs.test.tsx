@@ -392,6 +392,22 @@ describe('AgentView page frame', () => {
     expect(box).toHaveValue('half a thought');
   });
 
+  /*
+    The view's wrapper and the page root are flex items. Without a zero
+    min-width each takes its content's width as its minimum, so a long code
+    line or a wide table in the thread pushes the header's toggles and the
+    composer's right edge off a phone screen. jsdom can't measure, so the
+    bound is pinned as classes along the chain from the wrapper to the page.
+  */
+  it('bounds the page width, so wide content in the thread cannot widen it', async () => {
+    const { container } = renderView();
+    const h1 = await screen.findByRole('heading', { level: 1, name: 'Quill' });
+    const wrapper = [...container.children].find((el) => el.contains(h1)) as HTMLElement;
+    const root = [...wrapper.children].find((el) => el.contains(h1)) as HTMLElement;
+    expect(wrapper.classList.contains('min-w-0')).toBe(true);
+    expect(root.classList.contains('ax-min-w-none')).toBe(true);
+  });
+
   // Below `lg` the panel is a sheet, and the landmark exists only where the column does.
   it('shows the panel in a sheet below lg, with no aside', async () => {
     setViewport(900);
