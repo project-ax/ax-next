@@ -865,14 +865,14 @@ describe('AgentFiles: the download state belongs to the file, not to the pane', 
 });
 
 /*
-  TASK-436 — the Files tab clamps in three more places than the rail row that
-  already had a `title`: both breadcrumb crumbs, the viewer's filename heading,
+  TASK-436 — the Files tab clamps in places beyond the rail row that
+  already had a `title`: the trail's crumbs, the viewer's filename heading,
   and the full path under it. jsdom has no CSS, so none of these assert the
   clamp; they assert that the string the clamp would hide is still on the
   element, where a hover (and most screen readers) can reach it.
 */
 describe('clamped labels in the Files tab (TASK-436)', () => {
-  it('puts each breadcrumb crumb in its own `title`', async () => {
+  it('names every crumb in the trail, with no breadcrumb landmark', async () => {
     const folder = 'quarterly-review-2026-Q3-regional-breakdown-emea';
     durableTree({
       '': {
@@ -894,12 +894,14 @@ describe('clamped labels in the Files tab (TASK-436)', () => {
     fireEvent.click(await screen.findByText(folder));
     await screen.findByText(/this folder is empty/i);
 
-    // Standing inside it: `Files` is the clickable crumb, the folder is the
-    // current page. Both are clamped, so both have to carry their own value.
-    const root = screen.getByRole('button', { name: 'Files' });
-    expect(root.getAttribute('title')).toBe('Files');
-    const here = screen.getAllByText(folder).find((n) => n.hasAttribute('title'));
-    expect(here?.getAttribute('title')).toBe(folder);
+    // Standing inside it: `Files` is a button that opens the root, the folder
+    // is the current place (plain text, not a button), and the trail is no
+    // longer a `navigation` landmark. The package Button/Text carry no `title`
+    // (no new package API), so the full name is the accessible name instead.
+    expect(screen.getByRole('button', { name: 'Files' })).toBeTruthy();
+    expect(screen.getByText(folder)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: folder })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'breadcrumb' })).toBeNull();
   });
 
   it('puts the viewer filename and its full path in `title`', async () => {

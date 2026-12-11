@@ -40,15 +40,8 @@ import {
   FileText,
   Folder,
 } from 'lucide-react';
-import { AsyncState, Button as AxButton, CodeBlock, EmptyState, Markdown, NavItem, NavSection, Notice, Stack, Text, StatusBadge } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, CodeBlock, EmptyState, Inline, Markdown, NavItem, NavSection, Notice, Stack, Text, StatusBadge } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb';
 import { DOWNLOAD_STARTED_NOTE, useFileDownload } from '@/lib/file-download';
 import { useIsCompact } from '@/lib/use-compact';
 import { parentDirOf, useAgentUserFiles, type UserFileBody } from '@/lib/user-files';
@@ -275,33 +268,22 @@ export function AgentFiles({
               cannot both be describing the same screen.
             */}
             {durable.dirPath !== '' && !durableRootEmpty && (
-              <Breadcrumb className="mb-1.5 px-2.5">
-                <BreadcrumbList className="text-[12px]">
-                  {crumbs.map((c, i) => (
-                    <BreadcrumbItem key={c.path}>
-                      {i === crumbs.length - 1 ? (
-                        /* Both crumbs carry `title`: a nested folder truncates to
-                           nothing legible otherwise (TASK-436). */
-                        <BreadcrumbPage className="truncate" title={c.label}>
-                          {c.label}
-                        </BreadcrumbPage>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            className="truncate hover:text-foreground"
-                            title={c.label}
-                            onClick={() => durable.openDir(c.path)}
-                          >
-                            {c.label}
-                          </button>
-                          <BreadcrumbSeparator />
-                        </>
-                      )}
-                    </BreadcrumbItem>
-                  ))}
-                </BreadcrumbList>
-              </Breadcrumb>
+              <Inline gap="xs" wrap>
+                {crumbs.map((c, i) =>
+                  i === crumbs.length - 1 ? (
+                    <Text key={c.path} role="meta" truncate>
+                      {c.label}
+                    </Text>
+                  ) : (
+                    <Inline key={c.path} gap="xs">
+                      <AxButton intent="quiet" size="sm" onClick={() => durable.openDir(c.path)}>
+                        {c.label}
+                      </AxButton>
+                      <Text role="meta">/</Text>
+                    </Inline>
+                  ),
+                )}
+              </Inline>
             )}
 
             {durableError !== null ? (

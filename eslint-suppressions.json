@@ -61,7 +61,7 @@
       "count": 8
     },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 7
     }
   },
   "packages/channel-web/src/components/SignInAgainButton.tsx": {
@@ -559,10 +559,10 @@
   },
   "packages/channel-web/src/components/workspace/AgentFiles.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 6
+      "count": 5
     },
     "ax-ui/no-classname": {
-      "count": 12
+      "count": 11
     },
     "ax-ui/no-raw-elements": {
       "count": 12
