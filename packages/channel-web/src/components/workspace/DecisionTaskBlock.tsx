@@ -22,7 +22,9 @@
  * them. `**bold**` stays two asterisks either side, and `<img>` stays text.
  */
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { InsetBlock, KeyValueList, Text } from '@project-ax/ui';
+import { CustomSection, InsetBlock, KeyValueList, Text } from '@project-ax/ui';
+import { DecisionScope } from '@/composites/DecisionScope';
+import { TaskProseBox } from '@/composites/TaskProseBox';
 import { TASK_KIND_LABELS } from '@/lib/task-kinds';
 import type { DecisionTask } from '@/lib/workspace-types';
 import { DECISION_REQUEST_PROVENANCE } from './DecisionRequestBlock';
@@ -38,18 +40,18 @@ export const DECISION_TASK_GOOD_WHEN_LABEL = 'Going well when';
 export const DECISION_TASK_CHECKS_IN_LABEL = 'Checks in';
 export const DECISION_TASK_TRUNCATED = 'This is only the beginning. The full text is longer.';
 /**
- * How many lines the prose box shows before it scrolls: `max-h-64` is 16rem,
- * and a line of `VALUE` text is 13px × 1.625, so twelve fit and the thirteenth
- * doesn't.
+ * How many lines the prose box shows before it scrolls, at most: it grows to
+ * 320px (`ax-max-h-composer`: less on a short screen, where it's 40% of the
+ * viewport) and a line of body text (`ax-text-body`) is 22px, so fourteen fit
+ * and the fifteenth doesn't.
  */
-export const DECISION_TASK_VISIBLE_LINES = 12;
+export const DECISION_TASK_VISIBLE_LINES = 14;
 /**
- * Where a line is taken to wrap, in columns. The narrowest box we lay out is
- * on a 360px phone (the shell is one column below `md`): about 214px of text
- * in both the queue row (`pl-[46px] pr-5` inside `px-6`) and the in-thread
- * card (avatar, gap and `p-3.5` inside `px-6`). Prose in 13px Inter averages
- * about 6.5px a character, so 28 columns over-counts lines a little there and
- * a lot on a desktop.
+ * Where a line is taken to wrap, in columns, when the text alone has to say
+ * whether a field fits its box. In a browser the note also follows the box's
+ * measured overflow (`useOverflows`), so the estimate only has to err toward
+ * "taller" where nothing is laid out. Prose in 15px Inter averages about 7.5px
+ * a character, so a line of 28 columns is about 210px of text.
  */
 export const DECISION_TASK_LINE_COLUMNS = 28;
 export const DECISION_TASK_SCROLL_NOTE = 'Scroll to read all of it.';
@@ -110,43 +112,33 @@ function useOverflows(box: RefObject<HTMLElement | null>, text: string): boolean
   return overflows;
 }
 
-// The two prose fields keep the agent's own line breaks. The server sends every
-// valid brief whole, however long, because the person is approving all of it;
-// past a screenful they scroll here, the way the request block's input does,
-// so the buttons stay near the question they answer.
-const PROSE = 'max-h-64 overflow-auto whitespace-pre-wrap break-words text-[13px] leading-relaxed';
-
 /**
- * One prose field's value: the text, and what a person needs to know to
- * read all of it. On systems that hide scrollbars nothing else says the box
- * scrolls, so a field the box can't show whole says so under it: when the
- * browser's layout says so, or the text's own estimate does. The contract
- * keeps a task's padding short (no more than two blank lines or 16 spaces in
- * a row, no marks without a character), so what fills the box is text.
+ * One prose field's value: the text in its box (`TaskProseBox`, which keeps
+ * the agent's line breaks and scrolls past a screenful), and what a person
+ * needs to know to read all of it. On systems that hide scrollbars nothing
+ * else says the box scrolls, so a field the box can't show whole says so under
+ * it: when the browser's layout says so, or the text's own estimate does. The
+ * contract keeps a task's padding short (no more than two blank lines or 16
+ * spaces in a row, no marks without a character), so what fills the box is
+ * text.
  */
 function TaskProse({ value, testId }: { value: { text: string; truncated: boolean }; testId: string }) {
   const box = useRef<HTMLDivElement>(null);
   const overflows = useOverflows(box, value.text);
   return (
     <>
-      <div ref={box} data-testid={testId} className={PROSE}>
-        {value.text}
-      </div>
+      <CustomSection reason="No package block bounds a run of prose and leaves its overflow note to the caller.">
+        <TaskProseBox boxRef={box} testId={testId}>
+          {value.text}
+        </TaskProseBox>
+      </CustomSection>
       {(overflows || estimatedTallerThanBox(value.text)) && <Text role="meta">{DECISION_TASK_SCROLL_NOTE}</Text>}
       {value.truncated && <Text role="meta">{DECISION_TASK_TRUNCATED}</Text>}
     </>
   );
 }
 
-export function DecisionTaskBlock({
-  task,
-  agentName,
-  className,
-}: {
-  task: DecisionTask;
-  agentName: string;
-  className?: string;
-}) {
+export function DecisionTaskBlock({ task, agentName }: { task: DecisionTask; agentName: string }) {
   const items: { label: string; value: ReactNode }[] = [];
   // Absent from an older host, or a kind this page has no words for: no row.
   if (task.kind !== null && Object.hasOwn(TASK_KIND_LABELS, task.kind)) {
@@ -169,12 +161,14 @@ export function DecisionTaskBlock({
   }
   if (task.checksIn !== null) items.push({ label: DECISION_TASK_CHECKS_IN_LABEL, value: task.checksIn });
   return (
-    <div data-testid="decision-task" className={className}>
-      <InsetBlock>
-        <Text role="meta">{task.action === 'start' ? DECISION_TASK_HEADING_START : DECISION_TASK_HEADING_CHANGE}</Text>
-        <KeyValueList layout="stacked" items={items} />
-        <Text role="meta">{DECISION_REQUEST_PROVENANCE}</Text>
-      </InsetBlock>
-    </div>
+    <CustomSection reason="No package part carries data attributes: tests find this decision part, and read its status, by them.">
+      <DecisionScope testId="decision-task">
+        <InsetBlock>
+          <Text role="meta">{task.action === 'start' ? DECISION_TASK_HEADING_START : DECISION_TASK_HEADING_CHANGE}</Text>
+          <KeyValueList layout="stacked" items={items} />
+          <Text role="meta">{DECISION_REQUEST_PROVENANCE}</Text>
+        </InsetBlock>
+      </DecisionScope>
+    </CustomSection>
   );
 }

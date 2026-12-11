@@ -305,14 +305,10 @@ export function DecisionRow({
             )}
 
             {/* The brief it writes, in its own fields — agent-authored, server-fenced (TASK-906). */}
-            {d.task && (
-              <DecisionTaskBlock task={d.task} agentName={agent.name} className="mt-3 max-w-[660px]" />
-            )}
+            {d.task && <DecisionTaskBlock task={d.task} agentName={agent.name} />}
 
             {/* The held call itself — agent-authored, server-fenced (TASK-699). */}
-            {d.request && (
-              <DecisionRequestBlock request={d.request} className="mt-3 max-w-[660px]" />
-            )}
+            {d.request && <DecisionRequestBlock request={d.request} />}
 
             {/*
               Where it was held, and what it was checked against while that is

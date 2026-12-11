@@ -666,14 +666,34 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
     }
   });
 
-  // The box shows twelve lines and then scrolls, and on systems that hide
+  it('keeps the agent’s line breaks in a box that scrolls, and cuts or hides none of the brief', () => {
+    for (const ui of both(held)) {
+      const { unmount } = render(ui);
+      for (const id of ['decision-task-instructions', 'decision-task-good-when']) {
+        const box = screen.getByTestId(id);
+        expect(box).toHaveClass('ax-max-h-composer', 'ax-overflow-y-auto');
+        // The words are one paragraph that keeps the agent's line breaks and wraps a long run.
+        expect(box.children).toHaveLength(1);
+        expect(box.firstElementChild).toHaveClass('ax-whitespace-pre-wrap', 'ax-break-words');
+        expect(box.firstElementChild?.textContent).toBe(box.textContent);
+      }
+      expect(hidingParts(screen.getByTestId('decision-task'))).toEqual([]);
+      unmount();
+    }
+  });
+
+  // The box shows up to fourteen lines and then scrolls, and on systems that hide
   // scrollbars nothing else says there is more. A field the box can't show
   // whole says so under it, in both renderers. Two signals, either enough: the
   // browser's own layout (the box's content taller than the box), and an
-  // estimate from the text that errs toward "scroll" for the narrowest box we
-  // lay out (a 360px phone). jsdom has no layout, so these tests pin the
-  // estimate, and mock the layout to pin the other half.
+  // estimate from the text that errs toward "scroll", which is all there is
+  // where nothing is laid out. jsdom has no layout, so these tests pin the
+  // estimate at its edges, counted from the two constants, and mock the layout
+  // to pin the other half.
   describe('says when a field is taller than its box', () => {
+    /** The lines the box shows at most, and the columns a line is taken to hold. */
+    const V = DECISION_TASK_VISIBLE_LINES;
+    const C = DECISION_TASK_LINE_COLUMNS;
     const lines = (n: number, separator = '\n') => Array.from({ length: n }, (_, i) => `Step ${i + 1}.`).join(separator);
     const withFields = (instructions: string, goodWhen: string) =>
       decisionFixture({
@@ -688,13 +708,13 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
     /** CJK ideographs, which take two columns each. Built from code points so the source holds none. */
     const ideographs = (n: number) => Array.from({ length: n }, (_, i) => String.fromCodePoint(0x4e00 + (i % 200))).join('');
 
-    it('pins the box: twelve lines of 28 columns', () => {
-      expect([DECISION_TASK_VISIBLE_LINES, DECISION_TASK_LINE_COLUMNS]).toEqual([12, 28]);
+    it('pins the box: fourteen lines of 28 columns', () => {
+      expect([DECISION_TASK_VISIBLE_LINES, DECISION_TASK_LINE_COLUMNS]).toEqual([14, 28]);
     });
 
     it('under each tall field, as muted text, for line breaks and for one long line', () => {
-      // 13 short lines, and one 2,000-character line with no line break at all.
-      const tall = withFields(lines(13), 'x'.repeat(2000));
+      // One short line more than the box shows, and one 2,000-character line with no line break at all.
+      const tall = withFields(lines(V + 1), 'x'.repeat(2000));
       for (const ui of both(tall)) {
         const { unmount } = render(ui);
         const notes = screen.getAllByText(DECISION_TASK_SCROLL_NOTE);
@@ -703,36 +723,45 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
         expect(screen.getByTestId('decision-task-instructions').nextElementSibling).toBe(notes[0]);
         expect(screen.getByTestId('decision-task-good-when').nextElementSibling).toBe(notes[1]);
         for (const note of notes) expect(note).toHaveClass('ax-text-fg-muted');
+        // However much it holds, the box sets no tabindex of its own: it adds no Tab stop.
+        expect(screen.getByTestId('decision-task-instructions')).not.toHaveAttribute('tabindex');
+        expect(screen.getByTestId('decision-task-good-when')).not.toHaveAttribute('tabindex');
         unmount();
       }
     });
 
     it('counts wrapped lines: a line of 29 columns takes two', () => {
-      const wrapped = withFields(Array(7).fill('y'.repeat(29)).join('\n'), Array(6).fill('y'.repeat(29)).join('\n'));
+      const wrapped = withFields(
+        Array(Math.ceil((V + 1) / 2)).fill('y'.repeat(C + 1)).join('\n'),
+        Array(Math.floor(V / 2)).fill('y'.repeat(C + 1)).join('\n'),
+      );
       for (const text of [queueText(wrapped), cardText(wrapped)]) expect(noteCount(text)).toBe(1);
     });
 
     it('counts a wide character as two columns: CJK fills the box at half the characters', () => {
-      // 200 ideographs are 400 columns, fifteen lines; 200 narrow characters are eight.
-      const cjk = withFields(ideographs(200), 'z'.repeat(200));
+      // 197 ideographs are 394 columns, fifteen lines; 197 narrow characters are eight.
+      const cjk = withFields(ideographs((V * C) / 2 + 1), 'z'.repeat((V * C) / 2 + 1));
       for (const text of [queueText(cjk), cardText(cjk)]) expect(noteCount(text)).toBe(1);
       // The review's case: one line of 700 ideographs.
       const long = withFields(ideographs(700), 'Inbox at zero.');
       for (const text of [queueText(long), cardText(long)]) expect(noteCount(text)).toBe(1);
       // An emoji is wide too.
-      const emoji = withFields(Array.from({ length: 170 }, () => String.fromCodePoint(0x1f600)).join(''), 'Inbox at zero.');
+      const emoji = withFields(
+        Array.from({ length: (V * C) / 2 + 1 }, () => String.fromCodePoint(0x1f600)).join(''),
+        'Inbox at zero.',
+      );
       for (const text of [queueText(emoji), cardText(emoji)]) expect(noteCount(text)).toBe(1);
     });
 
     it('treats CR and CRLF as line breaks too', () => {
-      const cr = withFields(lines(13, '\r'), lines(13, '\r\n'));
+      const cr = withFields(lines(V + 1, '\r'), lines(V + 1, '\r\n'));
       for (const text of [queueText(cr), cardText(cr)]) expect(noteCount(text)).toBe(2);
     });
 
-    it('not for a field that fits: twelve lines, or one line of 336 columns', () => {
-      const fits = withFields(lines(12), 'z'.repeat(12 * 28));
+    it('not for a field that fits: V lines, or one line of V × C columns', () => {
+      const fits = withFields(lines(V), 'z'.repeat(V * C));
       for (const text of [queueText(fits), cardText(fits)]) expect(noteCount(text)).toBe(0);
-      const justOver = withFields(lines(12), 'z'.repeat(12 * 28 + 1));
+      const justOver = withFields(lines(V), 'z'.repeat(V * C + 1));
       for (const text of [queueText(justOver), cardText(justOver)]) expect(noteCount(text)).toBe(1);
       for (const text of [queueText(held), cardText(held)]) expect(noteCount(text)).toBe(0);
     });
@@ -768,8 +797,8 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
       const short = withFields('Keep the queue empty.', 'Inbox at zero.');
 
       it('a short text whose box overflows says so: the layout is enough', () => {
-        layout.scroll = 300;
-        layout.client = 256;
+        layout.scroll = 400;
+        layout.client = 320;
         for (const text of [queueText(short), cardText(short)]) expect(noteCount(text)).toBe(2);
       });
 
@@ -787,8 +816,8 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
         const { container, unmount } = render(both(short)[1]!);
         expect(noteCount(container.textContent ?? '')).toBe(0);
         expect(resized.length).toBeGreaterThan(0);
-        layout.scroll = 300;
-        layout.client = 256;
+        layout.scroll = 400;
+        layout.client = 320;
         act(() => {
           for (const callback of resized) callback();
         });
@@ -800,12 +829,12 @@ describe('TASK-906 — both renderers show a proposed task as text', () => {
 
       it('without ResizeObserver it still measures once, and the estimate still decides', () => {
         vi.stubGlobal('ResizeObserver', undefined);
-        layout.scroll = 300;
-        layout.client = 256;
+        layout.scroll = 400;
+        layout.client = 320;
         for (const text of [queueText(short), cardText(short)]) expect(noteCount(text)).toBe(2);
         layout.scroll = 0;
         layout.client = 0;
-        const tall = withFields(lines(13), 'Inbox at zero.');
+        const tall = withFields(lines(V + 1), 'Inbox at zero.');
         for (const text of [queueText(tall), cardText(tall)]) expect(noteCount(text)).toBe(1);
       });
     });
