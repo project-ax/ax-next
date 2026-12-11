@@ -622,8 +622,9 @@ export function AgentConversation({
           It behaves as the composer's Stop does. While a stop is on its way it
           goes busy: still named "Stop", `aria-busy`, a second press ignored.
           Not disabled, which would drop a keyboard user's focus to <body>.
-          When the turn ends the button goes, and focus moves to New chat, or
-          to the note when there is none (TASK-1093, above).
+          The button goes when the turn ends. If the reader pressed it and is
+          still on it, focus moves to New chat, or to the note when there is
+          none (TASK-1093, above).
         */
         <CustomSection reason="No package part is a note that code can focus: the read-only note sits in the composer's slot, and focus lands on it after Stop when there is no New chat.">
           <NoteBox focusable noteRef={noteRef}>

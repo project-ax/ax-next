@@ -5,10 +5,10 @@
  * The "you stopped this reply" line sits at the foot of the thread (TASK-688). Both are notes about the conversation,
  * so they say so to assistive tech, and neither is news that interrupts.
  *
- * The read-only note is `focusable`. Stop rides in it while a reply runs, and when the turn ends the Stop button goes.
- * Focus then lands on New chat, or on the note itself when there is no New chat (TASK-1093). So code can focus the
- * note, Tab never stops on it, and keyboard focus draws the package's outline ring around it, so a sighted keyboard
- * user sees where they landed. The stopped line is never a focus target.
+ * The read-only note is `focusable`. Stop rides in it while a reply runs, and the button goes when the turn ends. If
+ * the reader pressed it and is still on it, focus lands on New chat, or on the note itself when there is no New chat
+ * (TASK-1093). So code can focus the note, Tab never stops on it, and keyboard focus draws the package's outline ring
+ * around it, so a sighted keyboard user sees where they landed. The stopped line is never a focus target.
  *
  * No package part takes `role="note"`. It draws nothing else: no frame, no spacing.
  */
