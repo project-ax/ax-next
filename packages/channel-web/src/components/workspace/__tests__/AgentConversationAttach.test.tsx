@@ -158,6 +158,15 @@ const threadFor = (decisionId: string) => [
   { kind: 'approval', id: `m-${decisionId}`, decisionId } as const,
 ];
 
+/** The nearest box holding every one of `els`: for chips, the row they sit side by side in. */
+function nearestBoxHolding(els: readonly Element[]): Element {
+  for (let box = els[0]?.parentElement ?? null; box !== null; box = box.parentElement) {
+    const candidate = box;
+    if (els.every((el) => candidate.contains(el))) return candidate;
+  }
+  throw new Error('no box holds them all');
+}
+
 beforeEach(() => {
   upload.mockReset();
 });
@@ -317,5 +326,27 @@ describe('AgentConversation — attaching a file', () => {
     expect(line).toHaveLength(1);
     // The chip's last control, so the whole chip comes first.
     expectDocumentOrder([screen.getByRole('button', { name: 'Remove notes.pdf' }), line[0]!, box()]);
+  });
+
+  it('wraps a row of long-named files onto more lines instead of pushing the page sideways', async () => {
+    // Each chip stops at its own width cap, but three side by side are wider than a phone. A flex row that doesn't
+    // wrap keeps them on one line: the row holds the footer at their total width, the page scrolls sideways, and the
+    // last chip's Remove goes off screen with it.
+    upload.mockResolvedValue(uploadedAs('att-1'));
+    renderConversation();
+    const names = ['quarterly-board-pack', 'customer-interview-notes', 'pricing-experiment-results'].map(
+      (stem) => `${stem}-${'final-'.repeat(6)}v2.pdf`,
+    );
+    fireEvent.change(filePicker(), {
+      target: { files: names.map((name) => new File(['x'], name, { type: 'application/pdf' })) },
+    });
+    await waitFor(() => expect(screen.getAllByText('Ready to send')).toHaveLength(3));
+
+    const row = nearestBoxHolding(screen.getAllByRole('button', { name: /^Remove / }));
+    // jsdom lays nothing out, so this reads the class that decides it: the app's or the package's flex wrap.
+    expect(
+      [...row.classList].some((c) => c === 'flex-wrap' || c === 'ax-flex-wrap'),
+      `the chips' row doesn't wrap: ${row.className}`,
+    ).toBe(true);
   });
 });
