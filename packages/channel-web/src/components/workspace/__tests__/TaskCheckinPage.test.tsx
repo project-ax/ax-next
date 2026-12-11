@@ -572,7 +572,7 @@ describe('TaskCheckinPage, the agent’s reading (TASK-956)', () => {
     renderPage();
     const s = await ready();
     const line = within(s).getByText(`Caveman’s reading · ${readingText(READING)}`);
-    expect(line).toHaveClass('text-muted-foreground');
+    expect(line).toHaveClass('ax-text-fg-muted');
     // Right under the update, and above who ran it.
     expect(within(s).getByText(UPDATE).nextElementSibling).toBe(line);
     expect(line.nextElementSibling).toBe(within(s).getByText('Caveman · On its schedule · read-only'));

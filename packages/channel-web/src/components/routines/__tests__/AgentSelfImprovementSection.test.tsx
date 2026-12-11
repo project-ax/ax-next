@@ -146,6 +146,13 @@ describe('AgentSelfImprovementSection', () => {
     ).toBeNull();
   });
 
+  it('titles itself with a Section: "Skill self-improvement" is a heading and its help is the description', () => {
+    seedAgents([]);
+    render(<AgentSelfImprovementSection />);
+    expect(screen.getByRole('heading', { level: 2, name: 'Skill self-improvement' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Skill self-improvement' })).toBeInTheDocument();
+  });
+
   it('shows the empty state when the user has no agents', () => {
     seedAgents([]);
     render(<AgentSelfImprovementSection />);
@@ -188,6 +195,14 @@ describe('AgentSelfImprovementSection', () => {
 });
 
 describe('AgentDefaultControls', () => {
+  it('titles itself with a Section: "Default routines" is a heading with its meta line', async () => {
+    listAgentDefaults.mockResolvedValue([]);
+    render(<AgentDefaultControls agentId="a1" />);
+    expect(screen.getByRole('heading', { level: 2, name: 'Default routines' })).toBeInTheDocument();
+    expect(screen.getByText('Existing routines provided by the workspace.')).toBeInTheDocument();
+    await waitFor(() => expect(listAgentDefaults).toHaveBeenCalled());
+  });
+
   it('a failed read offers Try again, which re-reads the defaults', async () => {
     listAgentDefaults.mockRejectedValueOnce(new Error('nope'));
     listAgentDefaults.mockResolvedValueOnce([

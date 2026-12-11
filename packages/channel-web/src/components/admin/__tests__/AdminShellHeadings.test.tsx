@@ -304,11 +304,12 @@ describe('AdminShell heading outline', () => {
 
     await waitFor(() => expect(headingOutline()[0]).toBe('h1: Routines'));
     // Every Tabs panel stays mounted, so the defaults panel is in the DOM; it is just hidden until its tab opens.
+    // The self-improvement panel is mounted too, and its Section title is an h2 beside the defaults one.
     expect(screen.getByText(SCOPE_MARKER)).not.toBeVisible();
 
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Workspace defaults' }));
     await waitFor(() =>
-      expect(headingOutline()).toEqual(['h1: Routines', 'h2: Default routines']),
+      expect(headingOutline()).toEqual(['h1: Routines', 'h2: Skill self-improvement', 'h2: Default routines']),
     );
     expect(headingOutlineProblems()).toEqual([]);
     expect(screen.getAllByText(SCOPE_MARKER)).toHaveLength(1);

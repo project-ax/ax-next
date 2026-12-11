@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { putUserLimits, type UsageUser } from '@/lib/usage-admin';
 import { failureMessage, personLabel } from '@/lib/usage-copy';
-import { Form, FormActions, Grid, Notice, Text, TextField } from '@project-ax/ui';
+import { Form, FormActions, Grid, Notice, Section, Text, TextField } from '@project-ax/ui';
 
 export function UsageOverrideEditor({
   user,
@@ -41,8 +41,8 @@ export function UsageOverrideEditor({
     }
   };
   return (
+    <Section title={`Limits for ${personLabel(user)}`}>
     <Form onSubmit={() => void save()} noValidate>
-      <Text role="body-strong">Limits for {personLabel(user)}</Text>
       <Grid columns={{ base: 1, md: 2 }}>
         <TextField
           id={`daily-${user.userId}`}
@@ -83,5 +83,6 @@ export function UsageOverrideEditor({
         onCancel={onCancel}
       />
     </Form>
+    </Section>
   );
 }

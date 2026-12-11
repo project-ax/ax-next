@@ -2079,6 +2079,16 @@ describe('TaskPage: finishing a task (TASK-950)', () => {
 
   const after = (a: Node, b: Node) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING;
 
+  it('under a claim, the missed check-in line sits in the latest update: its hidden heading is h3 under the h2 "Latest update"', async () => {
+    taskMock.mockResolvedValue(
+      claimed({ noRecentUpdate: { inARow: 1, reason: 'no-report', at: new Date(2026, 9, 22, 11, 2).toISOString(), autoPaused: false } }),
+    );
+    await renderReady();
+    const latest = latestUpdate();
+    expect(within(latest).getByRole('heading', { level: 2, name: 'Latest update' })).toBeInTheDocument();
+    expect(within(latest).getByRole('heading', { level: 3, name: 'Needs you' })).toHaveClass('ax-sr-only');
+  });
+
   it('a claimed task leads its latest update with the claim, and Mark done is the page’s one primary action', async () => {
     taskMock.mockResolvedValue(claimed());
     await renderReady();
