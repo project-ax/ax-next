@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import { createContext, useContext, useId, useState, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { CLICK_LAYER } from '../internal/click-layer.js';
 import { cx } from '../internal/cx.js';
-import { LANDING_RING } from '../internal/landing.js';
+import { TEXT_LANDING } from '../internal/landing.js';
 import { IconButton } from './IconButton.js';
 
 export type ListDensity = 'comfortable' | 'compact';
@@ -113,10 +113,6 @@ const CONTENT: Record<ListDensity, string> = {
 // containing block is an ancestor of the title.
 const ACTION = cx(CLICK_LAYER, 'ax-truncate ax-no-underline hover:ax-underline after:ax-rounded-md');
 
-// A plain title given titleRef: the package's outline ring. An outline follows the element's corners, so they are
-// rounded a little.
-const LANDING = `ax-rounded-sm ${LANDING_RING}`;
-
 // The row's own controls sit above the stretched layer. Their z-index only competes inside the row: the row box is
 // isolated (its own stacking context), so a sticky header or overlay elsewhere on the page still paints over them.
 const ABOVE = 'ax-relative ax-z-10 ax-flex ax-shrink-0 ax-items-center';
@@ -185,7 +181,7 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
       <span
         ref={titleRef as Ref<HTMLSpanElement> | undefined}
         tabIndex={titleRef ? -1 : undefined}
-        className={cx('ax-block ax-min-w-none ax-break-words ax-text-fg', TITLE_TEXT[density], titleRef && LANDING)}
+        className={cx('ax-block ax-min-w-none ax-break-words ax-text-fg', TITLE_TEXT[density], titleRef && TEXT_LANDING)}
       >
         {title}
       </span>

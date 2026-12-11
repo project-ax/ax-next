@@ -1,6 +1,6 @@
 import type { ReactNode, Ref } from 'react';
 import { cx } from '../internal/cx.js';
-import { LANDING_RING } from '../internal/landing.js';
+import { TEXT_LANDING } from '../internal/landing.js';
 
 export type TextRoleName = 'body' | 'body-strong' | 'meta' | 'caption' | 'code';
 
@@ -55,9 +55,6 @@ const CODE_INLINE = 'ax-break-words';
 // in each sweep. An inline box is as wide as its words, across every line they wrap onto.
 const WORKING = 'motion-safe:ax-text-working motion-safe:ax-animate-working';
 
-// Landing: the package's outline ring. An outline follows the element's corners, so they are rounded a little.
-const LANDING = `ax-rounded-sm ${LANDING_RING}`;
-
 export function Text({ role = 'body', inline, truncate, wrap, id, visuallyHidden, working, landing, ref, children }: TextProps) {
   // Drop the role classes: .ax-m-none comes after .ax-sr-only in ui.css and would cancel its margin:-1px.
   const className = visuallyHidden
@@ -68,7 +65,7 @@ export function Text({ role = 'body', inline, truncate, wrap, id, visuallyHidden
         role === 'code' && (inline ? CODE_INLINE : CODE_BLOCK),
         truncate && 'ax-truncate',
         wrap && WRAP[wrap],
-        landing && LANDING,
+        landing && TEXT_LANDING,
       );
   const words = working && !visuallyHidden ? <span className={WORKING}>{children}</span> : children;
   // Hidden words are never a landing: nobody would see where focus went.
