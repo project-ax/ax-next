@@ -6,7 +6,7 @@ import {
   Link as LinkIcon,
   Terminal,
 } from 'lucide-react';
-import { AsyncState, Card, Fieldset, List, ListRow, Notice, Stack, Switch, Text } from '@project-ax/ui';
+import { AsyncState, Card, Fieldset, Heading, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { ConfirmAction } from '@project-ax/ui';
 import {
@@ -157,15 +157,14 @@ export function ConnectorsTab({
     <>
       {connectors}
       {/* Named by the heading's words; the heading stays, so the legend is for screen readers only. */}
-      <Fieldset legend={`What ${name} can do`} hideLegend>
-        <div>
-          <h3 className="text-[15px] font-semibold">What {name} can do</h3>
-          <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
-            Built-in abilities. Turn off anything {name} doesn't need. Fewer abilities means less that can go wrong.
-          </p>
-        </div>
-        <OtherAbilities agentId={agentId} name={name} />
-      </Fieldset>
+      <Section
+        title={`What ${name} can do`}
+        description={`Built-in abilities. Turn off anything ${name} doesn't need. Fewer abilities means less that can go wrong.`}
+      >
+        <Fieldset legend={`What ${name} can do`} hideLegend>
+          <OtherAbilities agentId={agentId} name={name} />
+        </Fieldset>
+      </Section>
       <p className="mt-3 text-[12px] text-muted-foreground">
         Changes apply to {name} only.{' '}
         <Button
@@ -196,7 +195,7 @@ export function ConnectorsTab({
         </div>
       )}
       <Collapsible className="mt-6">
-        <h3 className="text-[11.5px] font-medium text-muted-foreground">
+        <Heading>
           <CollapsibleTrigger asChild>
             <Button
               type="button"
@@ -215,7 +214,7 @@ export function ConnectorsTab({
               )}
             </Button>
           </CollapsibleTrigger>
-        </h3>
+        </Heading>
         <CollapsibleContent className="pt-2">
           <Grants
             rail={rail}

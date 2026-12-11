@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppWindow, Plus } from 'lucide-react';
 import type { AgentAppsRead, AppLink, LinkCodeResponse } from '@ax/apps-bridge-contract';
-import { AsyncState, Button as AxButton, Card, EmptyState, List, Notice, Stack, Text } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, Card, EmptyState, List, Notice, Section } from '@project-ax/ui';
 import {
   agentAppsErrorCopy,
   agentAppsStale,
@@ -110,6 +110,7 @@ function AppsBody({
   const { canManage, links, approvals } = data;
   const [notice, setNotice] = useState<string | null>(null);
   const [minting, setMinting] = useState(false);
+  const linkedTitle = useRef<HTMLHeadingElement>(null);
   const [minted, setMinted] = useState<LinkCodeResponse | null>(null);
   const [editing, setEditing] = useState<AppGrantEditorTarget | null>(null);
   const [unlinking, setUnlinking] = useState<AppLink | null>(null);
@@ -139,7 +140,7 @@ function AppsBody({
       await write();
       onReread();
       // The row that opened the confirmation leaves with the write; park focus on the section's primary action.
-      focusAfterRemoval('[data-return-focus="agent-apps"] button', '#apps-linked');
+      focusAfterRemoval('[data-return-focus="agent-apps"] button', () => linkedTitle.current);
     } catch (err) {
       refuse(err);
     } finally {
@@ -163,19 +164,19 @@ function AppsBody({
     <div className="flex flex-col gap-6">
       {notice !== null && <Notice tone="danger">{notice}</Notice>}
 
-      <section aria-labelledby="apps-linked" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 id="apps-linked" tabIndex={-1} className="text-[14px] font-semibold">
-            Apps that use this agent
-          </h3>
-          {canManage && (
+      <Section
+        title="Apps that use this agent"
+        titleRef={linkedTitle}
+        action={
+          canManage ? (
             <span data-return-focus="agent-apps">
               <AxButton intent="primary" size="sm" icon={Plus} busy={minting} onClick={() => void linkApp()}>
                 Link an app
               </AxButton>
             </span>
-          )}
-        </div>
+          ) : undefined
+        }
+      >
         {links.length === 0 ? (
           <EmptyState
             title={`No apps use ${agentName} yet.`}
@@ -183,55 +184,50 @@ function AppsBody({
           />
         ) : (
           <Card flush>
-              <List label="Apps that use this agent">
-                {links.map((link) => (
-                  <LinkRow
-                    key={link.appId}
-                    link={link}
-                    canManage={canManage}
-                    busy={busy}
-                    onAdd={() => setEditing({ link, grant: null })}
-                    onEdit={(grant) => setEditing({ link, grant })}
-                    onRemove={(grant) =>
-                      run(`${link.appId}:${grant.connectorId}`, () =>
-                        removeGrant(agentId, link.appId, grant.connectorId),
-                      )
-                    }
-                    onUnlink={() => setUnlinking(link)}
-                  />
-                ))}
-              </List>
+            <List label="Apps that use this agent">
+              {links.map((link) => (
+                <LinkRow
+                  key={link.appId}
+                  link={link}
+                  canManage={canManage}
+                  busy={busy}
+                  onAdd={() => setEditing({ link, grant: null })}
+                  onEdit={(grant) => setEditing({ link, grant })}
+                  onRemove={(grant) =>
+                    run(`${link.appId}:${grant.connectorId}`, () =>
+                      removeGrant(agentId, link.appId, grant.connectorId),
+                    )
+                  }
+                  onUnlink={() => setUnlinking(link)}
+                />
+              ))}
+            </List>
           </Card>
         )}
-      </section>
+      </Section>
 
       {approvals.length > 0 && (
-        <section aria-labelledby="apps-approvals" className="flex flex-col gap-3">
-          <Stack gap="xs">
-            <h3 id="apps-approvals" className="text-[14px] font-semibold">
-              Apps using this agent&apos;s sign-ins as you
-            </h3>
-            <Text role="meta">
-              You said yes to these. Revoke one and it stops at once.
-            </Text>
-          </Stack>
+        <Section
+          title="Apps using this agent's sign-ins as you"
+          description="You said yes to these. Revoke one and it stops at once."
+        >
           <Card flush>
-              <List label="Apps using this agent's sign-ins as you">
-                {approvals.map((ap) => (
-                  <ApprovalRow
-                    key={`${ap.appId}:${ap.connectorId}`}
-                    approval={ap}
-                    busy={busy.has(`approval:${ap.appId}:${ap.connectorId}`)}
-                    onRevoke={() =>
-                      run(`approval:${ap.appId}:${ap.connectorId}`, () =>
-                        revokeApproval(agentId, ap.appId, ap.connectorId),
-                      )
-                    }
-                  />
-                ))}
-              </List>
+            <List label="Apps using this agent's sign-ins as you">
+              {approvals.map((ap) => (
+                <ApprovalRow
+                  key={`${ap.appId}:${ap.connectorId}`}
+                  approval={ap}
+                  busy={busy.has(`approval:${ap.appId}:${ap.connectorId}`)}
+                  onRevoke={() =>
+                    run(`approval:${ap.appId}:${ap.connectorId}`, () =>
+                      revokeApproval(agentId, ap.appId, ap.connectorId),
+                    )
+                  }
+                />
+              ))}
+            </List>
           </Card>
-        </section>
+        </Section>
       )}
 
       <AppLinkCodeDialog

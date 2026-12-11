@@ -37,12 +37,17 @@ export interface PageHeaderProps {
 // The column's padding is the frame's; the header owns its vertical rhythm and paints the surface so the body scrolls
 // under it when sticky.
 const HEADER = 'ax-flex ax-flex-col ax-gap-sm ax-pt-xl ax-pb-lg ax-bg-surface';
+// Compact: one bar, a rule under it, the vertical padding at `sm`.
+const HEADER_COMPACT = 'ax-flex ax-flex-col ax-gap-sm ax-py-sm ax-bg-surface ax-border-0 ax-border-b ax-border-solid ax-border-line-border';
 const STICKY = 'ax-sticky ax-top-none ax-z-10';
 // Heading's title role on a raw h1: it takes a ref and tabIndex, which Heading doesn't. Focus is programmatic only, so
 // no outline (the caller moves focus here to announce the page, not to start keyboard work from it). `break-anywhere`,
 // not `break-words`: a title that is one long token (a link, an identifier) breaks inside it, so its longest word
 // doesn't set the row's minimum width and push the status off a phone screen.
 const TITLE = cx('ax-m-none ax-min-w-none ax-break-anywhere ax-text-fg focus:ax-outline-none', HEADING_ROLE.title);
+
+// Compact: the title keeps one line and truncates; its full text is in the `title` attribute.
+const TITLE_COMPACT = cx('ax-m-none ax-min-w-none ax-truncate ax-text-fg focus:ax-outline-none', HEADING_ROLE.title);
 
 // The nav trigger, the title and the status. `min-w-none` lets the group shrink to the row's width (a flex item's
 // minimum is otherwise its content's), so the title wraps instead of the page scrolling sideways.
@@ -105,32 +110,46 @@ export function PageHeader({
   titleRef,
   sticky,
   headerRef,
-}: PageHeaderProps & { sticky: boolean; headerRef?: Ref<HTMLElement> | undefined }) {
+  density = 'default',
+}: PageHeaderProps & {
+  sticky: boolean;
+  headerRef?: Ref<HTMLElement> | undefined;
+  /** `compact`: one row, no back row or description, the title on one line. Only WorkspacePage passes it. */
+  density?: 'default' | 'compact' | undefined;
+}) {
   const shell = useContext(ShellContext);
   const controls = actions || primaryAction;
+  const compact = density === 'compact';
   return (
-    <header ref={headerRef} className={cx(HEADER, sticky && STICKY)}>
-      {back ? (
+    <header ref={headerRef} className={cx(compact ? HEADER_COMPACT : HEADER, sticky && STICKY)}>
+      {back && !compact ? (
         <Inline>
           <Back back={back} backRef={backRef} />
         </Inline>
       ) : null}
-      <Inline gap="md" justify="between" wrap>
-        <div className={TITLE_GROUP}>
+      <Inline gap="md" justify="between" wrap={!compact}>
+        <div className={cx(TITLE_GROUP, compact && 'ax-flex-1')}>
           {shell ? <NavTrigger label={navTriggerLabel(shell.navLabel)} /> : null}
-          <h1 ref={titleRef} tabIndex={-1} className={TITLE}>
+          <h1
+            ref={titleRef}
+            tabIndex={-1}
+            title={compact ? title : undefined}
+            className={compact ? TITLE_COMPACT : TITLE}
+          >
             {title}
           </h1>
           {status ? <span className={STATUS}>{status}</span> : null}
         </div>
         {controls ? (
-          <Inline gap="sm" wrap>
-            {actions}
-            {primaryAction}
-          </Inline>
+          <div className={compact ? 'ax-shrink-0' : undefined}>
+            <Inline gap="sm" wrap={!compact}>
+              {actions}
+              {primaryAction}
+            </Inline>
+          </div>
         ) : null}
       </Inline>
-      {description ? <Text role="meta">{description}</Text> : null}
+      {description && !compact ? <Text role="meta">{description}</Text> : null}
       {scope === 'workspace' ? <ScopeMarker /> : null}
     </header>
   );

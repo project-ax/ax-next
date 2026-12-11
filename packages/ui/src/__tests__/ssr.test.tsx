@@ -486,7 +486,7 @@ describe('SSR', () => {
       expect(html).not.toContain('style=');
       const region = html.match(/<div[^>]*role="region"[^>]*>/)?.[0] ?? '';
       expect(region).toContain('aria-label="Conversation with Quill"');
-      expect(region).toContain('tabindex="-1"');
+      expect(region).toContain('tabindex="0"');
       expect(region).toContain('data-thread=""');
       // Nothing the server can't know: no live or busy state on the transcript.
       expect(region).not.toMatch(/aria-(live|busy)/);

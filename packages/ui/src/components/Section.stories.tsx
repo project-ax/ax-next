@@ -36,6 +36,15 @@ export const WithDescriptionAndAction: Story = {
   ),
 };
 
+export const HiddenTitle: Story = {
+  name: 'Hidden title',
+  render: () => (
+    <Section title="Runs" titleHidden>
+      <Text role="body">The heading is for screen readers only; no title row takes up space.</Text>
+    </Section>
+  ),
+};
+
 export const Nested: Story = {
   render: () => (
     <Section title="Agents">

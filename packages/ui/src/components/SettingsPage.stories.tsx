@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { HardDrive, KeyRound, Palette } from 'lucide-react';
+import { Bot, Brain, HardDrive, KeyRound, Palette, Plug, Shield, Sparkles, Users, Wrench } from 'lucide-react';
 import { AppShell } from './AppShell.js';
 import { Button } from './Button.js';
 import { Card } from './Card.js';
@@ -70,6 +70,49 @@ export const ScopedSection: Story = {
         <Section title="Workspace logo" scope="workspace" description="Shown on the sign-in page and in the sidebar.">
           <Card>
             <Button>Upload a logo</Button>
+          </Card>
+        </Section>
+      </SettingsPage>
+    </AppShell>
+  ),
+};
+
+const AGENT_SECTIONS = [
+  { label: 'Model', icon: Bot },
+  { label: 'Instructions', icon: Sparkles },
+  { label: 'Memory', icon: Brain },
+  { label: 'Skills', icon: Wrench },
+  { label: 'Connectors', icon: Plug },
+  { label: 'Sharing', icon: Users },
+  { label: 'Permissions', icon: Shield },
+  { label: 'Storage', icon: HardDrive },
+  { label: 'Advanced', icon: KeyRound },
+];
+
+// The caller passes `nav` only where there is room (lg and up); the column is wide beside it.
+export const WithSectionNav: Story = {
+  name: 'With section nav',
+  render: () => (
+    <AppShell sidebar={sidebar} navLabel="Settings navigation">
+      <SettingsPage
+        title="Quill settings"
+        description="How this agent thinks and what it can reach."
+        nav={
+          <NavSection label="Agent settings sections" hideLabel>
+            {AGENT_SECTIONS.map((s) => (
+              <NavItem key={s.label} label={s.label} icon={s.icon} current={s.label === 'Instructions'} onSelect={() => {}} />
+            ))}
+          </NavSection>
+        }
+      >
+        <Section title="Instructions">
+          <Card>
+            <Text>You are Quill, a careful editor. Keep replies short.</Text>
+          </Card>
+        </Section>
+        <Section title="Memory">
+          <Card>
+            <Text>Quill remembers what you tell it to.</Text>
           </Card>
         </Section>
       </SettingsPage>

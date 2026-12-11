@@ -252,6 +252,19 @@ describe('visuallyHidden', () => {
     expect(el.tagName).toBe('H3');
     expect(el.className).toBe('ax-sr-only');
   });
+
+  it("keeps the author's line breaks with wrap=\"lines\"", () => {
+    render(<Text wrap="lines">{'a\nb'}</Text>);
+    expect(screen.getByText(/a\s+b/).className).toMatch(/ax-whitespace-pre-wrap/);
+    expect(screen.getByText(/a\s+b/).className).toMatch(/ax-break-words/);
+  });
+
+  it('breaks only long tokens with wrap="words"', () => {
+    render(<Text wrap="words">hello</Text>);
+    const cls = screen.getByText('hello').className;
+    expect(cls).toMatch(/ax-break-words/);
+    expect(cls).not.toMatch(/ax-whitespace-pre-wrap/);
+  });
 });
 
 // Text working paints untrusted words with a transparent glyph fill, so its fallbacks are part of its contract. The fill

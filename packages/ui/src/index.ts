@@ -36,7 +36,7 @@ export { Section, type SectionProps } from './components/Section.js';
 export { ListPage, type ListPageProps } from './components/ListPage.js';
 export { SettingsPage, type SettingsPageProps } from './components/SettingsPage.js';
 export { DetailPage, type DetailPageProps } from './components/DetailPage.js';
-export { WorkspacePage, type WorkspacePageProps } from './components/WorkspacePage.js';
+export { WorkspacePage, type WorkspacePageProps, type WorkspaceAside } from './components/WorkspacePage.js';
 export type { PageBack, PageHeaderProps } from './internal/PageHeader.js';
 export { FocusPage, type FocusPageProps } from './components/FocusPage.js';
 export { BasePage, type BasePageProps } from './components/BasePage.js';

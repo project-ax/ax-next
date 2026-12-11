@@ -90,7 +90,7 @@ const ADMIN: AuthUser = { id: 'u-admin', email: 'admin@example.com', name: 'Ada'
 /** Rendered with no signed-in user unless one is given (useUser() → null). */
 function renderTab(user?: AuthUser) {
   const tab = (
-    <AgentSettings agent={detail().agent} section="connectors" onSection={vi.fn()} onBack={vi.fn()} compact startOnList={false} busy={false} instructions={null} memory={null} />
+    <AgentSettings agent={detail().agent} section="connectors" onSection={vi.fn()} onBack={vi.fn()} stacked startOnList={false} busy={false} instructions={null} memory={null} />
   );
   return render(user ? <UserProvider value={user}>{tab}</UserProvider> : tab);
 }
@@ -115,7 +115,7 @@ describe('connector list', () => {
     renderTab();
     expect(await screen.findByText('Linear')).toBeTruthy();
     expect(screen.getByText('Gmail')).toBeTruthy();
-    const heading = screen.getByRole('heading', { level: 1, name: 'Connectors' });
+    const heading = screen.getByRole('heading', { level: 2, name: 'Connectors' });
     expect(heading.textContent).toBe('Connectors');
     expect(screen.getAllByText('Ready to use')).toHaveLength(2);
     // One named list; each row's single primary action (its title) opens the details view.
@@ -608,7 +608,7 @@ describe('empty state', () => {
     expect(screen.getByRole('button', { name: 'Add connector' })).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Add connector' })).toHaveLength(1);
     // No count when there is nothing to count.
-    expect(screen.getByRole('heading', { level: 1, name: 'Connectors' }).textContent).toBe(
+    expect(screen.getByRole('heading', { level: 2, name: 'Connectors' }).textContent).toBe(
       'Connectors',
     );
   });

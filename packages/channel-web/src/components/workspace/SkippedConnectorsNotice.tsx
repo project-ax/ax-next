@@ -6,8 +6,8 @@
  * rest. The reply simply won't use it, so the chat says so, once, above the
  * thread, with the one click that fixes it.
  *
- * NOT a failure, so none of the turn-error strip's register: the default
- * (non-destructive) `Alert`, and `role="note"` rather than shadcn's hard-coded
+ * NOT a failure, so none of the turn-error strip's register: the package
+ * `Notice` at `tone="info"`, which is a polite `role="status"`, never
  * `role="alert"` — nothing went wrong and nothing needs an assertive
  * announcement, the same call `AgentConversation` makes for "you stopped this
  * reply". It never blocks sending; the composer is a sibling this component
@@ -17,7 +17,8 @@
  * list already marks exactly these connectors (`health: 'needs-sign-in'`, the
  * same stored-credentials presence read the host skips on, TASK-795), so this
  * reads that list and the rail and the notice cannot disagree. It is read on
- * mount, whenever `refreshKey` changes (the caller bumps it when a turn ends
+ * mount (by `useSkippedConnectors`, which the caller holds so it knows whether
+ * the notice shows), whenever `refreshKey` changes (the caller bumps it when a turn ends
  * and when the person moves between tabs, so signing in on the Connectors tab
  * clears the notice on the way back), and on an agent switch.
  *
@@ -26,7 +27,7 @@
  * an operator), and a notice that was showing comes down rather than going
  * stale. The Connectors tab is where a read failure is told properly.
  *
- * DISMISSAL is remembered, in this component's state, for the SET of connectors
+ * DISMISSAL is remembered, in `useSkippedConnectors`' state, for the SET of connectors
  * it was dismissed over. A different set — one more connector becoming
  * unsigned, or the same one lapsing again after a sign-in — is news, so the
  * notice returns. Nothing is persisted: reloading the page asks again.
@@ -38,7 +39,7 @@
  * name cannot start a second line, reorder the text, or push the buttons off
  * the strip.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Notice } from '@project-ax/ui';
 import { logRequestFailure } from '@/lib/http';
 import { workspaceApi } from '@/lib/workspace-api';
@@ -89,24 +90,26 @@ function setKey(skipped: readonly Skipped[]): string {
     .join('\n');
 }
 
-interface Props {
-  agentId: string;
-  /**
-   * Any value that changes when the answer may have changed. A change refetches.
-   * The caller bumps it when a turn ends and when the person changes tab.
-   */
-  refreshKey: string | number;
-  /** "Open Connectors" — the tab where each of these has Sign in / Add key.
-   *  Left out for someone the agent is only shared with (TASK-1247): they have
-   *  no Connectors to open, so the notice says what is off and stops there. */
-  onOpenConnectors?: (() => void) | undefined;
+/** What the notice says, and how to put it away. `null` when there is nothing to say. */
+export interface SkippedConnectors {
+  sentence: string;
+  dismiss: () => void;
 }
 
-export function SkippedConnectorsNotice({
-  agentId,
-  refreshKey,
-  onOpenConnectors,
-}: Props) {
+/**
+ * The read behind the notice, held by the caller so it knows whether the notice
+ * shows (the agent view leaves its notice band out when nothing in it does).
+ *
+ * `refreshKey`: any value that changes when the answer may have changed. A
+ * change refetches. The caller bumps it when a turn ends and when the person
+ * changes tab. `enabled`: false reads nothing yet (the agent view, until its
+ * agent has loaded).
+ */
+export function useSkippedConnectors(
+  agentId: string,
+  refreshKey: string | number,
+  enabled = true,
+): SkippedConnectors | null {
   const [skipped, setSkipped] = useState<readonly Skipped[]>([]);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
 
@@ -118,6 +121,7 @@ export function SkippedConnectorsNotice({
   }, [agentId]);
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     void (async () => {
       let next: Skipped[] = [];
@@ -142,22 +146,34 @@ export function SkippedConnectorsNotice({
     return () => {
       cancelled = true;
     };
-  }, [agentId, refreshKey]);
+  }, [agentId, refreshKey, enabled]);
 
   const key = useMemo(() => setKey(skipped), [skipped]);
   const sentence = useMemo(() => skippedConnectorsSentence(skipped.map((c) => c.name)), [skipped]);
+  const dismiss = useCallback(() => setDismissedKey(key), [key]);
 
   if (skipped.length === 0 || key === dismissedKey) return null;
+  return { sentence, dismiss };
+}
 
+interface Props {
+  /** From {@link useSkippedConnectors}. `null` draws nothing. */
+  skipped: SkippedConnectors | null;
+  /** "Open Connectors" — the tab where each of these has Sign in / Add key.
+   *  Left out for someone the agent is only shared with (TASK-1247): they have
+   *  no Connectors to open, so the notice says what is off and stops there. */
+  onOpenConnectors?: (() => void) | undefined;
+}
+
+export function SkippedConnectorsNotice({ skipped, onOpenConnectors }: Props) {
+  if (skipped === null) return null;
   return (
-    <div className="px-6 pt-4">
-      <Notice
-        tone="info"
-        {...(onOpenConnectors ? { action: { label: 'Open Connectors', onClick: onOpenConnectors } } : {})}
-        onDismiss={() => setDismissedKey(key)}
-      >
-        {sentence}
-      </Notice>
-    </div>
+    <Notice
+      tone="info"
+      {...(onOpenConnectors ? { action: { label: 'Open Connectors', onClick: onOpenConnectors } } : {})}
+      onDismiss={skipped.dismiss}
+    >
+      {skipped.sentence}
+    </Notice>
   );
 }

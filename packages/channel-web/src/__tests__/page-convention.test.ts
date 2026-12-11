@@ -51,6 +51,10 @@ const RAW_HEADER = /<header[\s>]/g;
 const ALLOWED: Record<string, Array<[string, string]>> = {
   'components/settings/SkillsAppStore.tsx': [['max-w-[640px]', 'the skill editor dialog (S6b)']],
   'components/admin/AuthProvidersTab.tsx': [['sm:max-w-[424px]', 'the provider sheet (S6b)']],
+  'components/workspace/AgentView.tsx': [
+    ['max-w-sm', 'the loading pane\'s centred placeholder measure, not the page width'],
+    ['max-w-[calc(100vw-24px)]', 'the panel drawer\'s width below lg (a Sheet), not the page width'],
+  ],
 };
 
 const MUST_SWEEP = [
@@ -58,6 +62,7 @@ const MUST_SWEEP = [
   'TasksPage', 'SkillsAppStore', 'SitesTab', 'ConnectorsTab', 'AgentForm', 'RoutinesTab', 'TeamList',
   'ProvidersPanel', 'AuthProvidersTab', 'ModelsTab', 'ModelConfigTab', 'SlackTab', 'BrandingTab', 'UsageTab',
   'StorageTab', 'TodayView', 'TaskPage', 'TaskCheckinPage',
+  'AgentView', 'AgentSettings',
 ];
 
 const pageFiles = sources().filter(({ src }) => PAGE_TYPE.test(src));

@@ -702,6 +702,7 @@ export function TaskPage({
           ) : undefined
         }
       >
+        {(detail !== null || note !== null) && (
         <Stack gap="sm">
           {detail !== null && (
             <MetaRow
@@ -726,13 +727,14 @@ export function TaskPage({
               {note}
             </p>
           )}
-          {/* Mounted with the page, before the task arrives. Empty, and taking no room, until a check-in has something to say. */}
-          <p role="status" className="text-[13px] empty:-mt-2">
-            {detail !== null && (
-              <PollLine poll={poll} agentName={detail.agentName} repeat={detail.kind === 'repeat'} />
-            )}
-          </p>
         </Stack>
+        )}
+        {/* Mounted with the page, before the task arrives, and outside the Stack above so the Stack can be absent while loading. Empty, it is out of the layout (sr-only) and takes no room, until a check-in has something to say. */}
+        <p role="status" className="text-[13px] empty:sr-only">
+          {detail !== null && (
+            <PollLine poll={poll} agentName={detail.agentName} repeat={detail.kind === 'repeat'} />
+          )}
+        </p>
         <Stack gap="lg">
           {state.kind === 'loading' && (
             <AsyncState status="loading" skeleton="block" loadingLabel="Loading task" />
@@ -1706,8 +1708,7 @@ function AboutList({
       Edit task
     </Button>
   );
-  const text = 'whitespace-pre-wrap break-words text-[13px] leading-relaxed';
-  const settingsLink = routeLinkProps({ kind: 'agent-settings', id: agentId, section: 'routines' }, onNavigate);
+  const settingsLink = linkOf(routeLinkProps({ kind: 'agent-settings', id: agentId, section: 'routines' }, onNavigate));
   return (
     <Section title="About this task" titleHidden>
       <Card flush>
@@ -1721,7 +1722,7 @@ function AboutList({
                   content: (
                     <>
                       <Text role="meta">Going well when</Text>
-                      <p className={text}>{brief.goodWhen}</p>
+                      <Text wrap="lines">{brief.goodWhen}</Text>
                     </>
                   ),
                 }}
@@ -1744,9 +1745,9 @@ function AboutList({
             leading={<FileText aria-hidden="true" width={16} height={16} />}
             expandable={{
               content: (
-                <p className={cn(text, brief.promptBody === null && 'text-muted-foreground')}>
+                <Text role={brief.promptBody === null ? 'meta' : 'body'} wrap="lines">
                   {brief.promptBody ?? 'No instructions saved.'}
-                </p>
+                </Text>
               ),
             }}
           />
@@ -1821,7 +1822,7 @@ function AboutList({
             title={`What ${agentName} can do without asking`}
             leading={<ShieldCheck aria-hidden="true" width={16} height={16} />}
             href={settingsLink.href}
-            onNavigate={settingsLink.onClick}
+            onNavigate={settingsLink.onNavigate}
           />
         </List>
       </Card>

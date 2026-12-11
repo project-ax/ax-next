@@ -445,3 +445,58 @@ describe('the agent pane below md', () => {
     ).toBeNull();
   });
 });
+
+/*
+  Agent settings on a phone draws its own page (with its own menu button) and keeps the conversation mounted but
+  hidden, so two menu buttons are mounted and only one is visible. Radix keeps ONE trigger ref per drawer, and each
+  mounted trigger writes it. Closing the drawer with Escape returns focus to that ref, which must be the visible
+  button: focus on a hidden one is focus nobody can see (in a browser it falls to <body>).
+*/
+describe('agent settings below md', () => {
+  it('returns focus to the visible menu button when Escape closes the drawer', async () => {
+    setViewport(true);
+    render(
+      <UserProvider value={user}>
+        <AppShell compact navLabel="Navigation" sidebar={<span>nav</span>}>
+          <AgentView
+            agentId="a-quill"
+            tab="chat"
+            onTab={() => {}}
+            settingsSection="model"
+            onSettingsSection={() => {}}
+            decisions={[]}
+            threadGrants={[]}
+            onGrantResolved={() => {}}
+            onGranted={async () => true}
+            onApprove={async () => {}}
+            onDismiss={async () => {}}
+            onUndo={async () => {}}
+            busyIds={new Set<string>()}
+            notices={new Map<string, string>()}
+            decisionsError={null}
+            onDecisionRaised={() => {}}
+            onBack={() => {}}
+            version={0}
+            pendingReply={null}
+            onPendingReplyConsumed={() => {}}
+            onChanged={async () => {}}
+          />
+        </AppShell>
+      </UserProvider>,
+    );
+    expect(await screen.findByRole('heading', { level: 1, name: 'Quill settings' })).toBeTruthy();
+    // Both pages drew a menu button; only the settings page's is visible.
+    const all = [...document.querySelectorAll<HTMLElement>(`[${NAV_TRIGGER_ATTR}]`)];
+    expect(all).toHaveLength(2);
+    const visible = screen.getByRole('button', { name: 'Open navigation' });
+    expect(all.filter((b) => b.closest('[hidden]') === null)).toEqual([visible]);
+
+    visible.focus();
+    fireEvent.click(visible);
+    const drawer = await screen.findByRole('dialog', { name: 'Navigation' });
+    fireEvent.keyDown(drawer, { key: 'Escape' });
+    await waitFor(() => expect(drawer.isConnected).toBe(false));
+
+    expect(document.activeElement).toBe(visible);
+  });
+});

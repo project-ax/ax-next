@@ -9,24 +9,28 @@
  *
  * It is drawn BY the mounted `AgentView`, in place of the conversation and the
  * rail — never as a sibling route that would unmount it. That is what lets
- * "Back to chat" land on the very conversation that was open, with a reply
+ * "Back to {agent}" land on the very conversation that was open, with a reply
  * still streaming into it if one was.
  *
- * Two shapes, one component:
+ * One `SettingsPage` tree in every mode, so an unsaved edit survives a resize:
  *
- *   - desktop: a back button and breadcrumb, a 200px section nav on the left,
- *     and one section in a column no wider than 720px (the admin two-pane
- *     pattern, built from the same `NavItem`);
- *   - below `md`: the list of sections first, a tap drills in, and
+ *   - from `lg`: the section menu (`NavSection`) beside one section;
+ *   - below `lg` (`stacked`): the list of sections first, a tap drills in, and
  *     "Settings" comes back out. Every target is 44px tall.
+ *
+ * The h1 is "{agent} settings" in both; the open section is its `Section` h2.
+ *
+ * Stacked, the drill swaps the clicked control out of the document, so focus
+ * would fall to `<body>`. The person's own drill-in moves it to the section's
+ * h2, and drilling out to the row of the section just left (the h1 if that row
+ * is somehow missing). Opening the page, or a deep link, moves nothing.
  *
  * Skills and Routines use the existing services, scoped to this agent.
  * Model selection remains a workspace-default empty state.
  */
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AppWindow,
-  ArrowLeft,
   Brain,
   Clock,
   Cpu,
@@ -37,15 +41,7 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react';
-import { Card, EmptyState, List, ListRow, NavItem, NavSection } from '@project-ax/ui';
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from '@/components/ui/breadcrumb';
-import { Button } from '@/components/ui/button';
+import { Card, EmptyState, List, ListRow, NavItem, NavSection, Section, SettingsPage } from '@project-ax/ui';
 import { useUser } from '@/lib/user-context';
 import { SkillsAppStore } from '@/components/settings/SkillsAppStore';
 import { RoutinesTab } from '@/components/routines/RoutinesTab';
@@ -139,9 +135,9 @@ export interface AgentSettingsProps {
   onSection: (section: AgentSettingsSection) => void;
   /** Back to this agent's chat — the conversation that was open stays open. */
   onBack: () => void;
-  /** Below `md`: the section list first, then one section at a time. */
-  compact: boolean;
-  /** Generic Settings entry opens the phone index; direct section links drill in. */
+  /** Below `lg`: the section list first, then one section at a time. From `lg`, the menu sits beside the section. */
+  stacked: boolean;
+  /** Generic Settings entry opens the stacked index; direct section links drill in. */
   startOnList?: boolean;
   /** A turn is streaming or settling — the connectors read re-reads on its edges. */
   busy: boolean;
@@ -152,132 +148,96 @@ export interface AgentSettingsProps {
 }
 
 export function AgentSettings(props: AgentSettingsProps) {
-  const { agent, section, onSection, onBack, compact } = props;
+  const { agent, section, onSection, onBack, stacked } = props;
   // A URL names a section on reload/auth return. Only a generic Settings
-  // entry asks for the phone index first; its local back button returns there.
+  // entry asks for the stacked index first; its local back button returns there.
   const [drilled, setDrilled] = useState(!props.startOnList);
+  // With the menu beside it, a section is always open. Count that as drilled,
+  // so a resize below `lg` keeps the section (and an unsaved edit in it)
+  // instead of swapping it for the list.
+  if (!stacked && !drilled) setDrilled(true);
   const copy = SETTINGS_SECTIONS[section];
   const subtitle = `These only change ${agent.name}. Connectors your whole team shares live in Admin.`;
+  const showList = stacked && !drilled;
 
-  if (compact && !drilled) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-background">
-        <div className="flex h-14 shrink-0 items-center px-2">
-          <Button variant="ghost" onClick={onBack} className="min-h-11 gap-2 px-2">
-            <ArrowLeft data-icon="inline-start" aria-hidden="true" />
-            Chat
-          </Button>
-        </div>
-        <div className="px-4 pb-6">
-          <h1 className="font-brand text-[22px] font-semibold">{agent.name} settings</h1>
-          <p className="mt-1 text-[13.5px] text-muted-foreground">{subtitle}</p>
-          <Card flush>
-            <List label="Settings sections">
-              {AGENT_SETTINGS_SECTIONS.map((id) => {
-                const { label, Icon, summary } = SETTINGS_SECTIONS[id];
-                return (
-                  <ListRow
-                    key={id}
-                    title={label}
-                    description={summary(agent.name)}
-                    leading={<Icon aria-hidden="true" width={18} height={18} />}
-                    onOpen={() => {
-                      onSection(id);
-                      setDrilled(true);
-                    }}
-                  />
-                );
-              })}
-            </List>
-          </Card>
-        </div>
-      </div>
-    );
-  }
+  // Set only by the person's drill-in or drill-out, never on mount, so a deep link or a fresh open keeps focus where
+  // it is. The effect runs after the commit that mounted the target, on a page that is on screen.
+  const pendingFocus = useRef<'section' | 'list' | null>(null);
+  const sectionTitleRef = useRef<HTMLHeadingElement>(null);
+  const leftRowRef = useRef<HTMLElement>(null);
+  const pageTitleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const target = pendingFocus.current;
+    if (target === null) return;
+    pendingFocus.current = null;
+    if (target === 'section') sectionTitleRef.current?.focus();
+    else (leftRowRef.current ?? pageTitleRef.current)?.focus();
+  });
 
-  if (compact) {
-    const description = copy.description(agent.name);
-    return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-background">
-        <div className="flex h-14 shrink-0 items-center px-2">
-          <Button variant="ghost" onClick={() => setDrilled(false)} className="min-h-11 gap-2 px-2">
-            <ArrowLeft data-icon="inline-start" aria-hidden="true" />
-            Settings
-          </Button>
-        </div>
-        <div className="px-4 pb-6">
-          <h1 className="font-brand text-[22px] font-semibold">{copy.label}</h1>
-          {description !== null && (
-            <p className="mt-1 text-[13.5px] text-muted-foreground">{description}</p>
-          )}
-          <div className="mt-5">
-            <SectionBody {...props} />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const description = copy.description(agent.name);
+  // One tree in every mode: only `nav`, `back` and the body's one child change.
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-background">
-      <div className="w-full px-6 pb-10 pt-4">
-        <div className="flex flex-wrap items-center gap-4">
-          <Button variant="ghost" size="sm" onClick={onBack} className="gap-1.5 px-2">
-            <ArrowLeft data-icon="inline-start" aria-hidden="true" />
-            Back to chat
-          </Button>
-          <Breadcrumb>
-            <BreadcrumbList className="text-[12.5px]">
-              <BreadcrumbItem>
-                <span className="max-w-[24ch] truncate" title={agent.name}>
-                  {agent.name}
-                </span>
-              </BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>Settings</BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbPage>{copy.label}</BreadcrumbPage>
-              </BreadcrumbItem>
-            </BreadcrumbList>
-          </Breadcrumb>
-        </div>
-        <div className="mt-6 px-2">
-          <h1 className="font-brand text-[24px] font-semibold">{agent.name} settings</h1>
-          <p className="mt-1 text-[13.5px] text-muted-foreground">{subtitle}</p>
-        </div>
-        <div className="mt-6 flex flex-col gap-6 lg:flex-row lg:gap-8">
-          <div className="w-full shrink-0 lg:w-[200px]">
-            <NavSection label="Settings sections" hideLabel>
-              {AGENT_SETTINGS_SECTIONS.map((id) => {
-                const { label, Icon } = SETTINGS_SECTIONS[id];
-                return (
-                  <NavItem
-                    key={id}
-                    icon={Icon}
-                    label={label}
-                    current={id === section}
-                    onSelect={() => onSection(id)}
-                  />
-                );
-              })}
-            </NavSection>
-          </div>
-          <section aria-labelledby="agent-settings-section" className="min-w-0 max-w-[720px] flex-1">
-            <h2 id="agent-settings-section" className="text-[15px] font-semibold">
-              {copy.label}
-            </h2>
-            {description !== null && (
-              <p className="mt-0.5 text-[12.5px] text-muted-foreground">{description}</p>
-            )}
-            <div className="mt-4">
-              <SectionBody {...props} />
-            </div>
-          </section>
-        </div>
-      </div>
-    </div>
+    <SettingsPage
+      title={`${agent.name} settings`}
+      description={subtitle}
+      titleRef={pageTitleRef}
+      back={
+        stacked && drilled
+          ? {
+              label: 'Settings',
+              onBack: () => {
+                pendingFocus.current = 'list';
+                setDrilled(false);
+              },
+            }
+          : { label: agent.name, onBack }
+      }
+      nav={
+        stacked ? undefined : (
+          <NavSection label="Settings sections" hideLabel>
+            {AGENT_SETTINGS_SECTIONS.map((id) => {
+              const { label, Icon } = SETTINGS_SECTIONS[id];
+              return (
+                <NavItem
+                  key={id}
+                  icon={Icon}
+                  label={label}
+                  current={id === section}
+                  onSelect={() => onSection(id)}
+                />
+              );
+            })}
+          </NavSection>
+        )
+      }
+    >
+      {showList ? (
+        <Card flush>
+          <List label="Settings sections">
+            {AGENT_SETTINGS_SECTIONS.map((id) => {
+              const { label, Icon, summary } = SETTINGS_SECTIONS[id];
+              return (
+                <ListRow
+                  key={id}
+                  title={label}
+                  description={summary(agent.name)}
+                  leading={<Icon aria-hidden="true" width={18} height={18} />}
+                  {...(id === section ? { titleRef: leftRowRef } : {})}
+                  onOpen={() => {
+                    pendingFocus.current = 'section';
+                    onSection(id);
+                    setDrilled(true);
+                  }}
+                />
+              );
+            })}
+          </List>
+        </Card>
+      ) : (
+        <Section title={copy.label} description={copy.description(agent.name) ?? undefined} titleRef={sectionTitleRef}>
+          <SectionBody {...props} />
+        </Section>
+      )}
+    </SettingsPage>
   );
 }
 

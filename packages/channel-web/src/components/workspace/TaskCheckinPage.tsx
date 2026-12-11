@@ -33,7 +33,7 @@
  * browser fetch, and it leaves file links out of prose.
  */
 import { useLayoutEffect, useState } from 'react';
-import { AsyncState, Notice, Section, Stack, StatusMark, Text, WorkspacePage } from '@project-ax/ui';
+import { AsyncState, Inline, Notice, Section, Stack, StatusMark, Text, WorkspacePage } from '@project-ax/ui';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { momentWords } from '@/lib/moment-words';
 import { readNoticeTone } from '@/lib/read-register';
@@ -240,33 +240,31 @@ function CheckinSummary({ page }: { page: TaskCheckin }) {
       <Stack gap="xs">
         {report !== null ? (
           <>
-            <p className="flex items-center gap-2 text-[12.5px] font-medium">
+            <Inline gap="sm">
               <StatusMark tone={STATE_TONE[report.status]} />
-              <span>{TASK_GROUP_LABELS[report.status]}</span>
-            </p>
-            <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed">
-              {updateText(checkIn)}
-            </p>
+              <Text role="body-strong" inline>{TASK_GROUP_LABELS[report.status]}</Text>
+            </Inline>
+            <Text wrap="lines">{updateText(checkIn)}</Text>
             {report.reading !== null && (
-              <p className="break-words text-[13px] text-muted-foreground">
+              <Text role="meta" wrap="words">
                 {`${page.agentName}’s reading · ${readingText(report.reading)}`}
-              </p>
+              </Text>
             )}
           </>
         ) : (
-          <p className="flex items-center gap-2 text-[13px] leading-relaxed">
+          <Inline gap="sm" align="start">
             <StatusMark tone="neutral" />
-            <span className="min-w-0 whitespace-pre-wrap break-words">{updateText(checkIn)}</span>
-          </p>
+            <Text wrap="lines">{updateText(checkIn)}</Text>
+          </Inline>
         )}
         {checkIn.status === 'error' && (
-          <p className="whitespace-pre-wrap break-words text-[12px] text-muted-foreground">
+          <Text role="caption" wrap="lines">
             {checkIn.error === null ? NO_REASON : runFailureText(checkIn.error)}
-          </p>
+          </Text>
         )}
-        <p className="break-words text-[12px] text-muted-foreground">
+        <Text role="caption" wrap="words">
           {`${page.agentName} · ${RUN_SOURCE_WORDS[page.triggerSource]} · read-only`}
-        </p>
+        </Text>
       </Stack>
     </Section>
   );

@@ -53,7 +53,7 @@ function detail(): AgentDetail {
 
 function renderTab() {
   return render(
-    <AgentSettings agent={detail().agent} section="connectors" onSection={vi.fn()} onBack={vi.fn()} compact startOnList={false} busy={false} instructions={null} memory={null} />,
+    <AgentSettings agent={detail().agent} section="connectors" onSection={vi.fn()} onBack={vi.fn()} stacked startOnList={false} busy={false} instructions={null} memory={null} />,
   );
 }
 
@@ -70,7 +70,9 @@ describe('Connectors tab shell', () => {
   it('shows Connectors in settings, with visible guidance and built-in abilities', async () => {
     renderTab();
     expect(screen.queryByRole('tab', { name: 'Connectors' })).toBeNull();
-    expect(screen.getByRole('heading', { level: 1, name: 'Connectors' })).not.toHaveClass('sr-only');
+    // Decision 1 (S5b-2b): the stacked h1 is "{agent} settings"; the section is its h2.
+    expect(screen.getByRole('heading', { level: 1, name: 'Quill settings' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'Connectors' })).not.toHaveClass('sr-only');
     expect(await screen.findByText('Tools Quill can work in for you. Open one to choose which actions it can take on its own.')).not.toHaveClass('sr-only');
     expect(screen.getByText("Built-in abilities. Turn off anything Quill doesn't need. Fewer abilities means less that can go wrong.")).toBeVisible();
     await sw('Web search');
@@ -81,7 +83,7 @@ describe('Connectors tab shell', () => {
     await sw('Web search');
     expect(await screen.findByText(/No connectors yet/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Add connector' })).toBeTruthy();
-    const connectors = screen.getByRole('heading', { level: 1, name: 'Connectors' });
+    const connectors = screen.getByRole('heading', { level: 2, name: 'Connectors' });
     const abilities = screen.getByRole('heading', { name: 'What Quill can do' });
     expect(
       connectors.compareDocumentPosition(abilities) & Node.DOCUMENT_POSITION_FOLLOWING,

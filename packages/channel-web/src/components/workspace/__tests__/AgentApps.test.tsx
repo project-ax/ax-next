@@ -446,6 +446,20 @@ describe('AgentApps', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Link an app' })), { timeout: 3000 });
   });
 
+  it('when the re-read leaves no "Link an app" button, removing the last app parks focus on the "Apps that use this agent" heading', async () => {
+    api.unlinkApp.mockResolvedValue(undefined);
+    await renderApps();
+    // The re-read answers with the app gone and the person no longer managing the agent: no primary action to land on.
+    api.fetchAgentApps.mockResolvedValue(read({ links: [], canManage: false }));
+    fireEvent.click(screen.getByRole('button', { name: 'Unlink Sprint board' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Unlink' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Unlink Sprint board' })).toBeNull(), { timeout: 3000 });
+    await waitFor(
+      () => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Apps that use this agent' })),
+      { timeout: 3000 },
+    );
+  });
+
   it("shows only the person's own approvals, each with Revoke", async () => {
     api.revokeApproval.mockResolvedValue(undefined);
     await renderApps(

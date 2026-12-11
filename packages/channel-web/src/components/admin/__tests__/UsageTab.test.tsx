@@ -396,6 +396,16 @@ describe('UsageTab — who used what', () => {
   });
 });
 
+describe('UsageTab — a person’s limits editor in its host', () => {
+  it('"Limits for {person}" is an h3 under the Usage tab’s h2 "Last 24 hours"', async () => {
+    await renderLoaded();
+    openUsageDetails('jo@example.co');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit limits for jo@example.co' }));
+    expect(await screen.findByRole('heading', { level: 3, name: 'Limits for jo@example.co' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Last 24 hours' })).toBeInTheDocument();
+  });
+});
+
 describe('UsageTab — the two limits', () => {
   const dailyLabel = 'Daily spend limit per person (USD)';
   const turnsLabel = 'Messages per person per hour';

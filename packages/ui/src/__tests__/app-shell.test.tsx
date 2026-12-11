@@ -116,6 +116,33 @@ describe('AppShell', () => {
     }
   });
 
+  // A page can keep another page mounted but hidden (a draft survives), each with its own trigger. Radix keeps one
+  // trigger ref and the last trigger to attach wins, here the hidden one; closing must still land on the visible one.
+  it.each(['Escape', 'Close'] as const)('%s returns focus to the visible trigger when a hidden page has one too', async (close) => {
+    render(
+      <Shell compact>
+        <div>
+          <NavTrigger label="Open navigation" />
+        </div>
+        <div hidden>
+          <NavTrigger label="Open navigation" />
+        </div>
+      </Shell>,
+    );
+    const all = [...document.querySelectorAll<HTMLElement>('[data-nav-trigger]')];
+    expect(all).toHaveLength(2);
+    const visible = trigger();
+    expect(visible).toBe(all[0]);
+    act(() => visible.focus());
+    fireEvent.click(visible);
+    const dialog = screen.getByRole('dialog', { name: 'Navigation' });
+    await waitFor(() => expect(document.activeElement).toBe(dialog));
+    if (close === 'Escape') fireEvent.keyDown(dialog, { key: 'Escape' });
+    else fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(visible);
+  });
+
   it('a press on the scrim closes the drawer', async () => {
     const onNavOpenChange = vi.fn();
     render(<Shell compact navOpen onNavOpenChange={onNavOpenChange} />);

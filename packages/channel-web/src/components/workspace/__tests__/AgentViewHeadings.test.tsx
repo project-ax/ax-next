@@ -180,7 +180,7 @@ describe('AgentView heading outline', () => {
     renderView({ settingsSection: 'connectors', onSettingsSection: vi.fn() });
     await screen.findByText('Granted by you');
 
-    const page = screen.getByRole('heading', { level: 1, name: 'Quill settings' }).closest('div.overflow-y-auto')!;
+    const page = screen.getByRole('heading', { level: 1, name: 'Quill settings' }).closest<HTMLElement>('.ax-overflow-y-auto')!;
     // The conversation stays mounted and hidden to preserve its composer.
     // Its headings are outside this page and outside the accessible tree.
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
@@ -231,6 +231,52 @@ describe('AgentView heading outline', () => {
     // its own board-read failure. The exit stays a button, not a heading.
     expect(h1s[0]?.textContent).toMatch(/We could not load this agent/);
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
+  /*
+    The page is the message: its title is the sentence, and its one exit sits
+    in the body. No notice box around the h1.
+  */
+  it.each([
+    [500, 'Try again', 'Back to agents'],
+    [404, 'Back to agents', 'Try again'],
+  ] as const)('a %s gives the load-error page the h1 and one exit, "%s"', async (status, exit, absent) => {
+    agentMock.mockRejectedValue(new WorkspaceApiError('/agents/a-quill', status));
+    renderView();
+
+    const h1 = await screen.findByRole('heading', { level: 1 });
+    expect(h1.closest('[role="alert"], [role="status"]')).toBeNull();
+    expect(screen.getByRole('button', { name: exit })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: absent })).toBeNull();
+  });
+
+  /*
+    The load-error page has no live region (the sentence would be said twice),
+    so its title takes focus: a screen reader hears that the agent did not load.
+    Once per failure: a re-render leaves focus where the reader put it, and a
+    retry that fails again moves it back to say so again.
+  */
+  it('moves focus to the load-error title once per failure', async () => {
+    agentMock.mockRejectedValue(new WorkspaceApiError('/agents/a-quill', 500));
+    const props: ComponentProps<typeof AgentView> = {
+      agentId: 'a-quill', tab: 'chat', onTab: vi.fn(), decisions: [], threadGrants: [],
+      onGrantResolved: vi.fn(), onGranted: vi.fn(async () => true), onApprove: vi.fn(),
+      onDismiss: vi.fn(), onUndo: vi.fn(), onBack: vi.fn(), decisionsError: null,
+      version: 0, onChanged: vi.fn(),
+    };
+    const view = render(<AgentView {...props} />);
+
+    const h1 = await screen.findByRole('heading', { level: 1, name: /We could not load this agent/ });
+    await waitFor(() => expect(document.activeElement).toBe(h1));
+
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    retry.focus();
+    view.rerender(<AgentView {...props} />);
+    expect(document.activeElement).toBe(retry);
+
+    fireEvent.click(retry);
+    await waitFor(() => expect(agentMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(document.activeElement).toBe(h1));
   });
 
   /*
