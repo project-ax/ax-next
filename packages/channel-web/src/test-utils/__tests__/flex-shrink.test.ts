@@ -36,6 +36,16 @@ describe('the flex-shrink guard', () => {
     for (const el of [a, b, c, d]) expect(rowItemsThatWontShrink(el!, stop!)).toEqual([]);
   });
 
+  it('flags an item of a column that does not stretch it, unless the item caps itself at the column', () => {
+    for (const col of ['ax-flex ax-flex-col ax-items-start', 'flex flex-col items-center', 'ax-flex ax-flex-col ax-items-end']) {
+      const { stop, held, capped } = tree(
+        `<div id="stop"><div class="${col}"><p id="held">x</p><p id="capped" class="ax-max-w-full max-w-full">x</p></div></div>`,
+      );
+      expect(rowItemsThatWontShrink(held!, stop!), col).toEqual([held]);
+      expect(rowItemsThatWontShrink(capped!, stop!), col).toEqual([]);
+    }
+  });
+
   it('reports every held level on the way up, and nothing at or above `stop`', () => {
     const { outer, stop, middle, words } = tree(
       '<div class="ax-flex"><div id="outer" class="ax-flex">' +

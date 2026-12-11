@@ -338,11 +338,29 @@ describe('ApprovalCard — on package parts (S7b-3)', () => {
 
     const answered = resolvedFixture('executed', words);
     render(card(answered));
-    // Undo is on offer, so the line has a button beside it: the shape a row would hold wide.
+    // Undo is on offer. It sits on its own row under the line: beside it, in a row, the line would be held wide.
     expect(screen.getByRole('button', { name: /Undo/ })).toBeInTheDocument();
     const line = cardLanding(answered.id);
     expect(line.textContent).toBe(words.approvedText);
     expect(line).toHaveClass('ax-break-words');
     expect(rowItemsThatWontShrink(line, screen.getByTestId(`approval-${answered.id}`))).toEqual([]);
+  });
+
+  it('the card wraps a long token in its stale reason and its notice, which a danger Notice draws', () => {
+    // The Notice's words sit in a column that doesn't stretch them; they wrap only if they cap themselves at it.
+    const TOKEN = `mcp.${'c'.repeat(116)}`;
+    const stale = decisionFixture({ status: 'stale', staleReason: `${TOKEN} changed.` });
+    render(
+      <ApprovalCard decision={stale} notice={`${TOKEN} is slow.`} onApprove={vi.fn()} onDismiss={vi.fn()} onUndo={vi.fn()} />,
+    );
+    const scope = screen.getByTestId(`approval-${stale.id}`);
+    for (const words of [`${TOKEN} changed.`, `${TOKEN} is slow.`]) {
+      // The deepest element in the card holding the sentence: the Notice's own words box.
+      const deepest = Array.from(scope.querySelectorAll('*')).filter(
+        (n) => (n.textContent ?? '').includes(words) && !Array.from(n.children).some((c) => (c.textContent ?? '').includes(words)),
+      );
+      expect(deepest, words).toHaveLength(1);
+      expect(rowItemsThatWontShrink(deepest[0]!, scope), words).toEqual([]);
+    }
   });
 });

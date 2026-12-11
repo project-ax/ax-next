@@ -32,9 +32,11 @@ export function NoticeView({ tone, title, children, action, onDismiss, role, id:
   return (
     <div ref={ref} id={rootId} tabIndex={tabIndex} role={role} className={cx('ax-flex ax-items-start ax-gap-md ax-rounded-md ax-p-md', TONE[tone], tabIndex === -1 && LANDING_RING)}>
       <Icon aria-hidden="true" className="ax-h-lg ax-w-lg ax-shrink-0 ax-mt-xs" />
+      {/* The column doesn't stretch its items (the action button hugs its label), so the words cap themselves at it:
+          otherwise a long unbroken token holds them, and the page, at the token's full width. */}
       <div className="ax-flex ax-min-w-none ax-flex-1 ax-flex-col ax-items-start ax-gap-sm">
-        {title ? <p id={titleId} className="ax-m-none ax-break-words ax-text-body-strong ax-font-sans">{title}</p> : null}
-        {children ? <div id={bodyId} className="ax-m-none ax-break-words ax-text-meta ax-font-sans">{children}</div> : null}
+        {title ? <p id={titleId} className="ax-m-none ax-max-w-full ax-break-words ax-text-body-strong ax-font-sans">{title}</p> : null}
+        {children ? <div id={bodyId} className="ax-m-none ax-max-w-full ax-break-words ax-text-meta ax-font-sans">{children}</div> : null}
         {action ? (
           <Button
             intent="secondary"
