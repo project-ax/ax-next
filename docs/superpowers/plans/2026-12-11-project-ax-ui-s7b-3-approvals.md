@@ -60,6 +60,8 @@
 | Does the provenance line need wrapping? | Yes. `checkIn.taskName` can be 128 characters (`ROUTINE_NAME_MAX_CHARS`), and today `break-words` wraps it. The package `Text` gets `wrap` from S5b-2b (#1314). Task 2 covers it either way. |
 | Is TaskProse's 12-line box expressible in preset tokens? | No. The preset's only bounded height is `ax-max-h-code` (20rem), the same box `CodeBlock` uses. In `ax-text-meta` (13px on an 18px line) it shows 17 lines, so `DECISION_TASK_VISIBLE_LINES` becomes 17. Task 6 rewrites the boundary tests in terms of the constants. |
 
+> **Built differently (Task 6, see the decisions shard):** the cascade guard rejected `ax-max-h-code` and `ax-text-meta` here. `TaskProseBox` uses the composer's cap (`ax-max-h-composer`, `min(40vh, 320px)`) with `Text wrap="lines"` body text, so `DECISION_TASK_VISIBLE_LINES` is 14, not 17. The rows above and Task 6's steps describe the plan as written.
+
 ## What exists today, and what replaces it
 
 | Today (`f3ba80d28`) | After S7b-3 |
@@ -847,7 +849,7 @@ The walk compares function, not look. Quote this at the top of the report and ju
     - In the card and in Today's row:
       - the task block shows the name, the instructions with `DECISION_TASK_SCROLL_NOTE` ("Scroll to read all of it."), going-well-when, and the schedule;
       - the request input is long and bounded.
-    - At 390px, measure the prose box's `clientWidth` in both renderers. If it's under 182px (28 columns × 6.5px), note it: `DECISION_TASK_LINE_COLUMNS` may need lowering in a follow-up.
+    - At 390px, measure the prose box's `clientWidth` in both renderers. If it's under 210px (28 columns × 7.5px of 15px body text), note it: `DECISION_TASK_LINE_COLUMNS` may need lowering in a follow-up.
     - Don't click Always Allow: it writes a lasting permission.
     - Decline at the end.
   - **W7. Today's row and keyboard.**
@@ -881,7 +883,7 @@ The walk compares function, not look. Quote this at the top of the report and ju
     - a red line becomes a danger box (the card's stale reason and notices);
     - outline focus rings instead of box-shadow rings;
     - package button looks;
-    - the task prose box is 20rem tall (was 16rem);
+    - the task prose box is 320px tall, or 40% of a short screen, in body text (was 16rem in 13px text);
     - the Today body has no 660px width cap.
 - [ ] **Step 4: Clean up.**
   - Decline or Undo every walk hold.
