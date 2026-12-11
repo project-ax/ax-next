@@ -497,6 +497,79 @@ describe('AgentView page frame', () => {
     expect(screen.getByRole('button', { name: 'Back to Quill' })).toBeTruthy();
   });
 
+  /*
+    R15: the settings page and the conversation trade places, so whatever was clicked leaves the screen (or is
+    hidden) and focus would fall to <body>. The person's own actions put it somewhere: drilling into a section lands
+    on its h2, drilling out on the row just left, and "Back to Quill" on the conversation's h1. Opening settings
+    straight onto a section (a deep link, a reload) moves nothing.
+  */
+  describe('focus follows the drill and the way back', () => {
+    function WithSettings({ initial = null, startOnList = false }: { initial?: AgentSettingsSection | null; startOnList?: boolean }) {
+      const [section, setSection] = useState<AgentSettingsSection | null>(initial);
+      return (
+        <>
+          <button type="button" onClick={() => setSection('model')}>Open settings</button>
+          <AgentView
+            agentId="a-quill"
+            tab="chat"
+            onTab={() => setSection(null)}
+            settingsSection={section}
+            onSettingsSection={setSection}
+            settingsStartOnList={startOnList}
+            decisions={[]}
+            threadGrants={[]}
+            onGrantResolved={vi.fn()}
+            onGranted={vi.fn(async () => true)}
+            onApprove={vi.fn()}
+            onDismiss={vi.fn()}
+            onUndo={vi.fn()}
+            onBack={vi.fn()}
+            decisionsError={null}
+            version={0}
+            onChanged={vi.fn()}
+          />
+        </>
+      );
+    }
+
+    it('at tablet width, drill-in lands on the section h2 and drill-out on its row', async () => {
+      setViewport(900);
+      render(<WithSettings initial="instructions" startOnList />);
+      const list = await screen.findByRole('list', { name: 'Settings sections' });
+
+      fireEvent.click(within(list).getByRole('button', { name: /^Model/u }));
+      expect(document.activeElement).toBe(screen.getByRole('heading', { level: 2, name: 'Model' }));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Back to Settings' }));
+      const row = within(screen.getByRole('list', { name: 'Settings sections' })).getByRole('button', { name: /^Model/u });
+      expect(document.activeElement).toBe(row);
+    });
+
+    // Stacked, the generic entry opens on the section list, where "Back to Quill" is.
+    it.each([
+      ['desktop', 1440, false],
+      ['phone', 390, true],
+    ])('at %s width, "Back to Quill" lands on the conversation h1', async (_label, width, startOnList) => {
+      setViewport(width);
+      render(<WithSettings startOnList={startOnList} />);
+      await screen.findByPlaceholderText('Message Quill');
+      fireEvent.click(screen.getByRole('button', { name: 'Open settings' }));
+      await screen.findByRole('heading', { level: 1, name: 'Quill settings' });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Back to Quill' }));
+
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Quill' })));
+      expect(document.activeElement).toBeVisible();
+    });
+
+    it('opening straight onto a section (a deep link) moves no focus', async () => {
+      setViewport(900);
+      render(<WithSettings initial="model" />);
+      expect(await screen.findByRole('heading', { level: 2, name: 'Model' })).toBeTruthy();
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
+
   // Below `lg` the panel is a sheet, and the landmark exists only where the column does.
   it('shows the panel in a sheet below lg, with no aside', async () => {
     setViewport(900);

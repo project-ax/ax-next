@@ -20,10 +20,15 @@
  *
  * The h1 is "{agent} settings" in both; the open section is its `Section` h2.
  *
+ * Stacked, the drill swaps the clicked control out of the document, so focus
+ * would fall to `<body>`. The person's own drill-in moves it to the section's
+ * h2, and drilling out to the row of the section just left (the h1 if that row
+ * is somehow missing). Opening the page, or a deep link, moves nothing.
+ *
  * Skills and Routines use the existing services, scoped to this agent.
  * Model selection remains a workspace-default empty state.
  */
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AppWindow,
   Brain,
@@ -155,12 +160,37 @@ export function AgentSettings(props: AgentSettingsProps) {
   const subtitle = `These only change ${agent.name}. Connectors your whole team shares live in Admin.`;
   const showList = stacked && !drilled;
 
+  // Set only by the person's drill-in or drill-out, never on mount, so a deep link or a fresh open keeps focus where
+  // it is. The effect runs after the commit that mounted the target, on a page that is on screen.
+  const pendingFocus = useRef<'section' | 'list' | null>(null);
+  const sectionTitleRef = useRef<HTMLHeadingElement>(null);
+  const leftRowRef = useRef<HTMLElement>(null);
+  const pageTitleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const target = pendingFocus.current;
+    if (target === null) return;
+    pendingFocus.current = null;
+    if (target === 'section') sectionTitleRef.current?.focus();
+    else (leftRowRef.current ?? pageTitleRef.current)?.focus();
+  });
+
   // One tree in every mode: only `nav`, `back` and the body's one child change.
   return (
     <SettingsPage
       title={`${agent.name} settings`}
       description={subtitle}
-      back={stacked && drilled ? { label: 'Settings', onBack: () => setDrilled(false) } : { label: agent.name, onBack }}
+      titleRef={pageTitleRef}
+      back={
+        stacked && drilled
+          ? {
+              label: 'Settings',
+              onBack: () => {
+                pendingFocus.current = 'list';
+                setDrilled(false);
+              },
+            }
+          : { label: agent.name, onBack }
+      }
       nav={
         stacked ? undefined : (
           <NavSection label="Settings sections" hideLabel>
@@ -191,7 +221,9 @@ export function AgentSettings(props: AgentSettingsProps) {
                   title={label}
                   description={summary(agent.name)}
                   leading={<Icon aria-hidden="true" width={18} height={18} />}
+                  {...(id === section ? { titleRef: leftRowRef } : {})}
                   onOpen={() => {
+                    pendingFocus.current = 'section';
                     onSection(id);
                     setDrilled(true);
                   }}
@@ -201,7 +233,7 @@ export function AgentSettings(props: AgentSettingsProps) {
           </List>
         </Card>
       ) : (
-        <Section title={copy.label} description={copy.description(agent.name) ?? undefined}>
+        <Section title={copy.label} description={copy.description(agent.name) ?? undefined} titleRef={sectionTitleRef}>
           <SectionBody {...props} />
         </Section>
       )}

@@ -407,6 +407,9 @@ export function AgentView({
   // One per failed agent read, so a retry that fails the same way still counts as news.
   const [loadFailures, setLoadFailures] = useState(0);
   const loadErrorTitleRef = useRef<HTMLHeadingElement>(null);
+  // The conversation's h1, and whether "Back to {agent}" from settings asked for it (R15 b).
+  const chatTitleRef = useRef<HTMLHeadingElement>(null);
+  const focusChatTitle = useRef(false);
   /**
    * Below `lg` the rail is an off-canvas panel rather than a column, and this
    * is whether it is open (TASK-404). It is not reset when the viewport widens
@@ -1676,6 +1679,17 @@ export function AgentView({
   useEffect(() => {
     if (loadError !== null) loadErrorTitleRef.current?.focus();
   }, [loadError, loadFailures]);
+  /*
+    The same move for the way back from settings: the back control leaves the
+    document with the settings page, so focus would fall to `<body>`. Only the
+    back control asks for it (not a browser Back, not a first load), and it
+    runs after the commit that unhid the conversation, so the h1 is on screen.
+  */
+  useEffect(() => {
+    if (settingsSection !== null || !focusChatTitle.current) return;
+    focusChatTitle.current = false;
+    chatTitleRef.current?.focus();
+  }, [settingsSection]);
   useEffect(() => {
     // REPLACE: a push would leave the settings address one Back away, and Back would bounce straight here again.
     if (!canManage && settingsSection !== null) onTab('chat', { replace: true });
@@ -2044,7 +2058,10 @@ export function AgentView({
           agent={agent}
           section={settingsSection}
           onSection={onSettingsSection}
-          onBack={() => onTab('chat')}
+          onBack={() => {
+            focusChatTitle.current = true;
+            onTab('chat');
+          }}
           stacked={compactRail}
           startOnList={settingsListRequested || settingsStartOnList}
           busy={streaming || rereading}
@@ -2230,6 +2247,7 @@ export function AgentView({
         */}
         <WorkspacePage
           title={agent.name}
+          titleRef={chatTitleRef}
           density="compact"
           body="fill"
           actions={panelToggles}

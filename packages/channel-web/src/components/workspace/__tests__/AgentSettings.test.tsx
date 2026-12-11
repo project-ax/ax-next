@@ -287,6 +287,38 @@ describe('AgentSettings — phone', () => {
     expect(screen.getByRole('button', { name: 'Back to Quill' })).toBeTruthy();
   });
 
+  /*
+    R15 (a): below `lg` the drill swaps the list for the section and back, so the control that was clicked leaves the
+    document and focus would fall to <body>. The person's own drill-in lands on the open section's h2; drilling out
+    lands on the row of the section just left.
+  */
+  it('moves focus to the section title on drill-in, and to the row just left on drill-out', () => {
+    render(<Harness stacked initial="instructions" />);
+    const list = screen.getByRole('list', { name: 'Settings sections' });
+    const model = within(list).getByRole('button', { name: /^Model/u });
+    model.focus();
+
+    fireEvent.click(model);
+
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 2, name: 'Model' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Settings' }));
+
+    const back = within(screen.getByRole('list', { name: 'Settings sections' })).getByRole('button', { name: /^Model/u });
+    expect(document.activeElement).toBe(back);
+  });
+
+  it('does not move focus when it opens on a section (a deep link) or on the list', () => {
+    const view = render(<Harness stacked initial="model" startOnList={false} />);
+    expect(screen.getByRole('heading', { level: 2, name: 'Model' })).toBeTruthy();
+    expect(document.activeElement).toBe(document.body);
+    view.unmount();
+
+    render(<Harness stacked initial="model" startOnList />);
+    expect(screen.getByRole('list', { name: 'Settings sections' })).toBeTruthy();
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('keeps every row at least 44px tall', () => {
     // jsdom has no layout; this pins the touch-target class on the row box (ListRow's min-h-touch).
     render(<Harness stacked />);
