@@ -39,7 +39,7 @@ export function queryComposerAnnouncer(): HTMLElement | null {
     .filter((el) => el.closest(OWN_VOICES) === null && el.closest(UNDRAWN) !== null);
   if (found.length > 1) {
     throw new Error(
-      `the composer has ${found.length} live regions; it speaks through one: ${found.map(describe).join(', ')}`,
+      `the composer has ${found.length} live regions; it speaks through one: ${found.map(formatVoice).join(', ')}`,
     );
   }
   return found[0] ?? null;
@@ -59,6 +59,7 @@ export function composerAnnouncer(): HTMLElement {
   return node;
 }
 
-function describe(el: Element): string {
+/** One live region, for the error that lists them: its tag and its words. */
+function formatVoice(el: Element): string {
   return `<${el.tagName.toLowerCase()}> "${(el.textContent ?? '').replace(/\s+/g, ' ').trim()}"`;
 }

@@ -72,8 +72,11 @@ const heldThread: ThreadMessage[] = [{ kind: 'approval', id: 'm-d-marcus', decis
 const WAITING = 'Your agent is waiting for your approval.';
 
 /**
- * Every `status` outside the transcript. With no grant, no note and no attachment chip on screen, the composer's
- * voice must be the only one: a second would say the same thing twice.
+ * Every `status` outside the transcript. The composer's voice must be the only one: a second would say the same thing
+ * twice.
+ *
+ * Assumes the test renders no grant, no attachment chip and no read-only note. Each of those has a `status` of its own
+ * (a grant's info or warning `Notice`, a chip's line, the note's own voice for Stop), and this would count it.
  */
 const voicesOutsideTranscript = () => screen.getAllByRole('status').filter((el) => el.closest('[data-thread]') === null);
 
