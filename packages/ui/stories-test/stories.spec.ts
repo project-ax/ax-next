@@ -588,6 +588,16 @@ test('components-focuspage--long-unbroken-name-phone stays inside its 390px box'
   expect(box!.x + box!.width).toBeLessThanOrEqual(390);
 });
 
+test('components-basepage--long-unbroken-title-phone stays inside its 390px box', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto('/iframe.html?id=components-basepage--long-unbroken-title-phone&viewMode=story');
+  const h1 = page.getByRole('heading', { level: 1 });
+  await h1.waitFor();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const box = await h1.boundingBox();
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+});
+
 test('components-basepage--shared-page: the body fills the screen', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 1000 });
   await page.goto('/iframe.html?id=components-basepage--shared-page&viewMode=story');

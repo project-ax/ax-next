@@ -41,3 +41,13 @@ function Shared() {
 export const SharedPage: Story = { render: () => <Shared /> };
 
 export const SharedPagePhone: Story = { tags: ['phone'], render: () => <Shared /> };
+
+// A 120-character title with no spaces: PageHeader breaks it anywhere, so the page never scrolls sideways.
+export const LongUnbrokenTitlePhone: Story = {
+  tags: ['phone'],
+  render: () => (
+    <BasePage title={'Q3pipelineforecast'.repeat(7).slice(0, 120)}>
+      <Text role="caption">Shared by a link. Anyone with it can view.</Text>
+    </BasePage>
+  ),
+};
