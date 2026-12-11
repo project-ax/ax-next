@@ -324,13 +324,19 @@ describe('shell props', () => {
     const wp2: P<typeof WorkspacePage> = { title: 'x', style: {}, children: 'b' };
     // @ts-expect-error body is scroll or fill
     const wp3: P<typeof WorkspacePage> = { title: 'x', body: 'auto', children: 'b' };
+    // @ts-expect-error aside needs a label: it names the landmark
+    const wp4: P<typeof WorkspacePage> = { title: 'x', aside: { content: 'x' }, children: 'b' };
+    // @ts-expect-error density is a WorkspacePage prop only
+    const lpd: P<typeof ListPage> = { title: 'x', density: 'compact', children: 'b' };
     const dpOk: P<typeof DetailPage> = { title: 'x', back: { label: 'Tasks', href: '/t' }, status: createElement('b'), children: 'b' };
     const wpOk: P<typeof WorkspacePage>[] = [
       { title: 'Today', children: 'b' },
       { title: 'Check-in', back: { label: 'Tasks', href: '/t' }, body: 'fill', top: createElement('p'), footer: createElement('p'), children: 'b' },
       { title: 'Today', body: undefined, top: undefined, footer: undefined, children: 'b' },
+      { title: 'Quill', density: 'compact', aside: { label: 'Files', size: 'wide', content: 'x' }, children: 'b' },
+      { title: 'Quill', density: undefined, aside: undefined, children: 'b' },
     ];
-    void [dp1, wp1, wp2, wp3, dpOk, wpOk];
+    void [dp1, wp1, wp2, wp3, wp4, lpd, dpOk, wpOk];
   });
 
   it('Menu parts take no className, style or as; an item takes icon or leading, and a string label', () => {

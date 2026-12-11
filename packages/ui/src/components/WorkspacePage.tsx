@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { WorkspaceFrame } from '../internal/page.js';
+import type { WorkspaceAside } from '../internal/page.js';
 import type { PageHeaderProps } from '../internal/PageHeader.js';
 
 export interface WorkspacePageProps extends PageHeaderProps {
@@ -9,8 +10,16 @@ export interface WorkspacePageProps extends PageHeaderProps {
   top?: ReactNode | undefined;
   /** Below the body, in the `wide` column; never scrolls. Today's composer. */
   footer?: ReactNode | undefined;
+  /** A side column beside the whole frame (header to footer). The caller leaves it out where it shows the panel some
+   *  other way (a sheet below `lg`). */
+  aside?: WorkspaceAside | undefined;
+  /** `compact`: a one-line header bar (the agent view). No description (it is not rendered); the title truncates on
+   *  one line with its full text in `title`. */
+  density?: 'default' | 'compact' | undefined;
   children: ReactNode;
 }
+
+export type { WorkspaceAside };
 
 /**
  * A working surface: Today, a task check-in. The header (the page's only h1), `top` and `footer` stay put; only the body

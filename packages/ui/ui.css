@@ -127,6 +127,9 @@
 .ax-grid {
     display: grid
 }
+.ax-contents {
+    display: contents
+}
 .ax-h-auto {
     height: auto
 }
@@ -202,6 +205,9 @@
 .ax-min-h-touch {
     min-height: 44px
 }
+.ax-w-1\/2 {
+    width: 50%
+}
 .ax-w-3\/5 {
     width: 60%
 }
@@ -241,6 +247,9 @@
 .ax-w-md {
     width: var(--ax-space-md)
 }
+.ax-w-narrow {
+    width: var(--ax-width-narrow)
+}
 .ax-w-sidebar {
     width: 258px
 }
@@ -249,6 +258,9 @@
 }
 .ax-w-xl {
     width: var(--ax-space-xl)
+}
+.ax-min-w-form {
+    min-width: var(--ax-width-form)
 }
 .ax-min-w-none {
     min-width: var(--ax-space-none)
@@ -495,6 +507,9 @@
 }
 .ax-border-l {
     border-left-width: 1px
+}
+.ax-border-s {
+    border-inline-start-width: 1px
 }
 .ax-border-s-2 {
     border-inline-start-width: 2px

@@ -120,7 +120,19 @@ function ScrollFrame({ width, nav, children, ...header }: Omit<PageFrameProps, '
   );
 }
 
+export interface WorkspaceAside {
+  /** Names the complementary landmark: "Memory", "Files". */
+  label: string;
+  /** `default`: the `narrow` token. `wide`: half the page, never narrower than `form` (something to read). */
+  size?: 'default' | 'wide' | undefined;
+  content: ReactNode;
+}
+
 export interface WorkspaceFrameProps extends PageHeaderProps {
+  /** A side column beside the whole frame, header to footer. */
+  aside?: WorkspaceAside | undefined;
+  /** `compact`: a one-line header bar. */
+  density?: 'default' | 'compact' | undefined;
   /** `scroll`: the body scrolls in the `wide` column. `fill`: a bounded flex column whose child scrolls itself. */
   body: 'scroll' | 'fill';
   top: ReactNode;
@@ -129,7 +141,13 @@ export interface WorkspaceFrameProps extends PageHeaderProps {
 }
 
 // Fills main. Only the body between the bands shrinks; nothing outside it scrolls.
-const WORKSPACE = 'ax-flex ax-flex-1 ax-flex-col ax-min-h-none';
+// A row: the column (header, top, body, footer), then the optional aside. The column is always the first child, so it
+// never remounts when the aside comes and goes.
+const WORKSPACE = 'ax-flex ax-flex-1 ax-min-h-none';
+const WORKSPACE_COLUMN = 'ax-flex ax-flex-1 ax-flex-col ax-min-h-none ax-min-w-none';
+// A bounded flex column with a start border that never shrinks; its content scrolls itself.
+const ASIDE = 'ax-flex ax-flex-col ax-min-h-none ax-shrink-0 ax-overflow-hidden ax-box-border ax-border-0 ax-border-s ax-border-solid ax-border-line-border';
+const ASIDE_WIDTH = { default: 'ax-w-narrow', wide: 'ax-w-1/2 ax-min-w-form' } as const;
 // The padded `wide` column. Padded inside the column, as Thread's column is, so on desktop the header lines up with a
 // `fill` body's thread; Thread takes the same gutter from ShellContext, so they line up compact too.
 const PADDED_WIDE = cx('ax-box-border', COLUMN, WIDTH.wide);
@@ -151,30 +169,37 @@ const present = (node: ReactNode): boolean => node !== undefined && node !== nul
  * The header is never sticky: nothing scrolls under it. The tree is the same whatever `body` and `compact` are; only
  * classes change, so a draft in the footer or a stream in the body survives either flipping.
  */
-export function WorkspaceFrame({ body, top, footer, children, ...header }: WorkspaceFrameProps) {
+export function WorkspaceFrame({ body, top, footer, aside, children, ...header }: WorkspaceFrameProps) {
   const mode = useMode();
   const band = cx(BAND, GUTTER[mode]);
   const fill = body === 'fill';
   return (
     <PageScope name="WorkspacePage">
       <div className={WORKSPACE}>
-        <div className={band}>
-          <PageHeader {...header} sticky={false} />
+        <div className={WORKSPACE_COLUMN}>
+          <div className={band}>
+            <PageHeader {...header} sticky={false} />
+          </div>
+          {present(top) ? (
+            <div className={cx(band, 'ax-pb-lg')}>
+              <PageBody>{top}</PageBody>
+            </div>
+          ) : null}
+          <div className={WORKSPACE_BODY[body]}>
+            <div className={fill ? WORKSPACE_BODY.fill : cx(PADDED_WIDE, GUTTER[mode], BODY)}>
+              <PageBody>{children}</PageBody>
+            </div>
+          </div>
+          {present(footer) ? (
+            <div className={cx(band, 'ax-pb-lg')}>
+              <PageBody>{footer}</PageBody>
+            </div>
+          ) : null}
         </div>
-        {present(top) ? (
-          <div className={cx(band, 'ax-pb-lg')}>
-            <PageBody>{top}</PageBody>
-          </div>
-        ) : null}
-        <div className={WORKSPACE_BODY[body]}>
-          <div className={fill ? WORKSPACE_BODY.fill : cx(PADDED_WIDE, GUTTER[mode], BODY)}>
-            <PageBody>{children}</PageBody>
-          </div>
-        </div>
-        {present(footer) ? (
-          <div className={cx(band, 'ax-pb-lg')}>
-            <PageBody>{footer}</PageBody>
-          </div>
+        {aside ? (
+          <aside aria-label={aside.label} className={cx(ASIDE, ASIDE_WIDTH[aside.size ?? 'default'])}>
+            <PageBody>{aside.content}</PageBody>
+          </aside>
         ) : null}
       </div>
     </PageScope>

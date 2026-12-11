@@ -211,10 +211,11 @@ export const axPreset: Config = {
     // then scrolls.
     extend: {
       height: { ...CONTROL, ...AVATAR, ...IMAGE, 'skeleton-block': '160px', 'file-preview': '200px' },
-      width: { ...CONTROL, ...AVATAR, ...IMAGE, '9/10': '90%', sidebar: '258px', 'sidebar-collapsed': '56px' },
+      width: { ...CONTROL, ...AVATAR, ...IMAGE, '9/10': '90%', narrow: v('width-narrow'), sidebar: '258px', 'sidebar-collapsed': '56px' },
       minHeight: { ...CONTROL, frame: '480px', 'composer-roomy': '164px' },
       minWidth: {
         ...CONTROL,
+        form: v('width-form'),
         trigger: 'var(--radix-dropdown-menu-trigger-width)',
         'popover-trigger': 'var(--radix-popover-trigger-width)',
       },

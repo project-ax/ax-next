@@ -529,3 +529,52 @@ describe('scroll padding under the sticky header', () => {
     expect(screen.getByRole('heading', { level: 1 }).nextElementSibling).toBeNull();
   });
 });
+
+describe('WorkspacePage aside and compact header', () => {
+  it('puts the aside beside the frame, named', () => {
+    render(
+      <WorkspacePage title="Quill" body="fill" aside={{ label: 'Files', content: <p>files</p> }}>
+        <div data-testid="thread" />
+      </WorkspacePage>,
+    );
+    const aside = screen.getByRole('complementary', { name: 'Files' });
+    expect(aside.contains(screen.getByRole('heading', { level: 1 }))).toBe(false);
+    expect(aside.contains(screen.getByTestId('thread'))).toBe(false);
+  });
+
+  it('keeps its column mounted when aside comes and goes', () => {
+    const page = (open: boolean) => (
+      <WorkspacePage title="Quill" body="fill" aside={open ? { label: 'Files', content: <p>files</p> } : undefined}>
+        <input aria-label="Message" />
+      </WorkspacePage>
+    );
+    const { rerender } = render(page(false));
+    const msg = screen.getByRole('textbox', { name: 'Message' }) as HTMLInputElement;
+    fireEvent.change(msg, { target: { value: 'half a sentence' } });
+    rerender(page(true));
+    rerender(page(false));
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBe(msg);
+    expect(msg.value).toBe('half a sentence');
+  });
+
+  it('a compact header keeps a long title on one line with its full text', () => {
+    const long = 'Quarterly revenue reconciliation assistant for the finance and operations teams';
+    render(
+      <WorkspacePage title={long} density="compact" actions={<button type="button">Files</button>}>
+        x
+      </WorkspacePage>,
+    );
+    const h1 = screen.getByRole('heading', { level: 1, name: long });
+    expect(h1.getAttribute('title')).toBe(long);
+    expect(h1.className).toMatch(/ax-truncate/);
+  });
+
+  it('a compact header shows no description', () => {
+    render(
+      <WorkspacePage title="Q" density="compact" description="hidden">
+        x
+      </WorkspacePage>,
+    );
+    expect(screen.queryByText('hidden')).toBeNull();
+  });
+});

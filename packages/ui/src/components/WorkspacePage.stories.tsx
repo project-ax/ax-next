@@ -1,15 +1,17 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { Bot, Home, ListTodo } from 'lucide-react';
+import { Bot, Brain, FileText, Home, ListTodo, Settings } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { AppShell } from './AppShell.js';
 import { Button } from './Button.js';
 import { Card } from './Card.js';
 import { Composer } from './Composer.js';
+import { IconButton } from './IconButton.js';
 import { List, ListRow } from './List.js';
 import { Markdown } from './Markdown.js';
 import { Message } from './Message.js';
 import { NavItem, NavSection } from './Nav.js';
 import { Notice } from './Notice.js';
+import { Heading } from './Heading.js';
 import { Section } from './Section.js';
 import { Sidebar } from './Sidebar.js';
 import { StatusBadge } from './StatusBadge.js';
@@ -149,5 +151,83 @@ export const TopNotice: Story = {
         <Queue count={14} />
       </WorkspacePage>
     </Shell>
+  ),
+};
+
+function Turns() {
+  return (
+    <Thread label="Chat with Quill" conversationKey="c1" contentKey={String(TURNS.length)}>
+      {TURNS.map((turn, i) =>
+        turn.from === 'person' ? (
+          <Message key={i} from="person" text={turn.text} />
+        ) : (
+          <Message key={i} from="agent" author="Quill" time={AT}>
+            <Markdown text={turn.text} />
+          </Message>
+        ),
+      )}
+    </Thread>
+  );
+}
+
+// No sidebar: the page and its aside need the room of the 800px canvas.
+function BareShell({ children }: { children: ReactNode }) {
+  return (
+    <AppShell navLabel="Navigation" sidebar={null}>
+      {children}
+    </AppShell>
+  );
+}
+
+function Panel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <Card>
+      <Heading>{title}</Heading>
+      <Text role="body">{children}</Text>
+    </Card>
+  );
+}
+
+const LONG_TITLE = 'Quarterly revenue reconciliation assistant for the finance and operations teams';
+
+// The agent view: a one-line header bar with the panel toggles, a notice above the thread, a panel beside the frame.
+export const AgentView: Story = {
+  name: 'Agent view',
+  render: () => (
+    <BareShell>
+      <WorkspacePage
+        title={LONG_TITLE}
+        density="compact"
+        body="fill"
+        actions={
+          <>
+            <IconButton label="Files" icon={FileText} onClick={() => {}} />
+            <IconButton label="Memory" icon={Brain} onClick={() => {}} />
+            <IconButton label="Settings" icon={Settings} onClick={() => {}} />
+          </>
+        }
+        top={<Notice tone="warning" title="Quill is read-only here">Ask the owner to change that.</Notice>}
+        aside={{ label: 'Files', content: <Panel title="Files">Nothing has been saved yet.</Panel> }}
+      >
+        <Turns />
+      </WorkspacePage>
+    </BareShell>
+  ),
+};
+
+// An artifact being read: half the page, never narrower than the form width.
+export const WideAside: Story = {
+  name: 'Wide aside',
+  render: () => (
+    <BareShell>
+      <WorkspacePage
+        title="Quill"
+        density="compact"
+        body="fill"
+        aside={{ label: 'Files', size: 'wide', content: <Panel title="report.md">The quarter closed 3% over plan.</Panel> }}
+      >
+        <Turns />
+      </WorkspacePage>
+    </BareShell>
   ),
 };
