@@ -11,7 +11,7 @@
  * one (the server refuses their writes either way).
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Inline, Notice, Stack, Text } from '@project-ax/ui';
+import { Notice, Section, Stack, Text } from '@project-ax/ui';
 import type { SharingView } from '@ax/agents';
 import { Button } from '@/components/ui/button';
 import { getAdminAgent } from '@/lib/admin';
@@ -104,21 +104,22 @@ export function AgentSharing({ agent, onSection }: AgentSharingProps) {
 
   return (
     <Stack gap="xl">
-      <Inline justify="between" align="start" gap="md">
-        <Stack gap="xs">
-          <Text role="body-strong">{SHARING_COPY.heading(agent.name)}</Text>
-          <Text role="meta">{audienceSummary(load.sharing)}</Text>
-        </Stack>
-        <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>
-          {SHARING_COPY.change}
-        </Button>
-      </Inline>
-      <AgentOwners
-        agentId={agent.id}
-        agentName={agent.name}
-        owners={load.sharing.owners}
-        onSaved={onSaved}
-      />
+      <Section
+        title={SHARING_COPY.heading(agent.name)}
+        description={audienceSummary(load.sharing)}
+        action={
+          <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>
+            {SHARING_COPY.change}
+          </Button>
+        }
+      >
+        <AgentOwners
+          agentId={agent.id}
+          agentName={agent.name}
+          owners={load.sharing.owners}
+          onSaved={onSaved}
+        />
+      </Section>
       <AudienceDialog
         open={editing}
         agentId={agent.id}

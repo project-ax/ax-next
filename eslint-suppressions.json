@@ -507,24 +507,21 @@
   },
   "packages/channel-web/src/components/workspace/AgentAdvancedLimits.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-classname": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/workspace/AgentApps.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 2
-    },
     "ax-ui/no-classname": {
-      "count": 6
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 5
+      "count": 2
     }
   },
   "packages/channel-web/src/components/workspace/AgentArtifacts.tsx": {
@@ -687,24 +684,24 @@
   },
   "packages/channel-web/src/components/workspace/ConnectorDetails.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 12
+      "count": 8
     },
     "ax-ui/no-classname": {
-      "count": 20
+      "count": 15
     },
     "ax-ui/no-raw-elements": {
-      "count": 20
+      "count": 15
     }
   },
   "packages/channel-web/src/components/workspace/ConnectorsTab.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 13
+      "count": 10
     },
     "ax-ui/no-classname": {
-      "count": 14
+      "count": 11
     },
     "ax-ui/no-raw-elements": {
-      "count": 16
+      "count": 12
     }
   },
   "packages/channel-web/src/components/workspace/ConsentAnnouncement.tsx": {

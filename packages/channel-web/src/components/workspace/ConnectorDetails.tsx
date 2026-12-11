@@ -35,7 +35,22 @@ import {
   LogIn,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Card, formatTimestamp, List, ListRow, Notice, Stack, Text, Timestamp, Tooltip } from '@project-ax/ui';
+import {
+  AsyncState,
+  Button as AxButton,
+  Card,
+  formatTimestamp,
+  Heading,
+  Inline,
+  List,
+  ListRow,
+  Notice,
+  Section,
+  Stack,
+  Text,
+  Timestamp,
+  Tooltip,
+} from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { TOOL_VERDICT_OPTIONS } from '@/components/settings/ConnectorToolPermissions';
@@ -172,21 +187,14 @@ export function ConnectorDetails({
     onHealthStale?.();
   }, [data, row.health, onHealthStale]);
   return (
-    <Stack gap="none">
-      <div className="-ml-2 mb-3 flex items-center justify-between gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-8 gap-1 px-2 text-[13px] text-muted-foreground"
-          onClick={onBack}
-        >
-          <ChevronLeft data-icon="inline-start" aria-hidden="true" />
+    <Stack gap="sm">
+      <Inline>
+        <AxButton intent="quiet" size="sm" icon={ChevronLeft} onClick={onBack}>
           Connectors
-        </Button>
-        {menu}
-      </div>
-      <h3 className="truncate text-base font-semibold">{row.name}</h3>
+        </AxButton>
+      </Inline>
+      <Section title={row.name} action={menu}>
+      <Stack gap="none">
       {row.health === 'needs-sign-in' ? (
         <SetupLine setup={row.setup} onSetUp={onSetUp} />
       ) : (
@@ -205,9 +213,7 @@ export function ConnectorDetails({
         <ToolPermissions agentName={agentName} row={row} state={state} />
         {(grants.length > 0 || grantsFailed) && (
           <section aria-label="Access you approved" className="mt-6" tabIndex={-1} data-return-focus="grant-lines">
-            <h4 className="mb-1.5 text-[12px] font-medium text-muted-foreground">
-              Access you approved
-            </h4>
+            <Heading>Access you approved</Heading>
             {grantsFailed && (
               <AsyncState
                 status="error"
@@ -252,6 +258,8 @@ export function ConnectorDetails({
         )}
       </div>
       )}
+      </Stack>
+      </Section>
     </Stack>
   );
 }
@@ -486,12 +494,10 @@ function ToolList({
 
   return (
     <>
-      <h4 className="flex items-baseline gap-1.5 text-[13px] font-medium">
-        What {agentName} may do
-        <span className="text-[12px] font-normal text-muted-foreground tabular-nums">
-          {data.tools.length === 1 ? '1 tool' : `${String(data.tools.length)} tools`}
-        </span>
-      </h4>
+      <Inline gap="sm" align="baseline">
+        <Heading>What {agentName} may do</Heading>
+        <Text role="meta">{data.tools.length === 1 ? '1 tool' : `${String(data.tools.length)} tools`}</Text>
+      </Inline>
       <ul
         aria-label="What each choice means"
         className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-muted-foreground"

@@ -147,8 +147,8 @@ describe('opening and closing', () => {
     // and never the old guess "signed in as you".
     expect(await screen.findByText('Connected')).toBeTruthy();
     expect(screen.queryByText(/signed in/i)).toBeNull();
-    const heading = screen.getByRole('heading', { name: /What Quill may do/ });
-    expect(heading.textContent).toBe('What Quill may do3 tools');
+    const heading = screen.getByRole('heading', { level: 4, name: 'What Quill may do' });
+    expect(heading.nextElementSibling?.textContent).toBe('3 tools');
     // The subview IS the tab: Other abilities is not drawn under it.
     expect(screen.queryByText('What Quill can do')).toBeNull();
     expect(toolsMock).toHaveBeenCalledWith('a-quill', 'linear', false);
