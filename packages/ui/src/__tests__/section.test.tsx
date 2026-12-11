@@ -79,14 +79,31 @@ describe('Section', () => {
     expect(row.className.split(' ')).toContain('ax-flex-wrap');
   });
 
-  it('draws no title row for a hidden title with no action', () => {
+  // The outer Stack draws a gap between its in-flow children. A hidden heading inside it (even in a 0px-tall
+  // wrapper) still costs that gap above the body, so with nothing else to show it sits outside the Stack.
+  it('keeps a lone hidden title out of the body stack, so no gap sits above the body', () => {
     render(
       <Section title="Runs" titleHidden>
         <p>body</p>
       </Section>,
     );
-    const section = screen.getByRole('heading', { name: 'Runs' }).closest('section')!;
-    expect(section.querySelector('.ax-justify-end')).toBeNull();
+    const heading = screen.getByRole('heading', { name: 'Runs' });
+    const section = heading.closest('section')!;
+    expect(heading.parentElement).toBe(section);
+    const stack = section.lastElementChild!;
+    expect(stack.contains(heading)).toBe(false);
+    expect(stack.firstElementChild!.textContent).toBe('body');
+  });
+
+  it('keeps a hidden title with an action in the title row', () => {
+    render(
+      <Section title="Runs" titleHidden action={<button>Refresh</button>}>
+        <p>body</p>
+      </Section>,
+    );
+    const row = screen.getByRole('button', { name: 'Refresh' }).parentElement!;
+    expect(row.contains(screen.getByRole('heading', { name: 'Runs' }))).toBe(true);
+    expect(row.className.split(' ')).toContain('ax-justify-end');
   });
 
   it('hands the caller a focusable title', () => {

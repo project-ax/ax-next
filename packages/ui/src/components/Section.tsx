@@ -32,6 +32,17 @@ export function Section({ title, description, action, scope, titleHidden, titleR
       {title}
     </Heading>
   );
+  const body = <HeadingLevelContext.Provider value={level + 1}>{children}</HeadingLevelContext.Provider>;
+  // A hidden title with nothing beside or under it sits outside the Stack: inside it, even a 0px-tall wrapper is a
+  // flex item, and the Stack draws its gap between that and the body. Out here the (absolute) heading costs no space.
+  if (titleHidden && !action && !description && scope !== 'workspace') {
+    return (
+      <section aria-labelledby={headingId}>
+        {heading}
+        <Stack gap="md">{body}</Stack>
+      </section>
+    );
+  }
   return (
     <section aria-labelledby={headingId}>
       <Stack gap="md">
@@ -47,7 +58,7 @@ export function Section({ title, description, action, scope, titleHidden, titleR
           {description ? <Text role="meta">{description}</Text> : null}
           {scope === 'workspace' ? <ScopeMarker /> : null}
         </Stack>
-        <HeadingLevelContext.Provider value={level + 1}>{children}</HeadingLevelContext.Provider>
+        {body}
       </Stack>
     </section>
   );
