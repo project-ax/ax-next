@@ -24,9 +24,9 @@ export interface TextProps {
    * A place code moves focus to when it has an answer to show (a receipt, a refusal): `tabIndex=-1`, so it is focusable
    * by code and never a Tab stop, with the focus ring on keyboard focus. Ignored with `visuallyHidden`.
    */
-  landing?: boolean;
+  landing?: boolean | undefined;
   /** Reaches the element in every shape (`p`, `span` with `inline`, `code`). Calling `focus()` on it moves focus only with `landing`. */
-  ref?: Ref<HTMLElement>;
+  ref?: Ref<HTMLElement> | undefined;
   children?: ReactNode;
 }
 
