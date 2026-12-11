@@ -180,7 +180,7 @@ describe('AgentView heading outline', () => {
     renderView({ settingsSection: 'connectors', onSettingsSection: vi.fn() });
     await screen.findByText('Granted by you');
 
-    const page = screen.getByRole('heading', { level: 1, name: 'Quill settings' }).closest('div.overflow-y-auto')!;
+    const page = screen.getByRole('heading', { level: 1, name: 'Quill settings' }).closest<HTMLElement>('.ax-overflow-y-auto')!;
     // The conversation stays mounted and hidden to preserve its composer.
     // Its headings are outside this page and outside the accessible tree.
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);

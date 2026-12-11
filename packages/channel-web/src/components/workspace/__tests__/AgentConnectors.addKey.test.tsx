@@ -136,7 +136,7 @@ function list(connectors: AgentConnectorRow[], over: Partial<AgentConnectorsRead
 
 function renderTab() {
   return render(
-    <AgentSettings agent={detail().agent} section="connectors" onSection={vi.fn()} onBack={vi.fn()} compact startOnList={false} busy={false} instructions={null} memory={null} />,
+    <AgentSettings agent={detail().agent} section="connectors" onSection={vi.fn()} onBack={vi.fn()} stacked startOnList={false} busy={false} instructions={null} memory={null} />,
   );
 }
 

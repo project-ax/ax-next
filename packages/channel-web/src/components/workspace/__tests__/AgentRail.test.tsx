@@ -51,7 +51,7 @@ function agent(over: Partial<WorkspaceAgent> = {}): WorkspaceAgent {
 function renderConnectorsSettings() {
   const r = render(
     <AgentSettings agent={agent()} section="connectors" onSection={vi.fn()}
-      onBack={vi.fn()} compact={false} busy={false} instructions={null} memory={null} />,
+      onBack={vi.fn()} stacked={false} busy={false} instructions={null} memory={null} />,
   );
   return { ...r, container: document.body };
 }

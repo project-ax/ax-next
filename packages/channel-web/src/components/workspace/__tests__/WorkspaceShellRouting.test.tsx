@@ -537,7 +537,7 @@ describe('agent settings page (TASK-888)', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Quill settings' })).toBeTruthy();
     expect(screen.getByText('what is on today')).not.toBeVisible();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Quill' }));
 
     await waitFor(() => expect(window.location.pathname).toBe('/workspace/agents/a-quill'));
     expect(screen.getByText('what is on today')).toBeTruthy();
@@ -573,9 +573,9 @@ describe('agent settings page (TASK-888)', () => {
     fireEvent.change(picker!, { target: { files: [new File(['notes'], 'notes.txt', { type: 'text/plain' })] } });
     if (state === 'uploaded') await screen.findByText('Ready to send');
     await openAgentSettings();
-    await screen.findByRole('button', { name: 'Back to chat' });
+    await screen.findByRole('button', { name: 'Back to Quill' });
     if (state === 'pending') await act(async () => { finishUpload(result); });
-    fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Quill' }));
     expect(screen.getByPlaceholderText('Message Quill')).toHaveValue('Please read this file');
     expect(screen.getByTitle('notes.txt')).toBeVisible();
     expect(screen.getByText('Ready to send')).toBeVisible();
@@ -597,7 +597,7 @@ describe('agent settings page (TASK-888)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Connectors' }));
     // A sign-in or removal in Settings changes the next authoritative read.
     vi.mocked(workspaceApi.connectors).mockResolvedValue(read);
-    fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Quill' }));
     await waitFor(() => expect(screen.queryByText(sentence)).toBeNull());
   });
 
@@ -678,7 +678,7 @@ describe('Connectors settings migration (TASK-889)', () => {
       fireEvent.click(within(menu).getByRole('menuitem', { name: 'Agent settings' }));
       expect(await screen.findByRole('heading', { level: 1, name: 'Quill settings' })).toBeVisible();
       expect(screen.queryByRole('dialog')).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'Chat' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Back to Quill' }));
     }
     fireEvent.click(screen.getByRole('button', { name: 'Open Connectors' }));
 
@@ -686,7 +686,8 @@ describe('Connectors settings migration (TASK-889)', () => {
     expect(await screen.findByRole('button', { name: 'Add connector' })).toBeVisible();
     expect(screen.queryByRole('dialog', { name: 'Files' })).toBeNull();
     // The mobile generic-settings index is not the destination of a named link.
-    expect(screen.getByRole('heading', { level: 1, name: compact ? 'Connectors' : 'Quill settings' })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 1, name: 'Quill settings' })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 2, name: 'Connectors' })).toBeVisible();
   });
 });
 

@@ -12,7 +12,7 @@
  * jsdom has no CSS; the accessibility tree, roles, ids, tabindex and
  * `document.activeElement` are real, and they are the whole subject.
  */
-import type { ComponentProps } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { workspaceApi, type AgentDetail, type WorkspaceAgent } from '@/lib/workspace-api';
@@ -21,6 +21,7 @@ import { RAIL_PANELS } from '../AgentRail';
 import { rail as railFixture } from './rail-fixture';
 import { clearViewport, setViewport } from './viewport';
 import { headingOutlineProblems } from '@/test-utils/heading-outline';
+import type { AgentSettingsSection } from '@/lib/workspace-route';
 
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/workspace-api');
@@ -406,6 +407,57 @@ describe('AgentView page frame', () => {
     const root = [...wrapper.children].find((el) => el.contains(h1)) as HTMLElement;
     expect(wrapper.classList.contains('min-w-0')).toBe(true);
     expect(root.classList.contains('ax-min-w-none')).toBe(true);
+  });
+
+  /*
+    Settings draws over the conversation and hides it, never unmounts it:
+    "Back to Quill" lands on the same composer, draft intact, and the same
+    thread.
+  */
+  it('keeps the draft and the thread through settings and "Back to Quill"', async () => {
+    function WithSettings() {
+      const [section, setSection] = useState<AgentSettingsSection | null>(null);
+      return (
+        <>
+          <button type="button" onClick={() => setSection('model')}>Open settings</button>
+          <AgentView
+            agentId="a-quill"
+            tab="chat"
+            onTab={() => setSection(null)}
+            settingsSection={section}
+            onSettingsSection={setSection}
+            decisions={[]}
+            threadGrants={[]}
+            onGrantResolved={vi.fn()}
+            onGranted={vi.fn(async () => true)}
+            onApprove={vi.fn()}
+            onDismiss={vi.fn()}
+            onUndo={vi.fn()}
+            onBack={vi.fn()}
+            decisionsError={null}
+            version={0}
+            onChanged={vi.fn()}
+          />
+        </>
+      );
+    }
+    render(<WithSettings />);
+    const box = await screen.findByPlaceholderText('Message Quill');
+    fireEvent.change(box, { target: { value: 'half a thought' } });
+    const conversation = screen.getByRole('heading', { level: 2, name: 'Conversation' }).parentElement!;
+    const thread = conversation.innerHTML;
+    const said = screen.getByText('what is on today');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open settings' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Quill settings' })).toBeTruthy();
+    expect(screen.getByText('what is on today')).not.toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Quill' }));
+    await waitFor(() => expect(screen.queryByRole('heading', { level: 1, name: 'Quill settings' })).toBeNull());
+    expect(screen.getByPlaceholderText('Message Quill')).toBe(box);
+    expect(box).toHaveValue('half a thought');
+    expect(screen.getByText('what is on today')).toBe(said);
+    expect(conversation.innerHTML).toBe(thread);
   });
 
   // Below `lg` the panel is a sheet, and the landmark exists only where the column does.

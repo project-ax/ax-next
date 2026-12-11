@@ -2043,7 +2043,7 @@ export function AgentView({
           section={settingsSection}
           onSection={onSettingsSection}
           onBack={() => onTab('chat')}
-          compact={compact}
+          stacked={compactRail}
           startOnList={settingsListRequested || settingsStartOnList}
           busy={streaming || rereading}
           instructions={

@@ -587,17 +587,6 @@
       "count": 3
     }
   },
-  "packages/channel-web/src/components/workspace/AgentSettings.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 12
-    },
-    "ax-ui/no-classname": {
-      "count": 24
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 20
-    }
-  },
   "packages/channel-web/src/components/workspace/AgentSlackBot.tsx": {
     "ax-ui/no-classname": {
       "count": 3
