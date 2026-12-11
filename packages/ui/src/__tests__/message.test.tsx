@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
+import { createRef } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Message } from '../index.js';
 
@@ -147,6 +148,23 @@ describe('Message from the agent', () => {
     // The body can shrink, so wide content (a table, a code block) scrolls inside it instead of widening the row.
     expect(classes(body)).toEqual(expect.arrayContaining(['ax-min-w-none', 'ax-flex', 'ax-flex-col', 'ax-gap-md']));
     expect(avatar!.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  // For a caller that has to know whether focus is inside the turn: an approval in the thread hands focus back as it
+  // goes.
+  it('ref reaches the turn root, which holds the avatar and the content', () => {
+    const ref = createRef<HTMLDivElement>();
+    const { container } = render(
+      <Message from="agent" author="Quill" time={AT} ref={ref}>
+        <p data-testid="reply">Done.</p>
+      </Message>,
+    );
+    expect(ref.current).toBe(container.firstElementChild);
+    expect(ref.current!.contains(screen.getByTestId('reply'))).toBe(true);
+    expect(ref.current!.contains(container.querySelector('[aria-hidden="true"]'))).toBe(true);
+    expect(ref.current!.contains(container.querySelector('time'))).toBe(true);
+    // A handle, not a stop or a landmark: the root gains no tabindex, role or name.
+    for (const attr of ['tabindex', 'role', 'aria-label']) expect(ref.current!.hasAttribute(attr), attr).toBe(false);
   });
 
   it('never turns its children into anything else: the content is a slot', () => {

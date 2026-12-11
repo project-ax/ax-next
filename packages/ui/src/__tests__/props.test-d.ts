@@ -1037,12 +1037,14 @@ describe('field props', () => {
     ];
     void [t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, tOk];
   });
-  it('Message is a person’s text or an agent’s turn, with no styling knobs, ref or markup input', () => {
+  it('Message is a person’s text or an agent’s turn, with no styling knobs or markup input; only an agent’s turn takes a ref', () => {
     type P = Parameters<typeof Message>[0];
     expectTypeOf<P>().not.toHaveProperty('className');
     expectTypeOf<P>().not.toHaveProperty('style');
     expectTypeOf<P>().not.toHaveProperty('as');
-    expectTypeOf<P>().not.toHaveProperty('ref');
+    // keyof a union is only the keys every arm shares, so each arm is checked on its own.
+    expectTypeOf<Extract<P, { from: 'person' }>>().not.toHaveProperty('ref');
+    expectTypeOf<Extract<P, { from: 'agent' }>>().toHaveProperty('ref');
     const reply = createElement('p', null, 'Done.');
     // @ts-expect-error className is not a prop
     const m1: P = { from: 'person', text: 'hi', className: 'x' };
@@ -1070,6 +1072,10 @@ describe('field props', () => {
     const m12: P = { from: 'system', text: 'hi' };
     // @ts-expect-error no attribute passthrough: callers wrap a turn (TurnAnchor) for ids
     const m13: P = { from: 'person', text: 'hi', 'data-turn-id': 't1' };
+    // @ts-expect-error a person's turn takes no ref
+    const m14: P = { from: 'person', text: 'x', ref: createRef<HTMLDivElement>() };
+    // @ts-expect-error an agent turn's ref reaches its root, a div
+    const m15: P = { from: 'agent', author: 'Q', ref: createRef<HTMLButtonElement>(), children: 'x' };
     const mOk: P[] = [
       { from: 'person', text: 'hi' },
       { from: 'person', text: '', attachments: [reply] },
@@ -1077,8 +1083,11 @@ describe('field props', () => {
       { from: 'agent', author: 'Quill', children: reply },
       { from: 'agent', author: 'Quill', time: '2026-12-08T09:00:00Z', children: reply },
       { from: 'agent', author: 'Quill', time: undefined, children: [reply, 'more'] },
+      { from: 'agent', author: 'Q', ref: createRef<HTMLDivElement>(), children: 'x' },
+      { from: 'agent', author: 'Q', ref: (el: HTMLDivElement | null) => void el, children: 'x' },
+      { from: 'agent', author: 'Q', ref: undefined, children: 'x' },
     ];
-    void [m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, mOk];
+    void [m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, mOk];
   });
   it('CodeBlock draws text or lines, never both, with a bounded switch and no styling knobs or attribute passthrough', () => {
     type P = Parameters<typeof CodeBlock>[0];

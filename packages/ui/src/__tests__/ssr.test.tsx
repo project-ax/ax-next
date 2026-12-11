@@ -1,7 +1,8 @@
 import { renderToString } from 'react-dom/server';
+import { createRef } from 'react';
 import { describe, expect, it } from 'vitest';
 import { Copy, Paperclip, Plus, Search } from 'lucide-react';
-import { AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Disclosure, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, ListPage, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Notice, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage } from '../index.js';
+import { AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Disclosure, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, List, ListPage, ListRow, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Notice, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -89,6 +90,16 @@ describe('SSR', () => {
     expect(notice).toContain('tabindex="-1"');
     expect(notice).toContain('focus-visible:ax-outline-line-ring');
     expect(notice).not.toContain('style=');
+  });
+  it('a plain ListRow title given titleRef is a landing on the server: an attribute and classes, never an inline style', () => {
+    const html = renderToString(
+      <List label="L">
+        <ListRow title="t" titleRef={createRef<HTMLElement>()} />
+      </List>,
+    );
+    expect(html).toMatch(/<span [^>]*tabindex="-1"[^>]*>t<\/span>/);
+    expect(html).toContain('focus-visible:ax-outline-line-ring');
+    expect(html).not.toContain('style=');
   });
 
   it('Tooltip and IconButton states emit no inline style', () => {
