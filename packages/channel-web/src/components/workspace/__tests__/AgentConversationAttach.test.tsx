@@ -332,7 +332,11 @@ describe('AgentConversation — attaching a file', () => {
     // Each chip stops at its own width cap, but three side by side are wider than a phone. A flex row that doesn't
     // wrap keeps them on one line: the row holds the footer at their total width, the page scrolls sideways, and the
     // last chip's Remove goes off screen with it.
-    upload.mockResolvedValue(uploadedAs('att-1'));
+    // One upload per file, each with its own id, as the server gives them.
+    upload
+      .mockResolvedValueOnce(uploadedAs('att-1'))
+      .mockResolvedValueOnce(uploadedAs('att-2'))
+      .mockResolvedValueOnce(uploadedAs('att-3'));
     renderConversation();
     const names = ['quarterly-board-pack', 'customer-interview-notes', 'pricing-experiment-results'].map(
       (stem) => `${stem}-${'final-'.repeat(6)}v2.pdf`,
