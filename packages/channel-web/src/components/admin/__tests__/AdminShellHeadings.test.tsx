@@ -298,13 +298,14 @@ describe('AdminShell heading outline', () => {
     ROUTINES, spelled out. The page is a ListPage with the category tabs in it. "Workspace defaults" is the admin's
     panel, and its Section is the one place on this page that says it applies to everyone. A non-admin has no such tab.
   */
-  it('gives Routines one h1, and an admin the Default routines section only on its own tab', async () => {
+  it('gives Routines one h1 over h2 panel sections, and shows the workspace marker only on the defaults tab', async () => {
     renderShell();
     fireEvent.click(screen.getByRole('button', { name: 'Routines' }));
 
     await waitFor(() => expect(headingOutline()[0]).toBe('h1: Routines'));
-    // Every Tabs panel stays mounted, so the defaults panel is in the DOM; it is just hidden until its tab opens.
-    // The self-improvement panel is mounted too, and its Section title is an h2 beside the defaults one.
+    // Every Tabs panel stays mounted, so the defaults panel's Section (and its scope marker) is in the DOM, just not
+    // visible until its tab opens. The self-improvement panel is mounted too, so the outline (which counts every DOM
+    // heading, shown or not) has its h2 beside the defaults one.
     expect(screen.getByText(SCOPE_MARKER)).not.toBeVisible();
 
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Workspace defaults' }));
