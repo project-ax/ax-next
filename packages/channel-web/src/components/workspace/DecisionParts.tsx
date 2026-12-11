@@ -11,8 +11,9 @@
  * question, detail, stale notice; the row reads title, stale notice, detail. Everything here sits under that head.
  *
  * FOCUS (TASK-427). A part that can be an answer takes `landingRef`: the renderer's `answerRef` from
- * `useResolutionFocus`, handed down. The last holder in document order wins it, so a renderer places these in the
- * order its `answerKey` is built in: its own head first, then the stale notice, then the notice.
+ * `useResolutionFocus`, handed down. The last holder in document order wins it, so a renderer hangs them from the
+ * least pressing answer to the most, the reverse of its notice-first `answerKey`: its own head, then the stale
+ * notice, then the notice.
  *
  * ONE VOICE (TASK-535). Nothing here speaks. The renderer's `ConsentAnnouncement` is a decision's one voice, so the
  * danger boxes have no live role of their own.

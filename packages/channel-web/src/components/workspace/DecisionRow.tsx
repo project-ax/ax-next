@@ -260,8 +260,9 @@ export function DecisionRow({
                 A FOCUS TARGET, because this is an ANSWER (TASK-427) — approving a
                 row the guard trips re-opens it rather than resolving it, so there
                 is no receipt to land on and the person would otherwise be left on
-                `<body>` in front of a row that looks unchanged. After the title
-                and before the notice, the order `answerKey` is built in.
+                `<body>` in front of a row that looks unchanged. It hangs after
+                the title and before the notice: the last holder wins the ref,
+                and `answerKey` ranks a notice above the stale reason.
               */}
               {stale && d.staleReason && <DecisionStale reason={d.staleReason} landingRef={answerRef} />}
               {d.detail.length > 0 && (

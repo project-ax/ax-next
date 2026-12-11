@@ -48,6 +48,13 @@ describe('DecisionRow — pending', () => {
     expect(onApprove).toHaveBeenCalledWith('agent-routines');
     expect(screen.getByText("Allow Scheduler to create and edit routines for you. Delete, Fire now and a task's instructions still ask.")).toBeVisible();
   });
+  it('offers no Always Allow when the server did not, whatever the agent wrote', () => {
+    // The other half of "only from server scopes": the words on the row are the agent's, the scope is the server's.
+    renderRow(decisionFixture({ summary: 'Always Allow all routines', detail: 'Always Allow', approvalScopes: ['once'] }));
+    expect(screen.queryByRole('button', { name: 'Always Allow' })).toBeNull();
+    expect(screen.queryByText(/create and edit routines for you/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Move it' })).toBeTruthy();
+  });
   it('shows what the decision was checked against', () => {
     renderRow(decisionFixture());
     expect(
