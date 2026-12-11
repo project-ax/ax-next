@@ -94,6 +94,8 @@ Props: `title`, `description?`, `back?`, `status?`, `actions?`, `primaryAction?`
   look wherever it appears.
 - `density="compact"`: a one-line bar for `WorkspacePage` (the agent view's header); same element and level, smaller
   title role. *(My call: the agent view needs its bar height; every other page uses `default`.)*
+  *(S5b-2b plan, 2026-12-11: `density` is a `WorkspacePage` prop, not on `PageHeaderProps`, so no other page type can
+  take it.)*
 - The title can take focus programmatically (`tabIndex={-1}` and a ref the caller fires), **never on mount**. Today
   `AdminShell` moves focus to the title only when Settings opens; switching tabs leaves focus on the nav item the
   person picked (`settings-return-focus.test.tsx`, "does not pull focus back to the heading when the person switches
@@ -119,6 +121,8 @@ title, for regions that need a name but no visible heading).
   agent rail's panel titles.
 - `collapsible` only where a page collapses a section today. *(Builder: check whether any page does; if none, drop
   the prop rather than ship it unused.)*
+- *(S5b-2b plan, 2026-12-11: `collapsible` is dropped, with no caller; ConnectorsTab's collapsible grant list waits for
+  S7b's `Disclosure`. `Section` gains `titleRef`, like `PageHeader`'s, for a caller that moves focus to its title.)*
 
 ### 5.3 The page types
 
@@ -146,6 +150,11 @@ Changes from the spec's mapping, all my calls:
   ("‹ {agent name}"); the breadcrumb goes. `nav` lays the section menu beside the section at ≥1024px and keeps
   today's phone flow (list, then section with "‹ Settings"). This is where the 768–1023px stacking problem (S5a-2
   follow-up) gets fixed.
+- **Agent settings keeps one `h1`, "{agent} settings", in every mode** (S5b-2b plan, 2026-12-11). From `lg` up it shows
+  `nav`; below `lg`, tablets included, it uses the list-then-section flow, with the section's name as its `Section` h2.
+- **The rail's panel titles become package `Heading`s, not `Section`s** (S5b-2b plan): the panel body is its own bounded
+  scroller. Below `lg` the panel stays a channel-web sheet and `aside` is left out. The agent view's avatar leaves the
+  header.
 - **Connector details stays a `Section`**, inside Agent settings › Connectors (option A).
 - **Task check-in** gets `back` to its task ("‹ {task title}") instead of the Tasks › task breadcrumb.
 - **Task check-in is a `WorkspacePage`, not a `DetailPage`** (S5b-2a plan, 2026-12-09). Its body is a `Thread` that must
