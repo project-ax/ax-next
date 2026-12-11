@@ -147,6 +147,8 @@ async function approveInThread() {
   const outcome = cardLanding(open.id);
   // TASK-427's half, already correct before this card.
   expect(document.activeElement).toBe(outcome);
+  // The receipt line, not a card still asking (which would have a landing too: its question).
+  expect(outcome).toHaveTextContent(open.approvedText);
   return { view, outcome };
 }
 

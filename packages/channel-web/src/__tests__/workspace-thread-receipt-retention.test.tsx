@@ -161,6 +161,8 @@ describe('in-thread receipt — survives the post-answer queue refresh (TASK-509
     // TASK-427's half, already correct before this card: focus is on the receipt.
     const outcome = cardLanding(open.id);
     expect(document.activeElement).toBe(outcome);
+    // The receipt line, not a card still asking (which would have a landing too: its question).
+    expect(outcome).toHaveTextContent(open.approvedText);
 
     // The turn resumes and finishes; the shell re-reads the queue. The server's
     // open-only list no longer carries the row we just answered.

@@ -173,6 +173,8 @@ describe('approve in the agent thread → the continuation streams live (TASK-54
 
     const outcome = cardLanding(open.id);
     expect(document.activeElement).toBe(outcome);
+    // The receipt line, not a card still asking (which would have a landing too: its question).
+    expect(outcome).toHaveTextContent(open.approvedText);
 
     act(() => handlers.onText(CONTINUATION));
     await settle();
@@ -231,6 +233,7 @@ describe('approve in the agent thread → the continuation streams live (TASK-54
     await settle();
     expect(screen.getByText(CONTINUATION)).toBeTruthy();
     expect(document.activeElement).toBe(cardLanding(open.id));
+    expect(cardLanding(open.id)).toHaveTextContent(open.approvedText);
   });
 
   it('opens nothing when the approve answers no streamReqId', async () => {
