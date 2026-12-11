@@ -11,8 +11,10 @@
  * card here.
  */
 import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { GrantRow } from '../GrantRow';
+import { grantLanding } from './grant-landing';
+import { expectDocumentOrder } from '@/test-utils/document-order';
 import { grantKey } from '@/lib/workspace-grant-store';
 import {
   getGrantDraft,
@@ -21,21 +23,33 @@ import {
 } from '@/lib/workspace-grant-drafts';
 import { HTTP_SERVER_ERROR, HTTP_UNAVAILABLE } from '@/lib/http';
 import {
+  AUTHORED_SKILL_WARNING,
+  GRANT_CONNECT_LABEL,
+  GRANT_CONNECTING_LABEL,
   GRANT_NOT_RESUMED,
   GRANT_NOT_RESUMED_BUSY,
+  GRANT_NOT_RESUMED_DISMISS,
   GRANT_NO_CONVERSATION,
   GRANT_REASSURANCE,
   GRANT_REJECT_HINT,
   GRANT_REJECT_LABEL,
+  HOST_ALLOW_ALWAYS_LABEL,
+  HOST_ALLOW_ONCE_LABEL,
   HOST_ALLOWED_DETAIL,
   HOST_ALLOWED_TITLE,
+  HOST_ALLOWING_LABEL,
   HOST_ENDED_DETAIL,
   HOST_ENDED_TITLE,
   HOST_FOR_NOW_TITLE,
   HOST_LIST_FULL_DETAIL,
   HOST_NOT_KEPT_DETAIL,
+  HOST_WALL_EXPLANATION,
   KEY_SAFETY,
+  PACKAGES_LINE,
+  REACH_LEAD_IN,
   SLOT_HINT,
+  connectorSetupHint,
+  grantTitle,
 } from '@/lib/grant-copy';
 import { connectorAccessCopy } from '@/lib/connector-access-copy';
 import { toast } from '@project-ax/ui';
@@ -90,6 +104,24 @@ const hostReq: PermissionRequest = {
   sessionId: 'sess-9',
 };
 
+/**
+ * Every part a skill row can draw, at once (S7b-4): the agent wrote it, it reaches two hosts, it asks for a key, it
+ * uses a key the person already has, it needs a connector key nobody here can type, and it downloads a package. Its
+ * slots are a skill key to type (`api_key`), an already-set-up connector key (`webhook_secret`, its account `linear`)
+ * and a connector key the agent doesn't have yet (`linear_token`). "Linear" is in the title, the saved account and the
+ * connector hint, which is why the order pins below compare elements, not words.
+ */
+const fullSkillReq: PermissionRequest = {
+  kind: 'skill', skillId: 'linear-issues', description: 'File and read Linear issues', authored: true,
+  hosts: ['api.linear.app', 'uploads.linear.app'],
+  slots: [
+    { slot: 'api_key', kind: 'api-key' },
+    { slot: 'webhook_secret', kind: 'api-key', haveExisting: true, account: 'linear' },
+    { slot: 'linear_token', kind: 'api-key', service: 'linear' },
+  ],
+  packages: { npm: ['left-pad'], pypi: [] },
+};
+
 let show: MockInstance<typeof toast.show>;
 
 beforeEach(() => {
@@ -116,6 +148,29 @@ function hostAnswer(body: unknown) {
     .spyOn(globalThis, 'fetch')
     .mockImplementation(async () => new Response(JSON.stringify(body), { status: 200 }));
 }
+
+/**
+ * Every request waits until `release()`, then answers 200 with `body`: the row's busy state, held still long enough
+ * to look at. A fresh `Response` per call, as in `hostAnswer`.
+ */
+function heldFetch(body: unknown) {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    await gate;
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  return { spy, release };
+}
+
+/** The row's own scope, `grant-<key>`: everything under its title. */
+const scopeOf = (request: PermissionRequest): HTMLElement => screen.getByTestId(`grant-${grantKey(request)}`);
+
+/** The names of the buttons in a scope, in document order. */
+const buttonNames = (scope: HTMLElement): Array<string | null> =>
+  within(scope).getAllByRole('button').map((b) => b.textContent);
 
 describe('a payload the guard lets through but the row must survive', () => {
   /*
@@ -198,7 +253,7 @@ describe('a payload the guard lets through but the row must survive', () => {
     expect(screen.getByText('Connect Linear issues')).toBeTruthy();
     // The one list that IS there still counts: the line appears rather than
     // being quietly dropped along with the crash.
-    expect(screen.getByTestId('grant-packages')).toBeTruthy();
+    expect(screen.getByText(PACKAGES_LINE)).toBeTruthy();
   });
 
   test('a packages list with npm present and pypi absent renders too', () => {
@@ -221,7 +276,7 @@ describe('a payload the guard lets through but the row must survive', () => {
 
     expect(screen.getByText('Connect Linear issues')).toBeTruthy();
     // Both lists are empty-or-absent, so there is nothing to announce.
-    expect(screen.queryByTestId('grant-packages')).toBeNull();
+    expect(screen.queryByText(PACKAGES_LINE)).toBeNull();
   });
 
   test('a non-string account does not crash the row (TASK-388)', () => {
@@ -271,7 +326,7 @@ describe('a payload the guard lets through but the row must survive', () => {
 
     row(emptyPackages);
 
-    expect(screen.queryByTestId('grant-packages')).toBeNull();
+    expect(screen.queryByText(PACKAGES_LINE)).toBeNull();
   });
 });
 
@@ -772,13 +827,9 @@ describe('access disclosure (TASK-700)', () => {
     const keySafety = screen.getByText(KEY_SAFETY);
     const reassurance = screen.getByText(GRANT_REASSURANCE);
     const connect = screen.getByRole('button', { name: /^connect$/i });
-    const follows = (a: Element, b: Element) =>
-      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     // Reads top to bottom: where the key goes -> what it lets the agent do ->
     // the reassurance about the button -> the button.
-    expect(follows(keySafety, notice)).toBe(true);
-    expect(follows(notice, reassurance)).toBe(true);
-    expect(follows(notice, connect)).toBe(true);
+    expectDocumentOrder([keySafety, notice, reassurance, connect]);
   });
 
   test('a grant whose key is already saved still shows it: Connect attaches that key', () => {
@@ -811,10 +862,12 @@ describe('access disclosure (TASK-700)', () => {
   test('once the grant has landed and the row only reports the stopped agent, the notice is gone', async () => {
     okFetch();
     // The agent did not start again -> the row stays, wearing one sentence.
-    row({ ...skillReq, slots: [{ slot: 'api_key', kind: 'api-key', haveExisting: true }] }, 'cnv-1', vi.fn(async () => false));
+    const saved: PermissionRequest = { ...skillReq, slots: [{ slot: 'api_key', kind: 'api-key', haveExisting: true }] };
+    row(saved, 'cnv-1', vi.fn(async () => false));
     expect(screen.getByTestId(NOTICE)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
-    await screen.findByTestId('grant-not-resumed');
+    const line = await waitFor(() => grantLanding(grantKey(saved)));
+    expect(line.textContent).toBe(GRANT_NOT_RESUMED);
     expect(screen.queryByTestId(NOTICE)).toBeNull();
   });
 
@@ -945,5 +998,353 @@ describe('a grant that landed while the agent was still working on a reply (TASK
 
     fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
     expect(onResolved).toHaveBeenCalledTimes(1);
+  });
+});
+
+/*
+  S7b-4 moves this row onto package parts, and what must not move with it is pinned here: the order each arm reads in,
+  which buttons it offers and in what order, what is held while an answer is on its way, what gates Connect, where a
+  typed key goes, and that text from the model or a third party stays text. Every query asks for words, roles, labels
+  and the `grant-<key>` scope, never for how the row is drawn, so each one holds on the old DOM and the new one.
+*/
+describe('S7b-4: each arm keeps its order, gating and busy state', () => {
+  /** `fullSkillReq`'s already-set-up key: a connector key (its account is `linear`), so "set up", not "saved". */
+  const SAVED_LINE = 'Using the Linear webhook secret that’s already set up.';
+
+  /** `fullSkillReq`'s row from its title down to the reassurance, as elements, top to bottom. */
+  function fullSkillHead(): HTMLElement[] {
+    const scope = scopeOf(fullSkillReq);
+    return [
+      screen.getByText(grantTitle(fullSkillReq)),
+      screen.getByText('File and read Linear issues'),
+      screen.getByText(AUTHORED_SKILL_WARNING),
+      screen.getByText(REACH_LEAD_IN),
+      within(scope).getByText('api.linear.app'),
+      within(scope).getByText('uploads.linear.app'),
+      screen.getByLabelText('API key'),
+      // The account the saved key belongs to, then the sentence about it.
+      within(scope).getByText('Linear'),
+      screen.getByText(SAVED_LINE),
+      screen.getByText(connectorSetupHint('linear')),
+      screen.getByTestId('connector-access-notice'),
+      screen.getByText(PACKAGES_LINE),
+      screen.getByText(GRANT_REASSURANCE),
+    ];
+  }
+
+  describe('order', () => {
+    test('the host arm reads: the question, why, the host, the three answers, then what "Not now" means', () => {
+      row(hostReq);
+      const scope = scopeOf(hostReq);
+      expectDocumentOrder([
+        screen.getByText(grantTitle(hostReq)),
+        screen.getByText(HOST_WALL_EXPLANATION),
+        within(scope).getByText('example.org'),
+        screen.getByRole('button', { name: HOST_ALLOW_ONCE_LABEL }),
+        screen.getByRole('button', { name: HOST_ALLOW_ALWAYS_LABEL }),
+        screen.getByRole('button', { name: GRANT_REJECT_LABEL }),
+        screen.getByText(GRANT_REJECT_HINT),
+      ]);
+    });
+
+    test('a failed host answer says so between the host and the answers', async () => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 500 }));
+      row(hostReq);
+
+      fireEvent.click(screen.getByRole('button', { name: HOST_ALLOW_ONCE_LABEL }));
+
+      const alert = await screen.findByRole('alert');
+      await waitFor(() => expect(screen.getByRole('button', { name: HOST_ALLOW_ONCE_LABEL })).toBeEnabled());
+      const scope = scopeOf(hostReq);
+      expectDocumentOrder([
+        screen.getByText(grantTitle(hostReq)),
+        screen.getByText(HOST_WALL_EXPLANATION),
+        within(scope).getByText('example.org'),
+        alert,
+        screen.getByRole('button', { name: HOST_ALLOW_ONCE_LABEL }),
+        screen.getByRole('button', { name: HOST_ALLOW_ALWAYS_LABEL }),
+        screen.getByRole('button', { name: GRANT_REJECT_LABEL }),
+        screen.getByText(GRANT_REJECT_HINT),
+      ]);
+    });
+
+    test('the skill arm reads top to bottom, and its answers come after everything they answer', () => {
+      row(fullSkillReq);
+      expectDocumentOrder([
+        ...fullSkillHead(),
+        screen.getByRole('button', { name: GRANT_CONNECT_LABEL }),
+        screen.getByRole('button', { name: GRANT_REJECT_LABEL }),
+        screen.getByText(SLOT_HINT),
+        screen.getByText(GRANT_REJECT_HINT),
+      ]);
+    });
+
+    test('a failed Connect says so between the reassurance and Connect', async () => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 500 }));
+      row(fullSkillReq);
+
+      fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'lin_test_123' } });
+      fireEvent.click(screen.getByRole('button', { name: GRANT_CONNECT_LABEL }));
+
+      const alert = await screen.findByRole('alert');
+      await waitFor(() => expect(screen.getByRole('button', { name: GRANT_CONNECT_LABEL })).toBeEnabled());
+      expectDocumentOrder([
+        ...fullSkillHead(),
+        alert,
+        screen.getByRole('button', { name: GRANT_CONNECT_LABEL }),
+        screen.getByRole('button', { name: GRANT_REJECT_LABEL }),
+        screen.getByText(GRANT_REJECT_HINT),
+      ]);
+    });
+
+    test('the stalled arm keeps only its sentence and its way out, under the title it answers', async () => {
+      okFetch();
+      row(fullSkillReq, 'cnv-1', vi.fn(async () => false));
+
+      fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'lin_test_123' } });
+      fireEvent.click(screen.getByRole('button', { name: GRANT_CONNECT_LABEL }));
+
+      await waitFor(() => grantLanding(grantKey(fullSkillReq)));
+      const scope = scopeOf(fullSkillReq);
+      expect(scope.textContent).toBe(GRANT_NOT_RESUMED + GRANT_NOT_RESUMED_DISMISS);
+      expectDocumentOrder([screen.getByText(grantTitle(fullSkillReq)), scope]);
+    });
+  });
+
+  describe('buttons', () => {
+    test('the host arm offers once, always, then not now', () => {
+      row(hostReq);
+      expect(buttonNames(scopeOf(hostReq))).toEqual([HOST_ALLOW_ONCE_LABEL, HOST_ALLOW_ALWAYS_LABEL, GRANT_REJECT_LABEL]);
+    });
+
+    test('the skill arm offers Connect, then Not now', () => {
+      row(fullSkillReq);
+      expect(buttonNames(scopeOf(fullSkillReq))).toEqual([GRANT_CONNECT_LABEL, GRANT_REJECT_LABEL]);
+    });
+
+    test('the stalled arm offers only Got it', async () => {
+      okFetch();
+      row(fullSkillReq, 'cnv-1', vi.fn(async () => false));
+      fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'lin_test_123' } });
+      fireEvent.click(screen.getByRole('button', { name: GRANT_CONNECT_LABEL }));
+
+      await waitFor(() => grantLanding(grantKey(fullSkillReq)));
+      expect(buttonNames(scopeOf(fullSkillReq))).toEqual([GRANT_NOT_RESUMED_DISMISS]);
+    });
+  });
+
+  describe('busy', () => {
+    test('while "Always for this agent" is on its way every answer is held, and the first reads "Allowing…"', async () => {
+      /*
+        The quirk is pinned on purpose: the label swap lives on "Just this once" whichever host button was pressed. A
+        follow-up moves every consent button to the package's busy state at once; until then the row keeps it.
+      */
+      const held = heldFetch({ added: true, kept: true });
+      const { onResolved } = row(hostReq);
+
+      const always = screen.getByRole('button', { name: HOST_ALLOW_ALWAYS_LABEL });
+      always.focus();
+      fireEvent.click(always);
+
+      const buttons = within(scopeOf(hostReq)).getAllByRole('button');
+      expect(buttons.map((b) => b.textContent)).toEqual([HOST_ALLOWING_LABEL, HOST_ALLOW_ALWAYS_LABEL, GRANT_REJECT_LABEL]);
+      for (const b of buttons) expect(b).toBeDisabled();
+      expect(held.spy).toHaveBeenCalledTimes(1);
+
+      held.release();
+      await waitFor(() => expect(onResolved).toHaveBeenCalledWith('host:example.org'));
+      expect(held.spy).toHaveBeenCalledTimes(1);
+    });
+
+    test('a second press of "Just this once" while the first is on its way sends nothing more', async () => {
+      const held = heldFetch({ added: true });
+      const { onResolved } = row(hostReq);
+
+      const once = screen.getByRole('button', { name: HOST_ALLOW_ONCE_LABEL });
+      fireEvent.click(once);
+      fireEvent.click(once);
+      held.release();
+
+      await waitFor(() => expect(onResolved).toHaveBeenCalledTimes(1));
+      expect(held.spy).toHaveBeenCalledTimes(1);
+    });
+
+    test('while Connect is on its way it reads "Connecting…" and neither answer can be pressed', async () => {
+      const held = heldFetch({ ok: true });
+      const { onResolved } = row(skillReq);
+
+      fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'lin_test_123' } });
+      fireEvent.click(screen.getByRole('button', { name: GRANT_CONNECT_LABEL }));
+
+      const buttons = within(scopeOf(skillReq)).getAllByRole('button');
+      expect(buttons.map((b) => b.textContent)).toEqual([GRANT_CONNECTING_LABEL, GRANT_REJECT_LABEL]);
+      for (const b of buttons) expect(b).toBeDisabled();
+
+      held.release();
+      await waitFor(() => expect(onResolved).toHaveBeenCalledWith('skill:linear-issues'));
+    });
+  });
+
+  describe('gating', () => {
+    test('without a conversation the hint says what is missing: the key first, then the conversation', () => {
+      row(skillReq, null);
+      expect(screen.getByText(SLOT_HINT)).toBeInTheDocument();
+      expect(screen.queryByText(GRANT_NO_CONVERSATION)).toBeNull();
+
+      fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'lin_test_123' } });
+
+      expect(screen.queryByText(SLOT_HINT)).toBeNull();
+      expect(screen.getByText(GRANT_NO_CONVERSATION)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: GRANT_CONNECT_LABEL })).toBeDisabled();
+    });
+
+    test('a key of only spaces is no key: Connect stays off and the hint stays', () => {
+      row(skillReq);
+      fireEvent.change(screen.getByLabelText('API key'), { target: { value: '   ' } });
+
+      expect(screen.getByRole('button', { name: GRANT_CONNECT_LABEL })).toBeDisabled();
+      expect(screen.getByText(SLOT_HINT)).toBeInTheDocument();
+    });
+
+    test('a pasted key is trimmed before it is written, and the decision carries neither form of it', async () => {
+      const fetchMock = okFetch();
+      const { onResolved } = row(skillReq);
+
+      fireEvent.change(screen.getByLabelText('API key'), { target: { value: '  sk-walk  ' } });
+      fireEvent.click(screen.getByRole('button', { name: GRANT_CONNECT_LABEL }));
+      await waitFor(() => expect(onResolved).toHaveBeenCalled());
+
+      const cred = fetchMock.mock.calls.find((c) => c[0] === '/settings/destinations/skill-slot/credential');
+      expect(JSON.parse(String(cred?.[1]?.body))).toMatchObject({ payloadB64: btoa('sk-walk') });
+      const decision = fetchMock.mock.calls.find((c) => c[0] === '/api/chat/permission-decision');
+      expect(decision).toBeDefined();
+      expect(String(decision?.[1]?.body)).not.toContain('sk-walk');
+      expect(String(decision?.[1]?.body)).not.toContain(btoa('sk-walk'));
+    });
+  });
+
+  describe('what each arm says', () => {
+    test('the authored warning shows exactly when the agent wrote the skill', () => {
+      const authored = row({ ...skillReq, authored: true });
+      expect(screen.getByText(AUTHORED_SKILL_WARNING)).toBeInTheDocument();
+      authored.unmount();
+
+      const notAuthored = row({ ...skillReq, authored: false });
+      expect(screen.queryByText(AUTHORED_SKILL_WARNING)).toBeNull();
+      notAuthored.unmount();
+
+      row(skillReq);
+      expect(screen.queryByText(AUTHORED_SKILL_WARNING)).toBeNull();
+    });
+
+    test('the host arm says why it is asking', () => {
+      row(hostReq);
+      expect(screen.getByText(HOST_WALL_EXPLANATION)).toBeInTheDocument();
+    });
+
+    test.each([
+      ['host', hostReq],
+      ['skill', skillReq],
+    ] as const)('the %s arm at rest raises no alert', (_arm, request) => {
+      row(request);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    test('a resume that throws still stalls the row with the sentence, never an alert, and the typed key is gone', async () => {
+      okFetch();
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { onResolved } = row(
+        skillReq,
+        'cnv-1',
+        vi.fn(async (): Promise<GrantResume> => {
+          throw new Error('the resume blew up');
+        }),
+      );
+
+      fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'lin_test_123' } });
+      expect(getGrantDraft(grantKey(skillReq))).toEqual({ api_key: 'lin_test_123' });
+      fireEvent.click(screen.getByRole('button', { name: GRANT_CONNECT_LABEL }));
+
+      const line = await waitFor(() => grantLanding(grantKey(skillReq)));
+      expect(line.textContent).toBe(GRANT_NOT_RESUMED);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(getGrantDraft(grantKey(skillReq))).toEqual({});
+      expect(onResolved).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('S7b-4: the key field, and text the row did not write', () => {
+  test('the key field is a secret field: masked, not remembered, not spellchecked, and says where the key goes', () => {
+    row(skillReq);
+    const input = screen.getByLabelText('API key') as HTMLInputElement;
+
+    expect(input).toHaveAttribute('type', 'password');
+    expect(input).toHaveAttribute('autocomplete', 'off');
+    expect(input).toHaveAttribute('spellcheck', 'false');
+    // Each password manager's own opt-out: `autocomplete="off"` alone doesn't stop them offering to save the key.
+    expect(input).toHaveAttribute('data-1p-ignore');
+    expect(input).toHaveAttribute('data-lpignore', 'true');
+    expect(input).toHaveAttribute('data-bwignore');
+    expect(input).toHaveAccessibleDescription(KEY_SAFETY);
+  });
+
+  /*
+    The host, the skill's description and its reach hosts are chosen by the model, and the account and the connector
+    service come off the wire. Each payload is the shape of one way text turns into something else: HTML that builds
+    an element, a markdown link that builds an `href`, markdown emphasis that builds a `strong`. The row must show the
+    host and the description as given, build nothing from any of them, and put none of them where a browser loads
+    or names something. (Not `title` yet: the host badges copy their text into it today, and the move takes them
+    off. That pin comes with the move.)
+  */
+  const PAYLOADS = ['<img src=x onerror=alert(1)>', '[x](javascript:alert(1))', '**b**'] as const;
+
+  function expectInert(li: Element, payload: string): void {
+    expect(li.querySelector('img, script, iframe, object, embed, a, strong, b, em')).toBeNull();
+    for (const el of Array.from(li.querySelectorAll('*'))) {
+      for (const name of ['href', 'src', 'alt', 'aria-label']) {
+        const value = el.getAttribute(name) ?? '';
+        expect(value, `${el.tagName.toLowerCase()}[${name}]`).not.toContain('onerror');
+        expect(value, `${el.tagName.toLowerCase()}[${name}]`).not.toContain('javascript:');
+        expect(value, `${el.tagName.toLowerCase()}[${name}]`).not.toContain(payload);
+      }
+    }
+  }
+
+  test.each(PAYLOADS)('a host of %s stays text on the host arm', (payload) => {
+    const request: PermissionRequest = { kind: 'host', host: payload, sessionId: 'sess-9' };
+    row(request);
+    const li = scopeOf(request).closest('li')!;
+
+    expectInert(li, payload);
+    // The host, drawn whole as its own words (and in the question above it).
+    expect(within(li).getAllByText(payload)).toHaveLength(1);
+    expect(li.textContent).toContain(`Allow access to ${payload}?`);
+  });
+
+  test.each(PAYLOADS)('%s in every field of a skill grant stays text', (payload) => {
+    const request: PermissionRequest = {
+      ...fullSkillReq,
+      description: payload,
+      hosts: [payload, 'uploads.linear.app'],
+      slots: [
+        { slot: 'api_key', kind: 'api-key' },
+        { slot: 'webhook_secret', kind: 'api-key', haveExisting: true, account: payload },
+        { slot: 'linear_token', kind: 'api-key', service: payload },
+      ],
+    };
+    row(request);
+    const li = scopeOf(request).closest('li')!;
+
+    expectInert(li, payload);
+    // The description and the reach host, each drawn whole as its own words. The account and the connector service
+    // are turned into words (`humanizeId`), so they can't show as given.
+    expect(within(li).getAllByText(payload)).toHaveLength(2);
+  });
+
+  test('the packages line says that something is downloaded, never what', () => {
+    row(fullSkillReq);
+    expect(screen.getByText(PACKAGES_LINE)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('left-pad');
   });
 });
