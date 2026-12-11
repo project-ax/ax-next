@@ -154,6 +154,10 @@ describe('SharedArtifactPage', () => {
       expect(h1s[0]?.textContent).toBe(title);
     }
 
+    it('names the page "Shared with you"', () => {
+      expect(SHARED_PAGE_TITLE).toBe('Shared with you');
+    });
+
     it('loading: the page title, one main, one h1', () => {
       fetchMock.mockImplementationOnce(() => new Promise<Response>(() => {}));
       render(<SharedArtifactPage code={CODE} />);

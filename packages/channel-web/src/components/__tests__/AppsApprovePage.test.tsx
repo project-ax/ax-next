@@ -404,7 +404,7 @@ describe('AppsApprovePage', () => {
     });
 
     it('an app name holding a right-to-left override keeps its exact text inside its bdi', async () => {
-      const hostile = '‮koob laeD';
+      const hostile = '\u202Ekoob laeD';
       fetchMock.mockResolvedValueOnce(json(200, prompt({ appName: hostile })));
       const { container } = render(<AppsApprovePage {...IDS} />);
       await screen.findByRole('radio', { name: 'Scout' });

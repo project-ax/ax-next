@@ -101,7 +101,7 @@ tester.run('no-raw-elements', plugin.rules['no-raw-elements'], {
     {
       code: 'const a = <main><aside /><footer /></main>;',
       errors: [
-        { message: /Use AppShell from/ },
+        { message: /Use AppShell, or FocusPage \/ BasePage for a page with no shell from/ },
         { message: /Use Sidebar from/ },
         { message: /Use Sidebar \(its footer slot\) from/ },
       ],
