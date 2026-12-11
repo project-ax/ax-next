@@ -287,6 +287,8 @@ describe('in-thread question — keeps its focus through a re-read after Undo (T
     fireEvent.click(screen.getByRole('button', { name: /Undo/ }));
     await settle();
     const question = cardLanding(open.id);
+    // The card's first landing is the receipt once answered, the question while open: pin the words, not just the node.
+    expect(question.textContent).toBe(decisionFixture().summary);
     expect(document.activeElement).toBe(question);
 
     // A later re-read: the row is open, so the server carries its pointer — at

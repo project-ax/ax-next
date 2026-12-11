@@ -35,7 +35,11 @@ export function cardLanding(id: string): HTMLElement {
 
 /** The Today row's first focus landing, inside the `li` holding `decision-<id>`: the receipt. Throws when absent. */
 export function rowLanding(id: string): HTMLElement {
-  const row = screen.getByTestId(`decision-${id}`).closest('li');
+  const scope = screen.getByTestId(`decision-${id}`);
+  // Only an answered row has its receipt as the first landing; an open row's stale reason or notice is a landing too.
+  const status = scope.getAttribute('data-status');
+  if (status === 'pending' || status === 'stale') throw new Error(`decision-${id} is still open: no receipt landing`);
+  const row = scope.closest('li');
   if (row === null) throw new Error(`decision-${id} is not inside a list row`);
   const landing = row.querySelector<HTMLElement>(LANDING);
   if (landing === null) throw new Error(`no focus landing in the Today row for ${id}`);
