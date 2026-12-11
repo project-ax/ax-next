@@ -2,7 +2,7 @@ import { renderToString } from 'react-dom/server';
 import { createRef } from 'react';
 import { describe, expect, it } from 'vitest';
 import { Copy, Paperclip, Plus, Search } from 'lucide-react';
-import { AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Disclosure, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, List, ListPage, ListRow, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Notice, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage } from '../index.js';
+import { Announcer, AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Disclosure, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, List, ListPage, ListRow, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Notice, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage } from '../index.js';
 import type { SpaceToken } from '../index.js';
 
 const gaps: SpaceToken[] = ['none', 'xs', 'sm', 'md', 'lg', 'xl', 'section'];
@@ -100,6 +100,11 @@ describe('SSR', () => {
     expect(html).toMatch(/<span [^>]*tabindex="-1"[^>]*>t<\/span>/);
     expect(html).toContain('focus-visible:ax-outline-line-ring');
     expect(html).not.toContain('style=');
+  });
+  it('an Announcer is one span on the server, polite or interrupting, with words or empty, never an inline style', () => {
+    expect(renderToString(<Announcer>x</Announcer>)).toBe('<span role="status" aria-live="polite" class="ax-sr-only">x</span>');
+    expect(renderToString(<Announcer interrupt>x</Announcer>)).toBe('<span role="alert" aria-live="assertive" class="ax-sr-only">x</span>');
+    expect(renderToString(<Announcer />)).toBe('<span role="status" aria-live="polite" class="ax-sr-only"></span>');
   });
 
   it('Tooltip and IconButton states emit no inline style', () => {

@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure } from '../index.js';
+import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure } from '../index.js';
 
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
@@ -897,6 +897,28 @@ describe('field props', () => {
     // @ts-expect-error the ref is to an element
     const tx5: P = { ref: 'answer', children: 'x' };
     void [tx1, tx2, tx3, tx4, tx5];
+  });
+
+  it('Announcer says one string, politely or interrupting, with no styling knobs, markup or attribute passthrough', () => {
+    type P = Parameters<typeof Announcer>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P>().not.toHaveProperty('ref');
+    // @ts-expect-error live words are a string, never markup
+    const an1: P = { children: createElement('b', null, 'x') };
+    // @ts-expect-error one string, so one text node: `Waiting for {name}` in JSX is a list of parts, so pass a template string
+    const an2: P = { children: ['Waiting for ', 'Quill'] };
+    // @ts-expect-error no className
+    const an3: P = { className: 'x', children: 'w' };
+    // @ts-expect-error interrupt is a flag
+    const an4: P = { interrupt: 'assertive', children: 'w' };
+    // @ts-expect-error no role or politeness knob: interrupt is the one choice
+    const an5: P = { role: 'log', children: 'w' };
+    // @ts-expect-error no attribute passthrough: a test finds the region by its role or its politeness
+    const an6: P = { 'data-consent-said': 'receipt', children: 'w' };
+    const anOk: P[] = [{ interrupt: true, children: 'w' }, { children: 'w' }, { children: '' }, {}, { interrupt: false }];
+    void [an1, an2, an3, an4, an5, an6, anOk];
   });
 
   it('Progress takes a label and a number, with no styling knobs and no way to be indeterminate', () => {
