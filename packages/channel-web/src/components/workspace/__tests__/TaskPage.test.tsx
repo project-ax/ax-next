@@ -20,6 +20,7 @@ import { workspaceApi, WorkspaceApiError } from '@/lib/workspace-api';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import { browserTimeZone, finishByLine } from '@/lib/task-finish-by';
 import type { TaskDetail, TaskDetailReport, TaskNoRecentUpdate } from '@/lib/workspace-types';
+import { AppShell } from '@project-ax/ui';
 import { MARK_DONE_NOT_ALLOWED } from '../TaskMarkDone';
 import { TaskPage } from '../TaskPage';
 
@@ -134,27 +135,31 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function renderPage(over: { justCopied?: boolean; focusReply?: boolean } = {}) {
+type PageOptions = { justCopied?: boolean; focusReply?: boolean; compact?: boolean };
+
+/** The page inside the real shell, as the workspace draws it: `compact` is a phone, where the header holds the nav trigger. */
+function renderPage(over: PageOptions = {}) {
   const onNavigate = vi.fn<(route: WorkspaceRoute) => void>();
   const onDuplicated = vi.fn<(routineId: string) => void>();
   const onTaskWriteSucceeded = vi.fn();
   const view = render(
-    <TaskPage
-      agentId="a1"
-      routineId="t1"
-      leading={<button type="button">Open navigation</button>}
-      onNavigate={onNavigate}
-      onDuplicated={onDuplicated}
-      onTaskWriteSucceeded={onTaskWriteSucceeded}
-      justCopied={over.justCopied ?? false}
-      focusReply={over.focusReply ?? false}
-    />,
+    <AppShell compact={over.compact ?? false} sidebar={<div />} navLabel="Navigation">
+      <TaskPage
+        agentId="a1"
+        routineId="t1"
+        onNavigate={onNavigate}
+        onDuplicated={onDuplicated}
+        onTaskWriteSucceeded={onTaskWriteSucceeded}
+        justCopied={over.justCopied ?? false}
+        focusReply={over.focusReply ?? false}
+      />
+    </AppShell>,
   );
   return { ...view, onNavigate, onDuplicated, onTaskWriteSucceeded };
 }
 
 /** Render, and wait for the task to be on screen. */
-async function renderReady(over: { justCopied?: boolean; focusReply?: boolean } = {}) {
+async function renderReady(over: PageOptions = {}) {
   const view = renderPage(over);
   await screen.findByRole('heading', { level: 1, name: 'Zero open support tickets' });
   return view;
@@ -394,7 +399,7 @@ describe('TaskPage (TASK-910)', () => {
 
   it('names the agent, the kind of task and how often it checks in, as chips with their whole sentences', async () => {
     taskMock.mockResolvedValue(detail());
-    await renderReady();
+    await renderReady({ compact: true });
     // The agent is the one chip with words; the kind and the schedule are an icon and a word or two.
     expect(screen.getByText('Stay on top', { selector: '[aria-hidden="true"]' })).toBeInTheDocument();
     expect(chip('Stay on top of something')).toBeInTheDocument();
@@ -989,7 +994,7 @@ describe('TaskPage (TASK-910)', () => {
     // There while the task loads, and the title says only that it's a task.
     expect(screen.getByText('Loading task').closest('[role="status"]')).toHaveAttribute('aria-busy', 'true');
     expect(screen.getByRole('heading', { level: 1, name: 'Task' })).toBeInTheDocument();
-    const crumb = screen.getByRole('link', { name: 'Tasks' });
+    const crumb = screen.getByRole('link', { name: 'Back to Tasks' });
     expect(crumb).toHaveAttribute('href', '/workspace/tasks');
     fireEvent.click(crumb);
     expect(onNavigate).toHaveBeenCalledTimes(1);
@@ -997,6 +1002,19 @@ describe('TaskPage (TASK-910)', () => {
     // A modified click opens a new tab: that one is the browser's.
     fireEvent.click(crumb, { ctrlKey: true });
     expect(onNavigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts the page’s live line before the task arrives, and keeps the same one after', async () => {
+    // A region created and filled together is the announcement screen readers drop most often.
+    const read = deferred<TaskDetail>();
+    taskMock.mockReturnValue(read.promise);
+    renderPage();
+    const line = pageStatus();
+    expect(line).not.toHaveAttribute('aria-busy');
+    expect(line).toBeEmptyDOMElement();
+    await act(async () => read.resolve(detail()));
+    await screen.findByRole('heading', { level: 1, name: 'Zero open support tickets' });
+    expect(pageStatus()).toBe(line);
   });
 
   it('clearing the notes reads the task again', async () => {
@@ -2391,7 +2409,7 @@ describe('TaskPage: finishing a task (TASK-950)', () => {
     expect(added.filter((t) => t.includes(UNCONFIRMED_DONE) || t.includes('Mark done anyway'))).toEqual([]);
     expect(box).toBeInTheDocument();
     expect(box).not.toBeVisible();
-    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Tasks' }));
+    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Back to Tasks' }));
   });
 
   it('a refused Mark done says why in the page’s words', async () => {
@@ -3149,7 +3167,7 @@ describe('TaskPage: landed-write announcements and form completion (TASK-959)', 
 
   it.each(['Not yet', 'Reopen'] as const)('%s closes on success without stealing focus from someone who moved on', async (mode) => {
     taskMock.mockResolvedValue(mode === 'Reopen' ? done() : claimed());
-    await renderReady();
+    await renderReady({ compact: true });
     const reply = deferred<{ checkIn: 'started' }>();
     reopenMock.mockReturnValue(reply.promise);
     const box = startWrite(mode);
@@ -3305,20 +3323,17 @@ describe('TaskPage: the minimal header and the ⋯ menu (2026-10-29)', () => {
     expect(moved).toEqual([]);
   });
 
-  it('the back link and the actions come before the title, in one row that stays at the top on a phone', async () => {
+  it('on a phone the way back, the nav trigger, the title and the actions all render, in that order', async () => {
     taskMock.mockResolvedValue(detail());
-    await renderReady();
-    const back = screen.getByRole('link', { name: 'Tasks' });
+    await renderReady({ compact: true });
+    const back = screen.getByRole('link', { name: 'Back to Tasks' });
+    const trigger = screen.getByRole('button', { name: 'Open navigation' });
+    const title = screen.getByRole('heading', { level: 1, name: 'Zero open support tickets' });
     const check = screen.getByRole('button', { name: 'Check now' });
-    const title = screen.getByRole('heading', { level: 1 });
-    const row = back.closest('.sticky');
-    expect(row).not.toBeNull();
-    expect(row).toContainElement(screen.getByRole('button', { name: 'Open navigation' }));
-    expect(row).toContainElement(check);
-    expect(row).not.toContainElement(title);
-    expect(row).toHaveClass('top-0', 'bg-background');
-    expect(back.compareDocumentPosition(check) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(check.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const order = [back, trigger, title, check];
+    for (let i = 1; i < order.length; i++) {
+      expect(order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
   });
 
   it('a Repeat job’s Run now is said in run words, once: the runs card’s own line keeps quiet meanwhile', async () => {

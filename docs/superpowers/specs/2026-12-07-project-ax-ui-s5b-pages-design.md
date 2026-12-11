@@ -129,8 +129,8 @@ the header doesn't on desktop) and put `NavTrigger` at the start of the header r
 |---|---|---|---|
 | `ListPage` | `wide` | `back?` | Skills, Sites, Agents (list), Routines, Connectors, AI model keys, Sign-in methods, Teams, Tasks |
 | `SettingsPage` | `content` | `nav?` (section menu), `back?` | Storage, Models, Helper model, Slack, Branding, Usage, Agent settings |
-| `DetailPage` | `wide` | `back` required | Task, Task check-in |
-| `WorkspacePage` | full | `aside?` (side panel), `footer?` (pinned below the scrolling body), compact header | Agent conversation + rail (chat and files tabs), agent load error, Today |
+| `DetailPage` | `wide` | `back` required | Task |
+| `WorkspacePage` | `wide` | `aside?` (side panel), `footer?` (pinned below the scrolling body), compact header | Agent conversation + rail (chat and files tabs), agent load error, Today, Task check-in |
 | `FocusPage` | `form` | `brand?` slot, `step?` ("Step n of 3") | Login, setup steps, onboarding, boot, workspace load error, Apps approve |
 | `BasePage` | `wide` | — (no shell required) | Shared artifact page |
 
@@ -148,6 +148,9 @@ Changes from the spec's mapping, all my calls:
   follow-up) gets fixed.
 - **Connector details stays a `Section`**, inside Agent settings › Connectors (option A).
 - **Task check-in** gets `back` to its task ("‹ {task title}") instead of the Tasks › task breadcrumb.
+- **Task check-in is a `WorkspacePage`, not a `DetailPage`** (S5b-2a plan, 2026-12-09). Its body is a `Thread` that must
+  be the scroller, so it needs `WorkspacePage`'s `fill` body (`body: 'scroll' | 'fill'`, with `top` and `footer` bands
+  that never scroll).
 - **The `ErrorBoundary` fallback is not a page**: it fills a panel, so it stays an in-panel `AsyncState`-style error,
   not a `FocusPage`.
 - **`FocusPage`'s `brand` is a slot.** channel-web passes its `BrandMark` (operator branding lives there); a package
@@ -189,9 +192,11 @@ Three PRs, in order, never stacked; each ships its components with their first c
 
 1. **S5b-1 — admin and settings pages.** `PageHeader`, `Section`, `ListPage`, `SettingsPage` (without `nav`), the
    scope marker. Every admin tab, and Tasks (a `ListPage`). Deletes `AdminPane`, `AdminPaneHeader`, `SettingsActions`.
-2. **S5b-2 — workspace pages.** `DetailPage`, `WorkspacePage`, `SettingsPage nav`. Today (its double `h1` goes),
-   Task, Task check-in, the agent view (chat, files, rail panel titles, load error) and Agent settings with Connector
-   details as a `Section`. Deletes `WorkspaceHeader`. Bans `header`.
+2. **S5b-2 — workspace pages**, split into two PRs (S5b-2a plan, 2026-12-09), in order and never stacked:
+   - **S5b-2a:** `DetailPage`, `WorkspacePage` (`body`, `top`, `footer`), and `PageHeader` `status`, link `back` and
+     `backRef`. Today (its double `h1` goes), Task and Task check-in. Deletes `WorkspaceHeader`.
+   - **S5b-2b:** `SettingsPage nav`, `WorkspacePage aside`, `density="compact"`. The agent view (chat, files, rail panel
+     titles, load error) and Agent settings, with Connector details as a `Section`. Bans `header`.
 3. **S5b-3 — full-screen pages.** `FocusPage`, `BasePage`. Login (gains an `h1`), setup, onboarding, boot, the
    workspace load error, Apps approve, the shared artifact page. Bans `h1`.
 

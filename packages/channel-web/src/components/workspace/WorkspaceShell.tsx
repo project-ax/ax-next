@@ -23,7 +23,7 @@
  * because only the second tells you what still has to be built.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppShell, NavTrigger } from '@project-ax/ui';
+import { AppShell, RadioGroup } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { useIsCompact } from '@/lib/use-compact';
 import { focusFirstWhenReady, NAV_TRIGGER_ATTR } from '@/lib/focus-when-ready';
@@ -67,7 +67,6 @@ import { TasksPage } from './TasksPage';
 import { AgentView } from './AgentView';
 import { HomeComposer } from './HomeComposer';
 import { TodayView } from './TodayView';
-import { Segmented, WorkspaceHeader } from './WorkspaceHeader';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import type { AdminTabId } from '../admin/AdminSidebar';
 
@@ -78,6 +77,11 @@ function today(): string {
     day: 'numeric',
     month: 'long',
   });
+}
+
+/** A filter option's label: "Needs you 2", never "Needs you 0". */
+function countLabel(label: string, count: number): string {
+  return count > 0 ? `${label} ${count}` : label;
 }
 
 export interface WorkspaceShellProps {
@@ -948,19 +952,6 @@ function Inner({
     },
   };
 
-  /*
-    The only door to the nav once the rail is off-canvas, so it is rendered
-    wherever a header is. It renders nothing above `md` (the sidebar is a column
-    then), so it is passed unconditionally. `AgentView` draws its own header and
-    places its own `NavTrigger`; both open the same drawer.
-
-    TASK-474 — it is also the compact stand-in restore target: the user menu
-    Settings opens from lives in the drawer, which is unmounted while shut, so a
-    restore finds the trigger by `NAV_TRIGGER_ATTR` instead. See
-    `lib/focus-when-ready.ts`.
-  */
-  const navTrigger = <NavTrigger label="Open navigation" />;
-
   return (
     <AppShell
       compact={compact}
@@ -978,58 +969,57 @@ function Inner({
       }
     >
       {route.kind === 'today' && (
-        <>
-          <WorkspaceHeader title="Today" subtitle={today()} leading={navTrigger}>
-            <Segmented
+        <TodayView
+          date={today()}
+          filterControl={
+            <RadioGroup
               label="Filter today"
+              hideLabel
+              appearance="segmented"
               value={filter}
-              onValueChange={setFilter}
+              onChange={setFilter}
               options={[
-                { value: 'needs', label: 'Needs you', count: pending },
-                { value: 'working', label: 'Working', count: workingCount },
+                { value: 'needs', label: countLabel('Needs you', pending) },
+                { value: 'working', label: countLabel('Working', workingCount) },
               ]}
             />
-          </WorkspaceHeader>
-          <div className="flex-1 overflow-y-auto">
-            <TodayView
-              decisions={queue.decisions}
-              grants={grants.grants}
-              onGrantResolved={workspaceGrantActions.resolve}
-              onGranted={resumeAfterGrant}
-              agents={board.agents}
-              filter={filter}
-              expandedId={expandedId}
-              onExpand={setExpandedId}
-              onOpenAgent={openAgent}
-              onNavigate={navigate}
-              onApprove={queue.approve}
-              onDismiss={queue.dismiss}
-              onUndo={queue.undo}
-              busyIds={queue.busyIds}
-              notices={queue.notices}
-              error={queue.error}
-              loading={queue.loading}
-              onRetry={() => void queue.refresh()}
-              grantsError={grantsError}
-              onRetryGrants={fetchGrants}
-              tasks={tasksOnToday.tasks}
-              tasksError={tasksOnToday.error}
-              tasksRefreshing={tasksOnToday.refreshing}
-              tasksChecking={tasksOnToday.checking}
-              unavailableTaskAgents={tasksOnToday.unavailableAgents}
-              onRetryTasks={taskRead.retry}
-              onReplied={taskRead.reload}
-              onPollTasks={taskRead.retry}
-              selfChanges={selfChanges}
-              onReviewSelfChange={
-                onOpenAdminSettings === undefined
-                  ? undefined
-                  : () => onOpenAdminSettings('agents')
-              }
-            />
-          </div>
-          <HomeComposer agents={board.agents} onSend={startTurn} />
-        </>
+          }
+          composer={<HomeComposer agents={board.agents} onSend={startTurn} />}
+          decisions={queue.decisions}
+          grants={grants.grants}
+          onGrantResolved={workspaceGrantActions.resolve}
+          onGranted={resumeAfterGrant}
+          agents={board.agents}
+          filter={filter}
+          expandedId={expandedId}
+          onExpand={setExpandedId}
+          onOpenAgent={openAgent}
+          onNavigate={navigate}
+          onApprove={queue.approve}
+          onDismiss={queue.dismiss}
+          onUndo={queue.undo}
+          busyIds={queue.busyIds}
+          notices={queue.notices}
+          error={queue.error}
+          loading={queue.loading}
+          onRetry={() => void queue.refresh()}
+          grantsError={grantsError}
+          onRetryGrants={fetchGrants}
+          tasks={tasksOnToday.tasks}
+          tasksError={tasksOnToday.error}
+          tasksRefreshing={tasksOnToday.refreshing}
+          tasksChecking={tasksOnToday.checking}
+          unavailableTaskAgents={tasksOnToday.unavailableAgents}
+          onRetryTasks={taskRead.retry}
+          onReplied={taskRead.reload}
+          onPollTasks={taskRead.retry}
+          selfChanges={selfChanges}
+          onReviewSelfChange={
+            onOpenAdminSettings === undefined
+              ? undefined
+              : () => onOpenAdminSettings('agents')
+          }
+        />
       )}
 
       {route.kind === 'tasks' && (
@@ -1050,7 +1040,6 @@ function Inner({
           key={JSON.stringify([route.agentId, route.routineId])}
           agentId={route.agentId}
           routineId={route.routineId}
-          leading={navTrigger}
           onNavigate={navigate}
           onTaskWriteSucceeded={taskRead.reload}
           justCopied={freshCopy === JSON.stringify([route.agentId, route.routineId])}
@@ -1081,7 +1070,6 @@ function Inner({
           agentId={route.agentId}
           routineId={route.routineId}
           conversationId={route.conversationId}
-          leading={navTrigger}
           onNavigate={navigate}
           decisions={queue.threadDecisions}
           onApprove={queue.approve}

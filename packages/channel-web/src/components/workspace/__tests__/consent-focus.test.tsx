@@ -841,6 +841,7 @@ describe('the host grant turned down (site 4)', () => {
             unavailableTaskAgents={[]}
             onRetryTasks={vi.fn()}
             onReplied={vi.fn()} onPollTasks={vi.fn()}
+            date="Friday, August 21" filterControl={null} composer={null}
           />
         </div>
       );
@@ -1151,6 +1152,7 @@ describe('Today keeps an answered approval where it was (TASK-933)', () => {
           unavailableTaskAgents={[]}
           onRetryTasks={vi.fn()}
           onReplied={vi.fn()} onPollTasks={vi.fn()}
+            date="Friday, August 21" filterControl={null} composer={null}
         />
       </div>
     );

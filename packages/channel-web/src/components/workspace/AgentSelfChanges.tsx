@@ -13,11 +13,10 @@
  * Empty means absent. A section that says "no changes" would be a claim the
  * read can fail to back, so with no rows there is no section at all.
  *
- * Built from the installed shadcn `Card` and `Button` and semantic tokens only
- * (invariant 6).
+ * A package `Section` (its heading takes the page's next level) holding a
+ * `Card` and a `List`; `Review` is still the shadcn `Button` (invariant 6).
  */
-import { Card, List, ListRow, Timestamp } from '@project-ax/ui';
-import { useId } from 'react';
+import { Card, List, ListRow, Section, Timestamp } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import type { SelfChangeRow } from '@/lib/workspace-self-changes';
 
@@ -32,15 +31,10 @@ interface Props {
 }
 
 export function AgentSelfChanges({ rows, onReview }: Props) {
-  const headingId = useId();
   if (rows.length === 0) return null;
 
   return (
-    <section aria-labelledby={headingId} className="mt-8 flex flex-col gap-1">
-      <h2 id={headingId} className="text-[12.5px] font-medium text-muted-foreground">
-        {SELF_CHANGES_HEADING}
-      </h2>
-      <p className="mb-1.5 text-[12.5px] text-muted-foreground">{SELF_CHANGES_NOTE}</p>
+    <Section title={SELF_CHANGES_HEADING} description={SELF_CHANGES_NOTE}>
       <Card flush>
         <List label={SELF_CHANGES_HEADING}>
           {rows.map((row) => (
@@ -69,6 +63,6 @@ export function AgentSelfChanges({ rows, onReview }: Props) {
           ))}
         </List>
       </Card>
-    </section>
+    </Section>
   );
 }

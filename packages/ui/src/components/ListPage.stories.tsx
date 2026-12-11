@@ -9,6 +9,7 @@ import { List, ListRow } from './List.js';
 import { ListPage } from './ListPage.js';
 import { NavItem, NavSection } from './Nav.js';
 import { Sidebar } from './Sidebar.js';
+import { StatusBadge } from './StatusBadge.js';
 import { Text } from './Text.js';
 
 // A page fills AppShell's main, so every story renders the whole frame. The `phone` tag renders at phone width.
@@ -94,6 +95,21 @@ export const WithBackDescriptionAndScope: Story = {
         back={{ label: 'chat', onBack: () => {} }}
         description="How people sign in to this workspace."
         scope="workspace"
+      >
+        <Skills count={2} />
+      </ListPage>
+    </Shell>
+  ),
+};
+
+export const LinkBackAndStatus: Story = {
+  name: 'Link back and status',
+  render: () => (
+    <Shell>
+      <ListPage
+        title="Ship the quarterly report"
+        back={{ label: 'Tasks', href: '/workspace/tasks', onNavigate: (e) => e.preventDefault() }}
+        status={<StatusBadge tone="warning">Needs you</StatusBadge>}
       >
         <Skills count={2} />
       </ListPage>

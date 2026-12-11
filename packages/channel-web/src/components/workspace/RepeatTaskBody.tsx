@@ -20,7 +20,7 @@
  */
 import { useEffect, useId, useState } from 'react';
 import { History } from 'lucide-react';
-import { Card, Heading, StatusMark, Text, Timeline, TimelineEntry } from '@project-ax/ui';
+import { Card, Section, Stack, StatusMark, Text, Timeline, TimelineEntry } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { momentWords } from '@/lib/moment-words';
 import { routeLinkProps } from '@/lib/route-link';
@@ -69,7 +69,6 @@ export function RepeatTaskBody({
   /** The page's own live line is watching a run (Run now): show this line, don't say it. */
   quiet?: boolean;
 }) {
-  const headingId = useId();
   const restId = useId();
   const [now, setNow] = useState(() => new Date());
   const [open, setOpen] = useState(false);
@@ -84,40 +83,39 @@ export function RepeatTaskBody({
     <RunRow key={key} update={update} agentId={agentId} routineId={routineId} now={now} onNavigate={onNavigate} />
   );
   return (
-    <Card>
-      <section aria-labelledby={headingId} className="flex flex-col gap-1">
-        <Heading id={headingId} visuallyHidden>
-          Run history
-        </Heading>
-        <p role="status" aria-live={quiet ? 'off' : undefined} className="text-[13px] text-muted-foreground">
-          {repeatStatusLine(detail.repeat, detail.enabled)}
-        </p>
-        {runs.length === 0 ? (
-          <Text role="meta">No runs yet.</Text>
-        ) : (
-          <Timeline label="Runs">{keyed(head).map(row)}</Timeline>
-        )}
-        {rest.length > 0 && (
-          <>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="-ml-2 h-7 self-start px-2 text-[13px] font-normal text-muted-foreground"
-              aria-expanded={open}
-              aria-controls={restId}
-              onClick={() => setOpen((o) => !o)}
-            >
-              <History data-icon="inline-start" aria-hidden="true" />
-              {`${rest.length} earlier`}
-            </Button>
-            <div id={restId} hidden={!open}>
-              {open && <Timeline label="Earlier runs">{keyed(rest, head).map(row)}</Timeline>}
-            </div>
-          </>
-        )}
-      </section>
-    </Card>
+    <Section title="Run history" titleHidden>
+      <Card>
+        <Stack gap="xs">
+          <p role="status" aria-live={quiet ? 'off' : undefined} className="text-[13px] text-muted-foreground">
+            {repeatStatusLine(detail.repeat, detail.enabled)}
+          </p>
+          {runs.length === 0 ? (
+            <Text role="meta">No runs yet.</Text>
+          ) : (
+            <Timeline label="Runs">{keyed(head).map(row)}</Timeline>
+          )}
+          {rest.length > 0 && (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="-ml-2 h-7 self-start px-2 text-[13px] font-normal text-muted-foreground"
+                aria-expanded={open}
+                aria-controls={restId}
+                onClick={() => setOpen((o) => !o)}
+              >
+                <History data-icon="inline-start" aria-hidden="true" />
+                {`${rest.length} earlier`}
+              </Button>
+              <div id={restId} hidden={!open}>
+                {open && <Timeline label="Earlier runs">{keyed(rest, head).map(row)}</Timeline>}
+              </div>
+            </>
+          )}
+        </Stack>
+      </Card>
+    </Section>
   );
 }
 
