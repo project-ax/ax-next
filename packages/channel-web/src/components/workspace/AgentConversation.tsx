@@ -623,7 +623,7 @@ export function AgentConversation({
       <CustomSection reason="No package part marks the box a consent answer hands focus back to: a named group that code can focus, drawn outside the gate so it outlives its rows.">
         <ConsentRegion label={`Permission requests for ${agent.name}`}>
           {grants.length > 0 && (
-            <CustomSection reason="No package part caps a card's body at a composer's height and scrolls it, or gives it a test id: tests find the thread's grants by it.">
+            <CustomSection reason="No package part caps a flush card's body at a composer's height and scrolls the grants list inside it, so the composer stays on screen; the test id on it is incidental.">
               <ThreadGrants>
                 <List label="Waiting on you in this chat">
                   {grants.map((g) => (
