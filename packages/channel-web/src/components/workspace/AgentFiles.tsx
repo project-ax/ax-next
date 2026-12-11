@@ -36,6 +36,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
+  ChevronRight,
   Download,
   FileText,
   Folder,
@@ -271,7 +272,7 @@ export function AgentFiles({
               <Inline gap="xs" wrap>
                 {crumbs.map((c, i) =>
                   i === crumbs.length - 1 ? (
-                    <Text key={c.path} role="meta" truncate>
+                    <Text key={c.path} role="meta" wrap="words">
                       {c.label}
                     </Text>
                   ) : (
@@ -279,7 +280,7 @@ export function AgentFiles({
                       <AxButton intent="quiet" size="sm" onClick={() => durable.openDir(c.path)}>
                         {c.label}
                       </AxButton>
-                      <Text role="meta">/</Text>
+                      <ChevronRight aria-hidden="true" />
                     </Inline>
                   ),
                 )}

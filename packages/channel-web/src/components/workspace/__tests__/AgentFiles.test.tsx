@@ -872,7 +872,7 @@ describe('AgentFiles: the download state belongs to the file, not to the pane', 
   element, where a hover (and most screen readers) can reach it.
 */
 describe('clamped labels in the Files tab (TASK-436)', () => {
-  it('names every crumb in the trail, with no breadcrumb landmark', async () => {
+  it('names every crumb in full, hides its separators, with no breadcrumb landmark', async () => {
     const folder = 'quarterly-review-2026-Q3-regional-breakdown-emea';
     durableTree({
       '': {
@@ -896,12 +896,28 @@ describe('clamped labels in the Files tab (TASK-436)', () => {
 
     // Standing inside it: `Files` is a button that opens the root, the folder
     // is the current place (plain text, not a button), and the trail is no
-    // longer a `navigation` landmark. The package Button/Text carry no `title`
-    // (no new package API), so the full name is the accessible name instead.
-    expect(screen.getByRole('button', { name: 'Files' })).toBeTruthy();
-    expect(screen.getByText(folder)).toBeTruthy();
+    // longer a `navigation` landmark.
+    const root = screen.getByRole('button', { name: 'Files' });
+    expect(root).toBeTruthy();
     expect(screen.queryByRole('button', { name: folder })).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'breadcrumb' })).toBeNull();
+
+    // What TASK-436 protects: the long name is fully on screen, never clamped.
+    const here = screen.getByText(folder);
+    expect(here.textContent).toBe(folder);
+    expect(here.className).not.toMatch(/truncate/);
+
+    // The separator is decorative: hidden from assistive tech, so the trail's
+    // accessible text is the folder names only (no "/" and no chevron).
+    const trail = root.closest('div')?.parentElement as HTMLElement;
+    const seps = trail.querySelectorAll('svg');
+    expect(seps.length).toBe(1);
+    seps.forEach((svg) => expect(svg.getAttribute('aria-hidden')).toBe('true'));
+    const visible = [...trail.querySelectorAll('button, p, span')]
+      .filter((n) => !n.closest('[aria-hidden="true"]'))
+      .map((n) => n.textContent);
+    expect(visible.join('|')).toBe(`Files|${folder}`);
+    expect(trail.textContent).not.toContain('/');
   });
 
   it('puts the viewer filename and its full path in `title`', async () => {
