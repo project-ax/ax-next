@@ -34,6 +34,9 @@
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { createElement } from 'react';
+import { render } from '@testing-library/react';
+import { Notice, Text, type NoticeTone, type TextRoleName } from '@project-ax/ui';
 
 const CSS = readFileSync(join(__dirname, '..', 'index.css'), 'utf8');
 // The legacy names in index.css are `var(--ax-*)` aliases onto this theme, so
@@ -1178,6 +1181,126 @@ describe("ApprovalCard's surface", () => {
       TINT_BACKDROPS.flatMap((under) => TINTED_TEXT.map((text) => `${name}:${under}:${text}`)),
     );
     expect(tintCasesRegistered).toEqual(expected);
+  });
+});
+
+/* ------------------------------------------------------------------------- *
+ * Words a caller puts INSIDE a Notice.
+ *
+ * A `Notice` paints its tone's soft fill and its own words in the tone's
+ * colour, and the package measures that pair (`status.<tone>.base` on
+ * `status.<tone>.soft`). A `Text` inside a Notice paints ITS OWN colour over
+ * the Notice's, and that pair had no row anywhere. S7b-4 puts `Text
+ * role="meta"`, the muted colour, in danger Notices (a failed turn's row,
+ * Today's failed tasks read) and in an info one (the read-only note).
+ * AgentView's failed turn already did the same.
+ *
+ * So every role is measured on every tone. Both are read from what
+ * `@project-ax/ui` renders: the classes on a `Notice` and a `Text`, resolved
+ * through the shipped `ui.css`, not a copy of the package's class maps. A tone
+ * that moves to another fill, or a role that moves to a fainter colour, shows
+ * up here as a ratio. For the record, the tightest pairs today are muted on
+ * warning (4.66:1 light) and muted on danger (4.87:1 light, 6.59:1 dark).
+ * ------------------------------------------------------------------------- */
+
+const UI_CSS = readFileSync(join(__dirname, '..', '..', '..', 'ui', 'ui.css'), 'utf8');
+
+/**
+ * The `--ax-*` token a top-level ui.css rule for `cls` paints `prop` from
+ * (`ax-text-fg-muted` -> `--ax-fg-muted`), or undefined if there's no such
+ * rule or it doesn't paint `prop`. The property has to start a declaration, so
+ * `background-color` never reads as `color`.
+ */
+function paintedToken(cls: string, prop: 'color' | 'background-color'): string | undefined {
+  const at = UI_CSS.indexOf(`\n.${cls} {`);
+  if (at === -1) return undefined;
+  const rule = UI_CSS.slice(at, UI_CSS.indexOf('}', at));
+  return new RegExp(`[{;\\s]${prop}\\s*:\\s*hsl\\(var\\((--ax-[a-z0-9-]+)\\)`).exec(rule)?.[1];
+}
+
+/** The one token `el`'s own classes paint `prop` from. Throws on none and on two rather than picking one. */
+function onePaint(el: Element, prop: 'color' | 'background-color'): string {
+  const hits = [...el.classList].flatMap((cls) => {
+    const token = paintedToken(cls, prop);
+    return token === undefined ? [] : [[cls, token] as const];
+  });
+  if (hits.length !== 1) {
+    const found = hits.map(([cls, token]) => `${cls} -> ${token}`).join(', ');
+    throw new Error(`<${el.tagName.toLowerCase()}> paints ${prop} from ${hits.length} classes, want 1: [${found}]`);
+  }
+  return hits[0]![1];
+}
+
+/** The fill a `Notice` of `tone` paints behind everything inside it. */
+function noticeFill(tone: NoticeTone): string {
+  const { container, unmount } = render(createElement(Notice, { tone, announce: false }, 'words'));
+  try {
+    return onePaint(container.firstElementChild!, 'background-color');
+  } finally {
+    unmount();
+  }
+}
+
+/** The colour a `Text` of `role` paints its words in. */
+function textColour(role: TextRoleName): string {
+  const { container, unmount } = render(createElement(Text, { role }, 'words'));
+  try {
+    return onePaint(container.firstElementChild!, 'color');
+  } finally {
+    unmount();
+  }
+}
+
+/** Every tone and every role, typed, so a new one in the package fails `tsc` here until it is measured. */
+const NOTICE_TONES = Object.keys({ info: 0, warning: 0, danger: 0, success: 0 } satisfies Record<NoticeTone, 0>) as NoticeTone[];
+const TEXT_ROLES = Object.keys({
+  body: 0,
+  'body-strong': 0,
+  meta: 0,
+  caption: 0,
+  code: 0,
+} satisfies Record<TextRoleName, 0>) as TextRoleName[];
+
+/** The dropped-loop guard again: see `tintCasesRegistered`. */
+const noticeTextCasesRegistered: string[] = [];
+
+describe('words inside a Notice', () => {
+  it('reads a utility as the token its rule paints, for the property asked and no other', () => {
+    expect(paintedToken('ax-text-fg-muted', 'color')).toBe('--ax-fg-muted');
+    expect(paintedToken('ax-text-fg', 'color')).toBe('--ax-fg-default');
+    expect(paintedToken('ax-bg-status-danger-soft', 'background-color')).toBe('--ax-status-danger-soft');
+    // `background-color` is not `color`, and a class is not the start of a longer one.
+    expect(paintedToken('ax-bg-status-danger-soft', 'color')).toBeUndefined();
+    expect(paintedToken('ax-text-fg-muted', 'background-color')).toBeUndefined();
+    expect(paintedToken('ax-text-f', 'color')).toBeUndefined();
+  });
+
+  it("measures the pair S7b-4 composes: a meta line, muted, on a danger Notice's fill", () => {
+    expect(noticeFill('danger')).toBe('--ax-status-danger-soft');
+    expect(textColour('meta')).toBe('--ax-fg-muted');
+  });
+
+  for (const [name, selector] of THEMES) {
+    for (const tone of NOTICE_TONES) {
+      noticeTextCasesRegistered.push(`${name}:${tone}`);
+      it(`${name}: every Text role clears AA on the ${tone} Notice's fill`, () => {
+        const fill = noticeFill(tone);
+        const fillV = themeToken(selector, fill);
+        expect(fillV, `${fill} missing from ${selector}`).toBeDefined();
+        const under = TEXT_ROLES.flatMap((role) => {
+          const colour = textColour(role);
+          const textV = themeToken(selector, colour);
+          if (textV === undefined) return [`${role}: ${colour} missing from ${selector}`];
+          const ratio = contrast(textV, fillV!);
+          return ratio >= AA_NORMAL ? [] : [`${role} (${colour}) is ${ratio.toFixed(2)}:1`];
+        });
+        expect(under, `Text on a ${tone} Notice (${fill}) in ${name}; AA needs ${AA_NORMAL}:1`).toEqual([]);
+      });
+    }
+  }
+
+  it('registers one case per theme per tone', () => {
+    expect(noticeTextCasesRegistered).toEqual(THEMES.flatMap(([name]) => NOTICE_TONES.map((tone) => `${name}:${tone}`)));
   });
 });
 

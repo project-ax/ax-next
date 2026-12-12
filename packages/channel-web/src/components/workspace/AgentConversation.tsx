@@ -11,7 +11,10 @@
  * name.
  */
 import { ActivitySteps } from '@/composites/ActivitySteps';
+import { ConsentRegion } from '@/composites/ConsentRegion';
+import { NoteBox } from '@/composites/NoteBox';
 import { StillWorking } from '@/composites/StillWorking';
+import { ThreadGrants } from '@/composites/ThreadGrants';
 import { TurnAnchor } from '@/composites/TurnAnchor';
 import { groupReplies, type ReplyGroup } from '@/lib/reply-groups';
 import {
@@ -23,14 +26,11 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type Ref,
 } from 'react';
 import { Layers, Plus, Square } from 'lucide-react';
-import { AsyncState, Composer, CustomSection, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { Announcer, AsyncState, Button, Composer, CustomSection, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
 import { workspaceApi } from '@/lib/workspace-api';
 import { Separator } from '@/components/ui/separator';
-import { cn } from '@/lib/utils';
 import { signInWithGoogle } from '@/lib/auth';
 import { readNoticeTone } from '@/lib/read-register';
 import { askOwnerInstead, turnErrorText } from '@/lib/turn-error-labels';
@@ -51,10 +51,7 @@ import type {
 } from '@/lib/workspace-api';
 import type { WorkspaceGrant } from '@/lib/workspace-grant-store';
 import type { GrantResume } from '@/lib/workspace-resume';
-import {
-  RESOLUTION_FOCUS_RING,
-  returnFocusToConsentRegion,
-} from '@/lib/consent-focus';
+import { returnFocusToConsentRegion } from '@/lib/consent-focus';
 import { ApprovalCard } from './ApprovalCard';
 import { GrantRow } from './GrantRow';
 import { MemoryUsedChip } from './MemoryUsedChip';
@@ -361,36 +358,6 @@ interface Props {
   onOpenArtifact?: (artifactId: string) => void;
 }
 
-/**
- * A note in the thread (`role="note"`, not an assertive alert): the read-only
- * note in the composer's slot, and the "you stopped this reply" line. The first
- * is a focus target (`tabIndex={-1}`), because that is where focus lands after
- * Stop; the second is not.
- */
-function NoteBox({
-  ref,
-  focusable = false,
-  className,
-  children,
-}: {
-  ref?: Ref<HTMLDivElement>;
-  focusable?: boolean;
-  /** The width cap, written at the call site so the lint rules can read it. */
-  className: string;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      ref={ref}
-      role="note"
-      {...(focusable ? { tabIndex: -1 } : {})}
-      className={cn(className, focusable && RESOLUTION_FOCUS_RING)}
-    >
-      {children}
-    </div>
-  );
-}
-
 export function AgentConversation({
   onOpenArtifact,
   agent,
@@ -581,12 +548,12 @@ export function AgentConversation({
   /*
     Under the transcript and in its column (`Thread`'s footer), so none of it
     scrolls away with what was said: the grants waiting on the reader, then the
-    composer, or the read-only note in the composer's slot. The column's width
-    and side padding, and the space under the composer, are the footer's own;
-    the wrappers below keep only the space between them.
+    composer, or the read-only note in the composer's slot. A `Stack` spaces
+    the footer's parts; the column's width and side padding, and the space
+    under the composer, are `Thread`'s.
   */
   const footer = (
-    <>
+    <Stack gap="md">
       {/*
         THE SECOND RENDER SITE (TASK-351). Above the composer, where chat put
         it, and OUT OF BAND: not a `ThreadMessage` variant and not a transcript
@@ -594,20 +561,17 @@ export function AgentConversation({
         said. (`kind: 'approval'` above is the `Decision` row and stays exactly
         that.)
 
-        Same `GrantRow` as Today, in the same bordered frame Today gives its
-        list, so it reads as the same kind of object in both places. A second,
-        reduced renderer on the surface most people use is how the two would
-        drift into asking the same question two different ways.
+        Same `GrantRow` as Today, in the frame Today gives its list
+        (`ThreadGrants`, which also caps it at a composer's height), so it
+        reads as the same kind of object in both places. A second, reduced
+        renderer on the surface most people use is how the two would drift
+        into asking the same question two different ways.
 
         NOT gated on `readOnly`. The composer is hidden while a Slack thread
         is open, but a grant is not about the transcript being read — it is a
         live question that stops this agent until it is answered, and hiding it
         because the thread on screen takes its messages elsewhere is exactly
         the orphaning this card exists to prevent.
-
-        Capped and scrollable, as chat's approval stack is: two grants each
-        asking for a key are tall enough to push the composer off screen, and a
-        composer you cannot reach is a worse bug than a card you must scroll.
 
         WRINKLE FIXED (TASK-389). Presence being continuous means switching
         browser tabs (or navigating away from this thread) unmounts this
@@ -620,41 +584,27 @@ export function AgentConversation({
         holds: `workspace-grant-store.ts` is the only place a grant's own
         state lives) — only of what was typed and not yet submitted anywhere.
       */}
-      {/*
-        THE CONSENT REGION (TASK-427), and it is deliberately OUTSIDE the
-        `grants.length > 0` gate. Answering the last grant removes the row AND
-        the box around it, so a region drawn inside the gate would unmount
-        along with the thing it was supposed to catch — handing focus straight
-        back to `<body>`, which is the bug. This wrapper carries no classes, so
-        an empty one costs nothing in layout.
-
-        `role="group"` rather than `region` so an empty grants area does not
-        add a permanent landmark to every agent thread.
-      */}
-      <div
-        data-consent-region=""
-        tabIndex={-1}
-        role="group"
-        aria-label={`Permission requests for ${agent.name}`}
-        className={RESOLUTION_FOCUS_RING}
-      >
-        {grants.length > 0 && (
-          <div className="pt-4" data-testid="thread-grants">
-            <div className="max-h-[50vh] max-w-[720px] overflow-y-auto rounded-lg border border-border bg-card shadow-sm [scrollbar-gutter:stable]">
-              <List label="Waiting on you in this chat">
-                {grants.map((g) => (
-                  <GrantRow
-                    key={g.key}
-                    grant={g}
-                    onResolved={onGrantResolved}
-                    onGranted={onGranted}
-                  />
-                ))}
-              </List>
-            </div>
-          </div>
-        )}
-      </div>
+      {/* The consent region (TASK-427) sits OUTSIDE the `grants.length > 0` gate, so it outlives the last grant: see `ConsentRegion`. */}
+      <CustomSection reason="No package part marks the box a consent answer hands focus back to: a named group that code can focus, drawn outside the gate so it outlives its rows.">
+        <ConsentRegion label={`Permission requests for ${agent.name}`}>
+          {grants.length > 0 && (
+            <CustomSection reason="No package part caps a flush card's body at a composer's height and scrolls the grants list inside it, so the composer stays on screen; the test id on it is incidental.">
+              <ThreadGrants>
+                <List label="Waiting on you in this chat">
+                  {grants.map((g) => (
+                    <GrantRow
+                      key={g.key}
+                      grant={g}
+                      onResolved={onGrantResolved}
+                      onGranted={onGranted}
+                    />
+                  ))}
+                </List>
+              </ThreadGrants>
+            </CustomSection>
+          )}
+        </ConsentRegion>
+      </CustomSection>
 
       {readOnly && readOnlyNote !== undefined && (
         /*
@@ -668,49 +618,47 @@ export function AgentConversation({
           stop from here — the interrupt route asks whose conversation it is,
           not where it came from. Without this, replacing the composer quietly
           took away a control that worked.
+
+          It behaves as the composer's Stop does. While a stop is on its way it
+          goes busy: still named "Stop", `aria-busy`, a second press ignored.
+          Not disabled, which would drop a keyboard user's focus to <body>.
+          The button goes when the turn ends. If the reader pressed it and is
+          still on it, focus moves to New chat, or to the note when there is
+          none (TASK-1093, above).
         */
-        <div className="pt-3.5">
-          <NoteBox ref={noteRef} focusable className="max-w-[720px]">
+        <CustomSection reason="No package part is a note that code can focus: the read-only note sits in the composer's slot, and focus lands on it after Stop when there is no New chat.">
+          <NoteBox focusable noteRef={noteRef}>
             {/*
               The composer announcer's twin, for the composer's Stop that lives
-              here now: in the DOM for as long as the note is, so "Stopping."
-              and "Stopped." are changes to a live region rather than a region
-              inserted with its text (the announcement screen readers drop).
-              Scoped to the note, so it never doubles the composer's — the two
-              are never on screen together.
+              here now: the package `Announcer`, in the DOM for as long as the
+              note is, so "Stopping." and "Stopped." are changes to a live
+              region rather than a region inserted with its words (the
+              announcement screen readers drop). Scoped to the note, so it
+              never doubles the composer's — the two are never on screen
+              together.
             */}
-            <span className="sr-only" role="status" aria-live="polite">
-              {stopping ? 'Stopping.' : stoppedShown ? 'Stopped.' : ''}
-            </span>
-            {/* No live role of its own: the note is not news on every open, and the status above speaks Stop. */}
+            <Announcer>{stopping ? 'Stopping.' : stoppedShown ? 'Stopped.' : ''}</Announcer>
+            {/* No live role of its own: the note is not news on every open, and the announcer above speaks Stop. */}
             <Notice tone="info" announce={false}>
               <Stack gap="sm" align="start">
-                <span>{readOnlyNote}</span>
+                <Text role="meta">{readOnlyNote}</Text>
                 <Inline gap="sm" wrap>
                   {showStop && onStop !== undefined && (
                     <Button
-                      type="button"
+                      intent="secondary"
                       size="sm"
-                      variant="outline"
-                      disabled={stopping}
+                      icon={Square}
+                      busy={stopping}
                       onClick={() => {
                         stopClicked.current = true;
                         onStop();
                       }}
                     >
-                      <Square fill="currentColor" aria-hidden="true" data-icon="inline-start" />
-                      {stopping ? 'Stopping' : 'Stop'}
+                      Stop
                     </Button>
                   )}
                   {onNewChat !== undefined && (
-                    <Button
-                      ref={noteNewChatRef}
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => onNewChat()}
-                    >
-                      <Plus aria-hidden="true" data-icon="inline-start" />
+                    <Button ref={noteNewChatRef} intent="secondary" size="sm" icon={Plus} onClick={() => onNewChat()}>
                       New chat
                     </Button>
                   )}
@@ -718,12 +666,12 @@ export function AgentConversation({
               </Stack>
             </Notice>
           </NoteBox>
-        </div>
+        </CustomSection>
       )}
       {!readOnly && (
-        <div className="pt-3.5">
+        <Stack gap="sm">
           {attachments.length > 0 && (
-            <div className="mb-2 flex max-w-[720px] flex-wrap gap-2">
+            <Inline gap="sm" wrap>
               {attachments.map((a) => (
                 <WorkspaceAttachmentChip
                   key={a.id}
@@ -732,7 +680,7 @@ export function AgentConversation({
                   onRetry={() => retry(a.id)}
                 />
               ))}
-            </div>
+            </Inline>
           )}
           {/*
             TASK-275 — the hold reason, as real DOM text above the field: the
@@ -740,42 +688,34 @@ export function AgentConversation({
             never for `busy` (a reply on its way is not something the reader
             has to do anything about).
           */}
-          {holdReason !== null && (
-            <div className="mb-2 max-w-[720px] text-[12.5px] text-muted-foreground">
-              {holdReason}
-            </div>
-          )}
+          {holdReason !== null && <Text role="meta" wrap="words">{holdReason}</Text>}
           {/*
-            The announcer is a SEPARATE node from the cards above: one stable
+            The composer's voice: the package `Announcer`. Polite, in the DOM
+            for as long as the composer is, and changing its words in place,
+            because a region inserted WITH its words is the announcement screen
+            readers drop most often.
+
+            It is a SEPARATE node from the cards above (TASK-275): one stable
             sentence that changes only when the answer to "is something
-            waiting" changes, and deliberately outside any ticking counter (a
-            settled receipt's `Undo | Ns` re-renders once a second, which would
-            bury the sentence that mattered).
-          */}
-          {/*
-            `data-testid` because this surface renders more than one
-            `role="status"` node, so an unscoped `getByRole('status')` can
-            match the wrong one.
-          */}
-          {/*
+            waiting" changes, and outside any ticking counter (a settled
+            receipt's `Undo | Ns` re-renders once a second, which would bury
+            the sentence that mattered).
+
             TASK-688 — the same node says "Stopping." while a Stop is on its way
             and "Stopped." once the note is in the thread, rather than the note
-            carrying a live role of its own: a region inserted WITH its text is
-            the announcement screen readers drop most often, and this one has
-            been in the DOM the whole time.
+            carrying a live role of its own.
+
+            No test id: this surface renders other `status` nodes (each approval
+            card's, an attachment chip's line), so tests find this one with
+            `composerAnnouncer()`.
           */}
-          <span
-            data-testid="composer-announcer"
-            className="sr-only"
-            role="status"
-            aria-live="polite"
-          >
+          <Announcer>
             {stopping
               ? 'Stopping.'
               : held
                 ? 'Your agent is waiting for your approval.'
                 : (attachBlock ?? (stoppedShown ? 'Stopped.' : ''))}
-          </span>
+          </Announcer>
           <Composer
             spacious={welcome}
             label={`Message ${agent.name}`}
@@ -802,28 +742,30 @@ export function AgentConversation({
             stopping={stopping}
           />
           {composerNote !== undefined && (
-            <p id={composerNoteId} className="mt-2 text-[12.5px] text-muted-foreground">
+            <Text role="meta" wrap="words" id={composerNoteId}>
               {composerNote}
-            </p>
+            </Text>
           )}
           {/*
             No suggestion chips. They were authored prose in the prototype and
             the wire never carried them — a chip that puts words in the user's
             mouth is only worth it when something real proposes them.
           */}
-        </div>
+        </Stack>
       )}
-    </>
+    </Stack>
   );
 
   return (
     /*
       The transcript is the package `Thread`: a scroll region named for the
-      agent, focusable BY CODE (`tabIndex={-1}`) without being a Tab stop — the
-      standard landing spot when a control that had focus is about to unmount —
-      and outlined when focused, so a sighted keyboard user sees where they
-      landed. The reader's next Tab then continues from the conversation
-      instead of from the top of the page. It follows the newest line (above).
+      agent. It is in the Tab order (`tabIndex={0}`, since S5b-2b), so a
+      keyboard can scroll a transcript with nothing focusable in it, and code
+      can still focus it: the standard landing spot when a control that had
+      focus is about to unmount. It is outlined when focused, so a sighted
+      keyboard user sees where they landed, and the reader's next Tab then
+      continues from the conversation instead of from the top of the page. It
+      follows the newest line (above).
 
       Two focus hand-offs land on it:
         - a finished create (TASK-533) finds it by its `id`
@@ -975,34 +917,30 @@ export function AgentConversation({
           is unchanged. No `retrying` is passed because there is no
           automatic retry behind this read — `useDecisionQueue` never got
           one — so the failure is terminal until the reader clicks.
+
+          Either offer is the `Notice`'s own action, under its words.
         */
         <Notice
           tone={readNoticeTone(approvalRead)}
-          {...(approvalRead === 'failed' ? { action: { label: 'Try again', onClick: onRetryApprovals } } : {})}
+          action={
+            approvalRead === 'failed'
+              ? { label: 'Try again', onClick: onRetryApprovals }
+              : {
+                  label: 'Sign in',
+                  onClick: () => {
+                    // Fire-and-forget, exactly as Today and the in-thread
+                    // card do it: on success it navigates away, and a
+                    // misconfigured provider throws with nowhere here to say
+                    // why. Caught so that is a console line, not an unhandled
+                    // rejection.
+                    void signInWithGoogle().catch((err: unknown) => {
+                      console.warn('[decisions] could not start sign-in', err);
+                    });
+                  },
+                }
+          }
         >
-          {approvalRead === 'expired' ? (
-            <Stack gap="sm" align="start">
-              <span>{DECISION_SESSION_EXPIRED}</span>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  // Fire-and-forget, exactly as Today and the in-thread
-                  // card do it: on success it navigates away, and a
-                  // misconfigured provider throws with nowhere here to say
-                  // why. Caught so that is a console line, not an unhandled
-                  // rejection.
-                  void signInWithGoogle().catch((err: unknown) => {
-                    console.warn('[decisions] could not start sign-in', err);
-                  });
-                }}
-              >
-                Sign in
-              </Button>
-            </Stack>
-          ) : (
-            DECISION_THREAD_READ_FAILED
-          )}
+          {approvalRead === 'expired' ? DECISION_SESSION_EXPIRED : DECISION_THREAD_READ_FAILED}
         </Notice>
       )}
     </Thread>
@@ -1197,13 +1135,17 @@ function ThreadRow({
   }
 
   if (m.kind === 'fold') {
+    // The two rules stay the app's `Separator`: the package `Divider` can't grow to fill a row. S8 settles them when
+    // it deletes `components/ui/`.
     return (
       <Inline gap="md">
         <Separator className="flex-1" />
-        <span className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-muted-foreground">
-          <Layers size={11} />
-          {m.text}
-        </span>
+        <Inline gap="xs">
+          <Layers size={11} aria-hidden="true" />
+          <Text role="caption" inline>
+            {m.text}
+          </Text>
+        </Inline>
         <Separator className="flex-1" />
       </Inline>
     );
@@ -1222,14 +1164,17 @@ function ThreadRow({
       more than a bare `div`.
 
       No control on it. The composer beneath is live again, and "send another
-      message to carry on" is the whole instruction.
+      message to carry on" is the whole instruction. Nor is it a focus target:
+      it is history, and nothing hands focus to it.
     */
     return (
-      <NoteBox className="max-w-[600px]">
-        <Notice tone="info" announce={false}>
-          {m.text}
-        </Notice>
-      </NoteBox>
+      <CustomSection reason="No package part is a note: the stopped line is a note about the thread, neither news that interrupts nor a status that speaks.">
+        <NoteBox>
+          <Notice tone="info" announce={false}>
+            {m.text}
+          </Notice>
+        </NoteBox>
+      </CustomSection>
     );
   }
 
@@ -1269,9 +1214,13 @@ function ThreadRow({
       generic sentence rather than putting `chat-run-dispatch-failed` in front
       of a person.
 
-      `whitespace-pre-line` because that helper may join an authored label and
-      the optional untrusted `detail` line with a newline. It is a text node,
-      never markup.
+      `wrap="lines"` on the words because that helper may join an authored
+      label and the optional untrusted `detail` line with a newline, and that
+      break is what puts the detail on a line of its own: `lines` keeps it
+      (otherwise a browser draws the newline as a space), and it wraps a long
+      unbroken token in the detail too. The sentence is one text node, never
+      markup. The live failure (`AgentView`) draws the same sentence the same
+      way.
 
       IT KEEPS ITS CLOCK, like the agent turn it stands in for (it is one: the
       package `Message`, `from="agent"`) — and for the same reason the row is
@@ -1282,13 +1231,13 @@ function ThreadRow({
     */
     return (
       <Message from="agent" author={agent.name} time={m.at}>
-        <div className="whitespace-pre-line">
-          <Notice tone="danger">
+        <Notice tone="danger">
+          <Text role="meta" wrap="lines">
             {canManageAgent(agent)
               ? turnErrorText(m.reason, m.detail)
               : askOwnerInstead(turnErrorText(m.reason, m.detail))}
-          </Notice>
-        </div>
+          </Text>
+        </Notice>
       </Message>
     );
   }

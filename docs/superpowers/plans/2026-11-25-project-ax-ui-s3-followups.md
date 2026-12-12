@@ -186,9 +186,9 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **`--tw-ax-invert` and `--tw-ax-hue-rotate` inherit** (packages/ui preset `filterUtilities`) like any custom property, so an `ax-hue-rotate-180` element inside an `ax-invert` one would invert too. Only `Image` uses them today. Register them with `@property { inherits: false }`, or ship one combined utility.
 - **A visual's pre-load skeleton is shorter than its frame**, so on a remount the card steps once, from the skeleton to the recalled frame height (S7-2 walk; look only, no flash). Frame could draw its box at the given height before the document exists.
 - **"Loading visual" may be announced twice** while a visual loads: first by VisualFrame's `AsyncState`, then by Frame's loading overlay once the frame mounts.
-- **The read-only Slack thread note's Stop still renames itself "Stopping" and disables;** move it onto the busy pattern Composer uses (name stays "Stop", `aria-busy`, a second press ignored, focus kept).
+- **Done in S7b-4: the note's Stop is busy.** **The read-only Slack thread note's Stop still renamed itself "Stopping" and disables;** move it onto the busy pattern Composer uses (name stays "Stop", `aria-busy`, a second press ignored, focus kept).
 - **`TextField` and `TextArea` still use 15px text below md**, so focusing one on an iPhone zooms the page (iOS Safari zooms into any focused field under 16px; we keep `maximum-scale` off so people can still zoom). S7-3 gave `Composer` `ax-text-body-touch` (16px below md, body from md, through a theme variable). For the two fields it is one class swap each, but not a free one: their phone stories (`Long label`) and every phone-width settings form change look, so it wants its own screenshot update and a walk.
-- **Chat leftovers for S7b and S8.** Still raw after S7-4: the status shimmer row and Activity (the step list) → **done in S7b-2**; the grants region and the composer announcers and notes → S7b-4; `.ax-brand` → S8; the welcome hero → see its own item above; `Chart` waits for a caller.
+- **Chat leftovers for S7b and S8.** Still raw after S7-4: the status shimmer row and Activity (the step list) → **done in S7b-2**; the grants region and the composer announcers and notes → **done in S7b-4**; `.ax-brand` → S8; the welcome hero → see its own item above; `Chart` waits for a caller.
 - **A jump to a turn while a reply streams is pulled back to the end** by the next chunk (the stick-to-bottom pin). Same before S7-4. Let a deliberate jump drop the stick.
 - **The composer growing hides the newest lines** of a reader stuck to the end, until the next growth: `Thread` observes its content column, not the region. Same before S7-4. Observe the region too.
 - **Very fast streaming can undo a small wheel-up** inside the 64px slack (Chrome). Same before S7-4.
@@ -239,11 +239,11 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **TASK-1318: link-form `Button`.** `Button` has no link form, so DecisionRow's "Open task" stays a shadcn `Button asChild` with an `a`. The Today row says "Open task" where the thread says "Open {agent}"; settle the pair with the link form.
 - **MemoryUsedChip's landing stays** (see S7b-2 above): `MemoryCorrection` needs a ref-based lookup before `data-memory-row` can go.
 - **The request block's scroll note** (S7b-1 above) waits for a card of its own, since `CodeBlock` would add words to the block.
-- **TodayView's "Your queue" region** has no owner yet. It is S7b-4's, with the thread grants region (one composite can serve both).
-- **The Today row's body has no inset.** `ListRow`'s `below` adds none, so the body starts at the list's edge. A package inset for `below` would fix it. If the walk finds the old 660px reading width missed, the preset's `width.content` (680px) is the token.
+- **Done in S7b-4.** **TodayView's "Your queue" region** had no owner yet. It is S7b-4's, with the thread grants region (one composite can serve both).
+- **The Today row's body has no inset.** `ListRow`'s `below` adds none, so the body starts at the list's edge. A package inset for `below` would fix it. If the walk finds the old 660px reading width missed, the preset's `width.content` (680px) is the token. GrantRow's body takes `ListRow`'s expandable inset in its `GrantScope` composite (S7b-4); DecisionRow's is still flush.
 - **The task preview body wraps now.** The Today row's preview never overflowed before, so this is a change with no known bug behind it.
 - **The task prose box is not a Tab stop when it overflows.** The package's `useTabStopWhileScrolling` (`packages/ui/src/internal/scroll-stop.ts`, used by `CodeBlock` and `Markdown`) is the pattern. Promote a bounded prose block to the package when a second caller appears.
-- **`Announcer` carries no `data-*`.** S7b-4's `composer-announcer` test id needs the same re-pin `data-consent-said` got here, or a wrapper.
+- **Done in S7b-4 (re-pinned with `composerAnnouncer()`, no wrapper).** **`Announcer` carries no `data-*`.** S7b-4's `composer-announcer` test id needs the same re-pin `data-consent-said` got here, or a wrapper.
 - **`DecisionScope` and `TaskProseBox` have no composite tests of their own,** like `MemoryUsedScope`; the decision tests cover them.
 - **`theme-contrast.test.ts` still narrates `ApprovalCard`'s retired `bg-warning-soft/40` tint.** The package's contrast test now measures every pair the card paints, so a hygiene card can cut that section down to its guard.
 - The walk (30 rows) lost nothing: 19 same, 6 look-only, 5 better, 0 lost. The report is kept locally under `~/ax-ui-eval` and isn't committed.
@@ -251,4 +251,21 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
   - Always Allow;
   - "Ask for this version" (by rule);
   - the row-level "Open task" link (neither build drew one);
+  - axe and reduced motion.
+
+## S7b-4 follow-ups
+
+- **Consent buttons on package `busy`.** ApprovalCard, DecisionRow and GrantRow move together, with a live region for the progress. Today "Allowing…" shows on "Just this once" whichever host button was pressed; update the `GrantRow.test.tsx` quirk pin when this lands.
+- **A package inset for `ListRow`'s `below`.** Then `GrantScope` drops its padding, and DecisionRow's flush body, which may clip its buttons' outline in Today's flush `Card`, gets the inset.
+- **The fold row still uses the shadcn `Separator`,** because the package `Divider` can't grow inside a row. A `Divider` label, or S8.
+- **The grants box caps at `min(40vh, 320px)`,** the composer's height (was 50vh), and lost `scrollbar-gutter: stable`. The walk measured 450px to 320px at 1440x900 (422 to 320 at 390) and found every answer button reachable by Tab and by scrolling in both builds, so no preset token is needed now. Add one if the cap ever proves too low.
+- **TASK-1323: the expired approvals read's "Sign in" swallows a failed start** (TASK-288's rule): it is a console warning only, where Today's `SignInAgainButton` says so. Share the failure handling once `SignInAgainButton` is on package parts.
+- **TASK-1324: the password `TextField` lets React copy the typed secret into the input's `value` attribute.** Pre-existing.
+- **TASK-1325: a stalled grant's sentence takes focus while scrolled out of view** in the thread's grants box. Pre-existing in both builds, measured in the walk.
+- **`HomeComposer.test.tsx` still uses the old `!classList.contains('sr-only')` idiom.** Re-pin it when HomeComposer moves.
+- **Notice `action` buttons gain `aria-describedby` pointing at the notice words** (the expired "Sign in", the failed "Try again"). Harmless; noted.
+- The walk (34 rows) lost nothing: 23 same, 4 look-only, 7 better (including the two deliberate changes: hosts and the account in no `title`, and the note's busy Stop), 0 lost. The report is kept locally under `~/ax-ui-eval` and isn't committed.
+- The walk didn't exercise:
+  - the session-expired "Sign in" notice in the live app (any 401 trips the app-wide session latch first; `AgentConversationApprovalsRead.test.tsx` pins it);
+  - the "site not kept" toast copy;
   - axe and reduced motion.

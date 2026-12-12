@@ -33,14 +33,10 @@
  *     surface's `data-consent-region` first, while this node is still in the
  *     document. `lib/consent-focus.ts` carries the argument.
  */
-import { useRef, useState, type ReactElement } from 'react';
-import { Button } from '@/components/ui/button';
+import { useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
-import {
-  RESOLUTION_FOCUS_RING,
-  returnFocusToConsentRegion,
-  useResolutionFocus,
-} from '@/lib/consent-focus';
+import { GrantScope } from '@/composites/GrantScope';
+import { returnFocusToConsentRegion, useResolutionFocus } from '@/lib/consent-focus';
 import {
   grantHost,
   setDestinationCredential,
@@ -82,8 +78,17 @@ import { accountOrSkillDestination, connectorServiceOf } from '@/lib/grant-desti
 import { slotAccount } from '@/lib/grant-shape';
 import { humanizeId, humanizeSlotLabel } from '@/lib/humanize';
 import { HttpError, httpFetch, userFacingMessage } from '@/lib/http';
-import { ListRow, Notice, toast, StatusBadge, Text, TextField } from '@project-ax/ui';
-import { cn } from '@/lib/utils';
+import {
+  Button,
+  CustomSection,
+  Inline,
+  ListRow,
+  Notice,
+  Stack,
+  Text,
+  TextField,
+  toast,
+} from '@project-ax/ui';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { WorkspaceGrant } from '@/lib/workspace-grant-store';
 import type { GrantResume } from '@/lib/workspace-resume';
@@ -403,69 +408,98 @@ export function GrantRow({
     }
   }
 
+  /*
+    THE FAILURE IS ITS OWN LANDING. The danger `Notice` is the row's one alert, so
+    it says what went wrong as it mounts, and `answerRef` puts focus on those same
+    words: focusable by code, never a Tab stop, outlined on keyboard focus. Its
+    alert role stays on, unlike a decision's notice: a grant has no other voice
+    that would say it.
+  */
   const failure =
     error === null ? null : (
-      <section ref={answerRef} tabIndex={-1}>
-        <Notice tone="danger">{error}</Notice>
-      </section>
+      <Notice tone="danger" tabIndex={-1} ref={answerRef}>
+        {error}
+      </Notice>
     );
+
+  /*
+    EVERY ARM'S BODY SITS IN THE ROW'S SCOPE, drawn here once for all three: the
+    `grant-<key>` handle tests find a row by, and the node (`rowRef`) an answer
+    that removes the row hands focus up from. One `CustomSection`, so its reason
+    is written once. (The lint reads that reason as plain text, so a shared
+    constant can't stand in for it.)
+  */
+  const inScope = (body: ReactNode): ReactElement => (
+    <CustomSection reason="No package part gives a row's body a test id, a ref or an inset: tests find a grant by the id, and an answer that removes the row hands focus up from the ref.">
+      <GrantScope testId={`grant-${grant.key}`} scopeRef={rowRef}>
+        {body}
+      </GrantScope>
+    </CustomSection>
+  );
 
   if (request.kind === 'host') {
     return (
       <ListRow
         title={grantTitle(request)}
-        below={
-      <div ref={rowRef} className="px-3 pb-4" data-testid={`grant-${grant.key}`}>
-        <p className="text-[13px] leading-relaxed text-muted-foreground">
-          {HOST_WALL_EXPLANATION}
-        </p>
-        <div className={cn('mt-3 flex flex-wrap gap-1.5', error !== null && 'mb-3')}>
-          <StatusBadge tone="neutral">{request.host}</StatusBadge>
-        </div>
-        {failure}
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            disabled={busy}
-            onClick={() => {
-              armForResolution();
-              void allow(false);
-            }}
-          >
-            {busy ? HOST_ALLOWING_LABEL : HOST_ALLOW_ONCE_LABEL}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy}
-            onClick={() => {
-              armForResolution();
-              void allow(true);
-            }}
-          >
-            {HOST_ALLOW_ALWAYS_LABEL}
-          </Button>
-          {/*
-            No `armForResolution` on this one, unlike its two neighbours: the
-            host arm of `reject` cannot fail, so there is never an answer to
-            land on — the row goes and `resolveAndReturnFocus` hands focus to
-            the region above it.
-          */}
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() => {
-              void reject();
-            }}
-          >
-            {GRANT_REJECT_LABEL}
-          </Button>
-        </div>
-        {/* True here too — see `GRANT_REJECT_HINT`. */}
-        <p className="mt-2 text-[11.5px] text-muted-foreground">{GRANT_REJECT_HINT}</p>
-      </div>
-        }
+        below={inScope(
+          <Stack gap="md">
+            <Text role="meta" wrap="words">
+              {HOST_WALL_EXPLANATION}
+            </Text>
+            {/*
+              THE HOST, WHOLE, AS CODE. The model chose it, and it is the
+              thing being allowed, so every character of it is on screen and
+              none of it is in an attribute (`data-testid` aside). It was a
+              badge, which cut a long name off at one line and copied it into
+              `title`. Code wraps anywhere, so a long one breaks across lines
+              inside the row instead of pushing the row wider.
+            */}
+            <Text role="code">{request.host}</Text>
+            {failure}
+            <Inline gap="sm" wrap>
+              <Button
+                intent="primary"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  armForResolution();
+                  void allow(false);
+                }}
+              >
+                {busy ? HOST_ALLOWING_LABEL : HOST_ALLOW_ONCE_LABEL}
+              </Button>
+              <Button
+                intent="secondary"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  armForResolution();
+                  void allow(true);
+                }}
+              >
+                {HOST_ALLOW_ALWAYS_LABEL}
+              </Button>
+              {/*
+                No `armForResolution` on this one, unlike its two neighbours: the
+                host arm of `reject` cannot fail, so there is never an answer to
+                land on — the row goes and `resolveAndReturnFocus` hands focus to
+                the region above it.
+              */}
+              <Button
+                intent="quiet"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  void reject();
+                }}
+              >
+                {GRANT_REJECT_LABEL}
+              </Button>
+            </Inline>
+            {/* True here too — see `GRANT_REJECT_HINT`. */}
+            <Text role="caption">{GRANT_REJECT_HINT}</Text>
+          </Stack>,
+        )}
       />
     );
   }
@@ -513,7 +547,7 @@ export function GrantRow({
     looking.
 
     It keeps the title so it is still legible as the answer to the question
-    that was here a moment ago, and drops everything else — the reach badges,
+    that was here a moment ago, and drops everything else — the reach hosts,
     the key field, the reassurance line. Those are for DECIDING, and the
     decision is made.
 
@@ -524,212 +558,201 @@ export function GrantRow({
     return (
       <ListRow
         title={title}
-        below={
-      <div ref={rowRef} className="px-3 pb-4" data-testid={`grant-${grant.key}`}>
-        <p
-          ref={answerRef}
-          tabIndex={-1}
-          className={`max-w-[660px] text-[13px] leading-relaxed text-muted-foreground ${RESOLUTION_FOCUS_RING}`}
-          data-testid="grant-not-resumed"
-        >
-          {stalled === 'elsewhere'
-            ? GRANT_NOT_RESUMED_ELSEWHERE
-            : stalled === 'busy'
-              ? GRANT_NOT_RESUMED_BUSY
-              : GRANT_NOT_RESUMED}
-        </p>
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="secondary" onClick={resolveAndReturnFocus}>
-            {GRANT_NOT_RESUMED_DISMISS}
-          </Button>
-        </div>
-      </div>
-        }
+        below={inScope(
+          <Stack gap="md">
+            {/* The landing: focusable by code, never a Tab stop. */}
+            <Text role="meta" wrap="words" landing ref={answerRef}>
+              {stalled === 'elsewhere'
+                ? GRANT_NOT_RESUMED_ELSEWHERE
+                : stalled === 'busy'
+                  ? GRANT_NOT_RESUMED_BUSY
+                  : GRANT_NOT_RESUMED}
+            </Text>
+            {/* Its own row, so the button keeps its own width instead of stretching across the column. */}
+            <Inline>
+              <Button intent="secondary" size="sm" onClick={resolveAndReturnFocus}>
+                {GRANT_NOT_RESUMED_DISMISS}
+              </Button>
+            </Inline>
+          </Stack>,
+        )}
       />
     );
   }
 
-  const hasSetupHint = request.slots.some(
-    (s) => connectorServiceOf(s) !== undefined && s.haveExisting !== true,
-  );
-  const hasHosts = request.hosts.length > 0;
-  const textGap = request.authored === true || (hasSetupHint && !hasHosts);
-  const hostsGap = request.authored !== true && hasSetupHint && hasHosts;
   return (
     <ListRow
       title={title}
-      below={
-    <div ref={rowRef} className="px-3 pb-4" data-testid={`grant-${grant.key}`}>
-      {/*
-        A Notice has no margin of its own, so the element above it carries the gap: the last of
-        description (/ hosts) takes `mb-3` when a notice follows.
-      */}
-      {description.length > 0 && (
-        <p className={cn('text-[13px] leading-relaxed text-muted-foreground', textGap && 'mb-3')}>
-          {description}
-        </p>
-      )}
+      below={inScope(
+        <Stack gap="md">
+          {description.length > 0 && (
+            <Text role="meta" wrap="words">
+              {description}
+            </Text>
+          )}
 
-      {request.authored === true && (
-        <Notice tone="warning">{AUTHORED_SKILL_WARNING}</Notice>
-      )}
+          {request.authored === true && (
+            <Notice tone="warning">{AUTHORED_SKILL_WARNING}</Notice>
+          )}
 
-      {request.hosts.length > 0 && (
-        <div className={cn('mt-3 flex flex-col gap-1.5', hostsGap && 'mb-3')}>
-          <Text role="meta">{REACH_LEAD_IN}</Text>
-          <div className="flex flex-wrap gap-1.5">
-            {request.hosts.map((h) => (
-              <StatusBadge key={h} tone="neutral">
-                {h}
-              </StatusBadge>
-            ))}
-          </div>
-        </div>
-      )}
+          {/*
+            EACH HOST WHOLE, AS CODE, one to a line, like the host arm's host:
+            the model chose them, and they are where the skill will reach. They
+            were badges, which cut a long name off at one line and copied it
+            into `title`.
+          */}
+          {request.hosts.length > 0 && (
+            <Stack gap="xs">
+              <Text role="meta">{REACH_LEAD_IN}</Text>
+              {request.hosts.map((h) => (
+                <Text key={h} role="code">
+                  {h}
+                </Text>
+              ))}
+            </Stack>
+          )}
 
-      {request.slots.map((s) => {
-        /*
-          (TASK-388) `isRenderableGrant` vouches for `s.slot` — `hasIterableReach`
-          requires a string one on every element — and says NOTHING about its
-          sibling `account`. `s.account ?? s.slot` only falls back on null and
-          undefined, so a number/object/array `account` sails past both and
-          reaches `humanizeId` -> `tokenize` -> `.replace(...)`, which throws
-          inside render and hands the whole surface to the `ErrorBoundary`.
+          {request.slots.map((s) => {
+            /*
+              (TASK-388) `isRenderableGrant` vouches for `s.slot` — `hasIterableReach`
+              requires a string one on every element — and says NOTHING about its
+              sibling `account`. `s.account ?? s.slot` only falls back on null and
+              undefined, so a number/object/array `account` sails past both and
+              reaches `humanizeId` -> `tokenize` -> `.replace(...)`, which throws
+              inside render and hands the whole surface to the `ErrorBoundary`.
 
-          That is the same hole chat's (now-deleted) `PermissionCard` had, which is why the
-          answer is shared (`lib/grant-shape.ts`) rather than written twice —
-          and it is why "our producer validates the slots" was not the
-          reassurance it sounded like: it validates ONE field of them.
-        */
-        const account = slotAccount(s);
-        const connectorService = connectorServiceOf(s);
-        if (connectorService !== undefined && s.haveExisting !== true)
-          // Slice 5 — not the person's to type: see `connectorSetupHint`.
-          // A note, not an interruption: only a danger Notice is role="alert",
-          // which belongs to a failed Connect alone.
-          return (
-            <Notice key={s.slot} tone="info">
-              {connectorSetupHint(connectorService)}
-            </Notice>
-          );
-        return s.haveExisting === true ? (
-          <div
-            key={s.slot}
-            className="mt-3 flex items-center gap-2 text-[13px] text-muted-foreground"
-          >
-            <StatusBadge tone="neutral">{humanizeId(account ?? s.slot)}</StatusBadge>
-            <span>
-              {connectorService !== undefined
-                ? `Using the ${humanizeSlotLabel(s.slot, account)} that’s already set up.`
-                : `Using the ${humanizeSlotLabel(s.slot, account)} you already saved.`}
-            </span>
-          </div>
-        ) : (
-          <div key={s.slot} className="mt-3 max-w-[420px]">
-            {/* Where the key goes, said under the field and read as its description. */}
-            <TextField
-              label={humanizeSlotLabel(s.slot, account)}
-              description={KEY_SAFETY}
-              type="password"
-              autoComplete="off"
-              value={values[s.slot] ?? ''}
-              onChange={(value) => {
-                setValues((v) => ({ ...v, [s.slot]: value }));
-                // Written through immediately, not merely on unmount: an
-                // unmount from a tab switch or route change gives this
-                // component no chance to run a cleanup effect first (the
-                // parent has already decided to stop rendering it), so the
-                // draft has to be current after every keystroke, not just at
-                // the end.
-                setGrantDraftValue(grant.key, s.slot, value);
+              That is the same hole chat's (now-deleted) `PermissionCard` had, which is why the
+              answer is shared (`lib/grant-shape.ts`) rather than written twice —
+              and it is why "our producer validates the slots" was not the
+              reassurance it sounded like: it validates ONE field of them.
+            */
+            const account = slotAccount(s);
+            const connectorService = connectorServiceOf(s);
+            if (connectorService !== undefined && s.haveExisting !== true)
+              // Slice 5 — not the person's to type: see `connectorSetupHint`.
+              // A note, not an interruption: only a danger Notice is role="alert",
+              // which belongs to a failed Connect alone.
+              return (
+                <Notice key={s.slot} tone="info">
+                  {connectorSetupHint(connectorService)}
+                </Notice>
+              );
+            if (s.haveExisting === true)
+              // Whose key it will use (the account, or the skill's own key's
+              // name), whole, then the sentence about that key. The name was a
+              // badge too: cut off at one line and copied into `title`.
+              return (
+                <Stack key={s.slot} gap="xs">
+                  <Text role="body-strong" wrap="words">
+                    {humanizeId(account ?? s.slot)}
+                  </Text>
+                  <Text role="meta" wrap="words">
+                    {connectorService !== undefined
+                      ? `Using the ${humanizeSlotLabel(s.slot, account)} that’s already set up.`
+                      : `Using the ${humanizeSlotLabel(s.slot, account)} you already saved.`}
+                  </Text>
+                </Stack>
+              );
+            // Where the key goes, said under the field and read as its description.
+            return (
+              <TextField
+                key={s.slot}
+                label={humanizeSlotLabel(s.slot, account)}
+                description={KEY_SAFETY}
+                type="password"
+                autoComplete="off"
+                value={values[s.slot] ?? ''}
+                onChange={(value) => {
+                  setValues((v) => ({ ...v, [s.slot]: value }));
+                  // Written through immediately, not merely on unmount: an
+                  // unmount from a tab switch or route change gives this
+                  // component no chance to run a cleanup effect first (the
+                  // parent has already decided to stop rendering it), so the
+                  // draft has to be current after every keystroke, not just at
+                  // the end.
+                  setGrantDraftValue(grant.key, s.slot, value);
+                }}
+              />
+            );
+          })}
+
+          {/*
+            (TASK-700) WHAT THE KEY LETS THE AGENT DO — the launch disclosure for
+            TASK-328, right under the field that takes it and above the button that
+            sends it. Keyed on the KEY, not the kind: a grant with key slots (typed
+            or already saved — Connect attaches either) is handing access over, and
+            a grant with none (reach only) is not, so a notice there would be about
+            something that is not happening. Nor is a connector key the agent
+            doesn't have yet: nothing is handed over from here (slice 5). One notice
+            however many slots there are. Words in `lib/connector-access-copy.ts`; `KEY_SAFETY` above says where the
+            key goes, this says what the agent can do with it.
+          */}
+          {request.slots.some((s) => !missingConnectorKey(s)) && (
+            <ConnectorAccessNotice kind="key" />
+          )}
+
+          {/*
+            Same shape of bug as `description` above, one field over: `npm` and
+            `pypi` are both required when `packages` is present, so a payload
+            carrying only one of them threw on the other's `.length`. The click
+            handler was already reading them as `packages?.npm ?? []`; this is
+            the render site catching up with it.
+          */}
+          {/* Not indexed — same reasoning as `description` above. */}
+          {showPackagesLine && <Text role="meta">{PACKAGES_LINE}</Text>}
+
+          {/* Not indexed — same reasoning as `description` above. */}
+          <Text role="meta">{GRANT_REASSURANCE}</Text>
+
+          {failure}
+
+          <Inline gap="sm" wrap>
+            <Button
+              intent="primary"
+              size="sm"
+              disabled={busy || !allSlotsFilled || conversationId === null}
+              onClick={() => {
+                armForResolution();
+                void connect();
               }}
-            />
-          </div>
-        );
-      })}
-
-      {/*
-        (TASK-700) WHAT THE KEY LETS THE AGENT DO — the launch disclosure for
-        TASK-328, right under the field that takes it and above the button that
-        sends it. Keyed on the KEY, not the kind: a grant with key slots (typed
-        or already saved — Connect attaches either) is handing access over, and
-        a grant with none (reach only) is not, so a notice there would be about
-        something that is not happening. Nor is a connector key the agent
-        doesn't have yet: nothing is handed over from here (slice 5). One notice
-        however many slots there are. Words in `lib/connector-access-copy.ts`; `KEY_SAFETY` above says where the
-        key goes, this says what the agent can do with it.
-      */}
-      {request.slots.some((s) => !missingConnectorKey(s)) && (
-        <ConnectorAccessNotice kind="key" className="mt-3 max-w-[660px]" />
+            >
+              {busy ? GRANT_CONNECTING_LABEL : GRANT_CONNECT_LABEL}
+            </Button>
+            <Button
+              intent="quiet"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                // Armed like the other async buttons: if the decline does not
+                // land, the row stays wearing a sentence, and the sentence is what
+                // takes focus. `void` rather than an async handler — React does
+                // not await one, and the floating promise is already handled
+                // inside `reject`.
+                armForResolution();
+                void reject();
+              }}
+            >
+              {GRANT_REJECT_LABEL}
+            </Button>
+            {!allSlotsFilled ? (
+              <Text role="caption" inline>{SLOT_HINT}</Text>
+            ) : conversationId === null ? (
+              // The one disabled state typing cannot fix. Say so rather than
+              // leaving a dead button on a surface whose whole job is asking.
+              <Text role="caption" inline>
+                {GRANT_NO_CONVERSATION}
+              </Text>
+            ) : null}
+          </Inline>
+          {/*
+            ON ITS OWN LINE, beneath the row of buttons, rather than beside them:
+            the hints above are CONDITIONAL and say why Connect is disabled, and
+            crowding a third, always-present sentence into that flex row would have
+            them reading as one run-on line whenever both are on screen.
+          */}
+          <Text role="caption">{GRANT_REJECT_HINT}</Text>
+        </Stack>,
       )}
-
-      {/*
-        Same shape of bug as `description` above, one field over: `npm` and
-        `pypi` are both required when `packages` is present, so a payload
-        carrying only one of them threw on the other's `.length`. The click
-        handler was already reading them as `packages?.npm ?? []`; this is
-        the render site catching up with it.
-      */}
-      {/* Not indexed — same reasoning as `description` above. */}
-      {showPackagesLine && (
-        <p className="mt-3 text-[13px] text-muted-foreground" data-testid="grant-packages">
-          {PACKAGES_LINE}
-        </p>
-      )}
-
-      {/* Not indexed — same reasoning as `description` above. */}
-      <p className={cn('mt-3 text-[13px] leading-relaxed text-muted-foreground', error !== null && 'mb-3')}>
-        {GRANT_REASSURANCE}
-      </p>
-
-      {failure}
-
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          disabled={busy || !allSlotsFilled || conversationId === null}
-          onClick={() => {
-            armForResolution();
-            void connect();
-          }}
-        >
-          {busy ? GRANT_CONNECTING_LABEL : GRANT_CONNECT_LABEL}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={busy}
-          onClick={() => {
-            // Armed like the other async buttons: if the decline does not
-            // land, the row stays wearing a sentence, and the sentence is what
-            // takes focus. `void` rather than an async handler — React does
-            // not await one, and the floating promise is already handled
-            // inside `reject`.
-            armForResolution();
-            void reject();
-          }}
-        >
-          {GRANT_REJECT_LABEL}
-        </Button>
-        {!allSlotsFilled ? (
-          <Text role="caption" inline>{SLOT_HINT}</Text>
-        ) : conversationId === null ? (
-          // The one disabled state typing cannot fix. Say so rather than
-          // leaving a dead button on a surface whose whole job is asking.
-          <Text role="caption" inline>
-            {GRANT_NO_CONVERSATION}
-          </Text>
-        ) : null}
-      </div>
-      {/*
-        ON ITS OWN LINE, beneath the row of buttons, rather than beside them:
-        the hints above are CONDITIONAL and say why Connect is disabled, and
-        crowding a third, always-present sentence into that flex row would have
-        them reading as one run-on line whenever both are on screen.
-      */}
-      <p className="mt-2 text-[11.5px] text-muted-foreground">{GRANT_REJECT_HINT}</p>
-    </div>
-      }
     />
   );
 }

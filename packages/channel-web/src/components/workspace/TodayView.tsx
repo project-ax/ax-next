@@ -33,7 +33,8 @@
  */
 import type { ReactNode } from 'react';
 import { CheckCircle2 } from 'lucide-react';
-import { Card, EmptyState, Inline, List, ListRow, Notice, Stack, StatusMark, Text, WorkspacePage } from '@project-ax/ui';
+import { Card, CustomSection, EmptyState, Inline, List, ListRow, Notice, Stack, StatusMark, Text, WorkspacePage } from '@project-ax/ui';
+import { ConsentRegion } from '@/composites/ConsentRegion';
 import { SignInAgainButton } from '@/components/SignInAgainButton';
 import type { Decision, WorkspaceAgent } from '@/lib/workspace-api';
 import type { DecisionReadError } from '@/lib/workspace-decisions';
@@ -46,7 +47,6 @@ import {
   type UnavailableAgent,
 } from '@/lib/workspace-types';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
-import { RESOLUTION_FOCUS_RING } from '@/lib/consent-focus';
 import { todayQueue, waitingOnYou } from '@/lib/today-queue';
 import type { TasksReadError } from '@/lib/workspace-tasks';
 import { useTaskReplyPoll } from '@/lib/use-task-poll';
@@ -505,13 +505,13 @@ export function TodayView({
             </Stack>
           ) : (
             <Stack gap="sm" align="start">
-              {tasksError === 'failed' && <span>We couldn’t check your tasks just now.</span>}
+              {tasksError === 'failed' && <Text role="meta">We couldn’t check your tasks just now.</Text>}
               {unavailableTaskAgents.length > 0 && (
-                <span>
+                <Text role="meta">
                   {`We couldn’t check tasks from ${AGENT_LIST.format(
                     unavailableTaskAgents.map((a) => a.agentName),
                   )}, so some may be missing.`}
-                </span>
+                </Text>
               )}
             </Stack>
           )}
@@ -540,120 +540,114 @@ export function TodayView({
           Answering a grant removes its row, and answering the last one can take
           the whole list card with it — so a region drawn inside the gate would
           unmount along with the thing it exists to catch, and focus would land
-          on `<body>` at the top of the document. This wrapper has no layout of
-          its own (its one class is the focus ring), so an empty one is
-          zero-height.
+          on `<body>` at the top of the document. `ConsentRegion` draws no box
+          of its own around its rows, so an empty one is zero-height.
 
-          `role="group"` rather than `region` so an empty queue does not add a
-          permanent landmark, and the name stays true when it is empty: it is
-          still your queue when there is nothing in it. `DecisionRow` needs none
-          of this — its receipt replaces its controls in place, so it focuses its
-          own outcome line and Undo is one Tab from there.
+          The name stays true when it is empty: it is still your queue when
+          there is nothing in it. `DecisionRow` needs none of this — its receipt
+          replaces its controls in place, so it focuses its own outcome line and
+          Undo is one Tab from there.
         */}
-        <div
-          data-consent-region=""
-          tabIndex={-1}
-          role="group"
-          aria-label="Your queue"
-          className={RESOLUTION_FOCUS_RING}
-        >
-          {(filter === 'needs' && readable
-            ? !(checking && nothingListed)
-            : readable ||
-              filter === 'working' ||
-              (filter === 'needs' && (grants.length > 0 || groups.length > 0))) && (
-            <Card flush>
-              {filter === 'needs' ? (
-                <>
-                  {/*
-                    One list for the whole queue, so the list owns the dividers between its rows whatever kind they are.
+        <CustomSection reason="No package part marks the box a consent answer hands focus back to: a named group that code can focus, drawn outside the gate so it outlives its rows.">
+          <ConsentRegion label="Your queue">
+            {(filter === 'needs' && readable
+              ? !(checking && nothingListed)
+              : readable ||
+                filter === 'working' ||
+                (filter === 'needs' && (grants.length > 0 || groups.length > 0))) && (
+              <Card flush>
+                {filter === 'needs' ? (
+                  <>
+                    {/*
+                      One list for the whole queue, so the list owns the dividers between its rows whatever kind they are.
 
-                    Grants sit above the decisions. A held action is waiting; an
-                    agent that hit the wall is STOPPED until this is answered, so it
-                    is the more urgent of the two and goes where the eye lands
-                    first. They are also the rows most likely to be unfamiliar, and
-                    burying an unfamiliar row under familiar ones is how it goes
-                    unread.
-                  */}
-                  {(grants.length > 0 || groups.length > 0 || loose.length > 0) && (
-                    <List label="Waiting on you">
-                      {grants.map((g) => (
-                        <GrantRow
-                          key={g.key}
-                          grant={g}
-                          onResolved={onGrantResolved}
-                          onGranted={onGranted}
-                        />
-                      ))}
-                      {/*
-                        Tasks that need you, then tasks there for their approvals
-                        (TASK-933). A task's approvals render as ONE array in queue
-                        order, so an answer turns a question into its receipt in place,
-                        under the same instance, and the receipt keeps focus.
-                      */}
-                      {groups.map((g) => (
-                        <TodayTaskGroup
-                          key={g.key}
-                          group={g}
-                          onNavigate={onNavigate}
-                          onReplied={onReplied}
-                          onCheckInStarted={() => replyPoll.start('reply')}
-                        >
-                          {g.decisions.map((d) => renderRow(d, isOpenDecision(d), { inBlock: true }))}
-                        </TodayTaskGroup>
-                      ))}
-                      {/*
-                        The other approvals, also as ONE array in queue order. They used
-                        to be open rows then receipts, two sibling arrays: an answer
-                        moved the row from one to the other, React mounted a new one,
-                        and focus fell to `<body>` with Undo out of reach (TASK-933,
-                        pinned in `consent-focus.test.tsx`).
-                      */}
-                      {loose.map((d) => renderRow(d, isOpenDecision(d)))}
-                    </List>
-                  )}
-                  {readable && nothingListed && !checking && (
-                    /*
-                      The headline already said the queue is empty. Saying it again
-                      two inches lower tells a first-timer nothing; what they do not
-                      know is what this list is FOR, and this is the one moment they
-                      have the attention to read it.
+                      Grants sit above the decisions. A held action is waiting; an
+                      agent that hit the wall is STOPPED until this is answered, so it
+                      is the more urgent of the two and goes where the eye lands
+                      first. They are also the rows most likely to be unfamiliar, and
+                      burying an unfamiliar row under familiar ones is how it goes
+                      unread.
+                    */}
+                    {(grants.length > 0 || groups.length > 0 || loose.length > 0) && (
+                      <List label="Waiting on you">
+                        {grants.map((g) => (
+                          <GrantRow
+                            key={g.key}
+                            grant={g}
+                            onResolved={onGrantResolved}
+                            onGranted={onGranted}
+                          />
+                        ))}
+                        {/*
+                          Tasks that need you, then tasks there for their approvals
+                          (TASK-933). A task's approvals render as ONE array in queue
+                          order, so an answer turns a question into its receipt in place,
+                          under the same instance, and the receipt keeps focus.
+                        */}
+                        {groups.map((g) => (
+                          <TodayTaskGroup
+                            key={g.key}
+                            group={g}
+                            onNavigate={onNavigate}
+                            onReplied={onReplied}
+                            onCheckInStarted={() => replyPoll.start('reply')}
+                          >
+                            {g.decisions.map((d) => renderRow(d, isOpenDecision(d), { inBlock: true }))}
+                          </TodayTaskGroup>
+                        ))}
+                        {/*
+                          The other approvals, also as ONE array in queue order. They used
+                          to be open rows then receipts, two sibling arrays: an answer
+                          moved the row from one to the other, React mounted a new one,
+                          and focus fell to `<body>` with Undo out of reach (TASK-933,
+                          pinned in `consent-focus.test.tsx`).
+                        */}
+                        {loose.map((d) => renderRow(d, isOpenDecision(d)))}
+                      </List>
+                    )}
+                    {readable && nothingListed && !checking && (
+                      /*
+                        The headline already said the queue is empty. Saying it again
+                        two inches lower tells a first-timer nothing; what they do not
+                        know is what this list is FOR, and this is the one moment they
+                        have the attention to read it.
 
-                      While a read is in flight, the headline says it is still
-                      checking and nothing is drawn here: "nothing is waiting"
-                      flashing up before the rows arrive is the same claim, just
-                      briefer (TASK-939).
-                    */
-                    <EmptyState title="When an agent hits something it wants your OK on, it’ll wait for you here." />
-                  )}
-                </>
-              ) : working.length === 0 ? (
-                <EmptyState title="Nobody is mid-task right now." />
-              ) : (
-                <List label="Working now">
-                  {working.map((a) => (
-                    <ListRow
-                      key={a.id}
-                      title={a.name}
-                      leading={<StatusMark tone="info" />}
-                      // `now` is null until something real produces the activity line
-                      // (AW-8/AW-14). The name and the state dot already say "working";
-                      // a placeholder phrase here would read as a report.
-                      {...(a.now ? { description: a.now } : {})}
-                      meta={
-                        <>
-                          {a.counter ? `${a.counter.done} of ${a.counter.total} ${a.counter.unit} · ` : ''}
-                          <Elapsed since={a.startedAt} />
-                        </>
-                      }
-                      onOpen={() => onOpenAgent(a.id)}
-                    />
-                  ))}
-                </List>
-              )}
-            </Card>
-          )}
-        </div>
+                        While a read is in flight, the headline says it is still
+                        checking and nothing is drawn here: "nothing is waiting"
+                        flashing up before the rows arrive is the same claim, just
+                        briefer (TASK-939).
+                      */
+                      <EmptyState title="When an agent hits something it wants your OK on, it’ll wait for you here." />
+                    )}
+                  </>
+                ) : working.length === 0 ? (
+                  <EmptyState title="Nobody is mid-task right now." />
+                ) : (
+                  <List label="Working now">
+                    {working.map((a) => (
+                      <ListRow
+                        key={a.id}
+                        title={a.name}
+                        leading={<StatusMark tone="info" />}
+                        // `now` is null until something real produces the activity line
+                        // (AW-8/AW-14). The name and the state dot already say "working";
+                        // a placeholder phrase here would read as a report.
+                        {...(a.now ? { description: a.now } : {})}
+                        meta={
+                          <>
+                            {a.counter ? `${a.counter.done} of ${a.counter.total} ${a.counter.unit} · ` : ''}
+                            <Elapsed since={a.startedAt} />
+                          </>
+                        }
+                        onOpen={() => onOpenAgent(a.id)}
+                      />
+                    ))}
+                  </List>
+                )}
+              </Card>
+            )}
+          </ConsentRegion>
+        </CustomSection>
         {hint !== null && <Text role="meta">{hint}</Text>}
       </Stack>
 

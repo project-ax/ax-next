@@ -17,6 +17,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { AgentConversation } from '../AgentConversation';
 import type { ThreadMessage, WorkspaceAgent } from '@/lib/workspace-api';
+import { composerAnnouncer } from './composer-announcer';
 import { decisionFixture } from './decision-fixture';
 import { STOPPED_NOTICE } from '../stop-copy';
 
@@ -62,7 +63,7 @@ function renderConversation(
 
 const stopButton = () => screen.queryByRole('button', { name: /^stop/i });
 const sendButton = () => screen.queryByRole('button', { name: 'Send' });
-const announcer = () => screen.getByTestId('composer-announcer');
+const announcer = () => composerAnnouncer();
 
 describe('AgentConversation — Stop is there exactly while a reply is running', () => {
   // WITHOUT THE CHANGE: there is no Stop control at all, so this passes for
@@ -338,6 +339,32 @@ describe('AgentConversation — Stop inside the read-only note', () => {
   it('says "Stopped." once the stop note is in the thread', () => {
     renderConversation(slackProps({ busy: false, thread: [stoppedRow] }));
     expect(noteAnnouncer().textContent).toBe('Stopped.');
+  });
+
+  // The composer's Stop has gone busy, not disabled, since S7-1: a disabled button drops a keyboard user's focus to
+  // <body> in Chromium. The note's Stop does the same, so one footer has one Stop behaviour.
+  it('the note’s Stop keeps its name and focus while the stop is on its way', () => {
+    const onStop = vi.fn();
+    const props = slackProps({ busy: true, onStop });
+    const { rerender } = render(<AgentConversation {...props} />);
+    const stop = within(slackNote()).getByRole('button', { name: 'Stop' });
+    stop.focus();
+    fireEvent.click(stop);
+    expect(onStop).toHaveBeenCalledTimes(1);
+
+    rerender(<AgentConversation {...props} stopping />);
+    // The same button, still named "Stop", and still where the keyboard is.
+    expect(within(slackNote()).getByRole('button', { name: 'Stop' })).toBe(stop);
+    expect(document.activeElement).toBe(stop);
+    expect(stop).toHaveAttribute('aria-busy', 'true');
+    expect(stop).not.toBeDisabled();
+    // A second press sends nothing.
+    fireEvent.click(stop);
+    expect(onStop).toHaveBeenCalledTimes(1);
+
+    // The turn ends and the busy button goes: focus moves on to New chat, as it does from an idle one.
+    rerender(<AgentConversation {...props} busy={false} stopping={false} />);
+    expect(document.activeElement).toBe(within(slackNote()).getByRole('button', { name: 'New chat' }));
   });
 
   it('moves focus to New chat when the Stop button it was on goes away', () => {

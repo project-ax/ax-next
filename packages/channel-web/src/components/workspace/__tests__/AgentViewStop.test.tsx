@@ -14,11 +14,12 @@
  */
 import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AgentView } from '../AgentView';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { AgentDetail, StreamHandlers, WorkspaceAgent } from '@/lib/workspace-api';
 import { HttpError } from '@/lib/http';
+import { composerAnnouncer } from './composer-announcer';
 import { rail as railFixture } from './rail-fixture';
 import { STOPPED_NOTICE, STOP_COPY, STOP_FALLBACK_MS } from '../stop-copy';
 import { KICKOFF_TEXT } from '@/lib/bootstrap-kickoff';
@@ -218,7 +219,7 @@ describe('clicking Stop', () => {
     // Still named "Stop", now busy: a new name would be a second announcement.
     const stopping = screen.getByRole('button', { name: 'Stop' });
     expect(stopping).toHaveAttribute('aria-busy', 'true');
-    expect(screen.getByTestId('composer-announcer').textContent).toBe('Stopping.');
+    expect(composerAnnouncer().textContent).toBe('Stopping.');
 
     await act(async () => answer({ interrupted: true }));
     // Queued is not stopped: no note yet, the stream has not said so.
@@ -244,7 +245,7 @@ describe('when the turn ends after a Stop', () => {
     expect(field()).not.toBeDisabled();
     expect(field()).not.toHaveAttribute('readonly');
     // Told twice, once each way: a visible note and a polite announcement.
-    expect(screen.getByTestId('composer-announcer').textContent).toBe('Stopped.');
+    expect(composerAnnouncer().textContent).toBe('Stopped.');
     // A stop is not a failure: nothing red, nothing offering a Resend.
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Resend' })).toBeNull();
@@ -260,7 +261,7 @@ describe('when the turn ends after a Stop', () => {
     await waitFor(() => expect(sendBtn()).not.toBeNull());
     expect(note()).toBeNull();
     expect(screen.queryByText(STOPPED_NOTICE)).toBeNull();
-    expect(screen.getByTestId('composer-announcer').textContent).toBe('');
+    expect(composerAnnouncer().textContent).toBe('');
   });
 
   // The stream's `done` can beat the POST's answer across the network. The
@@ -642,7 +643,18 @@ describe('a live turn in a Slack DM thread', () => {
     });
     expect(interruptMock).toHaveBeenCalledTimes(1);
     expect(interruptMock).toHaveBeenCalledWith('c1');
-    expect(screen.getByRole('button', { name: 'Stopping' })).toBeDisabled();
+    // Busy while the stop is on its way, as the composer's Stop is: the same button, still named "Stop", and still
+    // focusable (natively disabled, it would drop a keyboard user's focus to <body>).
+    const busyStop = within(note()!).getByRole('button', { name: 'Stop' });
+    expect(busyStop).toBe(stop);
+    expect(busyStop).toHaveAttribute('aria-busy', 'true');
+    expect(busyStop).toHaveAttribute('aria-disabled', 'true');
+    expect(busyStop).not.toBeDisabled();
+    // A second press doesn't ask again.
+    await act(async () => {
+      fireEvent.click(busyStop);
+    });
+    expect(interruptMock).toHaveBeenCalledTimes(1);
   });
 
   it('has no Stop once nothing is running', async () => {

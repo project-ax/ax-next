@@ -15,13 +15,16 @@
  * none is made. What is real is the ACCESSIBILITY TREE and the rendered text:
  * the row carries `role="alert"`, and it says the authored sentence for its
  * reason code rather than the code.
+ *
+ * The fold row's words are pinned here too (S7b-4): it's the other transcript
+ * row that moves onto package parts with this one.
  */
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { AgentConversation } from '../AgentConversation';
 import type { ThreadMessage, WorkspaceAgent } from '@/lib/workspace-api';
-import { DEFAULT_TURN_ERROR, ERROR_LABELS, askOwnerInstead } from '@/lib/turn-error-labels';
+import { DEFAULT_TURN_ERROR, ERROR_LABELS, askOwnerInstead, turnErrorText } from '@/lib/turn-error-labels';
 
 const quill: WorkspaceAgent = {
   id: 'a1',
@@ -137,6 +140,20 @@ describe('a replayed turn failure', () => {
     expect(alert).toHaveTextContent('kafka: no /opt');
   });
 
+  it('keeps the line break between our words and the detail', () => {
+    // `turnErrorText` joins the authored label and the untrusted detail with a newline, and a browser draws a newline
+    // in a text node as a space unless the text keeps its line breaks. So the element whose own text carries that break
+    // and the DETAIL after it has to keep line breaks, itself or from a box around it: the box around the alert before
+    // S7b-4, the text inside the alert after. Asked of that element, not of anything under the alert: a wrap on our
+    // words alone still draws the break before the detail as a space.
+    renderThread([errorRow({ reason: 'dev-service-failed', detail: 'kafka: no /opt' })]);
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain(turnErrorText('dev-service-failed', 'kafka: no /opt'));
+    // Its own text, raw: the default normalizer would turn the newline into a space.
+    const breakAndDetail = within(alert).getByText((own) => own.includes('\nkafka: no /opt'), { normalizer: (s) => s });
+    expect(breakAndDetail.closest('[class*="whitespace-pre"]')).not.toBeNull();
+  });
+
   it('draws the detail as TEXT, never as markup', () => {
     // Untrusted host output. It is bounded and sanitized server-side and React
     // escapes it here regardless; this is the assertion that says so out loud.
@@ -241,6 +258,19 @@ describe('a replayed turn failure', () => {
       errorRow({ id: 'turn-error:r2', reason: 'dev-service-failed' }),
     ]);
     expect(screen.getAllByRole('alert')).toHaveLength(2);
+  });
+});
+
+describe('a fold row', () => {
+  /*
+    Compaction's marker. Nothing produces one yet (`workspace-types.ts`, the
+    `fold` variant), but the renderer stays, and it's what S7b-4 moves onto
+    package parts: so its words are pinned, in the transcript where it is.
+  */
+  it('shows a fold row’s words', () => {
+    renderThread([{ kind: 'fold', id: 'f1', text: '12 earlier messages were summarised' }]);
+    const thread = screen.getByRole('region', { name: 'Conversation with Quill' });
+    expect(within(thread).getByText('12 earlier messages were summarised')).toBeInTheDocument();
   });
 });
 

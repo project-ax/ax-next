@@ -500,17 +500,6 @@
       "count": 5
     }
   },
-  "packages/channel-web/src/components/workspace/AgentConversation.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 7
-    },
-    "ax-ui/no-classname": {
-      "count": 13
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 15
-    }
-  },
   "packages/channel-web/src/components/workspace/AgentFiles.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 5
@@ -656,17 +645,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 10
-    }
-  },
-  "packages/channel-web/src/components/workspace/GrantRow.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 10
-    },
-    "ax-ui/no-classname": {
-      "count": 18
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 19
     }
   },
   "packages/channel-web/src/components/workspace/HomeComposer.tsx": {
@@ -857,14 +835,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 13
-    }
-  },
-  "packages/channel-web/src/components/workspace/TodayView.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 3
     }
   },
   "packages/channel-web/src/components/workspace/bits.tsx": {

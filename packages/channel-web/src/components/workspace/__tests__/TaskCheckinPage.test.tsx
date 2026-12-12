@@ -30,6 +30,7 @@ import type { TaskCheckin, TaskReading, TaskUpdate } from '@/lib/workspace-types
 import { saveBlob } from '@/lib/file-download';
 import { DECISION_SESSION_EXPIRED, DECISION_THREAD_READ_FAILED } from '../decision-copy';
 import { TaskCheckinPage } from '../TaskCheckinPage';
+import { queryComposerAnnouncer } from './composer-announcer';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
 
 vi.mock('@/lib/workspace-api', async () => {
@@ -282,7 +283,7 @@ describe('TaskCheckinPage (TASK-911)', () => {
       expect(
         screen.queryByRole('button', { name: /send|stop|resend|retry|continue|edit first/i }),
       ).toBeNull();
-      expect(document.querySelector('[data-testid="composer-announcer"]')).toBeNull();
+      expect(queryComposerAnnouncer()).toBeNull();
       // And it asks for nothing but its own read: no chat, no stream, no write.
       expect(checkinMock).toHaveBeenCalledTimes(1);
       expect(fetchSpy).not.toHaveBeenCalled();
