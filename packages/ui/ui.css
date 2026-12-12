@@ -35,6 +35,9 @@
     top: var(--ax-space-none);
     bottom: var(--ax-space-none)
 }
+.ax-bottom-none {
+    bottom: var(--ax-space-none)
+}
 .ax-left-none {
     left: var(--ax-space-none)
 }

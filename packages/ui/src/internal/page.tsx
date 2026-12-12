@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { WidthToken } from '../foundation/tokens.js';
 import { cx } from './cx.js';
 import { HeadingLevelContext } from './heading-level.js';
@@ -82,11 +82,43 @@ export function PageFrame({ name, ...frame }: PageFrameProps) {
   );
 }
 
+/** What sits stuck to the bottom of a page frame's scroller (a SaveBar) registers its height here, under a key of its own;
+ *  `null` takes it away. Internal: not exported from the package. */
+export interface BottomInsets {
+  set(key: object, height: number | null): void;
+}
+
+/** The enclosing page frame's bottom insets; null outside a page frame, where nothing is sticky over a scroller of ours. */
+export const BottomInsetContext = createContext<BottomInsets | null>(null);
+
+// The tallest registered height, or nothing when none is registered.
+function writeBottomInset(scroller: HTMLElement | null, heights: Map<object, number>) {
+  if (!scroller) return;
+  scroller.style.scrollPaddingBottom = heights.size ? `${Math.max(...heights.values())}px` : '';
+}
+
 function ScrollFrame({ width, nav, children, ...header }: Omit<PageFrameProps, 'name'>) {
   const mode = useMode();
   const compact = mode === 'compact';
   const scrollerRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
+  // WCAG 2.4.11 (C43): a bar stuck to the bottom (a SaveBar) must not cover the control that has focus either. The
+  // scroller's scroll-padding-bottom is the tallest registered bar's height, so focus and scrollIntoView stop above it.
+  // Set through CSSOM, as the header's is. It applies in both modes: the bar stays stuck when compact.
+  const bottoms = useRef(new Map<object, number>());
+  const insets = useMemo<BottomInsets>(
+    () => ({
+      set(key, height) {
+        if (height === null) bottoms.current.delete(key);
+        else bottoms.current.set(key, height);
+        writeBottomInset(scrollerRef.current, bottoms.current);
+      },
+    }),
+    [],
+  );
+  // A bar that mounts with the frame registers in its own layout effect, before the scroller's ref is attached: write
+  // once more now that it is.
+  useLayoutEffect(() => writeBottomInset(scrollerRef.current, bottoms.current), []);
   // WCAG 2.4.11: the sticky header must not cover the control that has focus. The scroller's scroll-padding-top tracks
   // the header's height, so focus and scrollIntoView stop below it. Set through CSSOM, never a `style` prop (the
   // package emits no inline style). Compact, the header scrolls away, so the padding is cleared.
@@ -105,18 +137,21 @@ function ScrollFrame({ width, nav, children, ...header }: Omit<PageFrameProps, '
       scroller.style.scrollPaddingTop = '';
     };
   }, [compact]);
+  // The provider wraps the whole output in both modes, so the tree never changes shape when `compact` flips.
   return (
-    <div ref={scrollerRef} className={cx(SCROLLER, GUTTER[mode])}>
-      <div className={cx(COLUMN, WIDTH[width])}>
-        <PageHeader {...header} sticky={!compact} headerRef={headerRef} />
-        <div className={ROW}>
-          {present(nav) ? <div className={NAV_COLUMN}>{nav}</div> : null}
-          <div className={cx(BODY, 'ax-min-w-none ax-flex-1')}>
-            <PageBody>{children}</PageBody>
+    <BottomInsetContext.Provider value={insets}>
+      <div ref={scrollerRef} className={cx(SCROLLER, GUTTER[mode])}>
+        <div className={cx(COLUMN, WIDTH[width])}>
+          <PageHeader {...header} sticky={!compact} headerRef={headerRef} />
+          <div className={ROW}>
+            {present(nav) ? <div className={NAV_COLUMN}>{nav}</div> : null}
+            <div className={cx(BODY, 'ax-min-w-none ax-flex-1')}>
+              <PageBody>{children}</PageBody>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </BottomInsetContext.Provider>
   );
 }
 
