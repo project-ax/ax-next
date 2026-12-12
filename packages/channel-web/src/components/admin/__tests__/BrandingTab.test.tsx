@@ -7,7 +7,7 @@ import {
   afterEach,
   type MockInstance,
 } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { toast } from '@project-ax/ui';
 import { BrandingTab } from '../BrandingTab';
 import * as brandingContext from '@/lib/branding-context';
@@ -202,6 +202,61 @@ describe('BrandingTab saving', () => {
     expect(await screen.findByText('Logo too large')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument();
+  });
+
+
+  const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 20)));
+
+  function deferPut(): () => void {
+    let release: () => void = () => {};
+    putSpy.mockReturnValueOnce(new Promise<void>((resolve) => { release = resolve; }));
+    return () => release();
+  }
+
+  it('after a save lands, focus returns to the Product name field it came from', async () => {
+    render(<BrandingTab />);
+    const nameInput = screen.getByLabelText('Product name');
+    fireEvent.change(nameInput, { target: { value: 'Canopy AI' } });
+    const release = deferPut();
+    act(() => nameInput.focus());
+    const save = screen.getByRole('button', { name: 'Save' });
+    act(() => save.focus());
+    fireEvent.click(save);
+    await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
+    release();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+    await settle();
+    expect(document.activeElement).toBe(nameInput);
+  });
+
+  it('after a save lands, focus returns to the logo picker button it came from, though its label changed', async () => {
+    render(<BrandingTab />);
+    fireEvent.change(fileInputFor(screen.getByRole('button', { name: /^(Upload|Replace) light logo$/ })), { target: { files: [pngFile()] } });
+    const picker = await screen.findByRole('button', { name: 'Replace light logo' });
+    const release = deferPut();
+    act(() => picker.focus());
+    const save = screen.getByRole('button', { name: 'Save' });
+    act(() => save.focus());
+    fireEvent.click(save);
+    await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
+    release();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+    await settle();
+    const after = screen.getByRole('button', { name: 'Upload light logo' });
+    expect(after).toBe(picker);
+    expect(document.activeElement).toBe(picker);
+  });
+
+  it('Discard after a failed save clears the error and puts the saved values back', async () => {
+    putSpy.mockRejectedValueOnce(new Error('Logo too large'));
+    render(<BrandingTab />);
+    fireEvent.change(screen.getByLabelText('Product name'), { target: { value: 'Canopy AI' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Logo too large')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByText('Logo too large')).toBeNull();
+    expect(screen.getByLabelText('Product name')).toHaveValue(DEFAULT_BRANDING.name);
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 
   async function openClearDialog() {
