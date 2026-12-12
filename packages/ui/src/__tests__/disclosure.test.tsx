@@ -40,6 +40,21 @@ function PausedTasks() {
   );
 }
 
+// A caller that holds the state and gives a note, as LearnedInChat does: its "Memory is paused" is a live region.
+function PausedMemory() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Disclosure
+      summary={<Text inline>Learned in this chat</Text>}
+      note={<p role="status">Memory is paused</p>}
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <p>inside</p>
+    </Disclosure>
+  );
+}
+
 function renderCommands() {
   return render(
     <Disclosure summary={<Text inline>Ran 2 commands</Text>}>
@@ -260,6 +275,30 @@ describe('Disclosure', () => {
     fireEvent.click(button);
     expect(screen.queryByText('inside')).toBeNull();
     expect(status().textContent).toBe('Memory is paused');
+  });
+
+  // The note is the caller's node, so a toggle must not remount it. LearnedInChat's is a live region, and one that is put
+  // back in the document can be read out again, or miss its next change. Checked both ways, since LearnedInChat holds
+  // its state: a remount keyed on the `open` prop alone passes the uncontrolled case.
+  it.each([
+    [
+      'it holds its own state',
+      () => (
+        <Disclosure summary={<Text inline>Learned in this chat</Text>} note={<p role="status">Memory is paused</p>}>
+          <p>inside</p>
+        </Disclosure>
+      ),
+    ],
+    ['the caller holds it', () => <PausedMemory />],
+  ] as const)('note: the same node open and closed, never remounted (%s)', (_kind, view) => {
+    render(view());
+    const button = screen.getByRole('button', { name: 'Learned in this chat' });
+    const note = screen.getByRole('status');
+    for (const expanded of ['true', 'false', 'true', 'false']) {
+      fireEvent.click(button);
+      expect(button.getAttribute('aria-expanded')).toBe(expanded);
+      expect(screen.getByRole('status')).toBe(note);
+    }
   });
 
   it.each([

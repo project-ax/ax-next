@@ -1307,9 +1307,10 @@ test('components-popover--long-token: wraps at 390 and stays on screen at 320', 
 
   expect(await pageFits()).toBe(true);
   expect(await holdsItsText(button)).toBe(true);
-  // One line or two sit on the 44px touch floor (two 18px meta lines and 4px of padding above and below are 44px), so
-  // only a trigger wrapped to three lines or more reaches 62px.
-  expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(62);
+  // One line or two sit on the 44px touch floor (two 18px meta lines and 4px of padding above and below are 44px), and
+  // three lines are 62px. 50 sits between them, with room for rounding: a trigger that reaches it has wrapped to three
+  // lines or more, and a truncated one stays at 44.
+  expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(50);
   await onScreen(390);
   expect(await holdsItsText(dialog)).toBe(true);
   expect(await holdsItsText(run)).toBe(true);
