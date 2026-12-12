@@ -69,8 +69,8 @@ describe('ModelCatalogPane', () => {
   it('a provider group starts open, its models unmount when it is collapsed, and they come back when it opens again', () => {
     render(<Harness />);
     const group = screen.getByRole('button', { name: /^Anthropic/ });
-    // The whole name: the provider's words, then its count, and nothing else. The space is jsdom's: it gives the count's
-    // element no `display`, so the name is spaced around it. A browser reads "Anthropic(2)".
+    // The whole name: the provider's words, then its count, and nothing else. We pin the name jsdom computes, with its
+    // space: jsdom gives the count's element no `display`, so the name is spaced around it.
     expect(group).toHaveAccessibleName('Anthropic (2)');
     expect(group).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ })).toBeInTheDocument();
