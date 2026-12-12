@@ -1,19 +1,11 @@
 import { useEffect, useState } from 'react';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
 import { getSkillOrNull } from '@/lib/skills';
 import { humanizeId } from '@/lib/humanize';
 import { decideCatalogRequest } from '@/lib/catalog';
 import { compareBundles, reconstructSkillMd, type BundleFileEntry } from '@/lib/bundle-diff';
 import { BundleDiffView } from './BundleDiffView';
 import type { CatalogRequest } from '@ax/skills';
-import { AsyncState, Inline, Notice, Stack, Text } from '@project-ax/ui';
+import { AsyncState, ConfirmAction, FormDialog, Notice, Text } from '@project-ax/ui';
 
 export interface BundleReviewDialogProps {
   request: CatalogRequest;
@@ -43,11 +35,9 @@ export function BundleReviewDialog({ request, onClose, onDecided }: BundleReview
   const isShare = request.kind === 'share' && request.manifestYaml !== null;
   const [entries, setEntries] = useState<BundleFileEntry[] | null>(isShare ? null : []);
   // loadError = the bundle couldn't be assembled for review (blocks Admit — you
-  // can't admit bytes you couldn't see). decideError = the admit/reject call
-  // itself failed (post-review; doesn't block re-trying).
+  // can't admit bytes you couldn't see). A failed admit/reject call is the
+  // dialog's own failure (post-review; doesn't block re-trying).
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [decideError, setDecideError] = useState<string | null>(null);
-  const [deciding, setDeciding] = useState(false);
   const [loadTick, setLoadTick] = useState(0);
 
   useEffect(() => {
@@ -74,20 +64,11 @@ export function BundleReviewDialog({ request, onClose, onDecided }: BundleReview
     };
   }, [request, isShare, loadTick]);
 
+  // Throws on failure: Approve's dialog, or Reject's confirm, says why and stays open.
   async function decide(decision: 'admit' | 'reject') {
-    setDeciding(true);
-    setDecideError(null);
-    try {
-      await decideCatalogRequest(request.requestId, decision);
-      onDecided();
-    } catch (err) {
-      setDecideError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setDeciding(false);
-    }
+    await decideCatalogRequest(request.requestId, decision);
+    onDecided();
   }
-
-  const error = loadError ?? decideError;
 
   // Admit promotes the submitted (untrusted) bytes org-wide, so it must be
   // gated on the reviewer having actually SEEN them: only enable once this is
@@ -95,82 +76,79 @@ export function BundleReviewDialog({ request, onClose, onDecided }: BundleReview
   // no load error. Otherwise an admin could admit from the loading/error state
   // and bypass the review surface this dialog exists to enforce. A *decide*
   // error (the admit/reject call failed) does not block — the bytes were seen.
-  const canAdmit = isShare && entries !== null && loadError === null && !deciding;
+  // While a decision is in flight the dialog itself locks Approve.
+  const canAdmit = isShare && entries !== null && loadError === null;
 
   return (
-    <Dialog
+    <FormDialog
       open
       onOpenChange={(o) => {
         if (!o) onClose();
       }}
+      size="lg"
+      // (TASK-343 / audit D10) "Review share request: linear-issues" put a wire
+      // enum and a slug in the heading. Reuses TASK-334's shared humanizer,
+      // which falls back to the raw id when there is nothing readable in it.
+      title={`${isShare ? 'Review shared skill' : 'Review skill request'}: ${humanizeId(request.skillId)}`}
+      // Untrusted: the dialog renders it as a text node, and wires it as the
+      // dialog's description so AT users hear the request's own words.
+      description={request.description}
+      // Label only — the decision value posted to the API stays 'admit'.
+      submitLabel="Approve"
+      submitDisabled={!canAdmit}
+      onSubmit={() => decide('admit')}
+      errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
     >
-      <DialogContent className="max-w-4xl">
-        <DialogHeader>
-          {/* (TASK-343 / audit D10) "Review share request: linear-issues" put a
-              wire enum and a slug in the heading. Reuses TASK-334's shared
-              humanizer, which falls back to the raw id when there is nothing
-              readable in it. */}
-          <DialogTitle>
-            {isShare ? 'Review shared skill' : 'Review skill request'}:{' '}
-            {humanizeId(request.skillId)}
-          </DialogTitle>
-          {/* Renders via Radix DialogDescription so aria-describedby is wired
-              on the content automatically (kills the missing-description a11y
-              warning) and AT users hear the request's own description. */}
-          <DialogDescription>{request.description}</DialogDescription>
-        </DialogHeader>
-
-        <Stack gap="md">
-          {!isShare ? (
-            // (D10) This pointed at the Catalog tab, which TASK-125 REMOVED
-            // from the nav — an instruction to visit a surface that no longer
-            // exists. Skills → "+ Add to workspace" is where authoring lives now.
-            <Notice tone="info">
-              There's nothing to review yet — this request arrived without any
-              skill files. You can write the skill yourself under Skills, with
-              “+ Add to workspace”, then reject this request to clear it.
-            </Notice>
-          ) : entries === null ? (
-            <AsyncState status="loading" skeleton="block" loadingLabel="Loading bundle…" />
-          ) : (
-            <BundleDiffView entries={entries} />
-          )}
-
-          {error && (
-            <Notice
-          tone="danger"
-          {...(loadError !== null
-            ? { action: { label: 'Try again', onClick: () => { setLoadError(null); setEntries(null); setLoadTick((n) => n + 1); } } }
-            : {})}
-        >
-          {error}
+      {!isShare ? (
+        // (D10) This pointed at the Catalog tab, which TASK-125 REMOVED
+        // from the nav — an instruction to visit a surface that no longer
+        // exists. Skills → "+ Add to workspace" is where authoring lives now.
+        <Notice tone="info">
+          There's nothing to review yet — this request arrived without any
+          skill files. You can write the skill yourself under Skills, with
+          “+ Add to workspace”, then reject this request to clear it.
         </Notice>
-          )}
+      ) : entries === null ? (
+        <AsyncState status="loading" skeleton="block" loadingLabel="Loading bundle…" />
+      ) : (
+        <BundleDiffView entries={entries} />
+      )}
 
-          {/* (D10) Say how far approval reaches. "Admit" gave no clue that the
-              decision is org-wide rather than about this reviewer's own
-              workspace, which is the single fact a reviewer needs. */}
-          {isShare && (
-            <Text role="meta">
-              Approving puts this skill in your organisation's catalog, where
-              anyone here can install it.
-            </Text>
-          )}
+      {loadError !== null && (
+        <Notice
+          tone="danger"
+          action={{
+            label: 'Try again',
+            onClick: () => {
+              setLoadError(null);
+              setEntries(null);
+              setLoadTick((n) => n + 1);
+            },
+          }}
+        >
+          {loadError}
+        </Notice>
+      )}
 
-          <Inline gap="sm" justify="end">
-            <Button variant="outline" onClick={onClose} disabled={deciding}>
-              Cancel
-            </Button>
-            <Button variant="destructive" onClick={() => void decide('reject')} disabled={deciding}>
-              Reject
-            </Button>
-            {/* Label only — the decision value posted to the API stays 'admit'. */}
-            <Button onClick={() => void decide('admit')} disabled={!canAdmit}>
-              Approve
-            </Button>
-          </Inline>
-        </Stack>
-      </DialogContent>
-    </Dialog>
+      {/* (D10) Say how far approval reaches. "Admit" gave no clue that the
+          decision is org-wide rather than about this reviewer's own
+          workspace, which is the single fact a reviewer needs. */}
+      {isShare && (
+        <Text role="meta">
+          Approving puts this skill in your organisation's catalog, where
+          anyone here can install it.
+        </Text>
+      )}
+
+      {/* Reject is destructive (the request leaves the queue), so it asks first. */}
+      <ConfirmAction
+        trigger={{ label: 'Reject', intent: 'secondary' }}
+        title={`Reject ${humanizeId(request.skillId)}?`}
+        description="It leaves the review queue, and nothing is added to your organisation's catalog."
+        confirmLabel="Reject"
+        onConfirm={() => decide('reject')}
+        errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
+      />
+    </FormDialog>
   );
 }

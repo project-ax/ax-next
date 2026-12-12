@@ -5,28 +5,17 @@
  * command-line tool open the general editor, the one with the compose paste.
  * The parent opens that editor from `onChosen`.
  *
- * FOCUS. `onChosen` runs only after this dialog has finished closing (its
- * `onCloseAutoFocus`, after the exit animation), one task later. By then the
- * dialog primitive (`use-opener-restore`) has put focus back on the button
- * that opened us, so the editor records that button as its own opener and
- * returns focus there when it closes. Opening the editor in the same commit
- * that removes this dialog would record `<body>` instead. Never swap this for
- * a count of timers: jsdom has no exit animation, so that passes the tests and
- * breaks in a browser. Same shape as MemoryActions (TASK-949).
+ * FOCUS. `onChosen` (or `onCancel`) runs from the dialog's `onClosed`, which
+ * runs after the dialog has closed and focus is back on the button that opened
+ * us. So the editor records that button as its own opener and returns focus
+ * there when it closes. Opening the editor in the same commit that removes
+ * this dialog would record `<body>` instead. Same shape as MemoryActions
+ * (TASK-949).
  *
- * Fixed copy only. shadcn primitives and semantic tokens (invariant 6).
+ * Fixed copy only. @project-ax/ui components (invariant 6).
  */
 import { useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { RadioGroup } from '@project-ax/ui';
+import { FormDialog, RadioGroup } from '@project-ax/ui';
 import type { NewConnectorKind } from './ConnectorEditDialog';
 
 const KINDS: ReadonlyArray<{ value: NewConnectorKind; label: string; description: string }> = [
@@ -47,54 +36,33 @@ export function NewConnectorChooser({
 }) {
   const [choice, setChoice] = useState<NewConnectorKind>('remote');
   const [open, setOpen] = useState(true);
-  // Set by Continue; read once, when the dialog has finished closing.
+  // Set by Continue; read once, when the dialog has closed. Cancel, Escape and
+  // a click outside leave it null, so nothing opens.
   const chosen = useRef<NewConnectorKind | null>(null);
-  // Cancel, Escape or a click outside. It also wins over a Continue still
-  // closing (an Escape during the exit animation): drop the pending choice so
-  // `onCloseAutoFocus` opens nothing.
-  //
-  // WHY THE DialogContent HANDLERS. After Continue our controlled `open` is
-  // already false, and Radix only calls `onOpenChange` when the value differs
-  // from the prop, so during the ~200 ms exit animation Escape and an outside
-  // click never reach it. `onEscapeKeyDown` and `onPointerDownOutside` do still
-  // fire, so during the exit (and only then) they call `cancel` directly.
-  // While the dialog is open they leave it to Radix: it ignores a right-click
-  // or ctrl+click on the backdrop, and otherwise calls `onOpenChange(false)`,
-  // so the parent hears one cancel, not two.
-  // NOT COVERED: the X button. Its Close calls `onOpenChange`, a no-op once
-  // `open` is false, so an X press within ~200 ms of Continue still opens the
-  // editor. Accepted: rare, and the admin did just press Continue.
-  const cancel = () => {
-    chosen.current = null;
-    onCancel();
-  };
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) cancel(); }}>
-      <DialogContent
-        onEscapeKeyDown={() => { if (!open) cancel(); }}
-        onPointerDownOutside={() => { if (!open) cancel(); }}
-        onCloseAutoFocus={() => {
-          const kind = chosen.current;
-          chosen.current = null;
-          if (kind !== null) setTimeout(() => onChosen(kind), 0);
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle>New connector</DialogTitle>
-          <DialogDescription>What are you adding? You’ll fill in the details next.</DialogDescription>
-        </DialogHeader>
-        <RadioGroup
-          label="Kind of connector"
-          hideLabel
-          value={choice}
-          onChange={setChoice}
-          options={KINDS}
-        />
-        <DialogFooter>
-          <Button type="button" variant="ghost" onClick={cancel}>Cancel</Button>
-          <Button type="button" onClick={() => { chosen.current = choice; setOpen(false); }}>Continue</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <FormDialog
+      open={open}
+      onOpenChange={setOpen}
+      size="md"
+      title="New connector"
+      description="What are you adding? You’ll fill in the details next."
+      submitLabel="Continue"
+      onSubmit={() => {
+        chosen.current = choice;
+      }}
+      onClosed={() => {
+        const kind = chosen.current;
+        if (kind !== null) onChosen(kind);
+        else onCancel();
+      }}
+    >
+      <RadioGroup
+        label="Kind of connector"
+        hideLabel
+        value={choice}
+        onChange={setChoice}
+        options={KINDS}
+      />
+    </FormDialog>
   );
 }

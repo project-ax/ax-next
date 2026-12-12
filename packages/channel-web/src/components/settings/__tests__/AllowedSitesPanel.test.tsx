@@ -150,6 +150,58 @@ describe('AllowedSitesPanel', () => {
     expect(screen.getByRole('button', { name: 'Add a site' })).toBeDisabled();
   });
 
+  describe('the site dialog (S6b-1)', () => {
+    it('Add stays disabled until a host and an agent are chosen', async () => {
+      render(<AllowedSitesPanel />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Add a site' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Add a site' });
+      const add = within(dialog).getByRole('button', { name: 'Add' });
+      // Every agent is picked by default; the host is not.
+      expect(add).toBeDisabled();
+      fireEvent.change(within(dialog).getByLabelText('Site'), { target: { value: '   ' } });
+      expect(add).toBeDisabled();
+      fireEvent.change(within(dialog).getByLabelText('Site'), { target: { value: 'new.example.com' } });
+      expect(add).toBeEnabled();
+      fireEvent.click(within(dialog).getByRole('checkbox', { name: 'All agents' }));
+      expect(add).toBeDisabled();
+      fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Code' }));
+      expect(add).toBeEnabled();
+      fireEvent.click(add);
+      await waitFor(() => expect(connLib.setSiteAgents).toHaveBeenCalledWith('new.example.com', ['a2'], []));
+    });
+
+    it('a server rejection shows in the dialog', async () => {
+      vi.spyOn(connLib, 'setSiteAgents').mockRejectedValue(new Error('That host is not allowed.'));
+      render(<AllowedSitesPanel />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Add a site' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Add a site' });
+      fireEvent.change(within(dialog).getByLabelText('Site'), { target: { value: 'bad host' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent('That host is not allowed.');
+      // It stays open with what was typed, and nothing is re-read.
+      expect(within(dialog).getByLabelText('Site')).toHaveValue('bad host');
+      expect(connLib.listAllAllowedSites).toHaveBeenCalledTimes(1);
+    });
+
+    it('Edit opens with that host\'s agents', async () => {
+      render(<AllowedSitesPanel />);
+      fireEvent.click(within(await findRow('one.example.com')).getByRole('button', { name: 'Edit' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Edit agents for one.example.com' });
+      expect(within(dialog).getByRole('checkbox', { name: 'Research' })).toBeChecked();
+      expect(within(dialog).getByRole('checkbox', { name: 'Code' })).not.toBeChecked();
+      expect(within(dialog).getByRole('checkbox', { name: 'All agents' })).not.toBeChecked();
+      // Edit has no host field: the host is fixed.
+      expect(within(dialog).queryByLabelText('Site')).toBeNull();
+      expect(within(dialog).getByRole('button', { name: 'Save' })).toBeEnabled();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+      fireEvent.click(within(getRow('all.example.com')).getByRole('button', { name: 'Edit' }));
+      const second = await screen.findByRole('dialog', { name: 'Edit agents for all.example.com' });
+      expect(within(second).getByRole('checkbox', { name: 'All agents' })).toBeChecked();
+    });
+  });
+
   describe('team agents are not managed here', () => {
     const WITH_TEAM = [
       ...AGENTS,

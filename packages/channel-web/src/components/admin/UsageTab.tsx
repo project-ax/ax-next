@@ -88,8 +88,6 @@ export function UsageTab() {
 
   const [pauseTarget, setPauseTarget] = useState<PauseTarget | null>(null);
   const [pauseOpen, setPauseOpen] = useState(false);
-  const [pauseBusy, setPauseBusy] = useState(false);
-  const [pauseError, setPauseError] = useState<string | null>(null);
 
   /*
     Only the newest read may write to the screen. `readSeq` is bumped by every
@@ -162,39 +160,25 @@ export function UsageTab() {
 
   const openPause = (u: UsageUser) => {
     setActionError(null);
-    setPauseError(null);
     setPauseTarget({ userId: u.userId, label: personLabel(u) });
     setPauseOpen(true);
   };
 
-  const confirmPause = async (note: string) => {
-    if (pauseTarget === null) return;
-    setPauseBusy(true);
-    setPauseError(null);
-    try {
-      const { suspended, interrupted } = await suspendUser(pauseTarget.userId, note);
-      supersedeReads();
-      changeUser(pauseTarget.userId, (u) => ({
-        ...u,
-        status: 'suspended',
-        suspended,
-      }));
-      setPauseOpen(false);
-      toast.show({
-        title:
-          interrupted === 0
-            ? 'Paused. Nothing was running.'
-            : `Paused. Stopped ${interrupted} running ${interrupted === 1 ? 'task' : 'tasks'}.`,
-      });
-    } catch (err) {
-      setPauseError(
-        failureMessage(`We couldn't pause ${pauseTarget.label}'s agents.`, err, {
-          settled: 'Nothing was changed.',
-        }),
-      );
-    } finally {
-      if (mounted.current) setPauseBusy(false);
-    }
+  // The dialog owns the request: a throw here is said inside it, and it stays open.
+  const confirmPause = async (target: PauseTarget, note: string) => {
+    const { suspended, interrupted } = await suspendUser(target.userId, note);
+    supersedeReads();
+    changeUser(target.userId, (u) => ({
+      ...u,
+      status: 'suspended',
+      suspended,
+    }));
+    toast.show({
+      title:
+        interrupted === 0
+          ? 'Paused. Nothing was running.'
+          : `Paused. Stopped ${interrupted} running ${interrupted === 1 ? 'task' : 'tasks'}.`,
+    });
   };
 
   const resume = async (u: UsageUser) => {
@@ -324,14 +308,14 @@ export function UsageTab() {
         Pausing a person stops new model calls and tries to stop running tasks. A tool action they
         already approved can still finish on the host.
       </Text>
-      <PauseAgentsDialog
-        open={pauseOpen}
-        personLabel={pauseTarget?.label ?? ''}
-        busy={pauseBusy}
-        error={pauseError}
-        onConfirm={(note) => void confirmPause(note)}
-        onCancel={() => setPauseOpen(false)}
-      />
+      {pauseTarget !== null && (
+        <PauseAgentsDialog
+          open={pauseOpen}
+          personLabel={pauseTarget.label}
+          onConfirm={(note) => confirmPause(pauseTarget, note)}
+          onCancel={() => setPauseOpen(false)}
+        />
+      )}
     </SettingsPage>
   );
 }
