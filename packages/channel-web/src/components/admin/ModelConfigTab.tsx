@@ -11,17 +11,17 @@
  * deleted `/admin/credentials` endpoint; both are gone here — runner
  * model is set per-agent via the Agents tab.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { fetchCatalog, fetchPolicy, type CatalogProvider } from '@/lib/models-admin';
 import { labelFor } from '@/lib/models-picker';
 import {
   AsyncState,
-  Button as AxButton,
   Combobox,
   Notice,
+  SaveBar,
   SettingsPage,
   Stack,
-  Text,
+  toast,
   type ComboboxGroup,
 } from '@project-ax/ui';
 import { getAdminSetting, putAdminSetting } from '@/lib/admin-settings';
@@ -54,8 +54,6 @@ export function ModelConfigTab() {
   const [selectedModel, setSelectedModel] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(false);
-  const [savedOk, setSavedOk] = useState(false);
-  const savedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -91,10 +89,6 @@ export function ModelConfigTab() {
     })();
     return () => {
       cancelled = true;
-      if (savedTimeoutRef.current !== null) {
-        clearTimeout(savedTimeoutRef.current);
-        savedTimeoutRef.current = null;
-      }
     };
   }, [reloadTick]);
 
@@ -121,19 +115,10 @@ export function ModelConfigTab() {
     if (!selectedEnabled) return;
     setSaving(true);
     setSaveError(false);
-    setSavedOk(false);
-    if (savedTimeoutRef.current !== null) {
-      clearTimeout(savedTimeoutRef.current);
-      savedTimeoutRef.current = null;
-    }
     try {
       await putAdminSetting('fast-model', selectedModel);
       setOriginalModel(selectedModel);
-      setSavedOk(true);
-      savedTimeoutRef.current = setTimeout(() => {
-        setSavedOk(false);
-        savedTimeoutRef.current = null;
-      }, 2000);
+      toast.show({ title: 'Helper model saved', description: 'Changes apply on the next chat turn.' });
     } catch (err) {
       console.warn('[model-config] could not save the helper model', err);
       setSaveError(true);
@@ -180,29 +165,22 @@ export function ModelConfigTab() {
           emptyText="No model matches."
         />
 
-        {(selectedModel !== originalModel || savedOk || saveError) &&
-        <div className="mt-6 pt-4 border-t border-rule-soft flex items-center gap-3">
-          <AxButton
-            intent="primary"
-            onClick={() => void handleSave()}
-            busy={saving}
-            disabled={!selectedEnabled}
-          >
-            {savedOk ? '✓ Saved' : 'Save changes'}
-          </AxButton>
-          {selectedModel !== originalModel && <AxButton intent="quiet" disabled={saving} onClick={() => { setSelectedModel(originalModel); setSaveError(false); }}>Cancel</AxButton>}
-          {savedOk && (
-            <Text role="meta" inline>
-              Changes apply on the next chat turn.
-            </Text>
-          )}
-          {saveError && (
-            // (D7) Was the raw thrown message — including the internal
-            // "unavailable or ambiguous across configured providers" string,
-            // which describes our resolver rather than anything the reader did.
-            <Notice tone="danger">We couldn’t save that. Give it another try in a moment.</Notice>
-          )}
-        </div>}
+        {saveError && (
+          // (D7) Was the raw thrown message — including the internal
+          // "unavailable or ambiguous across configured providers" string,
+          // which describes our resolver rather than anything the reader did.
+          <Notice tone="danger">We couldn’t save that. Give it another try in a moment.</Notice>
+        )}
+        <SaveBar
+          dirty={selectedModel !== originalModel}
+          onSave={() => void handleSave()}
+          busy={saving}
+          disabled={!selectedEnabled}
+          onDiscard={() => {
+            setSelectedModel(originalModel);
+            setSaveError(false);
+          }}
+        />
       </Stack>
     </SettingsPage>
   );

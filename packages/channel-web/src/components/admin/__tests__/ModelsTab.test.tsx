@@ -91,7 +91,7 @@ function removeSelectedModel(label: string) {
   fireEvent.click(screen.getByRole('button', { name: `${label}` }));
   fireEvent.click(screen.getByRole('button', { name: `Remove ${label}` }));
 }
-const save = () => screen.getByRole('button', { name: 'Save changes' });
+const save = () => screen.getByRole('button', { name: 'Save' });
 
 describe('ModelsTab — loading', () => {
   it('shows both panes with the saved selection and Default', async () => {
@@ -164,30 +164,66 @@ describe('ModelsTab — saving', () => {
     expect(screen.getByRole('button', { name: 'Kimi K3' }).closest('li')).toHaveTextContent('Default');
     expect(save()).toBeEnabled();
     expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(screen.getByRole('button', { name: 'Claude Sonnet 4.6' }).closest('li')).toHaveTextContent('Default');
-    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(0);
   });
 
-  it('Save is off until something changes, and Cancel puts everything back', async () => {
+  it('the save bar shows only while the draft differs, and Discard puts the saved models back', async () => {
     await ready();
-    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     catalogTab();
     fireEvent.click(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ }));
     expect(save()).toBeEnabled();
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     enabledTab();
     expect(screen.getByRole('heading', { name: 'Available to users (2)', hidden: true })).toBeInTheDocument();
   });
 
-  it('Save is off when nothing is selected', async () => {
+  it('Save is off when no model would be left', async () => {
     await ready();
     removeSelectedModel('Claude Sonnet 4.6');
     removeSelectedModel('Kimi K3');
     expect(save()).toBeDisabled();
+  });
+
+  it('after a keyboard save lands, focus is back on the control the person tabbed from', async () => {
+    await ready();
+    catalogTab();
+    const box = screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ });
+    box.focus();
+    fireEvent.click(box);
+    // Tab into the bar: focus leaves the box for Discard, then Save.
+    const saveBtn = save();
+    saveBtn.focus();
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ })));
+  });
+
+  it('after Save, the impact confirm and an async confirm, focus is back on the control the person came from', async () => {
+    impact = [{ model: KIMI, agentCount: 3 }];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    handler = (c) => (c.method === 'PUT' ? gate.then(() => defaultHandler(c)) : defaultHandler(c));
+    await ready();
+    removeSelectedModel('Kimi K3');
+    const origin = screen.getByRole('button', { name: 'Claude Sonnet 4.6' });
+    origin.focus();
+    const saveBtn = save();
+    saveBtn.focus();
+    fireEvent.click(saveBtn);
+    fireEvent.click(await screen.findByRole('button', { name: 'Save and move them' }));
+    release();
+    await waitFor(() => expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Claude Sonnet 4.6' }));
   });
 
   it('adding a model saves straight away (no agents to move), with the version it loaded', async () => {
@@ -201,7 +237,7 @@ describe('ModelsTab — saving', () => {
     expect(put.headers['x-requested-with']).toBe('ax-admin');
     expect(callsTo('POST', '/admin/agents/models/impact')).toHaveLength(0);
     await waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Models saved' })));
-    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull(); // now clean, at version 3
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull(); // now clean, at version 3
   });
 
   it('removing a model nobody uses saves without a confirmation', async () => {
@@ -344,7 +380,7 @@ describe('ModelsTab — pending save', () => {
     expect(save()).toHaveAttribute('aria-busy', 'true');
     catalogTab();
     expect(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeDisabled();
     finish(json(200, { affected: [] }));
     await waitFor(() => expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(1));
     expect(callsTo('PUT', '/admin/models/policy')[0]!.body).toMatchObject({ allowed: [SONNET], default: SONNET });
@@ -357,7 +393,7 @@ it('keeps an unsaved catalog selection when switching back to Enabled', async ()
   fireEvent.click(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ }));
   enabledTab();
   expect(screen.getByRole('heading', { name: 'Available to users (3)' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(0);
   catalogTab();
   expect(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ })).toBeChecked();

@@ -1,6 +1,7 @@
 /** Helper model choices follow the saved enabled-model policy and shared catalog. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { toast } from '@project-ax/ui';
 import { ModelConfigTab } from '../components/admin/ModelConfigTab';
 
 const fetchMock = vi.fn();
@@ -61,7 +62,7 @@ describe('ModelConfigTab enabled models', () => {
   it('saves the exact canonical ref, including an OpenRouter vendor segment', async () => {
     script(); render(<ModelConfigTab />); await choose('Grok 4.6', 'OpenRouter');
     expect(puts()).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts()).toHaveLength(1));
     expect(JSON.parse(puts()[0]![1].body).value).toBe(GROK);
     expect(puts()[0]![1]).toMatchObject({ credentials: 'include', headers: { 'x-requested-with': 'ax-admin' } });
@@ -70,7 +71,7 @@ describe('ModelConfigTab enabled models', () => {
   it('preselects the saved canonical ref and displays its catalog label', async () => {
     script({ current: GROK }); render(<ModelConfigTab />);
     await waitFor(() => expect(screen.getByRole('combobox')).toHaveTextContent('Grok 4.6'));
-    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(puts()).toHaveLength(0);
   });
 
@@ -82,7 +83,7 @@ describe('ModelConfigTab enabled models', () => {
     ] });
     render(<ModelConfigTab />); await openPicker();
     fireEvent.click(screen.getByRole('option', { name: /Shared model.*OpenRouter/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts()).toHaveLength(1));
     expect(JSON.parse(puts()[0]![1].body).value).toBe(second);
   });
@@ -90,11 +91,11 @@ describe('ModelConfigTab enabled models', () => {
   it('shows a removed saved model without silently changing it or letting it be saved again', async () => {
     script({ current: DISABLED }); render(<ModelConfigTab />);
     expect(await screen.findByText(/saved helper model.*isn.t enabled/i)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(puts()).toHaveLength(0);
     await choose('Grok 4.6', 'OpenRouter');
     expect(screen.queryByText(/saved helper model.*isn.t enabled/i)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Save changes' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();
   });
 
   it('retains enabled refs even if catalog labels cannot be fetched', async () => {
@@ -115,20 +116,59 @@ describe('ModelConfigTab enabled models', () => {
     script({ allowed: [] }); render(<ModelConfigTab />);
     expect(await screen.findByText(/enable a model in Settings.*Models/i)).toBeInTheDocument();
     expect(screen.getByRole('combobox')).toBeDisabled();
-    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 
   it('shows a save error without losing the selected model', async () => {
     script({ saveStatus: 500 }); render(<ModelConfigTab />); await choose('Grok 4.6', 'OpenRouter');
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t save/i);
     expect(screen.getByRole('combobox')).toHaveTextContent('Grok 4.6');
+  });
+
+  it('picking another model shows the save bar; Discard puts the saved one back and clears the error', async () => {
+    script({ current: SONNET, saveStatus: 500 }); render(<ModelConfigTab />);
+    await waitFor(() => expect(screen.getByRole('combobox')).toHaveTextContent('Claude Sonnet 4.6'));
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    await choose('Grok 4.6', 'OpenRouter');
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t save/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    expect(screen.getByRole('combobox')).toHaveTextContent('Claude Sonnet 4.6');
+  });
+
+  it('a save toasts "Helper model saved" / "Changes apply on the next chat turn." and the bar goes; no "✓ Saved" text', async () => {
+    const show = vi.spyOn(toast, 'show');
+    script(); render(<ModelConfigTab />); await choose('Grok 4.6', 'OpenRouter');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(show).toHaveBeenCalledWith({ title: 'Helper model saved', description: 'Changes apply on the next chat turn.' }));
+    await waitFor(() => expect(screen.queryByText('Unsaved changes')).toBeNull());
+    expect(screen.queryByText(/✓ Saved/)).toBeNull();
+    show.mockRestore();
+  });
+
+  it('a failed save keeps the bar and shows "We couldn’t save that. Give it another try in a moment."', async () => {
+    script({ saveStatus: 500 }); render(<ModelConfigTab />); await choose('Grok 4.6', 'OpenRouter');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('We couldn’t save that. Give it another try in a moment.')).toBeInTheDocument();
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
+  it("Save is off while the picked model isn't enabled", async () => {
+    script({ current: DISABLED }); render(<ModelConfigTab />);
+    await screen.findByText(/saved helper model.*isn.t enabled/i);
+    // Nothing differs from the saved one, so no bar; and nothing enabled is picked to save.
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 
   it('keeps Save disabled until an enabled model is selected', async () => {
     script(); render(<ModelConfigTab />);
     await screen.findByRole('combobox');
-    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 });
 
