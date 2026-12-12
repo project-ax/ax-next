@@ -2,9 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Copy } from 'lucide-react';
 import { validateWebhookPath } from '@ax/routines-contract';
 import { routineApi, type RoutineReceiver } from '@/lib/routines';
-import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
-import { AsyncState, Button as AxButton, Inline, Notice, Stack, Text, TextField } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, ConfirmAction, Inline, Notice, Stack, Text, TextField } from '@project-ax/ui';
 
 export function WebhookAddressFields({ agentId, routineId, path, saved, disabled, onPendingChange }: {
   agentId: string; routineId?: string | undefined; path: string; saved: boolean; disabled: boolean;
@@ -14,9 +12,7 @@ export function WebhookAddressFields({ agentId, routineId, path, saved, disabled
   const [failed, setFailed] = useState(false);
   const [generation, setGeneration] = useState(0);
   const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
-  const flight = useRef(false);
   const alive = useRef(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
@@ -27,18 +23,17 @@ export function WebhookAddressFields({ agentId, routineId, path, saved, disabled
     return () => { active = false; };
   }, [agentId, routineId, generation]);
   async function replace() {
-    if (flight.current || !routineId || !receiver) return;
-    flight.current = true; setBusy(true); onPendingChange(true); setNotice('');
+    if (!routineId || !receiver) return;
+    onPendingChange(true); setNotice('');
     try {
       const next = await routineApi.replaceTaskReceiver({ agentId, routineId }, receiver.version);
-      if (alive.current) { setReceiver(next); setConfirm(false); setNotice('Address replaced. Update the address in the other app.'); }
+      if (alive.current) { setReceiver(next); setNotice('Address replaced. Update the address in the other app.'); }
     } catch {
       // The write may have landed. Hide the earlier address and read current state;
-      // never retry a replacement blindly after an unknown response.
+      // never retry a replacement blindly after an unknown response. Resolves: the page shows the reload Notice.
       if (alive.current) { setReceiver(null); setFailed(true); setConfirm(false); }
     } finally {
-      flight.current = false;
-      if (alive.current) { setBusy(false); onPendingChange(false); }
+      onPendingChange(false);
     }
   }
   if (!routineId) return <Text role="caption">Save this task to get its own webhook address.</Text>;
@@ -63,15 +58,10 @@ export function WebhookAddressFields({ agentId, routineId, path, saved, disabled
       <Text role="caption">{about}</Text>
       {legacy && <Text role="caption">{legacy}</Text>}
     </>}
-    <Inline><AxButton disabled={disabled || busy} onClick={() => setConfirm(true)}>Replace address</AxButton></Inline>
+    <Inline><AxButton disabled={disabled} onClick={() => setConfirm(true)}>Replace address</AxButton></Inline>
     <Text role="caption" inline><span role="status">{notice}</span></Text>
-    <Dialog open={confirm} onOpenChange={open => { if (!busy) setConfirm(open); }}>
-      <DialogContent><DialogHeader><DialogTitle>Replace this task’s address?</DialogTitle>
-        <DialogDescription>Its current and earlier addresses will stop accepting updates. Copy the new address into the other app afterward. Other tasks keep their addresses.</DialogDescription>
-      </DialogHeader><DialogFooter>
-        <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirm(false)}>Keep address</Button>
-        <AxButton intent="primary" busy={busy} onClick={() => { void replace(); }}>Replace address</AxButton>
-      </DialogFooter></DialogContent>
-    </Dialog>
+    <ConfirmAction open={confirm} onOpenChange={setConfirm} title="Replace this task’s address?"
+      description="Its current and earlier addresses will stop accepting updates. Copy the new address into the other app afterward. Other tasks keep their addresses."
+      confirmLabel="Replace address" onConfirm={replace} />
   </Stack>;
 }

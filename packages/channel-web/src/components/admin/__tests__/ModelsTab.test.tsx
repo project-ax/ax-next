@@ -214,7 +214,7 @@ describe('ModelsTab — saving', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('removing a model agents use asks first, names the count and the Default, and saves only on confirm', async () => {
+  it('the impact confirm\'s Cancel closes it without saving, and Save and move them saves once; removing a model agents use asks first, names the count and the Default, and saves only on confirm', async () => {
     impact = [{ model: KIMI, agentCount: 3 }];
     await ready();
     removeSelectedModel('Kimi K3');
@@ -224,13 +224,26 @@ describe('ModelsTab — saving', () => {
     expect(within(dialog).getByText(/From their next chat they'll use Claude Sonnet 4\.6 instead\./)).toBeInTheDocument();
     expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(0);
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Go back' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(0);
     expect(screen.queryByRole('dialog')).toBeNull();
 
     fireEvent.click(save());
     fireEvent.click(await screen.findByRole('button', { name: 'Save and move them' }));
     await waitFor(() => expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(1);
+  });
+
+  it('a failed save closes the confirm and shows the page Notice with "Reload and discard my changes"', async () => {
+    impact = [{ model: KIMI, agentCount: 3 }];
+    handler = (c) => (c.method === 'PUT' ? json(409, { error: 'stale-version' }) : defaultHandler(c));
+    await ready();
+    removeSelectedModel('Kimi K3');
+    fireEvent.click(save());
+    fireEvent.click(await screen.findByRole('button', { name: 'Save and move them' }));
+    expect(await screen.findByRole('button', { name: 'Reload and discard my changes' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it("uses the singular for one agent", async () => {
@@ -339,22 +352,22 @@ it('keeps an unsaved catalog selection when switching back to Enabled', async ()
 });
 
 describe('SaveImpactDialog', () => {
-  it('"Save and move them" keeps its name while it saves, and a press then confirms nothing', () => {
-    const onConfirm = vi.fn();
+  it('"Save and move them" keeps its name while it saves, a press then confirms nothing, and Cancel waits', async () => {
+    const onConfirm = vi.fn(() => new Promise<void>(() => {}));
     render(
       <SaveImpactDialog
         open
         lines={[{ label: 'Kimi K3', agentCount: 2 }]}
         defaultLabel="Claude Sonnet 4.6"
-        saving
         onConfirm={onConfirm}
         onCancel={vi.fn()}
       />,
     );
     const confirm = screen.getByRole('button', { name: 'Save and move them' });
-    expect(confirm).toHaveAttribute('aria-busy', 'true');
-    expect(screen.getByRole('button', { name: 'Go back' })).toBeDisabled();
     fireEvent.click(confirm);
-    expect(onConfirm).not.toHaveBeenCalled();
+    await waitFor(() => expect(confirm).toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 });

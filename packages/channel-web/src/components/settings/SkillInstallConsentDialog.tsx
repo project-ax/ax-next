@@ -15,19 +15,10 @@
  * `attach`); the browser cannot install an arbitrary id. Untrusted text
  * (description / connector ids) renders through React text nodes (auto-escaped).
  *
- * shadcn primitives + semantic tokens only (invariant #6).
+ * Built on the package ConfirmAction (invariant #6).
  */
 import { humanizeId } from '@/lib/humanize';
-import { useEffect, useState } from 'react';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from '@/components/ui/dialog';
-import { Button as AxButton, Inline, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { ConfirmAction, Stack, StatusBadge, Text } from '@project-ax/ui';
 import {
   attachConnectionSkill,
   type CatalogSkillListing,
@@ -52,79 +43,42 @@ export function SkillInstallConsentDialog({
   onOpenChange,
   onInstalled,
 }: SkillInstallConsentDialogProps) {
-  const [installing, setInstalling] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  // Reset transient state each time the dialog opens.
-  useEffect(() => {
-    if (open) {
-      setInstalling(false);
-      setError(null);
-    }
-  }, [open]);
-
-  async function handleInstall(): Promise<void> {
-    setInstalling(true);
-    setError(null);
-    try {
-      await attachConnectionSkill(agentId, skill.skillId);
-      onInstalled();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setInstalling(false);
-    }
-  }
-
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (!installing) onOpenChange(o); }}>
-      <DialogContent className="settings-dialog">
-        <DialogHeader>
-          {/* (TASK-344 / audit E4) The title embedded the raw slug. The consent
-              copy below it is exemplary and is deliberately untouched — this is
-              only the heading above it. */}
-          <DialogTitle>Install {humanizeId(skill.skillId)}</DialogTitle>
-          <DialogDescription>Add this skill to {agentName ?? 'this agent'}.</DialogDescription>
-        </DialogHeader>
-        <Stack gap="lg">
-          <Text role="meta">
-            {skill.description}
-          </Text>
-          {skill.connectors.length > 0 && (
+    <ConfirmAction
+      open={open}
+      onOpenChange={onOpenChange}
+      tone="neutral"
+      // (TASK-344 / audit E4) The title embedded the raw slug. The consent copy in the body is exemplary and
+      // deliberately untouched: this is only the heading above it.
+      title={`Install ${humanizeId(skill.skillId)}`}
+      description={`Add this skill to ${agentName ?? 'this agent'}.`}
+      confirmLabel={agentName ? `Install for ${agentName}` : 'Install'}
+      errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
+      onConfirm={async () => {
+        await attachConnectionSkill(agentId, skill.skillId);
+        onInstalled();
+      }}
+    >
+      <Stack gap="lg">
+        <Text role="meta">{skill.description}</Text>
+        {skill.connectors.length > 0 && (
+          <Stack gap="xs">
+            <Text role="meta">Uses these services</Text>
             <Stack gap="xs">
-              <Text role="meta">Uses these services</Text>
-              <div className="flex flex-wrap gap-1.5">
-                {/* (E4) These were raw connector ids in a row labelled "Uses
-                    these services" — so the label promised a service name and
-                    the badge delivered a slug. */}
-                {skill.connectors.map((c) => (
-                  <StatusBadge key={c} tone="neutral">
-                    {humanizeId(c)}
-                  </StatusBadge>
-                ))}
-              </div>
-              <Text role="meta">
-                Connect any services that need sign-in under Connectors. Installing a skill keeps their existing permissions.
-              </Text>
+              {/* (E4) These were raw connector ids in a row labelled "Uses these services", so the label promised a
+                  service name and the badge delivered a slug. */}
+              {skill.connectors.map((c) => (
+                <StatusBadge key={c} tone="neutral">
+                  {humanizeId(c)}
+                </StatusBadge>
+              ))}
             </Stack>
-          )}
-          {error !== null && (
-            <Notice tone="danger">{error}</Notice>
-          )}
-          <Inline gap="sm" justify="end">
-            <Button
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-              disabled={installing}
-            >
-              Cancel
-            </Button>
-            <AxButton intent="primary" busy={installing} onClick={() => void handleInstall()}>
-              {agentName ? `Install for ${agentName}` : 'Install'}
-            </AxButton>
-          </Inline>
-        </Stack>
-      </DialogContent>
-    </Dialog>
+            <Text role="meta">
+              Connect any services that need sign-in under Connectors. Installing a skill keeps their existing permissions.
+            </Text>
+          </Stack>
+        )}
+      </Stack>
+    </ConfirmAction>
   );
 }

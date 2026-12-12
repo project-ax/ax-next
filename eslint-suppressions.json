@@ -145,14 +145,6 @@
       "count": 7
     }
   },
-  "packages/channel-web/src/components/admin/SaveImpactDialog.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
   "packages/channel-web/src/components/admin/SelectedModelsPane.tsx": {
     "ax-ui/no-classname": {
       "count": 2
@@ -405,20 +397,12 @@
       "count": 9
     }
   },
-  "packages/channel-web/src/components/settings/SkillInstallConsentDialog.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/settings/SkillsAppStore.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 4
+      "count": 3
     },
     "ax-ui/no-raw-elements": {
       "count": 1

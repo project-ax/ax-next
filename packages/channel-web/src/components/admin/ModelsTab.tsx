@@ -259,8 +259,7 @@ export function ModelsTab({ onOpenKeys }: { onOpenKeys?: () => void }) {
           open={confirm !== null}
           lines={confirm?.lines ?? null}
           defaultLabel={defaultLabel}
-          saving={saving}
-          onConfirm={() => void commit()}
+          onConfirm={commit}
           onCancel={() => setConfirm(null)}
         />
       </Stack>
