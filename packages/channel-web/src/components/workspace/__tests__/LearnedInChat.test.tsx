@@ -229,6 +229,19 @@ describe('LearnedInChat — compact disclosure', () => {
     expect(screen.queryByText(LEARNED_SAVE_FAILED)).toBeNull();
   });
 
+  it('is a region named by its title alone, open or closed', async () => {
+    recall.mockResolvedValueOnce({ statements: [st('a'), st('b')], degraded: [] });
+    render(<Harness />);
+    const toggle = await screen.findByRole('button', { name: /Learned in this chat · 2/ });
+    // aria-labelledby points at the title's words, not the whole toggle: a landmark list reads "Learned in this
+    // chat", without the count.
+    const region = screen.getByRole('region', { name: LEARNED_TITLE });
+    expect(region).toContainElement(toggle);
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('region', { name: LEARNED_TITLE })).toBe(region);
+  });
+
   it('the status line shows while closed, outside the toggle, and sits between it and the content when open', async () => {
     render(<Harness onOpenModelKeys={vi.fn()} />);
     await waitFor(() => expect(events).toHaveBeenCalled());
@@ -239,8 +252,9 @@ describe('LearnedInChat — compact disclosure', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     // Inside the button it would become part of the toggle's name.
     expect(toggle).not.toContainElement(status);
-    // A live region, so a change of state is announced, not only drawn.
-    expect(status.closest('[role="status"]')).not.toBeNull();
+    // The line itself is the live region, so a change of state is announced, not only drawn. A region around it would
+    // pass a closest() check and speak the toggle's words as well.
+    expect(status).toHaveAttribute('role', 'status');
 
     fireEvent.click(toggle);
     expectDocumentOrder([
