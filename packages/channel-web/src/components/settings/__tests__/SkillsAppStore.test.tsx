@@ -223,12 +223,14 @@ describe('SkillsAppStore', () => {
     expect(queryRow('catalog-web-search')).toBeNull();
   });
 
-  it('a default-installed row shows the 🏢 default marker and no Remove', async () => {
+  it('a default-installed row shows the default marker and opens onto its note, with nothing to remove', async () => {
     render(<SkillsAppStore isAdmin={false} />);
-    const row = await findRow('installed-web-search');
+    const row = await openSkillActions('installed-web-search');
     // The default skill is marked "default" and is not removable.
     expect(row.textContent).toMatch(/default/i);
-    expect(screen.queryByRole('button', { name: /Remove web-search/i })).toBeNull();
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryAllByRole('menuitem')).toHaveLength(0);
+    expect(within(menu).getByText('From workspace defaults')).toBeInTheDocument();
   });
 
   it('opens the consent dialog when Install is clicked', async () => {
@@ -897,6 +899,70 @@ describe('SkillsAppStore', () => {
     render(<SkillsAppStore isAdmin={true} agentId="a1" agentName="Alpha" />);
     fireEvent.pointerDown(await screen.findByRole('button', { name: 'Actions for web-search' }), MENU);
     expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).toEqual(['Edit workspace skill', 'Unset workspace default']);
+  });
+
+  // Review fix: the global page's rows used to open a sheet with the whole description; the row clamps it to two lines.
+  describe('a 240-character description is fully readable on the global page', () => {
+    const LONG = `Reads <b>everything</b> ${'and then does a great deal more than the clamp shows. '.repeat(4)}`.slice(0, 240).trim();
+    const readable = (row: HTMLElement) => {
+      fireEvent.click(within(row).getByRole('button', { name: /^(My helper|My new skill|PDF tools)$/, hidden: true }));
+      const copies = within(row).getAllByText(LONG);
+      // One copy is the clamp; another is the expanded text, which is not clamped.
+      expect(copies.some((el) => !el.className.includes('ax-line-clamp'))).toBe(true);
+      // Text only: no element, and nothing the row carries in an attribute.
+      expect(row.querySelector('b')).toBeNull();
+      for (const el of row.querySelectorAll('*')) {
+        for (const attr of ['aria-label', 'title', 'href', 'src']) expect(el.getAttribute(attr) ?? '').not.toContain('Reads');
+      }
+    };
+    const userSkill = (id: string): SkillSummary => ({ id, description: LONG, version: 1, scope: 'user', connectors: [], defaultAttached: false, updatedAt: '2026-06-01T10:00:00.000Z' } as SkillSummary);
+
+    it('installed', async () => {
+      mockListUserSkills.mockResolvedValue([userSkill('my-helper')]);
+      mockGetConnections.mockResolvedValue({ agentId: 'a1', skills: [{ skillId: 'my-helper', description: LONG, source: 'user', removable: true }] });
+      render(<SkillsAppStore isAdmin={false} />);
+      readable(await findRow('installed-my-helper'));
+    });
+    it('own, not attached', async () => {
+      mockListUserSkills.mockResolvedValue([userSkill('my-new-skill')]);
+      mockGetConnections.mockResolvedValue({ agentId: 'a1', skills: [] });
+      render(<SkillsAppStore isAdmin={false} />);
+      readable(await findRow('installed-my-new-skill'));
+    });
+    for (const isAdmin of [true, false]) {
+      it(`browse, ${isAdmin ? 'admin' : 'non-admin'}`, async () => {
+        mockListCatalog.mockResolvedValue([{ skillId: 'pdf-tools', description: LONG, defaultAttached: false, connectors: [] }]);
+        mockListUserSkills.mockResolvedValue([]);
+        render(<SkillsAppStore isAdmin={isAdmin} />);
+        const row = await findRow('catalog-pdf-tools');
+        fireEvent.mouseDown(screen.getByRole('tab', { name: 'Browse' }));
+        readable(row);
+      });
+    }
+  });
+
+  it('a workspace-default row offers an admin only "Unset workspace default"', async () => {
+    render(<SkillsAppStore isAdmin={true} />);
+    await openSkillActions('installed-web-search');
+    expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).toEqual(['Unset workspace default']);
+  });
+
+  // Review fix: focus after a share confirm resolves, and after Cancel, is on the row's actions trigger.
+  it('focus is on the row\'s actions trigger after the share confirm resolves, and after Cancel', async () => {
+    vi.mocked(shareUserSkill).mockResolvedValue({ created: true } as never);
+    render(<SkillsAppStore isAdmin={false} />);
+    await findRow('installed-my-helper');
+    const trigger = screen.getByRole('button', { name: 'Actions for my-helper', hidden: true });
+    await pickSkillAction('installed-my-helper', 'Submit to workspace');
+    let dialog = await screen.findByRole('dialog', { name: 'Submit to workspace?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    await pickSkillAction('installed-my-helper', 'Submit to workspace');
+    dialog = await screen.findByRole('dialog', { name: 'Submit to workspace?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 });
 

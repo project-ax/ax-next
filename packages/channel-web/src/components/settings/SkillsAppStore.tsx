@@ -410,6 +410,10 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   const hasPendingAuthored = visibleAuthored.some((a) => a.status !== 'active');
 
   // The three things a person can do to a skill they own. Called as a function (not rendered), so a Menu sees its items.
+  // The global page's rows used to open a sheet that showed the whole description; the row clamps it to two lines, so
+  // the full text sits in the row's own expand (a text node, under the clamp). The agent page never showed more.
+  const fullDescription = (d: string) => (fixedAgentId ? {} : { expandable: { content: <Text wrap="words">{d}</Text> } });
+
   const ownItems = (skillId: string) => (
     <>
       <MenuItem onSelect={() => setEditor({ mode: 'edit-user', skillId })}>Edit skill</MenuItem>
@@ -486,6 +490,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                   title={humanizeId(s.id)}
                   meta="Your own · not attached"
                   description={s.description}
+                  {...fullDescription(s.description)}
                   trailing={
                     <Menu trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${s.id}`} intent="quiet" />}>
                       {ownItems(s.id)}
@@ -515,6 +520,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                   title={humanizeId(s.skillId)}
                   meta={fixedAgentId ? 'Enabled' : [s.source === 'default' ? 'Workspace default' : null, isOwn ? 'Your own' : null].filter(Boolean).join(' · ') || 'Enabled'}
                   {...(fixedAgentId ? {} : { description: s.description })}
+                  {...fullDescription(s.description)}
                   trailing={
                   /* Menu is never modal: Delete skill's dialog removes this row, and a modal menu would leave <body> unclickable. */
                   <Menu
@@ -631,6 +637,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                   title={humanizeId(c.skillId)}
                   meta={c.defaultAttached ? 'Not installed · Workspace default' : 'Not installed'}
                   description={c.description}
+                  {...fullDescription(c.description)}
                   trailing={<>
                     {/* No agent yet: Install is off, and the notice above the list says why. */}
                     <AxButton intent="secondary" size="sm" disabled={agentId === ''} onClick={() => setInstalling(c)}>
