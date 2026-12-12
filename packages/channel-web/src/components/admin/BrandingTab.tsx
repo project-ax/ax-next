@@ -7,12 +7,12 @@
  * After a save we `refresh()` the provider so the header/title/favicon update
  * live.
  *
- * Layout mirrors ModelConfigTab: a header, the fields, a live preview, and a
- * save bar with the saving / ✓ Saved / error affordances.
+ * Layout: the fields, a live preview, and the package SaveBar (shown only
+ * while something differs from the last saved state). A save toasts; a failed
+ * one keeps the bar and shows the error above it. "Clear branding" asks first.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
-import { Button } from '@/components/ui/button';
 import { useBranding } from '@/lib/branding-context';
 import {
   putBranding,
@@ -20,7 +20,7 @@ import {
   ALLOWED_LOGO_TYPES,
   type PutBrandingInput,
 } from '@/lib/branding';
-import { Button as AxButton, FilePicker, Image, Inline, List, ListRow, Notice, Section, Select, SettingsPage, Stack, Text, TextField } from '@project-ax/ui';
+import { Button as AxButton, ConfirmAction, FilePicker, Image, Inline, List, ListRow, Notice, SaveBar, Section, Select, SettingsPage, Stack, Text, TextField, toast } from '@project-ax/ui';
 import { useAdminPage } from './admin-page';
 
 interface PendingLogo {
@@ -171,24 +171,23 @@ export function BrandingTab() {
   const [fileError, setFileError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [savedOk, setSavedOk] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
+  // What was last saved (or loaded). refresh() isn't awaited, so comparing with `branding` would bring the bar back right after a save.
+  const [baseline, setBaseline] = useState<{ name: string; logoType: 'full' | 'icon' } | null>(null);
   const initedRef = useRef(false);
-  const savedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (loaded && !initedRef.current) {
       initedRef.current = true;
       setName(branding.name);
       setLogoType(branding.logoType);
+      setBaseline({ name: branding.name, logoType: branding.logoType });
     }
   }, [loaded, branding]);
 
-  useEffect(
-    () => () => {
-      if (savedTimeoutRef.current !== null) clearTimeout(savedTimeoutRef.current);
-    },
-    [],
-  );
+  const dirty =
+    baseline !== null &&
+    (name !== baseline.name || logoType !== baseline.logoType || light !== null || dark !== null);
 
   const onChoose = (variant: 'light' | 'dark', file: File) => {
     if (!(ALLOWED_LOGO_TYPES as readonly string[]).includes(file.type)) {
@@ -215,32 +214,7 @@ export function BrandingTab() {
     reader.readAsDataURL(file);
   };
 
-  const flashSaved = () => {
-    setSavedOk(true);
-    if (savedTimeoutRef.current !== null) clearTimeout(savedTimeoutRef.current);
-    savedTimeoutRef.current = setTimeout(() => {
-      setSavedOk(false);
-      savedTimeoutRef.current = null;
-    }, 2000);
-  };
-
-  const runSave = async (input: PutBrandingInput, after: () => void) => {
-    setSaving(true);
-    setSaveError(null);
-    setSavedOk(false);
-    try {
-      await putBranding(input);
-      after();
-      flashSaved();
-      refresh();
-    } catch (err) {
-      setSaveError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleSave = () => {
+  const handleSave = async () => {
     const input: PutBrandingInput = { name, logoType };
     if (light !== null) {
       input.light =
@@ -254,23 +228,44 @@ export function BrandingTab() {
           ? null
           : { contentType: dark.contentType, dataBase64: dark.dataBase64 };
     }
-    void runSave(input, () => {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await putBranding(input);
       setLight(null);
       setDark(null);
-    });
+      setBaseline({ name, logoType });
+      toast.show({ title: 'Branding saved', description: 'Your branding is live.' });
+      refresh();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleClear = () => {
-    void runSave(
-      { name: '', logoType: 'full', light: null, dark: null },
-      () => {
-        setName('');
-        setLogoType('full');
-        setLight(null);
-        setDark(null);
-        setFileError(null);
-      },
-    );
+  const handleDiscard = () => {
+    if (baseline === null) return;
+    setName(baseline.name);
+    setLogoType(baseline.logoType);
+    setLight(null);
+    setDark(null);
+    setFileError(null);
+    setSaveError(null);
+  };
+
+  // The dialog owns its own busy and error state, so this leaves `saving` alone.
+  const handleClear = async () => {
+    await putBranding({ name: '', logoType: 'full', light: null, dark: null });
+    setName('');
+    setLogoType('full');
+    setLight(null);
+    setDark(null);
+    setFileError(null);
+    setSaveError(null);
+    setBaseline({ name: '', logoType: 'full' });
+    toast.show({ title: 'Branding cleared', description: 'The default name and logo are back.' });
+    refresh();
   };
 
   // Resolve the preview sources.
@@ -369,14 +364,9 @@ export function BrandingTab() {
                           logoType={logoType}
                         />
                       </div>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={handleClear}
-                        disabled={saving}
-                      >
+                      <AxButton intent="quiet" disabled={saving} onClick={() => setClearOpen(true)}>
                         Clear branding
-                      </Button>
+                      </AxButton>
                     </>
                   ),
                 }}
@@ -386,20 +376,19 @@ export function BrandingTab() {
         </Section>
       </Stack>
 
-      <div className="flex flex-wrap items-center gap-3">
-        {(name !== branding.name || logoType !== branding.logoType || light !== null || dark !== null || savedOk) && <AxButton intent="primary" onClick={handleSave} busy={saving}>
-          {savedOk ? 'Saved' : 'Save changes'}
-        </AxButton>}
-        {(name !== branding.name || logoType !== branding.logoType || light !== null || dark !== null) && <AxButton intent="quiet" disabled={saving} onClick={() => { setName(branding.name); setLogoType(branding.logoType); setLight(null); setDark(null); setFileError(null); setSaveError(null); }}>Cancel</AxButton>}
-        {savedOk && (
-          <Text role="meta" inline>
-            Saved — your branding is live.
-          </Text>
-        )}
-        {saveError !== null && (
-          <Notice tone="danger">{saveError}</Notice>
-        )}
-      </div>
+      {saveError !== null && <Notice tone="danger">{saveError}</Notice>}
+
+      <SaveBar dirty={dirty} onSave={() => void handleSave()} busy={saving} onDiscard={handleDiscard} />
+
+      <ConfirmAction
+        open={clearOpen}
+        onOpenChange={setClearOpen}
+        title="Clear branding?"
+        description="This puts back the default name and logo for everyone and removes the logos you uploaded."
+        confirmLabel="Clear branding"
+        onConfirm={handleClear}
+        errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
+      />
     </SettingsPage>
   );
 }

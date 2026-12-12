@@ -7,7 +7,8 @@ import {
   afterEach,
   type MockInstance,
 } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { toast } from '@project-ax/ui';
 import { BrandingTab } from '../BrandingTab';
 import * as brandingContext from '@/lib/branding-context';
 import * as brandingClient from '@/lib/branding';
@@ -80,7 +81,7 @@ describe('BrandingTab', () => {
     const style = screen.getByLabelText('Logo style');
     fireEvent.change(style, { target: { value: 'icon' } });
     expect(style).toHaveDisplayValue('Icon and name');
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
     expect(putSpy.mock.calls[0]?.[0]).toMatchObject({ logoType: 'icon' });
   });
@@ -100,7 +101,8 @@ describe('BrandingTab', () => {
   it('clears all branding back to defaults', async () => {
     render(<BrandingTab />);
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
-    fireEvent.click(screen.getByRole('button', { name: /clear/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear branding' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Clear branding' }));
     await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
     expect(putSpy.mock.calls[0]?.[0]).toEqual({
       name: '',
@@ -153,13 +155,109 @@ describe('BrandingTab preview', () => {
   });
 });
 
-it('shows save and cancel only after editing and cancels without writing', () => {
+it('no save bar until something changes; Discard puts the saved name and style back and drops chosen logos', async () => {
   render(<BrandingTab />);
-  expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   fireEvent.change(screen.getByLabelText('Product name'), { target: { value: 'Draft name' } });
-  expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.change(screen.getByLabelText('Logo style'), { target: { value: 'icon' } });
+  fireEvent.change(fileInputFor(screen.getByRole('button', { name: /^(Upload|Replace) light logo$/ })), { target: { files: [pngFile()] } });
+  await screen.findByRole('button', { name: 'Replace light logo' });
+  expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   expect(screen.getByLabelText('Product name')).toHaveValue(DEFAULT_BRANDING.name);
-  expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+  expect(screen.getByLabelText('Logo style')).toHaveDisplayValue('Full logo');
+  expect(screen.getByRole('button', { name: 'Upload light logo' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   expect(putSpy).not.toHaveBeenCalled();
+});
+
+function lastToast(spy: MockInstance): { title: string; description?: string } {
+  return spy.mock.calls[spy.mock.calls.length - 1]?.[0] as { title: string; description?: string };
+}
+
+describe('BrandingTab saving', () => {
+  it('Save toasts "Branding saved" / "Your branding is live.", and the bar stays gone while the branding re-reads', async () => {
+    const show = vi.spyOn(toast, 'show').mockReturnValue(undefined as never);
+    vi.spyOn(brandingContext, 'useBranding').mockReturnValue({
+      branding: DEFAULT_BRANDING,
+      loaded: true,
+      refresh: () => new Promise<void>(() => {}) as never,
+    });
+    render(<BrandingTab />);
+    fireEvent.change(screen.getByLabelText('Product name'), { target: { value: 'Canopy AI' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+    expect(lastToast(show)).toMatchObject({ title: 'Branding saved', description: 'Your branding is live.' });
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    expect(screen.getByLabelText('Product name')).toHaveValue('Canopy AI');
+  });
+
+  it('a failed save keeps the bar and shows the error', async () => {
+    putSpy.mockRejectedValueOnce(new Error('Logo too large'));
+    render(<BrandingTab />);
+    fireEvent.change(screen.getByLabelText('Product name'), { target: { value: 'Canopy AI' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Logo too large')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument();
+  });
+
+  async function openClearDialog() {
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear branding' }));
+    return screen.findByRole('dialog');
+  }
+
+  it('Clear branding asks "Clear branding?" first; Cancel changes nothing', async () => {
+    render(<BrandingTab />);
+    const dialog = await openClearDialog();
+    expect(within(dialog).getByText('Clear branding?')).toBeInTheDocument();
+    expect(
+      within(dialog).getByText('This puts back the default name and logo for everyone and removes the logos you uploaded.'),
+    ).toBeInTheDocument();
+    expect(putSpy).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(putSpy).not.toHaveBeenCalled();
+  });
+
+  it('confirming the clear saves the defaults once, toasts "Branding cleared" / "The default name and logo are back.", and the fields show the defaults', async () => {
+    const show = vi.spyOn(toast, 'show').mockReturnValue(undefined as never);
+    render(<BrandingTab />);
+    fireEvent.change(screen.getByLabelText('Product name'), { target: { value: 'Canopy AI' } });
+    fireEvent.change(screen.getByLabelText('Logo style'), { target: { value: 'icon' } });
+    const dialog = await openClearDialog();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear branding' }));
+    await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
+    expect(putSpy.mock.calls[0]?.[0]).toEqual({ name: '', logoType: 'full', light: null, dark: null });
+    await waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+    expect(lastToast(show)).toMatchObject({ title: 'Branding cleared', description: 'The default name and logo are back.' });
+    expect(screen.getByLabelText('Product name')).toHaveValue('');
+    expect(screen.getByLabelText('Logo style')).toHaveDisplayValue('Full logo');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('a failed clear shows the error in the dialog, which stays open', async () => {
+    putSpy.mockRejectedValueOnce(new Error('Server said no'));
+    render(<BrandingTab />);
+    const dialog = await openClearDialog();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear branding' }));
+    expect(await within(await screen.findByRole('dialog')).findByText('Server said no')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('Clear branding is off while a save is out', async () => {
+    let release: () => void = () => {};
+    putSpy.mockReturnValueOnce(new Promise<void>((resolve) => { release = resolve; }));
+    render(<BrandingTab />);
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    fireEvent.change(screen.getByLabelText('Product name'), { target: { value: 'Canopy AI' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Clear branding' })).toBeDisabled());
+    release();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Clear branding' })).toBeEnabled());
+  });
 });
