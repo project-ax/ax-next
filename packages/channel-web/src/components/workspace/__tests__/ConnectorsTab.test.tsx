@@ -125,6 +125,18 @@ describe('Connectors tab shell', () => {
     await waitFor(() => expect(within(dialog).queryByText(/Until it loads/)).toBeNull());
   });
 
+  it('"See everything it can do" opens "Everything Quill can do" with the permissions; Done closes it and focus returns to the button', async () => {
+    renderTab();
+    const opener = await screen.findByRole('button', { name: 'See everything it can do' });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole('dialog', { name: 'Everything Quill can do' });
+    expect(within(dialog).getByText(/Rules guide it/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
   it('Try again under "Granted by you" re-reads the rail', async () => {
     railMock.mockRejectedValueOnce(new WorkspaceApiError('/agents/a-quill/rail', 500));
     renderTab();
@@ -307,6 +319,23 @@ describe('Other abilities', () => {
     await waitFor(async () =>
       expect(await sw('Web search')).not.toBeChecked(),
     );
+  });
+
+  it('an ability\'s switch keeps focus and is busy while its change is out, and a second press sends nothing', async () => {
+    let resolve!: (v: { abilities: typeof ALL_ON }) => void;
+    setAbilityMock.mockReturnValue(new Promise((r) => { resolve = r; }));
+    renderTab();
+    const web = await sw('Web search');
+    web.focus();
+    fireEvent.click(web);
+    await waitFor(() => expect(web).toHaveAttribute('aria-disabled', 'true'));
+    expect(web).toHaveFocus();
+    fireEvent.click(web);
+    expect(setAbilityMock).toHaveBeenCalledTimes(1);
+    resolve({ abilities: { ...ALL_ON, webSearch: false } });
+    await waitFor(() => expect(web).not.toHaveAttribute('aria-disabled', 'true'));
+    expect(web).toHaveFocus();
+    expect(web).not.toBeChecked();
   });
 
   it('never shows a change the server did not keep', async () => {
