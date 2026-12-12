@@ -262,6 +262,32 @@ describe('LearnedInChat — compact disclosure', () => {
       screen.getByText('Memory is paused'),
       screen.getByRole('button', { name: LEARNED_PAUSED_ACTION }),
     ]);
+    // The same node, open and closed: a live region put back in the document can be read out again or miss its next
+    // change. The order check above finds the line again on purpose, so it can't see this.
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Memory is paused')).toBe(status);
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('Memory is paused')).toBe(status);
+  });
+
+  it('stays open while an empty read hides it, and comes back open with a batch', async () => {
+    // Opened while the first read is still loading: the toggle is there, over the loading line.
+    render(<Harness />);
+    const toggle = screen.getByRole('button', { name: /^Learned in this chat/ });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    // The read comes back empty, and the block draws nothing at all, toggle included.
+    await waitFor(() => expect(events).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Learned in this chat/ })).toBeNull());
+
+    // A live pass records two rows. The block comes back with a new toggle, still open: the person's choice is held
+    // here (`open`, `onOpenChange`), not in the Disclosure, which left with the block and would come back closed.
+    await recordBatch([st('a'), st('b')], ['a', 'b']);
+    const back = await screen.findByRole('button', { name: /^Learned in this chat · 2/ });
+    expect(back).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(memoryStatementText(st('a')))).toBeInTheDocument();
   });
 
   it('keeps an active Undo available after collapsing and reopening', async () => {
