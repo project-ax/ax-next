@@ -65,7 +65,9 @@ function CredentialSlotTarget({ destination, slot, scope, displayName, onSaved }
   const destinationAddsInfo = destinationLabel.length > 0 && !humanLabel.toLowerCase().includes(destinationLabel.toLowerCase());
   // Preserve existing non-routine key entry; only routine secrets need the
   // owner/revision lookup and exact configured status before opening a form.
-  const canManage = destination.kind !== 'routine-hmac' || (status === 'ready' && routineInfo?.manageSecret === true);
+  // `routineInfo` is kept through a re-read (and cleared on error), so the opener stays enabled — and can take the
+  // dialog's focus restore — while a save or removal is re-checked.
+  const canManage = destination.kind !== 'routine-hmac' || routineInfo?.manageSecret === true;
   const statusLabel = status === 'loading' ? 'Checking…' : status === 'error' ? 'Unavailable' : isSet ? 'Saved' : 'Not set';
 
   // Mounted per opening: every opening starts with an empty key field.

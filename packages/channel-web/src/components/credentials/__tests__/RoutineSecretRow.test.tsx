@@ -38,6 +38,61 @@ describe('own routine signing-secret controls', () => {
     expect(await screen.findByText('Saved')).toBeInTheDocument();
   });
 
+  it('after Remove, focus is back on the opener even while the status is still being re-read', async () => {
+    let configured = true;
+    let hold = false;
+    let release: () => void = () => {};
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/settings/routines/')) return directory();
+      if (url.includes('/settings/destinations/routine-hmac/credential')) {
+        if (init?.method === 'DELETE') { configured = false; hold = true; return new Response(null, { status: 204 }); }
+        if (hold) await new Promise<void>(r => { release = r; });
+        return response({ configured });
+      }
+      return response({ error: 'forbidden' }, 403);
+    });
+    render(row());
+    const opener = await screen.findByRole('button', { name: 'Replace key' });
+    opener.focus(); // a real click focuses its button; fireEvent doesn't
+    fireEvent.click(opener);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove key' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Remove this key?' })).getByRole('button', { name: 'Remove key' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+    release();
+    expect(await screen.findByText('Not set')).toBeInTheDocument();
+  });
+
+  it('after Save, focus is back on the opener even while the status is still being re-read', async () => {
+    let configured = false;
+    let hold = false;
+    let release: () => void = () => {};
+    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/settings/routines/')) return directory();
+      if (url.includes('/settings/destinations/routine-hmac/credential')) {
+        if (init?.method === 'POST') { configured = true; hold = true; return new Response(null, { status: 204 }); }
+        if (hold) await new Promise<void>(r => { release = r; });
+        return response({ configured });
+      }
+      return response({ error: 'forbidden' }, 403);
+    });
+    render(row());
+    const opener = await screen.findByRole('button', { name: 'Add key' });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('API key'), { target: { value: 'whsec_test' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(opener).toHaveFocus());
+    // The re-read is parked; wait for it to have started before letting it answer.
+    await waitFor(() => expect(screen.getByText('Checking…')).toBeInTheDocument());
+    await act(async () => { release(); });
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
+  });
+
   it('loads configured state without the global list and removes an existing key', async () => {
     let configured = true;
     const fetch = vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
@@ -50,11 +105,16 @@ describe('own routine signing-secret controls', () => {
       return response({ error: 'forbidden' }, 403);
     });
     render(row());
-    fireEvent.click(await screen.findByRole('button', { name: 'Replace key' }));
+    const opener = await screen.findByRole('button', { name: 'Replace key' });
+    opener.focus(); // a real click focuses its button; fireEvent doesn't
+    fireEvent.click(opener);
     fireEvent.click(await screen.findByRole('button', { name: 'Remove key' }));
     // Asks first; the confirm button of the same name does the removal.
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Remove this key?' })).getByRole('button', { name: 'Remove key' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // The re-read must not disable the opener, or the restore has nothing to land on and focus falls to <body>.
+    expect(await screen.findByText('Not set')).toBeInTheDocument();
+    expect(opener).toHaveFocus();
     expect(await screen.findByText('Not set')).toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => String(url).includes('/admin/credentials'))).toBe(false);
     const deletion = fetch.mock.calls.find(([, init]) => init?.method === 'DELETE');
