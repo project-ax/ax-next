@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure } from '../index.js';
+import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure, Popover } from '../index.js';
 
 import { BasePage, FocusPage } from '../index.js';
 describe('props', () => {
@@ -1193,6 +1193,39 @@ describe('field props', () => {
       { summary: 'Ran 2 commands', children: [createElement('p', { key: 'a' }, 'ls'), 'more'] },
     ];
     void [d1, d2, d3, d4, d5, d6, dOk];
+  });
+  it('Popover takes a summary, children and an aria-label, with no styling knobs, ref or open state', () => {
+    type P = Parameters<typeof Popover>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P>().not.toHaveProperty('ref');
+    expectTypeOf<P>().not.toHaveProperty('open');
+    expectTypeOf<P>().not.toHaveProperty('onOpenChange');
+    const base = {
+      summary: createElement(Text, { inline: true }, 'What Linear says it does'),
+      children: createElement(Text, null, 'Finds issues.'),
+    };
+    // @ts-expect-error className is not a prop
+    const p1: P = { ...base, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const p2: P = { ...base, style: {} };
+    // @ts-expect-error as is not a prop
+    const p3: P = { ...base, as: 'div' };
+    // @ts-expect-error no ref: the package draws the trigger, and Escape returns focus to it
+    const p4: P = { ...base, ref: createRef<HTMLButtonElement>() };
+    // @ts-expect-error it opens itself: open is not a prop
+    const p5: P = { ...base, open: true };
+    // @ts-expect-error nor is onOpenChange
+    const p6: P = { ...base, onOpenChange: () => {} };
+    // @ts-expect-error the summary is required: it names the trigger, and so the dialog
+    const p7: P = { children: 'x' };
+    // @ts-expect-error the children are required: they are what the dialog shows
+    const p8: P = { summary: 'x' };
+    // @ts-expect-error no attribute passthrough: nothing is built from the summary
+    const p9: P = { ...base, 'data-x': '' };
+    const pOk: P[] = [base, { ...base, 'aria-label': 'x' }, { summary: 'What Linear says it does', children: ['a', 'b'] }];
+    void [p1, p2, p3, p4, p5, p6, p7, p8, p9, pOk];
   });
 });
 

@@ -2,7 +2,7 @@ import { renderToString } from 'react-dom/server';
 import { createRef } from 'react';
 import { describe, expect, it } from 'vitest';
 import { Copy, Paperclip, Plus, Search } from 'lucide-react';
-import { Announcer, AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Disclosure, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, List, ListPage, ListRow, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Notice, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage } from '../index.js';
+import { Announcer, AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Disclosure, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, List, ListPage, ListRow, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Notice, Popover, Section, Select, SettingsPage, Stack, StatusBadge, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage } from '../index.js';
 import type { SpaceToken } from '../index.js';
 import { BasePage, FocusPage } from '../index.js';
 
@@ -551,6 +551,28 @@ describe('SSR', () => {
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain('style=');
     expect(html).not.toContain('inside');
+  });
+
+  it('Popover renders closed on the server: its trigger, no dialog, no content and no inline style', () => {
+    const out = [
+      renderToString(
+        <Popover summary={<Text inline>s</Text>}>
+          <p>inside</p>
+        </Popover>,
+      ),
+      renderToString(
+        <Popover summary={<StatusBadge tone="neutral" size="sm">Costs money</StatusBadge>} aria-label="Costs money. Details.">
+          <p>inside</p>
+        </Popover>,
+      ),
+    ];
+    for (const html of out) {
+      expect(html).toContain('aria-expanded="false"');
+      expect(html).toContain('aria-haspopup="dialog"');
+      expect(html).not.toContain('style=');
+      expect(html).not.toContain('role="dialog"');
+      expect(html).not.toContain('inside');
+    }
   });
 
   it('Text working is classes on the server, in every role, never an inline style', () => {
