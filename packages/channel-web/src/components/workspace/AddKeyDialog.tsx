@@ -12,27 +12,22 @@
  *     have failed to (`failed`); the dialog says so in place of the form.
  *
  * Either way this collects values only — it never writes a key on its own,
- * the way `CredentialSlotForm` does. Each slot is the same `ApiKeyField` the
- * per-slot forms draw. Save stays disabled until every slot has a key.
+ * the way `CredentialSlotDialog` does. Each slot is the same `ApiKeyField` the
+ * per-slot dialog draws. Add/Save stays disabled until the connector has
+ * loaded and every slot has a key.
  *
- * A refusal keeps the dialog open with what was typed, so trying again is one
- * click; `onSave` turns the refusal into a fixed sentence (never server text).
+ * The dialog owns the request: a refusal keeps it open with what was typed, so
+ * trying again is one click; `onSave` turns the refusal into a fixed sentence
+ * (never server text). The caller mounts it per opening.
  *
  * DISCLOSURE (TASK-700): the fields sit under `ConnectorAccessNotice kind="key"`.
  * SECURITY: password fields; the keys never leave this component except in
  * `onSave`, and are never rendered or logged.
- * Package field components (invariant #6): `Form`, and `FormActions` for its
- * Cancel + Add/Save, which stays named while it works (busy).
+ * Package `FormDialog` (invariant #6): Cancel + Add/Save, which stays named
+ * while it works (busy), with the fields locked.
  */
-import { useEffect, useState } from 'react';
-import { AsyncState, Form, FormActions, Notice, Stack } from '@project-ax/ui';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { useState } from 'react';
+import { AsyncState, FormDialog } from '@project-ax/ui';
 import { ApiKeyField } from '@/components/credentials/ApiKeyField';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { agentKeyEntries } from '@/lib/add-connector';
@@ -79,101 +74,67 @@ export function AddKeyDialog({
   const entries = connector === null ? [] : agentKeyEntries(connector);
   const name = connector?.name ?? connectorName ?? '';
   const adding = purpose === 'add';
+  // Both callers mount this per opening, so no key outlives the dialog.
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  // A fresh form every time it opens: no key outlives the dialog.
-  useEffect(() => {
-    if (!open) return;
-    setValues({});
-    setError(null);
-    setBusy(false);
-  }, [open, connector?.id]);
 
   const complete =
     entries.length > 0 && entries.every((e) => (values[e.slot] ?? '').trim().length > 0);
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    if (busy || !complete) return;
-    setBusy(true);
-    setError(null);
-    try {
+  return (
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size="md"
+      title={adding ? `Add ${name}` : `Add a key for ${name}`}
+      description={
+        teamAgent
+          ? `Everyone using ${agentName} will use this key for ${name}.`
+          : `${agentName} will use this key for ${name}.`
+      }
+      submitLabel={adding ? 'Add' : 'Save'}
+      submitDisabled={failed || !complete}
       // Leading/trailing spaces and newlines are never part of a key (a paste
       // often brings a trailing newline), so they are trimmed before anything
       // is encoded or sent — for the Add form and the rail's Add key alike.
-      await onSave(
-        entries.map((entry) => ({ slot: entry.slot, payload: (values[entry.slot] ?? '').trim() })),
-      );
-    } catch (err) {
-      setError(
+      onSubmit={() =>
+        onSave(entries.map((entry) => ({ slot: entry.slot, payload: (values[entry.slot] ?? '').trim() })))
+      }
+      errorMessage={(err) =>
         err instanceof Error
           ? err.message
           : adding
             ? 'We couldn’t add it just now. Please try again.'
-            : 'We couldn’t save the key just now. Please try again.',
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!busy) onOpenChange(next);
-      }}
+            : 'We couldn’t save the key just now. Please try again.'
+      }
     >
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{adding ? `Add ${name}` : `Add a key for ${name}`}</DialogTitle>
-          <DialogDescription>
-            {teamAgent
-              ? `Everyone using ${agentName} will use this key for ${name}.`
-              : `${agentName} will use this key for ${name}.`}
-          </DialogDescription>
-        </DialogHeader>
-        {failed ? (
-          <AsyncState
-            status="error"
-            skeleton="rows"
-            loadingLabel={`Loading ${name}`}
-            error={{ message: `We couldn’t open ${name} just now.`, ...(onRetry ? { onRetry } : {}) }}
-          />
-        ) : connector === null ? (
-          <AsyncState status="loading" skeleton="rows" loadingLabel={`Loading ${name}`} />
-        ) : (
-          <Form onSubmit={(e) => void submit(e)}>
-            <ConnectorAccessNotice kind="key" />
-            <Stack>
-              {entries.map((entry) => {
-                const meta = connector.capabilities.credentials.find((s) => s.slot === entry.slot);
-                return (
-                  <ApiKeyField
-                    key={entry.slot}
-                    label={humanizeSlotLabel(entry.slot, entry.service)}
-                    value={values[entry.slot] ?? ''}
-                    onChange={(v) => setValues((prev) => ({ ...prev, [entry.slot]: v }))}
-                    disabled={busy}
-                    {...(meta?.kind === 'api-key' && meta.description !== undefined
-                      ? { description: meta.description }
-                      : {})}
-                  />
-                );
-              })}
-            </Stack>
-            {error !== null && <Notice tone="danger">{error}</Notice>}
-            <FormActions
-              submitLabel={adding ? 'Add' : 'Save'}
-              busy={busy}
-              disabled={!complete}
-              onCancel={() => onOpenChange(false)}
-            />
-          </Form>
-        )}
-      </DialogContent>
-    </Dialog>
+      {failed ? (
+        <AsyncState
+          status="error"
+          skeleton="rows"
+          loadingLabel={`Loading ${name}`}
+          error={{ message: `We couldn’t open ${name} just now.`, ...(onRetry ? { onRetry } : {}) }}
+        />
+      ) : connector === null ? (
+        <AsyncState status="loading" skeleton="rows" loadingLabel={`Loading ${name}`} />
+      ) : (
+        <>
+          <ConnectorAccessNotice kind="key" />
+          {entries.map((entry) => {
+            const meta = connector.capabilities.credentials.find((s) => s.slot === entry.slot);
+            return (
+              <ApiKeyField
+                key={entry.slot}
+                label={humanizeSlotLabel(entry.slot, entry.service)}
+                value={values[entry.slot] ?? ''}
+                onChange={(v) => setValues((prev) => ({ ...prev, [entry.slot]: v }))}
+                {...(meta?.kind === 'api-key' && meta.description !== undefined
+                  ? { description: meta.description }
+                  : {})}
+              />
+            );
+          })}
+        </>
+      )}
+    </FormDialog>
   );
 }

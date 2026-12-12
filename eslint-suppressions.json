@@ -201,22 +201,6 @@
       "count": 1
     }
   },
-  "packages/channel-web/src/components/credentials/CredentialSlotForm.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
-  "packages/channel-web/src/components/credentials/CredentialSlotRow.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/routines/AgentSelfImprovementSection.tsx": {
     "ax-ui/no-classname": {
       "count": 1

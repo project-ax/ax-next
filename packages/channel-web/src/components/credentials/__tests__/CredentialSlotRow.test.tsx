@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { List } from '@project-ax/ui';
 import { CredentialSlotRow } from '../CredentialSlotRow';
 
 describe('CredentialSlotRow', () => {
@@ -43,22 +44,84 @@ describe('CredentialSlotRow', () => {
     ).toBeInTheDocument();
   });
 
-  it('opens the sheet on click', async () => {
+  it('the key dialog opens from the row and from "Add key"/"Replace key"', async () => {
+    const openrouter = {
+      destination: { kind: 'provider', provider: 'openrouter' },
+      slot: { label: 'OPENROUTER_API_KEY', kind: 'api-key' },
+      scope: { scope: 'global', ownerId: null },
+    } as const;
+    // A row with a display name: the row itself opens it.
+    const first = render(<List label="Providers"><CredentialSlotRow {...openrouter} displayName="OpenRouter" /></List>);
+    fireEvent.click(await screen.findByRole('button', { name: 'OpenRouter' }));
+    expect(await screen.findByRole('dialog', { name: 'Add your OpenRouter API key' })).toBeInTheDocument();
+    first.unmount();
+
+    // Without one, the trailing "Add key" opens it.
+    const second = render(<CredentialSlotRow {...openrouter} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add key' }));
+    expect(await screen.findByRole('dialog', { name: 'Add your OpenRouter API key' })).toBeInTheDocument();
+    second.unmount();
+
+    // With a key saved, it is "Replace key", and the dialog is "Replace your …".
+    vi.mocked(globalThis.fetch).mockImplementation(async () =>
+      new Response(JSON.stringify({ credentials: [{ scope: 'global', ownerId: null, ref: 'provider:openrouter', kind: 'api-key', createdAt: '' }] }), { status: 200 }),
+    );
+    render(<CredentialSlotRow {...openrouter} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace key' }));
+    expect(await screen.findByRole('dialog', { name: 'Replace your OpenRouter API key' })).toBeInTheDocument();
+  });
+
+  it('Cancel and Escape close it, and focus returns to the opener', async () => {
     render(
       <CredentialSlotRow
-        destination={{
-          kind: 'skill-slot',
-          skillId: 'linear-tracker',
-          slot: 'LINEAR_TOKEN',
-        }}
-        slot={{ label: 'LINEAR_TOKEN', kind: 'api-key' }}
-        scope={{ scope: 'agent', ownerId: 'agt-1' }}
+        destination={{ kind: 'provider', provider: 'openrouter' }}
+        slot={{ label: 'OPENROUTER_API_KEY', kind: 'api-key' }}
+        scope={{ scope: 'global', ownerId: null }}
       />,
     );
-    fireEvent.click(await screen.findByRole('button', { name: /add key/i }));
-    await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
-    // The dialog title carries the humanized label; multiple elements may match due to the row label
-    expect(screen.getAllByText(/Linear token/i).length).toBeGreaterThan(0);
+    const opener = await screen.findByRole('button', { name: 'Add key' });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(opener).toHaveFocus());
+
+    fireEvent.click(opener);
+    // Each opening starts empty.
+    const again = await screen.findByRole('dialog');
+    expect(within(again).getByLabelText('API key')).toHaveValue('');
+    fireEvent.keyDown(within(again).getByLabelText('API key'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it('a save failure shows in the dialog and keeps the typed key out of the DOM text', async () => {
+    const typed = 'sk-or-very-secret-123';
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.mocked(globalThis.fetch).mockImplementation(async (input) => {
+      if (String(input).includes('/credentials'))
+        return new Response(JSON.stringify({ credentials: [] }), { status: 200 });
+      // A refusal that echoes the key back: only a known reason is ever shown.
+      return new Response(JSON.stringify({ error: `Bad key ${typed}` }), { status: 422 });
+    });
+    const onSaved = vi.fn();
+    render(
+      <CredentialSlotRow
+        destination={{ kind: 'provider', provider: 'openrouter' }}
+        slot={{ label: 'OPENROUTER_API_KEY', kind: 'api-key' }}
+        scope={{ scope: 'global', ownerId: null }}
+        onSaved={onSaved}
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Add key' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('API key'), { target: { value: typed } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('We could not confirm this key. Check it and try again.');
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(document.body.textContent).not.toContain(typed);
+    expect(onSaved).not.toHaveBeenCalled();
   });
 
   it('labels opaque routine destinations from an authorized lookup and sends its revision', async () => {
