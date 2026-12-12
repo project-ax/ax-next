@@ -18,6 +18,7 @@ import {
   TURN_ID_ATTR,
   type TurnSource,
 } from '@/lib/thread-jump';
+import { expectDocumentOrder } from '@/test-utils/document-order';
 import { LearnedAnnouncer, LearnedInChat, LEARNED_ROW_CAP } from '../LearnedInChat';
 import {
   LEARNED_EARLIER,
@@ -226,6 +227,67 @@ describe('LearnedInChat — compact disclosure', () => {
     act(() => push({ kind: 'activity', state: 'failed', statementIds: [] }));
     expect(screen.getByText("Couldn't save memory")).toBeTruthy();
     expect(screen.queryByText(LEARNED_SAVE_FAILED)).toBeNull();
+  });
+
+  it('is a region named by its title alone, open or closed', async () => {
+    recall.mockResolvedValueOnce({ statements: [st('a'), st('b')], degraded: [] });
+    render(<Harness />);
+    const toggle = await screen.findByRole('button', { name: /Learned in this chat · 2/ });
+    // aria-labelledby points at the title's words, not the whole toggle: a landmark list reads "Learned in this
+    // chat", without the count.
+    const region = screen.getByRole('region', { name: LEARNED_TITLE });
+    expect(region).toContainElement(toggle);
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('region', { name: LEARNED_TITLE })).toBe(region);
+  });
+
+  it('the status line shows while closed, outside the toggle, and sits between it and the content when open', async () => {
+    render(<Harness onOpenModelKeys={vi.fn()} />);
+    await waitFor(() => expect(events).toHaveBeenCalled());
+    act(() => push({ kind: 'status', extraction: 'paused', conversation: 'idle' }));
+
+    const toggle = screen.getByRole('button', { name: /^Learned in this chat/ });
+    const status = screen.getByText('Memory is paused');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    // Inside the button it would become part of the toggle's name.
+    expect(toggle).not.toContainElement(status);
+    // The line itself is the live region, so a change of state is announced, not only drawn. A region around it would
+    // pass a closest() check and speak the toggle's words as well.
+    expect(status).toHaveAttribute('role', 'status');
+
+    fireEvent.click(toggle);
+    expectDocumentOrder([
+      toggle,
+      screen.getByText('Memory is paused'),
+      screen.getByRole('button', { name: LEARNED_PAUSED_ACTION }),
+    ]);
+    // The same node, open and closed: a live region put back in the document can be read out again or miss its next
+    // change. The order check above finds the line again on purpose, so it can't see this.
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Memory is paused')).toBe(status);
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('Memory is paused')).toBe(status);
+  });
+
+  it('stays open while an empty read hides it, and comes back open with a batch', async () => {
+    // Opened while the first read is still loading: the toggle is there, over the loading line.
+    render(<Harness />);
+    const toggle = screen.getByRole('button', { name: /^Learned in this chat/ });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    // The read comes back empty, and the block draws nothing at all, toggle included.
+    await waitFor(() => expect(events).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Learned in this chat/ })).toBeNull());
+
+    // A live pass records two rows. The block comes back with a new toggle, still open: the person's choice is held
+    // here (`open`, `onOpenChange`), not in the Disclosure, which left with the block and would come back closed.
+    await recordBatch([st('a'), st('b')], ['a', 'b']);
+    const back = await screen.findByRole('button', { name: /^Learned in this chat · 2/ });
+    expect(back).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(memoryStatementText(st('a')))).toBeInTheDocument();
   });
 
   it('keeps an active Undo available after collapsing and reopening', async () => {

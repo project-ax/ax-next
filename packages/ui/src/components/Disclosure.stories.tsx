@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { CSSProperties } from 'react';
 import { Disclosure } from './Disclosure.js';
+import { Section } from './Section.js';
 import { StatusMark } from './StatusMark.js';
 import { Text } from './Text.js';
 
@@ -113,6 +114,61 @@ export const Nested: Story = {
     </Disclosure>
   ),
   play: openIt,
+};
+
+// Storybook only: a bare list of lines.
+function Lines({ items }: { items: readonly string[] }) {
+  return (
+    <ul role="list" style={LIST}>
+      {items.map((item) => (
+        <li key={item}>
+          <Text>{item}</Text>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// A heading's button (the WAI-ARIA accordion's header), open: the summary sits in an h3, under the section's h2. Only
+// the button is in the heading.
+const GRANTS = ['Gmail: send email as you', 'Linear: create and update issues'];
+
+export const WithHeading: Story = {
+  tags: ['expands'],
+  render: () => (
+    <Section title="Connectors">
+      <Disclosure
+        heading
+        summary={
+          <Text role="meta" inline>
+            Granted by you · 2
+          </Text>
+        }
+      >
+        <Lines items={GRANTS} />
+      </Disclosure>
+    </Section>
+  ),
+  play: openIt,
+};
+
+// Closed, with a line under the summary that shows open or closed, before what it opens onto. It isn't part of the
+// button.
+const LEARNED = ['Prefers short replies, in bullet points', 'Sends the Q3 report to Ana on Fridays', 'Works in Pacific time'];
+
+export const WithNote: Story = {
+  render: () => (
+    <Disclosure
+      summary={
+        <Text role="meta" inline>
+          Learned in this chat · 3
+        </Text>
+      }
+      note={<Text role="meta">Memory is paused</Text>}
+    >
+      <Lines items={LEARNED} />
+    </Disclosure>
+  ),
 };
 
 // Phone width: a 300-character run with no break opportunity in it (no space, slash or hyphen: a token, base64) in the

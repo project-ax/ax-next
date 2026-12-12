@@ -1240,6 +1240,123 @@ test('components-disclosure--long-phone: a 300-character word wraps inside 390px
   expect(inside.height).toBeGreaterThan(60);
 });
 
+// Popover from the keyboard and the pointer (S7b-5 Review Focus 3): Tab reaches the trigger, which shows the outline
+// ring; Enter and Space open it and move focus into the dialog; Escape closes it back to the trigger; a click outside
+// closes it and leaves focus where the click put it.
+test('components-popover--closed: Tab, Enter, Escape, Space and a click outside', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-popover--closed&viewMode=story');
+  const button = page.getByRole('button', { name: 'What Linear says it does' });
+  await button.waitFor();
+  const dialog = page.getByRole('dialog', { name: 'What Linear says it does' });
+  const focusIsInDialog = () => dialog.evaluate((d) => d.contains(document.activeElement));
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await page.keyboard.press('Tab');
+  await expect(button).toBeFocused();
+  expect((await paint(button)).outline).not.toBe('none');
+
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  await expect.poll(focusIsInDialog).toBe(true);
+
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+
+  await page.keyboard.press('Space');
+  await expect(dialog).toBeVisible();
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  await expect.poll(focusIsInDialog).toBe(true);
+
+  // The page's far corner: nothing there but the page.
+  const { width, height } = page.viewportSize()!;
+  await page.mouse.click(width - 2, height - 2);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  // The click has already put focus on the page, and Radix would give it back to the trigger from a setTimeout(0). That
+  // timer is queued in the task that removed the dialog: the outside pointerdown commits through flushSync, and React
+  // runs a sync commit's effect cleanups before it returns. So a setTimeout(0) queued now runs after it, and any refocus
+  // has landed before focus is checked.
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  await expect(button).not.toBeFocused();
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+});
+
+// A popover with nothing focusable inside (a description: text only). Radix's focus scope loops Tab inside the dialog,
+// non-modal as it is, so Tab and Shift+Tab move nothing and close nothing: focus stays in the dialog. Escape is the way
+// out, back to the trigger. The same as the shadcn popover it replaces, which runs the same Radix code.
+test('components-popover--closed: Tab and Shift+Tab stay in a text-only dialog, and Escape is the way out', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-popover--closed&viewMode=story');
+  const button = page.getByRole('button', { name: 'What Linear says it does' });
+  await button.waitFor();
+  const dialog = page.getByRole('dialog', { name: 'What Linear says it does' });
+  const focusIsInDialog = () => dialog.evaluate((d) => d.contains(document.activeElement));
+
+  await page.keyboard.press('Tab');
+  await expect(button).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  await expect.poll(focusIsInDialog).toBe(true);
+
+  for (const key of ['Tab', 'Tab', 'Shift+Tab', 'Shift+Tab']) {
+    await page.keyboard.press(key);
+    expect(await focusIsInDialog(), `focus after ${key}`).toBe(true);
+    await expect(dialog).toBeVisible();
+    await expect(button).toHaveAttribute('aria-expanded', 'true');
+  }
+
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+});
+
+// S7b-5 Review Focus 1: a 60-character name with no break in it wraps inside the trigger at 390px, the open dialog and a
+// 120-character run in it stay on screen with nothing cut (each box holds its text and took several lines), and the
+// page never scrolls sideways. Reopened at 320px (WCAG 1.4.10 reflow), the dialog still fits.
+test('components-popover--long-token: wraps at 390 and stays on screen at 320', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto('/iframe.html?id=components-popover--long-token&viewMode=story');
+  // The play function opens it.
+  const dialog = page.getByRole('dialog', { name: /^What QuarterlyFinance/ });
+  await dialog.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const button = page.getByRole('button', { name: /^What QuarterlyFinance/ });
+  const run = dialog.getByText(/^eyJ/);
+  const pageFits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  const holdsItsText = (el: Locator) => el.evaluate((n) => n.scrollWidth <= n.clientWidth);
+  const onScreen = async (width: number) => {
+    const box = (await dialog.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(-0.5);
+    expect(box.x + box.width).toBeLessThanOrEqual(width + 0.5);
+  };
+
+  expect(await pageFits()).toBe(true);
+  expect(await holdsItsText(button)).toBe(true);
+  // One line or two sit on the 44px touch floor (two 18px meta lines and 4px of padding above and below are 44px), and
+  // three lines are 62px. 50 sits between them, with room for rounding: a trigger that reaches it has wrapped to three
+  // lines or more, and a truncated one stays at 44.
+  expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(50);
+  await onScreen(390);
+  expect(await holdsItsText(dialog)).toBe(true);
+  expect(await holdsItsText(run)).toBe(true);
+  expect((await run.boundingBox())!.height).toBeGreaterThan(40);
+
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await button.click();
+  await dialog.waitFor();
+  expect(await pageFits()).toBe(true);
+  expect(await holdsItsText(button)).toBe(true);
+  await onScreen(320);
+  expect(await holdsItsText(dialog)).toBe(true);
+  expect(await holdsItsText(run)).toBe(true);
+});
+
 // Text working (Review Focus 3): while something is in progress, a band in the text's colours sweeps across the words.
 // The glyph fill is transparent and the gradient is clipped to the text, so the moving band is what draws them.
 test('components-text--working: the band sweeps, and the words are painted through it', async ({ page }) => {

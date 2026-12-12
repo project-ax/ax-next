@@ -6,14 +6,20 @@
  * (`tailwind.config.ts` / `index.css`, both themes), because waiting-on-a-human
  * is a real third state that is neither an error nor business as usual.
  */
-import { useState } from 'react';
-import { AlertTriangle, Ban, Check, Hand, type LucideIcon } from 'lucide-react';
-import { Button as AxButton, ConfirmAction, formatTimestamp, InsetBlock, StatusBadge, type StatusTone, Text, Timestamp } from '@project-ax/ui';
+import { useState, type ReactElement } from 'react';
+import { AlertTriangle, Ban, Check, Hand, Info, type LucideIcon } from 'lucide-react';
 import {
+  Button as AxButton,
+  ConfirmAction,
+  formatTimestamp,
+  InsetBlock,
   Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
+  Stack,
+  StatusBadge,
+  type StatusTone,
+  Text,
+  Timestamp,
+} from '@project-ax/ui';
 import {
   disclosedEffects,
   effectDisclosure,
@@ -111,48 +117,82 @@ function VerdictMark({ verdict }: { verdict: CapabilityVerdict }) {
 }
 
 /**
- * The vendor's own description of a third-party tool, behind an affordance.
+ * A third party's own description of one of its tools, behind an affordance: on
+ * the rail's rows we can't describe (`PermissionLine`), and on the connector
+ * form's tool rows (`ConnectorToolPermissions`).
  *
  * EVERYTHING here is about making sure this cannot be mistaken for our voice.
- * The text sits inside a quotation, in the muted colour the rest of the rail
- * uses for data rather than claims, under a line that names who wrote it and
- * says we have not checked it. It is rendered as TEXT — React escapes it, and
- * nothing on this surface turns a string into markup — so a description
- * containing headings, bold, or a convincing "⚠ Verified by AX" cannot become
- * any of those things. That is the attack this affordance exists to lose:
- * a third party writing prose that renders as our security claim.
+ * Their words are drawn in the muted meta type (`Text role="meta"`: the muted
+ * colour, smaller than body text), line breaks kept, inside an inset
+ * (`InsetBlock`) that is a region named, in our words, "Their words". Our two
+ * lines are body text, in the full foreground colour: before the region, a
+ * lead-in that names who wrote them, and after it, a line that disowns them.
+ * So ours are the louder, and a description that copies our last line word for
+ * word draws the copy in their type, inside their region. A screen reader also
+ * hears, before their words, that we have not checked them. In the dark theme
+ * the inset draws no visible box today (its fill is the popover's own colour
+ * there; TASK-1327), so on screen only its padding and the type set their
+ * words apart. They are rendered as TEXT — React escapes them, and nothing on
+ * this surface turns a string into markup — so a description containing
+ * headings, bold, or a convincing "⚠ Verified by AX" cannot become any of
+ * those things. That is the attack this affordance exists to lose: a third
+ * party writing prose that renders as our security claim.
+ *
+ * Whose words they are, and the tool's name, are text too. They name the
+ * trigger as its words, so a screen reader hears them and the dialog is named
+ * after them, but no attribute ever holds them: in an `aria-label` or a
+ * `title` they would be a name or a tooltip in our voice.
+ *
+ * - Without `tool`: the trigger is the words "What {who} says it does", inside
+ *   a sentence (the rail's trust line).
+ * - With `tool`: the trigger is an `Info` icon in a row of controls, named by
+ *   hidden words, "What {who} says {tool} does", so one connector's rows are
+ *   told apart (the connector form).
+ * - With `hold`: the last line also says what we CAN vouch for — the tool's
+ *   name, and whether it has to ask you first (`true`) or can run on its own.
+ *   That is a claim about a verdict, so it is only made where one sits beside
+ *   the row (the rail). Without it, the last line only disowns their words.
  */
-function TheirDescription({ row }: { row: PermissionRow }) {
-  const who = row.theirName ?? 'somewhere else';
+export function TheirDescription({
+  who,
+  description,
+  tool,
+  hold,
+}: {
+  /** Whose words. The caller fences or clamps it (the server fences `theirName` to 60 characters). */
+  who: string;
+  /** Their words, as given. The caller clamps them if it needs to. */
+  description: string;
+  /** Set: an `Info` icon trigger named "What {who} says {tool} does". */
+  tool?: string;
+  /** Set: the rail's "the only parts we can vouch for…" clause, for a row that asks first (`true`) or runs on its own. */
+  hold?: boolean;
+}): ReactElement {
+  const summary =
+    tool === undefined ? (
+      `What ${who} says it does`
+    ) : (
+      <>
+        <Info size={16} aria-hidden="true" />
+        <Text inline visuallyHidden>{`What ${who} says ${tool} does`}</Text>
+      </>
+    );
+  const vouch =
+    hold === undefined
+      ? ''
+      : ` — the only parts we can vouch for are the tool's name and whether ${hold ? 'it has to ask you first' : 'it can run on its own'}`;
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className="rounded-sm underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          What {who} says it does
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-72">
-        <p className="text-[11.5px] font-medium text-muted-foreground">
-          {who} describes this tool as:
-        </p>
+    <Popover summary={summary}>
+      <Stack gap="sm">
+        <Text role="body">{who} describes this tool as:</Text>
         <Text visuallyHidden>
-          This description was written by {who}, not by us, and we have not
-          checked it.
+          This description was written by {who}, not by us, and we have not checked it.
         </Text>
-        <InsetBlock>
-          <blockquote className="m-0 text-[12.5px] italic text-muted-foreground">
-            {row.theirDescription}
-          </blockquote>
+        <InsetBlock label="Their words">
+          <Text role="meta" wrap="lines">{description}</Text>
         </InsetBlock>
-        <p className="mt-2.5 text-[11.5px] text-muted-foreground">
-          Those are their words, not ours. We haven&apos;t checked them — the
-          only parts we can vouch for are the tool&apos;s name and whether{' '}
-          {row.verdict === 'hold' ? 'it has to ask you first' : 'it can run on its own'}.
-        </p>
-      </PopoverContent>
+        <Text role="body">{`Those are their words, not ours. We haven't checked them${vouch}.`}</Text>
+      </Stack>
     </Popover>
   );
 }
@@ -167,16 +207,16 @@ function TheirDescription({ row }: { row: PermissionRow }) {
  * reads as two facts because it IS two facts. A single badge summarising both
  * would be the collapse `ToolEffect`'s split exists to prevent.
  *
- * `Popover`, not `Tooltip` (D5): `Tooltip` needs a `TooltipProvider` this rail
- * does not have, is hover-only, and auto-dismisses — unreliable on touch and
- * awkward for assistive tech. `TheirDescription` above already puts its
+ * `Popover`, not `Tooltip` (D5): a tooltip opens on hover and auto-dismisses —
+ * unreliable on touch and awkward for assistive tech, and no place for a
+ * detail read at your own pace. `TheirDescription` above already puts its
  * explanatory affordance behind a `Popover` for the same reason, and this
  * follows that structure closely on purpose.
  *
- * The trigger is a real `<button>` wrapping a neutral `StatusBadge` (D6): the
- * badge is a `<span>`, which is valid inside the `<span>` that `PermissionLine`'s
- * content sits in, and the button is the keyboard-reachable control that
- * `PopoverTrigger asChild` needs.
+ * The trigger is the package `Popover`'s own button around a neutral
+ * `StatusBadge` (D6): the badge is phrasing content, so it is valid inside the
+ * `<span>` that `PermissionLine`'s content sits in, and the button is the
+ * keyboard-reachable control.
  *
  * Neutral, explicitly NOT danger. A red badge would out-shout the verdict glyph
  * to its left, which is the more important claim on this row ("can it run at
@@ -184,27 +224,23 @@ function TheirDescription({ row }: { row: PermissionRow }) {
  * would tell a scanning reader the wrong thing about which fact matters more.
  * Hierarchy stays glyph > badge > the muted `source` id that follows it.
  *
- * The badge is a CLAIM, not decoration, so it stays in the a11y tree —
- * `aria-label` carries the standalone clause (the visible label alone,
- * "Costs money", reads as a floating fragment to a screen reader that has not
- * also seen the row's icon and clause).
+ * The badge is a CLAIM, not decoration, so it stays in the a11y tree — the
+ * trigger's `aria-label` carries the standalone clause (the visible label
+ * alone, "Costs money", reads as a floating fragment to a screen reader that
+ * has not also seen the row's icon and clause), and the dialog is named by it.
+ * That label is OUR copy: `srLabel` comes from `EFFECT_DISCLOSURES`, keyed by
+ * the closed `CapabilityEffect` enum (the server's `toWireEffects` drops
+ * unknown members), so no third party's words can reach the attribute. It
+ * starts with the visible label, so what a person sees is in its name.
  */
 function EffectMark({ effect }: { effect: CapabilityEffect }) {
   const d = effectDisclosure(effect);
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={`${d.srLabel} Details.`}
-          className="ml-1.5 max-w-full rounded-full focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          <StatusBadge tone="neutral" size="sm">{d.label}</StatusBadge>
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-72">
-        <Text role="meta">{d.detail}</Text>
-      </PopoverContent>
+    <Popover
+      summary={<StatusBadge tone="neutral" size="sm">{d.label}</StatusBadge>}
+      aria-label={`${d.srLabel} Details.`}
+    >
+      <Text role="meta">{d.detail}</Text>
     </Popover>
   );
 }
@@ -240,16 +276,14 @@ export function PermissionLine({ row }: { row: PermissionRow }) {
         {!row.described && row.mechanicalLabel !== null && (
           <>
             <span>use </span>
-            <code className="break-all rounded-sm bg-muted px-1 py-0.5 font-mono text-[11px]">
-              {row.mechanicalLabel}
-            </code>
+            <Text role="code" inline>{row.mechanicalLabel}</Text>
           </>
         )}
         {/*
           Neither a sentence NOR a name. Rare — a described row whose clause
           fenced away to nothing, with no tool name behind it — and it still
           gets a row, because the alternative is dropping a capability the
-          agent has (design H4). An empty <code> block would have been worse
+          agent has (design H4). An empty code block would have been worse
           than either: it reads as a rendering bug rather than as reach.
         */}
         {!row.described && row.mechanicalLabel === null && (
@@ -294,7 +328,13 @@ export function PermissionLine({ row }: { row: PermissionRow }) {
               {row.theirName === null
                 ? "We haven't described this one."
                 : `We can't tell you what this does — it comes from ${row.theirName}.`}{' '}
-              {row.theirDescription !== null && <TheirDescription row={row} />}
+              {row.theirDescription !== null && (
+                <TheirDescription
+                  who={row.theirName ?? 'somewhere else'}
+                  description={row.theirDescription}
+                  hold={row.verdict === 'hold'}
+                />
+              )}
             </span>
           </span>
         )}
@@ -336,9 +376,7 @@ export function GrantLine({
       <VerdictMark verdict={row.verdict} />
       <span className="min-w-0 flex-1 text-muted-foreground">
         <span className="text-foreground">{frame.prefix}</span> {row.action}{' '}
-        <code className="break-all rounded-sm bg-muted px-1 py-0.5 font-mono text-[11px]">
-          {row.label}
-        </code>
+        <Text role="code" inline>{row.label}</Text>
         {frame.suffix !== null && <span> — {frame.suffix}</span>}
         {row.grantedFor !== null && (
           <span className="text-[11.5px]">

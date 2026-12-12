@@ -230,7 +230,16 @@ export const axPreset: Config = {
       // too: it hugs a short name and caps at 280px, or at its container when that is narrower.
       // A card with an image preview (FileTile) caps a little wider, at 320px. A person's message (Message) and the files
       // they sent with it take at most 80% of the thread's column, so the two sides of a conversation read apart.
-      maxWidth: { full: '100%', 'file-chip': 'min(100%, 280px)', 'file-preview': 'min(100%, 320px)', bubble: '80%' },
+      // An open Popover is at most the narrow width, or the room Radix measured when that is smaller (it mirrors
+      // maxHeight.popover). Radix shifts the content along its trigger's edge, so that room is the viewport's width, and
+      // the popover fits a 320px screen, where the narrow width (360px) would not.
+      maxWidth: {
+        full: '100%',
+        'file-chip': 'min(100%, 280px)',
+        'file-preview': 'min(100%, 320px)',
+        bubble: '80%',
+        popover: `min(${v('width-narrow')}, var(--radix-popover-content-available-width))`,
+      },
       // ListRow's stretched primary action needs an empty ::after: Tailwind's after: variant reads --tw-content, which
       // only the base layer sets, and this package emits utilities only. Its focus ring is drawn inside that layer
       // (negative offset) so a flush Card's overflow-hidden can't clip it.

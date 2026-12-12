@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure } from '../index.js';
+import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure, Popover } from '../index.js';
 
 import { BasePage, FocusPage } from '../index.js';
 describe('props', () => {
@@ -1167,13 +1167,13 @@ describe('field props', () => {
     ];
     void [cb1, cb2, cb3, cb4, cb5, cb6, cb7, cb8, cb9, cb10, cb11, cb12, cb13, cbOk];
   });
-  it('Disclosure takes a summary, its children and a summaryRef, with no styling knobs, root ref or open state', () => {
+  it('Disclosure takes a summary, its children, a summaryRef, heading, a note and open state (both halves or neither), with no styling knobs or root ref', () => {
     type P = Parameters<typeof Disclosure>[0];
     expectTypeOf<P>().not.toHaveProperty('className');
     expectTypeOf<P>().not.toHaveProperty('style');
     expectTypeOf<P>().not.toHaveProperty('as');
     expectTypeOf<P>().not.toHaveProperty('ref');
-    expectTypeOf<P>().not.toHaveProperty('open');
+    expectTypeOf<P>().not.toHaveProperty('defaultOpen');
     const base = { summary: createElement(Text, { inline: true }, 'Ran 2 commands'), children: createElement('p', null, 'ls -la') };
     // @ts-expect-error className is not a prop
     const d1: P = { ...base, className: 'x' };
@@ -1181,18 +1181,71 @@ describe('field props', () => {
     const d2: P = { ...base, style: {} };
     // @ts-expect-error as is not a prop
     const d3: P = { ...base, as: 'details' };
-    // @ts-expect-error it opens itself: open is not a prop
+    // @ts-expect-error open without onOpenChange: the summary could never change it
     const d4: P = { ...base, open: true };
     // @ts-expect-error the summary is required: it names the button
     const d5: P = { children: 'x' };
     // @ts-expect-error no attribute passthrough: a caller that needs the button takes summaryRef
     const d6: P = { ...base, 'data-memory-heading': '' };
+    // @ts-expect-error onOpenChange without open: the caller would follow a state it doesn't hold
+    const d7: P = { ...base, onOpenChange: () => {} };
+    // @ts-expect-error no defaultOpen: a caller that starts it open also reads the state, so it holds it
+    const d8: P = { ...base, defaultOpen: true };
+    // @ts-expect-error no root ref: summaryRef reaches the button
+    const d9: P = { ...base, ref: createRef<HTMLDivElement>() };
+    // @ts-expect-error heading is a switch: the level comes from the surrounding Section
+    const d10: P = { ...base, heading: 3 };
     const dOk: P[] = [
       base,
       { ...base, summaryRef: createRef<HTMLButtonElement>() },
       { summary: 'Ran 2 commands', children: [createElement('p', { key: 'a' }, 'ls'), 'more'] },
+      { ...base, open: false, onOpenChange: (open: boolean) => void open },
+      { ...base, heading: true },
+      { ...base, note: createElement('p', { role: 'status' }, 'Memory is paused') },
+      { ...base, note: 'Memory is paused' },
+      {
+        ...base,
+        open: true,
+        onOpenChange: () => {},
+        summaryRef: createRef<HTMLButtonElement>(),
+        heading: false,
+        note: createElement('p', { role: 'status' }, 'Memory is paused'),
+      },
     ];
-    void [d1, d2, d3, d4, d5, d6, dOk];
+    void [d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, dOk];
+  });
+  it('Popover takes a summary, children and an aria-label, with no styling knobs, ref or open state', () => {
+    type P = Parameters<typeof Popover>[0];
+    expectTypeOf<P>().not.toHaveProperty('className');
+    expectTypeOf<P>().not.toHaveProperty('style');
+    expectTypeOf<P>().not.toHaveProperty('as');
+    expectTypeOf<P>().not.toHaveProperty('ref');
+    expectTypeOf<P>().not.toHaveProperty('open');
+    expectTypeOf<P>().not.toHaveProperty('onOpenChange');
+    const base = {
+      summary: createElement(Text, { inline: true }, 'What Linear says it does'),
+      children: createElement(Text, null, 'Finds issues.'),
+    };
+    // @ts-expect-error className is not a prop
+    const p1: P = { ...base, className: 'x' };
+    // @ts-expect-error style is not a prop
+    const p2: P = { ...base, style: {} };
+    // @ts-expect-error as is not a prop
+    const p3: P = { ...base, as: 'div' };
+    // @ts-expect-error no ref: the package draws the trigger, and Escape returns focus to it
+    const p4: P = { ...base, ref: createRef<HTMLButtonElement>() };
+    // @ts-expect-error it opens itself: open is not a prop
+    const p5: P = { ...base, open: true };
+    // @ts-expect-error nor is onOpenChange
+    const p6: P = { ...base, onOpenChange: () => {} };
+    // @ts-expect-error the summary is required: it names the trigger, and so the dialog
+    const p7: P = { children: 'x' };
+    // @ts-expect-error the children are required: they are what the dialog shows
+    const p8: P = { summary: 'x' };
+    // @ts-expect-error no attribute passthrough: nothing is built from the summary
+    const p9: P = { ...base, 'data-x': '' };
+    const pOk: P[] = [base, { ...base, 'aria-label': 'x' }, { summary: 'What Linear says it does', children: ['a', 'b'] }];
+    void [p1, p2, p3, p4, p5, p6, p7, p8, p9, pOk];
   });
 });
 

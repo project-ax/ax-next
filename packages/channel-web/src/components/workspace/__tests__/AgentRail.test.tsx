@@ -13,6 +13,7 @@ import { workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
 import { AgentRailContent } from '../AgentRail';
 import { Section } from '@project-ax/ui';
 import { AgentSettings } from '../AgentSettings';
+import { expectDocumentOrder } from '@/test-utils/document-order';
 import { describedRow, mcpRow, rail, siteGrant } from './rail-fixture';
 
 vi.mock('@/lib/workspace-api', async () => {
@@ -65,6 +66,38 @@ async function openPermissions(): Promise<void> {
 /** Expand the collapsed "Granted by you" group. */
 async function openGrants(): Promise<void> {
   fireEvent.click(await screen.findByRole('button', { name: /Granted by you/ }));
+}
+
+/**
+ * The open dialog a popover trigger controls: the one its `aria-controls` names.
+ *
+ * Not `findByRole('dialog')`: these popovers open inside "Everything Quill can do", itself a dialog, so two are open at
+ * once, and the outer one is still there after the popover closes. The trigger's own `aria-controls` says which dialog
+ * is its, on the shadcn popover and the package's alike, named or not.
+ */
+async function dialogOpenedBy(trigger: HTMLElement): Promise<HTMLElement> {
+  return waitFor(() => {
+    const id = trigger.getAttribute('aria-controls');
+    const dialog = screen.getAllByRole('dialog').find((d) => id !== null && d.id === id);
+    if (!dialog) throw new Error(`no open dialog is the one this trigger controls (aria-controls=${String(id)})`);
+    return dialog;
+  });
+}
+
+/**
+ * `tag[attr]` for every attribute on `root` or under it whose value contains `needle`.
+ *
+ * Their words belong in text nodes. In an attribute they become a name a screen reader speaks, or a tooltip, in our
+ * voice — so a pin wants this empty.
+ */
+function attributesHolding(root: Element, needle: string): string[] {
+  const found: string[] = [];
+  for (const el of [root, ...Array.from(root.querySelectorAll('*'))]) {
+    for (const attr of Array.from(el.attributes)) {
+      if (attr.value.includes(needle)) found.push(`${el.tagName.toLowerCase()}[${attr.name}]`);
+    }
+  }
+  return found;
 }
 
 beforeEach(() => {
@@ -210,6 +243,188 @@ describe('AgentSettings — "See everything it can do"', () => {
     expect(screen.getByText(/linear describes this tool as/)).toBeTruthy();
     expect(screen.getByText(/This description was written by linear, not by us/)).toHaveClass('ax-sr-only');
     expect(screen.getByText(/Those are their words, not ours/)).toBeTruthy();
+  });
+
+  it('their description opens from its words, in order, and Escape puts focus back', async () => {
+    railMock.mockResolvedValue(
+      rail({
+        permissions: {
+          status: 'ok',
+          incomplete: false,
+          unrestrictedTools: false,
+          rows: [mcpRow()],
+        },
+      }),
+    );
+    renderConnectorsSettings();
+    await openPermissions();
+
+    const trigger = await screen.findByRole('button', { name: 'What linear says it does' });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
+
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await dialogOpenedBy(trigger);
+    // Open: the trigger says so, and focus has left it for the dialog.
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+    // Who wrote it and that we haven't checked it come before their words; what we can vouch for comes last.
+    expectDocumentOrder([
+      within(dialog).getByText(/linear describes this tool as:/),
+      within(dialog).getByText(/This description was written by linear, not by us/),
+      within(dialog).getByText('Creates an issue in Linear'),
+      within(dialog).getByText(/whether it has to ask you first\./),
+    ]);
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(dialog).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('their words are never an attribute', async () => {
+    // 60 characters: the server fences `theirName` to RAIL_LABEL_MAX_CHARS.
+    const who = 'w'.repeat(60);
+    const description = '<img src=x onerror=alert(1)> [x](javascript:alert(1)) **b**';
+    railMock.mockResolvedValue(
+      rail({
+        permissions: {
+          status: 'ok',
+          incomplete: false,
+          unrestrictedTools: false,
+          rows: [mcpRow({ theirName: who, theirDescription: description })],
+        },
+      }),
+    );
+    renderConnectorsSettings();
+    await openPermissions();
+
+    const trigger = await screen.findByRole('button', { name: `What ${who} says it does` });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await dialogOpenedBy(trigger);
+    // On the page, word for word. Without this, a popover that drew nothing would pass every check below.
+    expect(within(dialog).getByText(description)).toBeInTheDocument();
+
+    expect(attributesHolding(document.body, 'onerror')).toEqual([]);
+    expect(attributesHolding(document.body, who)).toEqual([]);
+    expect(document.querySelector('img')).toBeNull();
+  });
+
+  it('their words are in the muted meta type, and our two lines around them in body type', async () => {
+    railMock.mockResolvedValue(
+      rail({
+        permissions: {
+          status: 'ok',
+          incomplete: false,
+          unrestrictedTools: false,
+          rows: [mcpRow()],
+        },
+      }),
+    );
+    renderConnectorsSettings();
+    await openPermissions();
+
+    const trigger = await screen.findByRole('button', { name: 'What linear says it does' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await dialogOpenedBy(trigger);
+    const words = within(dialog).getByText('Creates an issue in Linear');
+    // Ours are the louder. The lead-in that says whose words these are and the line that disowns them are body text in
+    // the full foreground colour; their words are the muted meta type, smaller. In the same type, a description could
+    // pass for one of our lines, and in the dark theme the inset around it draws no box (TASK-1327): on screen, the
+    // type and the inset's padding are what set their words apart.
+    expect(words).toHaveClass('ax-text-meta');
+    expect(words).toHaveClass('ax-text-fg-muted');
+    // One class per call: `not.toHaveClass(a, b)` passes when either one is missing.
+    expect(words).not.toHaveClass('ax-text-body');
+    expect(words).not.toHaveClass('ax-text-fg');
+    for (const ours of [
+      within(dialog).getByText('linear describes this tool as:'),
+      within(dialog).getByText(/^Those are their words, not ours\./),
+    ]) {
+      expect(ours).toHaveClass('ax-text-body');
+      expect(ours).toHaveClass('ax-text-fg');
+      expect(ours).not.toHaveClass('ax-text-meta');
+      expect(ours).not.toHaveClass('ax-text-fg-muted');
+    }
+  });
+
+  it('their words are a region of their own, “Their words”, that holds nothing of ours', async () => {
+    railMock.mockResolvedValue(
+      rail({
+        permissions: {
+          status: 'ok',
+          incomplete: false,
+          unrestrictedTools: false,
+          rows: [mcpRow()],
+        },
+      }),
+    );
+    renderConnectorsSettings();
+    await openPermissions();
+
+    const trigger = await screen.findByRole('button', { name: 'What linear says it does' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await dialogOpenedBy(trigger);
+    // Where their words begin and end is in the page, not only in the look: a screen reader can tell, and it holds in
+    // the dark theme, where the inset draws no box. The name is ours, a constant: no attribute holds their words.
+    const region = within(dialog).getByRole('region', { name: 'Their words' });
+    expect(within(region).getByText('Creates an issue in Linear')).toBeInTheDocument();
+    // Ours stay outside it: the lead-in, the hidden attribution and the closing line.
+    for (const ours of [
+      within(dialog).getByText('linear describes this tool as:'),
+      within(dialog).getByText(/^This description was written by linear, not by us/),
+      within(dialog).getByText(/^Those are their words, not ours\./),
+    ]) {
+      expect(region).not.toContainElement(ours);
+    }
+    // Their words, and nothing else.
+    expect(region.textContent).toBe('Creates an issue in Linear');
+  });
+
+  it('their description opens a dialog named by its trigger', async () => {
+    railMock.mockResolvedValue(
+      rail({
+        permissions: {
+          status: 'ok',
+          incomplete: false,
+          unrestrictedTools: false,
+          rows: [mcpRow()],
+        },
+      }),
+    );
+    renderConnectorsSettings();
+    await openPermissions();
+
+    const trigger = await screen.findByRole('button', { name: 'What linear says it does' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    expect(await screen.findByRole('dialog', { name: 'What linear says it does' })).toBe(await dialogOpenedBy(trigger));
+  });
+
+  it('on a row that runs on its own, their description vouches for that, not for asking first', async () => {
+    railMock.mockResolvedValue(
+      rail({
+        permissions: {
+          status: 'ok',
+          incomplete: false,
+          unrestrictedTools: false,
+          rows: [mcpRow({ verdict: 'allow' })],
+        },
+      }),
+    );
+    renderConnectorsSettings();
+    await openPermissions();
+
+    const trigger = await screen.findByRole('button', { name: 'What linear says it does' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await dialogOpenedBy(trigger);
+    expect(within(dialog).getByText(/whether it can run on its own\./)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/ask you first/)).toBeNull();
   });
 
   it('renders an unmapped capability explicitly rather than omitting it (H4)', async () => {
@@ -475,6 +690,58 @@ describe('AgentSettings — "See everything it can do"', () => {
       const trigger = await screen.findByText('Costs money');
       fireEvent.click(trigger);
       expect(await screen.findByText(/paid request/)).toBeTruthy();
+    });
+
+    it('an effect badge opens its detail, and Escape puts focus back on it', async () => {
+      railMock.mockResolvedValue(
+        rail({
+          permissions: {
+            status: 'ok',
+            incomplete: false,
+            unrestrictedTools: false,
+            rows: [describedRow({ verdict: 'allow', effect: ['spends'] })],
+          },
+        }),
+      );
+      renderConnectorsSettings();
+      await openPermissions();
+
+      const trigger = await screen.findByRole('button', { name: /Details\.$/ });
+      expect(trigger.textContent).toBe('Costs money');
+      expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+      trigger.focus();
+      fireEvent.click(trigger);
+      const dialog = await dialogOpenedBy(trigger);
+      // Open: the trigger says so, and focus has left it for the dialog.
+      expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+      expect(within(dialog).getByText(/paid request/)).toBeInTheDocument();
+
+      fireEvent.keyDown(dialog, { key: 'Escape' });
+      await waitFor(() => expect(trigger).toHaveFocus());
+      expect(dialog).not.toBeInTheDocument();
+      expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('an effect badge opens a dialog named like its trigger', async () => {
+      railMock.mockResolvedValue(
+        rail({
+          permissions: {
+            status: 'ok',
+            incomplete: false,
+            unrestrictedTools: false,
+            rows: [describedRow({ verdict: 'allow', effect: ['spends'] })],
+          },
+        }),
+      );
+      renderConnectorsSettings();
+      await openPermissions();
+
+      const trigger = await screen.findByRole('button', { name: /Details\.$/ });
+      trigger.focus();
+      fireEvent.click(trigger);
+      expect(await screen.findByRole('dialog', { name: /^Costs money.*Details\.$/ })).toBe(await dialogOpenedBy(trigger));
     });
 
     it('never renders the same visible string for the two effects', async () => {
@@ -744,6 +1011,28 @@ describe('AgentSettings — "Granted by you"', () => {
 
     expect(await screen.findByText('api.linear.app')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Revoke' })).toBeTruthy();
+  });
+
+  it('"Granted by you" starts closed inside a heading, and mounts its grants only while open', async () => {
+    railMock.mockResolvedValue(
+      rail({ grants: { status: 'ok', rows: [siteGrant()], incomplete: false, shared: false } }),
+    );
+    renderConnectorsSettings();
+
+    const toggle = await screen.findByRole('button', { name: /Granted by you/ });
+    // The toggle counts the grant once the rail has landed. Before that the group has nothing to show open or closed,
+    // so the absence below would prove nothing.
+    await waitFor(() => expect(toggle).toHaveTextContent(/1$/));
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('heading', { name: /Granted by you/ })).toContainElement(toggle);
+    expect(screen.queryByText('api.linear.app')).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(await screen.findByText('api.linear.app')).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('api.linear.app')).toBeNull();
   });
 
   it('the Revoke button revokes — and re-reads rather than removing the row itself', async () => {

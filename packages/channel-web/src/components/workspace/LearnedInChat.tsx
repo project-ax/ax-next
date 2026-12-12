@@ -16,9 +16,8 @@ import { ChevronRight } from 'lucide-react';
  * `useConversationMemory`, owned by `AgentView` (see that hook for why).
  */
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { Inline, List, ListRow, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
+import { Disclosure, Inline, List, ListRow, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import type { FactMemoryStatement } from '@/lib/workspace-api';
 import type { ConversationMemory, LearnedRow } from '@/lib/use-conversation-memory';
 import { previewSource, type TurnSource } from '@/lib/thread-jump';
@@ -26,7 +25,6 @@ import {
   MemoryFixDialog,
   MemoryForgetDialog,
   MemoryReceipt,
-  memoryHeadingLanding,
   memoryRowLanding,
   useMemoryReceipt,
 } from './MemoryCorrection';
@@ -108,6 +106,8 @@ export function LearnedInChat({
   panel = false,
 }: Props) {
   const rootRef = useRef<HTMLElement>(null);
+  /** The toggle: this block's heading, where focus waits once a forgotten row has left (TASK-651). */
+  const titleRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(panel);
   const [expanded, setExpanded] = useState(false);
   const [fixTarget, setFixTarget] = useState<FactMemoryStatement | null>(null);
@@ -129,7 +129,10 @@ export function LearnedInChat({
     },
     // Undo, or a receipt running out with focus in it, lands on the row's
     // line — or on this block's heading once a forgotten row has left (TASK-651).
+    // The heading is the toggle, a package Disclosure's summary, so it is passed
+    // by ref: the summary can't carry `data-memory-heading`.
     scope: rootRef,
+    heading: titleRef,
   });
 
   /*
@@ -218,26 +221,25 @@ export function LearnedInChat({
   return (
     <section ref={rootRef} aria-labelledby="learned-in-chat-title">
       {receipt.announcer}
-      <Collapsible open={open} onOpenChange={setOpen}>
-        <CollapsibleTrigger asChild>
-          <Button
-            {...memoryHeadingLanding}
-            tabIndex={0}
-            type="button"
-            variant="ghost"
-            size="sm"
-            className={`h-auto min-h-9 w-full justify-start gap-1.5 whitespace-normal px-2 py-2 text-xs ${memoryHeadingLanding.className}`}
-          >
-            <ChevronRight aria-hidden="true" className={`size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
-            <span id="learned-in-chat-title">{LEARNED_TITLE}</span>
-            {memory.status === 'ready' && <span className="text-muted-foreground">· {memory.rows.length}</span>}
-            {unseen > 0 && (
-              <StatusBadge tone="neutral">{learnedNewBadge(unseen)}</StatusBadge>
-            )}
-          </Button>
-        </CollapsibleTrigger>
-        {summary !== null && <p role="status" className="px-2 pb-2 text-xs text-muted-foreground">{summary}</p>}
-        <CollapsibleContent className="flex flex-col gap-2 px-2 pb-2">
+      {/*
+        The title's words name the section (`learned-in-chat-title`), not the whole toggle with its count. The status
+        line is the `note`: under the toggle, open or closed, and outside it, so it stays out of the toggle's name
+        and is its own live region.
+      */}
+      <Disclosure
+        open={open}
+        onOpenChange={setOpen}
+        summaryRef={titleRef}
+        summary={
+          <>
+            <Text inline id="learned-in-chat-title">{LEARNED_TITLE}</Text>
+            {memory.status === 'ready' && <Text inline role="meta">{`· ${memory.rows.length}`}</Text>}
+            {unseen > 0 && <StatusBadge tone="neutral">{learnedNewBadge(unseen)}</StatusBadge>}
+          </>
+        }
+        note={summary !== null ? <p role="status" className="text-xs text-muted-foreground">{summary}</p> : undefined}
+      >
+        <Stack gap="sm">
           <Text role="meta">{learnedHelper(agentName)}</Text>
           <Body
             memory={memory}
@@ -314,8 +316,8 @@ export function LearnedInChat({
               </Button>
             </Inline>
           )}
-        </CollapsibleContent>
-      </Collapsible>
+        </Stack>
+      </Disclosure>
       <MemoryFixDialog
         target={fixTarget}
         agentId={agentId}

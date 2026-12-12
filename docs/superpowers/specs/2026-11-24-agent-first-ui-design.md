@@ -207,7 +207,7 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 |---|---|
 | `AppShell` + `Sidebar`, `NavSection`, `NavItem`, `Header`, `Footer` | Workspace frame and AdminShell; four "active row" styles (SidebarRow, Button `navigation`/`settings-nav`, SidebarChats `ROW`, RailRow) → one. `Header` and `Footer` are `Sidebar`'s `header` and `footer` slots, not separate exports. `NavTrigger` opens the compact drawer. |
 | `PageHeader` | `title`, `description?`, `back?`, `status?`, `primaryAction?`, `help?`. Replaces WorkspaceHeader, AdminPaneHeader, SettingsActions portal, Tasks/Task/Agent/Settings headers, three back-nav styles. |
-| `Section` | `title`, `description?`, `action?`, `collapsible?`, `scope?` (§6.3 rule 9). Replaces hand-rolled h2 blocks, settings CardHeaders, SettingsDisclosure, SectionLabel/SectionHeader variants. |
+| `Section` | `title`, `description?`, `action?`, `collapsible?` (not built: a disclosure that heads its part of the page is `Disclosure heading`, S7b-5), `scope?` (§6.3 rule 9). Replaces hand-rolled h2 blocks, settings CardHeaders, SettingsDisclosure, SectionLabel/SectionHeader variants. |
 | `List` + `ListRow` | `leading`, `title`, `meta`, `trailing`, `description`, `onOpen`, `menu`, `expandable`, `density`. List owns dividers. Replaces ~20 row implementations (DecisionRow header, TaskItem, LinkRow, ApprovalRow, ToolRow, SettingsRow, SettingsDetailRow, SkillRow, Sites rows, AuthProviders li, AgentToggleRow, RoleCard, AwaitingReview…) and three divider methods. |
 | `KeyValueList` | StorageTab/SlackTab `dl`s, DetailItem. |
 | `DataTable` | `columns`, `rows`, `loading`, `error`, `empty` required. FactsMemory, UsagePrices, SlackBots, Storage and DefaultRoutines tables. |
@@ -227,7 +227,7 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 allowlist, images as alt text; callers hide links with a `hideLink` predicate), plus `Frame` (sandboxed iframe: an already-prepared `srcdoc` with
 auto-height, or an absolute content-origin `url`; it owns the sandbox, permissions and referrer policy and the message
 gate), `Chart` (deferred: no caller yet; chat visuals draw charts inside the sandboxed frame), `Image` (token-sized, for operator logos and
-art), `Progress`, `FilePicker` (not in the first list: three raw file inputs needed it), `CodeBlock` (untrusted code, file text and diffs as text nodes; a bounded block scrolls, never clips), and `Disclosure` (a summary button that opens onto its content; nothing from the summary becomes an attribute). They are **not** built on assistant-ui — the team rejected it (2026-09-12, TASK-405); they
+art), `Progress`, `FilePicker` (not in the first list: three raw file inputs needed it), `CodeBlock` (untrusted code, file text and diffs as text nodes; a bounded block scrolls, never clips), `Disclosure` (a summary button that opens onto its content; nothing from the summary becomes an attribute), and `Popover` (a summary button that opens a small dialog of words, named by its trigger; nothing from the summary becomes an attribute). They are **not** built on assistant-ui — the team rejected it (2026-09-12, TASK-405); they
 wrap channel-web's own frame parser and renderer. *(My call: these are generic, and canopy-apps that want chat,
 charts or embedded frames should get them for free rather than each writing a composite.)*
 
@@ -421,7 +421,7 @@ column, not this numbering, decides what runs in parallel:
 6. **Forms + editing:** field components, `Form`, `FormActions`, `FormDialog`, `DataTable`. Migrate every editor
    and table (rules 4, 6).
 7. **Chat + media:** S7 shipped `Thread`, `Message`, `Composer`, `FilePicker`, `Markdown`, `Frame`, `Image`,
-   `Progress` (`Chart` waits for a caller); the AX chat composites move in S7b. `Frame` and `Markdown` render untrusted content — `security-checklist`. S7b-1 shipped `CodeBlock`. S7b-2 shipped `Disclosure` and `Text working`. S7b-3 shipped `Announcer` and focus landings (`Text landing`, a focusable `Notice`, a plain `ListRow` title). S7b-4 added no package part: GrantRow and the footer moved onto existing ones and four composites.
+   `Progress` (`Chart` waits for a caller); the AX chat composites move in S7b. `Frame` and `Markdown` render untrusted content — `security-checklist`. S7b-1 shipped `CodeBlock`. S7b-2 shipped `Disclosure` and `Text working`. S7b-3 shipped `Announcer` and focus landings (`Text landing`, a focusable `Notice`, a plain `ListRow` title). S7b-4 added no package part: GrantRow and the footer moved onto existing ones and four composites. S7b-5 shipped `Popover` and gave `Disclosure` a controlled `open`, a `heading` and a `note`.
 8. **Finish:** delete `src/components/ui/`; channel-web's Tailwind config shrinks to the restricted preset
    scanning only `src/composites/**`; lint rules flip to *error*;
    CLAUDE.md, shadcn skill, DESIGN.md updated; `ax-ui` skill + `build-skill.ts` + drift check land.
