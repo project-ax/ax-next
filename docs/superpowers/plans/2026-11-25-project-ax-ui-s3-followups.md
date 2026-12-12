@@ -9,7 +9,7 @@ The user's directive for this migration applies: **the functionality must stay t
 - **Retry drops focus (partly closed in S4).** `WorkspaceAttachmentChip`'s "Try again" now keeps focus. The package-level `AsyncState` retry is still open. Pressing "Try again" switches `AsyncState` from error to loading, so the button unmounts and keyboard focus falls to `<body>`. Fix it once in `packages/ui`, for example by focusing the status container on retry.
 - **CLOSED in S4: GeneratedFileChip stays on its own markup until S4 `FileTile`.** It now uses `FileTile`, and a busy chip keeps focus. Original note: Moving it onto the one-line ui `Button` (fixed 40px height, no wrap) made long names overflow the chip and cover the next one, checked on kind; the change was reverted in #1262. Its shadcn button still sets `disabled` while busy, which drops focus.
 - **CLOSED in S6a-1: IconAction busy sites need a disabled-reason tooltip.** `IconButton` takes `disabledReason` now. Original note: The sites are TaskPage 907/971/992/1019 and TaskReplyBox 316. The package `IconButton` shows no tooltip while disabled. Do this in S6a.
-- **Delete task dialog.** It stays a `Dialog` because it offers "Pause instead". Moving it to `ConfirmAction` would drop that choice, which needs product sign-off; revisit in S6b. Pause agents also stays a `Dialog`, because it has a Reason field.
+- **CLOSED in S6b-1:** **Delete task dialog.** It stays a `Dialog` because it offers "Pause instead". Moving it to `ConfirmAction` would drop that choice, which needs product sign-off; revisit in S6b. Pause agents also stays a `Dialog`, because it has a Reason field. TaskDeleteDialog is a `ConfirmAction` with "Pause instead" in its body, so the choice stayed; Pause agents is a `FormDialog`.
 - **Conversation welcome needs a hero treatment.** Either a title role or an `EmptyState` size variant. S5b-2b, which frames the empty chat page, or S8. S7 and S7b don't take it.
 - **Dialog scrim token.** `ConfirmAction` uses `canvas/80` for the scrim, which is faint in light mode. Add a dedicated `scrim` token.
 - **Screenshot threshold.** Playwright's default per-pixel threshold of 0.2 let a fill change from white to 94% grey pass as no diff. Tighten it and confirm Docker runs stay stable.
@@ -29,8 +29,8 @@ The user's directive for this migration applies: **the functionality must stay t
   - VisualFrame announces "Loading visual" twice.
 - **`AsyncState` API.** It requires `skeleton` and `loadingLabel` even when it only shows an error; a discriminated union would fix this. The convention test is case-sensitive on `label`.
 - **ConfirmAction edge cases:**
-  - a parent closes it mid-request, then the request rejects, so the error is stale on reopen;
-  - a throwing `errorMessage` becomes an unhandled rejection;
+  - **CLOSED in S6b-1:** a parent closes it mid-request, then the request rejects, so the error is stale on reopen (a settle from an earlier opening is ignored)
+  - **CLOSED in S6b-1:** a throwing `errorMessage` becomes an unhandled rejection (a throwing `errorMessage` shows the default copy)
   - `iconOnly` without an `icon` falls back silently.
 - **Toast:**
   - `duration: 0` used to mean sticky and now dismisses immediately (no caller uses it);
@@ -159,7 +159,7 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **CLOSED in S7-3:** **Three file inputs stay raw and frozen.** Branding's file picker, the Slack bot-changes file input and ChatComposer's hidden input. A package `FilePicker` would replace them.
 - **CLOSED in S7-3:** **ChatComposer's input is named only by its placeholder** (S7). Its hidden file input is `aria-hidden` and `tabIndex=-1`, not labelled.
 - **CLOSED in S7-3:** **TaskReplyBox's compact composer stays on shadcn `field` and `input-group`** (frozen, S7). That is why `field.tsx`, `label.tsx` and `@radix-ui/react-label` stay in channel-web.
-- **Footers left for S6b.** `RoutineEditor`, `SiteAgentsDialog`, `SkillForm`, `RemoteMcp` and `CredentialSlotForm` still hand-build their footers; they are not an exact submit + Cancel. `AgentForm` and `AddProviderForm` are on `FormActions`. The `TaskSteps` step editor is the remaining hand-built Save/Cancel footer (a small secondary package `Button` and a shadcn ghost Cancel).
+- **Footers left for S6b.** `RoutineEditor`, `SiteAgentsDialog`, `SkillForm`, `RemoteMcp` and `CredentialSlotForm` still hand-build their footers; they are not an exact submit + Cancel. `AgentForm` and `AddProviderForm` are on `FormActions`. The `TaskSteps` step editor is the remaining hand-built Save/Cancel footer (a small secondary package `Button` and a shadcn ghost Cancel). S6b-1 moved `SiteAgentsDialog` and `CredentialSlotForm` (now `CredentialSlotDialog`) onto `FormDialog`; the rest wait for S6b-3.
 - **Two secret-ish fields lack password-manager ignore attributes.** The setup `StepModel` Anthropic API key and the connector Environment textarea have no `autoComplete="off"`, `data-1p-ignore`, `data-lpignore` or `data-bwignore`. Pre-existing (walk row 23); real password-manager extensions weren't run.
 - **Step options ⋯ shows a spinner while its change is out** (`TaskSteps`, `busy={sent}`), on top of the row's own `aria-busy`. Consider `aria-disabled` only.
 - **`Select` has no test for a disabled real option as the current value.** (S6a-2 final review.)
@@ -170,7 +170,7 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **Focus falls to `<body>` after attaching a skill.**
 - **`RoutinesList`'s On/Off word isn't a click target** for its switch.
 - **`RemoteMcp`'s key header is announced twice** by a screen reader.
-- **`BotTokenReplaceDialog`'s footer at 390px** is side by side now (walk row 37); decide how it stacks (S6b).
+- **CLOSED in S6b-1:** **`BotTokenReplaceDialog`'s footer at 390px** is side by side now (walk row 37); decide how it stacks (S6b). Its footer is `FormActions` inside `FormDialog`.
 - **A saved cron value vs ArrowDown on Windows and Linux.** A native select fires `change` on arrow keys there; the interval select wasn't walked on those platforms.
 - **`SkillsAppStore`'s Delete has no busy-state test.**
 - **`ConnectorsTab`'s `Switch` doesn't use `busy`** while its change is out.
@@ -269,3 +269,13 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
   - the session-expired "Sign in" notice in the live app (any 401 trips the app-wide session latch first; `AgentConversationApprovalsRead.test.tsx` pins it);
   - the "site not kept" toast copy;
   - axe and reduced motion.
+
+## S6b-1 follow-ups
+
+- **FormDialog trigger mode has no product caller yet.**
+- **The workspace `ConnectorsTab` view dialog waits for S7b-5.**
+- **`ShareConfirmDialog` waits for S6b-3.**
+- **The bundle diff is 680px wide (was 896px).** If the walk finds it cramped, a fourth size on `width.wide` is the token.
+- **"Go back" (save impact) and "Keep address" (webhook) are now "Cancel".** No dialog has an X button; Escape, overlay, Cancel and Done close.
+- **Picture dialog keeps a previous request failure until the next submit.** Clearing it needs a shell "clear failure" API, if wanted.
+- **Walk findings:** any "lost" or "look-only" findings go here once the walk runs.
