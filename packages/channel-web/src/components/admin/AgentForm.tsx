@@ -716,23 +716,21 @@ if (base.model !== editing.model) patch.model = base.model;
         {/* Skill attachments — only available when editing an existing agent.
             New agents get their skill-attachment section after first save. */}
         {editing !== 'new' && (
-          <Card>
-            <SkillAttachmentsSection
-              agentId={editing.id}
-              initialAttachments={editing.skillAttachments ?? []}
-              isAdmin={isAdmin}
-              onSaved={(next) => {
-                // Functional updater + identity guard: if the user has
-                // navigated to a different agent (or to 'new') by the time
-                // the save resolves, don't reopen the stale edit view.
-                setEditing((current) => {
-                  if (current === 'new' || current === null) return current;
-                  if (current.id !== editing.id) return current;
-                  return { ...current, skillAttachments: next };
-                });
-              }}
-            />
-          </Card>
+          <SkillAttachmentsSection
+            agentId={editing.id}
+            initialAttachments={editing.skillAttachments ?? []}
+            isAdmin={isAdmin}
+            onSaved={(next) => {
+              // Functional updater + identity guard: if the user has
+              // navigated to a different agent (or to 'new') by the time
+              // the save resolves, don't reopen the stale edit view.
+              setEditing((current) => {
+                if (current === 'new' || current === null) return current;
+                if (current.id !== editing.id) return current;
+                return { ...current, skillAttachments: next };
+              });
+            }}
+          />
         )}
 
         {/* Authored skills — the agent's model-proposed skill DRAFTS + approval.

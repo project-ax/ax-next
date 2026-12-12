@@ -137,14 +137,6 @@
       "count": 2
     }
   },
-  "packages/channel-web/src/components/admin/SkillAttachmentsSection.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
   "packages/channel-web/src/components/admin/SlackBotRequests.tsx": {
     "ax-ui/no-classname": {
       "count": 1
