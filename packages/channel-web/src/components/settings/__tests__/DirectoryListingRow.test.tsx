@@ -161,7 +161,7 @@ describe('DirectoryListingRow', () => {
     // Row and sheet both: no link, and nothing anywhere loads or points at a URL.
     expect(screen.queryAllByRole('link', { hidden: true })).toEqual([]);
     expect(document.querySelectorAll('[href], [src]')).toHaveLength(0);
-    for (const el of Array.from(sheet.querySelectorAll('*'))) {
+    for (const el of [sheet, ...Array.from(sheet.querySelectorAll('*'))]) {
       for (const attr of ['aria-label', 'title']) {
         expect(el.getAttribute(attr) ?? '').not.toMatch(/evil|bold|pub/i);
       }
@@ -247,5 +247,4 @@ describe('DirectoryListingRow', () => {
     ).toBeInTheDocument();
     expect(within(sheet).getByRole('button', { name: 'Set it up' })).toBeEnabled();
   });
-
-})
+});

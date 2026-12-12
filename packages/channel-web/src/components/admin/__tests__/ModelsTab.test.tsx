@@ -344,6 +344,20 @@ describe('ModelsTab — saving', () => {
   });
 });
 
+describe('ModelsTab — Discard and a failed save', () => {
+  it('Discard clears the failed save’s error and the bar goes', async () => {
+    handler = (c) => (c.method === 'PUT' ? json(500, { error: 'boom' }) : defaultHandler(c));
+    await ready();
+    catalogTab();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ }));
+    fireEvent.click(save());
+    expect(await screen.findByText("We couldn't save that. Nothing changed. Try again in a moment.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByText(/We couldn't save that/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+});
+
 describe('ModelsTab — unsaved changes', () => {
   it('asks the browser to confirm before leaving the page with unsaved changes', async () => {
     await ready();

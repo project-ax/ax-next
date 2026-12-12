@@ -873,6 +873,30 @@ describe('SkillsAppStore', () => {
     expect(await screen.findByRole('menuitem', { name: 'Unset workspace default' })).toBeInTheDocument();
   });
 
+  it('two overlapping default changes: finishing the second leaves the first row busy', async () => {
+    mockListCatalog.mockResolvedValue([
+      { skillId: 'pdf-tools', description: 'Work with PDFs.', defaultAttached: false, connectors: [] },
+      { skillId: 'csv-tools', description: 'Work with CSVs.', defaultAttached: false, connectors: [] },
+    ]);
+    mockGetConnections.mockResolvedValue({ agentId: 'a1', skills: [] });
+    mockListUserSkills.mockResolvedValue([]);
+    const finish: Record<string, () => void> = {};
+    mockSetDefault.mockImplementation((id: string) => new Promise<void>((r) => { finish[id] = r; }));
+    render(<SkillsAppStore isAdmin={true} />);
+    await findRow('catalog-pdf-tools');
+    const a = screen.getByRole('button', { name: 'Actions for pdf-tools', hidden: true });
+    const b = screen.getByRole('button', { name: 'Actions for csv-tools', hidden: true });
+    await pickSkillAction('catalog-pdf-tools', 'Set as workspace default');
+    await waitFor(() => expect(a).toHaveAttribute('aria-busy', 'true'));
+    await pickSkillAction('catalog-csv-tools', 'Set as workspace default');
+    await waitFor(() => expect(b).toHaveAttribute('aria-busy', 'true'));
+    finish['csv-tools']!();
+    await waitFor(() => expect(b).not.toHaveAttribute('aria-busy', 'true'));
+    expect(a).toHaveAttribute('aria-busy', 'true');
+    finish['pdf-tools']!();
+    await waitFor(() => expect(a).not.toHaveAttribute('aria-busy', 'true'));
+  });
+
   it('a failed default change shows the page Notice, and the next attempt clears it', async () => {
     mockListUserSkills.mockResolvedValue([]);
     mockSetDefault.mockRejectedValueOnce(new Error('default: 500'));
@@ -939,6 +963,53 @@ describe('SkillsAppStore', () => {
         readable(row);
       });
     }
+  });
+
+  // Security: on the agent page the description comes from skill authors, so it is text everywhere it shows.
+  it('agent page: a description with markup is literal text on every row type, and in no label, title, link or image', async () => {
+    const HOSTILE = '<img src=x onerror=alert(1)><b>bold</b>';
+    const userSkill = (id: string): SkillSummary => ({ id, description: HOSTILE, version: 1, scope: 'user', connectors: [], defaultAttached: false, updatedAt: '2026-06-01T10:00:00.000Z' } as SkillSummary);
+    mockListAgents.mockResolvedValue([]);
+    mockGetConnections.mockResolvedValue({
+      agentId: 'a1',
+      skills: [
+        { skillId: 'my-helper', description: HOSTILE, source: 'user', removable: true },
+        { skillId: 'web-search', description: HOSTILE, source: 'default', removable: false },
+      ],
+    });
+    mockListUserSkills.mockResolvedValue([userSkill('my-helper'), userSkill('my-new-skill')]);
+    mockListCatalog.mockResolvedValue([{ skillId: 'pdf-tools', description: HOSTILE, defaultAttached: false, connectors: [] }]);
+    mockListAuthored.mockResolvedValue([{ skillId: 'drafted', agentId: 'a1', description: HOSTILE, status: 'active' }] as AuthoredSkillListing[]);
+    render(<SkillsAppStore isAdmin={false} agentId="a1" />);
+    // Literal text, never markup; and nothing the page carries in an attribute holds it. The one `title` that does is
+    // the authored draft's own (its title IS the description): plain text, carried over from main.
+    const literal = () => {
+      expect(document.body.querySelectorAll('img, b')).toHaveLength(0);
+      for (const el of document.body.querySelectorAll('*')) {
+        for (const attr of ['aria-label', 'href', 'src']) expect(el.getAttribute(attr) ?? '').not.toContain('onerror');
+        if (!el.closest('ul[aria-label="Authored by your agents"]')) expect(el.getAttribute('title') ?? '').not.toContain('onerror');
+      }
+    };
+
+    // Installed tab: an attached row (my-helper, also own), an installed default row, and the authored draft.
+    const authoredList = await screen.findByRole('list', { name: 'Authored by your agents', hidden: true });
+    expect(within(authoredList).getByText(HOSTILE)).toBeInTheDocument();
+    // The installed rows show their description in their menu's heading: open each.
+    for (const id of ['my-helper', 'web-search']) {
+      fireEvent.pointerDown(await screen.findByRole('button', { name: `Actions for ${id}`, hidden: true }), MENU);
+      const menu = await screen.findByRole('menu');
+      expect(within(menu).getByText(HOSTILE)).toBeInTheDocument();
+      literal();
+      fireEvent.keyDown(menu, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    }
+    literal();
+
+    // Browse: the catalog listing and an own skill that isn't attached, both with their description in the row.
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Browse' }));
+    const browse = await screen.findByRole('list', { name: 'Available in your workspace', hidden: true });
+    expect(within(browse).getAllByText(HOSTILE)).toHaveLength(2);
+    literal();
   });
 
   it('a workspace-default row offers an admin only "Unset workspace default"', async () => {

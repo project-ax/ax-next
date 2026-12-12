@@ -10,7 +10,7 @@
  * GB. The body mounts only while the section is open, so a closed section
  * costs no request.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AsyncState, Disclosure, Notice, SaveBar, Section, Stack, Text, TextField, toast } from '@project-ax/ui';
 import { getAdminAgent, patchAgent, type RunnerSize } from '@/lib/admin';
 
@@ -72,6 +72,9 @@ function Limits({ agentId, agentName }: { agentId: string; agentName: string }) 
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The boxes as they are right now, for the save's tail: an await has gone by since `save` closed over `form`.
+  const latest = useRef<Form | null>(null);
+  latest.current = form;
 
   useEffect(() => {
     let live = true;
@@ -103,8 +106,8 @@ function Limits({ agentId, agentName }: { agentId: string; agentName: string }) 
   if (form === null || baseline === null) return <AsyncState status="loading" skeleton="lines" loadingLabel="Loading limits" />;
 
   const set = (k: Key) => (value: string) => {
-    setDirty(new Set(dirty).add(k));
-    setForm({ ...form, [k]: value });
+    setDirty((d) => new Set(d).add(k));
+    setForm((f) => (f === null ? f : { ...f, [k]: value }));
   };
 
   // Only what the person edited goes out, so an untouched value can't move
@@ -144,8 +147,10 @@ function Limits({ agentId, agentName }: { agentId: string; agentName: string }) 
     try {
       await patchAgent(agentId, patch);
       if (patch.runnerSize !== undefined) setStored(patch.runnerSize);
-      setBaseline(form);
-      setDirty(new Set());
+      const sent = form;
+      setBaseline(sent);
+      // Something typed while the save ran still differs from what was sent: keep it dirty so the bar stays up.
+      setDirty((d) => new Set([...d].filter((k) => latest.current !== null && latest.current[k] !== sent[k])));
       toast.show({ title: 'Advanced settings saved' });
     } catch {
       setError("We couldn't save that. Check that you can edit this agent, then try again.");

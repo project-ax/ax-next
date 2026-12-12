@@ -139,8 +139,9 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   // in flight (its `agentId/skillId` key) — mirrors pendingDelete / adopting.
   const [pendingDismiss, setPendingDismiss] = useState<AuthoredSkillListing | null>(null);
   const [dismissing, setDismissing] = useState<string | null>(null);
-  // The skill whose workspace-default change is out (the request and the re-read), so its menu trigger shows busy.
-  const [defaulting, setDefaulting] = useState<string | null>(null);
+  // The skills whose workspace-default change is out (the request and the re-read), so their menu triggers show busy.
+  // A set: two changes can overlap, and the first to finish must not clear the other's busy state.
+  const [defaulting, setDefaulting] = useState<ReadonlySet<string>>(new Set());
 
   // ---- data loads -------------------------------------------------------
 
@@ -304,7 +305,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
 
   async function handleSetDefault(skillId: string, next: boolean): Promise<void> {
     setError(null);
-    setDefaulting(skillId);
+    setDefaulting((d) => new Set(d).add(skillId));
     try {
       await setSkillDefaultAttached(skillId, next);
       await Promise.all([refreshCatalog(), refreshInstalled(agentId)]);
@@ -314,7 +315,11 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setDefaulting(null);
+      setDefaulting((d) => {
+        const rest = new Set(d);
+        rest.delete(skillId);
+        return rest;
+      });
     }
   }
 
@@ -524,7 +529,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                   trailing={
                   /* Menu is never modal: Delete skill's dialog removes this row, and a modal menu would leave <body> unclickable. */
                   <Menu
-                    trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${s.skillId}`} intent="quiet" busy={defaulting === s.skillId} />}
+                    trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${s.skillId}`} intent="quiet" busy={defaulting.has(s.skillId)} />}
                     note={s.removable || adminCanUnset ? undefined : s.source === 'default' ? 'From workspace defaults' : 'Managed by an admin'}
                   >
                     {fixedAgentId ? <MenuGroup label={s.description}>{items}</MenuGroup> : items}
@@ -644,7 +649,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                       Install
                     </AxButton>
                     {isAdmin && !ownSkills.has(c.skillId) && (
-                      <Menu trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${c.skillId}`} intent="quiet" busy={defaulting === c.skillId} />}>
+                      <Menu trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${c.skillId}`} intent="quiet" busy={defaulting.has(c.skillId)} />}>
                         <MenuItem onSelect={() => void handleSetDefault(c.skillId, !c.defaultAttached)}>
                           {c.defaultAttached ? 'Unset workspace default' : 'Set as workspace default'}
                         </MenuItem>

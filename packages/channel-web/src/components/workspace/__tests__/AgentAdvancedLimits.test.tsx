@@ -113,4 +113,22 @@ describe('AgentAdvancedLimits — the Advanced disclosure and its save bar', () 
     expect(patchAgent).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   });
+
+  it('a value typed while the save runs keeps the bar up, and the saved one does not come back', async () => {
+    let release!: () => void;
+    vi.mocked(patchAgent).mockReturnValue(new Promise<void>((r) => { release = r; }) as never);
+    const turn = await openLoaded();
+    fireEvent.change(turn, { target: { value: '45' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(patchAgent).toHaveBeenCalledWith('a1', { turnLimitMinutes: 45 }));
+    fireEvent.change(turn, { target: { value: '50' } });
+    release();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+    expect(turn).toHaveValue(50);
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    // Discard goes back to what was saved (45), not the first load.
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(turn).toHaveValue(45);
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
 });

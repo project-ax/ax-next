@@ -313,4 +313,4 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **A sign-in method's Client ID** is now on its row and clamps to two lines. A long Google client ID can be cut visually on a phone. The full text stays available to screen readers. Check it in the walk.
 - **"Remove from this agent"** on a skill row leaves focus on the page body. This predates S6b-2.
 - **On Storage limits, collapsing a row with an unsaved draft** may drop the draft. This predates S6b-2.
-- **The Advanced limit fields** aren't disabled while their save runs. This predates S6b-2.
+- **The Advanced limit fields** stay editable while their save runs, by choice. A value typed during the save keeps the bar up (it is compared with what was sent), so nothing is dropped. Disabling the fields would also drop focus mid-typing.

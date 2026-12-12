@@ -245,7 +245,11 @@ export function ModelsTab({ onOpenKeys }: { onOpenKeys?: () => void }) {
           onSave={() => void onSave()}
           busy={saving || checking}
           disabled={current.allowed.length === 0}
-          onDiscard={() => setDraft(draftOf(load.policy))}
+          onDiscard={() => {
+            setDraft(draftOf(load.policy));
+            // A failed save's message is about the draft just thrown away. A stale-version one is about the page's data, which Discard doesn't refresh.
+            setSaveError((e) => (e?.stale ? e : null));
+          }}
         />
 
         <SaveImpactDialog
