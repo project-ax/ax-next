@@ -553,6 +553,29 @@ describe('SSR', () => {
     expect(html).not.toContain('inside');
   });
 
+  it('Disclosure renders its heading and note closed, and its content when the caller holds it open, with no inline style', () => {
+    const closed = renderToString(
+      <Disclosure heading summary={<Text inline>s</Text>} note={<p role="status">Memory is paused</p>}>
+        <p>inside</p>
+      </Disclosure>,
+    );
+    expect(closed).toContain('<h2');
+    expect(closed).toMatch(/<h2[^>]*><button/);
+    expect(closed).toContain('<p role="status">Memory is paused</p>');
+    expect(closed).toContain('aria-expanded="false"');
+    expect(closed).not.toContain('inside');
+    expect(closed).not.toContain('style=');
+
+    const open = renderToString(
+      <Disclosure summary={<Text inline>s</Text>} open onOpenChange={() => {}}>
+        <p>inside</p>
+      </Disclosure>,
+    );
+    expect(open).toContain('inside');
+    expect(open).toContain('aria-expanded="true"');
+    expect(open).not.toContain('style=');
+  });
+
   it('Popover renders closed on the server: its trigger, no dialog, no content and no inline style', () => {
     const out = [
       renderToString(
