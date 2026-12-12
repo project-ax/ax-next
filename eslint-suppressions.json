@@ -68,14 +68,8 @@
     }
   },
   "packages/channel-web/src/components/admin/AuthProvidersTab.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
-    "ax-ui/no-classname": {
-      "count": 2
-    },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 1
     }
   },
   "packages/channel-web/src/components/admin/AuthoredSkillsSection.tsx": {
@@ -320,17 +314,6 @@
     }
   },
   "packages/channel-web/src/components/settings/RequestLeftOutNotice.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
-  "packages/channel-web/src/components/settings/SettingsLayout.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
     "ax-ui/no-classname": {
       "count": 1
     },

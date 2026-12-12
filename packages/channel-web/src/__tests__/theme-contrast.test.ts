@@ -318,7 +318,7 @@ const QUIET_TEXT = '--muted-foreground';
  * non-text floor instead.)
  *
  * `--popover` is `PopoverContent`'s `bg-popover` surface, and the popovers in
- * `bits`, `SettingsLayout` and `ConnectorToolPermissions` put quiet text on
+ * `bits` and `ConnectorToolPermissions` put quiet text on
  * it. (It first came here for the shadcn `Command`, removed in
  * S6a-2; the package Combobox draws its own surface.) It holds the
  * same value as `--card` in both themes today; it is a separate token that can

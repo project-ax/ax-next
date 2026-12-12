@@ -25,6 +25,12 @@ import { AuthProvidersTab } from '../components/admin/AuthProvidersTab';
 
 const fetchMock = vi.fn();
 
+/** Opens a row's actions menu (a package Menu opens on pointerdown) and picks an item. */
+async function pickAction(method: string, item: string) {
+  fireEvent.pointerDown(await screen.findByRole('button', { name: `Actions for ${method}` }), { button: 0, ctrlKey: false });
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+}
+
 beforeEach(() => {
   fetchMock.mockReset();
   globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -53,8 +59,7 @@ describe('AuthProvidersTab', () => {
     render(<AuthProvidersTab />);
     await waitFor(() => expect(screen.getByText('Google')).toBeTruthy());
     expect(fetchMock.mock.calls[0]![0]).toBe('/admin/auth/providers');
-    fireEvent.click(screen.getByRole('button', { name: 'Google' }));
-    expect(screen.getByText(/123\.apps\.googleusercontent\.com/)).toBeTruthy();
+    expect(screen.getByText('Client ID: 123.apps.googleusercontent.com')).toBeTruthy();
   });
 
   it('shows the empty state when no providers are configured', async () => {
@@ -302,7 +307,7 @@ describe('AuthProvidersTab', () => {
     expect(fetchMock.mock.calls).toHaveLength(1);
     // Google's own switch is untouched, and the leftover can still go.
     expect(screen.getByRole('switch', { name: /Disable Google/i })).not.toBeDisabled();
-    expect(screen.getByRole('button', { name: 'oidc' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Actions for oidc' })).toBeTruthy();
   });
 
   it('delete is gated by a styled dialog; Cancel cancels the request', async () => {
@@ -310,8 +315,7 @@ describe('AuthProvidersTab', () => {
     const confirmSpy = vi.spyOn(window, 'confirm');
 
     render(<AuthProvidersTab />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Google' }));
-    fireEvent.click(screen.getByRole('button', { name: /Remove Google/i }));
+    await pickAction('Google', 'Remove Google');
 
     // A styled dialog appears (no OS confirm).
     await waitFor(() => expect(screen.getByText('Remove provider?')).toBeTruthy());
@@ -333,8 +337,7 @@ describe('AuthProvidersTab', () => {
     fetchMock.mockResolvedValueOnce(jsonOk({ providers: [] }));
 
     render(<AuthProvidersTab />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Google' }));
-    fireEvent.click(screen.getByRole('button', { name: /Remove Google/i }));
+    await pickAction('Google', 'Remove Google');
 
     // Confirm in the dialog — its action button is "Remove".
     const dialog = await screen.findByRole('dialog');
