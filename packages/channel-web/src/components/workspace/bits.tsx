@@ -123,18 +123,20 @@ function VerdictMark({ verdict }: { verdict: CapabilityVerdict }) {
  *
  * EVERYTHING here is about making sure this cannot be mistaken for our voice.
  * Their words are drawn in the muted meta type (`Text role="meta"`: the muted
- * colour, smaller than body text), inside an inset (`InsetBlock`), between a
- * lead-in that names who wrote them and a line that disowns them. Never body
- * text: in the full foreground colour at body size, they would be the loudest
- * line in the popover. A screen reader also hears, before their words, that we
- * have not checked them. In the dark theme the inset draws no visible box today
- * (its fill is the popover's own colour there; a follow-up), so there only its
- * padding and the two lines around them set them apart. They are rendered as
- * TEXT — React escapes them, and nothing on this surface turns a string into
- * markup — so a description containing headings, bold, or a convincing
- * "⚠ Verified by AX" cannot become any of those things. That is the attack this
- * affordance exists to lose: a third party writing prose that renders as our
- * security claim.
+ * colour, smaller than body text), line breaks kept, inside an inset
+ * (`InsetBlock`) that is a region named, in our words, "Their words". Our two
+ * lines are body text, in the full foreground colour: before the region, a
+ * lead-in that names who wrote them, and after it, a line that disowns them.
+ * So ours are the louder, and a description that copies our last line word for
+ * word draws the copy in their type, inside their region. A screen reader also
+ * hears, before their words, that we have not checked them. In the dark theme
+ * the inset draws no visible box today (its fill is the popover's own colour
+ * there; TASK-1327), so on screen only its padding and the type set their
+ * words apart. They are rendered as TEXT — React escapes them, and nothing on
+ * this surface turns a string into markup — so a description containing
+ * headings, bold, or a convincing "⚠ Verified by AX" cannot become any of
+ * those things. That is the attack this affordance exists to lose: a third
+ * party writing prose that renders as our security claim.
  *
  * Whose words they are, and the tool's name, are text too. They name the
  * trigger as its words, so a screen reader hears them and the dialog is named
@@ -182,14 +184,14 @@ export function TheirDescription({
   return (
     <Popover summary={summary}>
       <Stack gap="sm">
-        <Text role="meta">{who} describes this tool as:</Text>
+        <Text role="body">{who} describes this tool as:</Text>
         <Text visuallyHidden>
           This description was written by {who}, not by us, and we have not checked it.
         </Text>
-        <InsetBlock>
+        <InsetBlock label="Their words">
           <Text role="meta" wrap="lines">{description}</Text>
         </InsetBlock>
-        <Text role="meta">{`Those are their words, not ours. We haven't checked them${vouch}.`}</Text>
+        <Text role="body">{`Those are their words, not ours. We haven't checked them${vouch}.`}</Text>
       </Stack>
     </Popover>
   );
