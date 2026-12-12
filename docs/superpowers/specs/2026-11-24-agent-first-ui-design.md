@@ -227,7 +227,7 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 allowlist, images as alt text; callers hide links with a `hideLink` predicate), plus `Frame` (sandboxed iframe: an already-prepared `srcdoc` with
 auto-height, or an absolute content-origin `url`; it owns the sandbox, permissions and referrer policy and the message
 gate), `Chart` (deferred: no caller yet; chat visuals draw charts inside the sandboxed frame), `Image` (token-sized, for operator logos and
-art), `Progress`, `FilePicker` (not in the first list: three raw file inputs needed it), `CodeBlock` (untrusted code, file text and diffs as text nodes; a bounded block scrolls, never clips), and `Disclosure` (a summary button that opens onto its content; nothing from the summary becomes an attribute), and `Popover` (a summary button that opens a small dialog of words, named by its trigger; nothing from the summary becomes an attribute). They are **not** built on assistant-ui — the team rejected it (2026-09-12, TASK-405); they
+art), `Progress`, `FilePicker` (not in the first list: three raw file inputs needed it), `CodeBlock` (untrusted code, file text and diffs as text nodes; a bounded block scrolls, never clips), `Disclosure` (a summary button that opens onto its content; nothing from the summary becomes an attribute), and `Popover` (a summary button that opens a small dialog of words, named by its trigger; nothing from the summary becomes an attribute). They are **not** built on assistant-ui — the team rejected it (2026-09-12, TASK-405); they
 wrap channel-web's own frame parser and renderer. *(My call: these are generic, and canopy-apps that want chat,
 charts or embedded frames should get them for free rather than each writing a composite.)*
 
