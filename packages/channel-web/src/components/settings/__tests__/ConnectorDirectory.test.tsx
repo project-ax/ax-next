@@ -716,7 +716,7 @@ describe('ConnectorDirectory', () => {
 
       fireEvent.click(within(linearRow).getByRole('button'));
       const sheet = await screen.findByRole('dialog', { name: 'Linear' });
-      expect(within(sheet).getByRole('button', { name: 'Already in your connectors' })).toBeDisabled();
+      expect(within(sheet).getByText('Already in your connectors.')).toBeInTheDocument();
       expect(within(sheet).queryByRole('button', { name: 'Set it up' })).toBeNull();
     });
 
@@ -740,7 +740,7 @@ describe('ConnectorDirectory', () => {
       fireEvent.click(rowButton('Linear'));
       const sheet = await screen.findByRole('dialog', { name: 'Linear' });
       expect(within(sheet).getByRole('button', { name: 'Set it up' })).toBeEnabled();
-      expect(within(sheet).queryByRole('button', { name: 'Already in your connectors' })).toBeNull();
+      expect(within(sheet).queryByText('Already in your connectors.')).toBeNull();
     });
 
     it('reads each connector once, and again only when one changes', async () => {
@@ -826,7 +826,7 @@ describe('ConnectorDirectory', () => {
       fireEvent.click(rowButton('Linear'));
       const sheet = await screen.findByRole('dialog', { name: 'Linear' });
       fireEvent.click(within(sheet).getByRole('button', { name: 'Set it up' }));
-      expect(onSetUp).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(onSetUp).toHaveBeenCalledTimes(1));
       expect(onSetUp).toHaveBeenCalledWith(linear);
     });
 

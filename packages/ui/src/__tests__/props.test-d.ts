@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, FormDialog, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure, Popover } from '../index.js';
+import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, FormDialog, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, SaveBar, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure, Popover } from '../index.js';
 
 import { BasePage, FocusPage } from '../index.js';
 describe('props', () => {
@@ -790,6 +790,28 @@ describe('field props', () => {
       { ...actions, intent: undefined },
     ];
     void [fm1, fm2, fm3, fm4, fm5, fmOk, fa1, fa2, fa3, fa4, fa5, fa6, faOk];
+  });
+
+  it('SaveBar takes dirty and onDiscard, an optional onSave, busy and disabled; its words and look are fixed', () => {
+    type P = Parameters<typeof SaveBar>[0];
+    const f = () => {};
+    // <SaveBar dirty onDiscard={f} />, and <SaveBar dirty onDiscard={f} onSave={f} busy disabled />
+    const sOk: P[] = [
+      { dirty: true, onDiscard: f },
+      { dirty: true, onDiscard: f, onSave: f, busy: true, disabled: true },
+      { dirty: false, onDiscard: f, onSave: undefined, busy: undefined, disabled: undefined },
+    ];
+    // @ts-expect-error dirty is required
+    const s1: P = { onDiscard: f };
+    // @ts-expect-error onDiscard is required: a bar always offers Discard
+    const s2: P = { dirty: true };
+    // @ts-expect-error className is not a prop
+    const s3: P = { dirty: true, onDiscard: f, className: 'x' };
+    // @ts-expect-error the words are fixed: no saveLabel
+    const s4: P = { dirty: true, onDiscard: f, saveLabel: 'Save changes' };
+    // @ts-expect-error busy is a boolean
+    const s5: P = { dirty: true, onDiscard: f, busy: 'yes' };
+    void [sOk, s1, s2, s3, s4, s5];
   });
 
   it('Combobox takes no className, style or as; needs a searchLabel and an emptyText; custom may return null', () => {

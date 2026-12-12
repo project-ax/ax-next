@@ -1,4 +1,3 @@
-import { SheetRow } from '../settings/SettingsLayout';
 import { UsagePricesCard } from './UsagePricesCard';
 import { UsageOverrideEditor } from './UsageOverrideEditor';
 /**
@@ -21,8 +20,8 @@ import { UsageOverrideEditor } from './UsageOverrideEditor';
  * The page frame spaces the blocks.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { AsyncState, Button as AxButton, Card, EmptyState, Inline, List, ListRow, Notice, Section, SettingsPage, Stack, StatusBadge, type StatusTone, Text, toast } from '@project-ax/ui';
+import { MoreHorizontal } from 'lucide-react';
+import { AsyncState, Button as AxButton, Card, EmptyState, IconButton, List, ListRow, Menu, MenuItem, Notice, Section, SettingsPage, Stack, StatusBadge, type StatusTone, Text, toast } from '@project-ax/ui';
 import {
   fetchUsage,
   resumeUser,
@@ -337,43 +336,27 @@ function UsageRow({ user, limits, busy, onPause, onResume, onEditLimits }: Usage
   const note = user.suspended?.note ?? null;
 
   return (
-    <SheetRow title={label}
+    <ListRow
+      title={label}
       meta={<><span>{formatUsd(user.spendUsd)}</span> · <span>{formatCount(user.turnsLast24h)} messages</span>{subline && <> · <span>{subline}</span></>}</>}
-      {...(user.status !== 'ok' ? { trailing: <StatusBadge tone={STATUS_TONE.get(user.status) ?? 'neutral'} dot>{statusLabel(user.status)}</StatusBadge> } : {})}>
-      {(close) => <>
-      <Text role="meta">{`${formatCount(user.turnsLastHour)} messages in the last hour`}</Text>
-      {share !== null && <Text role="meta">{share}</Text>}
-      {paused && note && <p className="break-words text-sm">{note}</p>}
-        <Inline gap="sm" justify="end">
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={`Edit limits for ${label}`}
-            onClick={() => { close(); onEditLimits(); }}
-          >
-            Edit limits
-          </Button>
-          {paused ? (
-            <AxButton
-              size="sm"
-              busy={busy}
-              aria-label={`Resume agents for ${label}`}
-              onClick={async () => { await onResume(); close(); }}
-            >
-              Resume
-            </AxButton>
-          ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              aria-label={`Pause agents for ${label}`}
-              onClick={() => { close(); onPause(); }}
-            >
-              Pause agents
-            </Button>
-          )}
-        </Inline>
+      expandable={{
+        content: (
+          <Stack gap="xs">
+            <Text role="meta">{`${formatCount(user.turnsLastHour)} messages in the last hour`}</Text>
+            {share !== null && <Text role="meta">{share}</Text>}
+            {paused && note && <Text wrap="words">{note}</Text>}
+          </Stack>
+        ),
+      }}
+      trailing={<>
+        {user.status !== 'ok' && <StatusBadge tone={STATUS_TONE.get(user.status) ?? 'neutral'} dot>{statusLabel(user.status)}</StatusBadge>}
+        <Menu trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${label}`} intent="quiet" busy={busy} />}>
+          <MenuItem onSelect={onEditLimits}>Edit limits</MenuItem>
+          {paused
+            ? <MenuItem onSelect={() => void onResume()}>Resume agents</MenuItem>
+            : <MenuItem onSelect={onPause}>Pause agents</MenuItem>}
+        </Menu>
       </>}
-    </SheetRow>
+    />
   );
 }

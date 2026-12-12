@@ -46,9 +46,12 @@ import { UserProvider } from '../lib/user-context';
 import type { AuthUser } from '../lib/auth';
 import { PROD_TOOL_CATALOG } from '../lib/__tests__/agent-tool-catalog.fixture';
 
-function openAgentDetails(index = 0) {
-  const row = within(screen.getByRole('list', { name: 'Agents' })).getAllByRole('button')[index]!;
-  fireEvent.click(row);
+/** Open the nth agent's actions menu and pick an item; the item's action runs a tick after the menu closes. */
+async function chooseAgentAction(item: 'Edit' | 'Delete', index = 0) {
+  const trigger = within(screen.getByRole('list', { name: 'Agents' })).getAllByRole('button', { name: /^Actions for / })[index]!;
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 }
 
 const fetchMock = vi.fn();
@@ -466,8 +469,7 @@ describe('AdminSettings — agents tab', () => {
 
     render(<AgentForm isAdmin />);
     await waitFor(() => screen.getByText('team-bot'));
-    openAgentDetails();
-    fireEvent.click(screen.getByRole('button', { name: /^edit$/i }));
+    await chooseAgentAction('Edit');
     await screen.findByRole('heading', { name: 'Edit team-bot' });
     await waitFor(() =>
       expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe(
@@ -522,8 +524,7 @@ describe('AdminSettings — agents tab', () => {
     await waitFor(() => screen.getByText('probe'));
     // Before the camelCase fix this threw "Cannot read properties of
     // undefined (reading 'join')" inside formFromAgent.
-    openAgentDetails();
-    fireEvent.click(screen.getByRole('button', { name: /^edit$/i }));
+    await chooseAgentAction('Edit');
     const nameInput = await screen.findByLabelText(/name/i) as HTMLInputElement;
     expect(nameInput.value).toBe('probe');
     expect(await screen.findByRole('checkbox', { name: 'Bash' })).toBeChecked();
@@ -542,8 +543,7 @@ describe('AdminSettings — agents tab', () => {
     const confirmSpy = vi.spyOn(window, 'confirm');
     render(<AgentForm isAdmin />);
     await waitFor(() => screen.getByText('probe'));
-    openAgentDetails();
-    fireEvent.click(screen.getByRole('button', { name: /^delete$/i }));
+    await chooseAgentAction('Delete');
 
     // A styled dialog gates the delete — no OS confirm.
     const dialog = await screen.findByRole('dialog');

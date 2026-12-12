@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
+import { toast } from '@project-ax/ui';
 import { SkillAttachmentsSection } from '../SkillAttachmentsSection';
 import type { SkillSummary } from '@ax/skills';
 
@@ -42,6 +43,17 @@ const SLACK_SKILL: SkillSummary = {
 };
 
 const AGENT_ID = 'agent-123';
+
+/** Open the picker and pick `id` (waits for the skill list, which fills the picker). */
+async function attach(id: string) {
+  fireEvent.click(await screen.findByRole('button', { name: 'Attach skill' }));
+  fireEvent.click(screen.getByRole('combobox', { name: 'Skill to attach' }));
+  const listbox = await screen.findByRole('listbox');
+  fireEvent.click(within(listbox).getByRole('option', { name: id }));
+}
+
+/** Two timeouts, as `afterDialogCloses` waits: lets a queued focus restore land. */
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
 
 // Minimal fetch stub that satisfies CredentialSlotRow's adminCredentials.list() call
 const credentialsFetchStub = vi.fn().mockResolvedValue(
@@ -178,13 +190,13 @@ describe('SkillAttachmentsSection', () => {
     expect(screen.queryByRole('button', { name: 'Detach github-api' })).toBeNull();
     expect(screen.queryByRole('combobox', { name: 'Skill to attach' })).toBeNull();
     // Saving sends exactly the picked skill.
-    fireEvent.click(screen.getByRole('button', { name: /save attachments/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(mockPatch).toHaveBeenCalledWith(AGENT_ID, [{ skillId: 'slack-notify', credentialBindings: {} }]),
     );
   });
 
-  it('TASK-100: clicking Save attachments calls patchAgentSkillAttachments with EMPTY bindings', async () => {
+  it('TASK-100: Save calls patchAgentSkillAttachments with EMPTY bindings', async () => {
     const onSaved = vi.fn();
     render(
       <SkillAttachmentsSection
@@ -192,6 +204,7 @@ describe('SkillAttachmentsSection', () => {
         agentId={AGENT_ID}
         initialAttachments={[
           { skillId: 'github-api', credentialBindings: {} },
+          { skillId: 'slack-notify', credentialBindings: {} },
         ]}
         onSaved={onSaved}
       />,
@@ -200,8 +213,8 @@ describe('SkillAttachmentsSection', () => {
     await waitFor(() => {
       expect(screen.getByText('GitHub API')).toBeTruthy();
     });
-
-    fireEvent.click(screen.getByRole('button', { name: /save attachments/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Detach slack-notify' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
       // A skill declares no credential slots → the attachment carries no bindings.
@@ -222,7 +235,8 @@ describe('SkillAttachmentsSection', () => {
     await waitFor(() => expect(screen.queryByText('skills-list-down')).toBeNull());
     expect(mockListSkills).toHaveBeenCalledTimes(2);
     mockPatch.mockRejectedValueOnce(new Error('foreign key violation'));
-    fireEvent.click(screen.getByRole('button', { name: /save attachments/i }));
+    await attach('github-api');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('foreign key violation');
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
@@ -242,7 +256,8 @@ describe('SkillAttachmentsSection', () => {
       expect(screen.getByText(/No skills attached\./)).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /save attachments/i }));
+    await attach('github-api');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
       expect(screen.getByText('foreign key violation')).toBeTruthy();
@@ -263,12 +278,16 @@ describe('SkillAttachmentsSection', () => {
         isAdmin
         agentId={AGENT_ID}
         // Attached, but absent from the catalog the component just fetched.
-        initialAttachments={[{ skillId: 'ghost-skill', credentialBindings: {} }]}
+        initialAttachments={[
+          { skillId: 'ghost-skill', credentialBindings: {} },
+          { skillId: 'github-api', credentialBindings: {} },
+        ]}
         onSaved={vi.fn()}
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /save attachments/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Detach github-api' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() =>
       expect(screen.getByText(/Remove it from the list and try again/i)).toBeTruthy(),
@@ -350,5 +369,93 @@ describe('SkillAttachmentsSection list', () => {
     const row = within(list).getByRole('listitem');
     expect(row).toHaveTextContent('GitHub API');
     expect(within(row).getByRole('button', { name: 'Detach github-api' })).toBeInTheDocument();
+  });
+});
+
+describe('SkillAttachmentsSection save bar and focus', () => {
+  let showToast: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    toast.dismissAll();
+    showToast = vi.spyOn(toast, 'show');
+  });
+
+  const github = { skillId: 'github-api', credentialBindings: {} };
+  const slack = { skillId: 'slack-notify', credentialBindings: {} };
+
+  it('the skills heading is "Skills"', () => {
+    render(<SkillAttachmentsSection isAdmin agentId={AGENT_ID} initialAttachments={[]} />);
+    expect(screen.getByRole('heading', { name: 'Skills' })).toBeInTheDocument();
+  });
+
+  it('no save bar until the list changes; Discard puts the saved list back', async () => {
+    render(<SkillAttachmentsSection isAdmin agentId={AGENT_ID} initialAttachments={[github]} />);
+    await screen.findByText('GitHub API');
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save attachments' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Detach github-api' }));
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Detach github-api' })).toBeInTheDocument();
+  });
+
+  it('Save sends the list, toasts "Skills saved", calls onSaved, and the bar goes', async () => {
+    const onSaved = vi.fn();
+    render(<SkillAttachmentsSection isAdmin agentId={AGENT_ID} initialAttachments={[github]} onSaved={onSaved} />);
+    await screen.findByText('GitHub API');
+    await attach('slack-notify');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith([github, slack]));
+    expect(mockPatch).toHaveBeenCalledWith(AGENT_ID, [github, slack]);
+    expect(showToast).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Skills saved' }));
+    await waitFor(() => expect(screen.queryByText('Unsaved changes')).toBeNull());
+  });
+
+  it('a failed save keeps the bar and the list and shows the error; Discard clears it', async () => {
+    mockPatch.mockRejectedValueOnce(new Error('nope-server'));
+    render(<SkillAttachmentsSection isAdmin agentId={AGENT_ID} initialAttachments={[github]} />);
+    await screen.findByText('GitHub API');
+    await attach('slack-notify');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('nope-server');
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Detach slack-notify' })).toBeInTheDocument();
+    expect(showToast).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByText('nope-server')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Detach slack-notify' })).toBeNull();
+  });
+
+  it('after picking a skill, focus is on "Attach skill", or on the new row\'s Detach when nothing is left to attach', async () => {
+    render(<SkillAttachmentsSection isAdmin agentId={AGENT_ID} initialAttachments={[]} />);
+    await attach('github-api');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Attach skill' })).toHaveFocus());
+    await attach('slack-notify');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Detach slack-notify' })).toHaveFocus());
+    expect(screen.queryByRole('button', { name: 'Attach skill' })).toBeNull();
+  });
+
+  it('Cancel in the picker puts focus back on "Attach skill"', async () => {
+    render(<SkillAttachmentsSection isAdmin agentId={AGENT_ID} initialAttachments={[]} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Attach skill' }));
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    cancel.focus();
+    fireEvent.click(cancel);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Attach skill' })).toHaveFocus());
+  });
+
+  it('after Detach, focus is on the next row\'s Detach, else the previous row\'s, else "Attach skill"', async () => {
+    const third = { skillId: 'zeta-skill', credentialBindings: {} };
+    mockListSkills.mockResolvedValue([GITHUB_SKILL, SLACK_SKILL, { ...SLACK_SKILL, id: 'zeta-skill' }]);
+    render(<SkillAttachmentsSection isAdmin agentId={AGENT_ID} initialAttachments={[github, slack, third]} />);
+    await screen.findByText('GitHub API');
+    const detach = (id: string) => screen.getByRole('button', { name: `Detach ${id}` });
+    fireEvent.click(detach('slack-notify'));
+    await waitFor(() => expect(detach('zeta-skill')).toHaveFocus());
+    fireEvent.click(detach('zeta-skill'));
+    await waitFor(() => expect(detach('github-api')).toHaveFocus());
+    fireEvent.click(detach('github-api'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Attach skill' })).toHaveFocus());
+    await settle();
   });
 });

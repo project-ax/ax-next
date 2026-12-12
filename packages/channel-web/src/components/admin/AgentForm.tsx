@@ -47,8 +47,7 @@ import type { ToolCatalogState } from '@/lib/agent-tool-areas';
 import { SkillAttachmentsSection } from './SkillAttachmentsSection';
 import { AuthoredSkillsSection } from './AuthoredSkillsSection';
 import { AgentToolPicker } from './AgentToolPicker';
-import { Button } from '@/components/ui/button';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, MoreHorizontal } from 'lucide-react';
 import {
   Button as AxButton,
   Card,
@@ -56,8 +55,12 @@ import {
   EmptyState,
   Form,
   FormActions,
+  IconButton,
   List,
   ListPage,
+  ListRow,
+  Menu,
+  MenuItem,
   Notice,
   RadioGroup,
   Section,
@@ -68,7 +71,6 @@ import {
   TextField,
 } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
-import { SheetRow } from '../settings/SettingsLayout';
 import { useAdminPage } from './admin-page';
 
 type FormState = {
@@ -179,6 +181,7 @@ export function AgentForm({ isAdmin }: { isAdmin: boolean }) {
   const page = useAdminPage('agents');
   // The list's primary action: where focus parks after a delete.
   const newRef = useRef<HTMLButtonElement>(null);
+  const [pendingDelete, setPendingDelete] = useState<AdminAgent | null>(null);
   const [agents, setAgents] = useState<AdminAgent[]>([]);
   // `null` = not yet loaded (radio disabled), `[]` = loaded but empty.
   // Distinguishing the two prevents writing an empty `teamId` if the
@@ -519,37 +522,41 @@ if (base.model !== editing.model) patch.model = base.model;
         ) : (
           <List label="Agents">
             {agents.map((a) => (
-              <SheetRow key={a.id} title={a.displayName} meta={agentCaption(a, teams, models)}>
-                <div className="flex items-center justify-end gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => startEdit(a)}
-                  >
-                    edit
-                  </Button>
-                  {/* TASK-718: say what goes with the agent. Every item named here
-                      is really deleted (conversations and their attachments, the
-                      agent's saved files, its routines) -- do not add a claim
-                      without the code behind it, and do not promise anything is
-                      kept. Data loss, so plain and direct: no jokes. */}
-                  <ConfirmAction
-                    trigger={{ label: 'delete', intent: 'quiet', size: 'sm' }}
-                    title="Delete agent?"
-                    description={`Delete ${a.displayName}? We will delete its conversations, the files in them, the files it saved and its routines along with it. This cannot be undone.`}
-                    confirmLabel="Delete agent"
-                    errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
-                    onConfirm={async () => {
-                      await deleteAgent(a.id);
-                      await refresh();
-                      // The row that opened this is gone; park focus on the list's primary action.
-                      focusAfterRemoval(() => newRef.current);
-                    }}
-                  />
-                </div>
-              </SheetRow>
+              <ListRow
+                key={a.id}
+                title={a.displayName}
+                meta={agentCaption(a, teams, models)}
+                trailing={
+                  <Menu trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${a.displayName}`} intent="quiet" />}>
+                    <MenuItem onSelect={() => startEdit(a)}>Edit</MenuItem>
+                    <MenuItem tone="danger" onSelect={() => setPendingDelete(a)}>Delete</MenuItem>
+                  </Menu>
+                }
+              />
             ))}
           </List>
+        )}
+        {/* TASK-718: say what goes with the agent. Every item named here
+            is really deleted (conversations and their attachments, the
+            agent's saved files, its routines) -- do not add a claim
+            without the code behind it, and do not promise anything is
+            kept. Data loss, so plain and direct: no jokes. Mounted per opening, so each
+            open starts from a fresh dialog. */}
+        {pendingDelete !== null && (
+          <ConfirmAction
+            open
+            onOpenChange={(open) => { if (!open) setPendingDelete(null); }}
+            title="Delete agent?"
+            description={`Delete ${pendingDelete.displayName}? We will delete its conversations, the files in them, the files it saved and its routines along with it. This cannot be undone.`}
+            confirmLabel="Delete agent"
+            errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
+            onConfirm={async () => {
+              await deleteAgent(pendingDelete.id);
+              await refresh();
+              // The row that opened this is gone; park focus on the list's primary action.
+              focusAfterRemoval(() => newRef.current);
+            }}
+          />
         )}
       </ListPage>
     );
@@ -716,23 +723,21 @@ if (base.model !== editing.model) patch.model = base.model;
         {/* Skill attachments — only available when editing an existing agent.
             New agents get their skill-attachment section after first save. */}
         {editing !== 'new' && (
-          <Card>
-            <SkillAttachmentsSection
-              agentId={editing.id}
-              initialAttachments={editing.skillAttachments ?? []}
-              isAdmin={isAdmin}
-              onSaved={(next) => {
-                // Functional updater + identity guard: if the user has
-                // navigated to a different agent (or to 'new') by the time
-                // the save resolves, don't reopen the stale edit view.
-                setEditing((current) => {
-                  if (current === 'new' || current === null) return current;
-                  if (current.id !== editing.id) return current;
-                  return { ...current, skillAttachments: next };
-                });
-              }}
-            />
-          </Card>
+          <SkillAttachmentsSection
+            agentId={editing.id}
+            initialAttachments={editing.skillAttachments ?? []}
+            isAdmin={isAdmin}
+            onSaved={(next) => {
+              // Functional updater + identity guard: if the user has
+              // navigated to a different agent (or to 'new') by the time
+              // the save resolves, don't reopen the stale edit view.
+              setEditing((current) => {
+                if (current === 'new' || current === null) return current;
+                if (current.id !== editing.id) return current;
+                return { ...current, skillAttachments: next };
+              });
+            }}
+          />
         )}
 
         {/* Authored skills — the agent's model-proposed skill DRAFTS + approval.

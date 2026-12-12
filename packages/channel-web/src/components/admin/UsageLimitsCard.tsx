@@ -3,8 +3,8 @@
  *
  * The form mirrors the server's bounds so a typo gets a sentence at the field
  * rather than a refusal after the fact; the server re-checks and is the
- * authority (`USAGE_LIMIT_BOUNDS`). Save stays off until there is a valid
- * change to save, so the button is never a question.
+ * authority (`USAGE_LIMIT_BOUNDS`). The save bar shows once a value differs
+ * from what is saved (or is invalid); Save stays off until the change is valid.
  *
  * `limits === null` means "still loading": the card keeps its place and shows
  * skeletons, so the page does not jump when the numbers arrive.
@@ -14,10 +14,10 @@ import {
   AsyncState,
   Card,
   Form,
-  FormActions,
   List,
   ListRow,
   Notice,
+  SaveBar,
   Section,
   Stack,
   TextField,
@@ -99,6 +99,10 @@ export function UsageLimitsCard({ limits, onSaved }: UsageLimitsCardProps) {
       turns !== limits.turnsPerHour ||
       fleet !== limits.fleetDailySpendUsd ||
       assumed !== limits.assumedTurnCostUsd);
+
+  // Dirty: differs from what is saved, or is invalid (so the person sees why Save is off).
+  const dirty =
+    draft !== null && (changed || daily === null || turns === null || !fleetValid || !assumedValid);
 
   const edit = (patch: Partial<Draft>) => {
     if (limits === null) return;
@@ -218,20 +222,17 @@ export function UsageLimitsCard({ limits, onSaved }: UsageLimitsCardProps) {
                 <Notice tone="danger">{saveError}</Notice>
               )}
             </Stack>
-            {(draft !== null || saving || saveError !== null) && (
-              // Cancel is disabled while a save is in flight (FormActions does that), as it always has been.
-              <FormActions
-                submitLabel="Save limits"
-                busy={saving}
-                disabled={!changed}
-                onCancel={() => {
-                  setDraft(null);
-                  setSaveError(null);
-                }}
-              />
-            )}
           </Stack>
         </Card>
+        <SaveBar
+          dirty={dirty}
+          busy={saving}
+          disabled={!changed}
+          onDiscard={() => {
+            setDraft(null);
+            setSaveError(null);
+          }}
+        />
       </Section>
     </Form>
   );

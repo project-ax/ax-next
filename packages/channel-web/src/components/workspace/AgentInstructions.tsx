@@ -20,7 +20,7 @@
  * actually true, and the retry appears only where retrying can work.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Button, Inline, Notice, Text, TextArea } from '@project-ax/ui';
+import { Notice, SaveBar, Stack, TextArea, toast } from '@project-ax/ui';
 import { userFacingMessage } from '@/lib/http';
 import type { AgentMemoryRead } from '@/lib/workspace-api';
 
@@ -157,14 +157,14 @@ export function RulesEditor({
   onSave?: (body: string) => Promise<string>;
 }) {
   const [text, setText] = useState(initial);
-  const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /*
     The last text we know the SERVER holds — seeded from the first read, then
     replaced by whatever a successful save reports back. Two things read it:
 
       - the re-read effect below, to tell an unsaved edit from a stale render;
-      - `dirty`, so the Save button and the "Saved." line agree with storage
+      - `dirty`, so the save bar agrees with storage
         rather than with the exact keystrokes. The writer normalizes trailing
         whitespace, so comparing against what we SENT would leave the editor
         permanently one newline away from clean.
@@ -188,26 +188,27 @@ export function RulesEditor({
 
   async function save(): Promise<void> {
     if (onSave === undefined) return;
-    setState('saving');
+    setSaving(true);
     setError(null);
     try {
       // Adopt what the server says it stored, not what we sent.
       const saved = await onSave(text);
       stored.current = saved;
       setText(saved);
-      setState('saved');
+      toast.show({ title: 'Instructions saved' });
     } catch (err) {
       // Say so. A Save that failed quietly is how a hand-written rule goes
       // missing, which is the failure this whole tier exists to prevent.
-      setState('idle');
       // Was `err.message`, i.e. `workspace /agents/…/memory → 401` glued into
       // the middle of an authored sentence (TASK-288).
       setError(`${SAVE_FAILED_LEAD} ${userFacingMessage(err, 'agent-memory')}`);
+    } finally {
+      setSaving(false);
     }
   }
 
   return (
-    <section className="flex flex-col gap-2.5">
+    <Stack gap="sm">
       {/*
         No heading or helper line of its own: the settings page heads this
         section ("Instructions") and says what the box is for, once.
@@ -219,33 +220,23 @@ export function RulesEditor({
         rows={8}
         value={text}
         placeholder={RULES_PLACEHOLDER}
-        disabled={onSave === undefined || state === 'saving'}
-        onChange={(value) => {
-          setText(value);
-          setState('idle');
-        }}
+        disabled={onSave === undefined || saving}
+        onChange={setText}
       />
 
       {error !== null && <Notice tone="danger">{error}</Notice>}
 
-      <Inline gap="md">
-        <Button
-          intent="primary"
-          size="sm"
-          busy={state === 'saving'}
-          disabled={onSave === undefined || !dirty}
-          onClick={() => void save()}
-        >
-          Save
-        </Button>
-        <Text role="meta" inline>
-          {state === 'saved' && !dirty
-            ? 'Saved.'
-            : dirty
-              ? 'Unsaved changes.'
-              : ''}
-        </Text>
-      </Inline>
-    </section>
+      {onSave !== undefined && (
+        <SaveBar
+          dirty={dirty}
+          busy={saving}
+          onSave={() => void save()}
+          onDiscard={() => {
+            setText(stored.current);
+            setError(null);
+          }}
+        />
+      )}
+    </Stack>
   );
 }

@@ -10,11 +10,8 @@
  * GB. The body mounts only while the section is open, so a closed section
  * costs no request.
  */
-import { useEffect, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
-import { AsyncState, Inline, Notice, Section, Stack, Text, TextField } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { useEffect, useRef, useState } from 'react';
+import { AsyncState, Disclosure, Notice, SaveBar, Section, Stack, Text, TextField, toast } from '@project-ax/ui';
 import { getAdminAgent, patchAgent, type RunnerSize } from '@/lib/admin';
 
 type Key = 'turn' | 'idle' | 'cpu' | 'mem';
@@ -59,33 +56,25 @@ function size(raw: string, per: number, what: string): Parsed<{ request: number;
 
 export function AgentAdvancedLimits({ agentId, agentName }: { agentId: string; agentName: string }) {
   return (
-    <Collapsible className="mt-8 border-t border-border pt-4">
-      <CollapsibleTrigger asChild>
-        <Button variant="ghost" size="sm" className="group -ml-2 gap-1.5 px-2">
-          <ChevronRight
-            data-icon="inline-start"
-            aria-hidden="true"
-            className="transition-transform group-data-[state=open]:rotate-90"
-          />
-          Advanced
-        </Button>
-      </CollapsibleTrigger>
-      <CollapsibleContent className="pt-3">
-        <Limits agentId={agentId} agentName={agentName} />
-      </CollapsibleContent>
-    </Collapsible>
+    <Disclosure summary="Advanced">
+      <Limits agentId={agentId} agentName={agentName} />
+    </Disclosure>
   );
 }
 
 function Limits({ agentId, agentName }: { agentId: string; agentName: string }) {
   const [form, setForm] = useState<Form | null>(null);
+  // What the boxes held when they were last loaded or saved: what Discard puts back, and what "typed back" compares to.
+  const [baseline, setBaseline] = useState<Form | null>(null);
   const [stored, setStored] = useState<RunnerSize | null>(null);
   const [dirty, setDirty] = useState<ReadonlySet<Key>>(new Set());
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  // The boxes as they are right now, for the save's tail: an await has gone by since `save` closed over `form`.
+  const latest = useRef<Form | null>(null);
+  latest.current = form;
 
   useEffect(() => {
     let live = true;
@@ -94,6 +83,7 @@ function Limits({ agentId, agentName }: { agentId: string; agentName: string }) 
       (a) => {
         if (!live) return;
         setForm(toForm(a));
+        setBaseline(toForm(a));
         setStored(a.runnerSize ?? null);
       },
       () => live && setLoadFailed(true),
@@ -113,19 +103,17 @@ function Limits({ agentId, agentName }: { agentId: string; agentName: string }) 
       />
     );
   }
-  if (form === null) return <AsyncState status="loading" skeleton="lines" loadingLabel="Loading limits" />;
+  if (form === null || baseline === null) return <AsyncState status="loading" skeleton="lines" loadingLabel="Loading limits" />;
 
   const set = (k: Key) => (value: string) => {
-    setSaved(false);
-    setDirty(new Set(dirty).add(k));
-    setForm({ ...form, [k]: value });
+    setDirty((d) => new Set(d).add(k));
+    setForm((f) => (f === null ? f : { ...f, [k]: value }));
   };
 
   // Only what the person edited goes out, so an untouched value can't move
   // (1000 MiB shows as 0.98 GB) and edits made elsewhere aren't overwritten.
   const save = async () => {
     setError(null);
-    setSaved(false);
     if (dirty.size === 0) return;
     const patch: { turnLimitMinutes?: number | null; idleMinutes?: number | null; runnerSize?: RunnerSize | null } = {};
     if (dirty.has('turn')) {
@@ -159,8 +147,11 @@ function Limits({ agentId, agentName }: { agentId: string; agentName: string }) 
     try {
       await patchAgent(agentId, patch);
       if (patch.runnerSize !== undefined) setStored(patch.runnerSize);
-      setDirty(new Set());
-      setSaved(true);
+      const sent = form;
+      setBaseline(sent);
+      // Something typed while the save ran still differs from what was sent: keep it dirty so the bar stays up.
+      setDirty((d) => new Set([...d].filter((k) => latest.current !== null && latest.current[k] !== sent[k])));
+      toast.show({ title: 'Advanced settings saved' });
     } catch {
       setError("We couldn't save that. Check that you can edit this agent, then try again.");
     } finally {
@@ -201,12 +192,16 @@ function Limits({ agentId, agentName }: { agentId: string; agentName: string }) 
         </Stack>
       </Section>
       {error !== null && <Notice tone="danger">{error}</Notice>}
-      <Inline gap="md">
-        <Button type="button" onClick={() => void save()} disabled={busy}>
-          Save
-        </Button>
-        {saved && <span role="status" className="text-[12.5px] text-muted-foreground">Saved.</span>}
-      </Inline>
+      <SaveBar
+        dirty={[...dirty].some((k) => form[k] !== baseline[k])}
+        busy={busy}
+        onSave={() => void save()}
+        onDiscard={() => {
+          setForm(baseline);
+          setDirty(new Set());
+          setError(null);
+        }}
+      />
     </Stack>
   );
 }

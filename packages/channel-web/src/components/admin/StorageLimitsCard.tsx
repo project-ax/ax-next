@@ -4,8 +4,8 @@
  *
  * The form mirrors the server's bounds so a typo gets a sentence at the field
  * rather than a refusal after the fact; the server re-checks and is the
- * authority (`STORAGE_LIMIT_BOUNDS`). Save stays off until there is a valid
- * change to save, so the button is never a question.
+ * authority (`STORAGE_LIMIT_BOUNDS`). The save bar shows once a value differs
+ * from what is saved (or is invalid); Save stays off until the change is valid.
  *
  * `limits === null` means "still loading": the card keeps its place and shows
  * skeletons, so the page does not jump when the numbers arrive.
@@ -22,7 +22,7 @@ import {
   failureMessage,
   formatMb,
 } from '@/lib/storage-copy';
-import { AsyncState, Card, Form, FormActions, Notice, Section, Stack, Text, TextField, toast } from '@project-ax/ui';
+import { AsyncState, Card, Form, Notice, SaveBar, Section, Stack, Text, TextField, toast } from '@project-ax/ui';
 
 const LIMIT = STORAGE_LIMIT_BOUNDS.limitMb;
 const WARN = STORAGE_LIMIT_BOUNDS.warnPercent;
@@ -71,6 +71,9 @@ export function StorageLimitsCard({ limits, onSaved }: StorageLimitsCardProps) {
     limit !== null &&
     warn !== null &&
     (limit !== limits.limitMb || warn !== limits.warnPercent);
+
+  // Dirty: differs from what is saved, or is invalid (so the person sees why Save is off).
+  const dirty = draft !== null && (changed || limit === null || warn === null);
 
   const edit = (patch: Partial<Draft>) => {
     if (limits === null) return;
@@ -159,9 +162,17 @@ export function StorageLimitsCard({ limits, onSaved }: StorageLimitsCardProps) {
                 <Notice tone="danger">{saveError}</Notice>
               )}
             </Stack>
-            <FormActions submitLabel="Save limits" busy={saving} disabled={!changed} />
           </Stack>
         </Card>
+        <SaveBar
+          dirty={dirty}
+          busy={saving}
+          disabled={!changed}
+          onDiscard={() => {
+            setDraft(null);
+            setSaveError(null);
+          }}
+        />
       </Section>
     </Form>
   );

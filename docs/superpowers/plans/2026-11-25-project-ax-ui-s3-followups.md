@@ -167,13 +167,13 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **The preset's `system-*` colours have no guard.** `system-canvas`, `system-text`, `system-highlight` and `system-highlight-text` are meant only under `forced-colors:`. A test that fails on an unprefixed `ax-*-system-*` class in `packages/ui/src` would enforce it.
 - **cmdk's `aria-activedescendant` on open.** Check that the highlighted option is announced when the `Combobox` opens.
 - **`ModelConfigTab`'s raw ref for a catalog-but-disabled model.** Check where focus-the-first-invalid lands.
-- **Focus falls to `<body>` after attaching a skill.**
+- **CLOSED in S6b-2:** **Focus falls to `<body>` after attaching a skill.** Picking a skill, or Cancel, lands on "Attach skill", or on the new row's Detach when nothing is left to attach; Detach lands on the next row.
 - **`RoutinesList`'s On/Off word isn't a click target** for its switch.
 - **`RemoteMcp`'s key header is announced twice** by a screen reader.
 - **CLOSED in S6b-1:** **`BotTokenReplaceDialog`'s footer at 390px** is side by side now (walk row 37); decide how it stacks (S6b). Its footer is `FormActions` inside `FormDialog`.
 - **A saved cron value vs ArrowDown on Windows and Linux.** A native select fires `change` on arrow keys there; the interval select wasn't walked on those platforms.
-- **`SkillsAppStore`'s Delete has no busy-state test.**
-- **`ConnectorsTab`'s `Switch` doesn't use `busy`** while its change is out.
+- **CLOSED in S6b-2:** **`SkillsAppStore`'s Delete has no busy-state test.** Pinned by `SkillsAppStore.test.tsx`.
+- **CLOSED in S6b-2:** **`ConnectorsTab`'s `Switch` doesn't use `busy`** while its change is out. The abilities switches use `busy`, and so do the sign-in method, self-improvement, default routine and routine switches.
 - **`RadioGroup`'s blank option-label guard runs only in the `list` appearance**, not `segmented`.
 
 ## S7 follow-ups
@@ -272,8 +272,8 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 
 ## S6b-1 follow-ups
 
-- **FormDialog trigger mode has no product caller yet.**
-- **The workspace `ConnectorsTab` view dialog is still on the shadcn `Dialog`.** It waited for S7b-5, which shipped (#1318) without moving it; it is a view-only `FormDialog` now (S6b-2, or its own small PR).
+- **CLOSED in S6b-2:** **FormDialog trigger mode has no product caller yet.** Its first caller is the workspace ConnectorsTab's "See everything it can do".
+- **CLOSED in S6b-2:** **The workspace `ConnectorsTab` view dialog is still on the shadcn `Dialog`.** It waited for S7b-5, which shipped (#1318) without moving it; it is a view-only `FormDialog` now (S6b-2, or its own small PR). A view-only `FormDialog` ("Done").
 - **`ShareConfirmDialog` waits for S6b-3.**
 - **The bundle diff is 680px wide (was 896px).** If the walk finds it cramped, a fourth size on `width.wide` is the token.
 - **"Go back" (save impact) and "Keep address" (webhook) are now "Cancel".** No dialog has an X button; Escape, overlay, Cancel and Done close.
@@ -298,3 +298,19 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **Pre-existing in both builds (walk):** the rail's trust-sentence row overflows with a 60-char unbroken `who`, and memory rows put their text in an `aria-label` (`LearnedInChat.tsx`, `MemoryUsedChip.tsx`).
 - **"N earlier" (TaskUpdates, Run history) now resets to closed if its list empties and refills** (the state lives inside `Disclosure`). Harmless.
 - **Walk result:** 29 rows: 14 same, 9 look-only, 2 better, 3 deliberate, 1 lost at `2f240db0d` (the vendor description as full-colour body text), fixed in two review rounds. Round 1 (`c2599b2db`) made their words quieter (muted meta), but that was the type our two lines around them already had, so nothing in the type set them apart. Round 2 (`c5ab5f959`) made our two lines louder (body) and put their words in a region named "Their words". In dark the inset still draws no box (TASK-1327). The report is kept locally, not committed. Better: a short-viewport popover now fits and scrolls; a 120-char provider name wraps instead of clipping. Not exercised: inline-closed LearnedInChat (the app mounts it as a panel; unit-tested), axe, real devices.
+
+## S6b-2 follow-ups
+
+- **AgentView's rail Sheet** is the last shadcn `sheet` importer. S6b-4's sheet ban needs a package home for it.
+- **There is no unsaved-changes guard yet.** Leaving a settings page, or switching AgentSettings sections, with a draft drops it without asking; only ModelsTab has `beforeunload`. S6b-3's guard should cover every `SaveBar` page.
+- **On the global Skills page,** Installed rows don't offer "Edit workspace skill" to an admin; the agent page does. Parity was kept in S6b-2.
+- **Usage limits are edited inside inline expands,** and so is Branding's Dark logo. Rule 4 says an expand is for reading. Both are pre-existing.
+- **"Advanced" is a `Disclosure` summary,** 18px tall on desktop (TASK-1328).
+- **Walk findings:** any "lost" or "look-only" findings go here once the walk runs.
+- **Per-section save bars can scroll out of view.** Storage limits, Usage limits, Agent Instructions, Advanced limits and the agent's Skills section each save on their own, so each bar sits inside its section. On a long page, that bar can scroll off-screen while its draft is unsaved. Consider one page-level bar, or an indicator.
+- **Security.** Turning off the last sign-in method is blocked only in the browser. If a switch-off lands on the server but its response is lost (for example, a proxy timeout), the page still shows that method on. Switching off the other method then goes through with no "Turn off the only way to sign in?". The server (auth-better) has no last-method guard. Add one there: refuse to disable or remove the last enabled method.
+- **Removing the last enabled sign-in method** asks only "Remove provider?". It never warns that it is the only way to sign in. This predates S6b-2.
+- **A sign-in method's Client ID** is now on its row and clamps to two lines. A long Google client ID can be cut visually on a phone. The full text stays available to screen readers. Check it in the walk.
+- **"Remove from this agent"** on a skill row leaves focus on the page body. This predates S6b-2.
+- **On Storage limits, collapsing a row with an unsaved draft** may drop the draft. This predates S6b-2.
+- **The Advanced limit fields** stay editable while their save runs, by choice. A value typed during the save keeps the bar up (it is compared with what was sent), so nothing is dropped. Disabling the fields would also drop focus mid-typing.

@@ -7,7 +7,7 @@
  * chat (resolved at chat time on the server, never rewritten).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AsyncState, Button as AxButton, Fieldset, Notice, SettingsPage, Stack, Tabs } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, Fieldset, Notice, SaveBar, SettingsPage, Stack, Tabs } from '@project-ax/ui';
 import {
   fetchCatalog,
   fetchImpact,
@@ -240,20 +240,17 @@ export function ModelsTab({ onOpenKeys }: { onOpenKeys?: () => void }) {
           </Notice>
         )}
 
-        {dirty && <div className="sticky bottom-0 -mx-1 flex flex-wrap items-center justify-end gap-3 border-t border-border bg-background px-1 py-3">
-          {dirty && <span className="mr-auto text-sm text-muted-foreground">Unsaved changes</span>}
-          <AxButton disabled={!dirty || saving || checking || confirm !== null} onClick={() => setDraft(draftOf(load.policy))}>
-            Cancel
-          </AxButton>
-          <AxButton
-            intent="primary"
-            busy={saving || checking}
-            disabled={!dirty || current.allowed.length === 0}
-            onClick={() => void onSave()}
-          >
-            Save changes
-          </AxButton>
-        </div>}
+        <SaveBar
+          dirty={dirty}
+          onSave={() => void onSave()}
+          busy={saving || checking}
+          disabled={current.allowed.length === 0}
+          onDiscard={() => {
+            setDraft(draftOf(load.policy));
+            // A failed save's message is about the draft just thrown away. A stale-version one is about the page's data, which Discard doesn't refresh.
+            setSaveError((e) => (e?.stale ? e : null));
+          }}
+        />
 
         <SaveImpactDialog
           open={confirm !== null}

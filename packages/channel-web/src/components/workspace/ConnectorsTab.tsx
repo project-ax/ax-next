@@ -5,16 +5,7 @@ import {
   Link as LinkIcon,
   Terminal,
 } from 'lucide-react';
-import { AsyncState, Card, Disclosure, Fieldset, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
-import { ConfirmAction } from '@project-ax/ui';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { AsyncState, Card, ConfirmAction, Disclosure, Fieldset, FormDialog, Inline, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
 import { Separator } from '@/components/ui/separator';
 import { useAgentAbilities } from '@/lib/agent-abilities';
 import type { AgentRailData, GrantRow } from '@/lib/workspace-api';
@@ -103,7 +94,6 @@ export function ConnectorsTab({
   onRevoke,
   onConnectorsChanged,
 }: Props) {
-  const [everything, setEverything] = useState(false);
   // Keyed by agent, so switching agents never lands on another one's Add view.
   const [addingFor, setAddingFor] = useState<string | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
@@ -159,17 +149,24 @@ export function ConnectorsTab({
           <OtherAbilities agentId={agentId} name={name} />
         </Fieldset>
       </Section>
-      <p className="mt-3 text-[12px] text-muted-foreground">
-        Changes apply to {name} only.{' '}
-        <Button
-          type="button"
-          variant="link"
-          onClick={() => setEverything(true)}
-          className="h-auto p-0 text-[12px]"
+      <Inline gap="sm" align="center" wrap>
+        <Text role="meta">Changes apply to {name} only.</Text>
+        <FormDialog
+          trigger={{ label: 'See everything it can do', intent: 'quiet', size: 'sm' }}
+          size="md"
+          closeLabel="Done"
+          title={`Everything ${name} can do`}
+          description="Rules guide it. They don’t limit which tools it can reach."
         >
-          See everything it can do
-        </Button>
-      </p>
+          <Permissions
+            name={name}
+            rail={rail}
+            loading={loading}
+            error={error}
+            onRetry={onConnectorsChanged}
+          />
+        </FormDialog>
+      </Inline>
       {/*
         The reach list lives behind the link now, so a rail that would not load
         has to say so HERE too — otherwise the tab reads as complete when the
@@ -212,23 +209,6 @@ export function ConnectorsTab({
           onRetry={onConnectorsChanged}
         />
       </Disclosure>
-      <Dialog open={everything} onOpenChange={setEverything}>
-        <DialogContent className="max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Everything {name} can do</DialogTitle>
-            <DialogDescription>
-              Rules guide it. They don’t limit which tools it can reach.
-            </DialogDescription>
-          </DialogHeader>
-          <Permissions
-            name={name}
-            rail={rail}
-            loading={loading}
-            error={error}
-            onRetry={onConnectorsChanged}
-          />
-        </DialogContent>
-      </Dialog>
     </>
   );
 }
@@ -285,7 +265,7 @@ function OtherAbilities({ agentId, name }: { agentId: string; name: string }) {
                       label={label}
                       hideLabel
                       checked={on}
-                      disabled={pending.has(ability)}
+                      busy={pending.has(ability)}
                       aria-describedby={descriptionId}
                       onChange={(next) => {
                         if (ability === 'runCode' && !next) {

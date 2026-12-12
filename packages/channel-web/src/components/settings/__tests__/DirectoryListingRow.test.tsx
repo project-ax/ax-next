@@ -1,6 +1,6 @@
 /**
  * TASK-1101 — one directory listing: its row (title, who published it, the
- * description, chips) and its detail sheet (Published by, Connects to, How
+ * description, chips) and its details dialog (Published by, Connects to, How
  * people connect, Listing, the trust note, Set it up).
  *
  * Every listing field is untrusted registry text. `listing text with markup
@@ -24,12 +24,12 @@ function renderRow(entry: DirectoryEntry, added = false) {
   return { ...view, onSetUp };
 }
 
-/** The row itself. Only reachable while no sheet is open (the sheet is modal). */
+/** The row itself. Only reachable while no dialog is open (the dialog is modal). */
 function row(title: string): HTMLElement {
   return screen.getByRole('button', { name: title }).closest('li')!;
 }
 
-async function openSheet(title: string): Promise<HTMLElement> {
+async function openDetails(title: string): Promise<HTMLElement> {
   fireEvent.click(within(row(title)).getByRole('button'));
   return screen.findByRole('dialog', { name: title });
 }
@@ -59,7 +59,7 @@ describe('DirectoryListingRow', () => {
     expect(within(proof).getByText('(verified)')).toHaveClass('ax-sr-only');
     expect(screen.queryByTestId('directory-proof-account')).toBeNull();
 
-    const sheet = await openSheet('Linear');
+    const sheet = await openDetails('Linear');
     expect(
       within(detailFor(sheet, 'Published by')).getByText('The publisher proved they control linear.app.'),
     ).toBeInTheDocument();
@@ -76,7 +76,7 @@ describe('DirectoryListingRow', () => {
     // A server untouched since 2023 must not read as updated this spring.
     const updatedAt = '2023-05-01T12:00:00.000Z';
     renderRow(directoryEntry({ updatedAt }));
-    const sheet = await openSheet('Linear');
+    const sheet = await openDetails('Linear');
     const listing = detailFor(sheet, 'Listing').textContent;
     expect(listing).toBe(`Version 1.4.0 · updated ${day(updatedAt, true)}`);
     expect(listing).toContain('2023');
@@ -87,7 +87,7 @@ describe('DirectoryListingRow', () => {
     expect(screen.getByTestId('directory-proof-account')).toHaveTextContent(/^Community · quickmcp-dev$/);
     expect(screen.queryByTestId('directory-proof-domain')).toBeNull();
 
-    const sheet = await openSheet('Linear');
+    const sheet = await openDetails('Linear');
     expect(within(detailFor(sheet, 'Published by')).getByText(NOTE_ACCOUNT)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/GitHub/);
     expect(document.body.textContent).not.toMatch(/proved they control/);
@@ -138,14 +138,14 @@ describe('DirectoryListingRow', () => {
     ];
     for (const [entry, how] of cases) {
       const { unmount } = renderRow(entry);
-      const sheet = await openSheet('Linear');
+      const sheet = await openDetails('Linear');
       expect(detailFor(sheet, 'How people connect').textContent).toBe(how);
       expect(document.body.textContent).not.toMatch(/no sign-in/i);
       unmount();
     }
   });
 
-  it('listing text with markup renders as literal text', async () => {
+  it('the dialog shows registry text as text: markup appears literally, and nothing in it has an href or src', async () => {
     const title = '<img src=x onerror=alert(1)>Evil';
     const description = '<b>bold</b><script>alert(1)</script>';
     renderRow(directoryEntry({ title, description, publisher: '<i>pub</i>', version: '<u>1</u>' }));
@@ -153,7 +153,7 @@ describe('DirectoryListingRow', () => {
     expect(screen.getByTestId('directory-proof-domain')).toHaveTextContent('Published by <i>pub</i>');
     expect(screen.getByRole('button', { name: '<img src=x onerror=alert(1)>Evil' })).toBeInTheDocument();
 
-    const sheet = await openSheet(title);
+    const sheet = await openDetails(title);
     expect(within(sheet).getByText(description)).toBeInTheDocument();
     expect(within(sheet).getByText('The publisher proved they control <i>pub</i>.')).toBeInTheDocument();
     expect(detailFor(sheet, 'Listing').textContent).toMatch(/^Version <u>1<\/u>/);
@@ -161,44 +161,90 @@ describe('DirectoryListingRow', () => {
     // Row and sheet both: no link, and nothing anywhere loads or points at a URL.
     expect(screen.queryAllByRole('link', { hidden: true })).toEqual([]);
     expect(document.querySelectorAll('[href], [src]')).toHaveLength(0);
+    for (const el of [sheet, ...Array.from(sheet.querySelectorAll('*'))]) {
+      for (const attr of ['aria-label', 'title']) {
+        expect(el.getAttribute(attr) ?? '').not.toMatch(/evil|bold|pub/i);
+      }
+    }
   });
 
-  it('an added listing offers no Set it up', async () => {
+  it('a row opens a dialog named by the listing’s title and described by its description, or “The publisher didn’t add a description.”', async () => {
+    const { unmount } = renderRow(directoryEntry({ description: 'Plan and track issues.' }));
+    const dialog = await openDetails('Linear');
+    expect(dialog).toHaveAccessibleDescription('Plan and track issues.');
+    unmount();
+    for (const description of ['', '   ']) {
+      const again = renderRow(directoryEntry({ description }));
+      const empty = await openDetails('Linear');
+      expect(empty).toHaveAccessibleDescription('The publisher didn’t add a description.');
+      again.unmount();
+    }
+  });
+
+  it('the dialog shows Published by, Connects to (the host only), How people connect, Listing, and the trust note before Set it up', async () => {
+    renderRow(directoryEntry({ auth: 'signin' }));
+    const dialog = await openDetails('Linear');
+    const labels = Array.from(dialog.querySelectorAll('dt')).map((dt) => dt.textContent);
+    expect(labels).toEqual(['Published by', 'Connects to', 'How people connect', 'Listing']);
+    expect(detailFor(dialog, 'Connects to').textContent).toBe('mcp.linear.app');
+    expect(within(dialog).queryByText(/deprecated/i)).toBeNull();
+    const trust = within(dialog).getByText(TRUST);
+    const setUp = within(dialog).getByRole('button', { name: 'Set it up' });
+    expect(trust.compareDocumentPosition(setUp) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('an added listing: no Set it up; it says “Already in your connectors.” and Done closes it', async () => {
     renderRow(directoryEntry(), true);
     expect(within(row('Linear')).getByText('Added')).toBeInTheDocument();
-    const sheet = await openSheet('Linear');
-    expect(within(sheet).getByRole('button', { name: 'Already in your connectors' })).toBeDisabled();
-    expect(within(sheet).queryByRole('button', { name: 'Set it up' })).toBeNull();
+    const dialog = await openDetails('Linear');
+    expect(within(dialog).getByText('Already in your connectors.')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Set it up' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('Set it up closes the sheet and hands the listing up', async () => {
+  it('Set it up: the dialog closes, focus is back on the row, and only then onSetUp gets the listing, once', async () => {
     const entry = directoryEntry({ auth: 'key', keyHeader: 'X-API-Key' });
-    const { onSetUp } = renderRow(entry);
-    const sheet = await openSheet('Linear');
-    expect(within(sheet).queryByRole('button', { name: 'Already in your connectors' })).toBeNull();
-    expect(within(sheet).queryByText(/deprecated/i)).toBeNull();
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Set it up' }));
-    expect(onSetUp).toHaveBeenCalledTimes(1);
+    const seen: Array<Element | null> = [];
+    const onSetUp = vi.fn(() => seen.push(document.activeElement));
+    render(<DirectoryListingRow entry={entry} added={false} onSetUp={onSetUp} />);
+    const title = within(row('Linear')).getByRole('button');
+    title.focus();
+    const dialog = await openDetails('Linear');
+    expect(within(dialog).queryByText('Already in your connectors.')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Set it up' }));
+    await waitFor(() => expect(onSetUp).toHaveBeenCalledTimes(1));
     expect(onSetUp).toHaveBeenCalledWith(entry);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(seen[0]).toBe(title);
+  });
+
+  it('Cancel closes it without onSetUp', async () => {
+    const { onSetUp } = renderRow(directoryEntry());
+    const dialog = await openDetails('Linear');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(onSetUp).not.toHaveBeenCalled();
+  });
+
+  it('focus returns to the row’s title when the click didn’t focus it (Safari)', async () => {
+    renderRow(directoryEntry(), true);
+    const title = within(row('Linear')).getByRole('button');
+    expect(title).not.toHaveFocus();
+    fireEvent.click(title);
+    const dialog = await screen.findByRole('dialog', { name: 'Linear' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(title).toHaveFocus());
   });
 
   it('a deprecated listing says so and can still be set up', async () => {
     renderRow(directoryEntry({ deprecated: true }));
     expect(within(row('Linear')).getByText('Deprecated')).toBeInTheDocument();
-    const sheet = await openSheet('Linear');
+    const sheet = await openDetails('Linear');
     expect(
       within(sheet).getByText('This listing is marked deprecated, so it may stop working.'),
     ).toBeInTheDocument();
     expect(within(sheet).getByRole('button', { name: 'Set it up' })).toBeEnabled();
-  });
-
-  it('a listing without a description says so in the sheet', async () => {
-    for (const description of ['', '   ']) {
-      const { unmount } = renderRow(directoryEntry({ description }));
-      const sheet = await openSheet('Linear');
-      expect(within(sheet).getByText('The publisher didn’t add a description.')).toBeInTheDocument();
-      unmount();
-    }
   });
 });

@@ -389,9 +389,9 @@ describe('AgentSettings — Advanced limits', () => {
     expect(patchAgent).toHaveBeenCalledWith('a-quill', { turnLimitMinutes: 90 });
   });
 
-  it('a save with no edits makes no call', async () => {
+  it('with no edits there is no Save to press, so no call', async () => {
     await openAdvanced({ ...base, runnerSize: sized });
-    save();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     await Promise.resolve();
     expect(patchAgent).not.toHaveBeenCalled();
   });
@@ -400,11 +400,15 @@ describe('AgentSettings — Advanced limits', () => {
     await openAdvanced({ ...base, runnerSize: { memoryMiB: { request: 1536, limit: 1536 } } });
     const mem = screen.getByLabelText('Memory (GB)');
     expect(mem).toHaveValue(1.5);
+    // Typed back to its saved value, the box alone shows no bar; another edit brings it, and the box still goes out.
     fireEvent.change(mem, { target: { value: '2' } });
     fireEvent.change(mem, { target: { value: '1.5' } });
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Longest one reply can run (minutes)'), { target: { value: '20' } });
     save();
     await waitFor(() =>
       expect(patchAgent).toHaveBeenCalledWith('a-quill', {
+        turnLimitMinutes: 20,
         runnerSize: { memoryMiB: { request: 1536, limit: 1536 } },
       }),
     );

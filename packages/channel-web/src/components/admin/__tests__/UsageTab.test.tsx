@@ -5,6 +5,7 @@ import {
   fireEvent,
   waitFor,
   within,
+  act,
 } from '@testing-library/react';
 import { UsageTab } from '../UsageTab';
 import { toast } from '@project-ax/ui';
@@ -169,16 +170,35 @@ function openUsageLimitFields() {
   }
 }
 
+/** A person's row expands in place: collapse every open one. */
 function closeUsageDetails() {
-  const dialog = screen.queryByRole('dialog');
-  if (dialog && within(dialog).queryByRole('button', { name: 'Close' })) {
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+  const list = screen.queryByRole('list', { name: 'Estimated usage per person, last 24 hours' });
+  if (list === null) return;
+  for (const toggle of within(list).getAllByRole('button')) {
+    if (toggle.getAttribute('aria-expanded') === 'true') fireEvent.click(toggle);
   }
 }
 function openUsageDetails(name: string) {
-  if (screen.queryByRole('dialog', { name })) return;
-  closeUsageDetails();
-  fireEvent.click(screen.getByRole('button', { name }));
+  const toggle = screen.getByRole('button', { name });
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
+}
+function usageActionsTrigger(name: string) {
+  return screen.getByRole('button', { name: `Actions for ${name}` });
+}
+/** The names in a person's actions menu, then close it again. */
+async function usageMenuItems(name: string): Promise<string[]> {
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  fireEvent.pointerDown(usageActionsTrigger(name), { button: 0, ctrlKey: false });
+  const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent ?? '');
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  return items;
+}
+/** Open a person's actions menu and pick an item. The item's action runs a tick after the menu closes. */
+async function pickUsageAction(name: string, item: string) {
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  fireEvent.pointerDown(usageActionsTrigger(name), { button: 0, ctrlKey: false });
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
 }
 
 function lastToast(): { title: string; description?: string; tone?: string } {
@@ -274,11 +294,12 @@ describe('UsageTab — who used what', () => {
     expect(screen.getByText('1 person, 1 message, about $0.25 estimated')).toBeInTheDocument();
   });
 
-  it('names the list and provides a detail action for each person', async () => {
+  it('names the list and gives each person an expand toggle and an actions menu', async () => {
     await renderLoaded();
     const list = screen.getByRole('list', { name: 'Estimated usage per person, last 24 hours' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(5);
-    expect(within(list).getAllByRole('button')).toHaveLength(5);
+    expect(within(list).getAllByRole('button', { expanded: false, name: /^(?!Actions for )/ })).toHaveLength(5);
+    expect(within(list).getAllByRole('button', { name: /^Actions for / })).toHaveLength(5);
   });
 
   it('lists the biggest spender first, in the order the server sent', async () => {
@@ -287,6 +308,23 @@ describe('UsageTab — who used what', () => {
     expect(rows).toHaveLength(5);
     expect(within(rows[0]!).getByText('jo@example.co')).toBeInTheDocument();
     expect(within(rows[4]!).getByText('u-anon')).toBeInTheDocument();
+  });
+
+  it('a person\'s row expands to show messages in the last hour, the share and the pause note', async () => {
+    await renderLoaded();
+    expect(screen.queryByText('3 messages in the last hour')).toBeNull();
+    openUsageDetails('Sam Chen');
+    expect(screen.getByText('3 messages in the last hour')).toBeInTheDocument();
+    expect(screen.getByText('25% of limit')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    openUsageDetails('Casey Lee');
+    expect(screen.getByText('Runaway loop, checking in with Casey')).toBeInTheDocument();
+  });
+
+  it('the actions menu has Edit limits and Pause agents; Pause agents opens the pause dialog', async () => {
+    await renderLoaded();
+    await pickUsageAction('Sam Chen', 'Pause agents');
+    expect(await screen.findByRole('dialog', { name: 'Pause agents for Sam Chen?' })).toBeInTheDocument();
   });
 
   it('names a person by name, then email, then id — with the email under a name', async () => {
@@ -347,18 +385,11 @@ describe('UsageTab — who used what', () => {
     expect(screen.getByText('Runaway loop, checking in with Casey')).toBeInTheDocument();
   });
 
-  it('offers Pause to everyone who is running and Resume to whoever is paused, by name', async () => {
+  it('the actions menu has Edit limits and Pause agents, and Resume agents instead for whoever is paused', async () => {
     await renderLoaded();
-    openUsageDetails('Sam Chen');
-    expect(screen.getByRole('button', { name: 'Pause agents for Sam Chen' })).toBeInTheDocument();
-    openUsageDetails('jo@example.co');
-    expect(screen.getByRole('button', { name: 'Pause agents for jo@example.co' })).toBeInTheDocument();
-    openUsageDetails('Casey Lee');
-    expect(screen.getByRole('button', { name: 'Resume agents for Casey Lee' })).toBeInTheDocument();
-    openUsageDetails('Casey Lee');
-    expect(screen.queryByRole('button', { name: 'Pause agents for Casey Lee' })).toBeNull();
-    openUsageDetails('Sam Chen');
-    expect(screen.queryByRole('button', { name: 'Resume agents for Sam Chen' })).toBeNull();
+    expect(await usageMenuItems('Sam Chen')).toEqual(['Edit limits', 'Pause agents']);
+    expect(await usageMenuItems('jo@example.co')).toEqual(['Edit limits', 'Pause agents']);
+    expect(await usageMenuItems('Casey Lee')).toEqual(['Edit limits', 'Resume agents']);
   });
 
   it('says when the list was cut short', async () => {
@@ -400,7 +431,7 @@ describe('UsageTab — a person’s limits editor in its host', () => {
   it('"Limits for {person}" is an h3 under the Usage tab’s h2 "Last 24 hours"', async () => {
     await renderLoaded();
     openUsageDetails('jo@example.co');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit limits for jo@example.co' }));
+    await pickUsageAction('jo@example.co', 'Edit limits');
     expect(await screen.findByRole('heading', { level: 3, name: 'Limits for jo@example.co' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 2, name: 'Last 24 hours' })).toBeInTheDocument();
   });
@@ -424,20 +455,99 @@ describe('UsageTab — the two limits', () => {
     ).toBeInTheDocument();
   });
 
-  it('keeps Save limits off until there is a valid change to save', async () => {
+  const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 20)));
+  const putUrl = '/admin/usage/limits';
+  const deferPut = () => {
+    let release: (r: Response) => void = () => {};
+    handler = (call) =>
+      call.method === 'PUT' && call.path === putUrl
+        ? new Promise<Response>((resolve) => (release = resolve))
+        : defaultHandler(call);
+    return (r: Response) => release(r);
+  };
+
+  it('no save bar until a value differs; an invalid value shows the bar with Save off', async () => {
     await renderLoaded();
-    expect(screen.queryByRole('button', { name: 'Save limits' })).toBeNull();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
 
     fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '10' } });
-    const save = screen.getByRole('button', { name: 'Save limits' });
-    expect(save).toBeEnabled();
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
 
-    // Putting it back is "no change" again.
-    fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '5' } });
-    expect(save).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '0' } });
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
-  it('Save limits keeps its name and says it is busy while it saves', async () => {
+  it('a value typed back to the saved one hides the bar', async () => {
+    await renderLoaded();
+    fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '10' } });
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '5' } });
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  it('Enter twice in a field saves once, and Enter while saving sends nothing more', async () => {
+    const release = deferPut();
+    await renderLoaded();
+    const input = screen.getByLabelText(dailyLabel);
+    fireEvent.change(input, { target: { value: '10' } });
+    const form = input.closest('form')!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-busy', 'true'));
+    fireEvent.submit(form);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(callsTo('PUT', putUrl)).toHaveLength(1);
+    release(json(200, { limits: { ...report.limits, dailySpendUsd: 10 } }));
+    await waitFor(() => expect(showToast).toHaveBeenCalled());
+    expect(callsTo('PUT', putUrl)).toHaveLength(1);
+  });
+
+  it('Discard puts the saved values back and clears the error', async () => {
+    handler = (call) => (call.method === 'PUT' ? json(400, { error: 'invalid-limits' }) : defaultHandler(call));
+    await renderLoaded();
+    fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/We couldn't save those limits\./);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.getByLabelText(dailyLabel)).toHaveValue(5);
+    expect(screen.queryByText(/We couldn't save those limits\./)).toBeNull();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+  });
+
+  it('a failed save keeps the bar and the draft and shows the error', async () => {
+    handler = (call) => (call.method === 'PUT' ? json(500, { error: 'boom' }) : defaultHandler(call));
+    await renderLoaded();
+    fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/We couldn't save your changes\./);
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    expect(screen.getByLabelText(dailyLabel)).toHaveValue(20);
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it('after a save lands, focus returns to the field it came from', async () => {
+    const release = deferPut();
+    await renderLoaded();
+    const input = screen.getByLabelText(dailyLabel);
+    fireEvent.change(input, { target: { value: '10' } });
+    act(() => input.focus());
+    const save = screen.getByRole('button', { name: 'Save' });
+    act(() => save.focus());
+    fireEvent.click(save);
+    await waitFor(() => expect(callsTo('PUT', putUrl)).toHaveLength(1));
+    release(json(200, { limits: { ...report.limits, dailySpendUsd: 10 } }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+    await settle();
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('Save keeps its name and says it is busy while it saves', async () => {
     let release: (r: Response) => void = () => {};
     handler = (call) =>
       call.method === 'PUT' && call.path === '/admin/usage/limits'
@@ -445,16 +555,16 @@ describe('UsageTab — the two limits', () => {
         : defaultHandler(call);
     await renderLoaded();
     fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '10' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Save limits' })).toHaveAttribute('aria-busy', 'true'),
+      expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-busy', 'true'),
     );
     // A second press sends nothing.
-    fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(callsTo('PUT', '/admin/usage/limits')).toHaveLength(1);
-    // Cancel can't throw the draft away under the save: it's disabled until the save settles.
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    // Discard can't throw the draft away under the save: it's disabled until the save settles.
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(screen.getByLabelText(dailyLabel)).toHaveValue(10);
     release(json(200, { limits: { ...report.limits, dailySpendUsd: 10 } }));
     await waitFor(() => expect(showToast).toHaveBeenCalled());
@@ -474,7 +584,7 @@ describe('UsageTab — the two limits', () => {
 
     fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '12.5' } });
     fireEvent.change(screen.getByLabelText(turnsLabel), { target: { value: '90' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(callsTo('PUT', '/admin/usage/limits')).toHaveLength(1));
     const put = callsTo('PUT', '/admin/usage/limits')[0]!;
@@ -486,7 +596,7 @@ describe('UsageTab — the two limits', () => {
     expect(lastToast().tone ?? 'info').toBe('info');
 
     // The form now IS the saved state: nothing left to save.
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save limits' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
     expect(screen.getByLabelText(dailyLabel)).toHaveValue(12.5);
     // …and the share-of-limit column uses the new limit (1.25 of 12.5 is 10%).
     openUsageDetails('Sam Chen');
@@ -503,7 +613,7 @@ describe('UsageTab — the two limits', () => {
       fireEvent.change(screen.getByLabelText(turnsLabel), { target: { value: turns } });
       expect(screen.getByLabelText(dailyLabel)).not.toHaveAttribute('aria-invalid', 'true');
       expect(screen.getByLabelText(turnsLabel)).not.toHaveAttribute('aria-invalid', 'true');
-      expect(screen.getByRole('button', { name: 'Save limits' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     }
   });
 
@@ -516,7 +626,7 @@ describe('UsageTab — the two limits', () => {
 
       expect(input).toHaveAttribute('aria-invalid', 'true');
       expect(screen.getByText('Enter an amount between $0.01 and $10,000.')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Save limits' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     },
   );
 
@@ -531,7 +641,7 @@ describe('UsageTab — the two limits', () => {
       expect(
         screen.getByText('Enter a whole number between 1 and 100,000.'),
       ).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Save limits' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     },
   );
 
@@ -562,7 +672,7 @@ describe('UsageTab — the two limits', () => {
     await renderLoaded();
 
     fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '20' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const alert = await screen.findByText(/We couldn't save those limits\./);
     expect(alert.closest('[role="alert"]')).toBeInTheDocument();
@@ -570,7 +680,7 @@ describe('UsageTab — the two limits', () => {
     expect(screen.getByLabelText(dailyLabel)).toHaveValue(20);
     expect(showToast).not.toHaveBeenCalled();
     // Still saveable once they fix it.
-    expect(screen.getByRole('button', { name: 'Save limits' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   });
 
   it('explains an outage on save without a raw code', async () => {
@@ -582,7 +692,7 @@ describe('UsageTab — the two limits', () => {
     };
     await renderLoaded();
     fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '20' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const alert = await screen.findByText(/We couldn't save your changes\./);
     expect(alert).toHaveTextContent('Nothing was changed.');
@@ -601,8 +711,7 @@ describe('UsageTab — pausing someone', () => {
   }
 
   async function openPauseDialog(name: string) {
-    openUsageDetails(name);
-    fireEvent.click(screen.getByRole('button', { name: `Pause agents for ${name}` }));
+    await pickUsageAction(name, 'Pause agents');
     return screen.findByRole('dialog', { name: `Pause agents for ${name}?` });
   }
 
@@ -653,8 +762,7 @@ describe('UsageTab — pausing someone', () => {
     expect(within(sam).queryByText('OK')).toBeNull();
     openUsageDetails('Sam Chen');
     expect(screen.getByText('Loop on the billing agent')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Resume agents for Sam Chen' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Pause agents for Sam Chen' })).toBeNull();
+    expect(await usageMenuItems('Sam Chen')).toEqual(['Edit limits', 'Resume agents']);
 
     expect(lastToast().title).toBe('Paused. Stopped 2 running tasks.');
   });
@@ -844,8 +952,7 @@ describe('UsageTab — resuming someone', () => {
     });
     await renderLoaded();
 
-    openUsageDetails('Casey Lee');
-    fireEvent.click(screen.getByRole('button', { name: 'Resume agents for Casey Lee' }));
+    await pickUsageAction('Casey Lee', 'Resume agents');
 
     await waitFor(() =>
       expect(callsTo('DELETE', '/admin/usage/users/u-casey/suspension')).toHaveLength(1),
@@ -855,8 +962,7 @@ describe('UsageTab — resuming someone', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
 
     await waitFor(() => expect(within(rowOf('Casey Lee')).queryByText('Paused')).toBeNull());
-    openUsageDetails('Casey Lee');
-    expect(screen.getByRole('button', { name: 'Pause agents for Casey Lee' })).toBeInTheDocument();
+    expect(await usageMenuItems('Casey Lee')).toEqual(['Edit limits', 'Pause agents']);
     const casey = rowOf('Casey Lee');
     expect(within(casey).queryByText('Paused')).toBeNull();
     expect(within(casey).queryByText('Runaway loop, checking in with Casey')).toBeNull();
@@ -872,8 +978,7 @@ describe('UsageTab — resuming someone', () => {
       casey.suspended = null;
     });
     await renderLoaded();
-    openUsageDetails('Casey Lee');
-    fireEvent.click(screen.getByRole('button', { name: 'Resume agents for Casey Lee' }));
+    await pickUsageAction('Casey Lee', 'Resume agents');
 
     await waitFor(() =>
       expect(within(rowOf('Casey Lee')).getByText('Close to limit')).toBeInTheDocument(),
@@ -881,7 +986,7 @@ describe('UsageTab — resuming someone', () => {
     expect(callsTo('GET', '/admin/usage')).toHaveLength(2);
   });
 
-  it('keeps the button busy, and its name, while it works so it cannot be sent twice', async () => {
+  it('a paused person\'s menu has Resume agents: the trigger is busy meanwhile, then "Resumed agents for X."', async () => {
     let release: (r: Response) => void = () => {};
     handler = (call) =>
       call.method === 'DELETE'
@@ -889,24 +994,25 @@ describe('UsageTab — resuming someone', () => {
         : defaultHandler(call);
     await renderLoaded();
 
-    openUsageDetails('Casey Lee');
-    fireEvent.click(screen.getByRole('button', { name: 'Resume agents for Casey Lee' }));
-    const busy = await screen.findByRole('button', { name: 'Resume agents for Casey Lee' });
+    await pickUsageAction('Casey Lee', 'Resume agents');
+    // The trigger keeps its name and says it is busy; a press opens nothing, so nothing can be sent twice.
+    const busy = usageActionsTrigger('Casey Lee');
     await waitFor(() => expect(busy).toHaveAttribute('aria-busy', 'true'));
-    expect(busy).toHaveTextContent('Resume');
-    fireEvent.click(busy);
+    fireEvent.pointerDown(busy, { button: 0, ctrlKey: false });
+    expect(screen.queryByRole('menu')).toBeNull();
     expect(callsTo('DELETE', '/admin/usage/users/u-casey/suspension')).toHaveLength(1);
 
     release(json(200, { suspended: null }));
     await waitFor(() => expect(showToast).toHaveBeenCalled());
+    expect(lastToast().title).toBe('Resumed agents for Casey Lee.');
+    await waitFor(() => expect(usageActionsTrigger('Casey Lee')).not.toHaveAttribute('aria-busy', 'true'));
   });
 
   it('says what happened, and that they are still paused, when resuming fails', async () => {
     handler = (call) => (call.method === 'DELETE' ? json(500, {}) : defaultHandler(call));
     await renderLoaded();
 
-    openUsageDetails('Casey Lee');
-    fireEvent.click(screen.getByRole('button', { name: 'Resume agents for Casey Lee' }));
+    await pickUsageAction('Casey Lee', 'Resume agents');
 
     const alert = await screen.findByText(/We couldn't resume Casey Lee's agents\./);
     expect(alert.closest('[role="alert"]')).toBeInTheDocument();

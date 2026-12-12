@@ -115,6 +115,38 @@ describe('routine list', () => {
     fireEvent.click(retry);
     expect(routineApi.update).toHaveBeenCalledTimes(2);
   });
+  it('routines: the enable switch keeps focus and is busy while its change is out, and other routines\u2019 switches are off', async () => {
+    const other = { ...row, routineId: 'other-routine', name: 'Other routine' };
+    vi.mocked(routineApi.list).mockResolvedValue({ routines: [row, other], unreadable: [] });
+    let finish!: (r: typeof row) => void;
+    vi.mocked(routineApi.update).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    show();
+    await screen.findByText(row.name);
+    const mine = screen.getByRole('switch', { name: `Enabled for ${row.name}` });
+    const theirs = screen.getByRole('switch', { name: 'Enabled for Other routine' });
+    mine.focus();
+    fireEvent.click(mine);
+    await waitFor(() => expect(mine).toHaveAttribute('aria-disabled', 'true'));
+    expect(document.activeElement).toBe(mine);
+    expect(mine).not.toBeDisabled();
+    expect(theirs).toBeDisabled();
+    fireEvent.click(mine);
+    expect(routineApi.update).toHaveBeenCalledTimes(1);
+    finish(row);
+    await waitFor(() => expect(mine).not.toHaveAttribute('aria-disabled', 'true'));
+  });
+  it('routines: after a rejected enable change the switch is no longer busy and the error shows', async () => {
+    let fail!: (e: Error) => void;
+    vi.mocked(routineApi.update).mockReturnValueOnce(new Promise((_r, reject) => { fail = reject; }));
+    show();
+    await screen.findByText(row.name);
+    const sw = screen.getByRole('switch', { name: `Enabled for ${row.name}` });
+    fireEvent.click(sw);
+    await waitFor(() => expect(sw).toHaveAttribute('aria-disabled', 'true'));
+    fail(new RoutineApiError(0));
+    await screen.findByText('Routine management is temporarily unavailable.');
+    expect(sw).not.toHaveAttribute('aria-disabled', 'true');
+  });
   it('renders a stay-on-top task like any authored routine', async () => {
     vi.mocked(routineApi.list).mockResolvedValue({ routines: [
       { ...row, kind: 'stay-on-top', goodWhen: 'Inbox at zero.' },

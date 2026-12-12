@@ -2,7 +2,7 @@ import { renderToString } from 'react-dom/server';
 import { createRef } from 'react';
 import { describe, expect, it } from 'vitest';
 import { Copy, Paperclip, Plus, Search } from 'lucide-react';
-import { Announcer, AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Disclosure, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, List, ListPage, ListRow, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Notice, Popover, Section, Select, SettingsPage, Stack, StatusBadge, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage, FormDialog } from '../index.js';
+import { Announcer, AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Disclosure, Divider, Fieldset, FilePicker, Form, FormActions, SaveBar, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, List, ListPage, ListRow, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Notice, Popover, Section, Select, SettingsPage, Stack, StatusBadge, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage, FormDialog } from '../index.js';
 import type { SpaceToken } from '../index.js';
 import { BasePage, FocusPage } from '../index.js';
 
@@ -608,6 +608,17 @@ describe('SSR', () => {
       expect(html, role).toContain('motion-safe:ax-text-working');
       expect(html, role).not.toContain('style=');
     }
+  });
+
+  it('SaveBar renders its words and buttons with no inline style while dirty, and nothing while not', () => {
+    const html = renderToString(<SaveBar dirty onDiscard={() => {}} />);
+    expect(html).toContain('Unsaved changes');
+    expect(html).toContain('>Discard<');
+    expect(html).toContain('>Save<');
+    expect(html).not.toContain('style=');
+    for (const props of [{ onSave: () => {} }, { busy: true }, { disabled: true }])
+      expect(renderToString(<SaveBar dirty onDiscard={() => {}} {...props} />)).not.toContain('style=');
+    expect(renderToString(<SaveBar dirty={false} onDiscard={() => {}} />)).toBe('');
   });
 
   it('FormDialog renders no inline style on the server, closed with its trigger or controlled', () => {

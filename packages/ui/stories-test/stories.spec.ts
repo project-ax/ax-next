@@ -1435,3 +1435,86 @@ test('components-formdialog--long-body stays inside a 390px phone screen, its bo
   expect(await region.evaluate((n) => n.scrollHeight > n.clientHeight)).toBe(true);
   await expect(region).toHaveAttribute('tabindex', '0');
 });
+
+// S6b-2, WCAG 2.4.11: the page frame's scroll-padding-bottom keeps a focused field clear of the sticky SaveBar, as its
+// scroll-padding-top keeps it clear of the sticky header. At 390px the header scrolls away; the bar still fits on one
+// line there, so a 280px window checks a bar that has wrapped to two (its buttons on a line below the words).
+async function tabNeverUnderTheBar(page: Page) {
+  const bar = page.locator('[data-part="save-bar"]');
+  const header = page.locator('header').filter({ has: page.getByRole('heading', { level: 1 }) });
+  const fields = page.getByRole('textbox');
+  const count = await fields.count();
+  expect(count).toBe(12);
+  await fields.first().focus();
+  for (let i = 0; i < count; i++) {
+    if (i > 0) await page.keyboard.press('Tab');
+    const field = fields.nth(i);
+    await expect(field).toBeFocused();
+    const f = (await field.boundingBox())!;
+    const b = (await bar.boundingBox())!;
+    const h = (await header.boundingBox())!;
+    expect(f.y + f.height, `field ${i + 1}'s bottom against the bar's top`).toBeLessThanOrEqual(b.y + 1);
+    expect(f.y, `field ${i + 1}'s top against the header's bottom`).toBeGreaterThanOrEqual(h.y + h.height - 1);
+  }
+}
+
+for (const [story, viewport] of [
+  ['in-settings-page', DESKTOP],
+  ['in-settings-page-phone', PHONE],
+] as const) {
+  test(`components-savebar--${story}: a field Tab reaches is never under the bar`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto(`/iframe.html?id=components-savebar--${story}&viewMode=story`);
+    await page.locator('[data-part="save-bar"]').waitFor();
+    await tabNeverUnderTheBar(page);
+  });
+}
+
+test('components-savebar--in-settings-page-phone: at 280px the bar wraps to two lines, and a field Tab reaches is still never under it', async ({ page }) => {
+  await page.setViewportSize({ width: 280, height: 600 });
+  await page.goto('/iframe.html?id=components-savebar--in-settings-page-phone&viewMode=story');
+  const bar = page.locator('[data-part="save-bar"]');
+  await bar.waitFor();
+  const words = (await bar.getByText('Unsaved changes').boundingBox())!;
+  const discard = (await bar.getByRole('button', { name: 'Discard' }).boundingBox())!;
+  expect(discard.y, 'the buttons sit on a line below the words').toBeGreaterThanOrEqual(words.y + words.height);
+  await tabNeverUnderTheBar(page);
+});
+
+test('components-savebar--in-settings-page: Discard from the keyboard puts focus back on the field', async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  await page.goto('/iframe.html?id=components-savebar--in-settings-page&viewMode=story');
+  const bar = page.locator('[data-part="save-bar"]');
+  await bar.waitFor();
+  const last = page.getByRole('textbox', { name: 'Notes for admins' });
+  await last.focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Discard' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(bar).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Workspace name' })).toHaveValue('Value 1');
+  await expect(last).toBeFocused();
+});
+
+test('components-savebar--confirm-on-save: after the confirm, the bar is gone and focus is back on the field', async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  await page.goto('/iframe.html?id=components-savebar--confirm-on-save&viewMode=story');
+  const bar = page.locator('[data-part="save-bar"]');
+  await bar.waitFor();
+  const field = page.getByRole('textbox', { name: 'Workspace name' });
+  await field.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(bar.getByRole('button', { name: 'Save' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Save these changes?' });
+  // A ConfirmAction opens on Cancel: Tab to the confirm.
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(bar).toHaveCount(0);
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('Canopy Labs (new)');
+});

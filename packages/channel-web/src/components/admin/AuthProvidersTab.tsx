@@ -7,9 +7,8 @@
  * better-auth handler hot-reloads — no kernel restart needed (I10).
  */
 import { useEffect, useRef, useState } from 'react';
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet';
-import { Button } from '@/components/ui/button';
-import { AsyncState, Button as AxButton, ConfirmAction, List, ListPage, ListRow, Notice, Switch } from '@project-ax/ui';
+import { MoreHorizontal } from 'lucide-react';
+import { AsyncState, Button as AxButton, ConfirmAction, IconButton, List, ListPage, ListRow, Menu, MenuItem, Notice, Switch } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   listAuthProviders,
@@ -45,7 +44,15 @@ export function AuthProvidersTab() {
   const [providers, setProviders] = useState<AuthProviderEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [selected, setSelected] = useState<AuthProviderEntry | null>(null);
+  // Switch changes still out, kind → the value being set. The state renders `busy`; the refs are what the guard and
+  // the double-press check read, so two presses before React re-renders still see each other. `providersRef` is the
+  // list the guard reads: a landed change writes it at once, and so does the newest re-read (`readSeq` drops an
+  // older one that comes back late). A kind stays in `inFlight` until its re-read is back, so the guard can see the
+  // same switch-off both in the list and in flight; it reads them as one state, never as a sum.
+  const [toggling, setToggling] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const inFlight = useRef(new Map<string, boolean>());
+  const providersRef = useRef<AuthProviderEntry[]>([]);
+  const readSeq = useRef(0);
   const [adding, setAdding] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   // Providers awaiting confirmation (null = no dialog). Styled-confirm pattern
@@ -60,19 +67,30 @@ export function AuthProvidersTab() {
   const addRef = useRef<HTMLButtonElement>(null);
 
   const fetchProviders = async () => {
+    // Only the newest read applies: an older one can come back last with a list from before a change that landed.
+    const seq = ++readSeq.current;
     setLoading(true);
     try {
       const list = await listAuthProviders();
+      if (seq !== readSeq.current) return;
+      providersRef.current = list;
       setProviders(list);
       setLoadError(null);
     } catch (err) {
+      if (seq !== readSeq.current) return;
       // The detail belongs in the console, not in a banner an admin has to
       // read past to find the Try again button.
       console.warn('[auth-providers] could not load sign-in methods', err);
       setLoadError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (seq === readSeq.current) setLoading(false);
     }
+  };
+
+  /** Writes a change that has landed into the list, so a re-read that fails can't leave the guard on the old one. */
+  const applyLanded = (next: AuthProviderEntry[]) => {
+    providersRef.current = next;
+    setProviders(next);
   };
 
   useEffect(() => {
@@ -91,23 +109,47 @@ export function AuthProvidersTab() {
    * Only Google and GitHub count. A leftover row of another kind signs nobody
    * in, enabled or not, so counting it hid this warning on the real last
    * method (TASK-1116).
+   *
+   * A switch-off still in flight counts as off. The list isn't re-read until a change lands, so two quick
+   * switch-offs both saw two methods on, and neither asked (S6b-2). A method is a way in only if the list says it
+   * is on AND no switch-off for it is out; a switch-on still out isn't one yet. A change that fails, or that the
+   * re-read shows didn't stick, leaves `inFlight` and counts as the list says. `<= 1`, so a count that ever comes
+   * up short asks rather than skips.
    */
-  const enabledCount = providers.filter((p) => p.enabled && isWiredKind(p.kind)).length;
-  const isLastEnabled = (p: AuthProviderEntry): boolean =>
-    p.enabled && isWiredKind(p.kind) && enabledCount === 1;
+  const isLastEnabled = (p: AuthProviderEntry): boolean => {
+    const waysIn = providersRef.current.filter(
+      (x) => isWiredKind(x.kind) && x.enabled && inFlight.current.get(x.kind) !== false,
+    ).length;
+    return p.enabled && isWiredKind(p.kind) && waysIn <= 1;
+  };
+
+  const markToggling = (kind: string, value: boolean | null) => {
+    if (value === null) inFlight.current.delete(kind);
+    else inFlight.current.set(kind, value);
+    setToggling(new Map(inFlight.current));
+  };
 
   const applyToggle = async (p: AuthProviderEntry) => {
     setActionError(null);
+    const value = !p.enabled;
+    markToggling(p.kind, value);
     try {
-      await setAuthProviderEnabled(p.kind, !p.enabled);
+      await setAuthProviderEnabled(p.kind, value);
+      // A re-read that fails keeps this list (and shows its own error).
+      applyLanded(providersRef.current.map((x) => (x.kind === p.kind ? { ...x, enabled: value } : x)));
       await fetchProviders();
     } catch (err) {
       console.warn('[auth-providers] could not change that sign-in method', err);
       setActionError('We couldn’t change that sign-in method. Give it another try in a moment.');
+    } finally {
+      // After the re-read: the list already says what this change did, so it stops counting here.
+      markToggling(p.kind, null);
     }
   };
 
   const handleToggle = async (p: AuthProviderEntry) => {
+    // The switch is busy, but a press can land before it re-renders.
+    if (inFlight.current.has(p.kind)) return;
     if (isLastEnabled(p)) {
       setPendingDisable(p);
       return;
@@ -124,7 +166,9 @@ export function AuthProvidersTab() {
   const confirmDelete = async () => {
     if (!pendingDelete) return;
     setActionError(null);
-    await deleteAuthProvider(pendingDelete.kind);
+    const { kind } = pendingDelete;
+    await deleteAuthProvider(kind);
+    applyLanded(providersRef.current.filter((x) => x.kind !== kind));
     await fetchProviders();
     // The provider's row is gone with it; park focus on the page's primary action.
     focusAfterRemoval(() => addRef.current);
@@ -176,20 +220,26 @@ export function AuthProvidersTab() {
               key={p.kind}
               title={labelFor(p.kind)}
               {...(wired ? {} : { meta: <span id={hintId}>No longer supported, so it does nothing. You can remove it.</span> })}
-              onOpen={() => setSelected(p)}
-              trailing={
-              /* (D5) Was a hand-rolled switch — two divs and a translate. The
-                  primitive is installed and brings its own keyboard handling.
-                  A leftover kind's switch is off and disabled: the server
-                  skips it at sign-in and refuses to toggle it. */
-              <Switch
-                label={`${on ? 'Disable' : 'Enable'} ${labelFor(p.kind)}`}
-                hideLabel
-                checked={on}
-                disabled={!wired}
-                aria-describedby={wired ? undefined : hintId}
-                onChange={() => void handleToggle(p)}
-              />}
+              description={`Client ID: ${p.clientId}`}
+              trailing={<>
+                {/* (D5) Was a hand-rolled switch — two divs and a translate. The
+                    primitive is installed and brings its own keyboard handling.
+                    A leftover kind's switch is off and disabled: the server
+                    skips it at sign-in and refuses to toggle it. The flip is the
+                    save, so the switch is busy while its change is out. */}
+                <Switch
+                  label={`${on ? 'Disable' : 'Enable'} ${labelFor(p.kind)}`}
+                  hideLabel
+                  checked={on}
+                  disabled={!wired}
+                  busy={toggling.has(p.kind)}
+                  aria-describedby={wired ? undefined : hintId}
+                  onChange={() => void handleToggle(p)}
+                />
+                <Menu trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${labelFor(p.kind)}`} intent="quiet" />}>
+                  <MenuItem tone="danger" onSelect={() => setPendingDelete(p)}>{`Remove ${labelFor(p.kind)}`}</MenuItem>
+                </Menu>
+              </>}
             />
           );
         })}
@@ -204,16 +254,6 @@ export function AuthProvidersTab() {
           onCancel={() => setAdding(false)}
         />
       ) : null}
-
-      <Sheet open={selected !== null} onOpenChange={(open) => { if (!open) setSelected(null); }}>
-        <SheetContent className="w-full overflow-y-auto sm:max-w-[424px]">
-          <SheetHeader><SheetTitle>{selected ? labelFor(selected.kind) : 'Sign-in method'}</SheetTitle><SheetDescription>Manage this sign-in method.</SheetDescription></SheetHeader>
-          {selected && <div className="mt-6 flex flex-col gap-6">
-            <p className="break-all text-sm text-muted-foreground">Client ID: {selected.clientId}</p>
-            <Button type="button" variant="destructive" onClick={() => { setPendingDelete(selected); setSelected(null); }} aria-label={`Remove ${labelFor(selected.kind)}`}>Remove {selected ? labelFor(selected.kind) : 'method'}</Button>
-          </div>}
-        </SheetContent>
-      </Sheet>
 
       {/* (D5) The last sign-in method asks before it goes. Nothing else on this
           page can lock every user, including this admin, out of the product. */}

@@ -22,8 +22,8 @@ channel-web edits things eight different ways. A census on main `67dc085bb` (202
   - Three Save rows that appear only when the form is dirty.
   - Three per-section Saves.
   - Four "Saved." or "✓ Saved" text flashes where a toast belongs.
-- **Seven sheets that only hold buttons:** `SettingsLayout`'s `SheetRow` callers and the sign-in providers
-  sheet.
+- **Seven sheets that mostly hold buttons:** `SettingsLayout`'s `SheetRow` callers and the sign-in providers
+  sheet. Five also hold something to read: a directory listing's details and trust note, a model's ref, a person's hourly use and pause note, a sign-in method's Client ID, and where people sign in to a connector. (Corrected by the S6b-2 plan; it said "only hold buttons".)
 - **Six big editors** with 10–21 fields and sub-lists, all in dialogs:
   - the routine and task editor;
   - the skill editor;
@@ -94,7 +94,7 @@ channel-web edits things eight different ways. A census on main `67dc085bb` (202
      ModelsTab, ModelConfigTab, BrandingTab, StorageLimitsCard, UsageLimitsCard, AgentInstructions,
      AgentAdvancedLimits and SkillAttachmentsSection.
    - Every "Saved." or "✓ Saved" flash becomes a toast.
-   - `SheetRow` and the AuthProviders sheet become `ListRow` menus, and `SheetRow` is deleted.
+   - `SheetRow` and the AuthProviders sheet become `ListRow` menus, and `SheetRow` is deleted. What a sheet held to read moves onto the row or into an inline expand. A directory listing, mostly something to read that ends in "Set it up", opens in a `FormDialog` instead (S6b-2 plan).
    - Autosave switches as in Non-goals.
 3. **S6b-3, the big editors on routed `DetailPage`s.**
    - The editors: RoutineEditor (routines, default routines, and task create/edit through TaskDialog), SkillForm,

@@ -50,7 +50,23 @@ function fullOf(summary: ConnectorSummary): Connector {
 }
 
 /** The connector's list item, found by its title button (the row has no test id of its own). */
-const tileOf = (name: string): HTMLElement => screen.getByRole('button', { name }).closest('li')!;
+const tileOf = (name: string): HTMLElement => screen.getByText(name).closest('li')!;
+const actionsOf = (name: string) => screen.queryByRole('button', { name: `Actions for ${name}` });
+/** Open a connector row's actions menu and pick an item; the item's action runs a tick after the menu closes. */
+async function pickConnectorAction(name: string, item: string) {
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  fireEvent.pointerDown(screen.getByRole('button', { name: `Actions for ${name}` }), { button: 0, ctrlKey: false });
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+}
+/** The names in a connector row's actions menu, then close it again. */
+async function connectorMenuItems(name: string): Promise<string[]> {
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  fireEvent.pointerDown(screen.getByRole('button', { name: `Actions for ${name}` }), { button: 0, ctrlKey: false });
+  const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent ?? '');
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  return items;
+}
 
 describe('ConnectorsTab', () => {
   beforeEach(() => {
@@ -86,7 +102,7 @@ describe('ConnectorsTab', () => {
 
   it('no row says agents can’t use it — every connector is shared', async () => {
     render(<ConnectorsTab />);
-    await screen.findByRole('button', { name: 'My Notion' });
+    await screen.findByText('My Notion');
     expect(screen.queryByText(/can't be used by agents/i)).toBeNull();
     expect(screen.queryByText(/can’t be used by agents/i)).toBeNull();
     expect(screen.queryByRole('note')).toBeNull();
@@ -497,11 +513,7 @@ describe('ConnectorsTab', () => {
     ]);
     render(<ConnectorsTab />);
     await screen.findByText('My Notion');
-    const row = tileOf('My Notion');
-    fireEvent.click(within(row).getByRole('button'));
-    const tile = screen.getByRole('dialog');
-    expect(within(tile).getByRole('button', { name: /^edit$/i })).toBeInTheDocument();
-    expect(within(tile).getByRole('button', { name: /^delete$/i })).toBeInTheDocument();
+    expect(await connectorMenuItems('My Notion')).toEqual(['Edit', 'Delete']);
   });
 
   it('a definition the server marks read-only shows no Edit or Delete', async () => {
@@ -510,11 +522,7 @@ describe('ConnectorsTab', () => {
     ]);
     render(<ConnectorsTab />);
     await screen.findByText('Salesforce');
-    const row = tileOf('Salesforce');
-    fireEvent.click(within(row).getByRole('button'));
-    const tile = screen.getByRole('dialog');
-    expect(within(tile).queryByRole('button', { name: /^edit$/i })).not.toBeInTheDocument();
-    expect(within(tile).queryByRole('button', { name: /^delete$/i })).not.toBeInTheDocument();
+    expect(actionsOf('Salesforce')).toBeNull();
   });
 
   // --- admin curation (TASK-127; admin-only since slice 2a) ----------------
@@ -522,11 +530,7 @@ describe('ConnectorsTab', () => {
   it('a connector the server sent without canEdit is editable (any admin may edit a shared one)', async () => {
     render(<ConnectorsTab />);
     await screen.findByText('Salesforce');
-    const row = tileOf('Salesforce');
-    fireEvent.click(within(row).getByRole('button'));
-    const tile = screen.getByRole('dialog');
-    expect(within(tile).getByRole('button', { name: /^edit$/i })).toBeInTheDocument();
-    expect(within(tile).getByRole('button', { name: /^delete$/i })).toBeInTheDocument();
+    expect(await connectorMenuItems('Salesforce')).toEqual(['Edit', 'Delete']);
   });
 
   it('reads the list from /admin/connectors, never the /settings/connectors routes', async () => {
@@ -540,13 +544,9 @@ describe('ConnectorsTab', () => {
     render(<ConnectorsTab />);
     await screen.findByText('My Notion');
     expect(screen.getByRole('button', { name: /new connector/i })).toBeInTheDocument();
-    const row = tileOf('My Notion');
-    fireEvent.click(within(row).getByRole('button'));
-    const tile = screen.getByRole('dialog');
-    expect(within(tile).getByRole('button', { name: /^edit$/i })).toBeInTheDocument();
-    expect(within(tile).getByRole('button', { name: /^delete$/i })).toBeInTheDocument();
+    expect(await connectorMenuItems('My Notion')).toEqual(['Edit', 'Delete']);
     // The connector "default" concept is gone: no per-row default toggle.
-    expect(within(tile).queryByRole('button', { name: /default/i })).toBeNull();
+    expect(within(tileOf('My Notion')).queryByRole('button', { name: /default/i })).toBeNull();
   });
 
   it('admin "New connector" asks what kind first; MCP server opens the remote-server form', async () => {
@@ -568,10 +568,7 @@ describe('ConnectorsTab', () => {
   it('admin per-row Edit opens the edit form prefilled', async () => {
     render(<ConnectorsTab />);
     await screen.findByText('My Notion');
-    const row = tileOf('My Notion');
-    fireEvent.click(within(row).getByRole('button'));
-    const tile = screen.getByRole('dialog');
-    fireEvent.click(within(tile).getByRole('button', { name: /^edit$/i }));
+    await pickConnectorAction('My Notion', 'Edit');
     const nameInput = await screen.findByLabelText(/service name/i);
     await waitFor(() => expect(nameInput).toHaveValue('My Notion'));
   });
@@ -580,10 +577,7 @@ describe('ConnectorsTab', () => {
     const del = vi.spyOn(connectorsLib, 'deleteConnector').mockResolvedValue();
     render(<ConnectorsTab />);
     await screen.findByText('My Notion');
-    const row = tileOf('My Notion');
-    fireEvent.click(within(row).getByRole('button'));
-    const tile = screen.getByRole('dialog');
-    fireEvent.click(within(tile).getByRole('button', { name: /^delete$/i }));
+    await pickConnectorAction('My Notion', 'Delete');
     expect(await screen.findByText(/delete connector\?/i)).toBeInTheDocument();
     // The dialog's Delete button (the destructive confirm) is the last one.
     const dialogDelete = screen
@@ -601,11 +595,10 @@ describe('ConnectorsTab', () => {
     render(<ConnectorsTab />);
     await screen.findByText('My Notion');
     vi.mocked(connectorsLib.listConnectors).mockResolvedValue([SHARED_CONN]);
-    fireEvent.click(within(tileOf('My Notion')).getByRole('button'));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^delete$/i }));
+    await pickConnectorAction('My Notion', 'Delete');
     await screen.findByText(/delete connector\?/i);
     fireEvent.click(screen.getAllByRole('button', { name: /^delete$/i }).at(-1)!);
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'My Notion' })).toBeNull());
+    await waitFor(() => expect(screen.queryByText('My Notion')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New connector' })));
   });
 
@@ -616,10 +609,7 @@ describe('ConnectorsTab', () => {
     render(<ConnectorsTab />);
     await screen.findByText('My Notion');
     const listCalls = vi.mocked(connectorsLib.listConnectors).mock.calls.length;
-    const row = tileOf('My Notion');
-    fireEvent.click(within(row).getByRole('button'));
-    const tile = screen.getByRole('dialog');
-    fireEvent.click(within(tile).getByRole('button', { name: /^delete$/i }));
+    await pickConnectorAction('My Notion', 'Delete');
     await screen.findByText(/delete connector\?/i);
     fireEvent.click(screen.getAllByRole('button', { name: /^delete$/i }).at(-1)!);
     expect(await screen.findByText('Someone already removed this connector.')).toBeInTheDocument();
@@ -642,13 +632,13 @@ describe('ConnectorsTab', () => {
     expect(screen.queryByText(/^Available \(/)).toBeNull();
   });
 
-  it('tells people where they sign in', async () => {
+  it('says once, above the list, where people sign in', async () => {
     render(<ConnectorsTab />);
     await screen.findByText('My Notion');
-    fireEvent.click(within(tileOf('My Notion')).getByRole('button'));
-    expect(
-      screen.getByText(/People sign in from each agent’s Connectors tab\./),
-    ).toBeInTheDocument();
+    const note = screen.getAllByText(/People sign in from each agent’s Connectors tab\./);
+    expect(note).toHaveLength(1);
+    const list = screen.getByRole('list', { name: 'Connectors' });
+    expect(list.compareDocumentPosition(note[0]!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 
   it('an admin tile has no Test / Connect / Update key, no status words, no Catalog badge', async () => {
@@ -682,30 +672,24 @@ describe('ConnectorsTab', () => {
     expect(credLib.adminCredentials.list).not.toHaveBeenCalled();
   });
 
-  it('an editable tile shows exactly Edit and Delete', async () => {
+  it('an editable connector\'s menu has Edit and Delete; Delete asks first', async () => {
+    const del = vi.spyOn(connectorsLib, 'deleteConnector').mockResolvedValue();
     render(<ConnectorsTab />);
     await screen.findByText('My Notion');
-    const row = tileOf('My Notion');
-    fireEvent.click(within(row).getByRole('button'));
-    const tile = screen.getByRole('dialog');
-    expect(
-      within(tile)
-        .getAllByRole('button').filter((button) => button.textContent !== 'Close')
-        .map((b) => b.textContent?.trim()),
-    ).toEqual(['Edit', 'Delete']);
+    expect(await connectorMenuItems('My Notion')).toEqual(['Edit', 'Delete']);
+    await pickConnectorAction('My Notion', 'Delete');
+    expect(await screen.findByRole('dialog', { name: 'Delete connector?' })).toBeInTheDocument();
+    expect(del).not.toHaveBeenCalled();
   });
 
-  it('a tile this person may not edit shows no buttons at all', async () => {
+  it('a connector the server marks not editable has no menu', async () => {
     vi.mocked(connectorsLib.listConnectors).mockResolvedValue([
       { ...SHARED_CONN, canEdit: false },
     ]);
     render(<ConnectorsTab />);
     await screen.findByText('Salesforce');
-    const row = tileOf('Salesforce');
-    fireEvent.click(within(row).getByRole('button'));
-    const tile = screen.getByRole('dialog');
-    expect(within(tile).queryByRole('button', { name: /^edit$/i })).toBeNull();
-    expect(within(tile).queryByRole('button', { name: /^delete$/i })).toBeNull();
+    expect(within(tileOf('Salesforce')).queryByRole('button')).toBeNull();
+    expect(actionsOf('Salesforce')).toBeNull();
   });
 
   // Slice 2a: the two site lists moved to their own Settings › Sites page
@@ -798,23 +782,23 @@ describe('ConnectorsTab', () => {
 
     it('opens the directory in place of the list, and Back returns', async () => {
       render(<ConnectorsTab />);
-      await screen.findByRole('button', { name: 'My Notion' });
+      await screen.findByText('My Notion');
       fireEvent.click(await screen.findByRole('button', FIND));
       expect(await screen.findByRole('heading', { name: 'Find a connector' })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'My Notion' })).toBeNull();
+      expect(screen.queryByText('My Notion')).toBeNull();
       // The synced directory has no shortcut to a blank editor.
       expect(screen.queryByRole('button', { name: 'New connector' })).toBeNull();
       expect(screen.queryByRole('button', FIND)).toBeNull();
 
       fireEvent.click(screen.getByRole('button', { name: 'Back to connectors' }));
-      expect(await screen.findByRole('button', { name: 'My Notion' })).toBeInTheDocument();
+      expect(await screen.findByText('My Notion')).toBeInTheDocument();
       expect(screen.queryByRole('heading', { name: 'Find a connector' })).toBeNull();
     });
 
     // The directory is a screen in place of the list: the page keeps its title, and the screen's is a section under it.
     it('keeps the page title over the directory: h1 Connectors, h2 Find a connector', async () => {
       render(<ConnectorsTab />);
-      await screen.findByRole('button', { name: 'My Notion' });
+      await screen.findByText('My Notion');
       fireEvent.click(await screen.findByRole('button', FIND));
       await screen.findByRole('heading', { name: 'Find a connector' });
       expect(headingOutline()).toEqual(['h1: Connectors', 'h2: Find a connector']);
@@ -855,7 +839,7 @@ describe('ConnectorsTab', () => {
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add connector' })).toBeNull());
       expect(screen.getByLabelText('Search the directory')).toHaveValue('linear');
       expect(screen.getByRole('button', { name: 'Linear' })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'My Notion' })).toBeNull();
+      expect(screen.queryByText('My Notion')).toBeNull();
     });
 
     it('saving from the directory returns to the connectors list', async () => {

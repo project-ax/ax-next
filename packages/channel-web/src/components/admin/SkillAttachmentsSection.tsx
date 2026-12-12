@@ -1,11 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Trash2, Plus } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { listSkills, listUserSkills } from '@/lib/skills';
 import { humanizeId } from '@/lib/humanize';
 import { patchAgentSkillAttachments } from '@/lib/admin';
 import type { SkillSummary } from '@ax/skills';
-import { Button as AxButton, Combobox, Inline, List, ListRow, Notice, Text } from '@project-ax/ui';
+import { afterDialogCloses } from '@/lib/focus-after-removal';
+import { focusFirst, type FocusTarget } from '@/lib/focus-when-ready';
+import {
+  Button,
+  Card,
+  Combobox,
+  IconButton,
+  Inline,
+  List,
+  ListRow,
+  Notice,
+  SaveBar,
+  Section,
+  Stack,
+  Text,
+  toast,
+} from '@project-ax/ui';
 
 interface Attachment {
   skillId: string;
@@ -43,6 +58,12 @@ export function SkillAttachmentsSection({
   const [readTick, setReadTick] = useState(0);
   const [saving, setSaving] = useState(false);
   const [picking, setPicking] = useState(false);
+  // What the list held when it was loaded or last saved: what Discard puts back, and what "changed" compares to.
+  const [baseline, setBaseline] = useState<Attachment[]>(initialAttachments);
+  const attachRef = useRef<HTMLButtonElement>(null);
+  const dirty =
+    attachments.length !== baseline.length ||
+    attachments.some((a, i) => a.skillId !== baseline[i]?.skillId);
 
   useEffect(() => {
     setReadError(null);
@@ -66,13 +87,38 @@ export function SkillAttachmentsSection({
   );
   const availableToAttach = allSkills.filter((s) => !attachedIds.has(s.id));
 
+  // The Attach button, or (when it isn't on the page) a row's Detach, found by its name as a value.
+  const attachButton: FocusTarget = () => attachRef.current;
+  const detachButton = (skillId: string): FocusTarget => (root) =>
+    Array.from(root.querySelectorAll<HTMLElement>('button')).find(
+      (b) => b.getAttribute('aria-label') === `Detach ${skillId}`,
+    ) ?? null;
+
   function attachSkill(skillId: string) {
     setAttachments([...attachments, { skillId, credentialBindings: {} }]);
     setPicking(false);
+    // The picker's popover returns focus to its trigger, which has just left; once that has run, put it on
+    // "Attach skill", or on the new row's Detach when there is nothing left to attach.
+    afterDialogCloses(() => focusFirst([attachButton, detachButton(skillId)]));
+  }
+
+  function cancelPicking() {
+    setPicking(false);
+    afterDialogCloses(() => focusFirst([attachButton]));
   }
 
   function detach(skillId: string) {
+    const at = attachments.findIndex((a) => a.skillId === skillId);
+    const next = attachments[at + 1] ?? attachments[at - 1];
     setAttachments(attachments.filter((a) => a.skillId !== skillId));
+    afterDialogCloses(() =>
+      focusFirst([...(next ? [detachButton(next.skillId)] : []), attachButton]),
+    );
+  }
+
+  function discard() {
+    setAttachments(baseline);
+    setError(null);
   }
 
   async function save() {
@@ -105,6 +151,8 @@ export function SkillAttachmentsSection({
         credentialBindings: {} as Record<string, string>,
       }));
       await patchAgentSkillAttachments(agentId, withBindings);
+      setBaseline(withBindings);
+      toast.show({ title: 'Skills saved' });
       onSaved?.(withBindings);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -114,91 +162,81 @@ export function SkillAttachmentsSection({
   }
 
   return (
-    <div className="space-y-3 border-t border-border pt-4">
-      <Inline gap="none" justify="between">
-        <h3 className="text-sm font-medium">Skills</h3>
-        <AxButton intent="primary" size="sm" onClick={() => void save()} busy={saving}>
-          Save attachments
-        </AxButton>
-      </Inline>
+    <Section title="Skills">
+      <Card>
+        <Stack gap="md">
+          {readError && (
+            <Notice tone="danger" action={{ label: 'Try again', onClick: () => setReadTick((n) => n + 1) }}>
+              {readError}
+            </Notice>
+          )}
+          {error && <Notice tone="danger">{error}</Notice>}
 
-      {readError && (
-        <Notice tone="danger" action={{ label: 'Try again', onClick: () => setReadTick((n) => n + 1) }}>
-          {readError}
-        </Notice>
-      )}
-      {error && (
-        <Notice tone="danger">{error}</Notice>
-      )}
+          {/* (TASK-343 / audit D9) "No skills attached." states a fact and teaches
+              nothing — least of all to the reader most likely to see it, who has
+              never attached one and does not know what it would do. */}
+          {attachments.length === 0 && (
+            <Text role="meta">
+              No skills attached. Attaching a skill teaches this agent a specific
+              job — how to file a ticket, or read your calendar — and it can use it
+              from then on.
+            </Text>
+          )}
 
-      {/* (TASK-343 / audit D9) "No skills attached." states a fact and teaches
-          nothing — least of all to the reader most likely to see it, who has
-          never attached one and does not know what it would do. */}
-      {attachments.length === 0 && (
-        <Text role="meta">
-          No skills attached. Attaching a skill teaches this agent a specific
-          job — how to file a ticket, or read your calendar — and it can use it
-          from then on.
-        </Text>
-      )}
+          {attachments.length > 0 && (
+            <List label="Attached skills">
+              {attachments.map((a) => {
+                const skill = skillById.get(a.skillId);
+                return (
+                  <ListRow
+                    key={a.skillId}
+                    title={humanizeId(a.skillId)}
+                    description={skill ? skill.description : a.skillId}
+                    trailing={
+                      <IconButton
+                        icon={Trash2}
+                        label={`Detach ${a.skillId}`}
+                        intent="quiet"
+                        size="sm"
+                        onClick={() => detach(a.skillId)}
+                      />
+                    }
+                  />
+                );
+              })}
+            </List>
+          )}
 
-      {attachments.length > 0 && <List label="Attached skills">
-        {attachments.map((a) => {
-          const skill = skillById.get(a.skillId);
-          return (
-            <ListRow
-              key={a.skillId}
-              title={humanizeId(a.skillId)}
-              description={skill ? skill.description : a.skillId}
-              trailing={
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => detach(a.skillId)}
-                  aria-label={`Detach ${a.skillId}`}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
+          {!picking ? (
+            availableToAttach.length > 0 && (
+              <Inline gap="sm">
+                <Button intent="secondary" size="sm" icon={Plus} ref={attachRef} onClick={() => setPicking(true)}>
+                  Attach skill
                 </Button>
-              }
-            />
-          );
-        })}
-      </List>}
-
-      {!picking ? (
-        availableToAttach.length > 0 && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setPicking(true)}
-          >
-            <Plus className="h-3.5 w-3.5 mr-1" />
-            Attach skill
-          </Button>
-        )
-      ) : (
-        <Inline gap="sm" align="end">
-          {/* A Combobox, not a native select: it acts only on an explicit pick (click or Enter), so arrowing
-              through the skills never attaches the first one on the way. */}
-          <Combobox
-            label="Skill to attach"
-            hideLabel
-            value={null}
-            placeholder="Pick a skill…"
-            searchLabel="Search skills"
-            emptyText="No skill matches."
-            onChange={attachSkill}
-            options={availableToAttach.map((s) => ({ value: s.id, label: s.id }))}
-          />
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setPicking(false)}
-          >
-            Cancel
-          </Button>
-        </Inline>
-      )}
-    </div>
+              </Inline>
+            )
+          ) : (
+            <Inline gap="sm" align="end">
+              {/* A Combobox, not a native select: it acts only on an explicit pick (click or Enter), so arrowing
+                  through the skills never attaches the first one on the way. */}
+              <Combobox
+                label="Skill to attach"
+                hideLabel
+                value={null}
+                placeholder="Pick a skill…"
+                searchLabel="Search skills"
+                emptyText="No skill matches."
+                onChange={attachSkill}
+                options={availableToAttach.map((s) => ({ value: s.id, label: s.id }))}
+              />
+              <Button intent="quiet" size="sm" onClick={cancelPicking}>
+                Cancel
+              </Button>
+            </Inline>
+          )}
+        </Stack>
+      </Card>
+      <SaveBar dirty={dirty} onSave={() => void save()} busy={saving} onDiscard={discard} />
+    </Section>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { StorageTab } from '../StorageTab';
 import { toast } from '@project-ax/ui';
 import { headingOutline } from '@/test-utils/heading-outline';
@@ -687,21 +687,102 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
       expect(screen.getByText("That's 1 GB per person.")).toBeInTheDocument();
     });
 
-    it('keeps Save off until there is a valid change to save', async () => {
+    const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 20)));
+    const putUrl = '/admin/storage/limits';
+    const deferPut = () => {
+      let release: (r: Response) => void = () => {};
+      handler = (call) =>
+        call.method === 'PUT' && call.path === putUrl
+          ? new Promise<Response>((resolve) => (release = resolve))
+          : defaultHandler(call);
+      return (r: Response) => release(r);
+    };
+
+    it('no save bar until a value differs; an invalid value shows the bar with Save off', async () => {
       await renderAdmin();
-      const save = screen.getByRole('button', { name: 'Save limits' });
-      expect(save).toBeDisabled();
+      expect(screen.queryByText('Unsaved changes')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
 
       fireEvent.change(screen.getByLabelText(limitLabel), { target: { value: '2048' } });
-      expect(save).toBeEnabled();
+      expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
       expect(screen.getByText("That's 2 GB per person.")).toBeInTheDocument();
 
-      // Putting it back is "no change" again.
-      fireEvent.change(screen.getByLabelText(limitLabel), { target: { value: '1024' } });
-      expect(save).toBeDisabled();
+      fireEvent.change(screen.getByLabelText(limitLabel), { target: { value: '5' } });
+      expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     });
 
-    it('Save limits keeps its name and says it is busy while it saves', async () => {
+    it('a value typed back to the saved one hides the bar', async () => {
+      await renderAdmin();
+      fireEvent.change(screen.getByLabelText(limitLabel), { target: { value: '2048' } });
+      expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText(limitLabel), { target: { value: '1024' } });
+      expect(screen.queryByText('Unsaved changes')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    });
+
+    it('Enter twice in a field saves once, and Enter while saving sends nothing more', async () => {
+      const release = deferPut();
+      await renderAdmin();
+      const input = screen.getByLabelText(limitLabel);
+      fireEvent.change(input, { target: { value: '2048' } });
+      const form = input.closest('form')!;
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-busy', 'true'));
+      fireEvent.submit(form);
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(callsTo('PUT', putUrl)).toHaveLength(1);
+      release(json(200, { limits: { limitMb: 2048, warnPercent: 80 } }));
+      await waitFor(() => expect(showToast).toHaveBeenCalled());
+      expect(callsTo('PUT', putUrl)).toHaveLength(1);
+    });
+
+    it('Discard puts the saved values back and clears the error', async () => {
+      handler = (call) => (call.method === 'PUT' ? json(400, { error: 'invalid-limits' }) : defaultHandler(call));
+      await renderAdmin();
+      fireEvent.change(screen.getByLabelText(limitLabel), { target: { value: '2048' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      const form = screen.getByLabelText(limitLabel).closest('form')!;
+      await within(form).findByRole('alert');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+      expect(screen.getByLabelText(limitLabel)).toHaveValue(1024);
+      expect(within(form).queryByRole('alert')).toBeNull();
+      expect(screen.queryByText('Unsaved changes')).toBeNull();
+    });
+
+    it('a failed save keeps the bar and the draft and shows the error', async () => {
+      handler = (call) => (call.method === 'PUT' ? json(403, { error: 'forbidden' }) : defaultHandler(call));
+      await renderAdmin();
+      fireEvent.change(screen.getByLabelText(limitLabel), { target: { value: '2048' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      const form = screen.getByLabelText(limitLabel).closest('form')!;
+      await within(form).findByRole('alert');
+      expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+      expect(screen.getByLabelText(limitLabel)).toHaveValue(2048);
+      expect(showToast).not.toHaveBeenCalled();
+    });
+
+    it('after a save lands, focus returns to the field it came from', async () => {
+      const release = deferPut();
+      await renderAdmin();
+      const input = screen.getByLabelText(limitLabel);
+      fireEvent.change(input, { target: { value: '2048' } });
+      act(() => input.focus());
+      const save = screen.getByRole('button', { name: 'Save' });
+      act(() => save.focus());
+      fireEvent.click(save);
+      await waitFor(() => expect(callsTo('PUT', putUrl)).toHaveLength(1));
+      release(json(200, { limits: { limitMb: 2048, warnPercent: 80 } }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+      await settle();
+      expect(document.activeElement).toBe(input);
+    });
+
+    it('Save keeps its name and says it is busy while it saves', async () => {
       let release: (r: Response) => void = () => {};
       handler = (call) =>
         call.method === 'PUT' && call.path === '/admin/storage/limits'
@@ -709,9 +790,9 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
           : defaultHandler(call);
       await renderAdmin();
       fireEvent.change(screen.getByLabelText(limitLabel), { target: { value: '2048' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() =>
-        expect(screen.getByRole('button', { name: 'Save limits' })).toHaveAttribute('aria-busy', 'true'),
+        expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-busy', 'true'),
       );
       release(json(200, { limits: { limitMb: 2048, warnPercent: 80 } }));
       await waitFor(() => expect(showToast).toHaveBeenCalled());
@@ -723,7 +804,7 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
       expect(screen.getByText('2.3 GB of 5 GB used')).toBeInTheDocument();
 
       fireEvent.change(screen.getByLabelText(limitLabel), { target: { value: '2048' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
       await waitFor(() => expect(callsTo('PUT', '/admin/storage/limits')).toHaveLength(1));
       const put = callsTo('PUT', '/admin/storage/limits')[0]!;
@@ -737,7 +818,7 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
       expect(lastToast().tone ?? 'info').toBe('info');
 
       // The form now IS the saved state: nothing left to save.
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Save limits' })).toBeDisabled());
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
       expect(screen.getByLabelText(limitLabel)).toHaveValue(2048);
 
       // Both reads happen again: the admin's OWN bar moved, and so did the
@@ -752,7 +833,7 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
       await renderAdmin();
       fireEvent.change(screen.getByLabelText(limitLabel), { target: { value: '512' } });
       fireEvent.change(screen.getByLabelText(warnLabel), { target: { value: '60' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(callsTo('PUT', '/admin/storage/limits')).toHaveLength(1));
       expect(callsTo('PUT', '/admin/storage/limits')[0]!.body).toEqual({
         limitMb: 512,
@@ -762,7 +843,6 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
 
     it('accepts the edges of the allowed ranges', async () => {
       await renderAdmin();
-      const save = screen.getByRole('button', { name: 'Save limits' });
       for (const [limit, warn] of [
         ['64', '1'],
         ['10485760', '99'],
@@ -771,7 +851,7 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
         fireEvent.change(screen.getByLabelText(warnLabel), { target: { value: warn } });
         expect(screen.getByLabelText(limitLabel)).not.toHaveAttribute('aria-invalid', 'true');
         expect(screen.getByLabelText(warnLabel)).not.toHaveAttribute('aria-invalid', 'true');
-        expect(save).toBeEnabled();
+        expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
       }
     });
 
@@ -786,7 +866,7 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
         expect(
           screen.getByText('Enter a whole number of MB between 64 and 10,485,760.'),
         ).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Save limits' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
       },
     );
 
@@ -799,7 +879,7 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
 
         expect(input).toHaveAttribute('aria-invalid', 'true');
         expect(screen.getByText('Enter a whole number between 1 and 99.')).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Save limits' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
       },
     );
 
@@ -837,7 +917,7 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
         await renderAdmin();
 
         fireEvent.change(screen.getByLabelText(limitLabel), { target: { value: '2048' } });
-        fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
         const alert = await within(
           screen.getByLabelText(limitLabel).closest('form')!,
@@ -847,7 +927,7 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
         expect(alert).not.toHaveTextContent(code);
         // The admin can fix the number and try again without retyping.
         expect(screen.getByLabelText(limitLabel)).toHaveValue(2048);
-        expect(screen.getByRole('button', { name: 'Save limits' })).toBeEnabled();
+        expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
         expect(showToast).not.toHaveBeenCalled();
       });
     });
@@ -859,7 +939,7 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
           : defaultHandler(call);
       await renderAdmin();
       fireEvent.change(screen.getByLabelText(limitLabel), { target: { value: '2048' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
       const alert = await within(
         screen.getByLabelText(limitLabel).closest('form')!,
@@ -876,7 +956,7 @@ describe('StorageTab — an admin also sees the limits and everyone', () => {
       await renderAdmin();
       const form = screen.getByLabelText(limitLabel).closest('form')!;
       fireEvent.change(screen.getByLabelText(limitLabel), { target: { value: '2048' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await within(form).findByRole('alert');
 
       fireEvent.change(screen.getByLabelText(limitLabel), { target: { value: '4096' } });
