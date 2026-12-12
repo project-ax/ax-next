@@ -1691,6 +1691,20 @@ describe('tool permissions (TASK-737)', () => {
     expect(words).toHaveClass('ax-whitespace-pre-wrap');
   });
 
+  it('a description is in the muted meta type, never our body text, as the rail’s is', async () => {
+    serve(inventory());
+    await openEditor();
+    const { dialog } = await openDescription('Linear', 'Search issues');
+    const words = within(dialog).getByText('Finds issues.');
+    // In body type and the full foreground colour, their words would be the loudest line in a popover that exists to
+    // say they aren't ours. In the dark theme the inset around them draws no box, so the type is what sets them apart.
+    expect(words).toHaveClass('ax-text-meta');
+    expect(words).toHaveClass('ax-text-fg-muted');
+    // One class per call: `not.toHaveClass(a, b)` passes when either one is missing.
+    expect(words).not.toHaveClass('ax-text-body');
+    expect(words).not.toHaveClass('ax-text-fg');
+  });
+
   it('never uses jargon in the section copy', async () => {
     serve(inventory());
     await openEditor();

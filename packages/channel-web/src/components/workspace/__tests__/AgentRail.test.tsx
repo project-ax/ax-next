@@ -312,6 +312,33 @@ describe('AgentSettings — "See everything it can do"', () => {
     expect(document.querySelector('img')).toBeNull();
   });
 
+  it('their words are in the muted meta type, never our body text', async () => {
+    railMock.mockResolvedValue(
+      rail({
+        permissions: {
+          status: 'ok',
+          incomplete: false,
+          unrestrictedTools: false,
+          rows: [mcpRow()],
+        },
+      }),
+    );
+    renderConnectorsSettings();
+    await openPermissions();
+
+    const trigger = await screen.findByRole('button', { name: 'What linear says it does' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const words = within(await dialogOpenedBy(trigger)).getByText('Creates an issue in Linear');
+    // In body type and the full foreground colour, their words would be the loudest line in a popover that exists to
+    // say they aren't ours. In the dark theme the inset around them draws no box, so the type is what sets them apart.
+    expect(words).toHaveClass('ax-text-meta');
+    expect(words).toHaveClass('ax-text-fg-muted');
+    // One class per call: `not.toHaveClass(a, b)` passes when either one is missing.
+    expect(words).not.toHaveClass('ax-text-body');
+    expect(words).not.toHaveClass('ax-text-fg');
+  });
+
   it('their description opens a dialog named by its trigger', async () => {
     railMock.mockResolvedValue(
       rail({

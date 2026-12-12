@@ -122,13 +122,19 @@ function VerdictMark({ verdict }: { verdict: CapabilityVerdict }) {
  * form's tool rows (`ConnectorToolPermissions`).
  *
  * EVERYTHING here is about making sure this cannot be mistaken for our voice.
- * The text sits in a quote box (`InsetBlock`), set apart from our sentences,
- * under a line that names who wrote it and says we have not checked it. It is
- * rendered as TEXT — React escapes it, and nothing on this surface turns a
- * string into markup — so a description containing headings, bold, or a
- * convincing "⚠ Verified by AX" cannot become any of those things. That is the
- * attack this affordance exists to lose: a third party writing prose that
- * renders as our security claim.
+ * Their words are drawn in the muted meta type (`Text role="meta"`: the muted
+ * colour, smaller than body text), inside an inset (`InsetBlock`), between a
+ * lead-in that names who wrote them and a line that disowns them. Never body
+ * text: in the full foreground colour at body size, they would be the loudest
+ * line in the popover. A screen reader also hears, before their words, that we
+ * have not checked them. In the dark theme the inset draws no visible box today
+ * (its fill is the popover's own colour there; a follow-up), so there only its
+ * padding and the two lines around them set them apart. They are rendered as
+ * TEXT — React escapes them, and nothing on this surface turns a string into
+ * markup — so a description containing headings, bold, or a convincing
+ * "⚠ Verified by AX" cannot become any of those things. That is the attack this
+ * affordance exists to lose: a third party writing prose that renders as our
+ * security claim.
  *
  * Whose words they are, and the tool's name, are text too. They name the
  * trigger as its words, so a screen reader hears them and the dialog is named
@@ -181,7 +187,7 @@ export function TheirDescription({
           This description was written by {who}, not by us, and we have not checked it.
         </Text>
         <InsetBlock>
-          <Text wrap="lines">{description}</Text>
+          <Text role="meta" wrap="lines">{description}</Text>
         </InsetBlock>
         <Text role="meta">{`Those are their words, not ours. We haven't checked them${vouch}.`}</Text>
       </Stack>
