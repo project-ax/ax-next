@@ -869,6 +869,28 @@ describe('AgentSettings — "Granted by you"', () => {
     expect(screen.getByRole('button', { name: 'Revoke' })).toBeTruthy();
   });
 
+  it('"Granted by you" starts closed inside a heading, and mounts its grants only while open', async () => {
+    railMock.mockResolvedValue(
+      rail({ grants: { status: 'ok', rows: [siteGrant()], incomplete: false, shared: false } }),
+    );
+    renderConnectorsSettings();
+
+    const toggle = await screen.findByRole('button', { name: /Granted by you/ });
+    // The toggle counts the grant once the rail has landed. Before that the group has nothing to show open or closed,
+    // so the absence below would prove nothing.
+    await waitFor(() => expect(toggle).toHaveTextContent(/1$/));
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('heading', { name: /Granted by you/ })).toContainElement(toggle);
+    expect(screen.queryByText('api.linear.app')).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(await screen.findByText('api.linear.app')).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('api.linear.app')).toBeNull();
+  });
+
   it('the Revoke button revokes — and re-reads rather than removing the row itself', async () => {
     railMock.mockResolvedValue(
       rail({ grants: { status: 'ok', rows: [siteGrant()], incomplete: false, shared: false } }),

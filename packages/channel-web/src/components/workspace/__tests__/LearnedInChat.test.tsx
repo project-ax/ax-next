@@ -18,6 +18,7 @@ import {
   TURN_ID_ATTR,
   type TurnSource,
 } from '@/lib/thread-jump';
+import { expectDocumentOrder } from '@/test-utils/document-order';
 import { LearnedAnnouncer, LearnedInChat, LEARNED_ROW_CAP } from '../LearnedInChat';
 import {
   LEARNED_EARLIER,
@@ -226,6 +227,27 @@ describe('LearnedInChat — compact disclosure', () => {
     act(() => push({ kind: 'activity', state: 'failed', statementIds: [] }));
     expect(screen.getByText("Couldn't save memory")).toBeTruthy();
     expect(screen.queryByText(LEARNED_SAVE_FAILED)).toBeNull();
+  });
+
+  it('the status line shows while closed, outside the toggle, and sits between it and the content when open', async () => {
+    render(<Harness onOpenModelKeys={vi.fn()} />);
+    await waitFor(() => expect(events).toHaveBeenCalled());
+    act(() => push({ kind: 'status', extraction: 'paused', conversation: 'idle' }));
+
+    const toggle = screen.getByRole('button', { name: /^Learned in this chat/ });
+    const status = screen.getByText('Memory is paused');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    // Inside the button it would become part of the toggle's name.
+    expect(toggle).not.toContainElement(status);
+    // A live region, so a change of state is announced, not only drawn.
+    expect(status.closest('[role="status"]')).not.toBeNull();
+
+    fireEvent.click(toggle);
+    expectDocumentOrder([
+      toggle,
+      screen.getByText('Memory is paused'),
+      screen.getByRole('button', { name: LEARNED_PAUSED_ACTION }),
+    ]);
   });
 
   it('keeps an active Undo available after collapsing and reopening', async () => {

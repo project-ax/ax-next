@@ -66,6 +66,18 @@ describe('ModelCatalogPane', () => {
     expect(screen.getByRole('button', { name: /OpenRouter/ })).toBeInTheDocument();
   });
 
+  it('a provider group starts open, and its models unmount when it is collapsed', () => {
+    render(<Harness />);
+    const group = screen.getByRole('button', { name: /Anthropic/ });
+    expect(group).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ })).toBeInTheDocument();
+
+    fireEvent.click(group);
+    expect(group).toHaveAttribute('aria-expanded', 'false');
+    // `hidden: true` counts a box in a hidden group too: collapsed means not there at all, not just out of sight.
+    expect(screen.queryByRole('checkbox', { name: /Claude Opus 4\.7/, hidden: true })).toBeNull();
+  });
+
   it('filters on every keystroke (no waiting), narrows as words are typed, and widens when they are deleted', () => {
     render(<Harness />);
     const box = screen.getByRole('searchbox', { name: 'Search models' });

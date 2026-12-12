@@ -150,6 +150,24 @@ describe('TaskUpdates (TASK-910)', () => {
     ]);
   });
 
+  it('a quiet fold mounts its check-ins only while open', () => {
+    renderThread([onTrack(1), onTrack(2), onTrack(3), onTrack(4), onTrack(5), onTrack(6)]);
+    const fold = screen.getByRole('button', { name: '5 earlier check-ins, all on track' });
+    expect(fold).toHaveAttribute('aria-expanded', 'false');
+    // `hidden: true` counts a list in a hidden box too: closed means not there at all, not just out of sight.
+    expect(screen.queryByRole('list', { name: 'Earlier check-ins', hidden: true })).toBeNull();
+
+    fireEvent.click(fold);
+    const list = screen.getByRole('list', { name: 'Earlier check-ins' });
+    const controls = fold.getAttribute('aria-controls');
+    expect(controls).toBeTruthy();
+    expect(document.getElementById(controls!)).toContainElement(list);
+
+    fireEvent.click(fold);
+    expect(fold).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('list', { name: 'Earlier check-ins', hidden: true })).toBeNull();
+  });
+
   it('keeps a failed check-in out of the fold', () => {
     renderThread([
       onTrack(1),
@@ -404,6 +422,24 @@ describe('TaskUpdates (TASK-910)', () => {
       fireEvent.click(earlier);
       expect(earlier).toHaveAttribute('aria-expanded', 'true');
       expect(screen.getAllByText(/^Report \d$/)).toHaveLength(5);
+    });
+
+    it('"N earlier" mounts its list only while open, inside the box aria-controls names', () => {
+      renderPageThread([offTrack(1), offTrack(2), offTrack(3), offTrack(4), offTrack(5)], { shown: 3 });
+      const earlier = screen.getByRole('button', { name: '2 earlier' });
+      expect(earlier).toHaveAttribute('aria-expanded', 'false');
+      // `hidden: true` counts a list in a hidden box too: closed means not there at all, not just out of sight.
+      expect(screen.queryByRole('list', { name: 'Earlier updates', hidden: true })).toBeNull();
+
+      fireEvent.click(earlier);
+      const list = screen.getByRole('list', { name: 'Earlier updates' });
+      const controls = earlier.getAttribute('aria-controls');
+      expect(controls).toBeTruthy();
+      expect(document.getElementById(controls!)).toContainElement(list);
+
+      fireEvent.click(earlier);
+      expect(earlier).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('list', { name: 'Earlier updates', hidden: true })).toBeNull();
     });
 
     it('N earlier counts each check-in a quiet fold holds, and keeps the fold', () => {
