@@ -1473,7 +1473,9 @@ describe('S7b-4: the host arm on package parts', () => {
   test.each([
     ['host', hostReq, HOST_ALLOW_ONCE_LABEL],
     ['skill', savedKeyReq, GRANT_CONNECT_LABEL],
-  ] as const)('makes the failure its own landing and still the one alert, on the %s arm', async (_arm, request, answer) => {
+  ] as const)('makes the failure box the row\u2019s landing element and still the one alert, on the %s arm', async (_arm, request, answer) => {
+    // This pins WHICH node is the landing (the alert itself, tabindex -1). That focus actually moves there is pinned in
+    // consent-focus.test.tsx ("lands on the failure" cases), which fail if the Notice loses `ref={answerRef}`.
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 500 }));
     row(request);
 

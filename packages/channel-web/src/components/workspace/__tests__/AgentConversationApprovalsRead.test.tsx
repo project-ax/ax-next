@@ -81,6 +81,8 @@ describe('AgentConversation — an approvals read it could not make', () => {
     expect(signIn).toHaveBeenCalledTimes(1);
   });
 
+  // KNOWN GAP, pinned as it is so the S7b-4 move can't change it: a failed sign-in start only reaches the console, so
+  // the person sees nothing (against TASK-288's rule). TASK-1323 makes it visible; update this test when it does.
   it('says a sign-in that can’t start in the console, rather than leaving the rejection unhandled', async () => {
     const refused = new Error('no Google provider configured');
     signIn.mockRejectedValue(refused);
