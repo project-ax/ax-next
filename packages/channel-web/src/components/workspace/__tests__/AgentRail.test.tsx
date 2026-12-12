@@ -312,7 +312,7 @@ describe('AgentSettings — "See everything it can do"', () => {
     expect(document.querySelector('img')).toBeNull();
   });
 
-  it('their words are in the muted meta type, never our body text', async () => {
+  it('their words are in the muted meta type, and our two lines around them in body type', async () => {
     railMock.mockResolvedValue(
       rail({
         permissions: {
@@ -329,14 +329,60 @@ describe('AgentSettings — "See everything it can do"', () => {
     const trigger = await screen.findByRole('button', { name: 'What linear says it does' });
     trigger.focus();
     fireEvent.click(trigger);
-    const words = within(await dialogOpenedBy(trigger)).getByText('Creates an issue in Linear');
-    // In body type and the full foreground colour, their words would be the loudest line in a popover that exists to
-    // say they aren't ours. In the dark theme the inset around them draws no box, so the type is what sets them apart.
+    const dialog = await dialogOpenedBy(trigger);
+    const words = within(dialog).getByText('Creates an issue in Linear');
+    // Ours are the louder. The lead-in that says whose words these are and the line that disowns them are body text in
+    // the full foreground colour; their words are the muted meta type, smaller. In the same type, a description could
+    // pass for one of our lines, and in the dark theme the inset around it draws no box (TASK-1327): on screen, the
+    // type and the inset's padding are what set their words apart.
     expect(words).toHaveClass('ax-text-meta');
     expect(words).toHaveClass('ax-text-fg-muted');
     // One class per call: `not.toHaveClass(a, b)` passes when either one is missing.
     expect(words).not.toHaveClass('ax-text-body');
     expect(words).not.toHaveClass('ax-text-fg');
+    for (const ours of [
+      within(dialog).getByText('linear describes this tool as:'),
+      within(dialog).getByText(/^Those are their words, not ours\./),
+    ]) {
+      expect(ours).toHaveClass('ax-text-body');
+      expect(ours).toHaveClass('ax-text-fg');
+      expect(ours).not.toHaveClass('ax-text-meta');
+      expect(ours).not.toHaveClass('ax-text-fg-muted');
+    }
+  });
+
+  it('their words are a region of their own, “Their words”, that holds nothing of ours', async () => {
+    railMock.mockResolvedValue(
+      rail({
+        permissions: {
+          status: 'ok',
+          incomplete: false,
+          unrestrictedTools: false,
+          rows: [mcpRow()],
+        },
+      }),
+    );
+    renderConnectorsSettings();
+    await openPermissions();
+
+    const trigger = await screen.findByRole('button', { name: 'What linear says it does' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await dialogOpenedBy(trigger);
+    // Where their words begin and end is in the page, not only in the look: a screen reader can tell, and it holds in
+    // the dark theme, where the inset draws no box. The name is ours, a constant: no attribute holds their words.
+    const region = within(dialog).getByRole('region', { name: 'Their words' });
+    expect(within(region).getByText('Creates an issue in Linear')).toBeInTheDocument();
+    // Ours stay outside it: the lead-in, the hidden attribution and the closing line.
+    for (const ours of [
+      within(dialog).getByText('linear describes this tool as:'),
+      within(dialog).getByText(/^This description was written by linear, not by us/),
+      within(dialog).getByText(/^Those are their words, not ours\./),
+    ]) {
+      expect(region).not.toContainElement(ours);
+    }
+    // Their words, and nothing else.
+    expect(region.textContent).toBe('Creates an issue in Linear');
   });
 
   it('their description opens a dialog named by its trigger', async () => {

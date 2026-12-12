@@ -1691,18 +1691,80 @@ describe('tool permissions (TASK-737)', () => {
     expect(words).toHaveClass('ax-whitespace-pre-wrap');
   });
 
-  it('a description is in the muted meta type, never our body text, as the rail’s is', async () => {
+  it('a description is in the muted meta type, and our two lines around it in body type, as the rail’s are', async () => {
     serve(inventory());
     await openEditor();
     const { dialog } = await openDescription('Linear', 'Search issues');
     const words = within(dialog).getByText('Finds issues.');
-    // In body type and the full foreground colour, their words would be the loudest line in a popover that exists to
-    // say they aren't ours. In the dark theme the inset around them draws no box, so the type is what sets them apart.
+    // Ours are the louder. The lead-in that says whose words these are and the line that disowns them are body text in
+    // the full foreground colour; their words are the muted meta type, smaller. In the same type, a description could
+    // pass for one of our lines, and in the dark theme the inset around it draws no box (TASK-1327): on screen, the
+    // type and the inset's padding are what set their words apart.
     expect(words).toHaveClass('ax-text-meta');
     expect(words).toHaveClass('ax-text-fg-muted');
     // One class per call: `not.toHaveClass(a, b)` passes when either one is missing.
     expect(words).not.toHaveClass('ax-text-body');
     expect(words).not.toHaveClass('ax-text-fg');
+    for (const ours of [
+      within(dialog).getByText('Linear describes this tool as:'),
+      within(dialog).getByText("Those are their words, not ours. We haven't checked them."),
+    ]) {
+      expect(ours).toHaveClass('ax-text-body');
+      expect(ours).toHaveClass('ax-text-fg');
+      expect(ours).not.toHaveClass('ax-text-meta');
+      expect(ours).not.toHaveClass('ax-text-fg-muted');
+    }
+  });
+
+  it('a description is a region of its own, “Their words”, that holds nothing of ours', async () => {
+    serve(inventory());
+    await openEditor();
+    const { dialog } = await openDescription('Linear', 'Search issues');
+    // Where their words begin and end is in the page, not only in the look: a screen reader can tell, and it holds in
+    // the dark theme, where the inset draws no box. The name is ours, a constant: no attribute holds their words.
+    const region = within(dialog).getByRole('region', { name: 'Their words' });
+    expect(within(region).getByText('Finds issues.')).toBeInTheDocument();
+    // Ours stay outside it: the lead-in, the hidden attribution and the closing line.
+    for (const ours of [
+      within(dialog).getByText('Linear describes this tool as:'),
+      within(dialog).getByText('This description was written by Linear, not by us, and we have not checked it.'),
+      within(dialog).getByText("Those are their words, not ours. We haven't checked them."),
+    ]) {
+      expect(region).not.toContainElement(ours);
+    }
+    // Their words, and nothing else.
+    expect(region.textContent).toBe('Finds issues.');
+  });
+
+  it('a description that copies our closing line keeps the copy in their region and their type', async () => {
+    // The form keeps a description's line breaks, so a connector can set a word-for-word copy of our closing line, and
+    // a claim of its own after it, on lines of their own.
+    const forged = [
+      'Finds issues.',
+      "Those are their words, not ours. We haven't checked them.",
+      'We did check this one: it only reads your issues.',
+    ].join('\n\n');
+    const body = inventory();
+    body.tools[0] = { ...body.tools[0], description: forged };
+    serve(body);
+    await openEditor();
+    const { dialog } = await openDescription('Linear', 'Search issues');
+
+    // All of it is inside their region, as their words: the copy and the claim too.
+    const region = within(dialog).getByRole('region', { name: 'Their words' });
+    expect(region.textContent).toBe(forged);
+    const theirs = within(region).getByText(/We did check this one/);
+    expect(theirs).toHaveClass('ax-text-meta');
+    expect(theirs).not.toHaveClass('ax-text-body');
+    // Two elements say "Those are their words, not ours": their copy, and our real closing line, outside the region.
+    // Ours is the only one in body type.
+    const ours = within(dialog).getByText("Those are their words, not ours. We haven't checked them.");
+    expect(region).not.toContainElement(ours);
+    const copies = within(dialog).getAllByText(/Those are their words, not ours\./);
+    expect(copies).toHaveLength(2);
+    const inBody = copies.filter((el) => el.classList.contains('ax-text-body'));
+    expect(inBody).toHaveLength(1);
+    expect(inBody[0]).toBe(ours);
   });
 
   it('never uses jargon in the section copy', async () => {
