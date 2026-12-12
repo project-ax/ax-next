@@ -112,10 +112,10 @@
   },
   "packages/channel-web/src/components/admin/ModelCatalogPane.tsx": {
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 5
+      "count": 4
     }
   },
   "packages/channel-web/src/components/admin/ModelConfigTab.tsx": {
@@ -627,13 +627,13 @@
   },
   "packages/channel-web/src/components/workspace/ConnectorsTab.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 10
+      "count": 8
     },
     "ax-ui/no-classname": {
-      "count": 11
+      "count": 10
     },
     "ax-ui/no-raw-elements": {
-      "count": 12
+      "count": 11
     }
   },
   "packages/channel-web/src/components/workspace/FactsMemory.tsx": {
