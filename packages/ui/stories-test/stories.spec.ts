@@ -1276,7 +1276,11 @@ test('components-popover--closed: Tab, Enter, Escape, Space and a click outside'
   await page.mouse.click(width - 2, height - 2);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(button).toHaveAttribute('aria-expanded', 'false');
+  // The click has already put focus on the page, and Radix would give it back to the trigger from a setTimeout(0) after
+  // the dialog unmounts: let that timer run before saying where focus is, or a refocus would land after the check.
+  await page.waitForTimeout(300);
   await expect(button).not.toBeFocused();
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 });
 
 // S7b-5 Review Focus 1: a 60-character name with no break in it wraps inside the trigger at 390px, the open dialog and a
