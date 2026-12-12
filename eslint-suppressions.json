@@ -663,10 +663,10 @@
       "count": 6
     },
     "ax-ui/no-classname": {
-      "count": 6
+      "count": 5
     },
     "ax-ui/no-raw-elements": {
-      "count": 11
+      "count": 9
     }
   },
   "packages/channel-web/src/components/workspace/MemoryCorrection.tsx": {
