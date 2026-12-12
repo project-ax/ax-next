@@ -119,14 +119,14 @@ describe('SaveBar', () => {
     expect(onSave).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(save);
 
-    // Submit mode: Enter in a field is an implicit click on the form's first submit button, which busy swallows.
+    // Submit mode: Enter in a field submits through a click on the form's first submit button (the browser's implicit
+    // submission; jsdom doesn't perform it, so the click stands in for it), and busy swallows that click.
     rerender(
       <Form onSubmit={onSubmit}>
         <TextField label="Name" />
         <SaveBar dirty busy onDiscard={noop} />
       </Form>,
     );
-    fireEvent.keyDown(screen.getByLabelText('Name'), { key: 'Enter' });
     fireEvent.click(button('Save'));
     expect(onSubmit).not.toHaveBeenCalled();
   });
@@ -369,6 +369,52 @@ describe('SaveBar focus', () => {
     await act(() => new Promise((r) => setTimeout(r, 10)));
     expect(focusSpy).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(field());
+  });
+
+  it('they clicked on nothing, then into another field while the save was out: focus stays in that field', async () => {
+    let land = noop;
+    render(<Editor onSave={(finish) => (land = finish)} />);
+    edit('Quill');
+    fireEvent.click(tabInto('Save'));
+    // To <body>: a null related target keeps the claim. Then body → Elsewhere fires no focusout on the bar.
+    act(() => button('Save').blur());
+    act(() => field('Elsewhere').focus());
+    act(() => land());
+    expect(bars()).toHaveLength(0);
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+    expect(document.activeElement).toBe(field('Elsewhere'));
+  });
+
+  it('a new visit from <body> forgets where an earlier visit came from: focus stays on <body>', async () => {
+    let land = noop;
+    render(<Editor onSave={(finish) => (land = finish)} />);
+    edit('Quill');
+    tabInto('Save');
+    act(() => field('Elsewhere').focus());
+    // Typed back to the saved value: the bar hides with no claim. Then they edit again and reach Save from <body>.
+    fireEvent.change(field(), { target: { value: 'Juniper' } });
+    expect(bars()).toHaveLength(0);
+    fireEvent.change(field(), { target: { value: 'Quill' } });
+    act(() => field('Elsewhere').blur());
+    expect(document.activeElement).toBe(document.body);
+    act(() => button('Save').focus());
+    fireEvent.click(button('Save'));
+    act(() => land());
+    expect(bars()).toHaveLength(0);
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('a bar inside a dialog: focus goes back to the field in that dialog it came from', async () => {
+    render(
+      <div role="dialog" aria-label="Edit">
+        <Editor />
+      </div>,
+    );
+    edit('Quill');
+    fireEvent.click(tabInto('Save'));
+    expect(bars()).toHaveLength(0);
+    await waitFor(() => expect(document.activeElement).toBe(field()));
   });
 
   it('the field they came from is gone, or still disabled: focus is left alone', async () => {

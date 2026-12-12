@@ -107,7 +107,8 @@ export const InSettingsPage: Story = {
   ),
 };
 
-// Compact: the header scrolls away, the bar stays stuck, and so does its inset. The bar wraps to two lines.
+// Compact: the header scrolls away, the bar stays stuck, and so does its inset. At 390px the bar still fits on one line;
+// stories.spec.ts narrows the window until it wraps.
 export const InSettingsPagePhone: Story = {
   tags: ['phone'],
   parameters: { layout: 'fullscreen' },

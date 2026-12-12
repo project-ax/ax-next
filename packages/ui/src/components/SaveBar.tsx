@@ -18,15 +18,20 @@ export interface SaveBarProps {
 }
 
 // Stuck to the bottom of the page frame's scroller, over the body, with a top rule (the compact header's border, on the
-// other edge). It wraps on a phone: the words above, the buttons below.
+// other edge). On a screen too narrow for one line it wraps: the words above, the buttons below.
 const BAR =
   'ax-sticky ax-bottom-none ax-z-10 ax-flex ax-flex-wrap ax-items-center ax-justify-between ax-gap-sm ax-py-sm ax-bg-surface ' +
   'ax-border-0 ax-border-t ax-border-solid ax-border-line-border';
 
-// A dialog opened from the bar (a confirm before saving) is still the bar's: focus going there keeps the claim.
+// A dialog opened from the bar (a confirm before saving) is still the bar's: focus going there keeps the claim. A dialog
+// the bar itself sits in is not: it is just where the bar is.
 const DIALOG = '[role="dialog"],[role="alertdialog"]';
 
-const outside = (root: HTMLElement | null, el: Element) => !root?.contains(el) && !el.closest(DIALOG);
+const outside = (root: HTMLElement | null, el: Element) => {
+  if (root?.contains(el)) return false;
+  const dialog = el.closest(DIALOG);
+  return !(dialog && root && !dialog.contains(root));
+};
 
 /**
  * The one save bar for a settings page with unsaved changes: "Unsaved changes", then Discard and Save. It shows only
@@ -70,6 +75,8 @@ export function SaveBar({ dirty, onDiscard, onSave, busy = false, disabled = fal
   if (!dirty) return null;
 
   const onFocus = (e: FocusEvent<HTMLDivElement>) => {
+    // A fresh entry (not a return from the bar's own dialog) forgets an older origin: from <body> there is none.
+    if (!claim.current) returnTo.current = null;
     claim.current = true;
     const from = e.relatedTarget;
     if (from instanceof HTMLElement && outside(root.current, from)) returnTo.current = from;
