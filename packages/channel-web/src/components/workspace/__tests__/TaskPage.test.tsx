@@ -3316,6 +3316,47 @@ describe('TaskPage: the minimal header and the ⋯ menu (2026-10-29)', () => {
     expect(within(about()).queryByRole('button', { name: /notes/ })).toBeNull();
   });
 
+  it('a Repeat job’s "N earlier" mounts its runs only while open, inside the box aria-controls names', async () => {
+    const run = (day: number, said: string) => ({
+      firedAt: new Date(2026, 9, day, 9, 0).toISOString(),
+      status: 'ok' as const,
+      error: null,
+      report: { status: 'on-track' as const, update: said, reading: null },
+      conversationId: `c${day}`,
+    });
+    const repeat = { lastRunAt: REPORTED, status: 'ok' as const, error: null, warning: null, active: 0, waiting: 0, sharedThread: false, appUpdates: false };
+    taskMock.mockResolvedValue(
+      detail({
+        kind: 'repeat',
+        task: null,
+        repeat,
+        updates: [run(21, 'Run 6.'), run(20, 'Run 5.'), run(19, 'Run 4.'), run(18, 'Run 3.'), run(17, 'Run 2.'), run(16, 'Run 1.')],
+      }),
+    );
+    await renderReady();
+    const runs = screen.getByRole('region', { name: 'Run history' });
+    // A string name is the whole name: the count and "earlier", nothing else.
+    const earlier = within(runs).getByRole('button', { name: '2 earlier' });
+    expect(earlier).toHaveAttribute('aria-expanded', 'false');
+    // `hidden: true` counts a list in a hidden box too: closed means not there at all, not just out of sight.
+    expect(within(runs).queryByRole('list', { name: 'Earlier runs', hidden: true })).toBeNull();
+
+    fireEvent.click(earlier);
+    expect(earlier).toHaveAttribute('aria-expanded', 'true');
+    const list = within(runs).getByRole('list', { name: 'Earlier runs' });
+    expect(within(list).getAllByRole('listitem').map((item) => within(item).getByText(/^Run \d\.$/).textContent)).toEqual([
+      'Run 2.',
+      'Run 1.',
+    ]);
+    const controls = earlier.getAttribute('aria-controls');
+    expect(controls).toBeTruthy();
+    expect(document.getElementById(controls!)).toContainElement(list);
+
+    fireEvent.click(earlier);
+    expect(earlier).toHaveAttribute('aria-expanded', 'false');
+    expect(within(runs).queryByRole('list', { name: 'Earlier runs', hidden: true })).toBeNull();
+  });
+
   it.each([
     { what: 'a get-done task', over: { kind: 'get-done' as const, task: report({ ask: null }) }, steps: true },
     { what: 'a stay-on-top task', over: { task: report({ ask: null }) }, steps: false },
