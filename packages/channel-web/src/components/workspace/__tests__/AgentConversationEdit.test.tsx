@@ -99,6 +99,39 @@ describe('Edit first keeps the approval boundary', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
   });
 
+  it('disables "Ask for this version" while the draft is blank, and closes once the edit is asked for', async () => {
+    vi.spyOn(workspaceApi, 'decision').mockResolvedValue({ decision: { ...decision, status: 'dismissed' } });
+    const { send } = mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit first' }));
+    const ask = screen.getByRole('button', { name: 'Ask for this version' });
+    expect(ask).toBeEnabled();
+    fireEvent.change(screen.getByLabelText('Draft'), { target: { value: '   ' } });
+    expect(ask).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Draft'), { target: { value: 'Revised' } });
+    fireEvent.click(ask);
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('says it could not ask for the edit inside the dialog, which stays open', async () => {
+    vi.spyOn(workspaceApi, 'decision').mockResolvedValue({ decision });
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit first' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ask for this version' }));
+    const message = await screen.findByText('We couldn’t ask for that edit just now. Please try again.');
+    expect(screen.getByRole('dialog')).toContainElement(message);
+  });
+
+  it('Escape while asking does nothing', async () => {
+    const dismiss = vi.fn(() => new Promise<void>(() => {}));
+    mount(false, dismiss);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit first' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ask for this version' }));
+    await waitFor(() => expect(dismiss).toHaveBeenCalledOnce());
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
   it('keeps the draft unchanged when the edit dialog is cancelled', () => {
     const { send, approve, dismiss } = mount();
     fireEvent.click(screen.getByRole('button', { name: 'Edit first' }));

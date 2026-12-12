@@ -23,6 +23,7 @@ import type { AuthUser } from '@/lib/auth';
 import { UserProvider } from '@/lib/user-context';
 import { AgentSettings } from '../AgentSettings';
 import { rail } from './rail-fixture';
+import { OAUTH_MESSAGE_TYPE } from '@/lib/oauth-callback-bridge';
 
 /** The title of the row an icon sits in, only if the icon comes after it: the icon is "right after its name". */
 function rowTitleBefore(icon: HTMLElement): string | null | undefined {
@@ -347,6 +348,51 @@ describe('Sign in again', () => {
       fireEvent.click(await within(dialog).findByRole('button', { name: 'Sign in again' }));
       await waitFor(() => expect(beginMock).toHaveBeenCalledTimes(1));
       expect(beginMock).toHaveBeenCalledWith({ connectorId: 'gmail', agentId: 'a-quill', mode: 'sign-in-again' });
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it('the sign-in dialog has a Cancel button and the access notice', async () => {
+    connectorsMock.mockResolvedValue({
+      connectors: [{ ...ROWS[1]!, health: 'needs-reconnect' }],
+      shared: false, connectorsSupported: true, manageable: true, sharedCredentials: false,
+    });
+    statusMock.mockResolvedValue('needs-reconnect');
+    renderTab();
+    const menu = await openMenu('Gmail');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Sign in again' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByTestId('connector-access-notice')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('connecting closes the dialog and re-reads the list', async () => {
+    connectorsMock.mockResolvedValue({
+      connectors: [{ ...ROWS[1]!, health: 'needs-reconnect' }],
+      shared: false, connectorsSupported: true, manageable: true, sharedCredentials: false,
+    });
+    beginMock.mockResolvedValue({ authorizationUrl: 'https://auth.example/authorize' });
+    statusMock.mockResolvedValue('needs-reconnect');
+    const open = vi.spyOn(window, 'open').mockReturnValue({ closed: false, close: vi.fn() } as unknown as Window);
+    try {
+      renderTab();
+      const menu = await openMenu('Gmail');
+      fireEvent.click(within(menu).getByRole('menuitem', { name: 'Sign in again' }));
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.click(await within(dialog).findByRole('button', { name: 'Sign in again' }));
+      await waitFor(() => expect(beginMock).toHaveBeenCalledTimes(1));
+      // Rows are read when the tab mounts: count only the re-read the connect causes.
+      const before = connectorsMock.mock.calls.length;
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: window.location.origin,
+          data: { type: OAUTH_MESSAGE_TYPE, connector: 'gmail', oauth: 'success' },
+        }),
+      );
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(connectorsMock.mock.calls.length).toBeGreaterThan(before));
     } finally {
       open.mockRestore();
     }

@@ -23,23 +23,14 @@ import {
   useState,
   type RefObject,
 } from 'react';
-import { ConfirmAction, Inline, Notice, RadioGroup, Stack, TextField } from '@project-ax/ui';
+import { ConfirmAction, FormDialog, Inline, Notice, RadioGroup, Stack, TextField } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { afterDialogCloses } from '@/lib/focus-after-removal';
 import { RESOLUTION_FOCUS_RING, takeResolutionFocus } from '@/lib/consent-focus';
 import { cn } from '@/lib/utils';
 import { workspaceApi, type FactMemoryStatement } from '@/lib/workspace-api';
 import { UNDO_WINDOW_MS } from '@/lib/workspace-types';
 import {
-  MEMORY_CANCEL,
   MEMORY_FIX_FIELD_LABEL,
   MEMORY_FIX_REASON_CHANGED,
   MEMORY_FIX_REASON_CHANGED_HELPER,
@@ -127,8 +118,8 @@ const LAND_WAIT_MS = 5_000;
 /**
  * Where keyboard focus goes when a Fix or Forget dialog closes (TASK-644).
  *
- * THE BUG. The dialogs are opened from state, so `useOpenerRestore` (in the
- * shadcn `DialogContent`) hands focus back to the button that opened them —
+ * THE BUG. The dialogs are opened from state, so the dialog shell
+ * hands focus back to the button that opened them —
  * which is right for Cancel and Escape, where that button is still there. A
  * SAVE takes it away: the chip swaps the row's Fix for a badge, the rail
  * re-keys the row to the fixed memory's new id (or, on Forget, draws the
@@ -158,25 +149,15 @@ function useLandOnOutcome(scope: RefObject<HTMLElement | null> | undefined) {
   const disarm = useCallback(() => {
     armed.current = false;
   }, []);
-  const onCloseAutoFocus = useCallback(
-    (event: Event) => {
-      if (!armed.current) return;
-      armed.current = false;
-      const outcome = scope?.current?.querySelector<HTMLElement>(`[${OUTCOME_ATTR}]`);
-      if (outcome === null || outcome === undefined) return;
-      event.preventDefault();
-      takeResolutionFocus(outcome);
-    },
-    [scope],
-  );
-  // For a confirmation that has no `onCloseAutoFocus` of its own (ConfirmAction): the same landing, run by hand.
+  // Run once the dialog has closed and focus has gone back to the opener: a save took the opener away, so the landing
+  // goes to the receipt's outcome line instead (FormDialog's `onClosed`, or `afterDialogCloses` for ConfirmAction).
   const landNow = useCallback(() => {
     if (!armed.current) return;
     armed.current = false;
     const outcome = scope?.current?.querySelector<HTMLElement>(`[${OUTCOME_ATTR}]`);
     if (outcome !== null && outcome !== undefined) takeResolutionFocus(outcome);
   }, [scope]);
-  return { arm, disarm, onCloseAutoFocus, landNow };
+  return { arm, disarm, landNow };
 }
 
 export function MemoryFixDialog({
@@ -206,8 +187,6 @@ export function MemoryFixDialog({
 }) {
   const [value, setValue] = useState('');
   const [reason, setReason] = useState<MemoryFixReason>('changed');
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState(false);
   const land = useLandOnOutcome(outcomeScope);
   const { disarm } = land;
 
@@ -216,85 +195,52 @@ export function MemoryFixDialog({
       setValue(target.value);
       // A new memory is a new question: never carry the last answer over.
       setReason('changed');
-      setError(false);
-      setPending(false);
       disarm();
     }
   }, [target, disarm]);
 
   async function save() {
-    if (target === null || pending || value.trim() === '') return;
-    setPending(true);
-    setError(false);
-    try {
-      const saved = await workspaceApi.correctMemory(agentId, {
-        id: target.id,
-        about: target.about,
-        relation: target.relation,
-        value,
-        reason,
-      });
-      land.arm();
-      onSaved(reason, { id: saved.id, value });
-    } catch {
-      setPending(false);
-      setError(true);
-    }
+    if (target === null) return;
+    const saved = await workspaceApi.correctMemory(agentId, {
+      id: target.id,
+      about: target.about,
+      relation: target.relation,
+      value,
+      reason,
+    });
+    // Armed before the close: the landing runs from `onClosed`, once focus has gone back to the (by then detached) opener.
+    land.arm();
+    onSaved(reason, { id: saved.id, value });
   }
 
   return (
-    <Dialog
+    <FormDialog
       open={target !== null}
       onOpenChange={(open) => {
-        if (!open && !pending) onClose();
+        if (!open) onClose();
       }}
+      size="md"
+      title={MEMORY_FIX_TITLE}
+      description={memoryFixHelper(visibility)}
+      submitLabel={MEMORY_FIX_SAVE}
+      submitDisabled={value.trim() === ''}
+      onSubmit={save}
+      errorMessage={() => MEMORY_FIX_SAVE_FAILED}
+      onClosed={land.landNow}
     >
-      <DialogContent
-        onCloseAutoFocus={land.onCloseAutoFocus}
-        onEscapeKeyDown={(e) => {
-          if (pending) e.preventDefault();
-        }}
-        onInteractOutside={(e) => {
-          if (pending) e.preventDefault();
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle>{MEMORY_FIX_TITLE}</DialogTitle>
-          <DialogDescription>{memoryFixHelper(visibility)}</DialogDescription>
-        </DialogHeader>
-        <Stack>
-          <TextField
-            label={MEMORY_FIX_FIELD_LABEL}
-            value={value}
-            disabled={pending}
-            onChange={setValue}
-          />
-          <RadioGroup
-            label={MEMORY_FIX_REASON_LEGEND}
-            value={reason}
-            disabled={pending}
-            onChange={setReason}
-            options={[
-              { value: 'changed', label: MEMORY_FIX_REASON_CHANGED, description: MEMORY_FIX_REASON_CHANGED_HELPER },
-              { value: 'never-right', label: MEMORY_FIX_REASON_NEVER_RIGHT, description: MEMORY_FIX_REASON_NEVER_RIGHT_HELPER },
-            ]}
-          />
-        </Stack>
-        {error && <Notice tone="danger">{MEMORY_FIX_SAVE_FAILED}</Notice>}
-        <DialogFooter>
-          <Button type="button" variant="secondary" disabled={pending} onClick={onClose}>
-            {MEMORY_CANCEL}
-          </Button>
-          <Button
-            type="button"
-            disabled={pending || value.trim() === ''}
-            onClick={() => void save()}
-          >
-            {MEMORY_FIX_SAVE}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      <Stack>
+        <TextField label={MEMORY_FIX_FIELD_LABEL} value={value} onChange={setValue} />
+        <RadioGroup
+          label={MEMORY_FIX_REASON_LEGEND}
+          value={reason}
+          onChange={setReason}
+          options={[
+            { value: 'changed', label: MEMORY_FIX_REASON_CHANGED, description: MEMORY_FIX_REASON_CHANGED_HELPER },
+            { value: 'never-right', label: MEMORY_FIX_REASON_NEVER_RIGHT, description: MEMORY_FIX_REASON_NEVER_RIGHT_HELPER },
+          ]}
+        />
+      </Stack>
+    </FormDialog>
   );
 }
 
