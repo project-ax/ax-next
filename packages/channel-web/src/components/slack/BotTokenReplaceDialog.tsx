@@ -13,21 +13,14 @@
  * again. It is never rendered, and the dialog logs nothing: a refusal shows
  * only `errorCopy`'s words, never the error itself.
  *
- * Also as there, the dialog owns `busy`: Escape, the overlay and the close
- * button wait while Slack answers. The form under `DialogContent` remounts on
- * every opening (an empty field, no old error), and the dialog closes itself
- * before it calls back.
+ * Also as there, it is a package `FormDialog`, which owns the request: Escape,
+ * the overlay and Cancel wait while Slack answers, and after any failure focus
+ * goes back to the emptied token field. The dialog mounts on every opening (an
+ * empty field, no old error). It calls back, then closes itself, and
+ * `onClosed` runs once it has.
  */
-import { useEffect, useRef, useState } from 'react';
-import { Form, FormActions, Notice } from '@project-ax/ui';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { useRef, useState } from 'react';
+import { FormDialog } from '@project-ax/ui';
 import { SlackAppsLink, TokenField } from './SlackConfigToken';
 
 /** What a refusal says, and whether it belongs under the token field. */
@@ -42,116 +35,71 @@ export interface BotTokenReplaceDialogProps {
   replace: (refreshToken: string) => Promise<void>;
   /** The words for a refusal. Never the error's own text. */
   errorCopy: (err: unknown) => ReplaceError;
-  /** A refusal meaning the page is out of date: the dialog closes, then `onStale`. */
+  /** A refusal meaning the page is out of date: `onStale`, then the dialog closes. */
   isStale: (err: unknown) => boolean;
-  /** Slack accepted the token and the server holds it. The dialog has closed. */
+  /** Slack accepted the token and the server holds it. The dialog closes next. */
   onReplaced: () => void;
-  /** Where focus goes once the dialog has closed (`preventDefault()` to take it from the opener). */
-  onCloseAutoFocus?: (event: Event) => void;
-  /** The page is out of date: read it again. The dialog has closed. */
+  /** After the dialog has closed and focus has gone back to the opener (or stayed where something else put it). */
+  onClosed?: () => void;
+  /** The page is out of date: read it again. The dialog closes next. */
   onStale: () => void;
 }
 
-export function BotTokenReplaceDialog({
-  open,
+export function BotTokenReplaceDialog(props: BotTokenReplaceDialogProps) {
+  // Mounted per opening: an empty field and no old error every time.
+  if (!props.open) return null;
+  return <ReplaceForm {...props} />;
+}
+
+function ReplaceForm({
   onOpenChange,
   botName,
   replace,
   errorCopy,
   isStale,
   onReplaced,
-  onCloseAutoFocus,
+  onClosed,
   onStale,
 }: BotTokenReplaceDialogProps) {
-  const [busy, setBusy] = useState(false);
-  // Escape, the overlay and the close button wait while Slack answers.
-  const close = (next: boolean) => {
-    if (busy) return;
-    onOpenChange(next);
-  };
-  // Don't count on the caller's re-read remounting this dialog: whichever way
-  // the request ended, it closes itself first.
-  const closeThen = (then: () => void) => {
-    setBusy(false);
-    onOpenChange(false);
-    then();
-  };
-  return (
-    <Dialog open={open} onOpenChange={close}>
-      <DialogContent {...(onCloseAutoFocus !== undefined ? { onCloseAutoFocus } : {})}>
-        <ReplaceForm
-          botName={botName}
-          replace={replace}
-          errorCopy={errorCopy}
-          isStale={isStale}
-          busy={busy}
-          setBusy={setBusy}
-          onCancel={() => close(false)}
-          onReplaced={() => closeThen(onReplaced)}
-          onStale={() => closeThen(onStale)}
-        />
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function ReplaceForm({
-  botName,
-  replace,
-  errorCopy,
-  isStale,
-  busy,
-  setBusy,
-  onCancel,
-  onReplaced,
-  onStale,
-}: Pick<BotTokenReplaceDialogProps, 'botName' | 'replace' | 'errorCopy' | 'isStale'> & {
-  busy: boolean;
-  setBusy: (busy: boolean) => void;
-  onCancel: () => void;
-  onReplaced: () => void;
-  onStale: () => void;
-}) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [error, setError] = useState<ReplaceError | null>(null);
-
-  // The token left with the failed attempt, so the next step is pasting one again.
-  useEffect(() => {
-    if (error !== null) inputRef.current?.focus();
-  }, [error]);
+  const [tokenError, setTokenError] = useState<string | null>(null);
 
   async function submit() {
-    if (busy) return;
     const refreshToken = (inputRef.current?.value ?? '').trim();
     // Write-only: the token leaves the page with this request, whatever Slack says.
     if (inputRef.current !== null) inputRef.current.value = '';
-    setBusy(true);
-    setError(null);
+    setTokenError(null);
     try {
       await replace(refreshToken);
     } catch (err) {
-      setBusy(false);
       if (isStale(err)) {
         onStale();
         return;
       }
-      setError(errorCopy(err));
-      return;
+      const copy = errorCopy(err);
+      if (copy.field === 'refreshToken') {
+        setTokenError(copy.message);
+        return 'keep-open' as const;
+      }
+      throw err;
     }
     onReplaced();
   }
 
-  const tokenError = error !== null && error.field === 'refreshToken' ? error.message : null;
-
   return (
-    <Form onSubmit={() => void submit()}>
-      <DialogHeader>
-        <DialogTitle>Replace your Slack token</DialogTitle>
-        <DialogDescription>
-          Do this when the configuration token we have for you stops working. {botName} stays in its channels, and
-          nobody has to invite it again.
-        </DialogDescription>
-      </DialogHeader>
+    <FormDialog
+      open
+      onOpenChange={onOpenChange}
+      size="md"
+      title="Replace your Slack token"
+      description={`Do this when the configuration token we have for you stops working. ${botName} stays in its channels, and nobody has to invite it again.`}
+      submitLabel="Replace token"
+      onSubmit={submit}
+      errorMessage={(err) => errorCopy(err).message}
+      // The token left with the failed attempt, so the next step is pasting one again.
+      failureFocus={inputRef}
+      {...(onClosed !== undefined ? { onClosed } : {})}
+    >
       <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
         <li>
           Open <SlackAppsLink />. Under <strong>Your App Configuration Tokens</strong>, find this workspace. Slack
@@ -166,13 +114,7 @@ function ReplaceForm({
         hint="Starts with xoxe-"
         inputRef={inputRef}
         error={tokenError}
-        disabled={busy}
       />
-      {error !== null && error.field === null && <Notice tone="danger">{error.message}</Notice>}
-      <DialogFooter>
-        {/* FormActions' Cancel is disabled while Slack answers. */}
-        <FormActions submitLabel="Replace token" busy={busy} onCancel={onCancel} />
-      </DialogFooter>
-    </Form>
+    </FormDialog>
   );
 }

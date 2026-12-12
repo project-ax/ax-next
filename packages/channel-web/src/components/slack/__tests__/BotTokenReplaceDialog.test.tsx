@@ -4,7 +4,7 @@
  * its props alone: a stand-in request and stand-in error words. So they pin what
  * the dialog itself promises. The pasted token is write-only: out of the field
  * before the request goes, and never on the page or in the console. The dialog
- * closes itself before it calls back. The real words for each refusal are
+ * calls back, then closes itself, and `onClosed` runs once it has. The real words for each refusal are
  * pinned where each surface wires them (`AgentSlackBotChanges.test.tsx`).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -76,6 +76,7 @@ function renderDialog() {
   const events: string[] = [];
   const onReplaced = vi.fn(() => events.push('replaced'));
   const onStale = vi.fn(() => events.push('stale'));
+  const onClosed = vi.fn(() => events.push('onClosed'));
   function Parent() {
     const [open, setOpen] = useState(false);
     return (
@@ -95,12 +96,13 @@ function renderDialog() {
           isStale={isStale}
           onReplaced={onReplaced}
           onStale={onStale}
+          onClosed={onClosed}
         />
       </>
     );
   }
   render(<Parent />);
-  return { replace, events, onReplaced, onStale };
+  return { replace, events, onReplaced, onStale, onClosed };
 }
 
 function openDialog(): HTMLElement {
@@ -155,7 +157,7 @@ describe('BotTokenReplaceDialog', () => {
     expect(document.body.textContent).not.toMatch(/\bAX\b/);
   });
 
-  it('sends the pasted token once, trimmed, after taking it out of the field; then it closes before it says so', async () => {
+  it('sends the pasted token once, trimmed, after taking it out of the field; then it says so and closes', async () => {
     const { replace, events, onStale } = renderDialog();
     const dialog = openDialog();
     fireEvent.change(tokenInput(dialog), { target: { value: `  ${TOKEN}  ` } });
@@ -175,8 +177,40 @@ describe('BotTokenReplaceDialog', () => {
     expectTokenNowhere();
     finish();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(events).toEqual(['closed', 'replaced']);
+    await waitFor(() => expect(events).toEqual(['replaced', 'closed', 'onClosed']));
     expect(onStale).not.toHaveBeenCalled();
+    expectTokenNowhere();
+  });
+
+  it('the token field is empty as soon as the request starts', () => {
+    const { replace } = renderDialog();
+    const dialog = openDialog();
+    let atCall: string | null = null;
+    replace.mockImplementationOnce(() => {
+      atCall = tokenInput(dialog).value;
+      return new Promise<void>(() => {});
+    });
+    pasteAndSubmit(dialog);
+    expect(replace).toHaveBeenCalledWith(TOKEN);
+    expect(atCall).toBe('');
+    expect(tokenInput(dialog).value).toBe('');
+    expectTokenNowhere();
+  });
+
+  it.each([
+    ['a field error', new Refusal('field'), FIELD_ERROR],
+    ['a Notice failure', new Refusal('form'), FORM_ERROR],
+  ])('after any failure the emptied token field has focus (%s)', async (_, err, line) => {
+    const { replace } = renderDialog();
+    replace.mockRejectedValueOnce(err);
+    const dialog = openDialog();
+    // Submitted from the button, not the field: focus still lands on the field, where the next paste goes.
+    within(dialog).getByRole('button', { name: 'Replace token' }).focus();
+    pasteAndSubmit(dialog);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(line);
+    const field = tokenInput(dialog);
+    expect(field.value).toBe('');
+    await waitFor(() => expect(field).toHaveFocus());
     expectTokenNowhere();
   });
 
@@ -223,19 +257,26 @@ describe('BotTokenReplaceDialog', () => {
     expectTokenNowhere();
   });
 
-  it('a refusal that says the page is out of date closes the dialog, then says so, and shows no error', async () => {
-    const { replace, events, onReplaced } = renderDialog();
+  it('stale: closes once, onStale once, a reopen shows no error', async () => {
+    const { replace, events, onReplaced, onStale } = renderDialog();
     replace.mockRejectedValueOnce(new Refusal('stale'));
     pasteAndSubmit(openDialog());
-    await waitFor(() => expect(events).toEqual(['closed', 'stale']));
+    await waitFor(() => expect(events).toEqual(['stale', 'closed', 'onClosed']));
+    expect(onStale).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(document.body.textContent).not.toContain(FORM_ERROR);
     expect(onReplaced).not.toHaveBeenCalled();
+    const dialog = openDialog();
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    expect(tokenInput(dialog).value).toBe('');
+    expect(tokenInput(dialog)).not.toHaveAttribute('aria-invalid');
+    expect(events.filter((e) => e === 'closed')).toHaveLength(1);
+    expect(onStale).toHaveBeenCalledTimes(1);
     expectTokenNowhere();
   });
 
-  it("is one request at a time: while Slack answers, the buttons wait, and Escape and the close button don't close it", async () => {
+  it("is one request at a time: while Slack answers, the buttons wait, and Escape doesn't close it", async () => {
     const { replace, events } = renderDialog();
     let finish!: () => void;
     replace.mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)));
@@ -249,12 +290,13 @@ describe('BotTokenReplaceDialog', () => {
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
     expect(tokenInput(dialog)).toBeDisabled();
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    // Cancel, Escape and the overlay close it: there is no close button.
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).toBeNull();
     expect(screen.getByRole('dialog', { name: TITLE })).toBeInTheDocument();
     expect(events).toEqual([]);
     finish();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(events).toEqual(['closed', 'replaced']);
+    await waitFor(() => expect(events).toEqual(['replaced', 'closed', 'onClosed']));
   });
 
   it('Cancel sends nothing, and opening it again shows an empty field and no old error', async () => {
@@ -266,7 +308,7 @@ describe('BotTokenReplaceDialog', () => {
     fireEvent.change(tokenInput(dialog), { target: { value: 'half-pasted' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(events).toEqual(['closed']);
+    await waitFor(() => expect(events).toEqual(['closed', 'onClosed']));
     expect(replace).toHaveBeenCalledTimes(1);
     dialog = openDialog();
     expect(tokenInput(dialog).value).toBe('');

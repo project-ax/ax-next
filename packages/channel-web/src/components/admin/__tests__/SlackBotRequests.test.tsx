@@ -313,6 +313,54 @@ describe('Approve', () => {
     expect(screen.queryByRole('button', { name: 'Approve Quill Bot' })).toBeNull();
   });
 
+  it('after success the submit stays busy and Escape does nothing (the page is leaving for Slack)', async () => {
+    list.mockResolvedValue(withToken(QUILL));
+    render(<SlackBotRequests />);
+    const dialog = await openApprove();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Approve and open Slack' }));
+    await waitFor(() => expect(go).toHaveBeenCalledWith(INSTALL_URL));
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(within(dialog).getByRole('button', { name: 'Approve and open Slack' })).toHaveAttribute('aria-busy', 'true');
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    // Cancel, Escape and the overlay close it: there is no close button.
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).toBeNull();
+  });
+
+  it('a refusal that says "paste a token" reveals the field, marks it invalid and focuses it', async () => {
+    approve.mockRejectedValueOnce(refusal(409, 'config-token-needed'));
+    list.mockResolvedValue(withToken(QUILL));
+    render(<SlackBotRequests />);
+    const dialog = await openApprove();
+    expect(within(dialog).queryByLabelText('Refresh token')).toBeNull();
+    const submit = within(dialog).getByRole('button', { name: 'Approve and open Slack' });
+    submit.focus();
+    fireEvent.click(submit);
+    const token = await within(dialog).findByLabelText('Refresh token');
+    expect(token).toHaveAttribute('aria-invalid', 'true');
+    await waitFor(() => expect(token).toHaveFocus());
+    // The field's own error is the only one: no Notice beside it.
+    expect(within(dialog).getAllByRole('alert')).toHaveLength(1);
+    expect(go).not.toHaveBeenCalled();
+  });
+
+  it('stale: closes once, onStale once, a reopen shows no error', async () => {
+    approve.mockRejectedValueOnce(refusal(404, 'not-found'));
+    list.mockResolvedValueOnce(withToken(QUILL, ROOK)).mockResolvedValueOnce(withToken(ROOK));
+    render(<SlackBotRequests />);
+    const dialog = await openApprove();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Approve and open Slack' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Quill Bot for Quill · Support')).toBeNull());
+    // onStale ran once: one re-read, one "changed" note.
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByText("This changed while you were here, so we've refreshed it.")).toHaveLength(1);
+    const next = await openApprove('Rook Bot');
+    expect(within(next).queryByRole('alert')).toBeNull();
+    expect(within(next).getByRole('button', { name: 'Approve and open Slack' })).toBeEnabled();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
   it('Cancel closes it without sending anything, and the next opening starts empty', async () => {
     list.mockResolvedValue(noToken(QUILL));
     render(<SlackBotRequests />);

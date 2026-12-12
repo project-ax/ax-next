@@ -73,9 +73,6 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
   // The bot whose token dialog is open, and the note a replace leaves. Held apart from the list too: a replace doesn't re-read it.
   const [replacing, setReplacing] = useState<AdminSlackBot | null>(null);
   const [replaced, setReplaced] = useState<string | null>(null);
-  // The last bot a replace was asked for, so the dialog's words stay put while it closes.
-  const lastReplacing = useRef<AdminSlackBot | null>(null);
-  if (replacing !== null) lastReplacing.current = replacing;
   const seq = useRef(0);
 
   const read = useCallback(async () => {
@@ -240,22 +237,20 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
           </Card>
         </Section>
       )}
-      <BotTokenReplaceDialog
-        open={replacing !== null}
-        onOpenChange={(open) => {
-          if (!open) setReplacing(null);
-        }}
-        botName={lastReplacing.current?.botName ?? ''}
-        replace={(refreshToken) =>
-          lastReplacing.current === null
-            ? Promise.reject(new Error('no bot'))
-            : replaceTeamBotToken(lastReplacing.current.installId, refreshToken)
-        }
-        errorCopy={teamBotReplaceErrorCopy}
-        isStale={teamBotReplaceStale}
-        onReplaced={() => setReplaced(lastReplacing.current?.botName ?? null)}
-        onStale={staleRow}
-      />
+      {replacing !== null && (
+        <BotTokenReplaceDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setReplacing(null);
+          }}
+          botName={replacing.botName}
+          replace={(refreshToken) => replaceTeamBotToken(replacing.installId, refreshToken)}
+          errorCopy={teamBotReplaceErrorCopy}
+          isStale={teamBotReplaceStale}
+          onReplaced={() => setReplaced(replacing.botName)}
+          onStale={staleRow}
+        />
+      )}
       <DisconnectBotDialog
         bot={asking}
         onClose={() => setAsking(null)}

@@ -665,11 +665,7 @@ function Live({
   };
   // A reconnect unmounts the token row that held the Reconnect button the dialog would return focus to, so the notice takes it.
   const savedNotice = useRef<HTMLElement>(null);
-  const focusSavedNotice = (e: Event) => {
-    if (savedNotice.current === null) return;
-    e.preventDefault();
-    savedNotice.current.focus();
-  };
+  const focusSavedNotice = () => savedNotice.current?.focus();
   const closeDialog = (next: boolean) => {
     if (!next) setDialog(null);
   };
@@ -758,7 +754,7 @@ function Live({
               setTokenDead(false);
               setSaved('token');
             }}
-            onCloseAutoFocus={focusSavedNotice}
+            onClosed={focusSavedNotice}
             onStale={onChanged}
           />
         </>

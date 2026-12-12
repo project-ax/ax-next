@@ -519,14 +519,6 @@
       "count": 5
     }
   },
-  "packages/channel-web/src/components/workspace/AgentSlackBotChanges.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/workspace/AgentSlackDms.tsx": {
     "ax-ui/no-classname": {
       "count": 1
