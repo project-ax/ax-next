@@ -157,6 +157,16 @@ describe('Disclosure', () => {
     expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
     expect(button.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByText('ls -la')).toBeTruthy();
+
+    // Closed from elsewhere (the filter cleared), and opened again the same way.
+    rerender(view(false));
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('ls -la')).toBeNull();
+    expect(classesOf(chevron())).toContain('lucide-chevron-right');
+    rerender(view(true));
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('ls -la')).toBeTruthy();
+    expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
   });
 
   it('controlled: opened from elsewhere with focus on the summary, then closed and opened again', () => {
