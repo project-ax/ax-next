@@ -5,6 +5,7 @@ import {
   fireEvent,
   waitFor,
   within,
+  act,
 } from '@testing-library/react';
 import { UsageTab } from '../UsageTab';
 import { toast } from '@project-ax/ui';
@@ -424,20 +425,99 @@ describe('UsageTab — the two limits', () => {
     ).toBeInTheDocument();
   });
 
-  it('keeps Save limits off until there is a valid change to save', async () => {
+  const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 20)));
+  const putUrl = '/admin/usage/limits';
+  const deferPut = () => {
+    let release: (r: Response) => void = () => {};
+    handler = (call) =>
+      call.method === 'PUT' && call.path === putUrl
+        ? new Promise<Response>((resolve) => (release = resolve))
+        : defaultHandler(call);
+    return (r: Response) => release(r);
+  };
+
+  it('no save bar until a value differs; an invalid value shows the bar with Save off', async () => {
     await renderLoaded();
-    expect(screen.queryByRole('button', { name: 'Save limits' })).toBeNull();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
 
     fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '10' } });
-    const save = screen.getByRole('button', { name: 'Save limits' });
-    expect(save).toBeEnabled();
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
 
-    // Putting it back is "no change" again.
-    fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '5' } });
-    expect(save).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '0' } });
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
-  it('Save limits keeps its name and says it is busy while it saves', async () => {
+  it('a value typed back to the saved one hides the bar', async () => {
+    await renderLoaded();
+    fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '10' } });
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '5' } });
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
+  it('Enter twice in a field saves once, and Enter while saving sends nothing more', async () => {
+    const release = deferPut();
+    await renderLoaded();
+    const input = screen.getByLabelText(dailyLabel);
+    fireEvent.change(input, { target: { value: '10' } });
+    const form = input.closest('form')!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-busy', 'true'));
+    fireEvent.submit(form);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(callsTo('PUT', putUrl)).toHaveLength(1);
+    release(json(200, { limits: { ...report.limits, dailySpendUsd: 10 } }));
+    await waitFor(() => expect(showToast).toHaveBeenCalled());
+    expect(callsTo('PUT', putUrl)).toHaveLength(1);
+  });
+
+  it('Discard puts the saved values back and clears the error', async () => {
+    handler = (call) => (call.method === 'PUT' ? json(400, { error: 'invalid-limits' }) : defaultHandler(call));
+    await renderLoaded();
+    fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/We couldn't save those limits\./);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.getByLabelText(dailyLabel)).toHaveValue(5);
+    expect(screen.queryByText(/We couldn't save those limits\./)).toBeNull();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+  });
+
+  it('a failed save keeps the bar and the draft and shows the error', async () => {
+    handler = (call) => (call.method === 'PUT' ? json(500, { error: 'boom' }) : defaultHandler(call));
+    await renderLoaded();
+    fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/We couldn't save your changes\./);
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    expect(screen.getByLabelText(dailyLabel)).toHaveValue(20);
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it('after a save lands, focus returns to the field it came from', async () => {
+    const release = deferPut();
+    await renderLoaded();
+    const input = screen.getByLabelText(dailyLabel);
+    fireEvent.change(input, { target: { value: '10' } });
+    act(() => input.focus());
+    const save = screen.getByRole('button', { name: 'Save' });
+    act(() => save.focus());
+    fireEvent.click(save);
+    await waitFor(() => expect(callsTo('PUT', putUrl)).toHaveLength(1));
+    release(json(200, { limits: { ...report.limits, dailySpendUsd: 10 } }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+    await settle();
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('Save keeps its name and says it is busy while it saves', async () => {
     let release: (r: Response) => void = () => {};
     handler = (call) =>
       call.method === 'PUT' && call.path === '/admin/usage/limits'
@@ -445,16 +525,16 @@ describe('UsageTab — the two limits', () => {
         : defaultHandler(call);
     await renderLoaded();
     fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '10' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Save limits' })).toHaveAttribute('aria-busy', 'true'),
+      expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-busy', 'true'),
     );
     // A second press sends nothing.
-    fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(callsTo('PUT', '/admin/usage/limits')).toHaveLength(1);
-    // Cancel can't throw the draft away under the save: it's disabled until the save settles.
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    // Discard can't throw the draft away under the save: it's disabled until the save settles.
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(screen.getByLabelText(dailyLabel)).toHaveValue(10);
     release(json(200, { limits: { ...report.limits, dailySpendUsd: 10 } }));
     await waitFor(() => expect(showToast).toHaveBeenCalled());
@@ -474,7 +554,7 @@ describe('UsageTab — the two limits', () => {
 
     fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '12.5' } });
     fireEvent.change(screen.getByLabelText(turnsLabel), { target: { value: '90' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(callsTo('PUT', '/admin/usage/limits')).toHaveLength(1));
     const put = callsTo('PUT', '/admin/usage/limits')[0]!;
@@ -486,7 +566,7 @@ describe('UsageTab — the two limits', () => {
     expect(lastToast().tone ?? 'info').toBe('info');
 
     // The form now IS the saved state: nothing left to save.
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save limits' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
     expect(screen.getByLabelText(dailyLabel)).toHaveValue(12.5);
     // …and the share-of-limit column uses the new limit (1.25 of 12.5 is 10%).
     openUsageDetails('Sam Chen');
@@ -503,7 +583,7 @@ describe('UsageTab — the two limits', () => {
       fireEvent.change(screen.getByLabelText(turnsLabel), { target: { value: turns } });
       expect(screen.getByLabelText(dailyLabel)).not.toHaveAttribute('aria-invalid', 'true');
       expect(screen.getByLabelText(turnsLabel)).not.toHaveAttribute('aria-invalid', 'true');
-      expect(screen.getByRole('button', { name: 'Save limits' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     }
   });
 
@@ -516,7 +596,7 @@ describe('UsageTab — the two limits', () => {
 
       expect(input).toHaveAttribute('aria-invalid', 'true');
       expect(screen.getByText('Enter an amount between $0.01 and $10,000.')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Save limits' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     },
   );
 
@@ -531,7 +611,7 @@ describe('UsageTab — the two limits', () => {
       expect(
         screen.getByText('Enter a whole number between 1 and 100,000.'),
       ).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Save limits' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     },
   );
 
@@ -562,7 +642,7 @@ describe('UsageTab — the two limits', () => {
     await renderLoaded();
 
     fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '20' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const alert = await screen.findByText(/We couldn't save those limits\./);
     expect(alert.closest('[role="alert"]')).toBeInTheDocument();
@@ -570,7 +650,7 @@ describe('UsageTab — the two limits', () => {
     expect(screen.getByLabelText(dailyLabel)).toHaveValue(20);
     expect(showToast).not.toHaveBeenCalled();
     // Still saveable once they fix it.
-    expect(screen.getByRole('button', { name: 'Save limits' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   });
 
   it('explains an outage on save without a raw code', async () => {
@@ -582,7 +662,7 @@ describe('UsageTab — the two limits', () => {
     };
     await renderLoaded();
     fireEvent.change(screen.getByLabelText(dailyLabel), { target: { value: '20' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const alert = await screen.findByText(/We couldn't save your changes\./);
     expect(alert).toHaveTextContent('Nothing was changed.');
