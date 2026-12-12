@@ -1,12 +1,5 @@
-import { useEffect, useState } from 'react';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Button, Checkbox, Fieldset, Inline, Notice, Stack, TextField } from '@project-ax/ui';
+import { useState } from 'react';
+import { Checkbox, Fieldset, FormDialog, TextField } from '@project-ax/ui';
 import { setSiteAgents } from '@/lib/connections';
 import type { ChatAgentSummary } from '@/lib/agents';
 
@@ -22,6 +15,10 @@ import type { ChatAgentSummary } from '@/lib/agents';
  * The typed host is UNTRUSTED — the server (@ax/host-grants) is the authoritative
  * validator + cap; this field only relays it and surfaces the rejection inline.
  * @project-ax/ui components only (invariant #6).
+ *
+ * The caller mounts it per opening, so every opening starts from the supplied
+ * state. The dialog owns the request: while it saves, Cancel, Escape and the
+ * overlay wait, and the server's rejection shows in the dialog.
  */
 export function SiteAgentsDialog({
   mode,
@@ -41,21 +38,11 @@ export function SiteAgentsDialog({
   onSaved: () => void;
 }) {
   const [host, setHost] = useState(initialHost ?? '');
-  const [selected, setSelected] = useState<Set<string>>(new Set(initialAgentIds));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  // Reset to the supplied initial state each time the dialog opens (so a reopen
-  // never carries over a prior edit). In add mode default to ALL agents — the
-  // common intent — which the user can narrow before saving.
-  useEffect(() => {
-    if (!open) return;
-    setHost(initialHost ?? '');
-    setSelected(
-      mode === 'add' ? new Set(agents.map((a) => a.agentId)) : new Set(initialAgentIds),
-    );
-    setError(null);
-  }, [open]);
+  // In add mode default to ALL agents — the common intent — which the user can
+  // narrow before saving.
+  const [selected, setSelected] = useState<Set<string>>(
+    () => new Set(mode === 'add' ? agents.map((a) => a.agentId) : initialAgentIds),
+  );
 
   const allChecked = agents.length > 0 && agents.every((a) => selected.has(a.agentId));
 
@@ -73,75 +60,49 @@ export function SiteAgentsDialog({
 
   const trimmedHost = host.trim();
   const ready = selected.size > 0 && (mode === 'edit' || trimmedHost.length > 0);
-  const canSave = !busy && ready;
 
   async function save(): Promise<void> {
-    if (!canSave) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const targetHost = mode === 'add' ? trimmedHost : (initialHost ?? '');
-      await setSiteAgents(targetHost, [...selected], initialAgentIds);
-      onSaved();
-      onOpenChange(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
+    const targetHost = mode === 'add' ? trimmedHost : (initialHost ?? '');
+    await setSiteAgents(targetHost, [...selected], initialAgentIds);
+    onSaved();
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => (o ? undefined : onOpenChange(false))}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>
-            {mode === 'add' ? 'Add a site' : `Edit agents for ${initialHost ?? ''}`}
-          </DialogTitle>
-          <DialogDescription>
-            Choose which of your personal agents may reach this site. “All
-            agents” covers every personal agent you have now.
-          </DialogDescription>
-        </DialogHeader>
-        <Stack>
-          {mode === 'add' && (
-            <TextField
-              id="allowed-site-host"
-              label="Site"
-              value={host}
-              onChange={setHost}
-              placeholder="example.com"
-              autoComplete="off"
-              spellCheck={false}
-            />
-          )}
+    <FormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size="md"
+      title={mode === 'add' ? 'Add a site' : `Edit agents for ${initialHost ?? ''}`}
+      description="Choose which of your personal agents may reach this site. “All agents” covers every personal agent you have now."
+      submitLabel={mode === 'add' ? 'Add' : 'Save'}
+      submitDisabled={!ready}
+      onSubmit={save}
+      // The server's rejection, as it said it.
+      errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
+    >
+      {mode === 'add' && (
+        <TextField
+          id="allowed-site-host"
+          label="Site"
+          value={host}
+          onChange={setHost}
+          placeholder="example.com"
+          autoComplete="off"
+          spellCheck={false}
+        />
+      )}
 
-          <Fieldset legend="Applies to">
-            <Checkbox label="All agents" checked={allChecked} onChange={() => toggleAll()} />
-            {agents.map((a) => (
-              <Checkbox
-                key={a.agentId}
-                label={a.displayName}
-                checked={selected.has(a.agentId)}
-                onChange={() => toggleAgent(a.agentId)}
-              />
-            ))}
-          </Fieldset>
-
-          {error !== null && (
-            <Notice tone="danger">{error}</Notice>
-          )}
-
-          <Inline justify="end">
-            <Button intent="quiet" disabled={busy} onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button intent="primary" busy={busy} disabled={!ready} onClick={() => void save()}>
-              {mode === 'add' ? 'Add' : 'Save'}
-            </Button>
-          </Inline>
-        </Stack>
-      </DialogContent>
-    </Dialog>
+      <Fieldset legend="Applies to">
+        <Checkbox label="All agents" checked={allChecked} onChange={() => toggleAll()} />
+        {agents.map((a) => (
+          <Checkbox
+            key={a.agentId}
+            label={a.displayName}
+            checked={selected.has(a.agentId)}
+            onChange={() => toggleAgent(a.agentId)}
+          />
+        ))}
+      </Fieldset>
+    </FormDialog>
   );
 }

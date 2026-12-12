@@ -14,21 +14,14 @@
  * (creator first), then the new person. A refusal shows inside the dialog, and
  * the list behind it stays as it was until a save's answer replaces it.
  *
- * The state lives in the open half, which mounts each time the dialog opens,
- * so a reopen starts from the search. Every name goes through `personLabel`.
+ * One dialog whose props follow the step: the search is view-only (Cancel
+ * alone), and the confirmation is a form whose submit is Add owner. The state
+ * lives in the open half, which mounts each time the dialog opens, so a reopen
+ * starts from the search. Every name goes through `personLabel`.
  */
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Notice, Text } from '@project-ax/ui';
+import { useMemo, useState } from 'react';
+import { FormDialog } from '@project-ax/ui';
 import type { SharingView } from '@ax/agents';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Spinner } from '@/components/ui/spinner';
 import { setOwners, sharingErrorMessage, type PersonMatch } from '@/lib/agent-sharing-api';
 import { logRequestFailure } from '@/lib/http';
 import { SHARING_COPY, personLabel, type RoutinesRunAs } from '@/lib/sharing-copy';
@@ -53,17 +46,6 @@ export function AddOwnerDialog(props: AddOwnerDialogProps) {
 function OpenAddOwnerDialog({ agentId, agentName, owners, onSaved, onClose }: AddOwnerDialogProps) {
   const me = useUser()?.id ?? null;
   const [person, setPerson] = useState<PersonMatch | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const consequencesId = useId();
-  const live = useRef(true);
-
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
 
   const ownerIds = useMemo(() => new Set(owners.map((o) => o.id)), [owners]);
   // The routines run as the creator: "you" when that's who is reading.
@@ -73,75 +55,43 @@ function OpenAddOwnerDialog({ agentId, agentName, owners, onSaved, onClose }: Ad
       ? { kind: 'you' }
       : { kind: 'name', name: personLabel(creator?.displayName) };
 
-  const add = async (chosen: PersonMatch) => {
-    setSaving(true);
-    setError(null);
-    try {
-      const sharing = await setOwners(agentId, [...owners.map((o) => o.id), chosen.id]);
-      if (!live.current) return;
-      onSaved(sharing);
-      onClose();
-    } catch (e) {
-      logRequestFailure(e, 'sharing: add owner');
-      if (live.current) setError(sharingErrorMessage(e, agentName));
-    } finally {
-      if (live.current) setSaving(false);
-    }
-  };
+  // Step 1, the search, is view-only; step 2, the confirmation, is a form whose submit writes.
+  const step =
+    person === null
+      ? { title: SHARING_COPY.owners.addTitle(agentName), closeLabel: SHARING_COPY.owners.cancel }
+      : {
+          title: SHARING_COPY.owners.confirmTitle(personLabel(person.displayName), agentName),
+          // What the confirmation says, and what it announces.
+          description: SHARING_COPY.owners.consequences(agentName, routinesRunAs),
+          submitLabel: SHARING_COPY.owners.confirm,
+          onSubmit: async () => {
+            try {
+              onSaved(await setOwners(agentId, [...owners.map((o) => o.id), person.id]));
+            } catch (e) {
+              logRequestFailure(e, 'sharing: add owner');
+              throw e;
+            }
+          },
+          errorMessage: (e: unknown) => sharingErrorMessage(e, agentName),
+        };
 
   return (
-    <Dialog
+    <FormDialog
       open
       onOpenChange={(next) => {
-        if (!next && !saving) onClose();
+        if (!next) onClose();
       }}
+      size="md"
+      {...step}
     >
-      <DialogContent
-        className="break-words"
-        aria-describedby={person === null ? undefined : consequencesId}
-      >
-        {person === null ? (
-          <>
-            <DialogHeader>
-              <DialogTitle>{SHARING_COPY.owners.addTitle(agentName)}</DialogTitle>
-            </DialogHeader>
-            <PeoplePicker
-              label={SHARING_COPY.owners.fieldLabel}
-              placeholder={SHARING_COPY.owners.placeholder}
-              excludeIds={ownerIds}
-              onPickPerson={setPerson}
-            />
-            <DialogFooter>
-              <Button type="button" variant="ghost" onClick={onClose}>
-                {SHARING_COPY.owners.cancel}
-              </Button>
-            </DialogFooter>
-          </>
-        ) : (
-          <>
-            <DialogHeader>
-              <DialogTitle>
-                {SHARING_COPY.owners.confirmTitle(personLabel(person.displayName), agentName)}
-              </DialogTitle>
-            </DialogHeader>
-            <Text id={consequencesId}>
-              {SHARING_COPY.owners.consequences(agentName, routinesRunAs)}
-            </Text>
-            {error !== null && (
-              <Notice tone="danger">{error}</Notice>
-            )}
-            <DialogFooter>
-              <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>
-                {SHARING_COPY.owners.cancel}
-              </Button>
-              <Button type="button" disabled={saving} onClick={() => void add(person)}>
-                {saving && <Spinner data-icon="inline-start" aria-hidden="true" />}
-                {SHARING_COPY.owners.confirm}
-              </Button>
-            </DialogFooter>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+      {person === null && (
+        <PeoplePicker
+          label={SHARING_COPY.owners.fieldLabel}
+          placeholder={SHARING_COPY.owners.placeholder}
+          excludeIds={ownerIds}
+          onPickPerson={setPerson}
+        />
+      )}
+    </FormDialog>
   );
 }

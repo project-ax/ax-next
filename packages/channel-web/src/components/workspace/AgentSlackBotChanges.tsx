@@ -11,12 +11,13 @@
  * so the card can show its problem row with Reconnect (the status carries no
  * word about the token, so a refused change is how the page finds out).
  *
- * Rename is modelled on Admin › Slack's `RenameDialog`: the dialog owns `busy`
- * and ignores close requests while Slack answers, the form under
- * `DialogContent` remounts on every opening (prefilled, no leftover error), and
- * the dialog closes itself before it calls back. A rename that lands reads the
- * status again; the card's title then shows the @handle the server read again
- * after the rename (the display name people type, which follows it: TASK-1185).
+ * Rename is modelled on Admin › Slack's `RenameDialog`: a package `FormDialog`
+ * owns the request and ignores close requests while Slack answers, and the form
+ * mounts on every opening (prefilled, no leftover error). A refusal says why in
+ * the dialog, which stays open; a stale one or a rename that lands closes it. A
+ * rename that lands reads the status again; the card's title then shows the
+ * @handle the server read again after the rename (the display name people type,
+ * which follows it: TASK-1185).
  *
  * Change picture is modelled on BrandingTab's hidden file input. The browser
  * draws the pick on a white square (`drawPickedSlackAvatar`) and shows exactly
@@ -34,16 +35,9 @@
  * Every sentence comes from `lib/agent-slack.ts`, `lib/slack-token-copy.ts`, the
  * shared dialog, or the pinned copy below.
  */
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState } from 'react';
 import { BotTokenReplaceDialog } from '@/components/slack/BotTokenReplaceDialog';
-import { FilePicker, Form, FormActions, Image, Notice, TextField } from '@project-ax/ui';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { FilePicker, FormDialog, Image, Notice, Stack, TextField } from '@project-ax/ui';
 import {
   AGENT_SLACK_BOT_CHANGE_COPY,
   agentSlackBotChangeErrorCopy,
@@ -61,7 +55,6 @@ import { logRequestFailure } from '@/lib/http';
 import { drawPickedSlackAvatar } from '@/lib/slack-avatar';
 
 type Live = Extract<Bot, { state: 'live' }>;
-type ChangeError = { field: 'botName' | null; message: string };
 
 export function ReconnectDialog({
   open,
@@ -69,7 +62,7 @@ export function ReconnectDialog({
   agentId,
   bot,
   onReconnected,
-  onCloseAutoFocus,
+  onClosed,
   onStale,
 }: {
   open: boolean;
@@ -78,8 +71,8 @@ export function ReconnectDialog({
   bot: Live;
   /** The token was replaced: nothing in the status changes, so the card says so itself. */
   onReconnected: () => void;
-  /** Where focus goes when the dialog closes; `preventDefault()` keeps it from going back to the opener. */
-  onCloseAutoFocus?: (event: Event) => void;
+  /** After the dialog has closed and focus has gone back to the opener (or stayed where something else put it). */
+  onClosed?: () => void;
   /** A refusal that says the page is out of date: read the status again. */
   onStale: () => void;
 }) {
@@ -92,248 +85,130 @@ export function ReconnectDialog({
       errorCopy={agentSlackBotReplaceErrorCopy}
       isStale={agentSlackBotReplaceStale}
       onReplaced={onReconnected}
-      {...(onCloseAutoFocus !== undefined ? { onCloseAutoFocus } : {})}
+      {...(onClosed !== undefined ? { onClosed } : {})}
       onStale={onStale}
     />
   );
 }
 
-/**
- * The dialog owns `busy`: Escape and the overlay wait while Slack answers. Both
- * dialogs are this shell around a form that remounts on every opening.
- */
-function useBusyDialog(onOpenChange: (open: boolean) => void) {
-  const [busy, setBusy] = useState(false);
-  const close = (next: boolean) => {
-    if (busy) return;
-    onOpenChange(next);
-  };
-  return { busy, setBusy, close };
-}
-
-export function RenameDialog({
-  open,
-  onOpenChange,
-  agentId,
-  bot,
-  onTokenDead,
-  onChanged,
-}: {
+interface ChangeDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   agentId: string;
   bot: Live;
   /** A refusal said the bot's token stopped working: the card shows its row. */
   onTokenDead: () => void;
+  /** Read the status again: a rename landed, or a refusal said the page is out of date. */
   onChanged: () => void;
-}) {
-  const { busy, setBusy, close } = useBusyDialog(onOpenChange);
-  return (
-    <Dialog open={open} onOpenChange={close}>
-      <DialogContent>
-        <RenameForm
-          agentId={agentId}
-          bot={bot}
-          onTokenDead={onTokenDead}
-          busy={busy}
-          setBusy={setBusy}
-          onCancel={() => close(false)}
-          // Don't count on the re-read remounting this dialog: whichever way the request ended, it closes itself.
-          onDone={() => {
-            setBusy(false);
-            onOpenChange(false);
-            onChanged();
-          }}
-        />
-      </DialogContent>
-    </Dialog>
-  );
 }
 
-function RenameForm({
-  agentId,
-  bot,
-  onTokenDead,
-  busy,
-  setBusy,
-  onCancel,
-  onDone,
-}: {
-  agentId: string;
-  bot: Live;
-  onTokenDead: () => void;
-  busy: boolean;
-  setBusy: (busy: boolean) => void;
-  onCancel: () => void;
-  onDone: () => void;
-}) {
-  const inputRef = useRef<HTMLInputElement>(null);
+// Both dialogs mount per opening: Rename prefilled with the current name, Picture with nothing picked, neither with an
+// old error.
+export function RenameDialog(props: ChangeDialogProps) {
+  if (!props.open) return null;
+  return <RenameForm {...props} />;
+}
+
+function RenameForm({ onOpenChange, agentId, bot, onTokenDead, onChanged }: ChangeDialogProps) {
   const [name, setName] = useState(bot.botName);
-  const [error, setError] = useState<ChangeError | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
 
-  // The next step after a refused name is changing it.
-  useEffect(() => {
-    if (error !== null && error.field === 'botName') inputRef.current?.focus();
-  }, [error]);
-
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    setError(null);
+  async function submit() {
+    setNameError(null);
     try {
       await renameAgentSlackBot(agentId, name);
-      onDone();
     } catch (err) {
       logRequestFailure(err, 'agent-slack');
-      setBusy(false);
       if (agentSlackBotStale(err)) {
-        onDone();
+        onChanged();
         return;
       }
+      // The dialog stays open and says what to do and who can; the card shows its row too.
       if (agentSlackBotTokenDead(err)) onTokenDead();
-      setError(agentSlackBotChangeErrorCopy(err, bot));
+      const copy = agentSlackBotChangeErrorCopy(err, bot);
+      if (copy.field === 'botName') {
+        setNameError(copy.message);
+        return 'keep-open' as const;
+      }
+      throw err;
     }
+    onChanged();
   }
 
-  const nameError = error !== null && error.field === 'botName' ? error.message : null;
-
   return (
-    <Form onSubmit={(e) => void submit(e)}>
-      <DialogHeader>
-        <DialogTitle>Rename the bot</DialogTitle>
-        <DialogDescription>
-          Only the name changes. It stays in the channels it&apos;s in, and nobody has to invite it again.
-        </DialogDescription>
-      </DialogHeader>
+    <FormDialog
+      open
+      onOpenChange={onOpenChange}
+      size="sm"
+      title="Rename the bot"
+      description="Only the name changes. It stays in the channels it's in, and nobody has to invite it again."
+      submitLabel="Rename"
+      onSubmit={submit}
+      errorMessage={(err) => agentSlackBotChangeErrorCopy(err, bot).message}
+    >
       <TextField
-        ref={inputRef}
         label="Bot name"
         description="The name people see in Slack."
         value={name}
         onChange={setName}
-        disabled={busy}
         error={nameError ?? undefined}
       />
-      {error !== null && error.field === null && (
-        <Notice tone="danger">{error.message}</Notice>
-      )}
-      <FormActions submitLabel="Rename" busy={busy} onCancel={onCancel} />
-    </Form>
+    </FormDialog>
   );
 }
 
-export function PictureDialog({
-  open,
-  onOpenChange,
-  agentId,
-  bot,
-  onTokenDead,
-  onSaved,
-  onChanged,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  agentId: string;
-  bot: Live;
-  /** A refusal said the bot's token stopped working: the card shows its row. */
-  onTokenDead: () => void;
-  onSaved: () => void;
-  onChanged: () => void;
-}) {
-  const { busy, setBusy, close } = useBusyDialog(onOpenChange);
-  return (
-    <Dialog open={open} onOpenChange={close}>
-      <DialogContent>
-        <PictureForm
-          agentId={agentId}
-          bot={bot}
-          onTokenDead={onTokenDead}
-          busy={busy}
-          setBusy={setBusy}
-          onCancel={() => close(false)}
-          onSaved={() => {
-            setBusy(false);
-            onOpenChange(false);
-            onSaved();
-          }}
-          onStale={() => {
-            setBusy(false);
-            onOpenChange(false);
-            onChanged();
-          }}
-        />
-      </DialogContent>
-    </Dialog>
-  );
+export function PictureDialog(props: ChangeDialogProps & { onSaved: () => void }) {
+  if (!props.open) return null;
+  return <PictureForm {...props} />;
 }
 
-function PictureForm({
-  agentId,
-  bot,
-  onTokenDead,
-  busy,
-  setBusy,
-  onCancel,
-  onSaved,
-  onStale,
-}: {
-  agentId: string;
-  bot: Live;
-  onTokenDead: () => void;
-  busy: boolean;
-  setBusy: (busy: boolean) => void;
-  onCancel: () => void;
-  onSaved: () => void;
-  onStale: () => void;
-}) {
+function PictureForm({ onOpenChange, agentId, bot, onTokenDead, onSaved, onChanged }: ChangeDialogProps & { onSaved: () => void }) {
   // The latest pick wins: a slower drawing of an earlier one is dropped.
   const pickRef = useRef(0);
   // undefined: nothing picked. null: the browser couldn't draw it. string: the PNG Slack gets.
   const [png, setPng] = useState<string | null | undefined>(undefined);
-  const [error, setError] = useState<ChangeError | null>(null);
 
   async function choose(file: File) {
     const mine = ++pickRef.current;
-    setError(null);
     const drawn = await drawPickedSlackAvatar(file);
     if (pickRef.current === mine) setPng(drawn);
   }
 
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (busy || typeof png !== 'string') return;
-    setBusy(true);
-    setError(null);
+  async function submit() {
+    // Narrowing guard: Save is disabled until a PNG is drawn, so this isn't reached; if it were, stay open.
+    if (typeof png !== 'string') return 'keep-open' as const;
     try {
       await setAgentSlackBotPicture(agentId, png);
-      onSaved();
     } catch (err) {
       logRequestFailure(err, 'agent-slack');
-      setBusy(false);
       if (agentSlackBotStale(err)) {
-        onStale();
+        onChanged();
         return;
       }
+      // The dialog stays open and says what to do and who can; the card shows its row too.
       if (agentSlackBotTokenDead(err)) onTokenDead();
-      setError(agentSlackBotChangeErrorCopy(err, bot));
+      throw err;
     }
+    onSaved();
   }
 
   return (
-    <Form onSubmit={(e) => void submit(e)}>
-      <DialogHeader>
-        <DialogTitle>Change the bot&apos;s picture</DialogTitle>
-        <DialogDescription>
-          Pick an image from your computer. We&apos;ll center it on a white square for Slack.
-        </DialogDescription>
-      </DialogHeader>
-      <div className="flex flex-col items-start gap-3">
+    <FormDialog
+      open
+      onOpenChange={onOpenChange}
+      size="md"
+      title="Change the bot's picture"
+      description="Pick an image from your computer. We'll center it on a white square for Slack."
+      submitLabel="Save picture"
+      submitDisabled={typeof png !== 'string'}
+      onSubmit={submit}
+      errorMessage={(err) => agentSlackBotChangeErrorCopy(err, bot).message}
+    >
+      <Stack gap="sm" align="start">
         <FilePicker
           label={png === undefined ? 'Choose an image' : 'Choose another'}
           accept={ALLOWED_LOGO_TYPES.join(',')}
           intent="secondary"
-          disabled={busy}
           onFiles={(files) => {
             const [file] = files;
             if (file !== undefined) void choose(file);
@@ -342,11 +217,9 @@ function PictureForm({
         {typeof png === 'string' && (
           <Image src={`data:image/png;base64,${png}`} alt="The new picture" size="lg" framed />
         )}
-      </div>
-      {(png === null || error !== null) && (
-        <Notice tone="danger">{error !== null ? error.message : AGENT_SLACK_BOT_CHANGE_COPY.badPicture}</Notice>
-      )}
-      <FormActions submitLabel="Save picture" busy={busy} disabled={typeof png !== 'string'} onCancel={onCancel} />
-    </Form>
+      </Stack>
+      {/* The chosen file, not the request: the browser couldn't draw it. */}
+      {png === null && <Notice tone="danger">{AGENT_SLACK_BOT_CHANGE_COPY.badPicture}</Notice>}
+    </FormDialog>
   );
 }

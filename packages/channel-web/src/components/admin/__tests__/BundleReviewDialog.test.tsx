@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { BundleReviewDialog } from '../BundleReviewDialog';
 import type { CatalogRequest } from '@ax/skills';
 
@@ -144,6 +144,98 @@ describe('BundleReviewDialog', () => {
     );
     expect(await screen.findByText(/<img src=x onerror=alert\(1\)>/)).toBeTruthy();
     expect(document.querySelector('img')).toBeNull();
+  });
+
+  describe('on the package FormDialog (S6b-1)', () => {
+    const approve = (scope: HTMLElement = document.body) =>
+      within(scope).getByRole('button', { name: /^approve$/i }) as HTMLButtonElement;
+
+    it('Approve is disabled while the diff loads and after a load error, and enabled once it has loaded', async () => {
+      // The review gate: no admitting bytes the reviewer has not seen.
+      let finishLoad!: (v: null) => void;
+      mockGetOrNull.mockReturnValueOnce(new Promise((resolve) => { finishLoad = resolve; }));
+      const { unmount } = render(<BundleReviewDialog request={SHARE_REQ} onClose={vi.fn()} onDecided={vi.fn()} />);
+      await screen.findByText(/loading bundle/i);
+      expect(approve()).toBeDisabled();
+      finishLoad(null);
+      await screen.findByText('scripts/q.py');
+      await waitFor(() => expect(approve()).toBeEnabled());
+      unmount();
+
+      mockGetOrNull.mockRejectedValueOnce(new Error('catalog-down'));
+      render(<BundleReviewDialog request={SHARE_REQ} onClose={vi.fn()} onDecided={vi.fn()} />);
+      await screen.findByText('catalog-down');
+      expect(approve()).toBeDisabled();
+      fireEvent.submit(approve().closest('form')!);
+      expect(mockDecide).not.toHaveBeenCalled();
+    });
+
+    it('Reject asks first ("Reject <skill>?"), and confirming rejects once and calls onDecided', async () => {
+      mockGetOrNull.mockResolvedValue(null);
+      mockDecide.mockResolvedValue({ admitted: false });
+      const onDecided = vi.fn();
+      render(<BundleReviewDialog request={SHARE_REQ} onClose={vi.fn()} onDecided={onDecided} />);
+      await screen.findByText('scripts/q.py');
+      fireEvent.click(screen.getByRole('button', { name: /^reject$/i }));
+      const confirm = await screen.findByRole('dialog', { name: 'Reject Linear?' });
+      expect(
+        within(confirm).getByText("It leaves the review queue, and nothing is added to your organisation's catalog."),
+      ).toBeInTheDocument();
+      // Nothing is sent until the reviewer confirms.
+      expect(mockDecide).not.toHaveBeenCalled();
+      fireEvent.click(within(confirm).getByRole('button', { name: 'Reject' }));
+      fireEvent.click(within(confirm).getByRole('button', { name: 'Reject' }));
+      await waitFor(() => expect(onDecided).toHaveBeenCalledTimes(1));
+      expect(mockDecide).toHaveBeenCalledTimes(1);
+      expect(mockDecide).toHaveBeenCalledWith('r1', 'reject');
+    });
+
+    it('a failed approve shows the error in the dialog', async () => {
+      mockGetOrNull.mockResolvedValue(null);
+      mockDecide.mockRejectedValue(new Error('catalog write failed'));
+      const onDecided = vi.fn();
+      render(<BundleReviewDialog request={SHARE_REQ} onClose={vi.fn()} onDecided={onDecided} />);
+      await screen.findByText('scripts/q.py');
+      await waitFor(() => expect(approve()).toBeEnabled());
+      fireEvent.click(approve());
+      const dialog = screen.getByRole('dialog', { name: /Review shared skill/ });
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent('catalog write failed');
+      expect(onDecided).not.toHaveBeenCalled();
+      // A decide failure does not block a retry: the bytes were seen.
+      expect(approve()).toBeEnabled();
+    });
+
+    it('Escape while approving does nothing', async () => {
+      mockGetOrNull.mockResolvedValue(null);
+      let finish!: () => void;
+      mockDecide.mockReturnValue(new Promise((resolve) => { finish = () => resolve({ admitted: true, skillId: 'linear' }); }));
+      const onClose = vi.fn();
+      const onDecided = vi.fn();
+      render(<BundleReviewDialog request={SHARE_REQ} onClose={onClose} onDecided={onDecided} />);
+      await screen.findByText('scripts/q.py');
+      await waitFor(() => expect(approve()).toBeEnabled());
+      fireEvent.click(approve());
+      await waitFor(() => expect(approve()).toHaveAttribute('aria-busy', 'true'));
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+      finish();
+      await waitFor(() => expect(onDecided).toHaveBeenCalledTimes(1));
+    });
+
+    it('Escape in the Reject confirm closes only the confirm', async () => {
+      mockGetOrNull.mockResolvedValue(null);
+      const onClose = vi.fn();
+      render(<BundleReviewDialog request={SHARE_REQ} onClose={onClose} onDecided={vi.fn()} />);
+      await screen.findByText('scripts/q.py');
+      fireEvent.click(screen.getByRole('button', { name: /^reject$/i }));
+      const confirm = await screen.findByRole('dialog', { name: 'Reject Linear?' });
+      fireEvent.keyDown(confirm, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Reject Linear?' })).toBeNull());
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByRole('dialog', { name: /Review shared skill/ })).toBeInTheDocument();
+      expect(mockDecide).not.toHaveBeenCalled();
+    });
   });
 
   /**

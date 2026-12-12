@@ -98,4 +98,34 @@ describe('SkillInstallConsentDialog', () => {
     expect(await screen.findByText(/attach: 404/)).toBeInTheDocument();
     expect(onInstalled).not.toHaveBeenCalled();
   });
+
+  it('a failure shows err.message in the dialog, and Install retries', async () => {
+    mockAttach.mockRejectedValueOnce(new Error('attach: 404'));
+    mockAttach.mockResolvedValueOnce({ created: true });
+    const onInstalled = vi.fn();
+    render(
+      <SkillInstallConsentDialog skill={SKILL_NO_CONNECTORS} agentId="a1" open onOpenChange={() => {}} onInstalled={onInstalled} />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Install' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('attach: 404');
+    expect(screen.getByRole('dialog')).toContainElement(alert);
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }));
+    await waitFor(() => expect(onInstalled).toHaveBeenCalledTimes(1));
+    expect(mockAttach).toHaveBeenCalledTimes(2);
+  });
+
+  it('Escape while installing does nothing', async () => {
+    mockAttach.mockReturnValue(new Promise(() => {}));
+    const onOpenChange = vi.fn();
+    render(
+      <SkillInstallConsentDialog skill={SKILL_NO_CONNECTORS} agentId="a1" open onOpenChange={onOpenChange} onInstalled={() => {}} />,
+    );
+    const install = await screen.findByRole('button', { name: 'Install' });
+    fireEvent.click(install);
+    await waitFor(() => expect(install).toHaveAttribute('aria-busy', 'true'));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
 });

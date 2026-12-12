@@ -13,25 +13,17 @@
  *
  * THE PASTED TOKEN NEVER LIVES IN REACT STATE. It is an uncontrolled password
  * input (as in Replace token), read once on submit and cleared as the request
- * goes out, whatever Slack says. The dialog's form is mounted under
- * `DialogContent`, so every opening starts empty.
+ * goes out, whatever Slack says. The dialog mounts on every opening, so every
+ * opening starts empty.
  *
  * Every sentence comes from `lib/slack-bot-requests.ts` or the three
  * templated lines below; nothing from a response is shown but names and dates.
  * The list is a `Section`, so its title takes its heading level from where it
  * sits (h2 under the Slack page's h1) and the outline never skips one.
  */
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Button as AxButton, Card, Form, FormActions, formatTimestamp, List, ListRow, Notice, Section, Stack, Text } from '@project-ax/ui';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { Button as AxButton, Card, FormDialog, formatTimestamp, List, ListRow, Notice, Section, Stack, Text } from '@project-ax/ui';
 import { SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
 import { logRequestFailure } from '@/lib/http';
 import { goToSlack } from '@/lib/slack-admin';
@@ -197,71 +189,33 @@ function ApproveDialog({
   onClose: () => void;
   onStale: () => void;
 }) {
-  const [busy, setBusy] = useState(false);
-  // Escape and the overlay wait while Slack answers.
-  const close = (open: boolean) => {
-    if (busy || open) return;
-    onClose();
-  };
-  return (
-    <Dialog open={request !== null} onOpenChange={close}>
-      <DialogContent>
-        {request !== null && (
-          <ApproveForm
-            request={request}
-            configTokenStored={configTokenStored}
-            busy={busy}
-            setBusy={setBusy}
-            onCancel={() => close(false)}
-            onStale={() => {
-              setBusy(false);
-              onStale();
-            }}
-          />
-        )}
-      </DialogContent>
-    </Dialog>
-  );
+  // Mounted per opening: an empty field, no old error.
+  if (request === null) return null;
+  return <ApproveForm request={request} configTokenStored={configTokenStored} onClose={onClose} onStale={onStale} />;
 }
 
-/**
- * The form inside the Approve dialog. It lives under `DialogContent`, so every
- * opening mounts it empty; `busy` belongs to the dialog.
- */
 function ApproveForm({
   request,
   configTokenStored,
-  busy,
-  setBusy,
-  onCancel,
+  onClose,
   onStale,
 }: {
   request: SlackBotRequest;
   configTokenStored: boolean;
-  busy: boolean;
-  setBusy: (busy: boolean) => void;
-  onCancel: () => void;
+  onClose: () => void;
   onStale: () => void;
 }) {
   const tokenRef = useRef<HTMLInputElement>(null);
   // A refusal that says "paste a token" shows the field even when one is stored.
   const [revealed, setRevealed] = useState(false);
-  const [error, setError] = useState<{ field: 'refreshToken' | null; message: string } | null>(null);
+  const [tokenError, setTokenError] = useState<string | null>(null);
   const showToken = !configTokenStored || revealed;
 
-  // The token was cleared with the refused attempt, so the next step is pasting it again.
-  useEffect(() => {
-    if (revealed && error !== null && error.field === 'refreshToken') tokenRef.current?.focus();
-  }, [revealed, error]);
-
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (busy) return;
+  async function submit() {
     const pasted = showToken ? (tokenRef.current?.value ?? '').trim() : '';
     // Write-only: the token leaves the page with this request, whatever Slack says.
     if (tokenRef.current !== null) tokenRef.current.value = '';
-    setBusy(true);
-    setError(null);
+    setTokenError(null);
     try {
       // Best effort and never throws: no picture means the bot is made without one.
       const iconPng = await renderSlackAvatar();
@@ -269,32 +223,41 @@ function ApproveForm({
         ...(pasted !== '' ? { refreshToken: pasted } : {}),
         ...(iconPng !== null ? { iconPng } : {}),
       });
-      // The page is leaving for Slack, so it stays busy.
       goToSlack(installUrl);
     } catch (err) {
-      setBusy(false);
       logRequestFailure(err, 'slack-bot-requests');
       if (slackBotRequestStale(err)) {
         onStale();
         return;
       }
       const copy = slackBotRequestErrorCopy(err);
-      if (copy.revealToken) setRevealed(true);
-      setError({ field: copy.field, message: copy.message });
+      // The token was cleared with the refused attempt, so the next step is pasting it again: the dialog focuses the
+      // field it marks invalid. A field that isn't showing can't carry the error, so the dialog says it instead.
+      if (copy.field === 'refreshToken' && (showToken || copy.revealToken)) {
+        if (copy.revealToken) setRevealed(true);
+        setTokenError(copy.message);
+        return 'keep-open' as const;
+      }
+      throw err;
     }
+    // The page is leaving for Slack, so the dialog stays busy until it goes.
+    return new Promise<never>(() => {});
   }
 
-  const tokenError = error !== null && error.field === 'refreshToken' ? error.message : null;
-  const formError = error !== null && error.field === null ? error.message : null;
-
   return (
-    <Form onSubmit={(e) => void submit(e)}>
-      <DialogHeader>
-        <DialogTitle>{`Approve ${request.botName}`}</DialogTitle>
-        <DialogDescription>
-          {`We'll create the bot in Slack with your configuration token, then take you to Slack to click Allow. When someone outside the team mentions it, it answers with ${request.requestedBy}'s access.`}
-        </DialogDescription>
-      </DialogHeader>
+    <FormDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      size="md"
+      title={`Approve ${request.botName}`}
+      description={`We'll create the bot in Slack with your configuration token, then take you to Slack to click Allow. When someone outside the team mentions it, it answers with ${request.requestedBy}'s access.`}
+      submitLabel={COPY['approve'] ?? 'Approve and open Slack'}
+      onSubmit={submit}
+      failureFocus={tokenRef}
+      errorMessage={(err) => slackBotRequestErrorCopy(err).message}
+    >
       {showToken ? (
         <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
           <li>
@@ -315,17 +278,9 @@ function ApproveForm({
           hint="Starts with xoxe-"
           inputRef={tokenRef}
           error={tokenError}
-          disabled={busy}
           required
         />
       )}
-      {formError !== null && (
-        <Notice tone="danger">{formError}</Notice>
-      )}
-      <DialogFooter>
-        {/* FormActions' Cancel is disabled while Slack answers. */}
-        <FormActions submitLabel={COPY['approve'] ?? 'Approve and open Slack'} busy={busy} onCancel={onCancel} />
-      </DialogFooter>
-    </Form>
+    </FormDialog>
   );
 }

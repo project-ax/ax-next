@@ -1411,3 +1411,27 @@ test('components-text--working: reduced motion shows plain muted text', async ({
   expect(s.fill).toBe(s.color);
   expect(s.fill).not.toBe(TRANSPARENT);
 });
+
+// S6b-1: a dialog taller and wider than a 390px phone. The dialog (padding and border included) sits inside the screen,
+// the title and the buttons stay on it, and the body scrolls between them.
+test('components-formdialog--long-body stays inside a 390px phone screen, its body scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto('/iframe.html?id=components-formdialog--long-body&viewMode=story');
+  const dialog = page.getByRole('dialog');
+  await dialog.waitFor();
+  const box = (await dialog.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  expect(box.y + box.height).toBeLessThanOrEqual(600);
+  for (const part of [page.getByRole('heading'), page.getByRole('button', { name: 'Cancel' }), page.getByRole('button', { name: 'Approve' })]) {
+    const b = (await part.boundingBox())!;
+    expect(b.y).toBeGreaterThanOrEqual(box.y);
+    expect(b.y + b.height).toBeLessThanOrEqual(box.y + box.height);
+    expect(b.x + b.width).toBeLessThanOrEqual(390);
+  }
+  // The region holding the description and the body overflows, so it scrolls and is a Tab stop.
+  const region = page.getByText('Read what this skill does').locator('xpath=..');
+  expect(await region.evaluate((n) => n.scrollHeight > n.clientHeight)).toBe(true);
+  await expect(region).toHaveAttribute('tabindex', '0');
+});

@@ -10,16 +10,9 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Card, ConfirmAction, EmptyState, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, Text, Tooltip } from '@project-ax/ui';
+import { AsyncState, Card, ConfirmAction, EmptyState, FormDialog, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, Text, Tooltip } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { ConnectorOAuthConnect } from '@/components/settings/ConnectorOAuthConnect';
 import { useAgentConnectors } from '@/lib/agent-connectors';
@@ -351,27 +344,27 @@ export function AgentConnectors({
         errorMessage={() => `We couldn’t remove ${confirming?.name ?? 'it'} just now. Nothing changed.`}
         onConfirm={() => (confirming !== null ? onRemove(confirming) : undefined)}
       />
-      <Dialog
+      <FormDialog
         open={signingIn !== null}
         onOpenChange={(open) => {
           if (!open) setSigningIn(null);
         }}
+        size="md"
+        closeLabel="Cancel"
+        title={
+          signingIn !== null && signInLabelFor(signingIn) === 'Sign in'
+            ? `Sign in to ${signingIn.name}`
+            : `Sign in to ${signingIn?.name ?? ''} again`
+        }
+        description={
+          shared
+            ? `Sign in, and ${name} will use your ${signingIn?.name ?? ''} account for everyone who uses this agent.`
+            : signingIn !== null && signInLabelFor(signingIn) === 'Sign in'
+              ? `Sign in and ${name} can use ${signingIn.name}.`
+              : `Sign in and ${name} can keep using ${signingIn?.name ?? ''}.`
+        }
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              {signingIn !== null && signInLabelFor(signingIn) === 'Sign in'
-                ? `Sign in to ${signingIn.name}`
-                : `Sign in to ${signingIn?.name ?? ''} again`}
-            </DialogTitle>
-            <DialogDescription>
-              {shared
-                ? `Sign in, and ${name} will use your ${signingIn?.name ?? ''} account for everyone who uses this agent.`
-                : signingIn !== null && signInLabelFor(signingIn) === 'Sign in'
-                  ? `Sign in and ${name} can use ${signingIn.name}.`
-                  : `Sign in and ${name} can keep using ${signingIn?.name ?? ''}.`}
-            </DialogDescription>
-          </DialogHeader>
+        <>
           {/* What signing in hands the assistant — drawn here, in the file that
               starts the sign-in, so the TASK-700 coverage scan sees it. */}
           <ConnectorAccessNotice kind="sign-in" />
@@ -400,8 +393,8 @@ export function AgentConnectors({
               }}
             />
           )}
-        </DialogContent>
-      </Dialog>
+        </>
+      </FormDialog>
       {addingKey !== null && (
         <AgentKeyDialog
           // A different connector is a different form: start it fresh.

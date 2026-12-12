@@ -245,6 +245,60 @@ describe('SidebarChats — each chat’s ⋮ menu', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Options for Vendor review' })).toHaveFocus());
   });
 
+  it('a failed rename leaves nothing under the list after Cancel', async () => {
+    renameMock.mockRejectedValueOnce(new Error('500'));
+    renderChats();
+    openRowMenu('Vendor review');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Rename conversation' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('Rename: Save is disabled while blank, a failure shows in the dialog, success closes and re-reads', async () => {
+    renameMock.mockRejectedValueOnce(new Error('500'));
+    const { props } = renderChats();
+    openRowMenu('Vendor review');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Rename conversation' });
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Cancel', 'Save']);
+    const input = within(dialog).getByRole('textbox', { name: 'Name' });
+    expect(input).toHaveValue('Vendor review');
+
+    fireEvent.change(input, { target: { value: '   ' } });
+    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.submit(input);
+    expect(renameMock).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: ' Vendor v2 ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'We couldn’t finish that just now. Please try again.',
+    );
+    expect(props.onChanged).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(renameMock).toHaveBeenCalledTimes(2);
+    expect(renameMock).toHaveBeenLastCalledWith('c-vendor', 'Vendor v2');
+    expect(props.onChanged).toHaveBeenCalledTimes(1);
+    // A rename's failure stayed with its dialog: nothing is left under the list.
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('Export’s failure still shows under the list', async () => {
+    exportMock.mockRejectedValueOnce(new Error('500'));
+    renderChats();
+    openRowMenu('Vendor review');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Export as text' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('We couldn’t finish that just now. Please try again.');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(exportMock).toHaveBeenCalledWith('a1', 'c-vendor');
+  });
+
   it('the ⋮ buttons do not open while an action is running', async () => {
     let release: () => void = () => {};
     exportMock.mockReturnValueOnce(new Promise<void>((resolve) => (release = resolve)));

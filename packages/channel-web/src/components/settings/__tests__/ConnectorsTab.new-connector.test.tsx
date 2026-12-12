@@ -26,7 +26,7 @@ const PINNED: Record<string, string> = {
   'postgres:16': `docker.io/library/postgres@sha256:${'b'.repeat(64)}`,
 };
 
-// The chooser opens the editor one task after it closes (see NewConnectorChooser).
+// The chooser hands off from onClosed, a tick after it closes (see NewConnectorChooser).
 // Wait out that task before asserting that nothing opened, or a late open slips past.
 const flushTask = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
@@ -119,9 +119,11 @@ describe('New connector asks what kind (TASK-1239)', () => {
     expect(screen.getByText('The directory isn’t available yet')).toBeInTheDocument();
   });
 
-  it('Escape closes the question without opening an editor, even with services picked', async () => {
+  it('Escape closes the question without opening an editor, even with services picked, and the tab asks again', async () => {
     render(<ConnectorsTab />);
-    fireEvent.click(await screen.findByRole('button', { name: 'New connector' }));
+    const opener = await screen.findByRole('button', { name: 'New connector' });
+    opener.focus();
+    fireEvent.click(opener);
     const chooser = await screen.findByRole('dialog', { name: 'New connector' });
     fireEvent.click(within(chooser).getByRole('radio', { name: SERVICES }));
     fireEvent.keyDown(chooser, { key: 'Escape' });
@@ -129,6 +131,10 @@ describe('New connector asks what kind (TASK-1239)', () => {
     await flushTask();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByLabelText(/service name/i)).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    // The tab is not stuck "choosing": New connector asks again.
+    fireEvent.click(opener);
+    expect(await screen.findByRole('dialog', { name: 'New connector' })).toBeInTheDocument();
   });
 
   it('a right-click or ctrl+click on the backdrop leaves the question open, like every other dialog', async () => {
@@ -149,78 +155,22 @@ describe('New connector asks what kind (TASK-1239)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  // The ~200 ms exit animation after Continue. Radix's Presence keeps the chooser
-  // mounted until `animationend`, and by then the chooser's controlled `open` is
-  // already false, so Radix no longer calls onOpenChange for Escape or an outside
-  // click. jsdom has no animations, so we fake the one thing Presence reads: the
-  // computed `animationName`, "exit" once the dialog is closed.
-  describe('while the chooser is still animating out after Continue', () => {
-    let realGetComputedStyle: typeof window.getComputedStyle;
-
-    beforeEach(() => {
-      realGetComputedStyle = window.getComputedStyle;
-      window.getComputedStyle = ((el: Element, pseudo?: string | null) => {
-        const real = realGetComputedStyle.call(window, el, pseudo);
-        // Read live, like a browser's computed style: Radix keeps one style
-        // object per mount and reads animationName from it later.
-        return new Proxy(real, {
-          get(target, prop) {
-            if (prop === 'animationName') return el.matches('[role=dialog][data-state=closed]') ? 'exit' : 'enter';
-            const value = Reflect.get(target, prop, target);
-            return typeof value === 'function' ? value.bind(target) : value;
-          },
-        });
-      }) as typeof window.getComputedStyle;
-    });
-    afterEach(() => {
-      window.getComputedStyle = realGetComputedStyle;
-    });
-
-    async function continueWithServices() {
-      render(<ConnectorsTab />);
-      fireEvent.click(await screen.findByRole('button', { name: 'New connector' }));
-      const chooser = await screen.findByRole('dialog', { name: 'New connector' });
-      fireEvent.click(within(chooser).getByRole('radio', { name: SERVICES }));
-      fireEvent.click(within(chooser).getByRole('button', { name: 'Continue' }));
-      // Still in the document, mid-exit: this is the window the review found.
-      await waitFor(() => expect(chooser).toHaveAttribute('data-state', 'closed'));
-      expect(chooser.isConnected).toBe(true);
-      return chooser;
-    }
-
-    async function finishExitAndExpectNoEditor(chooser: HTMLElement) {
-      const ended = new Event('animationend', { bubbles: true });
-      Object.defineProperty(ended, 'animationName', { value: 'exit' });
-      act(() => { chooser.dispatchEvent(ended); });
-      await flushTask();
-      await flushTask();
-      expect(screen.queryByLabelText(/service name/i)).toBeNull();
-      expect(screen.queryByRole('dialog')).toBeNull();
-      // The header button still works: the tab is not stuck "choosing".
-      fireEvent.click(screen.getByRole('button', { name: 'New connector' }));
-      expect(await screen.findByRole('dialog', { name: 'New connector' })).toBeInTheDocument();
-    }
-
-    it('Escape during the exit drops the pending choice, and New connector still works', async () => {
-      const chooser = await continueWithServices();
-      fireEvent.keyDown(document, { key: 'Escape' });
-      await finishExitAndExpectNoEditor(chooser);
-    });
-
-    it('a click outside during the exit drops the pending choice, and New connector still works', async () => {
-      const chooser = await continueWithServices();
-      // Radix arms its outside-click listener one task after the layer mounts.
-      await flushTask();
-      fireEvent.pointerDown(document.body);
-      await finishExitAndExpectNoEditor(chooser);
-    });
-
-    it('with no Escape, the exit finishes and the services editor opens', async () => {
-      const chooser = await continueWithServices();
-      const ended = new Event('animationend', { bubbles: true });
-      Object.defineProperty(ended, 'animationName', { value: 'exit' });
-      act(() => { chooser.dispatchEvent(ended); });
-      expect(await screen.findByLabelText(/service name/i)).toBeInTheDocument();
-    });
+  it('Continue opens the editor, and closing the editor returns focus to the button that opened the chooser', async () => {
+    vi.spyOn(directoryLib, 'searchDirectory').mockResolvedValue(directoryPage({ syncedAt: null }));
+    render(<ConnectorsTab />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Find in directory' }));
+    // The directory's own New connector, not the header's: the editor must record this one.
+    const opener = await screen.findByRole('button', { name: 'New connector' });
+    opener.focus();
+    fireEvent.click(opener);
+    const chooser = await screen.findByRole('dialog', { name: 'New connector' });
+    // MCP server is the default.
+    expect(within(chooser).getByRole('radio', { name: 'MCP server' })).toBeChecked();
+    fireEvent.click(within(chooser).getByRole('button', { name: 'Continue' }));
+    const editor = await screen.findByRole('dialog', { name: 'Add connector' });
+    expect(screen.queryByRole('dialog', { name: 'New connector' })).toBeNull();
+    fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(opener));
   });
 });

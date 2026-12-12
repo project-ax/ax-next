@@ -97,8 +97,6 @@ export function memoryForgetHelper(visibility: MemoryVisibility): string {
   return visibility === 'team' ? MEMORY_FORGET_HELPER_TEAM : MEMORY_FORGET_HELPER;
 }
 
-export const MEMORY_CANCEL = 'Cancel';
-
 // ── The receipt ──────────────────────────────────────────────────────────────
 
 /** What the receipt leads with once a memory has been forgotten. */

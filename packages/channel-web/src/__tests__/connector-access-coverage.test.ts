@@ -2,7 +2,7 @@
  * TASK-700 — the access disclosure must not depend on someone remembering it.
  *
  * `ConnectorAccessNotice` is rendered by each surface that hands an assistant
- * access to a service. It is NOT on `CredentialSlotForm`, because that primitive
+ * access to a service. It is NOT on `CredentialSlotDialog`, because that primitive
  * is shared with model-provider keys and routine webhook secrets, where "your
  * assistant can read or change things in this service" would be false. So
  * coverage is per call site — and per-call-site coverage is exactly the kind
@@ -12,7 +12,7 @@
  *
  * This scan turns that into a failing test. Any non-test source file that
  *   - calls `setDestinationCredential(...)` (writes a key to the vault),
- *   - renders `<CredentialSlotForm` (a key-entry form), or
+ *   - renders `<CredentialSlotDialog` (a key-entry form), or
  *   - renders `<ConnectorOAuthConnect` (a sign-in that grants access), or
  *   - calls `useOAuthPopup(` (the same sign-in without the widget — TASK-740),
  *   - renders `<ApiKeyField` (the bare key field, slice 3), or
@@ -39,15 +39,15 @@ const SRC = join(__dirname, '..');
 
 /** Files that touch a credential but are NOT a connector call site, and why. */
 const EXEMPT: Record<string, string> = {
-  'components/credentials/CredentialSlotForm.tsx':
+  'components/credentials/CredentialSlotDialog.tsx':
     'the shared key-entry primitive: it also enters model-provider keys and routine webhook secrets. Connector call sites own the notice.',
   'components/credentials/CredentialSlotRow.tsx':
-    'renders CredentialSlotForm for ProvidersPanel (model keys) and RoutinesList (webhook signing secrets); neither is a service the agent acts on.',
+    'renders CredentialSlotDialog for ProvidersPanel (model keys) and RoutinesList (webhook signing secrets); neither is a service the agent acts on.',
 };
 
 const TRIGGERS: Array<{ name: string; pattern: RegExp }> = [
   { name: 'setDestinationCredential(', pattern: /\bsetDestinationCredential\s*\(/ },
-  { name: '<CredentialSlotForm', pattern: /<CredentialSlotForm\b/ },
+  { name: '<CredentialSlotDialog', pattern: /<CredentialSlotDialog\b/ },
   { name: '<ConnectorOAuthConnect', pattern: /<ConnectorOAuthConnect\b/ },
   { name: 'useOAuthPopup(', pattern: /\buseOAuthPopup\s*\(/ },
   { name: '<ApiKeyField', pattern: /<ApiKeyField\b/ },
@@ -107,7 +107,7 @@ describe('connector access disclosure: coverage (TASK-700)', () => {
       // TASK-799 — AgentForm no longer attaches connectors or signs a team agent
       // in; that moved to the workspace rail.
       'components/workspace/AgentConnectors.tsx',
-      'components/credentials/CredentialSlotForm.tsx',
+      'components/credentials/CredentialSlotDialog.tsx',
     ]) {
       expect(rels, `the scan no longer sees ${expected}`).toContain(expected);
     }

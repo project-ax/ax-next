@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure, Popover } from '../index.js';
+import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, FormDialog, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure, Popover } from '../index.js';
 
 import { BasePage, FocusPage } from '../index.js';
 describe('props', () => {
@@ -145,6 +145,62 @@ describe('props', () => {
     const c7: P<typeof ConfirmAction> = { ...confirm, trigger: { label: 'Remove', intent: 'primary' } };
     const ok1: P<typeof ConfirmAction> = { ...confirm, trigger: { label: 'Remove', intent: 'quiet', size: 'sm', icon: Plus, iconOnly: true } };
     const ok2: P<typeof ConfirmAction> = { ...confirm, tone: 'neutral', open: false, onOpenChange: () => {} };
+    // ConfirmAction takes a body, and a quiet failure.
+    const ok3: P<typeof ConfirmAction> = {
+      ...confirm,
+      open: true,
+      onOpenChange: () => {},
+      children: createElement('p', null, 'body'),
+      errorMessage: () => ({ message: 'x', tone: 'info' }),
+    };
+    // FormDialog: submit or view-only, built-in trigger or controlled.
+    const fd = { title: 'x', size: 'md' as const, children: 'body' };
+    const fdOk: P<typeof FormDialog>[] = [
+      { ...fd, submitLabel: 'Save', onSubmit: () => {}, open: true, onOpenChange: () => {} },
+      { ...fd, closeLabel: 'Done', trigger: { label: 'Show', intent: 'quiet', size: 'sm', icon: Plus, iconOnly: true } },
+      // `as const`: TypeScript widens a literal an async arrow returns to string unless the contextual return type is a bare Promise.
+      { ...fd, submitLabel: 'Save', onSubmit: async () => 'keep-open' as const, open: false, onOpenChange: () => {} },
+      { ...fd, submitLabel: 'Save', onSubmit: () => 'keep-open', open: false, onOpenChange: () => {} },
+      {
+        ...fd,
+        submitLabel: 'Pause',
+        onSubmit: () => {},
+        intent: 'danger',
+        submitDisabled: true,
+        errorMessage: () => ({ message: 'x', tone: 'info' }),
+        failureFocus: createRef<HTMLInputElement>(),
+        onClosed: () => {},
+        description: 'd',
+        open: true,
+        onOpenChange: () => {},
+      },
+    ];
+    // @ts-expect-error trigger and open together
+    const fd1: P<typeof FormDialog> = { ...fd, closeLabel: 'Done', trigger: { label: 'x' }, open: true, onOpenChange: () => {} };
+    // @ts-expect-error submitLabel needs onSubmit
+    const fd2: P<typeof FormDialog> = { ...fd, submitLabel: 'Save', open: true, onOpenChange: () => {} };
+    // @ts-expect-error closeLabel (view-only) and submitLabel (submit) are two modes
+    const fd3: P<typeof FormDialog> = { ...fd, closeLabel: 'Done', submitLabel: 'Save', onSubmit: () => {}, open: true, onOpenChange: () => {} };
+    // @ts-expect-error size is required
+    const fd4: P<typeof FormDialog> = { title: 'x', children: 'b', closeLabel: 'Done', open: true, onOpenChange: () => {} };
+    // @ts-expect-error size is sm | md | lg
+    const fd5: P<typeof FormDialog> = { ...fd, size: 'xl', closeLabel: 'Done', open: true, onOpenChange: () => {} };
+    // @ts-expect-error intent is primary | danger
+    const fd6: P<typeof FormDialog> = { ...fd, submitLabel: 'Save', onSubmit: () => {}, intent: 'secondary', open: true, onOpenChange: () => {} };
+    // @ts-expect-error className is not a prop
+    const fd7: P<typeof FormDialog> = { ...fd, closeLabel: 'Done', className: 'x', open: true, onOpenChange: () => {} };
+    const fd8: P<typeof FormDialog> = {
+      ...fd,
+      submitLabel: 'Save',
+      onSubmit: () => {},
+      // @ts-expect-error a quiet failure is info, never another tone
+      errorMessage: () => ({ message: 'x', tone: 'danger' }),
+      open: true,
+      onOpenChange: () => {},
+    };
+    // @ts-expect-error failureFocus belongs to submit mode
+    const fd9: P<typeof FormDialog> = { ...fd, closeLabel: 'Done', failureFocus: createRef<HTMLInputElement>(), open: true, onOpenChange: () => {} };
+    void [ok3, fdOk, fd1, fd2, fd3, fd4, fd5, fd6, fd7, fd8, fd9];
     // @ts-expect-error className is not a prop
     const l1: P<typeof List> = { label: 'x', children: null, className: 'x' };
     // @ts-expect-error label is required (it names the ul)

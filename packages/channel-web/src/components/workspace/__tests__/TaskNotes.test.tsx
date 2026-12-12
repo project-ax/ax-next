@@ -168,13 +168,6 @@ describe('TaskNotes (TASK-910)', () => {
       says: 'We couldn’t clear the notes just now. Try again.',
     },
     {
-      // A session running out isn't a malfunction (`read-register.ts`,
-      // `LoginPage`), and pressing again can't work until they sign in.
-      what: 'an ended session',
-      failure: new WorkspaceApiError(NOTES_PATH, 401),
-      says: HTTP_SESSION_ENDED,
-    },
-    {
       // The route answers 404 for a task that's gone or no longer theirs, and
       // no retry brings it back.
       what: 'a task that isn’t there any more',
@@ -196,6 +189,20 @@ describe('TaskNotes (TASK-910)', () => {
     // ConfirmAction keeps the confirm pressable after a failure; pressing it again says the same thing.
     expect(again).toBeEnabled();
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  });
+
+  it('an ended session is said in the quiet register (role=status)', async () => {
+    // A session running out isn't a malfunction (`read-register.ts`, `LoginPage`): neutral news, not an alert.
+    clearMock.mockRejectedValueOnce(new WorkspaceApiError(NOTES_PATH, 401));
+    const { onCleared } = renderNotes();
+    const dialog = openConfirm();
+    fireEvent.click(confirmButton(dialog));
+
+    const note = await within(dialog).findByRole('status');
+    expect(note).toHaveTextContent(HTTP_SESSION_ENDED);
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(onCleared).not.toHaveBeenCalled();
   });
 
   it('a failed clear can be tried again, and a confirm opened afresh starts clean', async () => {

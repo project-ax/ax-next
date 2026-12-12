@@ -1,0 +1,133 @@
+# S6b — the editing model (design)
+
+**Status:** approved 2026-12-11 (Vinay picked option A for the big editors).
+**Parent spec:** `docs/superpowers/specs/2026-11-24-agent-first-ui-design.md` §5.4 (`FormDialog`, `Form`,
+`FormActions`) and §6.3 rules 4, 5 and 6. Approving that spec approved the rules; this doc only decides how S6b
+applies them. **Roadmap row:** S6b Editing model (`docs/superpowers/plans/2026-11-24-project-ax-ui-roadmap.md`).
+
+**User directive (binding on every task, review and before/after comparison), verbatim:** "whenever we compare
+before and after, make sure the reviewer understands it doesn't have to look exactly the same. what's more
+important is that the functionality is the same, not the look and feel. the main goal here is to reuse as many UI
+components (basic and composed) as possible and reduce code that re-implements common UI elements"
+
+## Why
+
+channel-web edits things eight different ways. A census on main `67dc085bb` (2026-12-11) found:
+
+- **33 dialogs.** About 19 create or edit something, at 7 ad hoc widths: default `max-w-lg`,
+  `sm:max-w-[688px]` ×3, `max-w-[640px]`, `max-w-[560px]`, `max-w-4xl`, a bare `settings-dialog`, and
+  height-only overrides.
+- **Eight hand-built save behaviours.**
+  - One sticky "Unsaved changes" bar (ModelsTab).
+  - Three Save rows that appear only when the form is dirty.
+  - Three per-section Saves.
+  - Four "Saved." or "✓ Saved" text flashes where a toast belongs.
+- **Seven sheets that only hold buttons:** `SettingsLayout`'s `SheetRow` callers and the sign-in providers
+  sheet.
+- **Six big editors** with 10–21 fields and sub-lists, all in dialogs:
+  - the routine and task editor;
+  - the skill editor;
+  - the two connector editors;
+  - Promote skill.
+  - AgentForm too, but it swaps out the whole page without a route.
+
+## Goals
+
+- Rule 4:
+  - an object with up to about six fields and no sub-lists is edited in a `FormDialog`;
+  - anything larger is edited on a `DetailPage` with its own route, so it links and survives a reload;
+  - no sheets that only hold buttons;
+  - no whole-page swaps without a route.
+- Rule 5: everything destructive goes through `ConfirmAction`.
+- Rule 6:
+  - dialog forms use `FormActions` in the footer;
+  - settings pages show a sticky dirty bar ("Unsaved changes", Discard, Save);
+  - busy is `Button busy`;
+  - success is a `Toast`.
+- Exit: rules 4 and 6 hold; dialog widths are `sm | md | lg` only; the shadcn `dialog`, `sheet`, `popover` and
+  `collapsible` modules are banned in channel-web.
+
+## Non-goals and anti-goals
+
+- **Not a visual redesign.** Each editor keeps its fields, validation, server calls and copy, unless a rule says
+  otherwise.
+- **Single switches that save on flip stay autosave.** The flip is the save. This covers the AuthProviders
+  switch, the self-improvement switches, the routine enable switch, the connector abilities and verdicts, and
+  the skill default-attach. Each gets `busy`/`disabled` while in flight and a toast on failure, where it lacks
+  one today.
+- **Anti-goal:** an editor that loses unsaved work on resize, on a re-render, or on a route change without
+  asking.
+
+## Approaches considered for the big editors
+
+- **A. Follow rule 4 (chosen).** Each big editor becomes a routed `DetailPage` with a back link and an
+  unsaved-changes guard. AgentForm stops swapping out the page.
+  - Costs: the largest PR, and create/edit opens a page instead of a dialog.
+- **B. One `lg` FormDialog for all of them, with only AgentForm routed.**
+  - Cheaper and keeps today's flows.
+  - But it contradicts the approved rule 4 (it would need a spec amendment), and sub-list editors stay cramped
+    on a phone.
+  - Rejected.
+
+## How it ships: four PRs, none stacked, each off main after the previous one merges
+
+1. **S6b-1, dialogs.**
+   - **The package `FormDialog`**, sharing `ConfirmAction`'s Radix dialog shell (extract an internal shell; do
+     not fork it):
+     - `size: 'sm' | 'md' | 'lg'` maps to the width tokens `narrow` 360, `form` 480 and `content` 680;
+     - the body scrolls inside the viewport;
+     - the footer is `FormActions`;
+     - like `ConfirmAction`, it owns the busy state, an in-dialog error `Notice`, close-on-success, Escape and
+       overlay-click while pending, and focus return in controlled mode.
+     - A view-only dialog (no submit) is the same component with a single close button.
+   - **Moves onto it:**
+     - every small create, edit, picker and view dialog;
+     - the three S7b left for S6b: ApprovalCard's "Edit first", `MemoryFixDialog` and `BundleReviewDialog`;
+     - `CredentialSlotRow`'s edit-key sheet.
+   - **Hand-built confirm dialogs move onto `ConfirmAction`** where they are exactly confirm plus cancel.
+   - **Not in S6b-1:**
+     - the big editors' dialogs (S6b-3);
+     - files owned by S7b-4/S7b-5 (another session);
+     - the dialog lint ban, which waits until S6b-3 empties the big editors' dialogs.
+2. **S6b-2, saving.**
+   - A package sticky dirty save bar ("Unsaved changes", Discard, Save; `Button busy`) for settings pages:
+     ModelsTab, ModelConfigTab, BrandingTab, StorageLimitsCard, UsageLimitsCard, AgentInstructions,
+     AgentAdvancedLimits and SkillAttachmentsSection.
+   - Every "Saved." or "✓ Saved" flash becomes a toast.
+   - `SheetRow` and the AuthProviders sheet become `ListRow` menus, and `SheetRow` is deleted.
+   - Autosave switches as in Non-goals.
+3. **S6b-3, the big editors on routed `DetailPage`s.**
+   - The editors: RoutineEditor (routines, default routines, and task create/edit through TaskDialog), SkillForm,
+     LegacyConnectorEditDialog, RemoteMcpConnectorForm, PromoteDialog, and AgentForm.
+   - AudienceDialog and AppGrantEditor are measured against the six-field line in that PR's plan.
+   - Each editor gets a route under the existing WorkspaceShell routing, a `back` to where it was opened, and an
+     unsaved-changes guard (it asks before leaving with edits).
+   - Each page saves through the S6b-2 save model. Their shadcn `Collapsible`s move onto `Disclosure`.
+   - It may split into S6b-3a (routines/tasks) and S6b-3b (skills, connectors, Promote, AgentForm) if one PR is
+     too large.
+4. **S6b-4, after S7b-5 ships the package `Popover`.**
+   - TaskForm's and TaskFinishDate's popovers move onto it.
+   - Lint bans the shadcn `dialog`, `sheet`, `popover` and `collapsible` modules in channel-web. If S7b-5 has
+     not merged by then, S6b-4 waits for it.
+
+## Decisions binding every S6b PR
+
+- **Reuse first.** A dialog's busy, error, close and focus handling lives in the package, never in the caller.
+  A caller that keeps its own `busy`/`error` state only to drive a dialog footer is a review finding.
+- **Function over look.** Before/after comparisons check that each editor still loads, validates, saves, shows
+  its errors, cancels and returns focus. Pixel differences are not findings.
+- **Sign-off.** Rule 4's routed editors (S6b-3) and the sheet-to-menu change (S6b-2) are user-visible changes
+  under the approved rules. Each such PR attaches before/after screenshots, kept under `~/ax-ui-eval/` and never
+  committed, and its surfaces join S6-walk. A change beyond the rules goes to Needs Input.
+- **Lint.** Every PR runs `pnpm lint:ui:prune` and stages `eslint-suppressions.json` (never hand-merged). The
+  suppression totals only go down (`scripts/ui-suppressions-ratchet.mjs`).
+
+## Left to each PR's plan
+
+- `FormDialog`'s exact prop names. The constraint is that every S6b-1 caller fits without keeping its own
+  busy/error/close state.
+- Which size each dialog takes.
+- How TaskDeleteDialog's three choices and AddOwnerDialog's two steps map onto `ConfirmAction`/`FormDialog`,
+  keeping what they do.
+- The save bar's API (a `SettingsPage` slot or a standalone component).
+- Route paths and the unsaved-changes guard's mechanics.

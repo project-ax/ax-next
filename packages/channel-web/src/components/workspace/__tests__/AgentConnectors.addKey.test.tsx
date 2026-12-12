@@ -23,6 +23,7 @@ import * as connectorsLib from '@/lib/connectors';
 import type { Connector } from '@/lib/connectors';
 import type { AgentConnectorRow, AgentConnectorsRead } from '@/lib/workspace-types';
 import { AgentSettings } from '../AgentSettings';
+import { AddKeyDialog, type AddKeyDialogProps } from '../AddKeyDialog';
 import { rail } from './rail-fixture';
 
 vi.mock('@/lib/workspace-api', async () => {
@@ -287,5 +288,79 @@ describe('Add key (slice 3)', () => {
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Try again' }));
     expect((await within(dialog).findAllByLabelText(/key/i, { selector: 'input' })).length).toBeGreaterThan(0);
     expect(getConnectorMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('AddKeyDialog', () => {
+  function props(over: Partial<AddKeyDialogProps> = {}): AddKeyDialogProps {
+    return {
+      connector: TWO_KEYS,
+      agentName: 'Quill',
+      teamAgent: false,
+      open: true,
+      onOpenChange: vi.fn(),
+      onSave: vi.fn().mockResolvedValue(undefined),
+      ...over,
+    };
+  }
+
+  it('Add stays disabled while the connector loads, after it fails to load (with Try again), and until every field is filled', async () => {
+    const onRetry = vi.fn();
+    const { rerender } = render(<AddKeyDialog {...props({ connector: null, connectorName: 'Acme' })} />);
+    const dialog = screen.getByRole('dialog', { name: 'Add Acme' });
+    expect(within(dialog).getByRole('button', { name: 'Add' })).toBeDisabled();
+
+    rerender(<AddKeyDialog {...props({ connector: null, connectorName: 'Acme', failed: true, onRetry })} />);
+    expect(within(dialog).getByText('We couldn’t open Acme just now.')).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Add' })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Try again' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    rerender(<AddKeyDialog {...props({ connectorName: 'Acme', onRetry })} />);
+    const inputs = within(dialog).getAllByLabelText(/key|secret/i, { selector: 'input' });
+    expect(inputs).toHaveLength(2);
+    expect(within(dialog).getByRole('button', { name: 'Add' })).toBeDisabled();
+    fireEvent.change(inputs[0]!, { target: { value: 'k1' } });
+    expect(within(dialog).getByRole('button', { name: 'Add' })).toBeDisabled();
+    fireEvent.change(inputs[1]!, { target: { value: '   ' } });
+    expect(within(dialog).getByRole('button', { name: 'Add' })).toBeDisabled();
+    fireEvent.change(inputs[1]!, { target: { value: 'k2' } });
+    expect(within(dialog).getByRole('button', { name: 'Add' })).toBeEnabled();
+  });
+
+  it('a failure shows the caller\'s sentence', async () => {
+    const onSave = vi
+      .fn<AddKeyDialogProps['onSave']>()
+      .mockRejectedValueOnce(new Error('Acme is already on Quill.'))
+      .mockRejectedValueOnce('not an Error');
+    const onOpenChange = vi.fn();
+    render(<AddKeyDialog {...props({ onSave, onOpenChange })} />);
+    const dialog = screen.getByRole('dialog', { name: 'Add Acme' });
+    const inputs = within(dialog).getAllByLabelText(/key|secret/i, { selector: 'input' });
+    fireEvent.change(inputs[0]!, { target: { value: 'typed-key-1' } });
+    fireEvent.change(inputs[1]!, { target: { value: 'typed-key-2' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Acme is already on Quill.');
+    expect(onSave).toHaveBeenCalledWith([
+      { slot: 'ACME_KEY', payload: 'typed-key-1' },
+      { slot: 'ACME_SECRET', payload: 'typed-key-2' },
+    ]);
+    // It stays open with the keys typed, and never shows them.
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect((inputs[0] as HTMLInputElement).value).toBe('typed-key-1');
+    expect(dialog.textContent).not.toContain('typed-key');
+    // Anything but an Error gets the fixed sentence.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+    await waitFor(() =>
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('We couldn’t add it just now. Please try again.'),
+    );
+  });
+
+  it('the access notice is in the dialog', () => {
+    render(<AddKeyDialog {...props({ purpose: 'add-key' })} />);
+    const dialog = screen.getByRole('dialog', { name: 'Add a key for Acme' });
+    expect(within(dialog).getByTestId('connector-access-notice')).toBeTruthy();
+    expect(dialog).toHaveAccessibleDescription('Quill will use this key for Acme.');
+    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 });

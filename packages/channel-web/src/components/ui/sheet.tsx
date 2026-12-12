@@ -60,8 +60,7 @@ const SheetContent = React.forwardRef<
   SheetContentProps
 >(({ side = "right", className, children, hideClose = false, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => {
   // Same keyboard-focus restore as DialogContent — see use-opener-restore.ts.
-  // The only SheetContent call site (the credential sheet) is trigger-less, so
-  // without this, closing it drops focus on <body>.
+  // Without it, closing a trigger-less sheet drops focus on <body>.
   const focusRestore = useOpenerRestore(onOpenAutoFocus, onCloseAutoFocus)
   return (
   <SheetPortal>

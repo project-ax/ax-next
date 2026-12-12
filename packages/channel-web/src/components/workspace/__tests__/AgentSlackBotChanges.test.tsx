@@ -231,6 +231,9 @@ describe('Rename', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Rename' })).toHaveAttribute('aria-busy', 'true'));
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    // Cancel, Escape and the overlay close it: there is no close button.
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
     settle({ botName: 'Quill Bot' });
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('dialog')).toBeNull();

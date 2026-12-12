@@ -33,7 +33,7 @@
  * hand focus back to the button, which is still there.
  */
 import { useRef, useState } from 'react';
-import { ConfirmAction, InsetBlock, Text } from '@project-ax/ui';
+import { ConfirmAction, InsetBlock, Text, type DialogFailure } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { afterDialogCloses } from '@/lib/focus-after-removal';
 import { RESOLUTION_FOCUS_RING, takeResolutionFocus } from '@/lib/consent-focus';
@@ -46,10 +46,11 @@ import { workspaceApi } from '@/lib/workspace-api';
  * What a failed clear says, one sentence per outcome, as a `Record` so a
  * fourth outcome is a type error. Only `failed` invites another try: a 404
  * means the task is gone or no longer theirs, and an ended session needs a
- * sign-in first, so pressing again can't work for either.
+ * sign-in first, so pressing again can't work for either. An ended session
+ * isn't a malfunction (`lib/read-register.ts`): it's said in the quiet register.
  */
-const CLEAR_FAILED: Record<ReadOutcome, string> = {
-  expired: HTTP_SESSION_ENDED,
+const CLEAR_FAILED: Record<ReadOutcome, DialogFailure> = {
+  expired: { message: HTTP_SESSION_ENDED, tone: 'info' },
   gone: 'We couldn’t find this task any more. It may have been deleted.',
   failed: 'We couldn’t clear the notes just now. Try again.',
 };

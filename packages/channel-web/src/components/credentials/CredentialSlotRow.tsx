@@ -1,9 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { Button } from '@/components/ui/button';
-import { List, ListRow, Notice, StatusBadge } from '@project-ax/ui';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Button, List, ListRow, Notice, StatusBadge } from '@project-ax/ui';
 import type { Destination } from '@ax/credentials';
-import { CredentialSlotForm } from './CredentialSlotForm';
+import { CredentialSlotDialog } from './CredentialSlotDialog';
 import { adminCredentials, refForDestination, routineSecretConfigured } from '@/lib/credentials';
 import { routineApi } from '@/lib/routines';
 import { humanizeId, humanizeSlotLabel } from '@/lib/humanize';
@@ -17,7 +15,7 @@ export interface CredentialSlotRowProps {
 }
 
 export function CredentialSlotRow(props: CredentialSlotRowProps) {
-  // A new target gets its own sheet, draft and request lifetime. A late save
+  // A new target gets its own dialog, draft and request lifetime. A late save
   // or status response cannot close or overwrite another task's draft.
   const identity = JSON.stringify([refForDestination(props.destination), props.scope.scope, props.scope.ownerId]);
   return <CredentialSlotTarget key={identity} {...props} />;
@@ -67,22 +65,26 @@ function CredentialSlotTarget({ destination, slot, scope, displayName, onSaved }
   const destinationAddsInfo = destinationLabel.length > 0 && !humanLabel.toLowerCase().includes(destinationLabel.toLowerCase());
   // Preserve existing non-routine key entry; only routine secrets need the
   // owner/revision lookup and exact configured status before opening a form.
-  const canManage = destination.kind !== 'routine-hmac' || (status === 'ready' && routineInfo?.manageSecret === true);
+  // `routineInfo` is kept through a re-read (and cleared on error), so the opener stays enabled — and can take the
+  // dialog's focus restore — while a save or removal is re-checked.
+  const canManage = destination.kind !== 'routine-hmac' || routineInfo?.manageSecret === true;
   const statusLabel = status === 'loading' ? 'Checking…' : status === 'error' ? 'Unavailable' : isSet ? 'Saved' : 'Not set';
 
-  const sheet = <Sheet open={open} onOpenChange={setOpen}>
-      <SheetContent {...(destinationAddsInfo ? {} : { 'aria-describedby': undefined })}>
-        <SheetHeader>
-          <SheetTitle>{isSet ? `Replace your ${humanLabel}` : `Add your ${humanLabel}`}</SheetTitle>
-          {destinationAddsInfo && <SheetDescription>Used by {destinationLabel}.</SheetDescription>}
-        </SheetHeader>
-        <div className="mt-4">
-          <CredentialSlotForm destination={destination} slot={slot} scope={scope} current={{ set: isSet }}
-            {...(destination.kind === 'routine-hmac' && routineInfo?.manageSecret ? { expectedRevision: routineInfo.revision } : {})}
-            onSaved={() => { setOpen(false); onSaved?.(); void refresh(); }} />
-        </div>
-      </SheetContent>
-    </Sheet>;
+  // Mounted per opening: every opening starts with an empty key field.
+  const dialog = open && (
+    <CredentialSlotDialog
+      open
+      onOpenChange={setOpen}
+      label={humanLabel}
+      {...(destinationAddsInfo ? { usedBy: destinationLabel } : {})}
+      destination={destination}
+      slot={slot}
+      scope={scope}
+      current={{ set: isSet }}
+      {...(destination.kind === 'routine-hmac' && routineInfo?.manageSecret ? { expectedRevision: routineInfo.revision } : {})}
+      onSaved={() => { onSaved?.(); void refresh(); }}
+    />
+  );
   const problem = status === 'error' && <Notice tone="danger" action={{ label: 'Try again', onClick: () => void refresh() }}>
     {destination.kind === 'routine-hmac' ? 'Could not check the signing secret.' : 'Could not check this key.'}
   </Notice>;
@@ -96,7 +98,7 @@ function CredentialSlotTarget({ destination, slot, scope, displayName, onSaved }
       {...(canManage ? { onOpen: () => setOpen(true) } : {})}
       {...(problem ? { below: problem } : {})}
     />
-    {sheet}
+    {dialog}
   </>;
 
   return <>
@@ -104,11 +106,11 @@ function CredentialSlotTarget({ destination, slot, scope, displayName, onSaved }
       <ListRow
         title={humanLabel}
         meta={<StatusBadge tone={status === 'ready' && isSet ? 'success' : 'neutral'} dot>{statusLabel}</StatusBadge>}
-        trailing={<Button size="sm" variant="outline" className="shrink-0" disabled={!canManage} onClick={() => setOpen(true)}>{isSet ? 'Replace key' : 'Add key'}</Button>}
+        trailing={<Button size="sm" intent="secondary" disabled={!canManage} onClick={() => setOpen(true)}>{isSet ? 'Replace key' : 'Add key'}</Button>}
         {...(problem ? { below: problem } : {})}
       />
     </List>
-    {sheet}
+    {dialog}
   </>;
 }
 

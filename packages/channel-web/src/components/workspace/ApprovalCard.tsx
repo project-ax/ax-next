@@ -50,16 +50,13 @@ import {
   Button,
   Card,
   CustomSection,
-  Form,
-  FormActions,
+  FormDialog,
   Inline,
-  Notice,
   Stack,
   StatusBadge,
   Text,
   TextArea,
 } from '@project-ax/ui';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DecisionScope } from '@/composites/DecisionScope';
 import { useResolutionFocus } from '@/lib/consent-focus';
 import type { Decision } from '@/lib/workspace-api';
@@ -100,8 +97,6 @@ export function ApprovalCard({
 }: Props) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
-  const [editBusy, setEditBusy] = useState(false);
-  const [editError, setEditError] = useState<string | null>(null);
   // Same clock the queue row uses. The card sits in a transcript rather than a
   // live list, but the two claims it makes are the same two — how long undo has
   // left, and whether a deferred action has gone ahead — and a card that only
@@ -305,7 +300,6 @@ export function ApprovalCard({
                       disabled={busy}
                       onClick={() => {
                         setDraft(d.preview?.body ?? '');
-                        setEditError(null);
                         setEditing(true);
                       }}
                     >
@@ -325,22 +319,19 @@ export function ApprovalCard({
           </Card>
         </DecisionScope>
       </CustomSection>
-      <Dialog open={editing} onOpenChange={open => { if (!editBusy) setEditing(open); }}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>Edit the draft</DialogTitle><DialogDescription>We’ll cancel the current draft and ask the agent to prepare this version. It will ask again before sending.</DialogDescription></DialogHeader>
-          <Form onSubmit={() => {
-            // FormActions' busy submit swallows a second press; this guards a second submit by other means.
-            if (!onEdit || editBusy || !draft.trim()) return;
-            setEditBusy(true); setEditError(null);
-            void onEdit(draft.trim()).then(() => setEditing(false)).catch(() => setEditError('We couldn’t ask for that edit just now. Please try again.')).finally(() => setEditBusy(false));
-          }}>
-            <TextArea label="Draft" value={draft} maxLength={8000} onChange={setDraft} rows={5} />
-            {editError && <Notice tone="danger">{editError}</Notice>}
-            {/* FormActions' Cancel is disabled while the edit is being asked for. */}
-            <DialogFooter><FormActions submitLabel="Ask for this version" busy={editBusy} disabled={!draft.trim()} onCancel={() => setEditing(false)} /></DialogFooter>
-          </Form>
-        </DialogContent>
-      </Dialog>
+      <FormDialog
+        open={editing}
+        onOpenChange={setEditing}
+        size="md"
+        title="Edit the draft"
+        description="We’ll cancel the current draft and ask the agent to prepare this version. It will ask again before sending."
+        submitLabel="Ask for this version"
+        submitDisabled={!draft.trim()}
+        onSubmit={() => onEdit?.(draft.trim())}
+        errorMessage={() => 'We couldn’t ask for that edit just now. Please try again.'}
+      >
+        <TextArea label="Draft" value={draft} maxLength={8000} onChange={setDraft} rows={5} />
+      </FormDialog>
     </>
   );
 }

@@ -184,6 +184,40 @@ describe('private task address controls', () => {
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith({ agentId: 'a', routineId: routineFixture.routineId }, 'a'.repeat(64)));
     await waitFor(() => expect(screen.getByLabelText('Webhook URL')).toHaveValue(`${window.location.origin}/webhooks/new-bearer/original`));
     expect(screen.queryByText(/Existing app addresses still work/)).not.toBeInTheDocument();
+    expect(mocks.replace).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Address replaced. Update the address in the other app.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('Replace address: Cancel keeps the address', async () => {
+    await edit();
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace address' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect((screen.getByLabelText('Webhook URL') as HTMLInputElement).value).toContain('original-bearer');
+  });
+  it('onPendingChange gets true, then false', async () => {
+    mocks.replace.mockResolvedValue({ url: '/webhooks/new-bearer', version: 'b'.repeat(64), legacyActive: false });
+    const onPendingChange = vi.fn();
+    render(<RoutineEditor mode="edit" agentId="a" agentName="Caveman" routine={view()} onSaved={vi.fn()} onCancel={vi.fn()} onPendingChange={onPendingChange} />);
+    await screen.findByDisplayValue(routineFixture.name);
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace address' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Replace address' }));
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalled());
+    await waitFor(() => expect(onPendingChange).toHaveBeenLastCalledWith(false));
+    const pending = onPendingChange.mock.calls.map((c) => c[0]);
+    expect(pending.indexOf(true)).toBeGreaterThanOrEqual(0);
+    expect(pending.indexOf(true)).toBeLessThan(pending.lastIndexOf(false));
+  });
+  it('Escape while replacing does nothing', async () => {
+    mocks.replace.mockReturnValue(new Promise(() => {}));
+    await edit();
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace address' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Replace address' }));
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Replace address' })).toHaveAttribute('aria-busy', 'true'));
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
   it('while the address is being replaced, the confirm button keeps its name and says it is busy', async () => {
     let finish!: (value: { url: string; version: string; legacyActive: boolean }) => void;
@@ -193,7 +227,7 @@ describe('private task address controls', () => {
     const dialog = screen.getByRole('dialog', { name: 'Replace this task’s address?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Replace address' }));
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Replace address' })).toHaveAttribute('aria-busy', 'true'));
-    expect(within(dialog).getByRole('button', { name: 'Keep address' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
     finish({ url: '/webhooks/new-bearer', version: 'b'.repeat(64), legacyActive: false });
     await waitFor(() => expect(screen.getByLabelText('Webhook URL')).toHaveValue(`${window.location.origin}/webhooks/new-bearer/original`));
   });
@@ -204,6 +238,7 @@ describe('private task address controls', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Replace address' }));
     const retry = await screen.findByRole('button', { name: 'Try again' });
     expect(screen.queryByLabelText('Webhook URL')).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
     mocks.receiver.mockResolvedValue({ url: '/webhooks/landed-bearer', version: 'b'.repeat(64), legacyActive: false });
     fireEvent.click(retry);
     await waitFor(() => expect(screen.getByLabelText('Webhook URL')).toHaveValue(`${window.location.origin}/webhooks/landed-bearer/original`));

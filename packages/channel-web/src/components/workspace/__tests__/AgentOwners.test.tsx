@@ -234,6 +234,69 @@ describe('AgentOwners — Add owner asks first', () => {
   });
 });
 
+describe('AgentOwners — the Add owner dialog’s two steps', () => {
+  const buttonNames = (scope: HTMLElement) => within(scope).getAllByRole('button').map((b) => b.textContent);
+  const consequences = SHARING_COPY.owners.consequences(FERN, { kind: 'you' });
+
+  it('step 1 has only Cancel; picking a person shows the confirmation with the consequences as its description', async () => {
+    renderOwners([VINAY, BOB]);
+    const search = await openAddOwner();
+    expect(within(search).getByRole('combobox', { name: SHARING_COPY.owners.fieldLabel })).toBeTruthy();
+    expect(buttonNames(search)).toEqual([SHARING_COPY.owners.cancel]);
+    // Nothing to describe yet.
+    expect(search).not.toHaveAttribute('aria-describedby');
+
+    await pickPerson(search, 'Ca', 'Carol');
+    const confirm = await screen.findByRole('dialog', {
+      name: SHARING_COPY.owners.confirmTitle('Carol', FERN),
+      description: consequences,
+    });
+    expect(buttonNames(confirm)).toEqual([SHARING_COPY.owners.cancel, SHARING_COPY.owners.confirm]);
+    expect(within(confirm).queryByRole('combobox')).toBeNull();
+  });
+
+  it('nothing is written before "Add owner"', async () => {
+    renderOwners([VINAY, BOB]);
+    const confirm = await confirmationFor('Ca', 'Carol');
+    expect(setOwnersMock).not.toHaveBeenCalled();
+    fireEvent.keyDown(confirm, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(setOwnersMock).not.toHaveBeenCalled();
+
+    const again = await confirmationFor('Ca', 'Carol');
+    expect(setOwnersMock).not.toHaveBeenCalled();
+    fireEvent.click(within(again).getByRole('button', { name: SHARING_COPY.owners.confirm }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(setOwnersMock).toHaveBeenCalledTimes(1);
+    expect(setOwnersMock).toHaveBeenCalledWith('agt_fern', ['vinay', 'bob', 'carol']);
+  });
+
+  it('a refusal shows in the dialog', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    setOwnersMock.mockRejectedValue(new SharingRequestError('/admin/agents/agt_fern/owners', 403, 'forbidden'));
+    renderOwners([VINAY, BOB]);
+    const confirm = await confirmationFor('Ca', 'Carol');
+    const add = within(confirm).getByRole('button', { name: SHARING_COPY.owners.confirm });
+    fireEvent.click(add);
+    expect(await within(confirm).findByRole('alert')).toHaveTextContent(SHARING_COPY.errors.forbidden(FERN));
+    // Still the confirmation, ready to try again.
+    expect(add).toBeEnabled();
+    expect(within(confirm).getByRole('button', { name: SHARING_COPY.owners.cancel })).toBeEnabled();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('a reopen starts at the search', async () => {
+    renderOwners([VINAY, BOB]);
+    const confirm = await confirmationFor('Ca', 'Carol');
+    fireEvent.click(within(confirm).getByRole('button', { name: SHARING_COPY.owners.cancel }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const search = await openAddOwner();
+    expect(within(search).getByRole('combobox', { name: SHARING_COPY.owners.fieldLabel })).toBeTruthy();
+    expect(within(search).queryByText(consequences)).toBeNull();
+  });
+});
+
 describe('AgentOwners — Remove', () => {
   it('Remove takes a co-owner off without asking, and neither the creator nor you have Remove', async () => {
     const { unmount } = renderOwners([VINAY, BOB]);

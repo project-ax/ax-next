@@ -778,6 +778,43 @@ describe('UsageTab — pausing someone', () => {
     expect(within(dialog).queryByText(/We couldn't pause/)).toBeNull();
   });
 
+  it('Pause: Cancel and Escape do nothing while pausing; a failure shows "We couldn\'t pause …" in the dialog', async () => {
+    let release: (r: Response) => void = () => {};
+    handler = (call) =>
+      call.method === 'PUT' && call.path === '/admin/usage/users/u-sam/suspension'
+        ? new Promise<Response>((resolve) => (release = resolve))
+        : defaultHandler(call);
+    await renderLoaded();
+    const dialog = await openPauseDialog('Sam Chen');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Pause agents' }));
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Pause agents' })).toHaveAttribute('aria-busy', 'true'),
+    );
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('dialog', { name: 'Pause agents for Sam Chen?' })).toBeInTheDocument();
+    release(json(500, {}));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent("We couldn't pause Sam Chen's agents.");
+    expect(alert).toHaveTextContent('Nothing was changed.');
+    expect(screen.getByRole('dialog', { name: 'Pause agents for Sam Chen?' })).toBeInTheDocument();
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it('the reason field is empty on every opening', async () => {
+    await renderLoaded();
+    let dialog = await openPauseDialog('Sam Chen');
+    fireEvent.change(within(dialog).getByLabelText('Reason (only admins see this)'), {
+      target: { value: 'half a thought' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    dialog = await openPauseDialog('Sam Chen');
+    expect(within(dialog).getByLabelText('Reason (only admins see this)')).toHaveValue('');
+  });
+
   it('limits the reason to what the server accepts', async () => {
     await renderLoaded();
     const dialog = await openPauseDialog('Sam Chen');

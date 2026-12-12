@@ -36,7 +36,7 @@
  * shadcn primitives + semantic tokens only (invariant #6).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, IconButton, Inline, List, ListPage, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Select, Stack, StatusBadge, Tabs, Text, TextField } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Select, Stack, StatusBadge, Tabs, Text, TextField } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   Trash2,
@@ -156,7 +156,6 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   const [editor, setEditor] = useState<EditorTarget | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ skillId: string; scope: 'user' | 'workspace' } | null>(null);
   const [pendingShare, setPendingShare] = useState<string | null>(null);
-  const [sharing, setSharing] = useState(false);
   const [shareResult, setShareResult] = useState<{ kind: 'submitted' | 'pending'; skillId: string } | null>(null);
   const [installing, setInstalling] = useState<CatalogSkillListing | null>(null);
   // The authored draft currently being adopted (its `agentId/skillId` key), so
@@ -321,18 +320,10 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   }
 
   async function handleShare(skillId: string): Promise<void> {
-    setSharing(true);
-    setError(null);
-    try {
-      const out = await shareUserSkill(skillId);
-      setPendingShare(null);
-      setShareResult({ kind: out.created ? 'submitted' : 'pending', skillId });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      setPendingShare(null);
-    } finally {
-      setSharing(false);
-    }
+    // A failure is shown inside the confirmation (the dialog stays open, and Submit retries).
+    const out = await shareUserSkill(skillId);
+    setPendingShare(null);
+    setShareResult({ kind: out.created ? 'submitted' : 'pending', skillId });
   }
 
   async function handleSetDefault(skillId: string, next: boolean): Promise<void> {
@@ -947,37 +938,18 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
         onConfirm={() => (pendingDismiss ? handleDismiss(pendingDismiss) : undefined)}
       />
 
-      {pendingShare !== null && (
-        <Dialog
-          open
-          onOpenChange={(o) => {
-            if (!o && !sharing) setPendingShare(null);
-          }}
-        >
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Submit to workspace?</DialogTitle>
-            </DialogHeader>
-            <Text role="meta">
-              Submit <code className="font-mono">{pendingShare}</code> for org-wide
-              use. An admin reviews it before it goes live. Once admitted, it ships
-              to everyone read-only and your editable copy is retired.
-            </Text>
-            <Inline gap="sm" justify="end">
-              <Button
-                variant="outline"
-                onClick={() => setPendingShare(null)}
-                disabled={sharing}
-              >
-                Cancel
-              </Button>
-              <AxButton intent="primary" busy={sharing} onClick={() => void handleShare(pendingShare)}>
-                Submit
-              </AxButton>
-            </Inline>
-          </DialogContent>
-        </Dialog>
-      )}
+      <ConfirmAction
+        open={pendingShare !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingShare(null);
+        }}
+        tone="neutral"
+        title="Submit to workspace?"
+        description={`Submit ${pendingShare ?? ''} for org-wide use. An admin reviews it before it goes live. Once admitted, it ships to everyone read-only and your editable copy is retired.`}
+        confirmLabel="Submit"
+        errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
+        onConfirm={() => (pendingShare ? handleShare(pendingShare) : undefined)}
+      />
 
       {installing !== null && (
         <SkillInstallConsentDialog

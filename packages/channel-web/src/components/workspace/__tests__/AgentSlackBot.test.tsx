@@ -1256,7 +1256,7 @@ describe('live: problems, one action each', () => {
     expect(document.body.innerHTML).not.toContain(TOKEN);
   });
 
-  it('a reconnect moves focus to the saved notice, not the page: the Reconnect button it came from is gone', async () => {
+  it('a successful reconnect puts focus on the saved notice, not the page: the Reconnect button it came from is gone', async () => {
     replaceToken.mockResolvedValueOnce(undefined);
     renderIt(MINE);
     await findDeadToken();

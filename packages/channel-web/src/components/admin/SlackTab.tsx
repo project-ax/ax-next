@@ -53,6 +53,7 @@ import {
   EmptyState,
   Form,
   FormActions,
+  FormDialog,
   Inline,
   KeyValueList,
   Notice,
@@ -64,14 +65,6 @@ import {
   TextField,
   Timestamp,
 } from '@project-ax/ui';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
 import { SlackBotRequests } from '@/components/admin/SlackBotRequests';
 import { SlackBotsCard } from './SlackBotsCard';
@@ -417,189 +410,119 @@ function DisconnectDialog({
 }
 
 /**
- * The form inside the Rename dialog. It lives under `DialogContent`, so every
- * opening mounts it fresh: prefilled with the current name, no leftover error.
- * `busy` belongs to the dialog, which must also refuse to close mid-request.
+ * Rename and Replace both stop at a refusal for want of https before the state-changed check: a connected card has
+ * no https view to re-read into, so refreshing would loop. The tab re-reads after either lands or finds the state
+ * changed; the dialog closes itself then too, so a re-read that leaves it mounted still leaves it closed.
  */
-function RenameForm({
-  current,
-  busy,
-  setBusy,
-  onCancel,
-  onRenamed,
-  onChanged,
-}: {
-  current: string;
-  busy: boolean;
-  setBusy: (busy: boolean) => void;
-  onCancel: () => void;
-} & Pick<Actions, 'onRenamed' | 'onChanged'>) {
-  const inputRef = useRef<HTMLInputElement>(null);
+function needsHttps(err: unknown): boolean {
+  return err instanceof SlackAdminError && err.code === 'public-origin-not-https';
+}
+
+type DialogProps<A extends keyof Actions> = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+} & Pick<Actions, A | 'onChanged'>;
+
+// Mounted per opening: prefilled with the current name, no leftover error.
+function RenameDialog(props: DialogProps<'onRenamed'> & { current: string }) {
+  if (!props.open) return null;
+  return <RenameForm {...props} />;
+}
+
+function RenameForm({ onOpenChange, current, onRenamed, onChanged }: DialogProps<'onRenamed'> & { current: string }) {
   const [name, setName] = useState(current);
-  const [error, setError] = useState<{ field: SlackErrorField; message: string } | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
 
-  // The next step after a refused name is changing it.
-  useEffect(() => {
-    if (error !== null && error.field === 'botName') inputRef.current?.focus();
-  }, [error]);
-
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    setError(null);
+  async function submit() {
+    setNameError(null);
+    let botName: string;
     try {
-      const { botName } = await renameSlackBot(name);
-      onRenamed(botName);
+      botName = (await renameSlackBot(name)).botName;
     } catch (err) {
-      setBusy(false);
-      // Before the state-changed check: a connected card has no https view to re-read into, so refreshing would loop.
-      if (err instanceof SlackAdminError && err.code === 'public-origin-not-https') {
-        setError(slackErrorCopy(err));
-        return;
-      }
+      if (needsHttps(err)) throw err;
       if (slackStateChanged(err)) {
         onChanged();
         return;
       }
-      setError(slackErrorCopy(err));
+      const copy = slackErrorCopy(err);
+      if (copy.field === 'botName') {
+        setNameError(copy.message);
+        return 'keep-open' as const;
+      }
+      throw err;
     }
+    onRenamed(botName);
   }
 
-  const nameError = error !== null && error.field === 'botName' ? error.message : null;
-
   return (
-    <Form onSubmit={(e) => void submit(e)}>
-      <DialogHeader>
-        <DialogTitle>Rename the bot</DialogTitle>
-        <DialogDescription>Only the name changes. Conversations keep working.</DialogDescription>
-      </DialogHeader>
+    <FormDialog
+      open
+      onOpenChange={onOpenChange}
+      size="sm"
+      title="Rename the bot"
+      description="Only the name changes. Conversations keep working."
+      submitLabel="Rename"
+      onSubmit={submit}
+      errorMessage={(err) => slackErrorCopy(err).message}
+    >
       <TextField
         id="slack-rename-bot-name"
-        ref={inputRef}
         label="Bot name"
         value={name}
         onChange={setName}
-        disabled={busy}
         description="The name people see in Slack."
         error={nameError ?? undefined}
       />
-      {error !== null && error.field === null && (
-        <Notice tone="danger">{error.message}</Notice>
-      )}
-      <DialogFooter>
-        {/* Cancel is disabled while Slack answers (FormActions does that). */}
-        <FormActions submitLabel="Rename" busy={busy} onCancel={onCancel} />
-      </DialogFooter>
-    </Form>
+    </FormDialog>
   );
 }
 
-function RenameDialog({
-  open,
-  onOpenChange,
-  current,
-  onRenamed,
-  onChanged,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  current: string;
-} & Pick<Actions, 'onRenamed' | 'onChanged'>) {
-  const [busy, setBusy] = useState(false);
-  // Escape and the overlay wait while Slack answers.
-  const close = (next: boolean) => {
-    if (busy) return;
-    onOpenChange(next);
-  };
-  return (
-    <Dialog open={open} onOpenChange={close}>
-      <DialogContent>
-        <RenameForm
-          current={current}
-          busy={busy}
-          setBusy={setBusy}
-          onCancel={() => close(false)}
-          // The tab re-reads next. Don't count on that remounting this dialog:
-          // a re-read that lands before React paints "loading" would leave it
-          // open, so whichever way the request ended, it closes itself.
-          onRenamed={(botName) => {
-            setBusy(false);
-            onOpenChange(false);
-            onRenamed(botName);
-          }}
-          onChanged={() => {
-            setBusy(false);
-            onOpenChange(false);
-            onChanged();
-          }}
-        />
-      </DialogContent>
-    </Dialog>
-  );
+/** One refresh token from someone who can manage this Slack app. Mounted per opening: an empty field, no old error. */
+function ReplaceTokenDialog(props: DialogProps<'onReplaced'>) {
+  if (!props.open) return null;
+  return <ReplaceTokenForm {...props} />;
 }
 
-/**
- * The form inside the Replace dialog: one refresh token from someone who can
- * manage this Slack app. Like `RenameForm` it lives under `DialogContent`, so
- * every opening mounts it empty; `busy` belongs to the dialog.
- */
-function ReplaceTokenForm({
-  busy,
-  setBusy,
-  onCancel,
-  onReplaced,
-  onChanged,
-}: {
-  busy: boolean;
-  setBusy: (busy: boolean) => void;
-  onCancel: () => void;
-} & Pick<Actions, 'onReplaced' | 'onChanged'>) {
+function ReplaceTokenForm({ onOpenChange, onReplaced, onChanged }: DialogProps<'onReplaced'>) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [error, setError] = useState<{ field: SlackErrorField; message: string } | null>(null);
+  const [tokenError, setTokenError] = useState<string | null>(null);
 
-  // The token was cleared with the failed attempt, so the next step is pasting one again.
-  useEffect(() => {
-    if (error !== null) inputRef.current?.focus();
-  }, [error]);
-
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (busy) return;
+  async function submit() {
     const refreshToken = (inputRef.current?.value ?? '').trim();
     // Write-only: the token leaves the page with this request, whatever Slack says.
     if (inputRef.current !== null) inputRef.current.value = '';
-    setBusy(true);
-    setError(null);
+    setTokenError(null);
     try {
       await replaceSlackConfigToken(refreshToken);
-      onReplaced();
     } catch (err) {
-      setBusy(false);
-      // Before the state-changed check: a connected card has no https view to re-read into, so refreshing would loop.
-      if (err instanceof SlackAdminError && err.code === 'public-origin-not-https') {
-        setError(slackErrorCopy(err));
-        return;
-      }
+      if (needsHttps(err)) throw err;
       if (slackStateChanged(err)) {
         onChanged();
         return;
       }
-      setError(slackErrorCopy(err));
+      const copy = slackErrorCopy(err);
+      if (copy.field === 'refreshToken') {
+        setTokenError(copy.message);
+        return 'keep-open' as const;
+      }
+      throw err;
     }
+    onReplaced();
   }
 
-  const tokenError = error !== null && error.field === 'refreshToken' ? error.message : null;
-
   return (
-    <Form onSubmit={(e) => void submit(e)}>
-      <DialogHeader>
-        <DialogTitle>Replace the configuration token</DialogTitle>
-        <DialogDescription>
-          Do this when the token we have stops working, or when whoever generated it is leaving. Conversations keep
-          working.
-        </DialogDescription>
-      </DialogHeader>
+    <FormDialog
+      open
+      onOpenChange={onOpenChange}
+      size="md"
+      title="Replace the configuration token"
+      description="Do this when the token we have stops working, or when whoever generated it is leaving. Conversations keep working."
+      submitLabel="Replace token"
+      onSubmit={submit}
+      errorMessage={(err) => slackErrorCopy(err).message}
+      // The token left with the failed attempt, so the next step is pasting one again.
+      failureFocus={inputRef}
+    >
       <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
         <li>
           Open <SlackAppsLink />. Under <strong>Your App Configuration Tokens</strong>, click{' '}
@@ -614,55 +537,8 @@ function ReplaceTokenForm({
         hint="Starts with xoxe-"
         inputRef={inputRef}
         error={tokenError}
-        disabled={busy}
       />
-      {error !== null && error.field === null && (
-        <Notice tone="danger">{error.message}</Notice>
-      )}
-      <DialogFooter>
-        {/* Cancel is disabled while Slack answers (FormActions does that). */}
-        <FormActions submitLabel="Replace token" busy={busy} onCancel={onCancel} />
-      </DialogFooter>
-    </Form>
-  );
-}
-
-function ReplaceTokenDialog({
-  open,
-  onOpenChange,
-  onReplaced,
-  onChanged,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-} & Pick<Actions, 'onReplaced' | 'onChanged'>) {
-  const [busy, setBusy] = useState(false);
-  // Escape and the overlay wait while Slack answers.
-  const close = (next: boolean) => {
-    if (busy) return;
-    onOpenChange(next);
-  };
-  return (
-    <Dialog open={open} onOpenChange={close}>
-      <DialogContent>
-        <ReplaceTokenForm
-          busy={busy}
-          setBusy={setBusy}
-          onCancel={() => close(false)}
-          // As with Rename: whichever way the request ended, the dialog closes itself.
-          onReplaced={() => {
-            setBusy(false);
-            onOpenChange(false);
-            onReplaced();
-          }}
-          onChanged={() => {
-            setBusy(false);
-            onOpenChange(false);
-            onChanged();
-          }}
-        />
-      </DialogContent>
-    </Dialog>
+    </FormDialog>
   );
 }
 

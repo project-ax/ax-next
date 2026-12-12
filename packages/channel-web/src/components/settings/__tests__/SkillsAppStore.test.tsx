@@ -428,6 +428,33 @@ describe('SkillsAppStore', () => {
     expect(shareUserSkill).toHaveBeenCalledTimes(1);
   });
 
+  it('Submit to workspace?: a failure shows inside the dialog, and Submit retries', async () => {
+    vi.mocked(shareUserSkill).mockRejectedValueOnce(new Error('share: 500'));
+    vi.mocked(shareUserSkill).mockResolvedValueOnce({ created: true } as never);
+    render(<SkillsAppStore isAdmin={false} />);
+    await findRow('installed-my-helper');
+    await openSkillDetails('installed-my-helper');
+    fireEvent.click(screen.getByRole('button', { name: 'Submit my-helper to workspace' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Submit to workspace?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Submit' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('share: 500');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit to workspace?' })).toBeNull());
+    expect(shareUserSkill).toHaveBeenCalledTimes(2);
+  });
+
+  it('Submit to workspace?: success shows the submitted result', async () => {
+    vi.mocked(shareUserSkill).mockResolvedValue({ created: true } as never);
+    render(<SkillsAppStore isAdmin={false} />);
+    await findRow('installed-my-helper');
+    await openSkillDetails('installed-my-helper');
+    fireEvent.click(screen.getByRole('button', { name: 'Submit my-helper to workspace' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Submit to workspace?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Submit' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit to workspace?' })).toBeNull());
+    expect(await screen.findByText(/was\s+submitted/i)).toBeInTheDocument();
+  });
+
   it('a failed adopt surfaces an error and does NOT open the editor', async () => {
     mockListAuthored.mockResolvedValue(AUTHORED);
     mockAdoptAuthored.mockRejectedValue(

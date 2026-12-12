@@ -33,7 +33,7 @@ export function TokenField({
   hint,
   inputRef,
   error,
-  disabled,
+  disabled = false,
   required = false,
 }: {
   id: string;
@@ -41,7 +41,8 @@ export function TokenField({
   hint: string;
   inputRef: RefObject<HTMLInputElement | null>;
   error: string | null;
-  disabled: boolean;
+  /** Inside a package dialog, leave it out: the dialog's body is disabled while its request is pending. */
+  disabled?: boolean;
   /** The form can't go without it (an agent's bot request when the server holds no token for the person). */
   required?: boolean;
 }) {

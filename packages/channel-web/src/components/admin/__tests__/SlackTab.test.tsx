@@ -730,7 +730,7 @@ describe('Rename', () => {
     expect(status).toHaveBeenCalledTimes(1);
   });
 
-  it('a rename refused for want of an https address says so, instead of refreshing in a loop', async () => {
+  it('public-origin-not-https shows in the dialog and doesn\'t re-read (a rename, instead of refreshing in a loop)', async () => {
     rename.mockRejectedValueOnce(new SlackAdminError(409, 'public-origin-not-https'));
     renderTab(CONNECTED);
     const dialog = await openDialog();
@@ -769,7 +769,7 @@ describe('Rename', () => {
     expect(status).toHaveBeenCalledTimes(1);
   });
 
-  it('someone else disconnected meanwhile: it refreshes and says so', async () => {
+  it('state changed: the dialog closes and the tab re-reads (someone else disconnected meanwhile)', async () => {
     rename.mockRejectedValueOnce(new SlackAdminError(409, 'not-connected'));
     renderTab(CONNECTED, NOT_CONNECTED);
     const dialog = await openDialog();
@@ -777,6 +777,8 @@ describe('Rename', () => {
     expect(await screen.findByText("This changed while you were here, so we've refreshed it.")).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Connect' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('is one request at a time: Rename and Cancel wait while Slack answers', async () => {
@@ -795,6 +797,8 @@ describe('Rename', () => {
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(screen.getByRole('dialog', { name: 'Rename the bot' })).toBeInTheDocument();
+    // Cancel, Escape and the overlay close it: there is no close button.
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).toBeNull();
     finish({ botName: 'Ada Helper' });
     expect(await screen.findByText('Renamed. People in Slack now see the bot as Ada Helper.')).toBeInTheDocument();
   });
@@ -934,7 +938,7 @@ describe('Replace the configuration token', () => {
     expect(status).toHaveBeenCalledTimes(1);
   });
 
-  it('refused for want of https: says so in the dialog instead of refreshing in a loop', async () => {
+  it('public-origin-not-https shows in the dialog and doesn\'t re-read (a replace, instead of refreshing in a loop)', async () => {
     replace.mockRejectedValueOnce(new SlackAdminError(409, 'public-origin-not-https'));
     renderTab(CONNECTED);
     const dialog = await openDialog();
@@ -949,7 +953,7 @@ describe('Replace the configuration token', () => {
     expect(status).toHaveBeenCalledTimes(1);
   });
 
-  it('someone else disconnected meanwhile: it refreshes and says so', async () => {
+  it('state changed: the dialog closes and the tab re-reads (someone else disconnected meanwhile)', async () => {
     replace.mockRejectedValueOnce(new SlackAdminError(409, 'not-connected'));
     renderTab(CONNECTED, NOT_CONNECTED);
     const dialog = await openDialog();
@@ -958,6 +962,39 @@ describe('Replace the configuration token', () => {
     expect(await screen.findByRole('button', { name: 'Connect' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByText(/Token replaced/)).toBeNull();
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(document.body.innerHTML).not.toContain(REFRESH);
+  });
+
+  it('the token field is empty as soon as the request starts', async () => {
+    let atCall: string | null = null;
+    renderTab(CONNECTED);
+    const dialog = await openDialog();
+    replace.mockImplementationOnce(() => {
+      atCall = tokenInput(dialog).value;
+      return new Promise<void>(() => {});
+    });
+    submit(dialog);
+    expect(replace).toHaveBeenCalledWith(REFRESH);
+    expect(atCall).toBe('');
+    expect(document.body.innerHTML).not.toContain(REFRESH);
+  });
+
+  it.each([
+    ['a field error', new SlackAdminError(400, 'invalid-refresh-token'), `That doesn't look like a refresh token. It starts with ${CONFIG_REFRESH_PREFIX}.`],
+    ['a Notice failure', new SlackAdminError(502, 'slack-refresh-token'), "Slack didn't accept the refresh token. Generate a new token and try again."],
+  ])('after any failure the emptied token field has focus (%s)', async (_label, err, message) => {
+    replace.mockRejectedValueOnce(err);
+    renderTab(CONNECTED);
+    const dialog = await openDialog();
+    // Submitted from the button: focus still lands on the field, where the next paste goes.
+    within(dialog).getByRole('button', { name: 'Replace token' }).focus();
+    submit(dialog);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(message);
+    const field = tokenInput(dialog);
+    expect(field.value).toBe('');
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(document.body.innerHTML).not.toContain(REFRESH);
   });
 
   it('is one request at a time: Replace token and Cancel wait while Slack answers', async () => {
