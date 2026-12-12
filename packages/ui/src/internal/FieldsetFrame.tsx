@@ -19,7 +19,7 @@ export interface FieldsetFrameProps {
 
 // Reset the native fieldset: no border, padding or margin, and no min-content floor (a fieldset's default min-width
 // is min-content, so a long word in it would widen the page).
-const FIELDSET = 'ax-m-none ax-min-w-none ax-border-0 ax-p-none';
+export const FIELDSET = 'ax-m-none ax-min-w-none ax-border-0 ax-p-none';
 // A rendered legend shrink-wraps to its text; at full width its long words wrap instead of overflowing.
 const LEGEND = `ax-w-full ax-p-none ax-mb-sm ${LABEL}`;
 const BODY = 'ax-flex ax-min-w-none ax-flex-col ax-gap-sm';

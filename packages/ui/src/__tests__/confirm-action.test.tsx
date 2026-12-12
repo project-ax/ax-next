@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ConfirmAction, type ConfirmActionProps } from '../index.js';
+import { Button, ConfirmAction, Text, type ConfirmActionProps } from '../index.js';
 
 afterEach(cleanup);
 
@@ -307,6 +307,133 @@ describe('ConfirmAction', () => {
     expect(trigger().className).toContain('ax-bg-transparent');
     open();
     expect(screen.getByRole('dialog', { name: base.title })).toBeTruthy();
+  });
+
+  it('children render between the description and the buttons, and are disabled while pending', async () => {
+    const d = deferred();
+    renderTrigger({
+      onConfirm: vi.fn(() => d.promise),
+      children: (
+        <>
+          <Text>Pausing keeps its history.</Text>
+          <Button onClick={() => {}}>Pause instead</Button>
+        </>
+      ),
+    });
+    open();
+    const description = screen.getByText(base.description);
+    const hint = screen.getByText('Pausing keeps its history.');
+    const pause = screen.getByRole('button', { name: 'Pause instead' });
+    // Document order: the description, then the body, then Cancel and the confirm.
+    const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(description, hint)).toBe(true);
+    expect(follows(pause, cancelButton())).toBe(true);
+    expect(follows(cancelButton(), confirmButton())).toBe(true);
+    expect(pause.matches(':disabled')).toBe(false);
+    fireEvent.click(confirmButton());
+    expect(pause.matches(':disabled')).toBe(true);
+    await act(async () => d.reject(new Error('x')));
+    expect(pause.matches(':disabled')).toBe(false);
+  });
+
+  it('initial focus stays on Cancel when the body has a control', () => {
+    renderTrigger({ children: <Button onClick={() => {}}>Pause instead</Button> });
+    open();
+    expect(document.activeElement).toBe(cancelButton());
+  });
+
+  it('errorMessage { tone: "info" } draws role=status', async () => {
+    renderTrigger({
+      onConfirm: vi.fn(() => Promise.reject(new Error('401'))),
+      errorMessage: () => ({ message: 'Your session ended. Sign in again.', tone: 'info' }),
+    });
+    open();
+    await act(async () => fireEvent.click(confirmButton()));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Your session ended. Sign in again.');
+  });
+
+  it('a parent close mid-request, then a reject, leaves no stale error on reopen', async () => {
+    const d = deferred();
+    function Harness() {
+      const [isOpen, setOpen] = useState(true);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Reopen
+          </button>
+          <button type="button" onClick={() => setOpen(false)}>
+            Close from parent
+          </button>
+          <ConfirmAction {...base} onConfirm={() => d.promise} open={isOpen} onOpenChange={setOpen} />
+        </>
+      );
+    }
+    render(<Harness />);
+    fireEvent.click(confirmButton());
+    expect(confirmButton().getAttribute('aria-busy')).toBe('true');
+    act(() => screen.getByRole('button', { name: 'Close from parent', hidden: true }).click());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen' }));
+    await act(async () => d.reject(new Error('old')));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(confirmButton().getAttribute('aria-busy')).toBeNull();
+  });
+
+  it('a throwing errorMessage shows the default copy', async () => {
+    renderTrigger({
+      onConfirm: vi.fn(() => Promise.reject(new Error('x'))),
+      errorMessage: () => {
+        throw new Error('mapper broke');
+      },
+    });
+    open();
+    await act(async () => fireEvent.click(confirmButton()));
+    expect(screen.getByRole('alert').textContent).toBe("That didn't work. Try again.");
+    expect(document.body.textContent).not.toContain('mapper broke');
+  });
+
+  it('focus that moved elsewhere before the restore stays there', async () => {
+    // TaskPage's Pause instead: the close also renders another control, which takes focus itself.
+    function Resume() {
+      const ref = useRef<HTMLButtonElement>(null);
+      useEffect(() => ref.current?.focus(), []);
+      return (
+        <button type="button" ref={ref}>
+          Resume
+        </button>
+      );
+    }
+    function Page() {
+      const [isOpen, setOpen] = useState(false);
+      const [done, setDone] = useState(false);
+      return (
+        <>
+          {done ? <Resume /> : null}
+          <button type="button" onClick={() => setOpen(true)}>
+            Row actions
+          </button>
+          <ConfirmAction
+            {...base}
+            onConfirm={async () => {}}
+            open={isOpen}
+            onOpenChange={(next) => {
+              setOpen(next);
+              if (!next) setDone(true);
+            }}
+          />
+        </>
+      );
+    }
+    render(<Page />);
+    const rowActions = screen.getByRole('button', { name: 'Row actions' });
+    rowActions.focus();
+    fireEvent.click(rowActions);
+    await act(async () => fireEvent.click(confirmButton()));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Resume' }));
   });
 
   it('renders on the server without touching the DOM', () => {

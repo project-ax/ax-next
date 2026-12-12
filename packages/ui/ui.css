@@ -185,6 +185,9 @@
 .ax-max-h-composer-phone {
     max-height: min(25vh, 200px)
 }
+.ax-max-h-dialog {
+    max-height: calc(100dvh - 2 * var(--ax-space-md))
+}
 .ax-max-h-full {
     max-height: 100%
 }
@@ -651,6 +654,10 @@
 .ax-px-xs {
     padding-left: var(--ax-space-xs);
     padding-right: var(--ax-space-xs)
+}
+.ax-py-lg {
+    padding-top: var(--ax-space-lg);
+    padding-bottom: var(--ax-space-lg)
 }
 .ax-py-md {
     padding-top: var(--ax-space-md);

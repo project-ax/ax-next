@@ -1,6 +1,8 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
 import { Trash2 } from 'lucide-react';
+import { Inline } from '../layout/Inline.js';
 import { Stack } from '../layout/Stack.js';
+import { Button } from './Button.js';
 import { ConfirmAction, ConfirmActionView } from './ConfirmAction.js';
 import { Text } from './Text.js';
 
@@ -30,10 +32,12 @@ const remove = {
 
 // Open through the controlled form so the screenshot captures the dialog.
 export const Danger: Story = {
+  tags: ['opens'],
   render: () => <ConfirmAction {...remove} onConfirm={() => {}} open onOpenChange={() => {}} />,
 };
 
 export const Neutral: Story = {
+  tags: ['opens'],
   render: () => (
     <ConfirmAction
       title="Pause all agents?"
@@ -50,12 +54,14 @@ export const Neutral: Story = {
 // The screenshot runner does not wait for play functions, so the busy and error states are pinned through the
 // internal view that ConfirmAction itself renders, rather than by clicking a pending or failing onConfirm.
 export const Busy: Story = {
+  tags: ['opens'],
   render: () => (
     <ConfirmActionView {...remove} tone="danger" open onOpenChange={() => {}} busy error={null} onConfirm={() => {}} />
   ),
 };
 
 export const Error: Story = {
+  tags: ['opens'],
   render: () => (
     <ConfirmActionView
       {...remove}
@@ -66,6 +72,26 @@ export const Error: Story = {
       error="That didn't work. Try again."
       onConfirm={() => {}}
     />
+  ),
+};
+
+// A body between the description and the buttons: a hint and another way out, like the task delete's Pause instead.
+export const WithBody: Story = {
+  tags: ['opens'],
+  render: () => (
+    <ConfirmAction
+      title="Delete this task?"
+      description="Its history and files go too. This can't be undone."
+      confirmLabel="Delete task"
+      onConfirm={() => {}}
+      open
+      onOpenChange={() => {}}
+    >
+      <Text role="meta">Pausing keeps everything and stops it running.</Text>
+      <Inline>
+        <Button onClick={() => {}}>Pause instead</Button>
+      </Inline>
+    </ConfirmAction>
   ),
 };
 

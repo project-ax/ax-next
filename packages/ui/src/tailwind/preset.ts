@@ -208,7 +208,8 @@ export const axPreset: Config = {
     // artifact preview) is never shorter than 480px. The large Image is 128px square. A Composer grows to 40% of the viewport
     // or 320px, whichever is smaller (below md, where the keyboard takes half the screen, 25% or 200px), then scrolls;
     // the spacious (welcome) one is at least 164px tall. A bounded CodeBlock (a request's input, a diff) grows to 20rem,
-    // then scrolls.
+    // then scrolls. A dialog (ConfirmAction, FormDialog) is at most the viewport's height less the overlay's md padding
+    // above and below; its body scrolls inside it.
     extend: {
       height: { ...CONTROL, ...AVATAR, ...IMAGE, 'skeleton-block': '160px', 'file-preview': '200px' },
       width: { ...CONTROL, ...AVATAR, ...IMAGE, '9/10': '90%', narrow: v('width-narrow'), sidebar: '258px', 'sidebar-collapsed': '56px' },
@@ -225,6 +226,7 @@ export const axPreset: Config = {
         composer: 'min(40vh, 320px)',
         'composer-phone': 'min(25vh, 200px)',
         code: '20rem',
+        dialog: `calc(100dvh - 2 * ${v('space-md')})`,
       },
       // A shrink-to-fit inline box (StatusBadge) caps at its container so its text can truncate. A file chip is inline
       // too: it hugs a short name and caps at 280px, or at its container when that is narrower.

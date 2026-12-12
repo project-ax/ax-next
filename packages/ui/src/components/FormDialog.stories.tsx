@@ -1,0 +1,113 @@
+import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
+import { Stack } from '../layout/Stack.js';
+import { FormDialog, FormDialogView } from './FormDialog.js';
+import { Text } from './Text.js';
+import { TextArea } from './TextArea.js';
+import { TextField } from './TextField.js';
+
+// The open dialog renders into a portal under <body>, so this puts a page behind it: something for the scrim to cover,
+// and an element in #storybook-root for the screenshot runner to wait on.
+const pageBehind: Decorator = (Story) => (
+  <Stack gap="sm">
+    <Text role="body-strong">Agents</Text>
+    <Text>Juniper</Text>
+    <Story />
+  </Stack>
+);
+
+const meta = {
+  title: 'Components/FormDialog',
+  decorators: [pageBehind],
+} satisfies Meta;
+
+export default meta;
+type Story = StoryObj;
+
+const rename = {
+  title: 'Rename agent',
+  description: 'People see the new name everywhere Juniper shows up.',
+} as const;
+
+const fields = (
+  <>
+    <TextField label="Name" defaultValue="Juniper" />
+    <TextArea label="Why the change" placeholder="Optional. Shown in the activity log." />
+  </>
+);
+
+// Open through the controlled form so the screenshot captures the dialog.
+export const Form: Story = {
+  tags: ['opens'],
+  render: () => (
+    <FormDialog {...rename} size="md" submitLabel="Save" onSubmit={() => {}} open onOpenChange={() => {}}>
+      {fields}
+    </FormDialog>
+  ),
+};
+
+// The screenshot runner does not wait for play functions, so busy and failed are pinned through the internal view that
+// FormDialog itself renders, rather than by submitting a pending or failing onSubmit.
+export const BusyAndError: Story = {
+  tags: ['opens'],
+  render: () => (
+    <FormDialogView
+      {...rename}
+      size="md"
+      open
+      onOpenChange={() => {}}
+      mode={{ submitLabel: 'Save', intent: 'primary', submitDisabled: false, onSubmit: () => {} }}
+      busy
+      error="That didn't work. Try again."
+    >
+      {fields}
+    </FormDialogView>
+  ),
+};
+
+export const ViewOnly: Story = {
+  tags: ['opens'],
+  render: () => (
+    <FormDialog title="Share link" description="Anyone with the link can view this page." size="sm" closeLabel="Done" open onOpenChange={() => {}}>
+      <TextField label="Link" value="https://canopy.example/s/9f2c41" readOnly />
+    </FormDialog>
+  ),
+};
+
+const SECTIONS = ['What it can read', 'What it can change', 'Who it can message', 'When it runs', 'Where it keeps notes', 'How to undo it'];
+
+// Phone width: a title that is one long name breaks inside the dialog, the body is taller than the screen and scrolls
+// between the pinned title and the pinned buttons.
+export const LongBody: Story = {
+  tags: ['opens', 'phone'],
+  render: () => (
+    <FormDialog
+      title="Approve Bartholomew_Featherstonehaugh-Wolfeschlegelsteinhausenbergerdorff_quarterly-finance-export?"
+      description="Read what this skill does before you approve it. It runs with your connectors."
+      size="lg"
+      submitLabel="Approve"
+      onSubmit={() => {}}
+      open
+      onOpenChange={() => {}}
+    >
+      {SECTIONS.map((heading) => (
+        <Stack key={heading} gap="xs">
+          <Text role="body-strong">{heading}</Text>
+          <Text>
+            It reads the quarterly sheets from the finance drive, totals each region, and writes a summary into the shared
+            folder. It never deletes a file, and it asks before it sends anything to anyone outside the workspace.
+          </Text>
+        </Stack>
+      ))}
+      <TextArea label="Note for the author" placeholder="Optional." />
+    </FormDialog>
+  ),
+};
+
+// Closed: the built-in trigger button, on the page.
+export const Trigger: Story = {
+  render: () => (
+    <FormDialog {...rename} size="md" submitLabel="Save" onSubmit={() => {}} trigger={{ label: 'Rename' }}>
+      {fields}
+    </FormDialog>
+  ),
+};
