@@ -66,9 +66,12 @@ describe('ModelCatalogPane', () => {
     expect(screen.getByRole('button', { name: /OpenRouter/ })).toBeInTheDocument();
   });
 
-  it('a provider group starts open, and its models unmount when it is collapsed', () => {
+  it('a provider group starts open, its models unmount when it is collapsed, and they come back when it opens again', () => {
     render(<Harness />);
-    const group = screen.getByRole('button', { name: /Anthropic/ });
+    const group = screen.getByRole('button', { name: /^Anthropic/ });
+    // The whole name: the provider's words, then its count, and nothing else. The space is jsdom's: it gives the count's
+    // element no `display`, so the name is spaced around it. A browser reads "Anthropic(2)".
+    expect(group).toHaveAccessibleName('Anthropic (2)');
     expect(group).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ })).toBeInTheDocument();
 
@@ -76,6 +79,12 @@ describe('ModelCatalogPane', () => {
     expect(group).toHaveAttribute('aria-expanded', 'false');
     // `hidden: true` counts a box in a hidden group too: collapsed means not there at all, not just out of sight.
     expect(screen.queryByRole('checkbox', { name: /Claude Opus 4\.7/, hidden: true })).toBeNull();
+
+    fireEvent.click(group);
+    expect(group).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ })).not.toBeChecked();
+    // Back as they were: the selection lives with the draft, not with the boxes.
+    expect(screen.getByRole('checkbox', { name: /Claude Sonnet 4\.6/ })).toBeChecked();
   });
 
   it('filters on every keystroke (no waiting), narrows as words are typed, and widens when they are deleted', () => {
