@@ -219,7 +219,7 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 ## S7b-2 follow-ups
 
 - MemoryUsedChip names its row landing (`role="group"`) and its Fix button from the memory value (`aria-label`). S7b-3's package landing could name the row by its text node instead. (S7b-3 shipped `Text landing` but left this landing. `MemoryCorrection` finds memory landings by `data-memory-row` across MemoryUsedChip, LearnedInChat and FactsMemory, so moving one needs a ref-based lookup first.)
-- `Disclosure` has no controlled mode, no `defaultOpen` and no kept-mounted content. LearnedInChat, TasksPage and ModelCatalogPane need the controlled mode (S7b-5). TodayTaskGroup's toggle isn't a disclosure (S7b-5 plan), so no caller needs `defaultOpen` or kept-mounted content yet; the editors (S6b) add what they need.
+- (Done in S7b-5: `Disclosure` gained a controlled `open`, a `heading` and a `note`.) `Disclosure` has no controlled mode, no `defaultOpen` and no kept-mounted content. LearnedInChat, TasksPage and ModelCatalogPane need the controlled mode (S7b-5). TodayTaskGroup's toggle isn't a disclosure (S7b-5 plan), so no caller needs `defaultOpen` or kept-mounted content yet; the editors (S6b) add what they need.
 - Below md, the summary button is 44px tall (the package's touch target), so an opened activity rail is taller on phones.
 - `hidingParts` can't see `ax-text-working`'s transparent fill. The band paints through the glyphs, so it isn't a hiding class: don't add it.
 - Task 6 found SIX attribute sinks removed, not five: the `title`s on StepRow, GroupRow and the Activity title, the summary row's `li[title]` and mark `aria-label`, and `Detail`'s `code[title]`.
@@ -229,7 +229,7 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - The walk didn't exercise three things:
   - the published-file icon (no artifact turn was run);
   - "Thinking…" under a message in reduced motion (it never stalled long enough; it uses the same component and class as the status row, which was plain in both builds);
-  - the fix appearing in "What I learned in this chat" (S7b-5's rail).
+  - the fix appearing in "What I learned in this chat" (S7b-5's rail). (S7b-5's walk, W6, covered the rail; see S7b-5 follow-ups.)
 - axe, in both builds: `label-content-name-mismatch` on the agent-switcher button. It is outside the panel and predates S7b-2.
 
 ## S7b-3 follow-ups
@@ -269,3 +269,21 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
   - the session-expired "Sign in" notice in the live app (any 401 trips the app-wide session latch first; `AgentConversationApprovalsRead.test.tsx` pins it);
   - the "site not kept" toast copy;
   - axe and reduced motion.
+
+## S7b-5 follow-ups
+
+- **TodayTaskGroup's Reply / Not yet.** It isn't a disclosure. The recipe that reproduces today exactly: package `Button` gains `aria-expanded`/`aria-controls` (as `IconButton` has), `TaskReplyBox` takes an `id` for its `Form`, and the box gets `formHidden={!open}` in both modes. TaskPage's Reopen and Not yet share the shape. Do it with the block move (`:50`), or in S8.
+- **ConnectorToolPermissions' `ToggleGroup` `aria-label={`Permission for ${title}`}`** puts a tool's title in an attribute. Use a package `RadioGroup` or hidden words (S6b, with RemoteMcpConnectorForm).
+- **The rail's trust line** (`bits.tsx` PermissionLine/GrantLine raw rows) holds a long `who` at its min-content width. The row moves to package parts (S8), along with the rest of bits.tsx.
+- **Combobox and Menu** cap at `ax-max-w-narrow` (360px), wider than a 320px viewport. `ax-max-w-popover` fits.
+- **`icon-button-triggers.test.tsx`** moves to the package Popover when TaskFinishDate does (S6b).
+- **The bans still waiting:** the shadcn `popover` (S6b), the shadcn `collapsible` (S6b plus TodayTaskGroup) and raw `code` (SkillsAppStore and AgentSlackBot in S8, LegacyConnectorEditDialog in S6b, admin/SlackTab in S8).
+- **TASK-1326: a denied tool's description popover says "can run on its own".** `hold?: boolean` can't express deny. Pre-existing.
+- **TASK-1327: `InsetBlock` draws no box on overlays in dark,** and the third-party quote in `Popover` isn't set apart by an edge. The Popover stories' `TheirWords` fixture still draws the description as body text; update it with the TASK-1327 screenshot retake.
+- **TASK-1328: the `Disclosure` summary is 18px tall on desktop.** Check WCAG 2.5.8 for the S7b-5 callers. The walk measured the task page and model catalog toggles at 18px vs 28-36px before, and the provider toggles at text width, not the full row.
+- **The package `Popover`'s `'aria-label'` prop accepts any string;** only a doc comment keeps third-party text out. S6b's TaskFinishDate and TaskForm must not interpolate task titles into it. Consider a lint guard.
+- **Tab and Shift+Tab do nothing inside a text-only `Popover`** (Radix FocusScope loop; Escape exits). Unchanged from shadcn; pinned.
+- **Mouse-wheel scrolling a long connector-form popover inside the modal editor doesn't scroll in either build** (Radix modal scroll lock). Pre-existing.
+- **Pre-existing in both builds (walk):** the rail's trust-sentence row overflows with a 60-char unbroken `who`, and memory rows put their text in an `aria-label` (`LearnedInChat.tsx`, `MemoryUsedChip.tsx`).
+- **"N earlier" (TaskUpdates, Run history) now resets to closed if its list empties and refills** (the state lives inside `Disclosure`). Harmless.
+- **Walk result:** 29 rows: 14 same, 9 look-only, 2 better, 3 deliberate, 1 lost at `2f240db0d` (the vendor description as full-colour body text), fixed in `c2599b2db` (muted meta). The report is kept locally, not committed. Better: a short-viewport popover now fits and scrolls; a 120-char provider name wraps instead of clipping. Not exercised: inline-closed LearnedInChat (the app mounts it as a panel; unit-tested), axe, real devices.
