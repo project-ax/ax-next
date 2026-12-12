@@ -75,6 +75,40 @@ describe('the task delete confirm (⋯ › Delete task…)',()=>{
   await act(async()=>resolve());
   expect(h.onDeleted).toHaveBeenCalledOnce();
  });
+ it('Pause instead sits in the body with its hint, and is disabled while the delete is in flight and while an unconfirmed request is open',async()=>{
+  let reject!:(e:unknown)=>void;vi.mocked(routineApi.remove).mockImplementationOnce(()=>new Promise((_,r)=>{reject=r;})).mockRejectedValueOnce(new RoutineApiError(403));
+  show();
+  const pause=screen.getByRole('button',{name:'Pause instead'});
+  // The body, not the footer: the footer holds only Cancel and the confirm.
+  const body=pause.closest('fieldset');
+  expect(body).not.toBeNull();
+  expect(body).toHaveTextContent('Just need it to stop for a while? Pause it instead.');
+  expect(body).not.toContainElement(deleteButton());
+  expect(body).not.toContainElement(screen.getByRole('button',{name:'Cancel'}));
+  expect(pause).toBeEnabled();
+  fireEvent.click(deleteButton());
+  expect(screen.getByRole('button',{name:'Pause instead'})).toBeDisabled();
+  // Nobody could confirm it: the task may be gone, so Pause instead stays off.
+  await act(async()=>reject(new RoutineApiError(503)));
+  expect(await screen.findByRole('alert')).toHaveTextContent('We couldn’t confirm the task was deleted.');
+  expect(screen.getByRole('button',{name:'Pause instead'})).toBeDisabled();
+  // The retry is answered (a refusal): the request is over, and Pause instead comes back.
+  fireEvent.click(deleteButton());
+  await screen.findByText(/You may not manage this agent’s tasks any more/);
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Pause instead'})).toBeEnabled());
+ });
+ it('a second press while the delete is in flight sends nothing',async()=>{
+  let resolve!:()=>void;vi.mocked(routineApi.remove).mockImplementationOnce(()=>new Promise(r=>{resolve=()=>r({deleted:true,cleanupPending:false});}));
+  const h=show();
+  fireEvent.click(deleteButton());
+  fireEvent.click(deleteButton());
+  fireEvent.keyDown(deleteButton(),{key:'Enter'});
+  expect(routineApi.remove).toHaveBeenCalledOnce();
+  await act(async()=>resolve());
+  expect(routineApi.remove).toHaveBeenCalledOnce();
+  expect(h.onWriteSucceeded).toHaveBeenCalledOnce();
+  expect(h.onDeleted).toHaveBeenCalledOnce();
+ });
  it('announces success after unmount without navigating the former page',async()=>{
   const h=show();let resolve!:()=>void;vi.mocked(routineApi.remove).mockImplementationOnce(()=>new Promise(r=>{resolve=()=>r({deleted:true,cleanupPending:false});}));
   fireEvent.click(deleteButton());h.unmount();

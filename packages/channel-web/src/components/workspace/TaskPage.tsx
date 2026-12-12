@@ -641,9 +641,6 @@ export function TaskPage({
   // the paused-copy line): later reads, and a Done task with no box, use it up.
   const replyFocus = useRef(focusReply);
 
-  // Pause instead leaves the dialog for the press, whose own rule then places focus.
-  const pausingInstead = useRef(false);
-
   const note = detail === null ? null : actionNote(detail);
   return (
     <>
@@ -661,22 +658,15 @@ export function TaskPage({
           revision={detail.revision}
           repeat={detail.kind === 'repeat'}
           canPauseInstead={detail.enabled && detail.doneAt === null && detail.permissions.stop}
+          // The dialog hands focus back to the ⋯ (its opener) as it closes, unless the press has already moved
+          // it; the press's own rule (`useFocusAfterPress`) then places it on Resume either way.
           onPauseInstead={() => {
-            pausingInstead.current = true;
             setDeleting(false);
             onPress('pause', 'toggle');
           }}
           onWriteSucceeded={onTaskWriteSucceeded}
           onDeleted={() => onNavigate({ kind: 'tasks' })}
           onRefresh={refresh}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            if (pausingInstead.current) {
-              pausingInstead.current = false;
-              return;
-            }
-            moreRef.current?.focus();
-          }}
         />
       )}
       <DetailPage
