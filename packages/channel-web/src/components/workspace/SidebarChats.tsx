@@ -1,18 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { EllipsisVertical, Plus, Search, X } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import {
   AsyncState,
-  Button as AxButton,
   ConfirmAction,
+  FormDialog,
   IconButton,
   Menu,
   MenuGroup,
@@ -217,42 +208,25 @@ export function SidebarChats({
           </NavSection>
         ))}
 
-      <Dialog
+      <FormDialog
         open={editing?.kind === 'rename'}
         onOpenChange={(open) => {
-          if (!open && !actionBusy) setEditing(null);
+          if (!open) setEditing(null);
         }}
+        size="sm"
+        title="Rename conversation"
+        description="Give it a name that’s easy to find later."
+        submitLabel="Save"
+        submitDisabled={!title.trim()}
+        onSubmit={async () => {
+          if (editing === null) return;
+          await conversationControls.rename(editing.id, title.trim());
+          onChanged();
+        }}
+        errorMessage={() => 'We couldn’t finish that just now. Please try again.'}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Rename conversation</DialogTitle>
-            <DialogDescription>Give it a name that’s easy to find later.</DialogDescription>
-          </DialogHeader>
-          <TextField id="conversation-title" label="Name" value={title} maxLength={256} onChange={setTitle} />
-          {actionError && <Notice tone="danger">{actionError}</Notice>}
-          <DialogFooter>
-            <Button variant="outline" disabled={actionBusy} onClick={() => setEditing(null)}>
-              Cancel
-            </Button>
-            <AxButton
-              intent="primary"
-              busy={actionBusy}
-              disabled={!title.trim()}
-              onClick={() => {
-                if (!editing) return;
-                const target = editing;
-                void act(async () => {
-                  await conversationControls.rename(target.id, title.trim());
-                  setEditing(null);
-                  onChanged();
-                });
-              }}
-            >
-              Save
-            </AxButton>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        <TextField id="conversation-title" label="Name" value={title} maxLength={256} onChange={setTitle} />
+      </FormDialog>
       <ConfirmAction
         open={editing?.kind === 'delete'}
         onOpenChange={(open) => {

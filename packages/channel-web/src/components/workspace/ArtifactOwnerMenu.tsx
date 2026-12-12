@@ -6,17 +6,19 @@
 import { useState } from 'react';
 import { Ellipsis } from 'lucide-react';
 import { ARTIFACT_TITLE_MAX } from '@ax/ipc-protocol/content-blocks';
-import { Form, FormActions, Notice, TextField } from '@project-ax/ui';
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+  ConfirmAction,
+  FormDialog,
+  IconButton,
+  Menu,
+  MenuGroup,
+  MenuItem,
+  MenuRadioGroup,
+  TextField,
+  toast,
+} from '@project-ax/ui';
 import { copyLinkFrom } from '@/lib/copy-share-link';
 import { HttpError, logRequestFailure } from '@/lib/http';
-import { ConfirmAction, IconButton, Menu, MenuGroup, MenuItem, MenuRadioGroup, toast } from '@project-ax/ui';
 import { workspaceApi } from '@/lib/workspace-api';
 import { versionLabel } from '@/lib/artifact-labels';
 import type { ArtifactDetail, ArtifactSummary } from '@/lib/workspace-types';
@@ -61,36 +63,30 @@ export function ArtifactOwnerMenu({
   onChanged(next: ArtifactSummary | null): void;
 }) {
   const [pending, setPending] = useState<Pending | null>(null);
-  // What the dialog shows: the last thing opened, kept while it animates shut,
-  // so a closing confirm never flips to the Rename copy.
-  const [shown, setShown] = useState<Pending>('rename');
   const [manualUrl, setManualUrl] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [title, setTitle] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   function open(next: Pending) {
     setPending(next);
-    setShown(next);
-    setError(null);
-    setNameError(null);
-    if (next === 'rename') setTitle(artifact.title);
+    if (next === 'rename') {
+      setTitle(artifact.title);
+      setNameError(null);
+    }
   }
 
+  // A 400 is the name's fault: the field says so and the dialog stays open. Anything else shows `FAILED` inside it.
   async function rename() {
-    if (busy) return;
-    setBusy(true);
     setNameError(null);
     try {
       onChanged(await workspaceApi.renameArtifact(artifact.artifactId, title.trim()));
-      setPending(null);
     } catch (e) {
       logRequestFailure(e, 'artifact-rename');
-      if (e instanceof HttpError && e.status === 400) setNameError(BAD_NAME);
-      else setError(FAILED);
-    } finally {
-      setBusy(false);
+      if (e instanceof HttpError && e.status === 400) {
+        setNameError(BAD_NAME);
+        return 'keep-open' as const;
+      }
+      throw e;
     }
   }
 
@@ -119,8 +115,6 @@ export function ArtifactOwnerMenu({
       onChanged(null);
     }
   }
-
-  const confirm = shown !== 'rename' ? CONFIRM[shown] : null;
 
   return (
     <>
@@ -154,51 +148,43 @@ export function ArtifactOwnerMenu({
         </MenuGroup>
       </Menu>
 
-      <Dialog
+      <FormDialog
         open={pending === 'rename'}
         onOpenChange={(isOpen) => {
-          if (!isOpen && !busy) setPending(null);
+          if (!isOpen) setPending(null);
         }}
+        size="sm"
+        title="Rename artifact"
+        description="Give it a name that’s easy to find later."
+        submitLabel="Save"
+        submitDisabled={title.trim() === ''}
+        onSubmit={rename}
+        errorMessage={() => FAILED}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Rename artifact</DialogTitle>
-            <DialogDescription>Give it a name that’s easy to find later.</DialogDescription>
-          </DialogHeader>
-          <Form id="artifact-rename" onSubmit={() => void rename()}>
-            <TextField
-              label="Name"
-              value={title}
-              maxLength={ARTIFACT_TITLE_MAX}
-              error={nameError ?? undefined}
-              onChange={(next) => {
-                setTitle(next);
-                setNameError(null);
-              }}
-            />
-          </Form>
-          {error !== null && <Notice tone="danger">{error}</Notice>}
-          <FormActions
-            form="artifact-rename"
-            submitLabel="Save"
-            busy={busy}
-            disabled={title.trim() === ''}
-            onCancel={() => setPending(null)}
-          />
-        </DialogContent>
-      </Dialog>
-      {confirm !== null && shown !== 'rename' && (
+        <TextField
+          label="Name"
+          value={title}
+          maxLength={ARTIFACT_TITLE_MAX}
+          error={nameError ?? undefined}
+          onChange={(next) => {
+            setTitle(next);
+            setNameError(null);
+          }}
+        />
+      </FormDialog>
+      {/* Mounted per opening: neither dialog animates shut, so a closing confirm has no copy to hold. */}
+      {pending !== null && pending !== 'rename' && (
         <ConfirmAction
-          open={pending === shown}
+          open
           onOpenChange={(isOpen) => {
             if (!isOpen) setPending(null);
           }}
-          title={confirm.title}
-          description={confirm.description}
-          confirmLabel={confirm.action}
-          tone={shown === 'delete' ? 'danger' : 'neutral'}
+          title={CONFIRM[pending].title}
+          description={CONFIRM[pending].description}
+          confirmLabel={CONFIRM[pending].action}
+          tone={pending === 'delete' ? 'danger' : 'neutral'}
           errorMessage={() => FAILED}
-          onConfirm={() => confirmAct(shown)}
+          onConfirm={() => confirmAct(pending)}
         />
       )}
       <ShareLinkDialog url={manualUrl} onClose={() => setManualUrl(null)} />

@@ -362,6 +362,78 @@ describe('ArtifactViewer', () => {
     expect(await screen.findByRole('heading', { name: 'Pipeline' })).toBeTruthy();
   });
 
+  it('Share link: opens with the link selected in a focused read-only field; Done closes', async () => {
+    const url = `${window.location.origin}/a/${'A'.repeat(32)}`;
+    api.setArtifactLink.mockResolvedValue('A'.repeat(32));
+    writeText.mockRejectedValueOnce(new DOMException('NotAllowedError'));
+    renderViewer();
+    await screen.findByTitle('Deal tracker');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Here’s the link' });
+    const field = within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Link' });
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field.readOnly).toBe(true);
+    // Selected whole, so one copy keystroke takes it.
+    expect([field.selectionStart, field.selectionEnd]).toEqual([0, url.length]);
+    // One way out that's a button: Done (Escape and the overlay still close it).
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Done']);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('Rename from More actions: Cancel returns focus to More actions', async () => {
+    renderViewer();
+    await screen.findByTitle('Deal tracker');
+    const more = screen.getByRole('button', { name: 'More actions' });
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Rename artifact' });
+    expect(within(dialog).getByRole('textbox', { name: 'Name' })).toHaveValue('Deal tracker');
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Cancel', 'Save']);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(more).toHaveFocus());
+    expect(api.renameArtifact).not.toHaveBeenCalled();
+  });
+
+  it('Rename: a 400 marks the name field invalid and focuses it, with no Notice', async () => {
+    api.renameArtifact.mockRejectedValueOnce(new WorkspaceApiError('/artifacts/art-1', 400));
+    renderViewer();
+    await screen.findByTitle('Deal tracker');
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Rename artifact' });
+    const input = within(dialog).getByRole('textbox', { name: 'Name' });
+    fireEvent.change(input, { target: { value: 'Bad name' } });
+    // A real click moves focus to Save first.
+    const save = within(dialog).getByRole('button', { name: 'Save' });
+    save.focus();
+    fireEvent.click(save);
+    await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'));
+    await waitFor(() => expect(input).toHaveFocus());
+    // The field's own error is the only thing said: no Notice above the footer.
+    expect(within(dialog).getAllByRole('alert')).toHaveLength(1);
+    expect(input).toHaveAccessibleDescription(expect.stringContaining('That name won’t work'));
+    expect(within(dialog).queryByText('That didn’t work, so nothing changed. Try again in a moment.')).toBeNull();
+  });
+
+  it('Rename: another failure shows "That didn’t work, so nothing changed." in the dialog', async () => {
+    api.renameArtifact.mockRejectedValueOnce(new WorkspaceApiError('/artifacts/art-1', 500));
+    renderViewer();
+    await screen.findByTitle('Deal tracker');
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Rename artifact' });
+    const input = within(dialog).getByRole('textbox', { name: 'Name' });
+    fireEvent.change(input, { target: { value: 'Pipeline' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'That didn’t work, so nothing changed. Try again in a moment.',
+    );
+    expect(input).not.toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('dialog', { name: 'Rename artifact' })).toBe(dialog);
+  });
+
   it('the viewer adds no window message listener', async () => {
     const spy = vi.spyOn(window, 'addEventListener');
     renderViewer();

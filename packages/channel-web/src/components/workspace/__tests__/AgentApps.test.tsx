@@ -233,6 +233,64 @@ describe('AgentApps', () => {
     expect(code).toHaveAccessibleDescription(line);
   });
 
+  it('the code is gone from the DOM as soon as Done is pressed', async () => {
+    const said = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => {}),
+    );
+    api.mintLinkCode.mockResolvedValue({ code: CODE, expiresAt: beforeNoon(-10 * 60_000) });
+    await renderApps(read({ links: [] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Link an app' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Link an app' });
+    expect(within(dialog).getByRole('textbox', { name: 'Link code' })).toHaveValue(CODE);
+    // Copy, and one way out that's a button: Done.
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent || b.getAttribute('aria-label'))).toEqual([
+      'Copy',
+      'Done',
+    ]);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    // In the same turn as the press: no exit animation holds it on screen.
+    expect(screen.queryByDisplayValue(CODE)).toBeNull();
+    expect(document.body.innerHTML).not.toContain(CODE);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // Never logged.
+    expect(JSON.stringify(said.map((spy) => spy.mock.calls))).not.toContain(CODE);
+  });
+
+  it('Copy still says copied or failed, and each opening starts fresh', async () => {
+    let refuse = false;
+    const writeText = vi.fn(async () => {
+      if (refuse) throw new Error('denied');
+    });
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    api.mintLinkCode.mockResolvedValue({ code: CODE, expiresAt: beforeNoon(-10 * 60_000) });
+    await renderApps(read({ links: [] }));
+    const line = "We couldn't copy it. Select the code and copy it yourself.";
+
+    fireEvent.click(screen.getByRole('button', { name: 'Link an app' }));
+    let dialog = await screen.findByRole('dialog', { name: 'Link an app' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Copy' }));
+    expect(await within(dialog).findByRole('button', { name: 'Copied' })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // A new code: Copy again, not Copied.
+    refuse = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Link an app' }));
+    dialog = await screen.findByRole('dialog', { name: 'Link an app' });
+    expect(within(dialog).getByRole('button', { name: 'Copy' })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Copy' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(line);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // And the refusal doesn't follow the next code.
+    fireEvent.click(screen.getByRole('button', { name: 'Link an app' }));
+    dialog = await screen.findByRole('dialog', { name: 'Link an app' });
+    expect(within(dialog).queryByText(line)).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Copy' })).toBeTruthy();
+  });
+
   it('a refused mint says so and opens no dialog', async () => {
     const { AgentAppsError } = await import('@/lib/agent-apps');
     api.mintLinkCode.mockRejectedValue(new AgentAppsError(403, 'forbidden'));
