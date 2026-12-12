@@ -1271,6 +1271,11 @@ test('components-popover--closed: Tab, Enter, Escape, Space and a click outside'
   await expect(button).toHaveAttribute('aria-expanded', 'true');
   await expect.poll(focusIsInDialog).toBe(true);
 
+  // Radix's dismissable layer starts listening for an outside pointerdown from a setTimeout(0) queued when the dialog
+  // mounts (so the click that opened it can't close it). On a loaded runner the click below could land before that
+  // timer ran and close nothing (main CI, 2026-12-12). The dialog's mount effects have run (focus is inside it), so a
+  // setTimeout(0) queued now runs after Radix's: once it resolves, the listener is there.
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
   // The page's far corner: nothing there but the page.
   const { width, height } = page.viewportSize()!;
   await page.mouse.click(width - 2, height - 2);
