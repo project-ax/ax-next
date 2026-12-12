@@ -684,13 +684,13 @@
   },
   "packages/channel-web/src/components/workspace/RepeatTaskBody.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-classname": {
       "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/workspace/SidebarChats.tsx": {
