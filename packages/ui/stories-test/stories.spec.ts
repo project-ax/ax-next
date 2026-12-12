@@ -1276,9 +1276,11 @@ test('components-popover--closed: Tab, Enter, Escape, Space and a click outside'
   await page.mouse.click(width - 2, height - 2);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(button).toHaveAttribute('aria-expanded', 'false');
-  // The click has already put focus on the page, and Radix would give it back to the trigger from a setTimeout(0) after
-  // the dialog unmounts: let that timer run before saying where focus is, or a refocus would land after the check.
-  await page.waitForTimeout(300);
+  // The click has already put focus on the page, and Radix would give it back to the trigger from a setTimeout(0). That
+  // timer is queued in the task that removed the dialog: the outside pointerdown commits through flushSync, and React
+  // runs a sync commit's effect cleanups before it returns. So a setTimeout(0) queued now runs after it, and any refocus
+  // has landed before focus is checked.
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
   await expect(button).not.toBeFocused();
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 });
@@ -1305,7 +1307,9 @@ test('components-popover--long-token: wraps at 390 and stays on screen at 320', 
 
   expect(await pageFits()).toBe(true);
   expect(await holdsItsText(button)).toBe(true);
-  expect((await button.boundingBox())!.height).toBeGreaterThan(40);
+  // One line or two sit on the 44px touch floor (two 18px meta lines and 4px of padding above and below are 44px), so
+  // only a trigger wrapped to three lines or more reaches 62px.
+  expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(62);
   await onScreen(390);
   expect(await holdsItsText(dialog)).toBe(true);
   expect(await holdsItsText(run)).toBe(true);
