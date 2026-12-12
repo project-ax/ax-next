@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { toast } from '@project-ax/ui';
 import { ModelsTab } from '../ModelsTab';
 import { SaveImpactDialog } from '../SaveImpactDialog';
@@ -87,17 +87,23 @@ async function ready() {
 }
 function catalogTab() { fireEvent.mouseDown(screen.getByRole('tab', { name: 'Catalog' })); }
 function enabledTab() { fireEvent.mouseDown(screen.getByRole('tab', { name: 'Enabled' })); }
-function removeSelectedModel(label: string) {
-  fireEvent.click(screen.getByRole('button', { name: `${label}` }));
-  fireEvent.click(screen.getByRole('button', { name: `Remove ${label}` }));
+/** Open a model row's actions menu and pick an item; resolves once the item's action has run (a tick after the menu closes). */
+async function pickModelAction(label: string, item: string) {
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  fireEvent.pointerDown(screen.getByRole('button', { name: `Actions for ${label}` }), { button: 0, ctrlKey: false });
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 }
+const rowOf = (label: string) => screen.getByRole('button', { name: `Actions for ${label}` }).closest('li')!;
+async function removeSelectedModel(label: string) { await pickModelAction(label, 'Remove model'); }
 const save = () => screen.getByRole('button', { name: 'Save' });
 
 describe('ModelsTab — loading', () => {
   it('shows both panes with the saved selection and Default', async () => {
     await ready();
     expect(screen.getByRole('heading', { name: 'Available to users (2)', hidden: true })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Claude Sonnet 4.6' }).closest('li')).toHaveTextContent('Default');
+    expect(rowOf('Claude Sonnet 4.6')).toHaveTextContent('Default');
     catalogTab();
     expect(screen.getByRole('checkbox', { name: /Kimi K3/ })).toBeChecked();
     catalogTab();
@@ -158,14 +164,12 @@ describe('ModelsTab — loading', () => {
 describe('ModelsTab — saving', () => {
   it('keeps a default change in the draft until Save, and Cancel restores the saved default', async () => {
     await ready();
-    fireEvent.click(screen.getByRole('button', { name: 'Kimi K3' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Make Kimi K3 the Default' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(screen.getByRole('button', { name: 'Kimi K3' }).closest('li')).toHaveTextContent('Default');
+    await pickModelAction('Kimi K3', 'Make default');
+    expect(rowOf('Kimi K3')).toHaveTextContent('Default');
     expect(save()).toBeEnabled();
     expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-    expect(screen.getByRole('button', { name: 'Claude Sonnet 4.6' }).closest('li')).toHaveTextContent('Default');
+    expect(rowOf('Claude Sonnet 4.6')).toHaveTextContent('Default');
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(0);
   });
@@ -185,8 +189,8 @@ describe('ModelsTab — saving', () => {
 
   it('Save is off when no model would be left', async () => {
     await ready();
-    removeSelectedModel('Claude Sonnet 4.6');
-    removeSelectedModel('Kimi K3');
+    await removeSelectedModel('Claude Sonnet 4.6');
+    await removeSelectedModel('Kimi K3');
     expect(save()).toBeDisabled();
   });
 
@@ -211,8 +215,8 @@ describe('ModelsTab — saving', () => {
     const gate = new Promise<void>((r) => { release = r; });
     handler = (c) => (c.method === 'PUT' ? gate.then(() => defaultHandler(c)) : defaultHandler(c));
     await ready();
-    removeSelectedModel('Kimi K3');
-    const origin = screen.getByRole('button', { name: 'Claude Sonnet 4.6' });
+    await removeSelectedModel('Kimi K3');
+    const origin = screen.getByRole('button', { name: 'Actions for Claude Sonnet 4.6' });
     origin.focus();
     const saveBtn = save();
     saveBtn.focus();
@@ -223,7 +227,7 @@ describe('ModelsTab — saving', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
     await new Promise((r) => setTimeout(r, 20));
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Claude Sonnet 4.6' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Actions for Claude Sonnet 4.6' }));
   });
 
   it('adding a model saves straight away (no agents to move), with the version it loaded', async () => {
@@ -243,7 +247,7 @@ describe('ModelsTab — saving', () => {
   it('removing a model nobody uses saves without a confirmation', async () => {
     impact = [];
     await ready();
-    removeSelectedModel('Kimi K3');
+    await removeSelectedModel('Kimi K3');
     fireEvent.click(save());
     await waitFor(() => expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(1));
     expect(callsTo('POST', '/admin/agents/models/impact')[0]!.body).toEqual({ remove: [KIMI] });
@@ -253,7 +257,7 @@ describe('ModelsTab — saving', () => {
   it('removing a model agents use asks first, names the count and the Default, and saves only on confirm', async () => {
     impact = [{ model: KIMI, agentCount: 3 }];
     await ready();
-    removeSelectedModel('Kimi K3');
+    await removeSelectedModel('Kimi K3');
     fireEvent.click(save());
     const dialog = await screen.findByRole('dialog', { name: 'Move 3 agents to Claude Sonnet 4.6?' });
     expect(within(dialog).getByText('Kimi K3: 3 agents')).toBeInTheDocument();
@@ -264,7 +268,7 @@ describe('ModelsTab — saving', () => {
   it("the impact confirm's Cancel closes it without saving", async () => {
     impact = [{ model: KIMI, agentCount: 3 }];
     await ready();
-    removeSelectedModel('Kimi K3');
+    await removeSelectedModel('Kimi K3');
     fireEvent.click(save());
     const dialog = await screen.findByRole('dialog', { name: 'Move 3 agents to Claude Sonnet 4.6?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -275,7 +279,7 @@ describe('ModelsTab — saving', () => {
   it('Save and move them saves once', async () => {
     impact = [{ model: KIMI, agentCount: 3 }];
     await ready();
-    removeSelectedModel('Kimi K3');
+    await removeSelectedModel('Kimi K3');
     fireEvent.click(save());
     fireEvent.click(await screen.findByRole('button', { name: 'Save and move them' }));
     await waitFor(() => expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(1));
@@ -287,7 +291,7 @@ describe('ModelsTab — saving', () => {
     impact = [{ model: KIMI, agentCount: 3 }];
     handler = (c) => (c.method === 'PUT' ? json(409, { error: 'stale-version' }) : defaultHandler(c));
     await ready();
-    removeSelectedModel('Kimi K3');
+    await removeSelectedModel('Kimi K3');
     fireEvent.click(save());
     fireEvent.click(await screen.findByRole('button', { name: 'Save and move them' }));
     expect(await screen.findByRole('button', { name: 'Reload and discard my changes' })).toBeInTheDocument();
@@ -297,7 +301,7 @@ describe('ModelsTab — saving', () => {
   it("uses the singular for one agent", async () => {
     impact = [{ model: KIMI, agentCount: 1 }];
     await ready();
-    removeSelectedModel('Kimi K3');
+    await removeSelectedModel('Kimi K3');
     fireEvent.click(save());
     expect(await screen.findByRole('dialog', { name: 'Move 1 agent to Claude Sonnet 4.6?' })).toBeInTheDocument();
   });
@@ -305,7 +309,7 @@ describe('ModelsTab — saving', () => {
   it("still confirms, honestly, when the agent count can't be fetched", async () => {
     handler = (c) => (c.path === '/admin/agents/models/impact' ? json(500, {}) : defaultHandler(c));
     await ready();
-    removeSelectedModel('Kimi K3');
+    await removeSelectedModel('Kimi K3');
     fireEvent.click(save());
     const dialog = await screen.findByRole('dialog', { name: 'Some agents may move to Claude Sonnet 4.6' });
     expect(within(dialog).getByText(/We couldn't check which agents use the models you removed\./)).toBeInTheDocument();
@@ -373,7 +377,7 @@ describe('ModelsTab — pending save', () => {
     handler = (c) => c.path === '/admin/agents/models/impact'
       ? new Promise<Response>((resolve) => { finish = resolve; }) : defaultHandler(c);
     await ready();
-    removeSelectedModel('Kimi K3');
+    await removeSelectedModel('Kimi K3');
     fireEvent.click(save());
     await waitFor(() => expect(callsTo('POST', '/admin/agents/models/impact')).toHaveLength(1));
     // Keeps its name while it works, and says it is busy.

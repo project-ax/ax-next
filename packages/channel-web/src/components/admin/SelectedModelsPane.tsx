@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { Button } from '@/components/ui/button';
-import { EmptyState, Heading, List, StatusBadge, Text } from '@project-ax/ui';
-import { SheetRow } from '../settings/SettingsLayout';
+import { MoreHorizontal } from 'lucide-react';
+import { EmptyState, Heading, IconButton, List, ListRow, Menu, MenuItem, StatusBadge, Text } from '@project-ax/ui';
 import type { CatalogProvider } from '@/lib/models-admin';
 import { selectedInfo, type Draft } from '@/lib/models-picker';
 import { DEFAULT_HELP, NEEDS_KEY, NONE_SELECTED_BODY, NONE_SELECTED_TITLE, NO_LONGER_LISTED } from '@/lib/models-copy';
@@ -46,19 +45,22 @@ export function SelectedModelsPane({ draft, providers, onSetDefault, onRemove }:
           const detail = [info.providerName, info.noLongerListed && NO_LONGER_LISTED, info.needsKey && NEEDS_KEY]
             .filter(Boolean).join(' · ');
           return (
-            <SheetRow key={ref} title={info.label} meta={detail} trailing={<StatusBadge tone={isDefault ? 'info' : 'neutral'}>{isDefault ? 'Default' : 'Enabled'}</StatusBadge>}>
-              <p className="break-all text-sm text-muted-foreground">{ref}</p>
-              <Text role="meta">{DEFAULT_HELP}</Text>
-              <Button type="button" variant="outline" disabled={isDefault}
-                aria-label={`Make ${info.label} the Default`} onClick={() => onSetDefault(ref)}>
-                {isDefault ? 'Default model' : 'Make default'}
-              </Button>
-              <Button type="button" variant="destructive" aria-label={`Remove ${info.label}`} onClick={() => remove(ref)}>
-                Remove model
-              </Button>
-            </SheetRow>
+            <ListRow
+              key={ref}
+              title={info.label}
+              meta={detail}
+              description={ref}
+              trailing={<>
+                <StatusBadge tone={isDefault ? 'info' : 'neutral'}>{isDefault ? 'Default' : 'Enabled'}</StatusBadge>
+                <Menu trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${info.label}`} intent="quiet" />}>
+                  {!isDefault && <MenuItem onSelect={() => onSetDefault(ref)}>Make default</MenuItem>}
+                  <MenuItem tone="danger" onSelect={() => remove(ref)}>Remove model</MenuItem>
+                </Menu>
+              </>}
+            />
           );
         })}</List>}
+        {draft.allowed.length > 0 && <Text role="meta">{DEFAULT_HELP}</Text>}
       </div>
     </section>
   );

@@ -54,9 +54,14 @@ import {
 } from '@/lib/admin';
 import { PROD_TOOL_CATALOG } from '@/lib/__tests__/agent-tool-catalog.fixture';
 
-function openAgentDetails(index = 0) {
-  const row = within(screen.getByRole('list', { name: 'Agents' })).getAllByRole('button')[index]!;
-  fireEvent.click(row);
+/** Open the nth agent's actions menu and pick an item; resolves once the item's action has run (it runs a tick after the menu closes). */
+async function chooseAgentAction(item: 'Edit' | 'Delete', index = 0) {
+  const trigger = within(screen.getByRole('list', { name: 'Agents' })).getAllByRole('button', { name: /^Actions for / })[index]!;
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 }
 
 const mockList = vi.mocked(listAdminAgents);
@@ -127,6 +132,24 @@ describe('AgentForm — styled delete confirm', () => {
     expect(mockList).toHaveBeenCalledTimes(2);
   });
 
+  it("each agent's actions menu has Edit and Delete; Delete asks \"Delete agent?\" with the data-loss copy, and once deleted, focus parks on New agent", async () => {
+    mockList.mockResolvedValue([AGENT, { ...AGENT, id: 'agent-2', displayName: 'Team Bot' }]);
+    render(<AgentForm isAdmin />);
+    await screen.findByText('Team Bot');
+    const trigger = screen.getByRole('button', { name: 'Actions for Research Bot' });
+    expect(screen.getByRole('button', { name: 'Actions for Team Bot' })).toBeInTheDocument();
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).toEqual(['Edit', 'Delete']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete agent?' });
+    expect(dialog).toHaveTextContent('Delete Research Bot? We will delete its conversations, the files in them, the files it saved and its routines along with it. This cannot be undone.');
+    mockList.mockResolvedValue([{ ...AGENT, id: 'agent-2', displayName: 'Team Bot' }]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete agent' }));
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('agent-1'));
+    await waitFor(() => expect(screen.queryByText('Research Bot')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New agent' })));
+  });
+
   it('does not use the OS confirm; clicking delete opens a styled dialog', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm');
     render(<AgentForm isAdmin />);
@@ -135,9 +158,7 @@ describe('AgentForm — styled delete confirm', () => {
       expect(screen.getByText('Research Bot')).toBeTruthy();
     });
 
-    openAgentDetails();
-
-    fireEvent.click(screen.getByRole('button', { name: 'delete' }));
+    await chooseAgentAction('Delete');
 
     await waitFor(() => {
       expect(screen.getByText('Delete agent?')).toBeTruthy();
@@ -157,8 +178,7 @@ describe('AgentForm — styled delete confirm', () => {
     await waitFor(() => {
       expect(screen.getByText('Research Bot')).toBeTruthy();
     });
-    openAgentDetails();
-    fireEvent.click(screen.getByRole('button', { name: 'delete' }));
+    await chooseAgentAction('Delete');
     await waitFor(() => {
       expect(screen.getByText('Delete agent?')).toBeTruthy();
     });
@@ -178,9 +198,7 @@ describe('AgentForm — styled delete confirm', () => {
       expect(screen.getByText('Research Bot')).toBeTruthy();
     });
 
-    openAgentDetails();
-
-    fireEvent.click(screen.getByRole('button', { name: 'delete' }));
+    await chooseAgentAction('Delete');
     await waitFor(() => {
       expect(screen.getByText('Delete agent?')).toBeTruthy();
     });
@@ -196,8 +214,7 @@ describe('AgentForm — styled delete confirm', () => {
     render(<AgentForm isAdmin />);
     await screen.findByText('Research Bot');
     mockList.mockResolvedValue([]);
-    openAgentDetails();
-    fireEvent.click(screen.getByRole('button', { name: 'delete' }));
+    await chooseAgentAction('Delete');
     fireEvent.click(await screen.findByRole('button', { name: 'Delete agent' }));
     await screen.findByText('No agents yet.');
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New agent' })));
@@ -209,9 +226,7 @@ describe('AgentForm — styled delete confirm', () => {
       expect(screen.getByText('Research Bot')).toBeTruthy();
     });
 
-    openAgentDetails();
-
-    fireEvent.click(screen.getByRole('button', { name: 'delete' }));
+    await chooseAgentAction('Delete');
     await waitFor(() => {
       expect(screen.getByText('Delete agent?')).toBeTruthy();
     });
@@ -249,8 +264,7 @@ describe('AgentForm — the page and its edit screen', () => {
   it('the edit screen keeps the page title: h1 Agents, h2 Edit {name}; Back returns to the list', async () => {
     render(<AgentForm isAdmin />);
     await screen.findByText('Research Bot');
-    openAgentDetails();
-    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await chooseAgentAction('Edit');
     await screen.findByRole('heading', { level: 2, name: 'Edit Research Bot' });
     expect(headingOutline()).toEqual(['h1: Agents', 'h2: Edit Research Bot']);
     expect(headingOutlineProblems()).toEqual([]);
@@ -320,9 +334,7 @@ describe('AgentForm — identity editor (TASK-142, TASK-989)', () => {
     render(<AgentForm isAdmin />);
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
 
-    openAgentDetails();
-
-    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await chooseAgentAction('Edit');
 
     await waitFor(() =>
       expect(getAgentIdentity).toHaveBeenCalledWith('agent-1'),
@@ -341,8 +353,7 @@ describe('AgentForm — identity editor (TASK-142, TASK-989)', () => {
     vi.mocked(getAgentIdentity).mockResolvedValue({ identity: 'I am Ada.', soul: 'Kind.' });
     const { container } = render(<AgentForm isAdmin />);
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
-    openAgentDetails();
-    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await chooseAgentAction('Edit');
     await waitFor(() =>
       expect((screen.getByLabelText('Identity') as HTMLTextAreaElement).value).toBe('I am Ada.'),
     );
@@ -363,8 +374,7 @@ describe('AgentForm — identity editor (TASK-142, TASK-989)', () => {
     vi.mocked(getAgentIdentity).mockReturnValue(new Promise(() => {}));
     render(<AgentForm isAdmin />);
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
-    openAgentDetails();
-    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await chooseAgentAction('Edit');
     expect(await screen.findByText('Loading the agent’s identity…')).toBeTruthy();
     expect((screen.getByLabelText('Identity') as HTMLTextAreaElement).disabled).toBe(true);
     expect((screen.getByLabelText('Soul') as HTMLTextAreaElement).disabled).toBe(true);
@@ -374,8 +384,7 @@ describe('AgentForm — identity editor (TASK-142, TASK-989)', () => {
     vi.mocked(getAgentIdentity).mockRejectedValue(new Error('get agent identity: 503'));
     render(<AgentForm isAdmin />);
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
-    openAgentDetails();
-    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await chooseAgentAction('Edit');
 
     expect(
       await screen.findByText(
@@ -397,8 +406,7 @@ describe('AgentForm — identity editor (TASK-142, TASK-989)', () => {
       .mockResolvedValueOnce({ identity: 'I am Ada.', soul: 'Kind.' });
     render(<AgentForm isAdmin />);
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
-    openAgentDetails();
-    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await chooseAgentAction('Edit');
     await screen.findByText('We couldn’t load this agent’s identity, so saving leaves it as it is.');
     expect((screen.getByLabelText('Identity') as HTMLTextAreaElement).disabled).toBe(true);
 
@@ -418,9 +426,7 @@ describe('AgentForm — identity editor (TASK-142, TASK-989)', () => {
     render(<AgentForm isAdmin />);
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
 
-    openAgentDetails();
-
-    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await chooseAgentAction('Edit');
     await waitFor(() =>
       expect((screen.getByLabelText('Soul') as HTMLTextAreaElement).value).toBe(
         'old soul',
@@ -461,9 +467,7 @@ describe('AgentForm — identity save decoupled from tools gate (TASK-147)', () 
     render(<AgentForm isAdmin />);
     await waitFor(() => expect(screen.getByText('Bare Bot')).toBeTruthy());
 
-    openAgentDetails();
-
-    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await chooseAgentAction('Edit');
     await waitFor(() =>
       expect((screen.getByLabelText('Soul') as HTMLTextAreaElement).value).toBe(
         'old soul',
@@ -543,9 +547,7 @@ describe('AgentForm — identity save decoupled from tools gate (TASK-147)', () 
     render(<AgentForm isAdmin />);
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
 
-    openAgentDetails();
-
-    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await chooseAgentAction('Edit');
     const bash = await screen.findByRole('checkbox', { name: 'Bash' });
     expect(bash).toBeChecked();
 
@@ -592,8 +594,7 @@ describe('AgentForm — tool picker (TASK-1214)', () => {
     mockList.mockResolvedValue([agent]);
     render(<AgentForm isAdmin />);
     await screen.findByText(agent.displayName);
-    openAgentDetails();
-    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await chooseAgentAction('Edit');
     await screen.findByRole('heading', { name: `Edit ${agent.displayName}` });
   }
 
@@ -913,8 +914,7 @@ describe('AgentForm — model policy (Default, moved notice, PATCH body)', () =>
     mockList.mockResolvedValue([{ ...AGENT, requestedModel: 'openrouter/moonshotai/kimi-k3' }]);
     render(<AgentForm isAdmin />);
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
-    openAgentDetails();
-    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await chooseAgentAction('Edit');
     await waitFor(() => expect(modelSelect().value).toBe('anthropic/claude-sonnet-4-6'));
 
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed Bot' } });
@@ -931,8 +931,7 @@ describe('AgentForm — model policy (Default, moved notice, PATCH body)', () =>
     mockList.mockResolvedValue([AGENT]);
     render(<AgentForm isAdmin />);
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
-    openAgentDetails();
-    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await chooseAgentAction('Edit');
     await waitFor(() => expect(modelSelect().value).toBe('anthropic/claude-sonnet-4-6'));
 
     fireEvent.change(modelSelect(), { target: { value: 'openrouter/moonshotai/kimi-k3' } });
@@ -947,8 +946,7 @@ describe('AgentForm — model policy (Default, moved notice, PATCH body)', () =>
     mockList.mockResolvedValue([{ ...AGENT, requestedModel: 'openrouter/moonshotai/kimi-k3' }]);
     render(<AgentForm isAdmin />);
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
-    openAgentDetails();
-    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await chooseAgentAction('Edit');
     expect(
       await screen.findByText(
         'Your admin changed the available models, so this agent is using Claude Sonnet 4.6 now. Pick a different model to change it.',
@@ -961,8 +959,7 @@ describe('AgentForm — model policy (Default, moved notice, PATCH body)', () =>
     mockList.mockResolvedValue([AGENT]);
     render(<AgentForm isAdmin />);
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
-    openAgentDetails();
-    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await chooseAgentAction('Edit');
     await waitFor(() => expect(modelSelect().value).toBe('anthropic/claude-sonnet-4-6'));
     expect(screen.queryByText(/Your admin changed the available models/)).toBeNull();
   });
@@ -976,8 +973,7 @@ it('opens resolved agent details so a stored removed model is shown as the Defau
   vi.mocked(getAdminAgent).mockResolvedValue({ ...AGENT, requestedModel: 'openrouter/removed' });
   render(<AgentForm isAdmin />);
   await screen.findByText('Research Bot');
-  openAgentDetails();
-  fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+  await chooseAgentAction('Edit');
   expect(await screen.findByText(/Your admin changed the available models/)).toBeInTheDocument();
   expect(getAdminAgent).toHaveBeenCalledWith(AGENT.id);
   await waitFor(() => expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe(AGENT.model));
@@ -989,10 +985,8 @@ it('keeps a delayed Edit read from replacing a new agent draft', async () => {
   vi.mocked(getAdminAgent).mockImplementation(() => new Promise((resolve) => { release = resolve; }));
   render(<AgentForm isAdmin />);
   await screen.findByText('Research Bot');
-  openAgentDetails();
-  fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+  await chooseAgentAction('Edit');
   await waitFor(() => expect(getAdminAgent).toHaveBeenCalled());
-  if (screen.queryByRole('dialog')) fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   fireEvent.click(screen.getByRole('button', { name: 'New agent' }));
   const name = screen.getByLabelText('Name');
   fireEvent.change(name, { target: { value: 'New draft' } });
@@ -1012,11 +1006,8 @@ it('keeps a delayed first Edit from replacing a newer Edit', async () => {
   }));
   render(<AgentForm isAdmin />);
   await screen.findByText('Other Bot');
-  openAgentDetails(0);
-  fireEvent.click(screen.getByRole('button', { name: 'edit' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-  openAgentDetails(1);
-  fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+  await chooseAgentAction('Edit', 0);
+  await chooseAgentAction('Edit', 1);
   second(other);
   await screen.findByRole('heading', { name: 'Edit Other Bot' });
   first(AGENT);
@@ -1081,8 +1072,7 @@ describe('AgentForm — no per-agent connector assignment (TASK-799)', () => {
   ])('editing agent #%i (%s), which has connectors, shows no picker and no sign-in', async (idx, name) => {
     render(<AgentForm isAdmin />);
     await screen.findByText(name);
-    openAgentDetails(idx);
-    fireEvent.click(screen.getByRole('button', { name: 'edit' }));
+    await chooseAgentAction('Edit', idx);
     await screen.findByRole('heading', { name: `Edit ${name}` });
     await waitFor(() => expect((screen.getByLabelText('Model') as HTMLSelectElement).value).not.toBe(''));
     expectNoConnectorAssignment();

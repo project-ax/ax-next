@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { CatalogProvider } from '@/lib/models-admin';
 import { filterProviders, removeModel, setDefault, toggleModel, addModels, type Draft } from '@/lib/models-picker';
 import { ModelCatalogPane } from '../ModelCatalogPane';
@@ -48,13 +48,15 @@ function Harness(props: { providers?: CatalogProvider[]; initial?: Draft; onOpen
   );
 }
 
-function openDetails(label: string) {
-  fireEvent.click(screen.getByRole('button', { name: `${label}` }));
+/** Open a model row's actions menu and pick an item; resolves once the item's action has run (a tick after the menu closes). */
+async function pickModelAction(label: string, item: string) {
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  fireEvent.pointerDown(screen.getByRole('button', { name: `Actions for ${label}` }), { button: 0, ctrlKey: false });
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 }
-function removeSelectedModel(label: string) {
-  openDetails(label);
-  fireEvent.click(screen.getByRole('button', { name: `Remove ${label}` }));
-}
+const rowOf = (label: string) => screen.getByRole('button', { name: `Actions for ${label}` }).closest('li')!;
 
 describe('ModelCatalogPane', () => {
   it('lists every model grouped by provider, with a live count', () => {
@@ -114,7 +116,7 @@ describe('ModelCatalogPane', () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('checkbox', { name: /Kimi K3/ }));
     expect(screen.getByRole('heading', { name: 'Available to users (2)' })).toHaveClass('ax-sr-only');
-    expect(screen.getByRole('button', { name: 'Kimi K3' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Actions for Kimi K3' })).toBeInTheDocument();
   });
 
   it('offers "Select all N shown" only while searching, and it selects every match', () => {
@@ -123,8 +125,8 @@ describe('ModelCatalogPane', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), { target: { value: 'openrouter' } });
     fireEvent.click(screen.getByRole('button', { name: 'Select all 2 shown' }));
     expect(screen.getByRole('heading', { name: 'Available to users (3)' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Kimi K3' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'xAI: Grok 4.6' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Actions for Kimi K3' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Actions for xAI: Grok 4.6' })).toBeInTheDocument();
   });
 
   it('opens a matching provider group while searching even if the admin collapsed it, and closes it again when the search is cleared', () => {
@@ -168,20 +170,22 @@ describe('ModelCatalogPane', () => {
 });
 
 describe('SelectedModelsPane', () => {
-  it('opens model actions on demand and restores the row without changing the selection', async () => {
+  it('each row shows its ref under its name', () => {
     render(<Harness initial={{ allowed: [SONNET, KIMI], default: SONNET }} />);
-    expect(screen.queryByRole('button', { name: 'Remove Kimi K3' })).toBeNull();
-    const row = screen.getByRole('button', { name: 'Kimi K3' });
-    row.focus();
-    openDetails('Kimi K3');
-    const dialog = screen.getByRole('dialog', { name: 'Kimi K3' });
-    expect(within(dialog).getByText(KIMI)).toBeVisible();
-    expect(within(dialog).getByText(/The Default is what new agents start with/)).toBeVisible();
-    fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => expect(row).toHaveFocus());
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Claude Sonnet 4.6' }).closest('li')).toHaveTextContent('Default');
-    expect(row.closest('li')).toHaveTextContent('Enabled');
+    expect(rowOf('Kimi K3')).toHaveTextContent(KIMI);
+    expect(rowOf('Claude Sonnet 4.6')).toHaveTextContent(SONNET);
+    // The ref is a text node: a menu opens on demand and the selection is unchanged.
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(rowOf('Kimi K3')).toHaveTextContent('Enabled');
+  });
+
+  it('the default-model help shows once, under the list', () => {
+    render(<Harness initial={{ allowed: [SONNET, KIMI], default: SONNET }} />);
+    const help = screen.getAllByText(/The Default is what new agents start with/);
+    expect(help).toHaveLength(1);
+    const list = screen.getByRole('list', { name: 'Available to users' });
+    expect(list).not.toContainElement(help[0]!);
+    expect(list.compareDocumentPosition(help[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('explains the Default and shows the empty state when nothing is selected', () => {
@@ -189,37 +193,43 @@ describe('SelectedModelsPane', () => {
     expect(screen.getByRole('heading', { name: 'Available to users (0)' })).toBeInTheDocument();
     expect(screen.getByText('No models yet')).toBeInTheDocument();
     expect(screen.getByText('Pick at least one model in Catalog so people can create agents.')).toBeInTheDocument();
+    expect(screen.queryByText(/The Default is what new agents start with/)).toBeNull();
   });
 
-  it('marks the Default and lets the admin move it', () => {
+  it('"Make default" is in each menu except the default row\'s, and it moves the Default', async () => {
     render(<Harness initial={{ allowed: [SONNET, KIMI], default: SONNET }} />);
-    expect(screen.getByRole('button', { name: 'Claude Sonnet 4.6' }).closest('li')).toHaveTextContent('Default');
-    expect(screen.getByText('Default')).toBeInTheDocument();
-    openDetails('Kimi K3');
-    fireEvent.click(screen.getByRole('button', { name: 'Make Kimi K3 the Default' }));
-    expect(screen.getByRole('button', { name: 'Make Kimi K3 the Default' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(screen.getByRole('button', { name: 'Kimi K3' }).closest('li')).toHaveTextContent('Default');
+    expect(rowOf('Claude Sonnet 4.6')).toHaveTextContent('Default');
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Actions for Claude Sonnet 4.6' }), { button: 0, ctrlKey: false });
+    expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).toEqual(['Remove model']);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Actions for Kimi K3' }), { button: 0, ctrlKey: false });
+    expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).toEqual(['Make default', 'Remove model']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Make default' }));
+    await waitFor(() => expect(rowOf('Kimi K3')).toHaveTextContent('Default'));
+    expect(rowOf('Claude Sonnet 4.6')).toHaveTextContent('Enabled');
   });
 
-  it('removing the Default promotes the first remaining model, visibly', () => {
+  it('removing the Default promotes the first remaining model, visibly', async () => {
     render(<Harness initial={{ allowed: [SONNET, KIMI], default: SONNET }} />);
-    removeSelectedModel('Claude Sonnet 4.6');
-    expect(screen.getByRole('button', { name: 'Kimi K3' }).closest('li')).toHaveTextContent('Default');
+    await pickModelAction('Claude Sonnet 4.6', 'Remove model');
+    expect(rowOf('Kimi K3')).toHaveTextContent('Default');
   });
 
   it('shows when a model is no longer listed or its provider has no key', () => {
     const providers = PROVIDERS.map((p) => (p.id === 'anthropic' ? { ...p, status: 'no-key' as const, models: [] } : p));
     render(<Harness providers={providers} initial={{ allowed: [SONNET, 'openrouter/gone/model'], default: SONNET }} />);
-    expect(screen.getByRole('button', { name: SONNET }).closest('li')).toHaveTextContent('Needs an API key');
-    expect(screen.getByRole('button', { name: 'openrouter/gone/model' }).closest('li')).toHaveTextContent('No longer listed');
+    expect(rowOf(SONNET)).toHaveTextContent('Needs an API key');
+    expect(rowOf('openrouter/gone/model')).toHaveTextContent('No longer listed');
   });
 
-  it('moves focus to the next row after a remove, and to the list when none remain', async () => {
+  it('"Remove model" removes it and focus lands on the next row\'s actions', async () => {
     render(<Harness initial={{ allowed: [SONNET, KIMI], default: SONNET }} />);
-    removeSelectedModel('Claude Sonnet 4.6');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Kimi K3' })).toHaveFocus());
-    removeSelectedModel('Kimi K3');
+    await pickModelAction('Claude Sonnet 4.6', 'Remove model');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Actions for Kimi K3' })).toHaveFocus());
+    await pickModelAction('Kimi K3', 'Remove model');
     expect(screen.getByText('No models yet')).toBeInTheDocument();
     await waitFor(() => expect(document.activeElement).not.toBe(document.body));
   });

@@ -49,7 +49,8 @@
  * only (invariant #6).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, List, ListPage, Notice, Section, Stack, Text, Timestamp } from '@project-ax/ui';
+import { MoreHorizontal } from 'lucide-react';
+import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuItem, Notice, Section, Stack, Text, Timestamp } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   listConnectors,
@@ -71,7 +72,6 @@ import { ConnectorEditDialog, type NewConnectorKind } from './ConnectorEditDialo
 import { NewConnectorChooser } from './NewConnectorChooser';
 import { ConnectorDirectory } from './ConnectorDirectory';
 import { RoleCard } from '@/components/admin/RoleCard';
-import { SheetRow } from './SettingsLayout';
 import { useAdminPage } from '@/components/admin/admin-page';
 import { Button } from '@/components/ui/button';
 
@@ -270,25 +270,19 @@ export function ConnectorsTab() {
     // row without the flag is the admin's to edit, as it always was here.
     const canEdit = c.canEdit ?? true;
     return (
-      <SheetRow key={c.id} title={c.name} meta={needsCaption(c.keyMode)}>
-          <Text role="meta">People sign in from each agent’s Connectors tab.</Text>
-          <Stack gap="md">
-            {canEdit && (
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <Button variant="outline" size="sm" onClick={() => setEditing(c)}>
-                  Edit
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setPendingDelete(c)}
-                >
-                  Delete
-                </Button>
-              </div>
-            )}
-          </Stack>
-      </SheetRow>
+      <ListRow
+        key={c.id}
+        title={c.name}
+        meta={needsCaption(c.keyMode)}
+        {...(canEdit ? {
+          trailing: (
+            <Menu trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${c.name}`} intent="quiet" />}>
+              <MenuItem onSelect={() => setEditing(c)}>Edit</MenuItem>
+              <MenuItem tone="danger" onSelect={() => setPendingDelete(c)}>Delete</MenuItem>
+            </Menu>
+          ),
+        } : {})}
+      />
     );
   };
 
@@ -411,9 +405,12 @@ export function ConnectorsTab() {
           )}
 
           {connectors !== null && list.length > 0 && (
-            <List label="Connectors">
-              {list.map((c) => renderTile(c))}
-            </List>
+            <Stack gap="sm">
+              <Text role="meta">People sign in from each agent’s Connectors tab.</Text>
+              <List label="Connectors">
+                {list.map((c) => renderTile(c))}
+              </List>
+            </Stack>
           )}
         </>
       )}

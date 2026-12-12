@@ -59,14 +59,6 @@
       "count": 6
     }
   },
-  "packages/channel-web/src/components/admin/AgentForm.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/admin/AgentToolPicker.tsx": {
     "ax-ui/no-classname": {
       "count": 1
@@ -131,10 +123,10 @@
   },
   "packages/channel-web/src/components/admin/SelectedModelsPane.tsx": {
     "ax-ui/no-classname": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/admin/SlackBotRequests.tsx": {
@@ -162,11 +154,8 @@
     }
   },
   "packages/channel-web/src/components/admin/UsageTab.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 3
     }
   },
   "packages/channel-web/src/components/credentials/ConnectorAccessNotice.tsx": {
@@ -286,10 +275,10 @@
   },
   "packages/channel-web/src/components/settings/ConnectorsTab.tsx": {
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 4
+      "count": 3
     }
   },
   "packages/channel-web/src/components/settings/DirectoryListingRow.tsx": {
