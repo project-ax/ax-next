@@ -11,6 +11,7 @@ import { ConnectorEditDialog } from '../ConnectorEditDialog';
 import type { Connector, ConnectorPrefill } from '@/lib/connectors';
 import { prefillFromDirectoryEntry } from '@/lib/connector-directory';
 import { directoryEntry } from '@/lib/__tests__/directory-fixtures';
+import { expectDocumentOrder } from '@/test-utils/document-order';
 
 const fixture: Connector = {
   id: 'linear',
@@ -205,6 +206,38 @@ const withoutClientId = () => {
 // The address-change warning is a warning Notice (role="status"): found by its words.
 const addressWarning = (): HTMLElement | null =>
   screen.queryAllByRole('status').find((el) => /^Changing (where this connector points|the address)/.test(el.textContent ?? '')) ?? null;
+
+/**
+ * The open dialog a popover trigger controls: the one its `aria-controls` names.
+ *
+ * Not `findByRole('dialog')`: a tool's description opens inside the connector editor, itself a dialog, so two are open
+ * at once, and the editor is still there after the popover closes. The trigger's own `aria-controls` says which dialog
+ * is its, on the shadcn popover and the package's alike, named or not.
+ */
+async function dialogOpenedBy(trigger: HTMLElement): Promise<HTMLElement> {
+  return waitFor(() => {
+    const id = trigger.getAttribute('aria-controls');
+    const dialog = screen.getAllByRole('dialog').find((d) => id !== null && d.id === id);
+    if (!dialog) throw new Error(`no open dialog is the one this trigger controls (aria-controls=${String(id)})`);
+    return dialog;
+  });
+}
+
+/**
+ * `tag[attr]` for every attribute on `root` or under it whose value contains `needle`.
+ *
+ * A connector's words belong in text nodes. In an attribute they become a name a screen reader speaks, or a tooltip, in
+ * our voice — so a pin wants this empty.
+ */
+function attributesHolding(root: Element, needle: string): string[] {
+  const found: string[] = [];
+  for (const el of [root, ...Array.from(root.querySelectorAll('*'))]) {
+    for (const attr of Array.from(el.attributes)) {
+      if (attr.value.includes(needle)) found.push(`${el.tagName.toLowerCase()}[${attr.name}]`);
+    }
+  }
+  return found;
+}
 
 describe('remote connector editor', () => {
   it('opens invalid header fields and associates their errors for assistive technology', async () => {
@@ -1569,6 +1602,26 @@ describe('tool permissions (TASK-737)', () => {
     ).toBeVisible();
     expect(screen.getByText(/Those are their words, not ours/)).toBeVisible();
     expect(document.querySelector('img[src="x"]')).toBeNull();
+    expect(attributesHolding(document.body, 'onerror')).toEqual([]);
+  });
+
+  it('the description trigger comes before its verdict toggle, and Escape puts focus back', async () => {
+    serve(inventory());
+    await openEditor();
+    const trigger = await screen.findByRole('button', { name: 'What Linear says Search issues does' });
+    const row = trigger.closest('li')!;
+    // Tab order is document order: what the tool says it does, then the choice it informs.
+    expectDocumentOrder([trigger, within(row).getByRole('group', { name: 'Permission for Search issues' })]);
+
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await dialogOpenedBy(trigger);
+    expect(within(dialog).getByText('Finds issues.')).toBeInTheDocument();
+    expect(within(dialog).getByText(/Those are their words, not ours/)).toBeInTheDocument();
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(dialog).not.toBeInTheDocument();
   });
 
   it('never uses jargon in the section copy', async () => {
