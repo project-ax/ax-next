@@ -312,6 +312,48 @@ describe('AgentSettings — "See everything it can do"', () => {
     expect(document.querySelector('img')).toBeNull();
   });
 
+  it('their description opens a dialog named by its trigger', async () => {
+    railMock.mockResolvedValue(
+      rail({
+        permissions: {
+          status: 'ok',
+          incomplete: false,
+          unrestrictedTools: false,
+          rows: [mcpRow()],
+        },
+      }),
+    );
+    renderConnectorsSettings();
+    await openPermissions();
+
+    const trigger = await screen.findByRole('button', { name: 'What linear says it does' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    expect(await screen.findByRole('dialog', { name: 'What linear says it does' })).toBe(await dialogOpenedBy(trigger));
+  });
+
+  it('on a row that runs on its own, their description vouches for that, not for asking first', async () => {
+    railMock.mockResolvedValue(
+      rail({
+        permissions: {
+          status: 'ok',
+          incomplete: false,
+          unrestrictedTools: false,
+          rows: [mcpRow({ verdict: 'allow' })],
+        },
+      }),
+    );
+    renderConnectorsSettings();
+    await openPermissions();
+
+    const trigger = await screen.findByRole('button', { name: 'What linear says it does' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await dialogOpenedBy(trigger);
+    expect(within(dialog).getByText(/whether it can run on its own\./)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/ask you first/)).toBeNull();
+  });
+
   it('renders an unmapped capability explicitly rather than omitting it (H4)', async () => {
     railMock.mockResolvedValue(
       rail({
@@ -607,6 +649,26 @@ describe('AgentSettings — "See everything it can do"', () => {
       await waitFor(() => expect(trigger).toHaveFocus());
       expect(dialog).not.toBeInTheDocument();
       expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('an effect badge opens a dialog named like its trigger', async () => {
+      railMock.mockResolvedValue(
+        rail({
+          permissions: {
+            status: 'ok',
+            incomplete: false,
+            unrestrictedTools: false,
+            rows: [describedRow({ verdict: 'allow', effect: ['spends'] })],
+          },
+        }),
+      );
+      renderConnectorsSettings();
+      await openPermissions();
+
+      const trigger = await screen.findByRole('button', { name: /Details\.$/ });
+      trigger.focus();
+      fireEvent.click(trigger);
+      expect(await screen.findByRole('dialog', { name: /^Costs money.*Details\.$/ })).toBe(await dialogOpenedBy(trigger));
     });
 
     it('never renders the same visible string for the two effects', async () => {

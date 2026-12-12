@@ -15,7 +15,7 @@
  * description is clamped, and it sits behind a popover that says whose words
  * they are.
  */
-import { Ban, Check, Hand, Info, type LucideIcon } from 'lucide-react';
+import { Ban, Check, Hand, type LucideIcon } from 'lucide-react';
 import {
   clampDescription,
   groupTools,
@@ -26,9 +26,8 @@ import {
 } from '@/lib/connector-tool-permissions';
 import type { ToolPermissionsState } from '@/lib/use-tool-permissions';
 import { cn } from '@/lib/utils';
-import { AsyncState, Fieldset, InsetBlock, List, ListRow, Notice, StatusBadge, Text } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { AsyncState, Fieldset, List, ListRow, Notice, StatusBadge, Text } from '@project-ax/ui';
+import { TheirDescription } from '@/components/workspace/bits';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 
 /** Shared with the rail's connector details view (TASK-742): one look for the three choices. */
@@ -60,45 +59,6 @@ function displayTitle(tool: InventoryTool): string {
   return tool.title.trim() || tool.name.trim() || tool.toolKey;
 }
 
-function TheirDescription({
-  connectorName,
-  title,
-  description,
-}: {
-  connectorName: string;
-  title: string;
-  description: string;
-}) {
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="size-8 shrink-0 text-muted-foreground"
-          aria-label={`What ${connectorName} says ${title} does`}
-        >
-          <Info />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-72">
-        <p className="text-xs font-medium text-muted-foreground">
-          What {connectorName} says it does
-        </p>
-        <InsetBlock>
-          <blockquote className="m-0 whitespace-pre-line break-words text-sm italic text-muted-foreground">
-            {clampDescription(description)}
-          </blockquote>
-        </InsetBlock>
-        <p className="mt-2.5 text-xs text-muted-foreground">
-          Those are their words, not ours. We haven’t checked them.
-        </p>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 function ToolRow({
   tool,
   verdict,
@@ -121,9 +81,9 @@ function ToolRow({
       trailing={<>
         {tool.description.trim() && (
           <TheirDescription
-            connectorName={connectorName}
-            title={title}
-            description={tool.description}
+            who={connectorName}
+            tool={title}
+            description={clampDescription(tool.description)}
           />
         )}
         <ToggleGroup

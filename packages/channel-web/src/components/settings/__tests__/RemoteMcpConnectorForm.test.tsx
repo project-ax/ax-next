@@ -74,6 +74,7 @@ let toolPermsPut: () => Response;
 let writeResponse: (() => Response | Promise<Response>) | null;
 const initialCapabilities = structuredClone(fixture.capabilities);
 beforeEach(() => {
+  fixture.name = 'Linear';
   fixture.keyMode = 'personal';
   fixture.capabilities = structuredClone(initialCapabilities);
   writes = [];
@@ -1627,6 +1628,67 @@ describe('tool permissions (TASK-737)', () => {
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(dialog).not.toBeInTheDocument();
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  /** Open the description popover of the tool titled `title`, from its trigger, and return both. */
+  async function openDescription(name: string, title: string): Promise<{ trigger: HTMLElement; dialog: HTMLElement }> {
+    const trigger = await screen.findByRole('button', { name: `What ${name} says ${title} does` });
+    trigger.focus();
+    fireEvent.click(trigger);
+    return { trigger, dialog: await dialogOpenedBy(trigger) };
+  }
+
+  it.each([
+    ['plain', 'Linear', 'Search issues'],
+    ['hostile', '<img src=x onerror=alert(1)> Linear', '[x](javascript:alert(1)) **b**'],
+  ])('the description trigger holds no connector or tool name in an attribute (%s)', async (_case, name, title) => {
+    fixture.name = name;
+    const body = inventory();
+    body.tools[0] = { ...body.tools[0], title };
+    serve(body);
+    await openEditor();
+
+    const { trigger, dialog } = await openDescription(name, title);
+    // Both names are the trigger's words, so a screen reader still hears them, but no attribute holds either.
+    expect(attributesHolding(trigger, name)).toEqual([]);
+    expect(attributesHolding(trigger, title)).toEqual([]);
+    // On the page, word for word. Without this, a dialog that drew nothing would pass the checks below.
+    expect(within(dialog).getByText(`${name} describes this tool as:`)).toBeInTheDocument();
+    expect(attributesHolding(dialog, name)).toEqual([]);
+    expect(attributesHolding(dialog, title)).toEqual([]);
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+  });
+
+  it('its popover is a dialog named by its trigger', async () => {
+    serve(inventory());
+    await openEditor();
+    const { dialog } = await openDescription('Linear', 'Search issues');
+    expect(await screen.findByRole('dialog', { name: 'What Linear says Search issues does' })).toBe(dialog);
+  });
+
+  it('its popover says whose words they are, as the rail’s does, and vouches for nothing', async () => {
+    serve(inventory());
+    await openEditor();
+    const { dialog } = await openDescription('Linear', 'Search issues');
+    expectDocumentOrder([
+      within(dialog).getByText('Linear describes this tool as:'),
+      within(dialog).getByText('This description was written by Linear, not by us, and we have not checked it.'),
+      within(dialog).getByText('Finds issues.'),
+      // Exactly this: the rail's line about what we can vouch for is about an agent's rules, not this form's.
+      within(dialog).getByText("Those are their words, not ours. We haven't checked them."),
+    ]);
+    expect(within(dialog).getByText(/This description was written by Linear/)).toHaveClass('ax-sr-only');
+  });
+
+  it('a description keeps its line breaks', async () => {
+    const body = inventory();
+    body.tools[0] = { ...body.tools[0], description: 'Finds issues.\nAlso lists them.' };
+    serve(body);
+    await openEditor();
+    const { dialog } = await openDescription('Linear', 'Search issues');
+    const words = within(dialog).getByText('Finds issues. Also lists them.');
+    expect(words.textContent).toBe('Finds issues.\nAlso lists them.');
+    expect(words).toHaveClass('ax-whitespace-pre-wrap');
   });
 
   it('never uses jargon in the section copy', async () => {

@@ -326,10 +326,10 @@
   },
   "packages/channel-web/src/components/settings/ConnectorToolPermissions.tsx": {
     "ax-ui/no-classname": {
-      "count": 9
+      "count": 6
     },
     "ax-ui/no-raw-elements": {
-      "count": 7
+      "count": 5
     }
   },
   "packages/channel-web/src/components/settings/ConnectorsTab.tsx": {
@@ -839,13 +839,13 @@
   },
   "packages/channel-web/src/components/workspace/bits.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 14
+      "count": 9
     },
     "ax-ui/no-classname": {
-      "count": 18
+      "count": 11
     },
     "ax-ui/no-raw-elements": {
-      "count": 20
+      "count": 18
     }
   },
   "packages/channel-web/src/components/workspace/task-bits.tsx": {
