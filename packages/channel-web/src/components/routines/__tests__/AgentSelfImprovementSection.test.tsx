@@ -257,3 +257,86 @@ describe('AgentSelfImprovementSection list', () => {
     await waitFor(() => expect(sw).toBeChecked());
   });
 });
+
+describe('routine switches show busy while their change is out', () => {
+  it('self-improvement (the agent page and the list row): the switch keeps focus and is busy while its change is out', async () => {
+    listAgentDefaults.mockResolvedValue([
+      { defaultRoutineId: 'skill-reflection', name: 'skill-reflection', enabled: true },
+    ]);
+    for (const mode of ['page', 'list'] as const) {
+      vi.mocked(setAgentDefaultEnabled).mockReset();
+      agentStoreActions.resetForTest();
+      seedAgents([{ id: 'a1', name: 'Research Bot' }]);
+      let finish!: () => void;
+      setAgentDefaultEnabled.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }) as never);
+      const view = render(mode === 'page'
+        ? <AgentSelfImprovementSection agentId="a1" agentName="Research Bot" />
+        : <AgentSelfImprovementSection />);
+      const sw = await screen.findByRole('switch', { name: 'Skill self-improvement for Research Bot' });
+      await waitFor(() => expect(sw).toBeChecked());
+      sw.focus();
+      fireEvent.click(sw);
+      await waitFor(() => expect(sw).toHaveAttribute('aria-disabled', 'true'));
+      expect(document.activeElement).toBe(sw);
+      fireEvent.click(sw);
+      expect(setAgentDefaultEnabled).toHaveBeenCalledTimes(1);
+      finish();
+      await waitFor(() => expect(sw).not.toHaveAttribute('aria-disabled', 'true'));
+      view.unmount();
+    }
+  });
+
+  it('self-improvement: after a rejected change the switch is no longer busy and the error shows', async () => {
+    listAgentDefaults.mockResolvedValue([
+      { defaultRoutineId: 'skill-reflection', name: 'skill-reflection', enabled: true },
+    ]);
+    seedAgents([{ id: 'a1', name: 'Research Bot' }]);
+    let fail!: (e: Error) => void;
+    setAgentDefaultEnabled.mockReturnValueOnce(new Promise<void>((_r, reject) => { fail = reject; }) as never);
+    render(<AgentSelfImprovementSection agentId="a1" agentName="Research Bot" />);
+    const sw = await screen.findByRole('switch', { name: 'Skill self-improvement for Research Bot' });
+    await waitFor(() => expect(sw).toBeChecked());
+    fireEvent.click(sw);
+    await waitFor(() => expect(sw).toHaveAttribute('aria-disabled', 'true'));
+    fail(new Error('nope'));
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save: nope");
+    expect(sw).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('default routines: the switch whose change is out is busy, and the others are disabled', async () => {
+    listAgentDefaults.mockResolvedValue([
+      { defaultRoutineId: 'heartbeat', name: 'Heartbeat', enabled: true },
+      { defaultRoutineId: 'digest', name: 'Digest', enabled: true },
+    ]);
+    let finish!: () => void;
+    setAgentDefaultEnabled.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }) as never);
+    render(<AgentDefaultControls agentId="a1" />);
+    const heartbeat = await screen.findByRole('switch', { name: 'Heartbeat' });
+    const digest = screen.getByRole('switch', { name: 'Digest' });
+    heartbeat.focus();
+    fireEvent.click(heartbeat);
+    await waitFor(() => expect(heartbeat).toHaveAttribute('aria-disabled', 'true'));
+    expect(document.activeElement).toBe(heartbeat);
+    expect(heartbeat).not.toBeDisabled();
+    expect(digest).toBeDisabled();
+    fireEvent.click(heartbeat);
+    expect(setAgentDefaultEnabled).toHaveBeenCalledTimes(1);
+    finish();
+    await waitFor(() => expect(heartbeat).not.toHaveAttribute('aria-disabled', 'true'));
+    expect(digest).not.toBeDisabled();
+  });
+
+  it('default routines: after a rejected change the switch is no longer busy and the error shows', async () => {
+    listAgentDefaults.mockResolvedValue([{ defaultRoutineId: 'heartbeat', name: 'Heartbeat', enabled: true }]);
+    let fail!: (e: Error) => void;
+    setAgentDefaultEnabled.mockReturnValueOnce(new Promise<void>((_r, reject) => { fail = reject; }) as never);
+    render(<AgentDefaultControls agentId="a1" />);
+    const sw = await screen.findByRole('switch', { name: 'Heartbeat' });
+    fireEvent.click(sw);
+    await waitFor(() => expect(sw).toHaveAttribute('aria-disabled', 'true'));
+    fail(new Error('x'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('We couldn’t change this default routine.');
+    expect(sw).not.toHaveAttribute('aria-disabled', 'true');
+  });
+});
+

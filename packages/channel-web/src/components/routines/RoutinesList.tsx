@@ -306,8 +306,9 @@ export function RoutinesList({
                     label={`Enabled for ${row.name}`}
                     hideLabel
                     checked={row.enabled}
+                    busy={busy === row.routineId}
                     disabled={
-                      busy !== null || uncertain || fireProtected || !(row.enabled ? row.permissions.stop : row.permissions.edit)
+                      (busy !== null && busy !== row.routineId) || uncertain || fireProtected || !(row.enabled ? row.permissions.stop : row.permissions.edit)
                     }
                     onChange={() => void mutate(row, 'enabled')}
                   />

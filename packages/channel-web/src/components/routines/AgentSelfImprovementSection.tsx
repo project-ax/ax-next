@@ -143,7 +143,8 @@ function AgentToggleRow({
         label={`Skill self-improvement for ${agentName}`}
         description={`${agentName} reviews what it has learned and writes skills from procedures it keeps repeating.`}
         checked={state.enabled === true}
-        disabled={state.enabled === undefined || state.saving}
+        busy={state.saving}
+        disabled={state.enabled === undefined}
         onChange={(v) => void onToggle(v)}
       />
       <Text role="caption">
@@ -165,7 +166,8 @@ function AgentToggleRow({
           label={`Skill self-improvement for ${agentName}`}
           hideLabel
           checked={state.enabled === true}
-          disabled={state.enabled === undefined || state.saving}
+          busy={state.saving}
+        disabled={state.enabled === undefined}
           onChange={(v) => void onToggle(v)}
         />
       }
@@ -289,7 +291,8 @@ export function AgentDefaultControls({ agentId, onChanged }: { agentId: string; 
               label={row.name}
               hideLabel
               checked={row.enabled}
-              disabled={busy !== null}
+              busy={busy === row.defaultRoutineId}
+              disabled={busy !== null && busy !== row.defaultRoutineId}
               onChange={(enabled) => {
                 if (flight.current) return;
                 flight.current = true;
