@@ -127,12 +127,19 @@ describe('ModelCatalogPane', () => {
     expect(screen.getByRole('button', { name: 'xAI: Grok 4.6' })).toBeInTheDocument();
   });
 
-  it('opens a matching provider group while searching even if the admin collapsed it', () => {
+  it('opens a matching provider group while searching even if the admin collapsed it, and closes it again when the search is cleared', () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: /OpenRouter/ })); // collapse
     expect(screen.queryByRole('checkbox', { name: /Kimi K3/ })).toBeNull();
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search models' }), { target: { value: 'kimi' } });
+    const search = screen.getByRole('searchbox', { name: 'Search models' });
+    fireEvent.change(search, { target: { value: 'kimi' } });
+    expect(screen.getByRole('button', { name: /OpenRouter/ })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('checkbox', { name: /Kimi K3/ })).toBeInTheDocument();
+
+    // The admin's collapse outlives the search.
+    fireEvent.change(search, { target: { value: '' } });
+    expect(screen.getByRole('button', { name: /OpenRouter/ })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('checkbox', { name: /Kimi K3/, hidden: true })).toBeNull();
   });
 
   it('a provider we could not reach shows a plain message and a working Try again', () => {
