@@ -31,7 +31,7 @@ interface FormDialogSubmitMode {
    * Resolve: close. Throw: show errorMessage(err), stay open. 'keep-open': stay open, no Notice. From an async function,
    * return `'keep-open' as const`: against this union TypeScript widens a bare literal an async function returns to string.
    */
-  onSubmit:() => Promise<void | 'keep-open'> | void | 'keep-open';
+  onSubmit: () => Promise<void | 'keep-open'> | void | 'keep-open';
   intent?: 'primary' | 'danger';
   submitDisabled?: boolean;
   /**

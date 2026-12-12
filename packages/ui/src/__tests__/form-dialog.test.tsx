@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { FormDialog, TextArea, TextField, type DialogFailure, type FormDialogProps } from '../index.js';
+import { Form, FormDialog, TextArea, TextField, type DialogFailure, type FormDialogProps } from '../index.js';
+import { useDialogRequest } from '../internal/DialogShell.js';
 
 afterEach(cleanup);
 
@@ -45,9 +46,11 @@ function pressEnter(field: HTMLInputElement) {
   const notCancelled = fireEvent.keyDown(field, { key: 'Enter' });
   const form = field.form;
   if (!notCancelled || !form) return;
+  // Every form in a submit-mode dialog has the footer's submit button: implicit submission goes through it.
   const submitter = form.querySelector<HTMLButtonElement>('button[type="submit"]');
-  if (submitter?.disabled) return;
-  act(() => form.requestSubmit(submitter ?? undefined));
+  expect(submitter, 'the form has a submit button for Enter to go through').not.toBeNull();
+  if (submitter!.disabled) return;
+  act(() => form.requestSubmit(submitter));
 }
 
 interface HarnessProps {
@@ -365,6 +368,107 @@ describe('FormDialog', () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
+  it('a resolve from an earlier opening does not close the new one', async () => {
+    const d = deferred();
+    const control: HarnessProps['control'] = {};
+    const onOpenChange = vi.fn();
+    render(<Harness onSubmit={() => d.promise} onOpenChange={onOpenChange} control={control} />);
+    openFromRow();
+    pressEnter(nameField());
+    act(() => control.setOpen!(false));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    openFromRow();
+    await act(async () => d.resolve());
+    expect(dialog()).toBeTruthy();
+    expect(submitButton().getAttribute('aria-busy')).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('a reopen after a closed-while-pending reject shows no Notice, whatever the ordering', async () => {
+    // 1. The settle lands before the close has rendered. 2. It lands while the dialog is closed.
+    for (const order of ['before-close-renders', 'while-closed'] as const) {
+      const d = deferred();
+      const control: HarnessProps['control'] = {};
+      render(<Harness onSubmit={() => d.promise} control={control} />);
+      openFromRow();
+      pressEnter(nameField());
+      if (order === 'before-close-renders') {
+        await act(async () => {
+          control.setOpen!(false);
+          d.reject(new Error('old'));
+        });
+      } else {
+        act(() => control.setOpen!(false));
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        await act(async () => d.reject(new Error('old')));
+      }
+      expect(screen.queryByRole('dialog')).toBeNull();
+      openFromRow();
+      expect(screen.queryByRole('alert'), order).toBeNull();
+      expect(submitButton().getAttribute('aria-busy'), order).toBeNull();
+      cleanup();
+    }
+  });
+
+  // The close's render commits, and the request settles before React flushes its passive effects: a default-lane
+  // update outside act runs those effects in a later task, and the settle's microtask runs first. (Inside the full
+  // dialog, Radix's layout-effect updates make React flush them in the commit, so this drives the request hook alone.)
+  // The opening must already be over: a reject leaves nothing for the reopen, and a resolve doesn't close again.
+  for (const outcome of ['reject', 'resolve'] as const) {
+    it(`a ${outcome} between the close's commit and its effects is stale`, async () => {
+      const d = deferred();
+      const onOpenChange = vi.fn();
+      let settleOnClose = false;
+      let setOpenFromParent: (open: boolean) => void = () => {};
+      let run: (() => void) | undefined;
+      // Settles the request from a layout effect of the close's commit: after the commit, before passive effects.
+      function Settler({ open }: { open: boolean }) {
+        useLayoutEffect(() => {
+          if (open || !settleOnClose) return;
+          settleOnClose = false;
+          if (outcome === 'reject') d.reject(new Error('old'));
+          else d.resolve();
+        }, [open]);
+        return null;
+      }
+      function Probe({ open }: { open: boolean }) {
+        const request = useDialogRequest({ controlled: { open, onOpenChange } });
+        run = () => request.run(() => d.promise);
+        return <output>{`${request.pending ? 'pending' : 'idle'} ${request.failure === null ? 'clean' : 'failed'}`}</output>;
+      }
+      function Page() {
+        const [isOpen, setOpen] = useState(true);
+        setOpenFromParent = setOpen;
+        return (
+          <>
+            <Settler open={isOpen} />
+            <Probe open={isOpen} />
+          </>
+        );
+      }
+      render(<Page />);
+      const state = () => screen.getByRole('status').textContent;
+      act(() => run!());
+      expect(state()).toBe('pending clean');
+      settleOnClose = true;
+      const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean | undefined };
+      const before = env.IS_REACT_ACT_ENVIRONMENT;
+      env.IS_REACT_ACT_ENVIRONMENT = false;
+      try {
+        // From a timer: a default-lane update, rendered and committed by React's scheduler, not inside act.
+        setTimeout(() => setOpenFromParent(false), 0);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(settleOnClose).toBe(false);
+        setTimeout(() => setOpenFromParent(true), 0);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      } finally {
+        env.IS_REACT_ACT_ENVIRONMENT = before;
+      }
+      expect(state()).toBe('idle clean');
+      expect(onOpenChange).not.toHaveBeenCalled();
+    });
+  }
+
   it('unmounted while pending, a late settle calls nothing', async () => {
     const d = deferred();
     const onOpenChange = vi.fn();
@@ -428,6 +532,53 @@ describe('FormDialog', () => {
     fireEvent.click(cancelButton());
     await waitFor(() => expect(onClosed).toHaveBeenCalledTimes(1));
     expect(focusedAtClosed).toBe(rowActions());
+  });
+
+  it('onClosed runs after close when the dialog is mounted per opening', async () => {
+    // The main caller pattern: {open && <FormDialog open …/>}, so the dialog unmounts with its close.
+    function PerOpening({ onClosed, onSubmit }: { onClosed: () => void; onSubmit: Submit }) {
+      const [isOpen, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Row actions
+          </button>
+          {isOpen ? (
+            <FormDialog title={TITLE} size="md" submitLabel="Save" onSubmit={onSubmit} open onOpenChange={setOpen} onClosed={onClosed}>
+              <TextField label="Name" />
+            </FormDialog>
+          ) : null}
+        </>
+      );
+    }
+    for (const close of ['Cancel', 'submit'] as const) {
+      const focusedAtClosed: (Element | null)[] = [];
+      const onClosed = vi.fn(() => focusedAtClosed.push(document.activeElement));
+      render(<PerOpening onClosed={onClosed} onSubmit={async () => {}} />);
+      openFromRow();
+      if (close === 'Cancel') fireEvent.click(cancelButton());
+      else await act(async () => pressEnter(nameField()));
+      await waitFor(() => expect(onClosed).toHaveBeenCalledTimes(1));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(focusedAtClosed, close).toEqual([rowActions()]);
+      cleanup();
+    }
+  });
+
+  it('submitting the dialog does not submit a form around it', async () => {
+    // React bubbles synthetic events through portals, so the dialog's submit would otherwise reach the outer form.
+    const outer = vi.fn();
+    const inner = vi.fn<Submit>(() => {});
+    render(
+      <Form onSubmit={outer}>
+        <FormDialog title={TITLE} size="sm" submitLabel="Save" onSubmit={inner} open onOpenChange={() => {}}>
+          <TextField label="Name" />
+        </FormDialog>
+      </Form>,
+    );
+    await act(async () => pressEnter(nameField()));
+    expect(inner).toHaveBeenCalledTimes(1);
+    expect(outer).not.toHaveBeenCalled();
   });
 
   it('focus that moved elsewhere before the restore stays there', async () => {

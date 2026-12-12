@@ -103,15 +103,22 @@ export function useDialogRequest({ controlled, errorMessage, failureFocus }: Dia
   const mounted = useRef(false);
   const submittedFrom = useRef<HTMLElement | null>(null);
 
+  // The opening is over: whatever it had in flight is stale (its settle does nothing), and nothing is pending.
+  function endOpening() {
+    opening.current += 1;
+    pendingRef.current = false;
+  }
+
   // Each opening starts idle and without a failure, however the last one ended (a controlled parent setting open=false
-  // mid-request included).
+  // mid-request included). The close ends the opening here, in the render that shows it closed, not in an effect: a
+  // request settling before passive effects flush must already be stale. Opening clears again, for a failure that
+  // landed while closed.
   const [wasOpen, setWasOpen] = useState(open);
   if (wasOpen !== open) {
     setWasOpen(open);
-    if (!open) {
-      setFailure(null);
-      setPending(false);
-    }
+    if (!open) endOpening();
+    setFailure(null);
+    setPending(false);
   }
 
   useEffect(() => {
@@ -122,14 +129,8 @@ export function useDialogRequest({ controlled, errorMessage, failureFocus }: Dia
   }, []);
 
   useEffect(() => {
-    if (open) {
-      parts.closing.current = false;
-      return;
-    }
-    // A close, from inside or from the parent: the opening is over, and whatever it had in flight is stale.
-    parts.closing.current = true;
-    opening.current += 1;
-    pendingRef.current = false;
+    // A close, from inside or from the parent, ends in onClosed; a new opening starts without one pending.
+    parts.closing.current = !open;
   }, [open, parts]);
 
   useEffect(() => {
@@ -142,7 +143,10 @@ export function useDialogRequest({ controlled, errorMessage, failureFocus }: Dia
   }, [failures]);
 
   const setOpen = (next: boolean) => {
-    if (!next) parts.closing.current = true;
+    if (!next) {
+      parts.closing.current = true;
+      endOpening();
+    }
     if (controlled) controlled.onOpenChange(next);
     else setInnerOpen(next);
   };
@@ -321,6 +325,8 @@ export function DialogShell({
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    // React bubbles synthetic events through portals: without this, a caller's own form around the dialog submits too.
+    e.stopPropagation();
     onSubmit?.();
   };
 
