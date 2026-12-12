@@ -283,10 +283,10 @@
   },
   "packages/channel-web/src/components/settings/DirectoryListingRow.tsx": {
     "ax-ui/no-classname": {
-      "count": 8
+      "count": 6
     },
     "ax-ui/no-raw-elements": {
-      "count": 8
+      "count": 6
     }
   },
   "packages/channel-web/src/components/settings/LegacyConnectorEditDialog.tsx": {

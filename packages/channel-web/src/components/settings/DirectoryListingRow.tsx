@@ -18,15 +18,19 @@
  * declares no key, not that nobody signs in, so it gets no chip and never
  * "No sign-in".
  *
- * One design language (invariant 6): a `ListRow` through `SheetRow`. The chips
- * are `StatusBadge`s in the row's trailing slot, so they sit beside the title
- * button, not inside it.
+ * One design language (invariant 6): a `ListRow` whose click opens a
+ * `FormDialog` with the details. The chips are `StatusBadge`s in the row's
+ * trailing slot, so they sit beside the title button, not inside it. A listing
+ * that isn't added ends in "Set it up" under the trust note; it hands the
+ * listing up from `onClosed`, once the dialog has closed and focus is back on
+ * the row, so the editor records the row as its opener. An added one is
+ * view-only, with "Done".
  */
+import { useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { formatTimestamp, KeyValueList, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { FormDialog, formatTimestamp, KeyValueList, ListRow, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
+import { keyboardIsClaimed } from '@/lib/focus-when-ready';
 import { directoryHost, type DirectoryAuth, type DirectoryEntry } from '@/lib/connector-directory';
-import { SheetRow } from './SettingsLayout';
 
 const NO_DESCRIPTION = 'The publisher didn’t add a description.';
 const DEPRECATED_NOTE = 'This listing is marked deprecated, so it may stop working.';
@@ -96,66 +100,88 @@ export function DirectoryListingRow({
   const authChip = AUTH_CHIP[entry.auth];
   const hasChips = added || entry.deprecated === true || authChip !== null;
 
+  const [open, setOpen] = useState(false);
+  // The row's own button, kept from the click: Safari doesn't focus a clicked button, so the dialog's own "where focus
+  // was" would be <body>. `setUp` is set by "Set it up" and read once, when the dialog has closed.
+  const opener = useRef<HTMLElement | null>(null);
+  const setUp = useRef(false);
+
+  const details = (
+    <>
+      <KeyValueList
+        layout="stacked"
+        items={[
+          {
+            label: 'Published by',
+            value: (
+              <Stack gap="xs">
+                <span className="flex items-center gap-1.5">
+                  {domain && <ShieldCheck aria-hidden="true" className="size-4 shrink-0 text-primary" />}
+                  <span className="min-w-0">{entry.publisher}</span>
+                </span>
+                <span className="text-muted-foreground">
+                  {domain
+                    ? `The publisher proved they control ${entry.publisher}.`
+                    : 'A community listing. It isn’t checked against any company.'}
+                </span>
+              </Stack>
+            ),
+          },
+          { label: 'Connects to', value: directoryHost(entry.url) },
+          { label: 'How people connect', value: howPeopleConnect(entry) },
+          { label: 'Listing', value: listingLine(entry) },
+        ]}
+      />
+      {entry.deprecated && <Text role="meta">{DEPRECATED_NOTE}</Text>}
+      <Notice tone="info">{TRUST_NOTE}</Notice>
+      {added && <Text role="meta">Already in your connectors.</Text>}
+    </>
+  );
+  const dialogProps = {
+    open,
+    onOpenChange: setOpen,
+    size: 'md' as const,
+    title: entry.title,
+    description: hasDescription ? entry.description : NO_DESCRIPTION,
+    onClosed: () => {
+      if (!keyboardIsClaimed(document)) opener.current?.focus();
+      if (setUp.current) {
+        setUp.current = false;
+        onSetUp(entry);
+      }
+    },
+  };
+
   return (
-    <SheetRow
-      title={entry.title}
-      meta={<ProofLine entry={entry} />}
-      {...(hasDescription ? { description: entry.description } : {})}
-      {...(hasChips ? { trailing: <>
-        {added && <StatusBadge tone="info" size="sm">Added</StatusBadge>}
-        {entry.deprecated && <StatusBadge tone="warning" size="sm">Deprecated</StatusBadge>}
-        {authChip !== null && <StatusBadge tone="neutral" size="sm">{authChip}</StatusBadge>}
-      </> } : {})}
-      sheetDescription={<span className="break-words">{hasDescription ? entry.description : NO_DESCRIPTION}</span>}
-    >
-      {(close) => (
-        <>
-          <KeyValueList
-            layout="stacked"
-            items={[
-              {
-                label: 'Published by',
-                value: (
-                  <Stack gap="xs">
-                    <span className="flex items-center gap-1.5">
-                      {domain && <ShieldCheck aria-hidden="true" className="size-4 shrink-0 text-primary" />}
-                      <span className="min-w-0">{entry.publisher}</span>
-                    </span>
-                    <span className="text-muted-foreground">
-                      {domain
-                        ? `The publisher proved they control ${entry.publisher}.`
-                        : 'A community listing. It isn’t checked against any company.'}
-                    </span>
-                  </Stack>
-                ),
-              },
-              { label: 'Connects to', value: directoryHost(entry.url) },
-              { label: 'How people connect', value: howPeopleConnect(entry) },
-              { label: 'Listing', value: listingLine(entry) },
-            ]}
-          />
-          {entry.deprecated && <Text role="meta">{DEPRECATED_NOTE}</Text>}
-          <Notice tone="info">{TRUST_NOTE}</Notice>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {added ? (
-              <Button type="button" variant="outline" size="sm" disabled>
-                Already in your connectors
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  close();
-                  onSetUp(entry);
-                }}
-              >
-                Set it up
-              </Button>
-            )}
-          </div>
-        </>
+    <>
+      <ListRow
+        title={entry.title}
+        meta={<ProofLine entry={entry} />}
+        {...(hasDescription ? { description: entry.description } : {})}
+        {...(hasChips ? { trailing: <>
+          {added && <StatusBadge tone="info" size="sm">Added</StatusBadge>}
+          {entry.deprecated && <StatusBadge tone="warning" size="sm">Deprecated</StatusBadge>}
+          {authChip !== null && <StatusBadge tone="neutral" size="sm">{authChip}</StatusBadge>}
+        </> } : {})}
+        onOpen={(event) => {
+          opener.current = event.currentTarget;
+          setUp.current = false;
+          setOpen(true);
+        }}
+      />
+      {added ? (
+        <FormDialog {...dialogProps} closeLabel="Done">{details}</FormDialog>
+      ) : (
+        <FormDialog
+          {...dialogProps}
+          submitLabel="Set it up"
+          onSubmit={() => {
+            setUp.current = true;
+          }}
+        >
+          {details}
+        </FormDialog>
       )}
-    </SheetRow>
+    </>
   );
 }
