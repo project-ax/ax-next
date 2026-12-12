@@ -1612,16 +1612,21 @@ describe('tool permissions (TASK-737)', () => {
     const row = trigger.closest('li')!;
     // Tab order is document order: what the tool says it does, then the choice it informs.
     expectDocumentOrder([trigger, within(row).getByRole('group', { name: 'Permission for Search issues' })]);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
 
     trigger.focus();
     fireEvent.click(trigger);
     const dialog = await dialogOpenedBy(trigger);
+    // Open: the trigger says so, and focus has left it for the dialog.
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
     expect(within(dialog).getByText('Finds issues.')).toBeInTheDocument();
     expect(within(dialog).getByText(/Those are their words, not ours/)).toBeInTheDocument();
 
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(dialog).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('never uses jargon in the section copy', async () => {

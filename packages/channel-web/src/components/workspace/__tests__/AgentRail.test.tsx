@@ -266,6 +266,9 @@ describe('AgentSettings — "See everything it can do"', () => {
     trigger.focus();
     fireEvent.click(trigger);
     const dialog = await dialogOpenedBy(trigger);
+    // Open: the trigger says so, and focus has left it for the dialog.
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
     // Who wrote it and that we haven't checked it come before their words; what we can vouch for comes last.
     expectDocumentOrder([
       within(dialog).getByText(/linear describes this tool as:/),
@@ -277,6 +280,7 @@ describe('AgentSettings — "See everything it can do"', () => {
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(dialog).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('their words are never an attribute', async () => {
@@ -589,15 +593,20 @@ describe('AgentSettings — "See everything it can do"', () => {
 
       const trigger = await screen.findByRole('button', { name: /Details\.$/ });
       expect(trigger.textContent).toBe('Costs money');
+      expect(trigger).toHaveAttribute('aria-expanded', 'false');
 
       trigger.focus();
       fireEvent.click(trigger);
       const dialog = await dialogOpenedBy(trigger);
+      // Open: the trigger says so, and focus has left it for the dialog.
+      expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
       expect(within(dialog).getByText(/paid request/)).toBeInTheDocument();
 
       fireEvent.keyDown(dialog, { key: 'Escape' });
       await waitFor(() => expect(trigger).toHaveFocus());
       expect(dialog).not.toBeInTheDocument();
+      expect(trigger).toHaveAttribute('aria-expanded', 'false');
     });
 
     it('never renders the same visible string for the two effects', async () => {
