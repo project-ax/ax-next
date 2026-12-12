@@ -27,10 +27,10 @@ async function pickAction(method: string, item: string) {
 }
 
 /** A promise the test settles by hand, to hold a request in flight. */
-function deferred() {
-  let resolve!: () => void;
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
   let reject!: (err: unknown) => void;
-  const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
   return { promise, resolve, reject };
 }
 
@@ -290,6 +290,83 @@ describe('AuthProvidersTab — sign-in methods list', () => {
     expect(screen.queryByText('Turn off the only way to sign in?')).toBeNull();
     expect(screen.getByText('We couldn’t load your sign-in methods.')).toBeInTheDocument();
     expect(google).toBeChecked();
+  });
+
+  // Review C1: a landed switch-off must not count twice (once in the list, once in flight) while its re-read is out.
+  it('a switch-off that has landed but whose re-read is still out: the last method on asks first', async () => {
+    render(<AuthProvidersTab />);
+    const google = await screen.findByRole('switch', { name: 'Disable Google' });
+    const reread = deferred<AuthProviderEntry[]>();
+    mockList.mockReturnValueOnce(reread.promise);
+    fireEvent.click(google);
+    // The write has landed (the row shows off) and the re-read is out (still busy).
+    await waitFor(() => expect(google).not.toBeChecked());
+    expect(google).toHaveAttribute('aria-disabled', 'true');
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Disable GitHub' }));
+    expect(await screen.findByText('Turn off the only way to sign in?')).toBeInTheDocument();
+    expect(mockSet).toHaveBeenCalledTimes(1);
+    reread.resolve([{ ...PROVIDER, enabled: false }, GITHUB]);
+  });
+
+  it('a switch-on still in flight is no way in yet: switching off the method that is on asks first', async () => {
+    mockList.mockResolvedValue([{ ...PROVIDER, enabled: false }, GITHUB]);
+    const held = deferred();
+    mockSet.mockReturnValueOnce(held.promise);
+    render(<AuthProvidersTab />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Enable Google' }));
+    await waitFor(() => expect(mockSet).toHaveBeenCalledWith('google', true));
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Disable GitHub' }));
+    expect(await screen.findByText('Turn off the only way to sign in?')).toBeInTheDocument();
+    expect(mockSet).toHaveBeenCalledTimes(1);
+    held.resolve();
+  });
+
+  // Two re-reads out at once can come back in either order. An older one landing last must not bring back a method
+  // a newer change already switched off.
+  it('a re-read that comes back after a newer one is ignored: the last method on still asks first', async () => {
+    mockList.mockResolvedValueOnce([PROVIDER, { ...GITHUB, enabled: false }]);
+    render(<AuthProvidersTab />);
+    // GitHub on: it lands, and its re-read (older) is held.
+    const older = deferred<AuthProviderEntry[]>();
+    mockList.mockReturnValueOnce(older.promise);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Enable GitHub' }));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Disable GitHub' })).toBeChecked());
+    // Google off: GitHub counts as on now, so this goes straight through; its re-read (newer) is held too.
+    const newer = deferred<AuthProviderEntry[]>();
+    mockList.mockReturnValueOnce(newer.promise);
+    const google = screen.getByRole('switch', { name: 'Disable Google' });
+    fireEvent.click(google);
+    await waitFor(() => expect(mockSet).toHaveBeenCalledWith('google', false));
+    expect(screen.queryByText('Turn off the only way to sign in?')).toBeNull();
+    await waitFor(() => expect(google).not.toBeChecked());
+
+    // The newer re-read comes back first; then the older one, read before Google's change, says Google is on.
+    newer.resolve([{ ...PROVIDER, enabled: false }, GITHUB]);
+    await waitFor(() => expect(google).not.toHaveAttribute('aria-disabled'));
+    older.resolve([PROVIDER, GITHUB]);
+    await waitFor(() => expect(screen.getByRole('switch', { name: /GitHub/ })).not.toHaveAttribute('aria-disabled'));
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Disable GitHub' }));
+    expect(await screen.findByText('Turn off the only way to sign in?')).toBeInTheDocument();
+    expect(mockSet).toHaveBeenCalledTimes(2);
+    expect(google).not.toBeChecked();
+  });
+
+  it('a removal that lands before a failed re-read still counts: the last method on asks first', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<AuthProvidersTab />);
+    await pickAction('Google', 'Remove Google');
+    mockList.mockRejectedValue(new Error('list down'));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByText('We couldn’t load your sign-in methods.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Disable GitHub' }));
+    expect(await screen.findByText('Turn off the only way to sign in?')).toBeInTheDocument();
+    expect(mockSet).not.toHaveBeenCalled();
+    expect(screen.queryByRole('switch', { name: /Google/ })).toBeNull();
   });
 
   it('a failed change frees its switch and shows "We couldn’t change that sign-in method. Give it another try in a moment."', async () => {

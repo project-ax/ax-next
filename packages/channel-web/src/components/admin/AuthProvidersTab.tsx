@@ -46,10 +46,13 @@ export function AuthProvidersTab() {
   const [loadError, setLoadError] = useState<string | null>(null);
   // Switch changes still out, kind → the value being set. The state renders `busy`; the refs are what the guard and
   // the double-press check read, so two presses before React re-renders still see each other. `providersRef` is the
-  // list those refs pair with: the re-read writes it before the kind leaves `inFlight`, with no event in between.
+  // list the guard reads: a landed change writes it at once, and so does the newest re-read (`readSeq` drops an
+  // older one that comes back late). A kind stays in `inFlight` until its re-read is back, so the guard can see the
+  // same switch-off both in the list and in flight; it reads them as one state, never as a sum.
   const [toggling, setToggling] = useState<ReadonlyMap<string, boolean>>(new Map());
   const inFlight = useRef(new Map<string, boolean>());
   const providersRef = useRef<AuthProviderEntry[]>([]);
+  const readSeq = useRef(0);
   const [adding, setAdding] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   // Providers awaiting confirmation (null = no dialog). Styled-confirm pattern
@@ -64,20 +67,30 @@ export function AuthProvidersTab() {
   const addRef = useRef<HTMLButtonElement>(null);
 
   const fetchProviders = async () => {
+    // Only the newest read applies: an older one can come back last with a list from before a change that landed.
+    const seq = ++readSeq.current;
     setLoading(true);
     try {
       const list = await listAuthProviders();
+      if (seq !== readSeq.current) return;
       providersRef.current = list;
       setProviders(list);
       setLoadError(null);
     } catch (err) {
+      if (seq !== readSeq.current) return;
       // The detail belongs in the console, not in a banner an admin has to
       // read past to find the Try again button.
       console.warn('[auth-providers] could not load sign-in methods', err);
       setLoadError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (seq === readSeq.current) setLoading(false);
     }
+  };
+
+  /** Writes a change that has landed into the list, so a re-read that fails can't leave the guard on the old one. */
+  const applyLanded = (next: AuthProviderEntry[]) => {
+    providersRef.current = next;
+    setProviders(next);
   };
 
   useEffect(() => {
@@ -98,13 +111,16 @@ export function AuthProvidersTab() {
    * method (TASK-1116).
    *
    * A switch-off still in flight counts as off. The list isn't re-read until a change lands, so two quick
-   * switch-offs both saw two methods on, and neither asked (S6b-2). A change that fails, or that the re-read
-   * shows didn't stick, leaves `inFlight` and gives its count back.
+   * switch-offs both saw two methods on, and neither asked (S6b-2). A method is a way in only if the list says it
+   * is on AND no switch-off for it is out; a switch-on still out isn't one yet. A change that fails, or that the
+   * re-read shows didn't stick, leaves `inFlight` and counts as the list says. `<= 1`, so a count that ever comes
+   * up short asks rather than skips.
    */
   const isLastEnabled = (p: AuthProviderEntry): boolean => {
-    const enabledCount = providersRef.current.filter((x) => x.enabled && isWiredKind(x.kind)).length;
-    const offInFlight = [...inFlight.current.values()].filter((value) => !value).length;
-    return p.enabled && isWiredKind(p.kind) && enabledCount - offInFlight === 1;
+    const waysIn = providersRef.current.filter(
+      (x) => isWiredKind(x.kind) && x.enabled && inFlight.current.get(x.kind) !== false,
+    ).length;
+    return p.enabled && isWiredKind(p.kind) && waysIn <= 1;
   };
 
   const markToggling = (kind: string, value: boolean | null) => {
@@ -119,10 +135,8 @@ export function AuthProvidersTab() {
     markToggling(p.kind, value);
     try {
       await setAuthProviderEnabled(p.kind, value);
-      // The change landed, so the list says so now. A re-read that fails keeps this list (and shows its own error),
-      // and the guard must not go on counting a method the server has already switched.
-      providersRef.current = providersRef.current.map((x) => (x.kind === p.kind ? { ...x, enabled: value } : x));
-      setProviders(providersRef.current);
+      // A re-read that fails keeps this list (and shows its own error).
+      applyLanded(providersRef.current.map((x) => (x.kind === p.kind ? { ...x, enabled: value } : x)));
       await fetchProviders();
     } catch (err) {
       console.warn('[auth-providers] could not change that sign-in method', err);
@@ -152,7 +166,9 @@ export function AuthProvidersTab() {
   const confirmDelete = async () => {
     if (!pendingDelete) return;
     setActionError(null);
-    await deleteAuthProvider(pendingDelete.kind);
+    const { kind } = pendingDelete;
+    await deleteAuthProvider(kind);
+    applyLanded(providersRef.current.filter((x) => x.kind !== kind));
     await fetchProviders();
     // The provider's row is gone with it; park focus on the page's primary action.
     focusAfterRemoval(() => addRef.current);
