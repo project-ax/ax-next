@@ -392,7 +392,7 @@ describe('Sign in again', () => {
         }),
       );
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-      await waitFor(() => expect(connectorsMock.mock.calls.length).toBeGreaterThan(before));
+      await waitFor(() => expect(connectorsMock.mock.calls.length).toBe(before + 1));
     } finally {
       open.mockRestore();
     }

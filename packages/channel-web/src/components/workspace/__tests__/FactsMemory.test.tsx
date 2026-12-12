@@ -10,7 +10,7 @@ import type { FactMemoryPage } from '@/lib/workspace-types';
 import { MemorySurface } from '../FactsMemory';
 import { CompactSurfaceContext } from '@/lib/use-compact';
 import { MemoryFixesContext, useFixLedger } from '@/lib/use-conversation-memory';
-import { memoryForgetLabel } from '../memory-copy';
+import { MEMORY_FIX_SAVE_FAILED, memoryForgetLabel } from '../memory-copy';
 
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/workspace-api');
@@ -420,6 +420,22 @@ describe('MemorySurface', () => {
     expect(screen.getByText('Fix this memory')).toBeInTheDocument();
     expect((input as HTMLInputElement).value).toBe('Cambridge');
     expect(recallMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('Fix: Save is disabled while the value is blank, and a failed save says why inside the open dialog', async () => {
+    recallMock.mockResolvedValue({ statements: [fact({ id: 'm1' })], degraded: [] });
+    correctMock.mockRejectedValueOnce(new Error('down'));
+    render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
+    fireEvent.click(await memoryAction('Fix: Boston'));
+    const input = await screen.findByLabelText('What should I remember?');
+    const save = screen.getByRole('button', { name: 'Save' });
+    fireEvent.change(input, { target: { value: '  ' } });
+    expect(save).toBeDisabled();
+    fireEvent.change(input, { target: { value: 'Cambridge' } });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    const message = await screen.findByText(MEMORY_FIX_SAVE_FAILED);
+    expect(screen.getByRole('dialog')).toContainElement(message);
   });
 
   it('forgets only after confirmation, then refreshes', async () => {
