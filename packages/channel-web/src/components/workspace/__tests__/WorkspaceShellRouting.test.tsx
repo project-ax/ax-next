@@ -18,6 +18,7 @@ import { uploadAttachment, type AttachmentUploadResult } from '@/lib/attachment-
 import { workspaceApi } from '@/lib/workspace-api';
 import { HttpError } from '@/lib/http';
 import type { TaskCheckin, TaskDetail } from '@/lib/workspace-types';
+import { toast } from '@project-ax/ui';
 import { UserProvider } from '@/lib/user-context';
 import { WorkspaceShell } from '../WorkspaceShell';
 import { rail as railFixture } from './rail-fixture';
@@ -603,6 +604,7 @@ describe('agent settings page (TASK-888)', () => {
 
   it('loads, edits and saves the rules from Instructions', async () => {
     withRules('- cc Priya');
+    const show = vi.spyOn(toast, 'show').mockReturnValue(undefined as never);
     saveRulesMock.mockResolvedValue({ body: '- cc Priya\n- no weekends\n' } as never);
     renderAt('/workspace/agents/a-quill/settings/instructions');
 
@@ -616,7 +618,10 @@ describe('agent settings page (TASK-888)', () => {
     await waitFor(() =>
       expect(saveRulesMock).toHaveBeenCalledWith('a-quill', '- cc Priya\n- no weekends'),
     );
-    expect(await screen.findByText('Saved.')).toBeTruthy();
+    await waitFor(() => expect(show).toHaveBeenLastCalledWith({ title: 'Instructions saved' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+    expect(screen.queryByText('Saved.')).toBeNull();
+    show.mockRestore();
   });
 
   it('canonicalizes a legacy Memory link into settings without a rail Memory tab', async () => {
