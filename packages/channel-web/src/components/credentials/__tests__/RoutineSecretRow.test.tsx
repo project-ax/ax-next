@@ -60,7 +60,9 @@ describe('own routine signing-secret controls', () => {
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Remove this key?' })).getByRole('button', { name: 'Remove key' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(opener).toHaveFocus());
-    release();
+    // The re-read is parked; wait for it to have started before letting it answer.
+    await waitFor(() => expect(screen.getByText('Checking…')).toBeInTheDocument());
+    await act(async () => { release(); });
     expect(await screen.findByText('Not set')).toBeInTheDocument();
   });
 
@@ -115,7 +117,6 @@ describe('own routine signing-secret controls', () => {
     // The re-read must not disable the opener, or the restore has nothing to land on and focus falls to <body>.
     expect(await screen.findByText('Not set')).toBeInTheDocument();
     expect(opener).toHaveFocus();
-    expect(await screen.findByText('Not set')).toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => String(url).includes('/admin/credentials'))).toBe(false);
     const deletion = fetch.mock.calls.find(([, init]) => init?.method === 'DELETE');
     expect(JSON.parse(String(deletion?.[1]?.body))).toMatchObject({ expectedRevision: 'rev7', destination: { routineId: 'first' } });

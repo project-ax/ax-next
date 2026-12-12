@@ -137,6 +137,16 @@ describe('FormDialog', () => {
     expect(document.activeElement).toBe(nameField());
   });
 
+  it('initial focus skips a control with tabindex="-1" and lands on the next focusable one', () => {
+    render(
+      <FormDialog title={TITLE} size="sm" closeLabel="Done" open onOpenChange={() => {}}>
+        <button type="button" tabIndex={-1}>Skipped</button>
+        <button type="button">Reachable</button>
+      </FormDialog>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Reachable' }));
+  });
+
   it('Enter in a single-line field submits once', async () => {
     const onSubmit = vi.fn<Submit>(() => {});
     render(<Harness onSubmit={onSubmit} />);

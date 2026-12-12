@@ -29,8 +29,8 @@ The user's directive for this migration applies: **the functionality must stay t
   - VisualFrame announces "Loading visual" twice.
 - **`AsyncState` API.** It requires `skeleton` and `loadingLabel` even when it only shows an error; a discriminated union would fix this. The convention test is case-sensitive on `label`.
 - **ConfirmAction edge cases:**
-  - **CLOSED in S6b-1:** a parent closes it mid-request, then the request rejects, so the error is stale on reopen (a settle from an earlier opening is ignored)
-  - **CLOSED in S6b-1:** a throwing `errorMessage` becomes an unhandled rejection (a throwing `errorMessage` shows the default copy)
+  - **CLOSED in S6b-1:** a parent closes it mid-request, then the request rejects, so the error is stale on reopen (a settle from an earlier opening is ignored).
+  - **CLOSED in S6b-1:** a throwing `errorMessage` becomes an unhandled rejection (a throwing `errorMessage` shows the default copy).
   - `iconOnly` without an `icon` falls back silently.
 - **Toast:**
   - `duration: 0` used to mean sticky and now dismisses immediately (no caller uses it);

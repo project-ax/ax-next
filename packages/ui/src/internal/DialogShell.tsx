@@ -227,8 +227,9 @@ const REGION =
 const BODY = 'ax-flex ax-min-w-none ax-flex-col ax-gap-md';
 
 const FOCUSABLE =
-  'input:not([type="hidden"]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled), ' +
-  '[href], [tabindex]:not([tabindex="-1"])';
+  'input:not([type="hidden"]):not(:disabled):not([tabindex="-1"]), select:not(:disabled):not([tabindex="-1"]), ' +
+  'textarea:not(:disabled):not([tabindex="-1"]), button:not(:disabled):not([tabindex="-1"]), ' +
+  '[href]:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
 
 // While it overflows it is a Tab stop (useTabStopWhileScrolling), so a keyboard can scroll it. Its own component, so
 // the hook's ref and observers attach when the dialog content mounts, not when the (closed) dialog does.

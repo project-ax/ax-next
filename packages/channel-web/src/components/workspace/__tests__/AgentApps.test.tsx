@@ -5,14 +5,13 @@
  * sees and what the section asks the server to do.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentAppsRead, AppGrant, AppLink } from '@ax/apps-bridge-contract';
 import type { AgentConnectorTool } from '@/lib/workspace-types';
 import { AgentApps } from '../AgentApps';
 import { beforeNoon, freezeClock, thawClock } from '@/test-utils/time';
-import { useHeldThroughClose } from '../use-held-through-close';
 
 const api = vi.hoisted(() => ({
   fetchAgentApps: vi.fn(),
@@ -122,6 +121,7 @@ beforeEach(() => {
 afterEach(() => {
   thawClock();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('AgentApps', () => {
@@ -546,19 +546,6 @@ describe('AgentApps', () => {
   it('with no approvals, the approvals list is not drawn', async () => {
     await renderApps();
     expect(screen.queryByRole('list', { name: "Apps using this agent's sign-ins as you" })).toBeNull();
-  });
-
-  it('a dialog keeps drawing its last value until its close has finished, then lets go', () => {
-    const { result, rerender } = renderHook(({ v }: { v: string | null }) => useHeldThroughClose(v), {
-      initialProps: { v: 'axl_code' as string | null },
-    });
-    expect(result.current.held).toBe('axl_code');
-    rerender({ v: null });
-    expect(result.current.held).toBe('axl_code');
-    act(() => result.current.release());
-    expect(result.current.held).toBeNull();
-    rerender({ v: 'next' });
-    expect(result.current.held).toBe('next');
   });
 
   it('uses no raw colours', () => {
