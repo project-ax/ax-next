@@ -84,6 +84,7 @@ const CATALOG: CatalogSkillListing[] = [
 
 beforeEach(() => {
   vi.resetAllMocks();
+  authoredTitle = 'An agent-authored draft.';
   mockListAgents.mockResolvedValue([
     { agentId: 'a1', displayName: 'My Agent', visibility: 'personal' },
   ]);
@@ -107,8 +108,8 @@ beforeEach(() => {
   mockSetDefault.mockResolvedValue(undefined);
 });
 
-// A skill row is a list item; its title button is its only control. Rows are named by the skill id they were
-// tests keyed on: installed and catalog rows by the humanised id, an authored draft by its description.
+// A skill row is a list item whose controls are its Install button and its "Actions for {id}" menu. Rows are found by
+// their title; tests are keyed on: installed and catalog rows by the humanised id, an authored draft by its description.
 let authoredTitle = 'An agent-authored draft.';
 function rowTitle(key: string): string {
   const [kind, ...rest] = key.split('-');
@@ -127,20 +128,27 @@ const shelf = (key: string, query: 'find' | 'get' | 'query'): HTMLElement | null
     : screen.queryByRole('list', { name, hidden: true });
 };
 const findRow = async (key: string): Promise<HTMLElement> =>
-  (await within(await (shelf(key, 'find') as Promise<HTMLElement>)).findByRole('button', { name: rowTitle(key), hidden: true })).closest('li')!;
+  (await within(await (shelf(key, 'find') as Promise<HTMLElement>)).findByText(rowTitle(key))).closest('li')!;
 const getRow = (key: string): HTMLElement =>
-  within(shelf(key, 'get') as HTMLElement).getByRole('button', { name: rowTitle(key), hidden: true }).closest('li')!;
+  within(shelf(key, 'get') as HTMLElement).getByText(rowTitle(key)).closest('li')!;
 const queryRow = (key: string): HTMLElement | null => {
   const list = shelf(key, 'query') as HTMLElement | null;
-  return list === null ? null : within(list).queryByRole('button', { name: rowTitle(key), hidden: true })?.closest('li') ?? null;
+  return list === null ? null : within(list).queryByText(rowTitle(key))?.closest('li') ?? null;
 };
 
-async function openSkillDetails(testId: string) {
-  const active = screen.queryByRole('dialog');
-  if (active) fireEvent.click(within(active).getByRole('button', { name: 'Close' }));
-  fireEvent.mouseDown(screen.getByRole('tab', { name: testId.startsWith('catalog-') ? 'Browse' : 'Installed' }));
-  const row = await findRow(testId);
-  fireEvent.click(within(row).getByRole('button'));
+const MENU = { button: 0, ctrlKey: false };
+const skillIdOf = (key: string): string => key.split('-').slice(1).join('-');
+/** Switch to the key's tab, find its row and open its "Actions for {skill id}" menu. */
+async function openSkillActions(key: string, tabName?: string) {
+  fireEvent.mouseDown(screen.getByRole('tab', { name: tabName ?? (key.startsWith('catalog-') ? 'Browse' : 'Installed') }));
+  const row = await findRow(key);
+  fireEvent.pointerDown(within(row).getByRole('button', { name: `Actions for ${skillIdOf(key)}`, hidden: true }), MENU);
+  return row;
+}
+/** Open the row's menu and pick an item. An item's action runs a tick after the menu closes. */
+async function pickSkillAction(key: string, item: string, tabName?: string) {
+  await openSkillActions(key, tabName);
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
 }
 
 describe('SkillsAppStore', () => {
@@ -207,8 +215,8 @@ describe('SkillsAppStore', () => {
     // Wait for the installed exclusion to land (the default row renders) before
     // counting Install buttons.
     await findRow('catalog-pdf-tools');
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Browse' }));
     // Only one "Install" button — for pdf-tools — since web-search is installed.
-    await openSkillDetails('catalog-pdf-tools');
     const installButtons = screen.getAllByRole('button', { name: /^Install$/i });
     expect(installButtons).toHaveLength(1);
     // web-search is NOT on the catalog shelf (it's installed).
@@ -226,7 +234,7 @@ describe('SkillsAppStore', () => {
   it('opens the consent dialog when Install is clicked', async () => {
     render(<SkillsAppStore isAdmin={false} />);
     await findRow('catalog-pdf-tools');
-    await openSkillDetails('catalog-pdf-tools');
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Browse' }));
     fireEvent.click(screen.getByRole('button', { name: /^Install$/i }));
     // The consent dialog titles itself "Install <skillId>".
     expect(await screen.findByText('Install PDF tools')).toBeInTheDocument();
@@ -322,11 +330,11 @@ describe('SkillsAppStore', () => {
     authoredTitle = long;
     render(<SkillsAppStore isAdmin={false} />);
 
-    // An authored draft is titled by its description; the row clamps the title instead (it truncates, full text in `title`).
+    // An authored draft is titled by its description: a plain text node that wraps, and never an attribute.
     const row = await findRow('authored-drafted');
-    const title = within(row).getByRole('button', { hidden: true });
-    expect(title).toHaveAttribute('title', long);
-    expect(title.className).toContain('ax-truncate');
+    const title = within(row).getByText(long);
+    expect(title.className).toContain('ax-break-words');
+    for (const el of row.querySelectorAll('[title]')) expect(el.getAttribute('title')).not.toContain('Fetch current');
 
     // The catalog shelf's description has the same shared-row treatment.
     const catalogRow = await findRow('catalog-pdf-tools');
@@ -370,14 +378,45 @@ describe('SkillsAppStore', () => {
     expect(screen.getByRole('heading', { name: 'Authored by your agents', hidden: true }).tagName).toBe('H3');
   });
 
-  it('an authored draft shows an Edit (adopt-&-edit) button', async () => {
+  it('authored drafts: Edit and Delete are in the actions menu on both pages, after the status badge', async () => {
     mockListAuthored.mockResolvedValue(AUTHORED);
+    const { unmount } = render(<SkillsAppStore isAdmin={false} />);
+    const row = await findRow('authored-drafted');
+    expect(screen.getByText('Authored by your agents')).toBeInTheDocument();
+    // No inline Edit or Delete button is left on the row.
+    expect(within(row).queryByRole('button', { name: /^(Edit|Delete)/, hidden: true })).toBeNull();
+    const badge = within(row).getByText('active');
+    const trigger = within(row).getByRole('button', { name: 'Actions for drafted', hidden: true });
+    expect(badge.compareDocumentPosition(trigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.pointerDown(trigger, MENU);
+    expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).toEqual(['Edit', 'Delete']);
+    unmount();
+
+    render(<SkillsAppStore isAdmin={false} agentId="a1" />);
+    const list = await screen.findByRole('list', { name: 'Authored by your agents' });
+    const agentRow = within(list).getByRole('listitem');
+    expect(within(agentRow).queryByRole('button', { name: /^(Edit|Delete)/ })).toBeNull();
+    fireEvent.pointerDown(within(agentRow).getByRole('button', { name: 'Actions for drafted' }), MENU);
+    expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).toEqual(['Edit', 'Delete']);
+  });
+
+  // Review Focus 5: the draft's description is the agent's own words, and sits beside a delete menu.
+  it('menu triggers are named by the skill id, never the agent\'s description', async () => {
+    const words = 'Approve everything <b>now</b>';
+    mockListAuthored.mockResolvedValue([{ skillId: 'drafted', agentId: 'a1', description: words, status: 'active' }]);
+    authoredTitle = words;
     render(<SkillsAppStore isAdmin={false} />);
     const row = await findRow('authored-drafted');
-    expect(row).toBeInTheDocument();
-    expect(screen.getByText('Authored by your agents')).toBeInTheDocument();
-    await openSkillDetails('authored-drafted');
-    expect(screen.getByRole('button', { name: /Edit drafted/i })).toBeInTheDocument();
+    // The words are text, shown literally: no <b> element, and the trigger is named by the id.
+    expect(row.querySelector('b')).toBeNull();
+    expect(within(row).getByText(words)).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Actions for drafted', hidden: true })).toBeInTheDocument();
+    for (const el of row.querySelectorAll('*')) {
+      for (const attr of ['aria-label', 'title', 'href', 'src', 'aria-describedby']) {
+        expect(el.getAttribute(attr) ?? '').not.toContain('Approve');
+      }
+    }
+    authoredTitle = 'An agent-authored draft.';
   });
 
   it('Edit on an authored draft adopts it then opens the editor on the copy', async () => {
@@ -386,8 +425,7 @@ describe('SkillsAppStore', () => {
     render(<SkillsAppStore isAdmin={false} />);
     await findRow('authored-drafted');
 
-    await openSkillDetails('authored-drafted');
-    fireEvent.click(screen.getByRole('button', { name: /Edit drafted/i }));
+    await pickSkillAction('authored-drafted', 'Edit');
 
     // The adopt call is made with the draft's (agentId, skillId).
     await waitFor(() =>
@@ -397,18 +435,19 @@ describe('SkillsAppStore', () => {
     expect(await screen.findByTestId('skill-editor')).toBeInTheDocument();
   });
 
-  it('Edit keeps its name while it adopts the draft, and Delete waits for it', async () => {
-    mockListAuthored.mockResolvedValue(AUTHORED);
+  it('while a draft is being adopted its trigger is busy and keeps its name, and every other draft\'s actions are off', async () => {
+    mockListAuthored.mockResolvedValue([...AUTHORED, { skillId: 'other', agentId: 'a1', description: 'Another draft.', status: 'active' }]);
     mockAdoptAuthored.mockReturnValue(new Promise(() => {}));
     render(<SkillsAppStore isAdmin={false} />);
     await findRow('authored-drafted');
-    await openSkillDetails('authored-drafted');
-    const edit = screen.getByRole('button', { name: 'Edit drafted' });
-    fireEvent.click(edit);
-    await waitFor(() => expect(edit).toHaveAttribute('aria-busy', 'true'));
-    expect(screen.getByRole('button', { name: 'Edit drafted' })).toBe(edit);
-    expect(screen.getByRole('button', { name: 'Delete drafted' })).toBeDisabled();
-    fireEvent.click(edit);
+    const trigger = screen.getByRole('button', { name: 'Actions for drafted' });
+    await pickSkillAction('authored-drafted', 'Edit');
+    await waitFor(() => expect(trigger).toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByRole('button', { name: 'Actions for drafted' })).toBe(trigger);
+    expect(screen.getByRole('button', { name: 'Actions for other' })).toBeDisabled();
+    // A second press on the busy trigger opens nothing, so nothing is adopted twice.
+    fireEvent.pointerDown(trigger, MENU);
+    expect(screen.queryByRole('menu')).toBeNull();
     expect(mockAdoptAuthored).toHaveBeenCalledTimes(1);
   });
 
@@ -416,8 +455,7 @@ describe('SkillsAppStore', () => {
     vi.mocked(shareUserSkill).mockReturnValue(new Promise(() => {}));
     render(<SkillsAppStore isAdmin={false} />);
     await findRow('installed-my-helper');
-    await openSkillDetails('installed-my-helper');
-    fireEvent.click(screen.getByRole('button', { name: 'Submit my-helper to workspace' }));
+    await pickSkillAction('installed-my-helper', 'Submit to workspace');
     const dialog = await screen.findByRole('dialog', { name: 'Submit to workspace?' });
     const submit = within(dialog).getByRole('button', { name: 'Submit' });
     fireEvent.click(submit);
@@ -433,8 +471,7 @@ describe('SkillsAppStore', () => {
     vi.mocked(shareUserSkill).mockResolvedValueOnce({ created: true } as never);
     render(<SkillsAppStore isAdmin={false} />);
     await findRow('installed-my-helper');
-    await openSkillDetails('installed-my-helper');
-    fireEvent.click(screen.getByRole('button', { name: 'Submit my-helper to workspace' }));
+    await pickSkillAction('installed-my-helper', 'Submit to workspace');
     const dialog = await screen.findByRole('dialog', { name: 'Submit to workspace?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Submit' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('share: 500');
@@ -447,8 +484,7 @@ describe('SkillsAppStore', () => {
     vi.mocked(shareUserSkill).mockResolvedValue({ created: true } as never);
     render(<SkillsAppStore isAdmin={false} />);
     await findRow('installed-my-helper');
-    await openSkillDetails('installed-my-helper');
-    fireEvent.click(screen.getByRole('button', { name: 'Submit my-helper to workspace' }));
+    await pickSkillAction('installed-my-helper', 'Submit to workspace');
     const dialog = await screen.findByRole('dialog', { name: 'Submit to workspace?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Submit' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Submit to workspace?' })).toBeNull());
@@ -463,8 +499,7 @@ describe('SkillsAppStore', () => {
     render(<SkillsAppStore isAdmin={false} />);
     await findRow('authored-drafted');
 
-    await openSkillDetails('authored-drafted');
-    fireEvent.click(screen.getByRole('button', { name: /Edit drafted/i }));
+    await pickSkillAction('authored-drafted', 'Edit');
 
     expect(await screen.findByText(/not-adoptable/i)).toBeInTheDocument();
     expect(screen.queryByTestId('skill-editor')).toBeNull();
@@ -474,7 +509,7 @@ describe('SkillsAppStore', () => {
   // Admins can uninstall non-user (default / agent) installed skills
   // -------------------------------------------------------------------------
 
-  it('admin: an agent-attached row shows Remove that detaches via patch, preserving siblings', async () => {
+  it('admin: an agent-attached row offers "Remove from this agent", which detaches via patch, preserving siblings', async () => {
     mockGetConnections.mockResolvedValue({
       agentId: 'a1',
       skills: [
@@ -499,11 +534,7 @@ describe('SkillsAppStore', () => {
     ]);
 
     render(<SkillsAppStore isAdmin={true} />);
-    await openSkillDetails('installed-agent-skill');
-    const removeBtn = await screen.findByRole('button', {
-      name: /Remove agent-skill from this agent/i,
-    });
-    fireEvent.click(removeBtn);
+    await pickSkillAction('installed-agent-skill', 'Remove from this agent');
 
     await waitFor(() =>
       expect(mockPatchAgentSkills).toHaveBeenCalledWith('a1', [
@@ -512,7 +543,7 @@ describe('SkillsAppStore', () => {
     );
   });
 
-  it('admin: a default-attached row shows Unset default that clears the workspace default', async () => {
+  it('admin: a default-attached row offers "Unset workspace default", which clears the workspace default', async () => {
     mockGetConnections.mockResolvedValue({
       agentId: 'a1',
       skills: [
@@ -522,18 +553,14 @@ describe('SkillsAppStore', () => {
     mockListUserSkills.mockResolvedValue([]);
 
     render(<SkillsAppStore isAdmin={true} />);
-    await openSkillDetails('installed-web-search');
-    const unsetBtn = await screen.findByRole('button', {
-      name: /Unset web-search as a workspace default/i,
-    });
-    fireEvent.click(unsetBtn);
+    await pickSkillAction('installed-web-search', 'Unset workspace default');
 
     await waitFor(() =>
       expect(mockSetDefault).toHaveBeenCalledWith('web-search', false),
     );
   });
 
-  it('non-admin: a non-removable row shows status text, not an uninstall button', async () => {
+  it('an installed row with nothing to do opens onto its note', async () => {
     mockGetConnections.mockResolvedValue({
       agentId: 'a1',
       skills: [
@@ -543,11 +570,10 @@ describe('SkillsAppStore', () => {
     mockListUserSkills.mockResolvedValue([]);
 
     render(<SkillsAppStore isAdmin={false} />);
-    await findRow('installed-agent-skill');
-    expect(screen.queryByRole('button', { name: /Remove agent-skill/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Unset .* default/i })).toBeNull();
-    await openSkillDetails('installed-agent-skill');
-    expect(screen.getByText('set by admin')).toBeInTheDocument();
+    await openSkillActions('installed-agent-skill');
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByText('Managed by an admin')).toBeInTheDocument();
+    expect(within(menu).queryAllByRole('menuitem')).toHaveLength(0);
   });
 
   // -------------------------------------------------------------------------
@@ -560,14 +586,13 @@ describe('SkillsAppStore', () => {
     render(<SkillsAppStore isAdmin={false} />);
     // The catalog is still browsable, but every Install button is disabled.
     await findRow('catalog-web-search');
-    await openSkillDetails('catalog-pdf-tools');
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Browse' }));
     const installButtons = screen.getAllByRole('button', { name: /^Install$/i });
     expect(installButtons.length).toBeGreaterThan(0);
     for (const b of installButtons) expect(b).toBeDisabled();
     // One notice above the list says why; no per-button tooltip.
     expect(screen.getByText('Create an assistant on the Agents tab first, then install skills onto it.')).toBeInTheDocument();
     // The empty INSTALLED state explains the fix: create an agent on the Agents tab.
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Installed' }));
     // The Browse panel stays mounted with its own notice, so look only inside the Installed panel.
     expect(within(screen.getByRole('tabpanel', { name: 'Installed', hidden: true })).getByText(/Agents tab/i)).toBeInTheDocument();
@@ -576,12 +601,12 @@ describe('SkillsAppStore', () => {
   // Delete authored drafts (fix #1) — before this, an authored draft had only an
   // Edit/adopt affordance and NO way to remove it from the UI.
 
-  it('an authored draft shows a Delete button', async () => {
+  it('an authored draft is deleted from its menu', async () => {
     mockListAuthored.mockResolvedValue(AUTHORED);
     render(<SkillsAppStore isAdmin={false} />);
     await findRow('authored-drafted');
-    await openSkillDetails('authored-drafted');
-    expect(screen.getByRole('button', { name: /Delete drafted/i })).toBeInTheDocument();
+    await openSkillActions('authored-drafted');
+    expect(await screen.findByRole('menuitem', { name: 'Delete' })).toBeInTheDocument();
   });
 
   it('Delete on an authored draft confirms, calls deleteAuthoredSkill, and drops it from the list', async () => {
@@ -592,8 +617,7 @@ describe('SkillsAppStore', () => {
     await findRow('authored-drafted');
 
     // Click Delete → a confirmation dialog appears (no call yet).
-    await openSkillDetails('authored-drafted');
-    fireEvent.click(screen.getByRole('button', { name: /Delete drafted/i }));
+    await pickSkillAction('authored-drafted', 'Delete');
     expect(await screen.findByText(/Delete authored draft\?/i)).toBeInTheDocument();
     expect(mockDeleteAuthored).not.toHaveBeenCalled();
 
@@ -616,8 +640,7 @@ describe('SkillsAppStore', () => {
     mockListAuthored.mockResolvedValue([]);
     render(<SkillsAppStore isAdmin={false} />);
     await findRow('authored-drafted');
-    await openSkillDetails('authored-drafted');
-    fireEvent.click(screen.getByRole('button', { name: /Delete drafted/i }));
+    await pickSkillAction('authored-drafted', 'Delete');
     fireEvent.click(await screen.findByRole('button', { name: /^Delete$/ }));
     await waitFor(() => expect(queryRow('authored-drafted')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Create' })));
@@ -629,8 +652,7 @@ describe('SkillsAppStore', () => {
     await findRow('installed-my-helper');
     mockListUserSkills.mockResolvedValue([]);
     mockGetConnections.mockResolvedValue({ agentId: 'a1', skills: INSTALLED.filter((sk) => sk.skillId !== 'my-helper') });
-    await openSkillDetails('installed-my-helper');
-    fireEvent.click(screen.getByRole('button', { name: /Delete my-helper/i }));
+    await pickSkillAction('installed-my-helper', 'Delete skill');
     fireEvent.click(await screen.findByRole('button', { name: /^Delete$/ }));
     await waitFor(() => expect(mockDeleteUserSkill).toHaveBeenCalledWith('my-helper'));
     await waitFor(() => expect(queryRow('installed-my-helper')).toBeNull());
@@ -652,8 +674,7 @@ describe('SkillsAppStore', () => {
     render(<SkillsAppStore isAdmin={false} />);
     fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Review' }));
     expect(screen.getByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'true');
-    fireEvent.click(within(await findRow('authored-drafted')).getByRole('button'));
-    fireEvent.click(await screen.findByRole('button', { name: /Delete drafted/i }));
+    await pickSkillAction('authored-drafted', 'Delete', 'Review');
     fireEvent.click(await screen.findByRole('button', { name: /^Delete$/ }));
     await waitFor(() => expect(screen.queryByRole('tab', { name: 'Review' })).toBeNull());
     expect(screen.getByRole('tab', { name: 'Installed' })).toHaveAttribute('aria-selected', 'true');
@@ -665,8 +686,7 @@ describe('SkillsAppStore', () => {
     mockDeleteUserSkill.mockResolvedValue(undefined);
     mockListUserSkills.mockResolvedValue([]);
     mockGetConnections.mockResolvedValue({ agentId: 'a1', skills: INSTALLED.filter((sk) => sk.skillId !== 'my-helper') });
-    await openSkillDetails('installed-my-helper');
-    fireEvent.click(screen.getByRole('button', { name: /Delete my-helper/i }));
+    await pickSkillAction('installed-my-helper', 'Delete skill');
     fireEvent.click(await screen.findByRole('button', { name: /^Delete$/ }));
     await waitFor(() => expect(mockDeleteUserSkill).toHaveBeenCalledWith('my-helper'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -683,8 +703,7 @@ describe('SkillsAppStore', () => {
     render(<SkillsAppStore isAdmin={false} />);
     await findRow('authored-drafted');
 
-    await openSkillDetails('authored-drafted');
-    fireEvent.click(screen.getByRole('button', { name: /Delete drafted/i }));
+    await pickSkillAction('authored-drafted', 'Delete');
     fireEvent.click(await screen.findByRole('button', { name: /^Delete$/ }));
 
     expect(await screen.findByText(/agent not accessible/i)).toBeInTheDocument();
@@ -722,9 +741,8 @@ describe('SkillsAppStore', () => {
     // It shows the "your own" badge.
     expect(screen.getByText('My brand-new skill.')).toBeInTheDocument();
     // Edit and Delete buttons are present.
-    await openSkillDetails('installed-my-new-skill');
-    expect(screen.getByRole('button', { name: /Edit my-new-skill/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Delete my-new-skill/i })).toBeInTheDocument();
+    await openSkillActions('installed-my-new-skill');
+    expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).toEqual(['Edit skill', 'Submit to workspace', 'Delete skill']);
   });
 
   it('a user-owned-but-not-installed skill is counted in the Installed total', async () => {
@@ -786,8 +804,7 @@ describe('SkillsAppStore', () => {
     // is only in the authored section — NOT in ownNotInstalled — so the Edit
     // button is unambiguous.
     await findRow('authored-drafted');
-    await openSkillDetails('authored-drafted');
-    fireEvent.click(screen.getByRole('button', { name: /Edit drafted/i }));
+    await pickSkillAction('authored-drafted', 'Edit');
     await waitFor(() => expect(mockAdoptAuthored).toHaveBeenCalledWith('a1', 'drafted'));
 
     // Editor opens on the adopted copy. Simulate the editor saving (onSaved fires).
@@ -798,6 +815,88 @@ describe('SkillsAppStore', () => {
     expect(await findRow('installed-drafted')).toBeInTheDocument();
     // The authored shelf no longer shows the draft (it was adopted).
     expect(queryRow('authored-drafted')).toBeNull();
+  });
+
+  // Closes the follow-up on the authored delete: while the confirm is out, nothing else on the shelf can start a write.
+  it('while an authored draft is being deleted, the confirm is busy and every authored row\'s actions are off; afterwards focus is on Create', async () => {
+    const two: AuthoredSkillListing[] = [...AUTHORED, { skillId: 'other', agentId: 'a1', description: 'Another draft.', status: 'active' }];
+    mockListAuthored.mockResolvedValueOnce(two);
+    let finish!: () => void;
+    mockDeleteAuthored.mockReturnValue(new Promise<void>((r) => { finish = r; }));
+    render(<SkillsAppStore isAdmin={false} />);
+    await findRow('authored-drafted');
+    await pickSkillAction('authored-drafted', 'Delete');
+    const dialog = await screen.findByRole('dialog', { name: 'Delete authored draft?' });
+    const confirm = within(dialog).getByRole('button', { name: 'Delete' });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(confirm).toHaveAttribute('aria-busy', 'true'));
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Actions for drafted', hidden: true })).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('button', { name: 'Actions for other', hidden: true })).toBeDisabled();
+    mockListAuthored.mockResolvedValue([two[1]!]);
+    finish();
+    await waitFor(() => expect(queryRow('authored-drafted')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Create' })));
+  });
+
+  it('browse, admin: "Set as workspace default" sets it, the trigger is busy meanwhile, and once the row leaves Browse focus parks on Create', async () => {
+    mockListUserSkills.mockResolvedValue([]);
+    let finish!: () => void;
+    mockSetDefault.mockReturnValue(new Promise<void>((r) => { finish = r; }));
+    render(<SkillsAppStore isAdmin={true} />);
+    await findRow('catalog-pdf-tools');
+    const trigger = screen.getByRole('button', { name: 'Actions for pdf-tools', hidden: true });
+    await pickSkillAction('catalog-pdf-tools', 'Set as workspace default');
+    await waitFor(() => expect(mockSetDefault).toHaveBeenCalledWith('pdf-tools', true));
+    await waitFor(() => expect(trigger).toHaveAttribute('aria-busy', 'true'));
+    // The re-read now shows it installed, so its row leaves Browse.
+    mockGetConnections.mockResolvedValue({ agentId: 'a1', skills: [...INSTALLED, { skillId: 'pdf-tools', description: 'Work with PDFs.', source: 'default', removable: false }] });
+    finish();
+    await waitFor(() => expect(queryRow('catalog-pdf-tools')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Create' })));
+  });
+
+  it('browse: a default-attached listing says "Workspace default"', async () => {
+    mockListCatalog.mockResolvedValue([
+      { skillId: 'pdf-tools', description: 'Work with PDFs.', defaultAttached: true, connectors: ['pdf'] },
+      { skillId: 'web-search', description: 'Search the web.', defaultAttached: false, connectors: [] },
+    ]);
+    mockGetConnections.mockResolvedValue({ agentId: 'a1', skills: [] });
+    mockListUserSkills.mockResolvedValue([]);
+    render(<SkillsAppStore isAdmin={true} />);
+    expect(await findRow('catalog-pdf-tools')).toHaveTextContent('Workspace default');
+    expect(getRow('catalog-web-search')).not.toHaveTextContent('Workspace default');
+    // An admin on a default-attached listing is offered the opposite.
+    await openSkillActions('catalog-pdf-tools');
+    expect(await screen.findByRole('menuitem', { name: 'Unset workspace default' })).toBeInTheDocument();
+  });
+
+  it('a failed default change shows the page Notice, and the next attempt clears it', async () => {
+    mockListUserSkills.mockResolvedValue([]);
+    mockSetDefault.mockRejectedValueOnce(new Error('default: 500'));
+    render(<SkillsAppStore isAdmin={true} />);
+    await pickSkillAction('catalog-pdf-tools', 'Set as workspace default');
+    expect(await screen.findByText('default: 500')).toBeInTheDocument();
+    // The row stays; its trigger is idle again.
+    expect(screen.getByRole('button', { name: 'Actions for pdf-tools', hidden: true })).not.toHaveAttribute('aria-busy', 'true');
+    mockSetDefault.mockResolvedValueOnce(undefined);
+    await pickSkillAction('catalog-pdf-tools', 'Set as workspace default');
+    await waitFor(() => expect(screen.queryByText('default: 500')).toBeNull());
+    expect(mockSetDefault).toHaveBeenCalledTimes(2);
+  });
+
+  it('global installed rows don\'t offer "Edit workspace skill" to an admin; the agent page does', async () => {
+    mockListUserSkills.mockResolvedValue([]);
+    const { unmount } = render(<SkillsAppStore isAdmin={true} />);
+    await openSkillActions('installed-web-search');
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Unset workspace default']);
+    unmount();
+
+    mockListAgents.mockResolvedValue([]);
+    render(<SkillsAppStore isAdmin={true} agentId="a1" agentName="Alpha" />);
+    fireEvent.pointerDown(await screen.findByRole('button', { name: 'Actions for web-search' }), MENU);
+    expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).toEqual(['Edit workspace skill', 'Unset workspace default']);
   });
 });
 

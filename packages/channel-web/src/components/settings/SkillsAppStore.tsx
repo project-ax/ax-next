@@ -38,23 +38,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Select, Stack, StatusBadge, Tabs, Text, TextField } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
-import {
-  Trash2,
-  Pencil,
-  Plus,
-  Share2,
-  Search,
-  Star,
-  XCircle,
-  ChevronRight,
-} from 'lucide-react';
+import { MoreHorizontal, Plus, Search } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
 import { listChatAgents, type ChatAgentSummary } from '@/lib/agents';
 import {
   attachConnectionSkill,
@@ -82,7 +72,6 @@ import {
 import { listAdminAgents, patchAgentSkillAttachments } from '@/lib/admin';
 import type { SkillSummary, AuthoredSkillListing } from '@ax/skills';
 import { SkillForm } from './SkillForm';
-import { SheetRow } from './SettingsLayout';
 import { useAdminPage } from '@/components/admin/admin-page';
 import { DialogDescription } from '@/components/ui/dialog';
 import { humanizeId } from '@/lib/humanize';
@@ -102,21 +91,6 @@ type EditorTarget =
   | { mode: 'edit-user'; skillId: string }
   | { mode: 'create-admin' }
   | { mode: 'edit-admin'; skillId: string };
-
-/**
- * One skill row. The global Settings page keeps its summary row whose actions open in a details sheet; the
- * agent-scoped page keeps its actions inline, in the row's trailing slot.
- */
-function SkillListRow({ sheet, title, meta, description, actions }: {
-  sheet: boolean;
-  title: string;
-  meta?: ReactNode;
-  description?: string | undefined;
-  actions: ReactNode;
-}) {
-  const shared = { title, ...(meta ? { meta } : {}), ...(description ? { description } : {}) };
-  return sheet ? <SheetRow {...shared}>{actions}</SheetRow> : <ListRow {...shared} trailing={actions} />;
-}
 
 export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { isAdmin: boolean; agentId?: string; agentName?: string }) {
   const [tab, setTab] = useState('installed');
@@ -165,6 +139,8 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   // in flight (its `agentId/skillId` key) — mirrors pendingDelete / adopting.
   const [pendingDismiss, setPendingDismiss] = useState<AuthoredSkillListing | null>(null);
   const [dismissing, setDismissing] = useState<string | null>(null);
+  // The skill whose workspace-default change is out (the request and the re-read), so its menu trigger shows busy.
+  const [defaulting, setDefaulting] = useState<string | null>(null);
 
   // ---- data loads -------------------------------------------------------
 
@@ -327,11 +303,18 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   }
 
   async function handleSetDefault(skillId: string, next: boolean): Promise<void> {
+    setError(null);
+    setDefaulting(skillId);
     try {
       await setSkillDefaultAttached(skillId, next);
       await Promise.all([refreshCatalog(), refreshInstalled(agentId)]);
+      // A row that moved shelves took its menu trigger with it; park focus on the page's primary action. A row that
+      // stayed keeps focus (this waits for the trigger to leave, and gives up after a few seconds).
+      focusAfterRemoval(() => createRef.current);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDefaulting(null);
     }
   }
 
@@ -426,6 +409,15 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   const notInstalledCount = notInstalled.length;
   const hasPendingAuthored = visibleAuthored.some((a) => a.status !== 'active');
 
+  // The three things a person can do to a skill they own. Called as a function (not rendered), so a Menu sees its items.
+  const ownItems = (skillId: string) => (
+    <>
+      <MenuItem onSelect={() => setEditor({ mode: 'edit-user', skillId })}>Edit skill</MenuItem>
+      <MenuItem onSelect={() => { setShareResult(null); setPendingShare(skillId); }}>Submit to workspace</MenuItem>
+      <MenuItem tone="danger" onSelect={() => setPendingDelete({ skillId, scope: 'user' })}>Delete skill</MenuItem>
+    </>
+  );
+
   function renderAuthored(rows: AuthoredSkillListing[]) {
     return rows.length > 0 && (
             <Section
@@ -439,34 +431,19 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                   const isDismissing = dismissing === key;
                   const busy = adopting !== null || dismissing !== null;
                   return (
-                    <SkillListRow
+                    <ListRow
                       key={key}
-                      sheet={!fixedAgentId}
                       title={a.description || a.skillId}
                       meta={fixedAgentId ? `${a.skillId} · ${a.agentId}` : `${a.skillId} · ${a.agentId} · ${a.status === 'active' ? 'Active' : 'Pending review'}`}
-                      actions={<>
+                      trailing={<>
                         <StatusBadge tone={a.status === 'active' ? 'success' : 'neutral'} dot>
                           {a.status === 'active' ? 'active' : 'pending review'}
                         </StatusBadge>
-                        <AxButton
-                          size="sm"
-                          busy={isAdopting}
-                          disabled={busy && !isAdopting}
-                          onClick={() => void handleAdopt(a)}
-                          aria-label={`Edit ${a.skillId}`}
-                        >
-                          Edit
-                        </AxButton>
-                        <AxButton
-                          intent="quiet"
-                          size="sm"
-                          busy={isDismissing}
-                          disabled={busy && !isDismissing}
-                          onClick={() => setPendingDismiss(a)}
-                          aria-label={`Delete ${a.skillId}`}
-                        >
-                          Delete
-                        </AxButton>
+                        {/* Named by the skill id: the title is the agent's own words and never goes into a label. */}
+                        <Menu trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${a.skillId}`} intent="quiet" busy={isAdopting || isDismissing} disabled={busy && !isAdopting && !isDismissing} />}>
+                          <MenuItem onSelect={() => void handleAdopt(a)}>Edit</MenuItem>
+                          <MenuItem tone="danger" onSelect={() => setPendingDismiss(a)}>Delete</MenuItem>
+                        </Menu>
                       </>}
                     />
                   );
@@ -504,41 +481,15 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                   They exist in ownSkills but aren't returned by getConnections, so
                   without this they'd be invisible after the editor closes (the bug). */}
               {(fixedAgentId ? [] : ownNotInstalled).map((s) => (
-                <SkillListRow
+                <ListRow
                   key={`own-${s.id}`}
-                  sheet
                   title={humanizeId(s.id)}
                   meta="Your own · not attached"
                   description={s.description}
-                  actions={<>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setEditor({ mode: 'edit-user', skillId: s.id })}
-                      aria-label={`Edit ${s.id}`}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setShareResult(null);
-                        setPendingShare(s.id);
-                      }}
-                      aria-label={`Submit ${s.id} to workspace`}
-                    >
-                      <Share2 className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setPendingDelete({ skillId: s.id, scope: 'user' })}
-                      aria-label={`Delete ${s.id}`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </>}
+                  trailing={
+                    <Menu trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${s.id}`} intent="quiet" />}>
+                      {ownItems(s.id)}
+                    </Menu>}
                 />
               ))}
               {installed.map((s) => {
@@ -547,105 +498,32 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                 // not just source='user' (explicit attachment), but also
                 // source='default' when the user created a default-attached skill.
                 const isOwn = own !== undefined;
-                if (fixedAgentId) return <ListRow
+                const adminCanUnset = isAdmin && (s.source === 'default' || s.source === 'agent');
+                const items = <>
+                  {isOwn && ownItems(s.skillId)}
+                  {!isOwn && isAdmin && fixedAgentId && <MenuItem onSelect={() => setEditor({ mode: 'edit-admin', skillId: s.skillId })}>Edit workspace skill</MenuItem>}
+                  {s.removable ? <MenuItem onSelect={() => void handleRemove(s.skillId)}>Remove from this agent</MenuItem>
+                    // A workspace default is on EVERY agent; the only way to uninstall it is to unset the default
+                    // (workspace-wide, not just this agent), and the label says so.
+                    : isAdmin && s.source === 'default' ? <MenuItem onSelect={() => void handleSetDefault(s.skillId, false)}>Unset workspace default</MenuItem>
+                    // An admin per-agent attachment: detach it from THIS agent.
+                    : isAdmin && s.source === 'agent' ? <MenuItem onSelect={() => void handleRemoveAgentSkill(s.skillId)}>Remove from this agent</MenuItem>
+                    : null}
+                </>;
+                return <ListRow
                   key={s.skillId}
                   title={humanizeId(s.skillId)}
-                  meta="Enabled"
+                  meta={fixedAgentId ? 'Enabled' : [s.source === 'default' ? 'Workspace default' : null, isOwn ? 'Your own' : null].filter(Boolean).join(' · ') || 'Enabled'}
+                  {...(fixedAgentId ? {} : { description: s.description })}
                   trailing={
                   /* Menu is never modal: Delete skill's dialog removes this row, and a modal menu would leave <body> unclickable. */
                   <Menu
-                    trigger={<IconButton icon={ChevronRight} label={`Actions for ${s.skillId}`} intent="quiet" />}
-                    note={s.removable || (isAdmin && (s.source === 'default' || s.source === 'agent')) ? undefined : s.source === 'default' ? 'From workspace defaults' : 'Managed by an admin'}
+                    trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${s.skillId}`} intent="quiet" busy={defaulting === s.skillId} />}
+                    note={s.removable || adminCanUnset ? undefined : s.source === 'default' ? 'From workspace defaults' : 'Managed by an admin'}
                   >
-                    <MenuGroup label={s.description}>
-                      {isOwn && <>
-                        <MenuItem onSelect={() => setEditor({ mode: 'edit-user', skillId: s.skillId })}>Edit skill</MenuItem>
-                        <MenuItem onSelect={() => { setShareResult(null); setPendingShare(s.skillId); }}>Submit to workspace</MenuItem>
-                        <MenuItem tone="danger" onSelect={() => setPendingDelete({ skillId: s.skillId, scope: 'user' })}>Delete skill</MenuItem>
-                      </>}
-                      {!isOwn && isAdmin && <MenuItem onSelect={() => setEditor({ mode: 'edit-admin', skillId: s.skillId })}>Edit workspace skill</MenuItem>}
-                      {s.removable ? <MenuItem onSelect={() => void handleRemove(s.skillId)}>Remove from this agent</MenuItem> : isAdmin && s.source === 'default' ? <MenuItem onSelect={() => void handleSetDefault(s.skillId, false)}>Unset workspace default</MenuItem> : isAdmin && s.source === 'agent' ? <MenuItem onSelect={() => void handleRemoveAgentSkill(s.skillId)}>Remove from this agent</MenuItem> : null}
-                    </MenuGroup>
+                    {fixedAgentId ? <MenuGroup label={s.description}>{items}</MenuGroup> : items}
                   </Menu>}
                 />;
-                return (
-                  <SkillListRow
-                    key={s.skillId}
-                    sheet
-                    title={humanizeId(s.skillId)}
-                    meta={[s.source === 'default' ? 'Workspace default' : null, isOwn ? 'Your own' : null].filter(Boolean).join(' · ') || 'Enabled'}
-                    description={s.description}
-                    actions={<>
-                      {isOwn && (
-                        <>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setEditor({ mode: 'edit-user', skillId: s.skillId })}
-                            aria-label={`Edit ${s.skillId}`}
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              setShareResult(null);
-                              setPendingShare(s.skillId);
-                            }}
-                            aria-label={`Submit ${s.skillId} to workspace`}
-                          >
-                            <Share2 className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setPendingDelete({ skillId: s.skillId, scope: 'user' })}
-                            aria-label={`Delete ${s.skillId}`}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        </>
-                      )}
-                      {s.removable ? (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => void handleRemove(s.skillId)}
-                          aria-label={`Remove ${s.skillId}`}
-                        >
-                          Remove
-                        </Button>
-                      ) : isAdmin && s.source === 'default' ? (
-                        // A workspace default is on EVERY agent; the only way to
-                        // uninstall it is to unset the default (workspace-wide,
-                        // not just this agent) — the label says so.
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => void handleSetDefault(s.skillId, false)}
-                          aria-label={`Unset ${s.skillId} as a workspace default`}
-                        >
-                          Unset default
-                        </Button>
-                      ) : isAdmin && s.source === 'agent' ? (
-                        // An admin per-agent attachment — detach it from THIS agent.
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => void handleRemoveAgentSkill(s.skillId)}
-                          aria-label={`Remove ${s.skillId} from this agent`}
-                        >
-                          Remove
-                        </Button>
-                      ) : (
-                        <span className="text-xs text-muted-foreground pl-1">
-                          {s.source === 'default' ? 'from workspace' : 'set by admin'}
-                        </span>
-                      )}
-                    </>}
-                  />
-                );
               })}
             </List>
           )}
@@ -748,55 +626,25 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
           ) : (
             <List label="Available in your workspace">
               {notInstalled.map((c) => (
-                <SkillListRow
+                <ListRow
                   key={c.skillId}
-                  sheet={!fixedAgentId}
                   title={humanizeId(c.skillId)}
-                  meta="Not installed"
+                  meta={c.defaultAttached ? 'Not installed · Workspace default' : 'Not installed'}
                   description={c.description}
-                  actions={<>
-                    {isAdmin && !ownSkills.has(c.skillId) && (
-                      <>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void handleSetDefault(c.skillId, !c.defaultAttached)}
-                          aria-label={
-                            c.defaultAttached
-                              ? `Unset ${c.skillId} as default`
-                              : `Set ${c.skillId} as default`
-                          }
-                        >
-                          <Star
-                            className={
-                              'h-3.5 w-3.5' + (c.defaultAttached ? ' fill-current' : '')
-                            }
-                          />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setEditor({ mode: 'edit-admin', skillId: c.skillId })}
-                          aria-label={`Edit ${c.skillId} definition`}
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() =>
-                            setPendingDelete({ skillId: c.skillId, scope: 'workspace' })
-                          }
-                          aria-label={`Remove ${c.skillId} from workspace`}
-                        >
-                          <XCircle className="h-3.5 w-3.5" />
-                        </Button>
-                      </>
-                    )}
+                  trailing={<>
                     {/* No agent yet: Install is off, and the notice above the list says why. */}
-                    <Button variant="outline" size="sm" disabled={agentId === ''} onClick={() => setInstalling(c)}>
+                    <AxButton intent="secondary" size="sm" disabled={agentId === ''} onClick={() => setInstalling(c)}>
                       Install
-                    </Button>
+                    </AxButton>
+                    {isAdmin && !ownSkills.has(c.skillId) && (
+                      <Menu trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${c.skillId}`} intent="quiet" busy={defaulting === c.skillId} />}>
+                        <MenuItem onSelect={() => void handleSetDefault(c.skillId, !c.defaultAttached)}>
+                          {c.defaultAttached ? 'Unset workspace default' : 'Set as workspace default'}
+                        </MenuItem>
+                        <MenuItem onSelect={() => setEditor({ mode: 'edit-admin', skillId: c.skillId })}>Edit workspace skill</MenuItem>
+                        <MenuItem tone="danger" onSelect={() => setPendingDelete({ skillId: c.skillId, scope: 'workspace' })}>Remove from workspace</MenuItem>
+                      </Menu>
+                    )}
                   </>}
                 />
               ))}
@@ -910,46 +758,53 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
         </Dialog>
       )}
 
-      <ConfirmAction
-        open={pendingDelete !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingDelete(null);
-        }}
-        title={pendingDelete?.scope === 'workspace' ? 'Remove from workspace?' : 'Delete skill?'}
-        description={
-          pendingDelete?.scope === 'workspace'
-            ? `Remove ${pendingDelete.skillId} from the workspace catalog? It will no longer be available for anyone to install.`
-            : `Delete ${pendingDelete?.skillId ?? ''}? This cannot be undone. If it's attached to any agent, the delete will fail and you'll need to remove it first.`
-        }
-        confirmLabel={pendingDelete?.scope === 'workspace' ? 'Remove' : 'Delete'}
-        errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
-        onConfirm={() => (pendingDelete ? handleDelete(pendingDelete.skillId, pendingDelete.scope) : undefined)}
-      />
+      {/* One dialog per opening (a fresh one each time), so a retry never starts from the last one's error or busy state. */}
+      {pendingDelete !== null && (
+        <ConfirmAction
+          open
+          onOpenChange={(open) => {
+            if (!open) setPendingDelete(null);
+          }}
+          title={pendingDelete.scope === 'workspace' ? 'Remove from workspace?' : 'Delete skill?'}
+          description={
+            pendingDelete.scope === 'workspace'
+              ? `Remove ${pendingDelete.skillId} from the workspace catalog? It will no longer be available for anyone to install.`
+              : `Delete ${pendingDelete.skillId}? This cannot be undone. If it's attached to any agent, the delete will fail and you'll need to remove it first.`
+          }
+          confirmLabel={pendingDelete.scope === 'workspace' ? 'Remove' : 'Delete'}
+          errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
+          onConfirm={() => handleDelete(pendingDelete.skillId, pendingDelete.scope)}
+        />
+      )}
 
-      <ConfirmAction
-        open={pendingDismiss !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingDismiss(null);
-        }}
-        title="Delete authored draft?"
-        description={`Delete the draft ${pendingDismiss?.skillId ?? ''} authored by your agent? This removes the draft only — it doesn't touch any editable copy you've already adopted. If the agent authors it again later, it can re-appear here.`}
-        confirmLabel="Delete"
-        errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
-        onConfirm={() => (pendingDismiss ? handleDismiss(pendingDismiss) : undefined)}
-      />
+      {pendingDismiss !== null && (
+        <ConfirmAction
+          open
+          onOpenChange={(open) => {
+            if (!open) setPendingDismiss(null);
+          }}
+          title="Delete authored draft?"
+          description={`Delete the draft ${pendingDismiss.skillId} authored by your agent? This removes the draft only — it doesn't touch any editable copy you've already adopted. If the agent authors it again later, it can re-appear here.`}
+          confirmLabel="Delete"
+          errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
+          onConfirm={() => handleDismiss(pendingDismiss)}
+        />
+      )}
 
-      <ConfirmAction
-        open={pendingShare !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingShare(null);
-        }}
-        tone="neutral"
-        title="Submit to workspace?"
-        description={`Submit ${pendingShare ?? ''} for org-wide use. An admin reviews it before it goes live. Once admitted, it ships to everyone read-only and your editable copy is retired.`}
-        confirmLabel="Submit"
-        errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
-        onConfirm={() => (pendingShare ? handleShare(pendingShare) : undefined)}
-      />
+      {pendingShare !== null && (
+        <ConfirmAction
+          open
+          onOpenChange={(open) => {
+            if (!open) setPendingShare(null);
+          }}
+          tone="neutral"
+          title="Submit to workspace?"
+          description={`Submit ${pendingShare} for org-wide use. An admin reviews it before it goes live. Once admitted, it ships to everyone read-only and your editable copy is retired.`}
+          confirmLabel="Submit"
+          errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
+          onConfirm={() => handleShare(pendingShare)}
+        />
+      )}
 
       {installing !== null && (
         <SkillInstallConsentDialog

@@ -351,10 +351,7 @@
       "count": 1
     },
     "ax-ui/no-classname": {
-      "count": 3
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
+      "count": 2
     }
   },
   "packages/channel-web/src/components/slack/BotTokenReplaceDialog.tsx": {
