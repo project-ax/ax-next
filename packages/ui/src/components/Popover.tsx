@@ -53,6 +53,9 @@ const CONTENT =
  * - The dialog is named by its trigger (`aria-labelledby`), so it reads as what opened it.
  * - Focus moves into the dialog on open. Escape or a click outside closes it, and Escape returns focus to the trigger;
  *   a click outside leaves focus where the click put it.
+ * - Tab and Shift+Tab do nothing inside a popover with no focusable content. Radix's focus scope loops Tab inside the
+ *   dialog, non-modal as it is, and with nowhere to move it keeps focus on the dialog. Escape is the way out, and it
+ *   returns focus to the trigger.
  * - Its children are rendered only while open. On the server it renders its closed trigger only.
  * - Non-modal and with no scroll lock, as the shadcn popover it replaces, and with no animation. Radix gives the
  *   trigger `aria-haspopup="dialog"`, `aria-expanded` and `aria-controls` (the dialog's id).

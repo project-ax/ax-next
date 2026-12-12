@@ -1285,6 +1285,35 @@ test('components-popover--closed: Tab, Enter, Escape, Space and a click outside'
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 });
 
+// A popover with nothing focusable inside (a description: text only). Radix's focus scope loops Tab inside the dialog,
+// non-modal as it is, so Tab and Shift+Tab move nothing and close nothing: focus stays in the dialog. Escape is the way
+// out, back to the trigger. The same as the shadcn popover it replaces, which runs the same Radix code.
+test('components-popover--closed: Tab and Shift+Tab stay in a text-only dialog, and Escape is the way out', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-popover--closed&viewMode=story');
+  const button = page.getByRole('button', { name: 'What Linear says it does' });
+  await button.waitFor();
+  const dialog = page.getByRole('dialog', { name: 'What Linear says it does' });
+  const focusIsInDialog = () => dialog.evaluate((d) => d.contains(document.activeElement));
+
+  await page.keyboard.press('Tab');
+  await expect(button).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  await expect.poll(focusIsInDialog).toBe(true);
+
+  for (const key of ['Tab', 'Tab', 'Shift+Tab', 'Shift+Tab']) {
+    await page.keyboard.press(key);
+    expect(await focusIsInDialog(), `focus after ${key}`).toBe(true);
+    await expect(dialog).toBeVisible();
+    await expect(button).toHaveAttribute('aria-expanded', 'true');
+  }
+
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+});
+
 // S7b-5 Review Focus 1: a 60-character name with no break in it wraps inside the trigger at 390px, the open dialog and a
 // 120-character run in it stay on screen with nothing cut (each box holds its text and took several lines), and the
 // page never scrolls sideways. Reopened at 320px (WCAG 1.4.10 reflow), the dialog still fits.
