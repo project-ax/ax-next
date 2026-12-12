@@ -49,7 +49,8 @@ const CONTENT = 'ax-box-border ax-w-full ax-min-w-none';
  *   can't hold a `p`. It is drawn as given, a text node for text, and wraps whole. Nothing is built from it: no title,
  *   no label, no other attribute. So a tool's or a model's words can be a summary.
  * - `heading` puts the summary button in a `Heading`, at the level a `Heading` there gets (the WAI-ARIA accordion's
- *   header): an `h3` inside a `Section`, an `h2` with none around it. Only the button is in it.
+ *   header): one below the `Section` around it, so an `h3` in a page's section, and an `h2` with no `Section` around
+ *   it. Only the button is in it.
  * - `note` is drawn under the summary, open or closed, before the content. It is drawn as given, outside the button
  *   and the heading, so it keeps its own role (a live region stays one) and isn't part of the button's name.
  * - The chevron after the summary is decorative. It swaps (right while closed, down while open) rather than rotating:
@@ -58,8 +59,8 @@ const CONTENT = 'ax-box-border ax-w-full ax-min-w-none';
  * - `summaryRef` reaches the button, for a caller that lands focus on it.
  */
 export function Disclosure({ summary, children, summaryRef, heading, note, open, onOpenChange }: DisclosureProps): ReactElement {
-  // The internal state is used only when the caller doesn't hold it. Either way it drives a controlled Radix root, as
-  // ListRow's expandable row does.
+  // The internal state is used only when the caller doesn't hold it. Either way, the state in force drives a controlled
+  // Radix root, as ListRow's expandable row does.
   const [ownOpen, setOwnOpen] = useState(false);
   const isOpen = open ?? ownOpen;
   const change = (next: boolean): void => {
