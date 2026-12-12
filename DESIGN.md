@@ -140,7 +140,7 @@ Use 9px control corners and 16px panel/composer corners. The standard Tailwind `
 
 **Buttons.** The shared `Button` default variant uses monochrome action tokens. `secondary` and `outline` are subtly raised. Preserve visible focus rings and disabled behavior.
 
-**Cards and fields.** `Card` uses the raised surface with panel corners and shadow. Fields come from `@project-ax/ui` (`TextField`, `TextArea`, `Select`, `Combobox`, `Checkbox`, `Switch`, `RadioGroup`, `Fieldset`, `Form`, `FormActions`); each takes a required `label`.
+**Cards and fields.** `Card` uses the raised surface with panel corners and shadow. Fields come from `@project-ax/ui` (`TextField`, `TextArea`, `Select`, `Combobox`, `Checkbox`, `Switch`, `RadioGroup`, `Fieldset`, `Form`, `FormActions`); each takes a required `label`. Settings pages save through `SaveBar`: it appears only while something is unsaved, sticks to the bottom of what it saves (the page keeps a focused control clear of it), and offers Discard and Save. A save that lands says so in a toast, never a "Saved." line.
 
 **Navigation.** Every navigation row is `NavItem` from `@project-ax/ui`: one selected style (`aria-current`, accent-soft fill), in the column, the icon rail and the drawer. Section labels come from `NavSection`. Existing unread/status marks keep their semantics.
 
