@@ -808,22 +808,19 @@
     }
   },
   "packages/channel-web/src/components/workspace/TaskUpdates.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 2
-    },
     "ax-ui/no-raw-elements": {
-      "count": 2
+      "count": 1
     }
   },
   "packages/channel-web/src/components/workspace/TasksPage.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 3
+      "count": 2
     },
     "ax-ui/no-classname": {
       "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 9
+      "count": 8
     }
   },
   "packages/channel-web/src/components/workspace/TodayTaskGroup.tsx": {
