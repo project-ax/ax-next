@@ -396,6 +396,20 @@ describe('ArtifactViewer', () => {
     expect(api.renameArtifact).not.toHaveBeenCalled();
   });
 
+  it('a confirm from More actions (mounted per opening): Cancel returns focus to More actions and changes nothing', async () => {
+    api.artifact.mockResolvedValue(detail({ linkOn: true }));
+    renderViewer();
+    await screen.findByTitle('Deal tracker');
+    const more = screen.getByRole('button', { name: 'More actions' });
+    openMenu();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Turn off link…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Turn off the link?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(more).toHaveFocus());
+    expect(api.setArtifactLink).not.toHaveBeenCalled();
+  });
+
   it('Rename: a 400 marks the name field invalid and focuses it, with no Notice', async () => {
     api.renameArtifact.mockRejectedValueOnce(new WorkspaceApiError('/artifacts/art-1', 400));
     renderViewer();
