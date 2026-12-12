@@ -791,6 +791,7 @@ describe('UsageTab — pausing someone', () => {
       expect(within(dialog).getByRole('button', { name: 'Pause agents' })).toHaveAttribute('aria-busy', 'true'),
     );
     fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.getByRole('dialog', { name: 'Pause agents for Sam Chen?' })).toBeInTheDocument();
     release(json(500, {}));

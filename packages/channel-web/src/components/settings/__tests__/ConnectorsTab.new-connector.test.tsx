@@ -119,9 +119,11 @@ describe('New connector asks what kind (TASK-1239)', () => {
     expect(screen.getByText('The directory isn’t available yet')).toBeInTheDocument();
   });
 
-  it('Escape closes the question without opening an editor, even with services picked', async () => {
+  it('Escape closes the question without opening an editor, even with services picked, and the tab asks again', async () => {
     render(<ConnectorsTab />);
-    fireEvent.click(await screen.findByRole('button', { name: 'New connector' }));
+    const opener = await screen.findByRole('button', { name: 'New connector' });
+    opener.focus();
+    fireEvent.click(opener);
     const chooser = await screen.findByRole('dialog', { name: 'New connector' });
     fireEvent.click(within(chooser).getByRole('radio', { name: SERVICES }));
     fireEvent.keyDown(chooser, { key: 'Escape' });
@@ -129,6 +131,10 @@ describe('New connector asks what kind (TASK-1239)', () => {
     await flushTask();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByLabelText(/service name/i)).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    // The tab is not stuck "choosing": New connector asks again.
+    fireEvent.click(opener);
+    expect(await screen.findByRole('dialog', { name: 'New connector' })).toBeInTheDocument();
   });
 
   it('a right-click or ctrl+click on the backdrop leaves the question open, like every other dialog', async () => {
@@ -166,22 +172,5 @@ describe('New connector asks what kind (TASK-1239)', () => {
     fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(opener));
-  });
-
-  it('Escape cancels and opens nothing', async () => {
-    render(<ConnectorsTab />);
-    const opener = await screen.findByRole('button', { name: 'New connector' });
-    opener.focus();
-    fireEvent.click(opener);
-    const chooser = await screen.findByRole('dialog', { name: 'New connector' });
-    fireEvent.click(within(chooser).getByRole('radio', { name: SERVICES }));
-    fireEvent.keyDown(chooser, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    await flushTask();
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(document.activeElement).toBe(opener);
-    // The tab is not stuck "choosing": New connector asks again.
-    fireEvent.click(opener);
-    expect(await screen.findByRole('dialog', { name: 'New connector' })).toBeInTheDocument();
   });
 });

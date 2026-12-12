@@ -214,7 +214,7 @@ describe('ModelsTab — saving', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('the impact confirm\'s Cancel closes it without saving, and Save and move them saves once; removing a model agents use asks first, names the count and the Default, and saves only on confirm', async () => {
+  it('removing a model agents use asks first, names the count and the Default, and saves only on confirm', async () => {
     impact = [{ model: KIMI, agentCount: 3 }];
     await ready();
     removeSelectedModel('Kimi K3');
@@ -223,11 +223,23 @@ describe('ModelsTab — saving', () => {
     expect(within(dialog).getByText('Kimi K3: 3 agents')).toBeInTheDocument();
     expect(within(dialog).getByText(/From their next chat they'll use Claude Sonnet 4\.6 instead\./)).toBeInTheDocument();
     expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(0);
+  });
 
+  it("the impact confirm's Cancel closes it without saving", async () => {
+    impact = [{ model: KIMI, agentCount: 3 }];
+    await ready();
+    removeSelectedModel('Kimi K3');
+    fireEvent.click(save());
+    const dialog = await screen.findByRole('dialog', { name: 'Move 3 agents to Claude Sonnet 4.6?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(0);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
 
+  it('Save and move them saves once', async () => {
+    impact = [{ model: KIMI, agentCount: 3 }];
+    await ready();
+    removeSelectedModel('Kimi K3');
     fireEvent.click(save());
     fireEvent.click(await screen.findByRole('button', { name: 'Save and move them' }));
     await waitFor(() => expect(callsTo('PUT', '/admin/models/policy')).toHaveLength(1));

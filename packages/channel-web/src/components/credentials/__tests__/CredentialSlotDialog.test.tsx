@@ -97,7 +97,7 @@ describe('CredentialSlotDialog', () => {
   it('the key field is disabled while saving', async () => {
     let answer!: (r: Response) => void;
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockReturnValue(new Promise<Response>((resolve) => (answer = resolve)));
-    renderDialog({
+    const { onSaved } = renderDialog({
       destination: { kind: 'provider', provider: 'anthropic' },
       slot: { label: 'ANTHROPIC_API_KEY', kind: 'api-key' },
       scope: { scope: 'user', ownerId: 'alice' },
@@ -112,6 +112,7 @@ describe('CredentialSlotDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(fetchMock).toHaveBeenCalledTimes(1);
     answer(new Response(null, { status: 204 }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
   });
 
   it('routes user-scope to /settings/destinations/...', async () => {

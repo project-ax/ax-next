@@ -104,6 +104,7 @@ export function useDialogRequest({ controlled, errorMessage, failureFocus }: Dia
   const submittedFrom = useRef<HTMLElement | null>(null);
 
   // The opening is over: whatever it had in flight is stale (its settle does nothing), and nothing is pending.
+  // Mutates refs during render on purpose: a monotonic counter, so a StrictMode double-render only over-bumps it.
   function endOpening() {
     opening.current += 1;
     pendingRef.current = false;

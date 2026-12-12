@@ -199,10 +199,10 @@ describe('CredentialSlotRow', () => {
       />,
     );
     fireEvent.click(await screen.findByRole('button', { name: /add key/i }));
-    const sheet = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog');
 
-    expect(sheet.textContent).toContain('OpenRouter API key');
-    expect(sheet.textContent).not.toContain('Used by');
+    expect(dialog.textContent).toContain('OpenRouter API key');
+    expect(dialog.textContent).not.toContain('Used by');
   });
 
   /**
@@ -223,9 +223,9 @@ describe('CredentialSlotRow', () => {
       />,
     );
     fireEvent.click(await screen.findByRole('button', { name: /add key/i }));
-    const sheet = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('dialog');
 
-    expect(sheet.textContent).toContain('Used by the Linear tracker skill.');
+    expect(dialog.textContent).toContain('Used by the Linear tracker skill.');
   });
 });
 

@@ -658,8 +658,9 @@ export function TaskPage({
           revision={detail.revision}
           repeat={detail.kind === 'repeat'}
           canPauseInstead={detail.enabled && detail.doneAt === null && detail.permissions.stop}
-          // The dialog hands focus back to the ⋯ (its opener) as it closes, unless the press has already moved
-          // it; the press's own rule (`useFocusAfterPress`) then places it on Resume either way.
+          // The dialog tries to hand focus back to its opener (the ⋯, which may be disabled while the pause is
+          // busy), unless the press has already moved it; the press's own rule (`useFocusAfterPress`) places it
+          // on Resume either way.
           onPauseInstead={() => {
             setDeleting(false);
             onPress('pause', 'toggle');

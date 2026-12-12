@@ -18,7 +18,7 @@
  * Built on the package ConfirmAction (invariant #6).
  */
 import { humanizeId } from '@/lib/humanize';
-import { ConfirmAction, Stack, StatusBadge, Text } from '@project-ax/ui';
+import { ConfirmAction, Inline, Stack, StatusBadge, Text } from '@project-ax/ui';
 import {
   attachConnectionSkill,
   type CatalogSkillListing,
@@ -64,7 +64,7 @@ export function SkillInstallConsentDialog({
         {skill.connectors.length > 0 && (
           <Stack gap="xs">
             <Text role="meta">Uses these services</Text>
-            <Stack gap="xs">
+            <Inline gap="xs" wrap>
               {/* (E4) These were raw connector ids in a row labelled "Uses these services", so the label promised a
                   service name and the badge delivered a slug. */}
               {skill.connectors.map((c) => (
@@ -72,7 +72,7 @@ export function SkillInstallConsentDialog({
                   {humanizeId(c)}
                 </StatusBadge>
               ))}
-            </Stack>
+            </Inline>
             <Text role="meta">
               Connect any services that need sign-in under Connectors. Installing a skill keeps their existing permissions.
             </Text>

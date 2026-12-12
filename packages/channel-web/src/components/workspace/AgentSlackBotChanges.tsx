@@ -175,7 +175,8 @@ function PictureForm({ onOpenChange, agentId, bot, onTokenDead, onSaved, onChang
   }
 
   async function submit() {
-    if (typeof png !== 'string') return;
+    // Narrowing guard: Save is disabled until a PNG is drawn, so this isn't reached; if it were, stay open.
+    if (typeof png !== 'string') return 'keep-open' as const;
     try {
       await setAgentSlackBotPicture(agentId, png);
     } catch (err) {

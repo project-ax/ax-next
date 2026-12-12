@@ -255,6 +255,7 @@ function ApproveForm({
       description={`We'll create the bot in Slack with your configuration token, then take you to Slack to click Allow. When someone outside the team mentions it, it answers with ${request.requestedBy}'s access.`}
       submitLabel={COPY['approve'] ?? 'Approve and open Slack'}
       onSubmit={submit}
+      failureFocus={tokenRef}
       errorMessage={(err) => slackBotRequestErrorCopy(err).message}
     >
       {showToken ? (

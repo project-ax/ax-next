@@ -1,6 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
-import { Button } from '@/components/ui/button';
-import { List, ListRow, Notice, StatusBadge } from '@project-ax/ui';
+import { Button, List, ListRow, Notice, StatusBadge } from '@project-ax/ui';
 import type { Destination } from '@ax/credentials';
 import { CredentialSlotDialog } from './CredentialSlotDialog';
 import { adminCredentials, refForDestination, routineSecretConfigured } from '@/lib/credentials';
@@ -105,7 +104,7 @@ function CredentialSlotTarget({ destination, slot, scope, displayName, onSaved }
       <ListRow
         title={humanLabel}
         meta={<StatusBadge tone={status === 'ready' && isSet ? 'success' : 'neutral'} dot>{statusLabel}</StatusBadge>}
-        trailing={<Button size="sm" variant="outline" className="shrink-0" disabled={!canManage} onClick={() => setOpen(true)}>{isSet ? 'Replace key' : 'Add key'}</Button>}
+        trailing={<Button size="sm" intent="secondary" disabled={!canManage} onClick={() => setOpen(true)}>{isSet ? 'Replace key' : 'Add key'}</Button>}
         {...(problem ? { below: problem } : {})}
       />
     </List>

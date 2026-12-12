@@ -255,6 +255,7 @@ describe('AgentApps', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     // Never logged.
     expect(JSON.stringify(said.map((spy) => spy.mock.calls))).not.toContain(CODE);
+    said.forEach((spy) => spy.mockRestore());
   });
 
   it('Copy still says copied or failed, and each opening starts fresh', async () => {

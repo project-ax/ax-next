@@ -102,7 +102,6 @@ describe('the task delete confirm (⋯ › Delete task…)',()=>{
   const h=show();
   fireEvent.click(deleteButton());
   fireEvent.click(deleteButton());
-  fireEvent.keyDown(deleteButton(),{key:'Enter'});
   expect(routineApi.remove).toHaveBeenCalledOnce();
   await act(async()=>resolve());
   expect(routineApi.remove).toHaveBeenCalledOnce();

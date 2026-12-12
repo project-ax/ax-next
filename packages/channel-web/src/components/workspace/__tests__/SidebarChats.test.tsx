@@ -245,6 +245,19 @@ describe('SidebarChats — each chat’s ⋮ menu', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Options for Vendor review' })).toHaveFocus());
   });
 
+  it('a failed rename leaves nothing under the list after Cancel', async () => {
+    renameMock.mockRejectedValueOnce(new Error('500'));
+    renderChats();
+    openRowMenu('Vendor review');
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Rename conversation' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('Rename: Save is disabled while blank, a failure shows in the dialog, success closes and re-reads', async () => {
     renameMock.mockRejectedValueOnce(new Error('500'));
     const { props } = renderChats();

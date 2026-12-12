@@ -105,6 +105,10 @@ export function TaskDeleteDialog({
   // the render (Pause instead), since a ref change alone doesn't redraw the body.
   const operation = useRef<{ requestId: string; revision: string } | null>(null);
   const [requestOpen, setRequestOpen] = useState(false);
+  function setOperation(next: { requestId: string; revision: string } | null) {
+    operation.current = next;
+    setRequestOpen(next !== null);
+  }
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -114,28 +118,26 @@ export function TaskDeleteDialog({
   }, []);
 
   async function remove() {
-    operation.current ??= { requestId: crypto.randomUUID(), revision };
-    setRequestOpen(true);
+    const current = operation.current ?? { requestId: crypto.randomUUID(), revision };
+    setOperation(current);
     try {
       await routineApi.remove({
         agentId,
         routineId,
-        expectedRevision: operation.current.revision,
-        requestId: operation.current.requestId,
+        expectedRevision: current.revision,
+        requestId: current.requestId,
       });
     } catch (error) {
       logRequestFailure(error, 'task-delete');
       const answered = error instanceof RoutineApiError && error.status >= 400 && error.status < 500;
       if (answered) {
-        operation.current = null;
-        setRequestOpen(false);
+        setOperation(null);
       }
       const failed = answered ? failureOf(error.status) : 'unconfirmed';
       if (failed === 'changed' && alive.current) onRefresh();
       throw new DeleteFailed(failed);
     }
-    operation.current = null;
-    setRequestOpen(false);
+    setOperation(null);
     onWriteSucceeded();
     if (alive.current) onDeleted();
   }

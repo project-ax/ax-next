@@ -364,7 +364,7 @@ export function AgentConnectors({
               : `Sign in and ${name} can keep using ${signingIn?.name ?? ''}.`
         }
       >
-        <Stack>
+        <>
           {/* What signing in hands the assistant — drawn here, in the file that
               starts the sign-in, so the TASK-700 coverage scan sees it. */}
           <ConnectorAccessNotice kind="sign-in" />
@@ -393,7 +393,7 @@ export function AgentConnectors({
               }}
             />
           )}
-        </Stack>
+        </>
       </FormDialog>
       {addingKey !== null && (
         <AgentKeyDialog
