@@ -18,10 +18,8 @@
  * "N earlier". An agent-written update and a recorded reason are only ever
  * React text children.
  */
-import { useEffect, useId, useState } from 'react';
-import { History } from 'lucide-react';
-import { Card, Section, Stack, StatusMark, Text, Timeline, TimelineEntry } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { useEffect, useState } from 'react';
+import { Card, Disclosure, Section, Stack, StatusMark, Text, Timeline, TimelineEntry } from '@project-ax/ui';
 import { momentWords } from '@/lib/moment-words';
 import { routeLinkProps } from '@/lib/route-link';
 import { runFailureText } from '@/lib/task-updates';
@@ -69,9 +67,7 @@ export function RepeatTaskBody({
   /** The page's own live line is watching a run (Run now): show this line, don't say it. */
   quiet?: boolean;
 }) {
-  const restId = useId();
   const [now, setNow] = useState(() => new Date());
-  const [open, setOpen] = useState(false);
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30_000);
     return () => clearInterval(timer);
@@ -95,23 +91,9 @@ export function RepeatTaskBody({
             <Timeline label="Runs">{keyed(head).map(row)}</Timeline>
           )}
           {rest.length > 0 && (
-            <>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="-ml-2 h-7 self-start px-2 text-[13px] font-normal text-muted-foreground"
-                aria-expanded={open}
-                aria-controls={restId}
-                onClick={() => setOpen((o) => !o)}
-              >
-                <History data-icon="inline-start" aria-hidden="true" />
-                {`${rest.length} earlier`}
-              </Button>
-              <div id={restId} hidden={!open}>
-                {open && <Timeline label="Earlier runs">{keyed(rest, head).map(row)}</Timeline>}
-              </div>
-            </>
+            <Disclosure summary={`${rest.length} earlier`}>
+              <Timeline label="Earlier runs">{keyed(rest, head).map(row)}</Timeline>
+            </Disclosure>
           )}
         </Stack>
       </Card>

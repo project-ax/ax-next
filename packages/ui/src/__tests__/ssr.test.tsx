@@ -2,7 +2,7 @@ import { renderToString } from 'react-dom/server';
 import { createRef } from 'react';
 import { describe, expect, it } from 'vitest';
 import { Copy, Paperclip, Plus, Search } from 'lucide-react';
-import { Announcer, AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Disclosure, Divider, Fieldset, FilePicker, Form, FormActions, FormDialog, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, List, ListPage, ListRow, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Notice, Section, Select, SettingsPage, Stack, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage } from '../index.js';
+import { Announcer, AppShell, Button, Checkbox, CodeBlock, Combobox, Composer, DetailPage, Disclosure, Divider, Fieldset, FilePicker, Form, FormActions, Frame, Image, Progress, RadioGroup, Switch, Grid, Heading, IconButton, Inline, List, ListPage, ListRow, Markdown, Menu, MenuGroup, MenuItem, MenuRadioGroup, MenuSub, DataTable, Notice, Popover, Section, Select, SettingsPage, Stack, StatusBadge, Tabs, Text, TextArea, TextField, Thread, Message, Tooltip, WorkspacePage, FormDialog } from '../index.js';
 import type { SpaceToken } from '../index.js';
 import { BasePage, FocusPage } from '../index.js';
 
@@ -551,6 +551,51 @@ describe('SSR', () => {
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain('style=');
     expect(html).not.toContain('inside');
+  });
+
+  it('Disclosure renders its heading and note closed, and its content when the caller holds it open, with no inline style', () => {
+    const closed = renderToString(
+      <Disclosure heading summary={<Text inline>s</Text>} note={<p role="status">Memory is paused</p>}>
+        <p>inside</p>
+      </Disclosure>,
+    );
+    expect(closed).toContain('<h2');
+    expect(closed).toMatch(/<h2[^>]*><button/);
+    expect(closed).toContain('<p role="status">Memory is paused</p>');
+    expect(closed).toContain('aria-expanded="false"');
+    expect(closed).not.toContain('inside');
+    expect(closed).not.toContain('style=');
+
+    const open = renderToString(
+      <Disclosure summary={<Text inline>s</Text>} open onOpenChange={() => {}}>
+        <p>inside</p>
+      </Disclosure>,
+    );
+    expect(open).toContain('inside');
+    expect(open).toContain('aria-expanded="true"');
+    expect(open).not.toContain('style=');
+  });
+
+  it('Popover renders closed on the server: its trigger, no dialog, no content and no inline style', () => {
+    const out = [
+      renderToString(
+        <Popover summary={<Text inline>s</Text>}>
+          <p>inside</p>
+        </Popover>,
+      ),
+      renderToString(
+        <Popover summary={<StatusBadge tone="neutral" size="sm">Costs money</StatusBadge>} aria-label="Costs money. Details.">
+          <p>inside</p>
+        </Popover>,
+      ),
+    ];
+    for (const html of out) {
+      expect(html).toContain('aria-expanded="false"');
+      expect(html).toContain('aria-haspopup="dialog"');
+      expect(html).not.toContain('style=');
+      expect(html).not.toContain('role="dialog"');
+      expect(html).not.toContain('inside');
+    }
   });
 
   it('Text working is classes on the server, in every role, never an inline style', () => {

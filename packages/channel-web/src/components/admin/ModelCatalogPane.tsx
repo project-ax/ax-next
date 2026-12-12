@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Card, Checkbox, EmptyState, Notice, Section, Stack, TextField, Text } from '@project-ax/ui';
+import { Card, Checkbox, Disclosure, EmptyState, Notice, Section, Stack, TextField, Text } from '@project-ax/ui';
 import type { CatalogProvider } from '@/lib/models-admin';
 import { countModels } from '@/lib/models-picker';
 import { cachedNote, countLine, providerNoKey, providerProblem } from '@/lib/models-copy';
@@ -77,7 +76,7 @@ export function ModelCatalogPane(props: ModelCatalogPaneProps) {
             {groups.map((p) => {
               const open = filtering || !collapsed.has(p.id);
               return (
-                <Collapsible
+                <Disclosure
                   key={p.id}
                   open={open}
                   onOpenChange={(next) =>
@@ -88,15 +87,14 @@ export function ModelCatalogPane(props: ModelCatalogPaneProps) {
                       return copy;
                     })
                   }
-                >
-                  <CollapsibleTrigger asChild>
-                    <Button type="button" variant="ghost" size="sm" className="w-full justify-start gap-1 px-0 text-left">
-                      {open ? <ChevronDown className="size-4" aria-hidden="true" /> : <ChevronRight className="size-4" aria-hidden="true" />}
+                  summary={
+                    <>
                       {p.name}
-                      <span className="text-muted-foreground">({p.models.length})</span>
-                    </Button>
-                  </CollapsibleTrigger>
-                  <CollapsibleContent className="mt-2 flex flex-col gap-2">
+                      <Text inline role="meta">{`(${p.models.length})`}</Text>
+                    </>
+                  }
+                >
+                  <Stack gap="sm">
                     {(p.status === 'fallback' || p.status === 'error') && (
                       <Notice
                         tone="info"
@@ -131,8 +129,8 @@ export function ModelCatalogPane(props: ModelCatalogPaneProps) {
                         </li>
                       ))}
                     </ul>
-                  </CollapsibleContent>
-                </Collapsible>
+                  </Stack>
+                </Disclosure>
               );
             })}
           </Stack>

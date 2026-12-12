@@ -46,15 +46,7 @@
  * recorded, and a link from any of them would open the gone state
  * (`sharedConversationIds`).
  */
-import { useId, useState } from 'react';
-import { ChevronRight, History } from 'lucide-react';
-import { Section, Stack, StatusMark, StatusBadge, Text, Timeline, TimelineEntry } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible';
+import { Disclosure, Section, Stack, StatusMark, StatusBadge, Text, Timeline, TimelineEntry } from '@project-ax/ui';
 import { momentWords } from '@/lib/moment-words';
 import { routeLinkProps } from '@/lib/route-link';
 import { readingText } from '@/lib/task-reading';
@@ -68,7 +60,6 @@ import {
   type TimelineItem,
 } from '@/lib/task-updates';
 import { TASK_GROUP_LABELS } from '@/lib/task-groups';
-import { cn } from '@/lib/utils';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import type { TaskDetailReport, TaskReply, TaskUpdate } from '@/lib/workspace-types';
 import { STATE_TONE } from './bits';
@@ -107,8 +98,6 @@ export function TaskUpdates({
   /** A Done task's record: the whole list starts behind "N check-ins". */
   collapsed?: boolean;
 }) {
-  const restId = useId();
-  const [open, setOpen] = useState(false);
   const links: EntryLinks = {
     agentId,
     routineId,
@@ -129,25 +118,15 @@ export function TaskUpdates({
           <>
             {head.length > 0 && <Entries label="Updates" items={head} now={now} links={links} />}
             {rest.length > 0 && (
-              <>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="-ml-2 h-7 self-start px-2 text-[13px] font-normal text-muted-foreground"
-                  aria-expanded={open}
-                  aria-controls={restId}
-                  onClick={() => setOpen((o) => !o)}
-                >
-                  <History data-icon="inline-start" aria-hidden="true" />
-                  {collapsed
+              <Disclosure
+                summary={
+                  collapsed
                     ? `${restCount} ${restCount === 1 ? 'check-in' : 'check-ins'}`
-                    : `${restCount} earlier`}
-                </Button>
-                <div id={restId} hidden={!open}>
-                  {open && <Entries label="Earlier updates" items={rest} now={now} links={links} />}
-                </div>
-              </>
+                    : `${restCount} earlier`
+                }
+              >
+                <Entries label="Earlier updates" items={rest} now={now} links={links} />
+              </Disclosure>
             )}
           </>
         )}
@@ -189,31 +168,14 @@ function Entries({
 }
 
 function Fold({ updates, now, links }: { updates: TaskUpdate[]; now: Date; links: EntryLinks }) {
-  const [open, setOpen] = useState(false);
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="flex flex-col">
-      <CollapsibleTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="-ml-2 h-7 self-start px-2 text-[13px] font-normal text-muted-foreground"
-        >
-          <ChevronRight
-            data-icon="inline-start"
-            aria-hidden="true"
-            className={cn('transition-transform', open && 'rotate-90')}
-          />
-          {updates.length} earlier check-ins, all on track
-        </Button>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <Timeline label="Earlier check-ins">
-          {updates.map((update, i) => (
-            <UpdateEntry key={`${update.firedAt}:${i}`} update={update} now={now} links={links} />
-          ))}
-        </Timeline>
-      </CollapsibleContent>
-    </Collapsible>
+    <Disclosure summary={`${updates.length} earlier check-ins, all on track`}>
+      <Timeline label="Earlier check-ins">
+        {updates.map((update, i) => (
+          <UpdateEntry key={`${update.firedAt}:${i}`} update={update} now={now} links={links} />
+        ))}
+      </Timeline>
+    </Disclosure>
   );
 }
 

@@ -29,20 +29,14 @@
  * button nested in a link is two controls in one.
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Bot, ChevronDown, ListChecks, MessageSquare, Plus, Repeat2 } from 'lucide-react';
-import { AsyncState, Avatar, Button as AxButton, Card, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuRadioGroup, Notice, Section, Stack, StatusBadge, StatusMark, Text, Tooltip } from '@project-ax/ui';
+import { Bot, ListChecks, MessageSquare, Plus, Repeat2 } from 'lucide-react';
+import { AsyncState, Avatar, Button as AxButton, Card, Disclosure, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuRadioGroup, Notice, Section, Stack, StatusBadge, StatusMark, Text, Tooltip } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { readNoticeTone } from '@/lib/read-register';
 import { routeLinkProps } from '@/lib/route-link';
 import { TASK_GROUP_LABELS, groupTasks, taskGroup, type ActiveTaskGroup } from '@/lib/task-groups';
 import { rowFact, rowLatest } from '@/lib/task-row-line';
-import { cn } from '@/lib/utils';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import type { TasksReadError, TasksState } from '@/lib/workspace-tasks';
 import type { TaskRow, UnavailableAgent } from '@/lib/workspace-types';
@@ -408,25 +402,20 @@ function RowsToggle({
   const count = rows.length;
   const noun = count === 1 ? 'task' : 'tasks';
   return (
-    <Collapsible open={open} onOpenChange={onOpenChange} className="flex flex-col gap-2">
-      <CollapsibleTrigger asChild>
-        <Button ref={triggerRef} variant="ghost" size="sm" className="-ml-3 self-start text-[13px] text-muted-foreground">
+    <Disclosure
+      open={open}
+      onOpenChange={onOpenChange}
+      {...(triggerRef ? { summaryRef: triggerRef } : {})}
+      summary={
+        <>
           <StatusMark tone={STATE_TONE[state]} />
-          <span>
-            {`${count} ${word}`}
-            <Text inline visuallyHidden>{` ${noun}`}</Text>
-          </span>
-          <ChevronDown
-            data-icon="inline-end"
-            aria-hidden="true"
-            className={cn('transition-transform', open && 'rotate-180')}
-          />
-        </Button>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <TaskList rows={rows} now={now} onNavigate={onNavigate} label={`${word === 'done' ? 'Done' : 'Paused'} tasks`} />
-      </CollapsibleContent>
-    </Collapsible>
+          {`${count} ${word}`}
+          <Text inline visuallyHidden>{` ${noun}`}</Text>
+        </>
+      }
+    >
+      <TaskList rows={rows} now={now} onNavigate={onNavigate} label={`${word === 'done' ? 'Done' : 'Paused'} tasks`} />
+    </Disclosure>
   );
 }
 

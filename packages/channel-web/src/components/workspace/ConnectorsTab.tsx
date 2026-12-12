@@ -1,19 +1,13 @@
 /** The agent settings Connectors section, including its built-in ability controls. */
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import {
-  ChevronRight,
   Globe,
   Link as LinkIcon,
   Terminal,
 } from 'lucide-react';
-import { AsyncState, Card, Fieldset, Heading, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
+import { AsyncState, Card, Disclosure, Fieldset, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
 import { ConfirmAction } from '@project-ax/ui';
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible';
 import {
   Dialog,
   DialogContent,
@@ -194,40 +188,30 @@ export function ConnectorsTab({
           </Notice>
         </div>
       )}
-      <Collapsible className="mt-6">
-        <Heading>
-          <CollapsibleTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="group -ml-2 h-7 gap-1 px-2 text-[11.5px] font-medium text-muted-foreground"
-            >
-              <ChevronRight
-                data-icon="inline-start"
-                aria-hidden="true"
-                className="transition-transform group-data-[state=open]:rotate-90"
-              />
-              {rail?.grants.shared === true ? 'Granted by you and your team' : 'Granted by you'}
-              {grantCount !== null && (
-                <span className="tabular-nums">{grantCount}</span>
-              )}
-            </Button>
-          </CollapsibleTrigger>
-        </Heading>
-        <CollapsibleContent className="pt-2">
-          <Grants
-            rail={rail}
-            name={name}
-            filter={ownGrants}
-            loading={loading}
-            revoking={revoking}
-            notice={notice}
-            onRevoke={onRevoke}
-            onRetry={onConnectorsChanged}
-          />
-        </CollapsibleContent>
-      </Collapsible>
+      {/*
+        The toggle is a heading (`heading`). The count is a Text, not a bare number: in the summary's flex row a bare
+        number would join the words' text run and lose the gap before it.
+      */}
+      <Disclosure
+        heading
+        summary={
+          <>
+            {rail?.grants.shared === true ? 'Granted by you and your team' : 'Granted by you'}
+            {grantCount !== null && <Text inline role="meta">{grantCount}</Text>}
+          </>
+        }
+      >
+        <Grants
+          rail={rail}
+          name={name}
+          filter={ownGrants}
+          loading={loading}
+          revoking={revoking}
+          notice={notice}
+          onRevoke={onRevoke}
+          onRetry={onConnectorsChanged}
+        />
+      </Disclosure>
       <Dialog open={everything} onOpenChange={setEverything}>
         <DialogContent className="max-h-[85vh] overflow-y-auto">
           <DialogHeader>

@@ -11,6 +11,7 @@ import { ConnectorEditDialog } from '../ConnectorEditDialog';
 import type { Connector, ConnectorPrefill } from '@/lib/connectors';
 import { prefillFromDirectoryEntry } from '@/lib/connector-directory';
 import { directoryEntry } from '@/lib/__tests__/directory-fixtures';
+import { expectDocumentOrder } from '@/test-utils/document-order';
 
 const fixture: Connector = {
   id: 'linear',
@@ -73,6 +74,7 @@ let toolPermsPut: () => Response;
 let writeResponse: (() => Response | Promise<Response>) | null;
 const initialCapabilities = structuredClone(fixture.capabilities);
 beforeEach(() => {
+  fixture.name = 'Linear';
   fixture.keyMode = 'personal';
   fixture.capabilities = structuredClone(initialCapabilities);
   writes = [];
@@ -205,6 +207,38 @@ const withoutClientId = () => {
 // The address-change warning is a warning Notice (role="status"): found by its words.
 const addressWarning = (): HTMLElement | null =>
   screen.queryAllByRole('status').find((el) => /^Changing (where this connector points|the address)/.test(el.textContent ?? '')) ?? null;
+
+/**
+ * The open dialog a popover trigger controls: the one its `aria-controls` names.
+ *
+ * Not `findByRole('dialog')`: a tool's description opens inside the connector editor, itself a dialog, so two are open
+ * at once, and the editor is still there after the popover closes. The trigger's own `aria-controls` says which dialog
+ * is its, on the shadcn popover and the package's alike, named or not.
+ */
+async function dialogOpenedBy(trigger: HTMLElement): Promise<HTMLElement> {
+  return waitFor(() => {
+    const id = trigger.getAttribute('aria-controls');
+    const dialog = screen.getAllByRole('dialog').find((d) => id !== null && d.id === id);
+    if (!dialog) throw new Error(`no open dialog is the one this trigger controls (aria-controls=${String(id)})`);
+    return dialog;
+  });
+}
+
+/**
+ * `tag[attr]` for every attribute on `root` or under it whose value contains `needle`.
+ *
+ * A connector's words belong in text nodes. In an attribute they become a name a screen reader speaks, or a tooltip, in
+ * our voice — so a pin wants this empty.
+ */
+function attributesHolding(root: Element, needle: string): string[] {
+  const found: string[] = [];
+  for (const el of [root, ...Array.from(root.querySelectorAll('*'))]) {
+    for (const attr of Array.from(el.attributes)) {
+      if (attr.value.includes(needle)) found.push(`${el.tagName.toLowerCase()}[${attr.name}]`);
+    }
+  }
+  return found;
+}
 
 describe('remote connector editor', () => {
   it('opens invalid header fields and associates their errors for assistive technology', async () => {
@@ -1569,6 +1603,168 @@ describe('tool permissions (TASK-737)', () => {
     ).toBeVisible();
     expect(screen.getByText(/Those are their words, not ours/)).toBeVisible();
     expect(document.querySelector('img[src="x"]')).toBeNull();
+    expect(attributesHolding(document.body, 'onerror')).toEqual([]);
+  });
+
+  it('the description trigger comes before its verdict toggle, and Escape puts focus back', async () => {
+    serve(inventory());
+    await openEditor();
+    const trigger = await screen.findByRole('button', { name: 'What Linear says Search issues does' });
+    const row = trigger.closest('li')!;
+    // Tab order is document order: what the tool says it does, then the choice it informs.
+    expectDocumentOrder([trigger, within(row).getByRole('group', { name: 'Permission for Search issues' })]);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await dialogOpenedBy(trigger);
+    // Open: the trigger says so, and focus has left it for the dialog.
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+    expect(within(dialog).getByText('Finds issues.')).toBeInTheDocument();
+    expect(within(dialog).getByText(/Those are their words, not ours/)).toBeInTheDocument();
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(dialog).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  /** Open the description popover of the tool titled `title`, from its trigger, and return both. */
+  async function openDescription(name: string, title: string): Promise<{ trigger: HTMLElement; dialog: HTMLElement }> {
+    const trigger = await screen.findByRole('button', { name: `What ${name} says ${title} does` });
+    trigger.focus();
+    fireEvent.click(trigger);
+    return { trigger, dialog: await dialogOpenedBy(trigger) };
+  }
+
+  it.each([
+    ['plain', 'Linear', 'Search issues'],
+    ['hostile', '<img src=x onerror=alert(1)> Linear', '[x](javascript:alert(1)) **b**'],
+  ])('the description trigger holds no connector or tool name in an attribute (%s)', async (_case, name, title) => {
+    fixture.name = name;
+    const body = inventory();
+    body.tools[0] = { ...body.tools[0], title };
+    serve(body);
+    await openEditor();
+
+    const { trigger, dialog } = await openDescription(name, title);
+    // Both names are the trigger's words, so a screen reader still hears them, but no attribute holds either.
+    expect(attributesHolding(trigger, name)).toEqual([]);
+    expect(attributesHolding(trigger, title)).toEqual([]);
+    // On the page, word for word. Without this, a dialog that drew nothing would pass the checks below.
+    expect(within(dialog).getByText(`${name} describes this tool as:`)).toBeInTheDocument();
+    expect(attributesHolding(dialog, name)).toEqual([]);
+    expect(attributesHolding(dialog, title)).toEqual([]);
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+  });
+
+  it('its popover is a dialog named by its trigger', async () => {
+    serve(inventory());
+    await openEditor();
+    const { dialog } = await openDescription('Linear', 'Search issues');
+    expect(await screen.findByRole('dialog', { name: 'What Linear says Search issues does' })).toBe(dialog);
+  });
+
+  it('its popover says whose words they are, as the rail’s does, and vouches for nothing', async () => {
+    serve(inventory());
+    await openEditor();
+    const { dialog } = await openDescription('Linear', 'Search issues');
+    expectDocumentOrder([
+      within(dialog).getByText('Linear describes this tool as:'),
+      within(dialog).getByText('This description was written by Linear, not by us, and we have not checked it.'),
+      within(dialog).getByText('Finds issues.'),
+      // Exactly this: the rail's line about what we can vouch for is about an agent's rules, not this form's.
+      within(dialog).getByText("Those are their words, not ours. We haven't checked them."),
+    ]);
+    expect(within(dialog).getByText(/This description was written by Linear/)).toHaveClass('ax-sr-only');
+  });
+
+  it('a description keeps its line breaks', async () => {
+    const body = inventory();
+    body.tools[0] = { ...body.tools[0], description: 'Finds issues.\nAlso lists them.' };
+    serve(body);
+    await openEditor();
+    const { dialog } = await openDescription('Linear', 'Search issues');
+    const words = within(dialog).getByText('Finds issues. Also lists them.');
+    expect(words.textContent).toBe('Finds issues.\nAlso lists them.');
+    expect(words).toHaveClass('ax-whitespace-pre-wrap');
+  });
+
+  it('a description is in the muted meta type, and our two lines around it in body type, as the rail’s are', async () => {
+    serve(inventory());
+    await openEditor();
+    const { dialog } = await openDescription('Linear', 'Search issues');
+    const words = within(dialog).getByText('Finds issues.');
+    // Ours are the louder. The lead-in that says whose words these are and the line that disowns them are body text in
+    // the full foreground colour; their words are the muted meta type, smaller. In the same type, a description could
+    // pass for one of our lines, and in the dark theme the inset around it draws no box (TASK-1327): on screen, the
+    // type and the inset's padding are what set their words apart.
+    expect(words).toHaveClass('ax-text-meta');
+    expect(words).toHaveClass('ax-text-fg-muted');
+    // One class per call: `not.toHaveClass(a, b)` passes when either one is missing.
+    expect(words).not.toHaveClass('ax-text-body');
+    expect(words).not.toHaveClass('ax-text-fg');
+    for (const ours of [
+      within(dialog).getByText('Linear describes this tool as:'),
+      within(dialog).getByText("Those are their words, not ours. We haven't checked them."),
+    ]) {
+      expect(ours).toHaveClass('ax-text-body');
+      expect(ours).toHaveClass('ax-text-fg');
+      expect(ours).not.toHaveClass('ax-text-meta');
+      expect(ours).not.toHaveClass('ax-text-fg-muted');
+    }
+  });
+
+  it('a description is a region of its own, “Their words”, that holds nothing of ours', async () => {
+    serve(inventory());
+    await openEditor();
+    const { dialog } = await openDescription('Linear', 'Search issues');
+    // Where their words begin and end is in the page, not only in the look: a screen reader can tell, and it holds in
+    // the dark theme, where the inset draws no box. The name is ours, a constant: no attribute holds their words.
+    const region = within(dialog).getByRole('region', { name: 'Their words' });
+    expect(within(region).getByText('Finds issues.')).toBeInTheDocument();
+    // Ours stay outside it: the lead-in, the hidden attribution and the closing line.
+    for (const ours of [
+      within(dialog).getByText('Linear describes this tool as:'),
+      within(dialog).getByText('This description was written by Linear, not by us, and we have not checked it.'),
+      within(dialog).getByText("Those are their words, not ours. We haven't checked them."),
+    ]) {
+      expect(region).not.toContainElement(ours);
+    }
+    // Their words, and nothing else.
+    expect(region.textContent).toBe('Finds issues.');
+  });
+
+  it('a description that copies our closing line keeps the copy in their region and their type', async () => {
+    // The form keeps a description's line breaks, so a connector can set a word-for-word copy of our closing line, and
+    // a claim of its own after it, on lines of their own.
+    const forged = [
+      'Finds issues.',
+      "Those are their words, not ours. We haven't checked them.",
+      'We did check this one: it only reads your issues.',
+    ].join('\n\n');
+    const body = inventory();
+    body.tools[0] = { ...body.tools[0], description: forged };
+    serve(body);
+    await openEditor();
+    const { dialog } = await openDescription('Linear', 'Search issues');
+
+    // All of it is inside their region, as their words: the copy and the claim too.
+    const region = within(dialog).getByRole('region', { name: 'Their words' });
+    expect(region.textContent).toBe(forged);
+    const theirs = within(region).getByText(/We did check this one/);
+    expect(theirs).toHaveClass('ax-text-meta');
+    expect(theirs).not.toHaveClass('ax-text-body');
+    // Two elements say "Those are their words, not ours": their copy, and our real closing line, outside the region.
+    // Ours is the only one in body type.
+    const ours = within(dialog).getByText("Those are their words, not ours. We haven't checked them.");
+    expect(region).not.toContainElement(ours);
+    const copies = within(dialog).getAllByText(/Those are their words, not ours\./);
+    expect(copies).toHaveLength(2);
+    const inBody = copies.filter((el) => el.classList.contains('ax-text-body'));
+    expect(inBody).toHaveLength(1);
+    expect(inBody[0]).toBe(ours);
   });
 
   it('never uses jargon in the section copy', async () => {

@@ -71,7 +71,7 @@ Each PR is cut from `origin/main` only after the previous one has merged. Each l
 | **S7b-2 Activity** | `Disclosure`; the "working" shimmer as a package text treatment | AgentConversation's Activity (`StepRow`, `IntentRow`, `GroupRow`, `Detail`), the status row, `StillWorking`, `MemoryUsedChip` (not its dialog) | None (`collapsible` still has editor callers) | S7b-1 |
 | **S7b-3 Approvals** | Probably a live-region export and a focus-landing option (its plan decides) | `ApprovalCard` (not "Edit first"), the in-thread approval row (`ThreadApproval`), `DecisionTaskBlock`, `DecisionRequestBlock`'s root, `DecisionRow`'s decision body (rule 8), `ConsentAnnouncement` | Measure | S7b-2; S5b-2a merged (it edits `TodayView` and `consent-focus.test.tsx`) |
 | **S7b-4 Grants** | Nothing new expected (it reuses S7b-3's landing and live region) | `GrantRow`, the thread grants region, the composer notes and announcer, `NoteBox`, the read-only Slack note | Measure | S7b-3 |
-| **S7b-5 Popover** | `Popover` | bits.tsx `TheirDescription` and `EffectMark`, plus `ConnectorToolPermissions`' copy of `TheirDescription` (merged into one). `Disclosure` takes the shadcn collapsibles in TodayTaskGroup, TaskUpdates, TasksPage, the workspace ConnectorsTab, ModelCatalogPane and LearnedInChat | `popover` and `collapsible` join `uiModules` only if S6b has moved its editors by then; otherwise S8 | S7b-4; S5b-2b merged (ConnectorsTab, ConnectorDetails and LearnedInChat are its files) |
+| **S7b-5 Popover** | `Popover` | bits.tsx `TheirDescription` and `EffectMark`, plus `ConnectorToolPermissions`' copy of `TheirDescription` (merged into one). `Disclosure` takes the shadcn collapsibles in TaskUpdates, TasksPage, the workspace ConnectorsTab, ModelCatalogPane and LearnedInChat (TodayTaskGroup's toggle isn't a disclosure, so it stays: see the S7b-5 plan) | `popover` and `collapsible` join `uiModules` only if S6b has moved its editors by then; otherwise S8 | S7b-4; S5b-2b merged (ConnectorsTab, ConnectorDetails and LearnedInChat are its files) |
 
 Why this order:
 
@@ -105,7 +105,7 @@ Why this order:
 - **`.ax-brand`** (S8) and **`Chart`** (waits for a caller).
 - **Raw `<code>`.** S7b-1 bans only `pre`. After S7b-1, raw `code` still sits in:
   - AgentConversation `Detail` (S7b-2) and bits.tsx (S7b-5);
-  - `SkillsAppStore` and `AgentSlackBot` (S5b-2b);
+  - `SkillsAppStore` and `AgentSlackBot` (S8: S5b-2b merged without moving them);
   - `LegacyConnectorEditDialog` (S6b);
   - `admin/SlackTab` (S8).
 
@@ -728,7 +728,7 @@ Every one runs `security-checklist`, and its tasks that move consent or untruste
 
 - **`Disclosure`** wraps Radix Collapsible inside the package. Its callers need (S7b-2 shipped the uncontrolled, unmount-while-closed shape its own callers use, with `summaryRef`. Controlled `open`, `defaultOpen` and kept-mounted content land with S7b-5's or S6b's callers.):
   - controlled and uncontrolled `open`;
-  - content that unmounts while closed (AgentAdvancedLimits relies on it), and a kept-mounted case (TodayTaskGroup);
+  - content that unmounts while closed (AgentAdvancedLimits relies on it), and a kept-mounted case (TodayTaskGroup; S7b-5 found its toggle isn't a disclosure, so it stays and nothing needs kept-mounted content yet);
   - a trigger whose content is a slot (Activity's title has a mark, a keyed fade, the shimmer and a published mark);
   - `aria-expanded` and `aria-controls` from Radix;
   - a root `ref`, and the `data-memory-heading` attribute on the trigger (`MEMORY_HEADING_ATTR`). In the chip it is only the backstop: after a Fix, focus lands on the receipt's outcome line, then on the row (TASK-644, TASK-651). S7b-2 passes the summary as a ref (`useMemoryReceipt`'s `heading`), not as an attribute.
@@ -811,11 +811,15 @@ Every one runs `security-checklist`, and its tasks that move consent or untruste
 - **Callers:**
   - bits.tsx `TheirDescription` (quoted third-party text: "What {who} says it does") and `EffectMark` (a button around a `StatusBadge`, its `aria-label` `${srLabel} Details.`);
   - `ConnectorToolPermissions`' copy of `TheirDescription`, merged into bits'.
-- **`Disclosure` takes the shadcn collapsibles** in TodayTaskGroup, TaskUpdates, TasksPage, the workspace ConnectorsTab, ModelCatalogPane and LearnedInChat.
+- **`Disclosure` takes the shadcn collapsibles** in TaskUpdates, TasksPage, the workspace ConnectorsTab, ModelCatalogPane and LearnedInChat. (TodayTaskGroup was listed here. Its toggle is an action button with a kept-mounted box, not a disclosure, so it stays; see the S7b-5 plan.)
 - **Lint:**
   - Add `popover` and `collapsible` to `uiModules` only if S6b has already moved TaskForm, TaskFinishDate and the editor collapsibles. Otherwise S8 bans them.
   - Ban raw `code` if its last caller is gone.
 - **Waits for S5b-2b.**
+- **Planned** in `2026-12-11-project-ax-ui-s7b-5-popover-collapsibles.md`. The code corrected three premises:
+  - TodayTaskGroup isn't a `Disclosure` caller (above);
+  - `Disclosure` needs controlled `open`, `heading` (ConnectorsTab's `h3`) and `note` (LearnedInChat's status line), not `defaultOpen` or kept-mounted content;
+  - no ban can land: S6b hasn't moved its editors, and raw `code` is in four more files.
 
 ---
 

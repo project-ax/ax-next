@@ -302,6 +302,9 @@
 .ax-max-w-narrow {
     max-width: var(--ax-width-narrow)
 }
+.ax-max-w-popover {
+    max-width: min(var(--ax-width-narrow), var(--radix-popover-content-available-width))
+}
 .ax-max-w-wide {
     max-width: var(--ax-width-wide)
 }
@@ -898,6 +901,9 @@
 }
 .ax-no-underline {
     text-decoration-line: none
+}
+.ax-decoration-dotted {
+    text-decoration-style: dotted
 }
 .ax-underline-offset-2 {
     text-underline-offset: 2px
