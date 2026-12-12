@@ -27,7 +27,9 @@ import {
   ATTACHMENT_NEEDS_MESSAGE,
   ATTACHMENT_SEND_BLOCKED_FAILED,
 } from '@/lib/workspace-attachments';
+import { expectDocumentOrder } from '@/test-utils/document-order';
 import { COMPOSER_HOLD_COPY } from '../decision-copy';
+import { composerAnnouncer } from './composer-announcer';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
 
 /*
@@ -137,20 +139,33 @@ function uploadedAs(attachmentId: string): AttachmentUploadResult {
 
 /**
  * A held send says its reason twice on purpose: once as the line above the
- * field, and once in the sr-only live region. This asserts BOTH — that the
- * count is the two we meant, and that one of them is real, visible DOM text
+ * field, and once in the composer's live region, which draws nothing. This
+ * asserts all of it: that the count is the two we meant, that one of them is
+ * the composer's own voice, and that exactly one is real, visible DOM text
  * rather than an announcement nobody looking at the screen would ever get.
+ * Hidden means inside `.sr-only` or the package's `.ax-sr-only`, so the check
+ * holds whichever draws the live region.
  */
 function saysOnceVisibly(sentence: string) {
   const said = screen.getAllByText(sentence);
   expect(said).toHaveLength(2);
-  expect(said.some((n) => !n.classList.contains('sr-only'))).toBe(true);
+  expect(said).toContain(composerAnnouncer());
+  expect(said.filter((n) => n.closest('.sr-only, .ax-sr-only') === null)).toHaveLength(1);
 }
 
 /** This thread points at the fixture's open row (`d-marcus`). */
 const threadFor = (decisionId: string) => [
   { kind: 'approval', id: `m-${decisionId}`, decisionId } as const,
 ];
+
+/** The nearest box holding every one of `els`: for chips, the row they sit side by side in. */
+function nearestBoxHolding(els: readonly Element[]): Element {
+  for (let box = els[0]?.parentElement ?? null; box !== null; box = box.parentElement) {
+    const candidate = box;
+    if (els.every((el) => candidate.contains(el))) return candidate;
+  }
+  throw new Error('no box holds them all');
+}
 
 beforeEach(() => {
   upload.mockReset();
@@ -199,13 +214,12 @@ describe('AgentConversation — attaching a file', () => {
     expect(screen.getByText(COMPOSER_HOLD_COPY)).toBeTruthy();
     expect(screen.queryByText(ATTACHMENT_SEND_BLOCKED_FAILED)).toBeNull();
     /*
-      SCOPED. This surface can render more than one `role="status"` node, so an
-      unscoped query could match the wrong one and fail with something that
-      reads like an attachment bug.
+      SCOPED. This surface can render more than one `role="status"` node (the
+      chip's own line is one), so an unscoped query could match the wrong one
+      and fail with something that reads like an attachment bug.
     */
-    expect(
-      screen.getByTestId('composer-announcer').textContent,
-    ).toBe('Your agent is waiting for your approval.');
+    const voice = composerAnnouncer();
+    expect(voice.textContent).toBe('Your agent is waiting for your approval.');
 
     rerender(
       <AgentConversation
@@ -221,6 +235,8 @@ describe('AgentConversation — attaching a file', () => {
     expect(screen.queryByText(COMPOSER_HOLD_COPY)).toBeNull();
     fireEvent.change(box(), { target: { value: 'have a look at this' } });
     saysOnceVisibly(ATTACHMENT_SEND_BLOCKED_FAILED);
+    // On the node that said the approval: its words change in place, so the change is what's announced.
+    expect(composerAnnouncer()).toBe(voice);
     expect(sendButton()).toBeDisabled();
 
     fireEvent.click(sendButton());
@@ -296,5 +312,45 @@ describe('AgentConversation — attaching a file', () => {
     fireEvent.keyDown(box(), { key: 'Enter' });
 
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('draws the file, then the line saying why it can’t go yet, then the field', async () => {
+    upload.mockResolvedValue(uploadedAs('att-1'));
+    renderConversation();
+
+    pickFile();
+    await screen.findByText('Ready to send');
+
+    // The line on the page, not the composer's voice saying the same words out of sight.
+    const line = screen.getAllByText(ATTACHMENT_NEEDS_MESSAGE).filter((n) => n !== composerAnnouncer());
+    expect(line).toHaveLength(1);
+    // The chip's last control, so the whole chip comes first.
+    expectDocumentOrder([screen.getByRole('button', { name: 'Remove notes.pdf' }), line[0]!, box()]);
+  });
+
+  it('wraps a row of long-named files onto more lines instead of pushing the page sideways', async () => {
+    // Each chip stops at its own width cap, but three side by side are wider than a phone. A flex row that doesn't
+    // wrap keeps them on one line: the row holds the footer at their total width, the page scrolls sideways, and the
+    // last chip's Remove goes off screen with it.
+    // One upload per file, each with its own id, as the server gives them.
+    upload
+      .mockResolvedValueOnce(uploadedAs('att-1'))
+      .mockResolvedValueOnce(uploadedAs('att-2'))
+      .mockResolvedValueOnce(uploadedAs('att-3'));
+    renderConversation();
+    const names = ['quarterly-board-pack', 'customer-interview-notes', 'pricing-experiment-results'].map(
+      (stem) => `${stem}-${'final-'.repeat(6)}v2.pdf`,
+    );
+    fireEvent.change(filePicker(), {
+      target: { files: names.map((name) => new File(['x'], name, { type: 'application/pdf' })) },
+    });
+    await waitFor(() => expect(screen.getAllByText('Ready to send')).toHaveLength(3));
+
+    const row = nearestBoxHolding(screen.getAllByRole('button', { name: /^Remove / }));
+    // jsdom lays nothing out, so this reads the class that decides it: the app's or the package's flex wrap.
+    expect(
+      [...row.classList].some((c) => c === 'flex-wrap' || c === 'ax-flex-wrap'),
+      `the chips' row doesn't wrap: ${row.className}`,
+    ).toBe(true);
   });
 });

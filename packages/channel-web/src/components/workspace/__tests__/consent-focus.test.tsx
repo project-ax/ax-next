@@ -67,15 +67,25 @@ import { TodayView } from '../TodayView';
 import { decisionOutcome } from '../decision-copy';
 import { decisionFixture, resolvedFixture } from './decision-fixture';
 import { cardLanding, rowLanding } from './decision-landing';
-import { grantKey } from '@/lib/workspace-grant-store';
+import { grantLanding } from './grant-landing';
+// The region the surfaces draw, not a copy of its attributes: the harnesses below test the real one.
+import { ConsentRegion } from '@/composites/ConsentRegion';
+import { grantKey, type WorkspaceGrant } from '@/lib/workspace-grant-store';
+import { resetGrantDraftsForTest } from '@/lib/workspace-grant-drafts';
 import {
   GRANT_CONNECT_LABEL,
   GRANT_NOT_RESUMED,
+  GRANT_NOT_RESUMED_BUSY,
+  GRANT_NOT_RESUMED_DISMISS,
+  GRANT_NOT_RESUMED_ELSEWHERE,
   GRANT_REJECT_LABEL,
+  HOST_ALLOW_ALWAYS_LABEL,
   HOST_ALLOW_ONCE_LABEL,
 } from '@/lib/grant-copy';
+import { toast } from '@project-ax/ui';
 import type { Decision, WorkspaceAgent } from '@/lib/workspace-api';
 import type { TaskRow } from '@/lib/workspace-types';
+import type { GrantResume } from '@/lib/workspace-resume';
 import type { PermissionRequest } from '@/server/types';
 
 /* ------------------------------------------------------------------ *
@@ -250,6 +260,10 @@ function visibleAlert(text: string): HTMLElement {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  // A key typed into one grant row must not be waiting in the next test's row (the drafts outlive the row on purpose,
+  // TASK-389), and an answered host grant leaves a toast with a timer behind.
+  resetGrantDraftsForTest();
+  toast.dismissAll();
 });
 
 /* ------------------------------------------------------------------ *
@@ -814,7 +828,7 @@ describe('the host grant turned down (site 4)', () => {
     render(
       <div>
         <Decoys />
-        <div data-consent-region="" tabIndex={-1} role="group" aria-label="Your queue">
+        <ConsentRegion label="Your queue">
           <GrantRow
             grant={{
               key: grantKey(hostReq),
@@ -825,7 +839,7 @@ describe('the host grant turned down (site 4)', () => {
             onResolved={onResolved}
             onGranted={vi.fn(async () => true)}
           />
-        </div>
+        </ConsentRegion>
       </div>,
     );
 
@@ -897,15 +911,20 @@ describe('the host grant turned down (site 4)', () => {
       );
     }
     const { container } = render(<TodayHarness />);
+    // The grant is the one thing holding the list up.
+    expect(screen.getByRole('list', { name: 'Waiting on you' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: GRANT_REJECT_LABEL }));
 
     // The list card really did come down — without this the case above is not
-    // the case under test, just a healthy queue wearing its name.
+    // the case under test, just a healthy queue wearing its name. Asked of the
+    // list and the region, not of the card's classes: a class query matches
+    // nothing once the card is drawn differently, and passes for that reason.
     expect(container.querySelector('[data-testid^="grant-"]')).toBeNull();
-    expect(container.querySelector('.rounded-lg.border.bg-card')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Waiting on you' })).toBeNull();
     const region = container.querySelector('[data-consent-region]');
     expect(region).not.toBeNull();
+    expect(region).toBeEmptyDOMElement();
     expect(document.activeElement).toBe(region);
     expect(document.activeElement).not.toBe(document.body);
   });
@@ -971,7 +990,7 @@ describe('the host grant turned down (site 4)', () => {
     render(
       <div>
         <Decoys />
-        <div data-consent-region="" tabIndex={-1} role="group" aria-label="Your queue">
+        <ConsentRegion label="Your queue">
           <GrantRow
             grant={{
               key: grantKey(hostReq),
@@ -982,7 +1001,7 @@ describe('the host grant turned down (site 4)', () => {
             onResolved={vi.fn()}
             onGranted={vi.fn(async () => true)}
           />
-        </div>
+        </ConsentRegion>
       </div>,
     );
 
@@ -1026,7 +1045,7 @@ describe('the host grant turned down (site 4)', () => {
     render(
       <div>
         <Decoys />
-        <div data-consent-region="" tabIndex={-1} role="group" aria-label="Your queue">
+        <ConsentRegion label="Your queue">
           <GrantRow
             grant={{
               key: grantKey(skillReq),
@@ -1037,7 +1056,7 @@ describe('the host grant turned down (site 4)', () => {
             onResolved={vi.fn()}
             onGranted={vi.fn(async () => false)}
           />
-        </div>
+        </ConsentRegion>
       </div>,
     );
 
@@ -1046,7 +1065,7 @@ describe('the host grant turned down (site 4)', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: GRANT_CONNECT_LABEL }));
 
-    const line = await screen.findByTestId('grant-not-resumed');
+    const line = await waitFor(() => grantLanding(grantKey(skillReq)));
     expect(line.textContent).toBe(GRANT_NOT_RESUMED);
     expect(document.activeElement).toBe(line);
     expect(document.activeElement).not.toBe(document.body);
@@ -1085,7 +1104,7 @@ describe('the host grant turned down (site 4)', () => {
     render(
       <div>
         <Decoys />
-        <div data-consent-region="" tabIndex={-1} role="group" aria-label="Your queue">
+        <ConsentRegion label="Your queue">
           <GrantRow
             grant={{
               key: grantKey(skillReq),
@@ -1096,15 +1115,25 @@ describe('the host grant turned down (site 4)', () => {
             onResolved={vi.fn()}
             onGranted={vi.fn(async () => false)}
           />
-        </div>
+        </ConsentRegion>
       </div>,
     );
+
+    /*
+      The sentence, as soon as it is in the document: the node code can focus
+      (`tabindex="-1"`) that says exactly it. Asked by what it is and what it
+      says, not by a test id, so the same query holds however it is drawn.
+    */
+    const sentence = (): HTMLElement | null =>
+      Array.from(document.querySelectorAll<HTMLElement>('[tabindex="-1"]')).find(
+        (el) => el.textContent === GRANT_NOT_RESUMED,
+      ) ?? null;
 
     // Where focus was standing the first time the sentence was observable.
     const focusWhenSaid: (Element | null)[] = [];
     const observer = new MutationObserver(() => {
       if (focusWhenSaid.length > 0) return;
-      if (document.querySelector('[data-testid="grant-not-resumed"]') === null) {
+      if (sentence() === null) {
         return;
       }
       focusWhenSaid.push(document.activeElement);
@@ -1117,12 +1146,226 @@ describe('the host grant turned down (site 4)', () => {
       });
       fireEvent.click(screen.getByRole('button', { name: GRANT_CONNECT_LABEL }));
 
-      const line = await screen.findByTestId('grant-not-resumed');
+      const line = await waitFor(() => {
+        const said = sentence();
+        if (said === null) throw new Error('the sentence is not on screen yet');
+        return said;
+      });
       expect(focusWhenSaid).toHaveLength(1);
       expect(focusWhenSaid[0]).toBe(line);
     } finally {
       observer.disconnect();
     }
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Every way a grant is answered lands somewhere (S7b-4)
+ * ------------------------------------------------------------------ */
+
+/*
+  Site 4 above pins the host "Not now", one failure and one stall. These pin the rest of `GrantRow`'s endings before
+  S7b-4 moves it onto package parts, so the move can't lose one. Every answer either removes the row, and focus goes to
+  the region that outlives it, or leaves a sentence behind (the failure or the stall), and focus goes to that.
+
+  THE RETRIES ARE TASK-1321'S SHAPE. A retry clears the failure, so the row's answer key passes through "nothing" on
+  its way to the next answer. A hook that disarmed on the way through would leave the next failure, or the stall, with
+  nowhere to put focus but `<body>`. GrantRow passes these today: its key falls back to `null`, and
+  `useResolutionFocus` stays armed across a `null` key. They are here so the move can't bring that bug in.
+
+  The harness drops the row on `onResolved`, as both surfaces do, so landing on the region also means focus survives
+  the row going.
+*/
+describe('S7b-4: every way a grant is answered lands somewhere', () => {
+  type OnGranted = (grant: WorkspaceGrant) => Promise<GrantResume>;
+
+  function GrantInRegion({ request, onGranted }: { request: PermissionRequest; onGranted: OnGranted }) {
+    const [open, setOpen] = useState(true);
+    return (
+      <div>
+        <Decoys />
+        <ConsentRegion label="Your queue">
+          {open ? (
+            <GrantRow
+              grant={{ key: grantKey(request), request, conversationId: 'c1', agentId: 'scheduler' }}
+              onResolved={() => setOpen(false)}
+              onGranted={onGranted}
+            />
+          ) : null}
+        </ConsentRegion>
+      </div>
+    );
+  }
+
+  function renderGrant(request: PermissionRequest, onGranted: OnGranted = async () => true): void {
+    render(<GrantInRegion request={request} onGranted={onGranted} />);
+  }
+
+  /** Focus the button, then press it: jsdom moves no focus on a click, and a landing is measured from where the person stood. */
+  function press(name: string): void {
+    const button = screen.getByRole('button', { name });
+    button.focus();
+    fireEvent.click(button);
+  }
+
+  /** The row went, and focus is on the region that outlived it. */
+  async function expectLandsOnRegion(request: PermissionRequest): Promise<void> {
+    await waitFor(() => expect(screen.queryByTestId(`grant-${grantKey(request)}`)).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Your queue' }));
+  }
+
+  /** Focus is on the row's failure: the focusable node that is, or holds, its one alert. */
+  async function expectLandsOnFailure(request: PermissionRequest): Promise<void> {
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('alert').closest('[tabindex="-1"]'));
+    });
+    expect(document.activeElement).toBe(grantLanding(grantKey(request)));
+  }
+
+  /** Every request answers `status`, with a fresh JSON body per call (a body reads once). */
+  function answerAll(status: number, body: unknown = { ok: true }) {
+    return vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(JSON.stringify(body), { status }));
+  }
+
+  /** The key write answers 200; the decision answers each of `statuses` in turn, then 200. */
+  function decisionAnswers(...statuses: number[]) {
+    const left = [...statuses];
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const status = String(input) === '/api/chat/permission-decision' ? (left.shift() ?? 200) : 200;
+      return new Response(JSON.stringify({ ok: true }), { status });
+    });
+  }
+
+  function typeKey(): void {
+    fireEvent.change(screen.getByLabelText(/API key/i), { target: { value: 'sk-test' } });
+  }
+
+  describe('a host grant', () => {
+    const key = grantKey(hostReq);
+
+    it('"Just this once" lands on the region', async () => {
+      answerAll(200, { added: true });
+      renderGrant(hostReq);
+      press(HOST_ALLOW_ONCE_LABEL);
+      await expectLandsOnRegion(hostReq);
+    });
+
+    it('"Always for this agent" lands on the region', async () => {
+      answerAll(200, { added: true, kept: true });
+      renderGrant(hostReq);
+      press(HOST_ALLOW_ALWAYS_LABEL);
+      await expectLandsOnRegion(hostReq);
+    });
+
+    it('"Always for this agent" that fails lands on the failure', async () => {
+      answerAll(500);
+      renderGrant(hostReq);
+      press(HOST_ALLOW_ALWAYS_LABEL);
+      await expectLandsOnFailure(hostReq);
+    });
+
+    it('a retry that fails the same way again lands on the new failure, never <body>', async () => {
+      const fetchMock = answerAll(500);
+      renderGrant(hostReq);
+      press(HOST_ALLOW_ALWAYS_LABEL);
+      await expectLandsOnFailure(hostReq);
+
+      // Standing on the button now, as a person retrying would be.
+      press(HOST_ALLOW_ONCE_LABEL);
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(document.activeElement).toBe(grantLanding(key)));
+      expect(document.activeElement).not.toBe(document.body);
+      expect(screen.getAllByRole('alert')).toHaveLength(1);
+    });
+
+    it('a retry that works lands on the region', async () => {
+      vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response(null, { status: 500 }))
+        .mockImplementation(async () => new Response(JSON.stringify({ added: true }), { status: 200 }));
+      renderGrant(hostReq);
+      press(HOST_ALLOW_ONCE_LABEL);
+      await expectLandsOnFailure(hostReq);
+
+      press(HOST_ALLOW_ONCE_LABEL);
+
+      await expectLandsOnRegion(hostReq);
+    });
+  });
+
+  describe('a skill grant', () => {
+    const key = grantKey(skillReq);
+
+    it('Connect lands on the region when the agent starts again', async () => {
+      answerAll(200);
+      renderGrant(skillReq, async () => true);
+      typeKey();
+      press(GRANT_CONNECT_LABEL);
+      await expectLandsOnRegion(skillReq);
+    });
+
+    it('a Connect whose decision fails lands on the failure', async () => {
+      decisionAnswers(500);
+      renderGrant(skillReq);
+      typeKey();
+      press(GRANT_CONNECT_LABEL);
+      await expectLandsOnFailure(skillReq);
+    });
+
+    it.each([
+      ['the agent may still be replying', 'reply-when-done', GRANT_NOT_RESUMED_BUSY],
+      ['the conversation is in Slack', 'reply-elsewhere', GRANT_NOT_RESUMED_ELSEWHERE],
+    ] as const)('Connect lands on the stalled line when %s', async (_why, resume, said) => {
+      answerAll(200);
+      renderGrant(skillReq, async () => resume);
+      typeKey();
+      press(GRANT_CONNECT_LABEL);
+
+      await waitFor(() => expect(document.activeElement).toBe(grantLanding(key)));
+      expect(grantLanding(key).textContent).toBe(said);
+    });
+
+    it('a failed Connect, then a retry that stalls, lands on the stalled line', async () => {
+      decisionAnswers(500);
+      renderGrant(skillReq, async () => false);
+      typeKey();
+      press(GRANT_CONNECT_LABEL);
+      await expectLandsOnFailure(skillReq);
+
+      press(GRANT_CONNECT_LABEL);
+
+      await waitFor(() => expect(grantLanding(key).textContent).toBe(GRANT_NOT_RESUMED));
+      expect(document.activeElement).toBe(grantLanding(key));
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('"Not now" lands on the region', async () => {
+      answerAll(200, { declined: true });
+      renderGrant(skillReq);
+      press(GRANT_REJECT_LABEL);
+      await expectLandsOnRegion(skillReq);
+    });
+
+    it('a "Not now" the server never heard lands on the failure', async () => {
+      answerAll(503);
+      renderGrant(skillReq);
+      press(GRANT_REJECT_LABEL);
+      await expectLandsOnFailure(skillReq);
+    });
+
+    it('"Got it" on the stalled line lands on the region', async () => {
+      answerAll(200);
+      renderGrant(skillReq, async () => false);
+      typeKey();
+      press(GRANT_CONNECT_LABEL);
+      await waitFor(() => expect(document.activeElement).toBe(grantLanding(key)));
+
+      press(GRANT_NOT_RESUMED_DISMISS);
+
+      await expectLandsOnRegion(skillReq);
+    });
   });
 });
 
