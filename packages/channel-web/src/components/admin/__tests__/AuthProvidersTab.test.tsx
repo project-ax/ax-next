@@ -256,6 +256,42 @@ describe('AuthProvidersTab — sign-in methods list', () => {
     expect(mockSet).toHaveBeenCalledTimes(1);
   });
 
+  // A change that lands is real whether or not the list comes back: the guard must count it, and the page still
+  // says the list couldn't be loaded.
+  it('a switch-off that lands before a failed re-read still counts: the last method on asks first', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<AuthProvidersTab />);
+    const google = await screen.findByRole('switch', { name: 'Disable Google' });
+    mockList.mockRejectedValue(new Error('list down'));
+    fireEvent.click(google);
+    expect(await screen.findByText('We couldn’t load your sign-in methods.')).toBeInTheDocument();
+    await waitFor(() => expect(google).not.toHaveAttribute('aria-disabled'));
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Disable GitHub' }));
+    expect(await screen.findByText('Turn off the only way to sign in?')).toBeInTheDocument();
+    expect(mockSet).toHaveBeenCalledTimes(1);
+    // The load error still shows, and the row shows what landed.
+    expect(screen.getByText('We couldn’t load your sign-in methods.')).toBeInTheDocument();
+    expect(google).not.toBeChecked();
+  });
+
+  it('a switch-on that lands before a failed re-read counts as on: the other method turns off without asking', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mockList.mockResolvedValue([{ ...PROVIDER, enabled: false }, GITHUB]);
+    render(<AuthProvidersTab />);
+    const google = await screen.findByRole('switch', { name: 'Enable Google' });
+    mockList.mockRejectedValue(new Error('list down'));
+    fireEvent.click(google);
+    expect(await screen.findByText('We couldn’t load your sign-in methods.')).toBeInTheDocument();
+    await waitFor(() => expect(google).not.toHaveAttribute('aria-disabled'));
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Disable GitHub' }));
+    await waitFor(() => expect(mockSet).toHaveBeenCalledWith('github', false));
+    expect(screen.queryByText('Turn off the only way to sign in?')).toBeNull();
+    expect(screen.getByText('We couldn’t load your sign-in methods.')).toBeInTheDocument();
+    expect(google).toBeChecked();
+  });
+
   it('a failed change frees its switch and shows "We couldn’t change that sign-in method. Give it another try in a moment."', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const held = deferred();

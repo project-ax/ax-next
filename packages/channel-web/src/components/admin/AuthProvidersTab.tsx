@@ -115,9 +115,14 @@ export function AuthProvidersTab() {
 
   const applyToggle = async (p: AuthProviderEntry) => {
     setActionError(null);
-    markToggling(p.kind, !p.enabled);
+    const value = !p.enabled;
+    markToggling(p.kind, value);
     try {
-      await setAuthProviderEnabled(p.kind, !p.enabled);
+      await setAuthProviderEnabled(p.kind, value);
+      // The change landed, so the list says so now. A re-read that fails keeps this list (and shows its own error),
+      // and the guard must not go on counting a method the server has already switched.
+      providersRef.current = providersRef.current.map((x) => (x.kind === p.kind ? { ...x, enabled: value } : x));
+      setProviders(providersRef.current);
       await fetchProviders();
     } catch (err) {
       console.warn('[auth-providers] could not change that sign-in method', err);
