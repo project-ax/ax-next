@@ -576,6 +576,28 @@ describe('the task editor on a page (S6b-3a)', () => {
     );
   });
 
+  // R9: the warning is also where the switch happened, a warning Notice by the kind radio (announced), and still
+  // Save's description on the save bar. The same words, both places.
+  it('shows the kind-switch warning by the kind radio too, and Save is still described by it', async () => {
+    const words = 'Switching kinds starts this task over. Its steps, latest update, notes and finish date will be cleared.';
+    renderAt(EDIT);
+    const name = await screen.findByLabelText('Name');
+    const kind = screen.getByRole('radiogroup', { name: 'Kind of task' });
+    expect(screen.queryAllByRole('status').filter((n) => n.textContent === words)).toHaveLength(0);
+    fireEvent.click(screen.getByRole('radio', { name: 'Get done' }));
+    const notices = screen.getAllByRole('status').filter((n) => n.textContent === words);
+    expect(notices).toHaveLength(1);
+    const notice = notices[0]!;
+    expect(notice).toBeVisible();
+    // By the kind radio: after it, before the fields.
+    expect(kind.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(notice.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveAccessibleDescription(words);
+    // Switching back takes both away.
+    fireEvent.click(screen.getByRole('radio', { name: 'Stay on top' }));
+    expect(screen.queryAllByRole('status').filter((n) => n.textContent === words)).toHaveLength(0);
+  });
+
   // R8: after a save we couldn't confirm, nobody knows what's saved. Discard reads the task again (the same path as
   // "Reload and discard my changes") rather than putting back the values from before the save.
   it('Discard after an unconfirmed edit reads the task again and shows what it fetched', async () => {

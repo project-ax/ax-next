@@ -302,12 +302,14 @@ export function TaskForm({
   // notice says so for a switch to a task kind; this one, by Save, speaks for every other change. That
   // includes turning app updates off, since the switch's own help is only read while its popover is open.
   const editDropsWaiting = cancelsWaitingUpdates && !task;
-  // What Save does beyond saving, said on the save bar and read as Save's description. A switch of kind always says it
-  // starts the task over (and, from a saved repeat with app updates, cancels them); never both, as a switch to a task
-  // kind leaves `editDropsWaiting` off.
-  const saveWarning = mode === 'edit' && form.kind !== initial.kind
+  // A switch of kind on a saved task starts it over (and, from a saved repeat with app updates, cancels them). Said by
+  // the kind radio, where the switch happened (R9), and by Save.
+  const kindSwitchWarning = mode === 'edit' && form.kind !== initial.kind
     ? KIND_SWITCH + (kindDropsWaiting ? KIND_SWITCH_CANCELS_WAITING : '')
-    : editDropsWaiting ? SAVE_CANCELS_WAITING : undefined;
+    : undefined;
+  // What Save does beyond saving, said on the save bar and read as Save's description: the kind switch, or else what
+  // the edit cancels. Never both, as a switch to a task kind leaves `editDropsWaiting` off.
+  const saveWarning = kindSwitchWarning ?? (editDropsWaiting ? SAVE_CANCELS_WAITING : undefined);
   const respondLabel = RESPOND_PRESETS.find(item => item.value === respondPreset(form.webhook?.respondWithin))?.label
     ?? durationWords(form.webhook?.respondWithin ?? '5m');
   const showQuiet = form.kind === 'repeat' || form.silenceToken !== null || shown.has('quietWord');
@@ -319,6 +321,7 @@ export function TaskForm({
         description={KIND_HELP[form.kind]}
         onChange={changeKind}
         options={KINDS.map(kind => ({ value: kind, label: TASK_KIND_SHORT[kind], icon: TASK_KIND_ICONS[kind] }))} />
+      {kindSwitchWarning !== undefined && <Notice tone="warning">{kindSwitchWarning}</Notice>}
 
       <Stack gap="sm">
         <TextField label="Name" hideLabel ref={register('name')} placeholder="Name" value={form.name}

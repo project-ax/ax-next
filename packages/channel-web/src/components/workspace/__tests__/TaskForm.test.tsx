@@ -442,13 +442,21 @@ describe('task form More options', () => {
     expect(screen.queryByText('Saving with this off cancels any updates still waiting to run.')).not.toBeInTheDocument();
   });
 
+  // R9: the kind-switch warning is a Notice by the kind radio and, in the same words, Save's description. This finds
+  // the Notice and checks the two say the same thing.
+  function kindSwitchNotice(): HTMLElement {
+    const notices = screen.getAllByRole('status').filter((n) => /Switching kinds starts this task over/.test(n.textContent ?? ''));
+    expect(notices).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveAccessibleDescription(notices[0]!.textContent!);
+    return notices[0]!;
+  }
+
   // TASK-1035. `kind` is part of a repeat's queue hash (`repeatConfigurationHash`), so saving a saved
   // Repeat that has app updates as a task cancels every update still waiting, whatever the switch says.
   it('says on the kind-switch notice that saving a repeat as a task cancels its waiting app updates', async () => {
     await edit({ ...routineFixture, webhook: { kind: 'webhook', path: '/updates' } });
     fireEvent.click(screen.getByRole('radio', { name: 'Stay on top' }));
-    expect(screen.getByText(/Switching kinds starts this task over/))
-      .toHaveTextContent('Any app updates still waiting to run will be cancelled.');
+    expect(kindSwitchNotice()).toHaveTextContent('Any app updates still waiting to run will be cancelled.');
   });
   it.each([
     ['a repeat saved without app updates', routineFixture, 'Stay on top'],
@@ -457,7 +465,7 @@ describe('task form More options', () => {
   ])('says nothing about waiting app updates on the kind-switch notice for %s', async (_label, view, kind) => {
     await edit(view);
     fireEvent.click(screen.getByRole('radio', { name: kind }));
-    expect(screen.getByText(/Switching kinds starts this task over/)).not.toHaveTextContent(/waiting/);
+    expect(kindSwitchNotice()).not.toHaveTextContent(/waiting/);
   });
 
   // TASK-1037. A switch from Repeat to a task kind forces a fresh conversation and, with no schedule,
@@ -469,7 +477,7 @@ describe('task form More options', () => {
   ])('leaves %s with nothing to save after a switch to a task kind and back', async (_label, view) => {
     const { onCancel } = await edit(view);
     fireEvent.click(screen.getByRole('radio', { name: 'Stay on top' }));
-    expect(screen.getByText(/Switching kinds starts this task over/)).toBeVisible();
+    expect(kindSwitchNotice()).toBeVisible();
     fireEvent.click(screen.getByRole('radio', { name: 'Repeat' }));
     expect(screen.queryByText(/Switching kinds starts this task over/)).not.toBeInTheDocument();
     expect(screen.queryByText(SAVE_NOTICE)).not.toBeInTheDocument();
@@ -541,7 +549,7 @@ describe('task form More options', () => {
     await edit(repeatWithUpdates);
     fill('What should Caveman do?', 'Review updates differently.');
     fireEvent.click(screen.getByRole('radio', { name: 'Stay on top' }));
-    expect(screen.getByText(/Switching kinds starts this task over/)).toHaveTextContent('Any app updates still waiting to run will be cancelled.');
+    expect(kindSwitchNotice()).toHaveTextContent('Any app updates still waiting to run will be cancelled.');
     expect(screen.queryByText(SAVE_NOTICE)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toHaveAccessibleDescription(/Any app updates still waiting to run will be cancelled\./);
   });

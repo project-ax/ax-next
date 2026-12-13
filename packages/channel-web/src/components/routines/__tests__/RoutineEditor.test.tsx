@@ -117,7 +117,9 @@ describe('structured routine form', () => {
       render(<RoutineEditor taskMode mode="edit" agentId="a" agentName="Caveman" routine={done} onSaved={vi.fn()} onCancel={vi.fn()} />);
       await screen.findByDisplayValue(row.name);
       fireEvent.click(screen.getByRole('radio', { name: 'Repeat' }));
-      expect(screen.getByText(/Switching kinds starts this task over/)).toBeVisible();
+      // R9: by the kind radio as a warning Notice, and Save's description.
+      expect(screen.getAllByRole('status').filter((n) => /Switching kinds starts this task over/.test(n.textContent ?? ''))).toHaveLength(1);
+      expect(screen.getByRole('button', { name: 'Save' })).toHaveAccessibleDescription(/Switching kinds starts this task over/);
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(routineApi.update).toHaveBeenCalledTimes(1));
       expect(vi.mocked(routineApi.update).mock.calls[0]![0].patch).toMatchObject({ kind: 'repeat' });
