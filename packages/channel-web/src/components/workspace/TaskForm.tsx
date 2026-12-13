@@ -166,7 +166,7 @@ export function TaskForm({
     toggleSchedule, toggleWebhook, changeKind, submit, reset, cancelsWaitingUpdates,
   } = useRoutineDraft({ initial, mode, canEdit, save, onSaved, onPendingChange });
   // Edits, a save in flight, or one whose result we couldn't confirm: leaving asks first.
-  useLeaveGuard(dirty || busy || uncertain);
+  useLeaveGuard(dirty || busy || uncertain || addressBusy);
   const [attempted, setAttempted] = useState(false);
   const [more, setMore] = useState(false);
   const [chip, setChip] = useState<Chip | null>(null);

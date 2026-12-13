@@ -642,12 +642,16 @@ function Inner({
       | { kind: 'open'; agentId: string; conversationId: string | null }
       | { kind: 'new'; agentId: string },
   ) => {
-    commandNonce.current += 1;
-    setChatCommand({ ...command, nonce: commandNonce.current });
-    // Off the agent's chat (Today, Tasks, its settings page) — go there.
-    const now = routeNow.current;
-    if (now.kind !== 'agent' || now.id !== command.agentId)
-      navigate({ kind: 'agent', id: command.agentId, tab: 'chat' });
+    // The command is set only once leaving is settled: a Cancel on the
+    // unsaved-changes question must not leave it waiting for the agent's next visit.
+    leaveThen(() => {
+      commandNonce.current += 1;
+      setChatCommand({ ...command, nonce: commandNonce.current });
+      // Off the agent's chat (Today, Tasks, its settings page) — go there.
+      const now = routeNow.current;
+      if (now.kind !== 'agent' || now.id !== command.agentId)
+        navigate({ kind: 'agent', id: command.agentId, tab: 'chat' }, { force: true });
+    });
   };
   const onOpenChat = (conversationId: string | null) => {
     if (selectedAgentId === null) return;
@@ -933,10 +937,12 @@ function Inner({
     onOpenAdminSettings,
     // The create-agent flow replaces the workspace, so an open editor with edits asks first.
     onCreateAgent: onCreateAgent === undefined ? undefined : () => leaveThen(onCreateAgent),
-    onOpenAgentSettings: (id: string) => {
-      setSettingsFromMenu(true);
-      navigate({ kind: 'agent-settings', id, section: DEFAULT_SETTINGS_SECTION });
-    },
+    // As with a chat pick: the flag is set only once leaving is settled.
+    onOpenAgentSettings: (id: string) =>
+      leaveThen(() => {
+        setSettingsFromMenu(true);
+        navigate({ kind: 'agent-settings', id, section: DEFAULT_SETTINGS_SECTION }, { force: true });
+      }),
     onAgentDeleted: (id: string) => {
       if (routeAgentId(routeNow.current) === id) navigate({ kind: 'today' });
       void Promise.all([refresh(), queue.refresh()]);
@@ -1026,11 +1032,14 @@ function Inner({
           state={taskRead.state}
           retry={taskRead.retry}
           onNavigate={navigate}
-          onReply={(to) => {
-            // Both setters run in this one callback, so the effect above never sees the flag beside the list's route.
-            setReplyTo(JSON.stringify([to.agentId, to.routineId]));
-            navigate(to);
-          }}
+          onReply={(to) =>
+            // Both setters run in this one callback, so the effect above never sees the flag beside the list's route;
+            // and only once leaving is settled, so a Cancel leaves no flag behind.
+            leaveThen(() => {
+              setReplyTo(JSON.stringify([to.agentId, to.routineId]));
+              navigate(to, { force: true });
+            })
+          }
         />
       )}
       {route.kind === 'task' && (
@@ -1057,8 +1066,11 @@ function Inner({
             }
             // Both setters run in this one callback, so React batches them
             // and the effect above never sees the flag beside the source's route.
-            setFreshCopy(JSON.stringify([route.agentId, copyId]));
-            navigate({ kind: 'task', agentId: route.agentId, routineId: copyId });
+            // Only once leaving is settled, so a Cancel leaves no flag behind.
+            leaveThen(() => {
+              setFreshCopy(JSON.stringify([route.agentId, copyId]));
+              navigate({ kind: 'task', agentId: route.agentId, routineId: copyId }, { force: true });
+            });
           }}
         />
       )}

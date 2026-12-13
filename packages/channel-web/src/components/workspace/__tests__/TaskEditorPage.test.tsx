@@ -8,17 +8,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { RoutineView } from '@ax/routines-contract';
+import { pushPath } from '@/lib/app-history';
 import { HttpError } from '@/lib/http';
 import { LeaveGuardHost } from '@/lib/leave-guard';
 import { routineApi, RoutineApiError } from '@/lib/routines';
 import { UserProvider } from '@/lib/user-context';
-import { workspaceApi } from '@/lib/workspace-api';
+import { workspaceApi, type AgentDetail } from '@/lib/workspace-api';
 import type { TaskDetail } from '@/lib/workspace-types';
 import { routineFixture } from '@/components/routines/__tests__/routine-fixture';
 import { TaskEditorPage } from '../TaskEditorPage';
 import { WorkspaceShell } from '../WorkspaceShell';
 import { rail as railFixture } from './rail-fixture';
-import { chooseNewAgent } from './sidebar-helpers';
+import { chooseNewAgent, openAgentOptions, pickAgent } from './sidebar-helpers';
+import { clearViewport, setViewport } from './viewport';
 
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/workspace-api');
@@ -41,7 +43,7 @@ vi.mock('@/lib/workspace-api', async () => {
 });
 vi.mock('@/lib/routines', async (original) => ({
   ...(await original<typeof import('@/lib/routines')>()),
-  routineApi: { create: vi.fn(), get: vi.fn(), update: vi.fn(), getReceiverAccess: vi.fn(), getReceiver: vi.fn(), getTaskReceiver: vi.fn() },
+  routineApi: { create: vi.fn(), get: vi.fn(), update: vi.fn(), getReceiverAccess: vi.fn(), getReceiver: vi.fn(), getTaskReceiver: vi.fn(), replaceTaskReceiver: vi.fn() },
 }));
 
 const taskMock = vi.mocked(workspaceApi.task);
@@ -96,15 +98,16 @@ beforeEach(() => {
   vi.resetAllMocks();
   window.history.replaceState(null, '', '/workspace');
   vi.mocked(workspaceApi.board).mockResolvedValue({ agents: AGENTS });
-  // The sidebar's chat list for the selected agent.
-  vi.mocked(workspaceApi.agent).mockResolvedValue({
+  // The agent read: the sidebar's chat list, and the agent's page. A past chat has its own thread.
+  vi.mocked(workspaceApi.agent).mockImplementation(async (_id: string, conversationId?: string) => ({
     agent: AGENTS[0]!,
-    conversationId: null,
-    thread: [],
+    conversationId: conversationId ?? 'c-now',
+    thread: [{ kind: 'user', id: conversationId ?? 'n1', text: conversationId === 'c-march' ? 'the march thread' : 'the live thread' }],
     decisions: { status: 'ok' },
-    past: [],
+    past: [{ id: 'c-march', title: 'March planning', lastActivityAt: '2026-10-01T10:00:00Z' }],
+    latest: { id: 'c-now', title: 'Earlier today', lastActivityAt: '2026-10-03T10:00:00Z' },
     memory: { rules: { status: 'unavailable', doc: null } },
-  });
+  }) as AgentDetail);
   vi.mocked(workspaceApi.decisions).mockResolvedValue({ decisions: [] });
   vi.mocked(workspaceApi.conversationDecisions).mockResolvedValue({ decisions: [] });
   vi.mocked(workspaceApi.grants).mockResolvedValue({ grants: [] });
@@ -116,7 +119,10 @@ beforeEach(() => {
   getMock.mockResolvedValue(VIEW);
   updateMock.mockResolvedValue({ ...VIEW, name: 'Inbox zero', revision: 'opaque-v2' });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  clearViewport();
+});
 
 /** The New task editor alone, at its address. */
 function showNew() {
@@ -410,6 +416,75 @@ describe('the task editor on a page (S6b-3a)', () => {
     expect(onCreateAgent).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(onCreateAgent).toHaveBeenCalledTimes(1));
+  });
+
+  // Fix round 1. A sidebar pick sets shell state for the page it opens; Cancel on the question must leave none behind.
+  it('a sidebar chat picked and then cancelled is not what the agent opens on later', async () => {
+    renderAt(EDIT);
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Half typed' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'March planning' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: DISCARD_TITLE })).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(question()).toBeNull());
+    expect(window.location.pathname).toBe(EDIT);
+    // Later, the agent itself, from the switcher: its default chat, not the cancelled one.
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await pickAgent('Quill');
+    await waitFor(() => expect(window.location.pathname).toBe('/workspace/agents/a1'));
+    expect(await screen.findByText('the live thread')).toBeVisible();
+    expect(screen.queryByText('the march thread')).toBeNull();
+    expect(workspaceApi.agent).not.toHaveBeenCalledWith('a1', 'c-march');
+  });
+
+  it('Agent settings from the menu, cancelled, leaves a later deep link drilling into its section', async () => {
+    // Tablet width: settings stack, so "from the menu" means "start on the section list".
+    setViewport(900);
+    renderAt(EDIT);
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Half typed' } });
+    const menu = await openAgentOptions('Quill');
+    fireEvent.click(await within(menu).findByRole('menuitem', { name: 'Agent settings' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: DISCARD_TITLE })).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(question()).toBeNull());
+    expect(window.location.pathname).toBe(EDIT);
+    // A deep link to a section (as a failure card's Connectors link is) drills straight in.
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    act(() => pushPath('/workspace/agents/a1/settings/model'));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Quill settings' })).toBeVisible();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Model' })).toBeVisible();
+    expect(screen.queryByRole('list', { name: 'Settings sections' })).toBeNull();
+  });
+
+  // The replace confirm stays open while the request runs, so browser Back is the way out.
+  it('asks before leaving while the app address is being replaced, with nothing else changed', async () => {
+    getMock.mockResolvedValue({ ...VIEW, webhook: { kind: 'webhook', path: '/updates' } });
+    const receiver = { url: '/webhooks/r', version: 'a'.repeat(64), legacyActive: false };
+    vi.mocked(routineApi.getTaskReceiver).mockResolvedValue(receiver);
+    let land!: (value: typeof receiver) => void;
+    vi.mocked(routineApi.replaceTaskReceiver).mockReturnValue(new Promise((resolve) => { land = resolve; }));
+    await editFromTask();
+    fireEvent.click(await screen.findByRole('button', { name: 'More options' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace address' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Replace this task’s address?' })).getByRole('button', { name: 'Replace address' }));
+    await waitFor(() => expect(routineApi.replaceTaskReceiver).toHaveBeenCalledTimes(1));
+    act(() => window.history.back());
+    expect(await screen.findByRole('dialog', { name: DISCARD_TITLE })).toBeVisible();
+    expect(window.location.pathname).toBe(EDIT);
+    fireEvent.click(within(screen.getByRole('dialog', { name: DISCARD_TITLE })).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(question()).toBeNull());
+    await act(async () => land({ ...receiver, version: 'b'.repeat(64) }));
+    expect(await screen.findByText('Address replaced. Update the address in the other app.')).toBeVisible();
+    expect(window.location.pathname).toBe(EDIT);
+  });
+
+  it('an edit link for a task the person can’t edit is read-only: no save bar, and leaving doesn’t ask', async () => {
+    getMock.mockResolvedValue({ ...VIEW, permissions: { ...VIEW.permissions, edit: false } });
+    renderAt(EDIT);
+    expect(await screen.findByText('You don’t have permission to edit this task.')).toBeVisible();
+    expect(screen.getByLabelText('Name')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: 'Back to Task' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Zero open support tickets' })).toBeVisible();
+    expect(question()).toBeNull();
   });
 
   it('a late save after leaving moves nothing', async () => {
