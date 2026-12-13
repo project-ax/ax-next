@@ -292,6 +292,10 @@ function AgentEditor({ agent, initial, onPatched }: AgentEditorProps) {
 
   const submit = async () => {
     if (inFlight.current) return;
+    // Enter in a field submits even with no bar showing: an edit with nothing changed has nothing to send.
+    if (!isNew && !dirty) return;
+    // Identity and soul are still loading: the blanks in their fields would be written over the agent's real text.
+    if (!isNew && identityLoading) return;
     if (!form.displayName.trim()) {
       setError('Give the agent a name.');
       return;
@@ -564,7 +568,7 @@ function AgentEditor({ agent, initial, onPatched }: AgentEditorProps) {
         {isNew ? (
           <FormActions submitLabel="Save" busy={busy} onCancel={exit.cancel} />
         ) : (
-          <SaveBar dirty={dirty} busy={busy} onDiscard={discard} />
+          <SaveBar dirty={dirty} busy={busy} disabled={identityLoading} onDiscard={discard} />
         )}
       </Form>
     </Card>

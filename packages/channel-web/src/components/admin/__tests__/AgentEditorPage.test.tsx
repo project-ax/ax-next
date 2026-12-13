@@ -272,6 +272,63 @@ describe('the agent editor on a page', () => {
     expect(putAgentIdentity).not.toHaveBeenCalled();
   });
 
+  /** The edit page opened by link with the identity read still out: everything else (name, tools, model) has loaded. */
+  async function openWithIdentityPending(): Promise<(value: { identity: string; soul: string }) => void> {
+    let resolveIdentity: (value: { identity: string; soul: string }) => void = () => {};
+    vi.mocked(getAgentIdentity).mockReturnValue(new Promise((resolve) => (resolveIdentity = resolve)));
+    window.history.replaceState(null, '', EDIT);
+    render(<App />);
+    await heading('Edit Research Bot');
+    await screen.findByRole('checkbox', { name: 'Bash' });
+    await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>('Model').value).not.toBe(''));
+    expect(screen.getByLabelText('Identity')).toBeDisabled();
+    return resolveIdentity;
+  }
+
+  it('Save while the identity is still loading sends nothing (no blank identity over the real one)', async () => {
+    const resolveIdentity = await openWithIdentityPending();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } });
+    const save = screen.getByRole('button', { name: 'Save' });
+    fireEvent.click(save);
+    expect(patchAgent).not.toHaveBeenCalled();
+    expect(putAgentIdentity).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe(EDIT);
+    expect(save).toBeDisabled();
+
+    // Once it has loaded, Save writes the identity that was read, not blanks.
+    resolveIdentity({ identity: 'I am Ada.', soul: 'I value clarity.' });
+    await waitFor(() => expect(screen.getByLabelText('Identity')).toHaveValue('I am Ada.'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await heading('Agents');
+    expect(patchAgent).toHaveBeenCalledTimes(1);
+    expect(putAgentIdentity).toHaveBeenCalledWith('agent-1', { identity: 'I am Ada.', soul: 'I value clarity.' });
+  });
+
+  it('Enter in Name while the identity is still loading sends nothing', async () => {
+    await openWithIdentityPending();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } });
+    fireEvent.submit(screen.getByLabelText('Name').closest('form')!);
+    expect(patchAgent).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(patchAgent).not.toHaveBeenCalled();
+    expect(putAgentIdentity).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe(EDIT);
+    expect(screen.getByLabelText('Name')).toHaveValue('Renamed');
+  });
+
+  it('Enter in Name with nothing changed sends nothing and stays', async () => {
+    await editFromList();
+    // No bar: nothing to save.
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    fireEvent.submit(screen.getByLabelText('Name').closest('form')!);
+    expect(patchAgent).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(patchAgent).not.toHaveBeenCalled();
+    expect(putAgentIdentity).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe(EDIT);
+    expect(screen.getByRole('heading', { level: 1, name: 'Edit Research Bot' })).toBeInTheDocument();
+  });
+
   it('leaving with edits asks', async () => {
     await editFromList();
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Half typed' } });
