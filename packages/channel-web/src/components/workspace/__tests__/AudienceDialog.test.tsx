@@ -4,6 +4,12 @@
  * is switched off. Save decides "is this widening?" against the audience as
  * saved NOW, not as the section last read it: another owner may have narrowed
  * it in another tab.
+ *
+ * The "on FormDialog (S6b-3b)" block covers the picker and its share confirm
+ * on the package FormDialog: Save off with no change, a narrowing saving at
+ * once, a widening opening the confirm (whose Cancel keeps the draft), one write
+ * for two presses, a failed Share staying open with its error, focus on
+ * "Change" after a Share that lands, and "Remove connections first".
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

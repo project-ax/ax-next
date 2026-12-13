@@ -52,7 +52,10 @@ export interface ShareConfirmDialogProps {
    */
   attachedConnectorIds: readonly string[];
   who: { kind: 'everyone' } | { kind: 'people'; added: PersonView[] };
-  /** Resolving closes it; a refusal it throws shows inside, and it stays open. */
+  /**
+   * Resolving closes it, which calls `onCancel`, unless the caller has already closed it (unmounted it) by then; a
+   * refusal it throws shows inside, and it stays open.
+   */
   onShare: () => Promise<void>;
   onRemoveConnectionsFirst: () => void;
   onCancel: () => void;

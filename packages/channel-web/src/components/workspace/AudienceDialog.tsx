@@ -280,7 +280,9 @@ function OpenAudienceDialog({
         {narrowed && <Notice tone="info">{SHARING_COPY.picker.narrowed(agentName)}</Notice>}
       </FormDialog>
       {/* Drawn after the picker, which stays open under it. A Share that lands
-          closes both at once: focus goes back to what opened the picker. */}
+          closes both at once: focus goes back to what opened the picker.
+          When the picker's Save returns 'keep-open' and opens this, focus lands in the confirm, not back in the picker,
+          only because the confirm renders after the picker (Radix's focus-scope stack: the last one mounted wins). */}
       {confirming !== null && (
         <ShareConfirmDialog
           open
