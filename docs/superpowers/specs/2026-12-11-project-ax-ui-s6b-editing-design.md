@@ -96,15 +96,28 @@ channel-web edits things eight different ways. A census on main `67dc085bb` (202
    - Every "Saved." or "✓ Saved" flash becomes a toast.
    - `SheetRow` and the AuthProviders sheet become `ListRow` menus, and `SheetRow` is deleted. What a sheet held to read moves onto the row or into an inline expand. A directory listing, mostly something to read that ends in "Set it up", opens in a `FormDialog` instead (S6b-2 plan).
    - Autosave switches as in Non-goals.
-3. **S6b-3, the big editors on routed `DetailPage`s.**
-   - The editors: RoutineEditor (routines, default routines, and task create/edit through TaskDialog), SkillForm,
-     LegacyConnectorEditDialog, RemoteMcpConnectorForm, PromoteDialog, and AgentForm.
-   - AudienceDialog and AppGrantEditor are measured against the six-field line in that PR's plan.
-   - Each editor gets a route under the existing WorkspaceShell routing, a `back` to where it was opened, and an
-     unsaved-changes guard (it asks before leaving with edits).
-   - Each page saves through the S6b-2 save model. Their shadcn `Collapsible`s move onto `Disclosure`.
-   - It may split into S6b-3a (routines/tasks) and S6b-3b (skills, connectors, Promote, AgentForm) if one PR is
-     too large.
+3. **S6b-3, the big editors on routed `DetailPage`s, in three PRs (3a, 3b, 3c).**
+   - Amended 2026-12-12: none stacked, each off main after the one before merges.
+   - **S6b-3a, routines and tasks, plus the routing every editor needs.**
+     - RoutineEditor (routines and default routines) and the task editor (TaskDialog is deleted) become pages.
+     - The leave guard, `EditorPage`, and Settings URLs ship here.
+   - **S6b-3b:** SkillForm, Promote, AgentForm. AudienceDialog, AppGrantEditor and ShareConfirmDialog go onto
+     `FormDialog`: a people picker or a tool checklist counts as one field, so the first two are within rule 4's
+     line. ShareConfirmDialog is a confirm with a second action, so it takes `FormDialog` `sm`.
+   - **S6b-3c:** `LegacyConnectorEditDialog`, `RemoteMcpConnectorForm` and the `ConnectorEditDialog` router.
+   - Each editor gets a route, a `back` to where it was opened, and an unsaved-changes guard (it asks before
+     leaving with edits).
+   - **Settings gets URLs** (`/workspace/settings/<tab>` and `/workspace/settings/routines/<category>`), because four
+     of the six editors live there and Settings held its place in state. They sit under `/workspace` because
+     `/admin/…` and `/settings/…` are API handler paths.
+   - **"Back" rides in `history.state`.** The opener pushes the editor with `{ returnTo: <its own path> }`. A reload
+     keeps it. A pasted link has none, so the back link uses the route's natural parent. `returnTo` is read only if
+     it parses as a known app route.
+   - **Edit pages save through `SaveBar`; create pages end with Cancel and their own submit label** ("Start task",
+     "Create"). An edit page has saved values for Discard to return to. A create page has none, and a bar that
+     appears only once you type would hide the way forward on a blank form. On an edit page "Try again" becomes
+     "Save" (the bar's words are fixed), and `SaveBar` gains a `warning` text that Save is described by.
+   - Their shadcn `Collapsible`s move onto `Disclosure`.
 4. **S6b-4, after S7b-5 ships the package `Popover`.**
    - TaskForm's and TaskFinishDate's popovers move onto it.
    - Lint bans the shadcn `dialog`, `sheet`, `popover` and `collapsible` modules in channel-web. If S7b-5 has

@@ -60,6 +60,9 @@ export type WorkspaceRoute =
   | { kind: 'today' }
   | { kind: 'tasks' }
   | { kind: 'task'; agentId: string; routineId: string }
+  // S6b-3a: the task editor on a page, for a new task and for one that's saved.
+  | { kind: 'task-new' }
+  | { kind: 'task-edit'; agentId: string; routineId: string }
   | { kind: 'task-checkin'; agentId: string; routineId: string; conversationId: string }
   | { kind: 'agent'; id: string; tab: AgentTab }
   | { kind: 'agent-settings'; id: string; section: AgentSettingsSection };
@@ -102,7 +105,7 @@ function isAgentTab(segment: string): segment is AgentTab {
  *   would normalize the request onto a DIFFERENT endpoint before sending it.
  *   A slash needs no such guard: it encodes to `%2F` and stays one segment.
  */
-function parseIdSegment(segment: string): string | null {
+export function parseIdSegment(segment: string): string | null {
   let id: string;
   try {
     id = decodeURIComponent(segment);
@@ -125,13 +128,18 @@ export function parseWorkspaceRoute(pathname: string): WorkspaceRoute {
   const [, section, third, fourth, fifth, sixth] = segments;
   if (section === undefined) return TODAY;
   if (section === 'tasks') {
-    // `/workspace/tasks/<agentId>/<routineId>` is one task's page, and
-    // `…/checkins/<conversationId>` is one of its check-ins (TASK-911).
-    // Anything else under `tasks` is the list; a tail past the last id is
-    // dropped, and a check-in path that can't be read is its task.
+    // `/workspace/tasks/<agentId>/<routineId>` is one task's page,
+    // `…/checkins/<conversationId>` is one of its check-ins (TASK-911) and
+    // `…/edit` is its editor (S6b-3a). `/workspace/tasks/new` alone is the New
+    // task editor: with a second segment after it, `new` is read as an agent's
+    // id like any other, so no id is shadowed. Anything else under `tasks` is
+    // the list; a tail past the last id (or past `edit`) is dropped, and a
+    // check-in path that can't be read is its task.
+    if (third === 'new' && fourth === undefined) return { kind: 'task-new' };
     const agentId = third === undefined ? null : parseIdSegment(third);
     const routineId = fourth === undefined ? null : parseIdSegment(fourth);
     if (agentId !== null && routineId !== null) {
+      if (fifth === 'edit') return { kind: 'task-edit', agentId, routineId };
       if (fifth === 'checkins' && sixth !== undefined) {
         const conversationId = parseIdSegment(sixth);
         if (conversationId !== null) {
@@ -178,6 +186,10 @@ export function workspaceRoutePath(route: WorkspaceRoute): string {
       return `${WORKSPACE_ROOT_PATH}/tasks`;
     case 'task':
       return `${WORKSPACE_ROOT_PATH}/tasks/${encodeURIComponent(route.agentId)}/${encodeURIComponent(route.routineId)}`;
+    case 'task-new':
+      return `${WORKSPACE_ROOT_PATH}/tasks/new`;
+    case 'task-edit':
+      return `${WORKSPACE_ROOT_PATH}/tasks/${encodeURIComponent(route.agentId)}/${encodeURIComponent(route.routineId)}/edit`;
     case 'task-checkin':
       return `${WORKSPACE_ROOT_PATH}/tasks/${encodeURIComponent(route.agentId)}/${encodeURIComponent(route.routineId)}/checkins/${encodeURIComponent(route.conversationId)}`;
     case 'agent': {

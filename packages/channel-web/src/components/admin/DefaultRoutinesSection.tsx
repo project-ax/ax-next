@@ -1,30 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Trash2, Pencil, Plus } from 'lucide-react';
-import { AsyncState, Card, ConfirmAction, DataTable, Inline, Notice, Section, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
+import { Card, ConfirmAction, DataTable, Inline, Section, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { Button } from '@/components/ui/button';
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog';
-import {
   listDefaultRoutines,
   deleteDefaultRoutine,
-  getDefaultRoutine,
-  upsertDefaultRoutine,
-  updateDefaultRoutine,
 } from '@/lib/default-routines';
 import type {
   DefaultRoutineSummary,
 } from '@/lib/default-routines';
-import {
-  RoutineDefinitionSchema,
-  type RoutineDefinition,
-} from '@ax/routines-contract';
-import { DefaultRoutineEditor } from '@/components/routines/RoutineEditor';
+import { currentPath, pushPath } from '@/lib/app-history';
+import { leaveThen } from '@/lib/leave-guard';
+import { settingsRoutePath, type SettingsRoute } from '@/lib/settings-route';
 
 function triggerLabel(t: DefaultRoutineSummary['trigger']): string {
   switch (t.kind) {
@@ -38,14 +26,9 @@ export function DefaultRoutinesSection() {
     null,
   );
   const [error, setError] = useState<string | null>(null);
-  const [editReadTick, setEditReadTick] = useState(0);
-  const [editorPending, setEditorPending] = useState(false);
-  const [showNew, setShowNew] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  // Load the canonical definition when the editor opens.
-  const [editingInitial, setEditingInitial] =
-    useState<RoutineDefinition | null>(null);
-  const [editLoadError, setEditLoadError] = useState<string | null>(null);
+  // The editor is a page; Back and a landed save return here, to the page it was opened from.
+  const openEditor = (to: Extract<SettingsRoute, { kind: 'default-routine-new' | 'default-routine-edit' }>) =>
+    leaveThen(() => pushPath(settingsRoutePath(to), { returnTo: currentPath() }));
 
   async function refresh() {
     setError(null);
@@ -63,33 +46,6 @@ export function DefaultRoutinesSection() {
   useEffect(() => {
     void refresh();
   }, []);
-
-  // Load the routine being edited so the editor opens populated.
-  useEffect(() => {
-    if (editingId === null) {
-      setEditingInitial(null);
-      setEditLoadError(null);
-      return;
-    }
-    let cancelled = false;
-    setEditingInitial(null);
-    setEditLoadError(null);
-    getDefaultRoutine(editingId)
-      .then((detail) => {
-        if (!cancelled) {
-          const { defaultRoutineId: _id, updatedAt: _updated, ...definition } = detail;
-          setEditingInitial(RoutineDefinitionSchema.parse(definition));
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setEditLoadError(err instanceof Error ? err.message : String(err));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [editingId, editReadTick]);
 
   const columns: DataTableColumn<DefaultRoutineSummary>[] = [
     {
@@ -115,7 +71,7 @@ export function DefaultRoutinesSection() {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => setEditingId(d.defaultRoutineId)}
+            onClick={() => openEditor({ kind: 'default-routine-edit', id: d.defaultRoutineId })}
             aria-label={`Edit ${d.name}`}
           >
             <Pencil className="h-3.5 w-3.5" />
@@ -143,36 +99,10 @@ export function DefaultRoutinesSection() {
       title="Default routines"
       scope="workspace"
       action={
-        <Dialog
-          open={showNew}
-          onOpenChange={(open) => {
-            if (!editorPending) setShowNew(open);
-          }}
-        >
-          <DialogTrigger asChild>
-            <Button size="sm" data-return-focus="default-routines">
-              <Plus className="h-3.5 w-3.5 mr-1" />
-              New default routine
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[688px]">
-            <DialogHeader>
-              <DialogTitle>Create a default routine</DialogTitle>
-            </DialogHeader>
-            <DefaultRoutineEditor
-              onPendingChange={setEditorPending}
-              onSave={async (definition) => {
-                await upsertDefaultRoutine(definition);
-              }}
-              onSaved={() => {
-                setEditorPending(false);
-                setShowNew(false);
-                void refresh();
-              }}
-              onCancel={() => setShowNew(false)}
-            />
-          </DialogContent>
-        </Dialog>
+        <Button size="sm" data-return-focus="default-routines" onClick={() => openEditor({ kind: 'default-routine-new' })}>
+          <Plus className="h-3.5 w-3.5 mr-1" />
+          New default routine
+        </Button>
       }
     >
       <Card>
@@ -189,44 +119,6 @@ export function DefaultRoutinesSection() {
             empty={{ title: 'No default routines yet.', description: 'Click "New default routine" to add one.' }}
           />
 
-          {editingId !== null && (
-            <Dialog
-              open={true}
-              onOpenChange={(o) => {
-                if (!o && !editorPending) setEditingId(null);
-              }}
-            >
-              <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[688px]">
-                <DialogHeader>
-                  <DialogTitle>Edit default routine: {editingId}</DialogTitle>
-                </DialogHeader>
-                {editLoadError !== null ? (
-                  <Notice
-                    tone="danger"
-                    action={{ label: 'Try again', onClick: () => setEditReadTick((n) => n + 1) }}
-                  >
-                    {editLoadError}
-                  </Notice>
-                ) : editingInitial === null ? (
-                  <AsyncState status="loading" skeleton="lines" loadingLabel="Loading default routine" />
-                ) : (
-                  <DefaultRoutineEditor
-                    onPendingChange={setEditorPending}
-                    initial={editingInitial}
-                    onSave={async (definition) => {
-                      await updateDefaultRoutine(editingId, definition);
-                    }}
-                    onSaved={() => {
-                      setEditorPending(false);
-                      setEditingId(null);
-                      void refresh();
-                    }}
-                    onCancel={() => setEditingId(null)}
-                  />
-                )}
-              </DialogContent>
-            </Dialog>
-          )}
         </Stack>
       </Card>
     </Section>

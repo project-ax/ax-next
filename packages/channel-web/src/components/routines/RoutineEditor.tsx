@@ -1,5 +1,4 @@
 import { useEffect, useId, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
 import {
   RoutineDefinitionSchema,
   activeHoursWriteIssue,
@@ -10,31 +9,26 @@ import {
   type RoutineView,
   type RoutineUpsertDefaultInput,
 } from '@ax/routines-contract';
-import { Button } from '@/components/ui/button';
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible';
-import { Separator } from '@/components/ui/separator';
 import { routineApi } from '@/lib/routines';
+import { useLeaveGuard } from '@/lib/leave-guard';
 import { describeCron } from '@/lib/cron-describe';
 import { TASK_KIND_LABELS } from '@/lib/task-kinds';
 import { browserTimeZone } from '@/lib/task-finish-by';
 import { TaskForm, type TaskAgentChoice } from '@/components/workspace/TaskForm';
 import { ActiveHoursDaySelector } from './ActiveHoursDaySelector';
 import { WebhookAddressFields } from './WebhookAddressFields';
-import { changed, useRoutineDraft } from './use-routine-draft';
+import { SAVE_CANCELS_WAITING, changed, useRoutineDraft } from './use-routine-draft';
 import {
   AsyncState,
-  Button as AxButton,
   Checkbox,
+  Disclosure,
   Fieldset,
   Form,
+  FormActions,
   Grid,
-  Inline,
   Notice,
   RadioGroup,
+  SaveBar,
   Stack,
   Switch,
   Text,
@@ -52,14 +46,14 @@ interface Props {
   agentChoices?: TaskAgentChoice | undefined;
   onSaved: (routine: RoutineView) => void;
   onCancel: () => void;
-  onPendingChange?: ((pending: boolean) => void) | undefined;
 }
 interface DefaultProps {
   initial?: RoutineDefinition | RoutineUpsertDefaultInput;
   onSave: (definition: RoutineUpsertDefaultInput) => Promise<unknown>;
   onSaved: () => void;
   onCancel: () => void;
-  onPendingChange?: ((pending: boolean) => void) | undefined;
+  /** Read the saved default again (Discard after a save we couldn't confirm). */
+  onReload?: (() => void) | undefined;
 }
 const empty = (taskMode = false): RoutineDefinition => ({
   name: '',
@@ -120,7 +114,6 @@ export function RoutineEditor(props: Props) {
     onCancel: props.onCancel,
     onSaved: (result: unknown) => props.onSaved(result as RoutineView),
     onReload: () => setGeneration((v) => v + 1),
-    onPendingChange: props.onPendingChange,
     save: async (definition: RoutineDefinition, requestId: string) =>
       loaded
         ? routineApi.update({
@@ -149,7 +142,7 @@ export function DefaultRoutineEditor(props: DefaultProps) {
       defaults
       onCancel={props.onCancel}
       onSaved={props.onSaved}
-      onPendingChange={props.onPendingChange}
+      onReload={props.onReload}
       save={async (definition) => {
         if (definition.schedule?.kind !== 'interval') return;
         const { schedule, webhook: _webhook, ...fields } = definition;
@@ -170,7 +163,6 @@ function RoutineForm({
   onSaved,
   onCancel,
   onReload,
-  onPendingChange,
 }: {
   initial: RoutineDefinition;
   agentId?: string | undefined;
@@ -182,16 +174,20 @@ function RoutineForm({
   save: (definition: RoutineDefinition, requestId: string) => Promise<unknown>;
   onSaved: (result: unknown) => void;
   onCancel: () => void;
-  onReload?: () => void;
-  onPendingChange?: ((pending: boolean) => void) | undefined;
+  onReload?: (() => void) | undefined;
 }) {
   const id = useId();
   const [optional, setOptional] = useState(false);
   const {
     form, eventsDraft, draftDefinition, validation, dirty, disabled, error, invalidField,
     conflict, busy, uncertain, addressBusy, setAddressBusy, update, editEvents,
-    toggleSchedule, toggleWebhook, submit, cancelsWaitingUpdates,
-  } = useRoutineDraft({ initial, mode, canEdit, save, onSaved, onPendingChange });
+    toggleSchedule, toggleWebhook, submit, reset, cancelsWaitingUpdates,
+  } = useRoutineDraft({ initial, mode, canEdit, save, onSaved });
+  // Leaving with edits, or while a save is in flight or unconfirmed, asks first.
+  useLeaveGuard(dirty || busy || uncertain || addressBusy);
+  // A saved routine saves through the save bar, whose warning says what Save cancels; the other footers keep the notice.
+  const barWarning = mode === 'edit';
+  const saveBlocked = addressBusy || !canEdit || (!uncertain && !validation.success);
   // Neither the host (core's TOOL_FIELDS) nor RoutineApiError can name
   // goodWhen, so its invalid state is the contract's own check here, which
   // already keeps Save off (TASK-953, row 10).
@@ -439,43 +435,38 @@ function RoutineForm({
           </>
         )}
         {conversationFields}
-        <Collapsible open={optional} onOpenChange={setOptional}>
-          <CollapsibleTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              className="w-full justify-between"
-            >
-              Optional settings
-              <ChevronRight data-icon="inline-end" />
-            </Button>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="pt-3">
-            <Stack>
-              {hoursFields}
-              {textField(
-                'Silence token',
-                form.silenceToken ?? '',
-                'silenceToken',
-                (v) => update('silenceToken', v === '' ? null : v),
-                { maxLength: 128 },
-              )}
-              {textField(
-                'Maximum quiet response characters',
-                form.silenceMaxChars,
-                'silenceMaxChars',
-                (v) => update('silenceMaxChars', Number(v)),
-                { type: 'number' },
-              )}
-            </Stack>
-          </CollapsibleContent>
-        </Collapsible>
+        <Disclosure summary="Optional settings" open={optional} onOpenChange={setOptional}>
+          <Stack>
+            {hoursFields}
+            {textField(
+              'Silence token',
+              form.silenceToken ?? '',
+              'silenceToken',
+              (v) => update('silenceToken', v === '' ? null : v),
+              { maxLength: 128 },
+            )}
+            {textField(
+              'Maximum quiet response characters',
+              form.silenceMaxChars,
+              'silenceMaxChars',
+              (v) => update('silenceMaxChars', Number(v)),
+              { type: 'number' },
+            )}
+          </Stack>
+        </Disclosure>
+        <Switch
+          id={`${id}-enabled`}
+          label="Enabled"
+          checked={form.enabled}
+          disabled={disabled}
+          onChange={(v) => update('enabled', v)}
+        />
       </Stack>
       {/* TASK-1037. This form makes the same save as the Tasks form, so the same changes cancel a saved
           Repeat's waiting app updates, and it says so by Save too. It has no kind control. */}
-      {cancelsWaitingUpdates && (
+      {cancelsWaitingUpdates && !barWarning && (
         <Stack id={`${id}-save-waiting`}>
-          <Notice tone="warning">Saving these changes cancels any app updates still waiting to run.</Notice>
+          <Notice tone="warning">{SAVE_CANCELS_WAITING}</Notice>
         </Stack>
       )}
       {error && (
@@ -486,7 +477,9 @@ function RoutineForm({
           {error}
           {uncertain && (
             <p>
-              We couldn’t confirm the result. Try again sends the same change.
+              {mode === 'edit'
+                ? 'We couldn’t confirm the result. Save sends the same change again.'
+                : 'We couldn’t confirm the result. Try again sends the same change.'}
             </p>
           )}
         </Notice>
@@ -499,43 +492,18 @@ function RoutineForm({
       {!canEdit && (
         <Notice tone="info">You don’t have permission to edit this task.</Notice>
       )}
-      <Separator />
-      {/* Not FormActions: Enabled sits beside Cancel and Save (S6b). */}
-      <Inline justify="between" wrap>
-        <Switch
-          id={`${id}-enabled`}
-          label="Enabled"
-          checked={form.enabled}
-          disabled={disabled}
-          onChange={(v) => update('enabled', v)}
+      {mode === 'create' ? (
+        <FormActions submitLabel={uncertain ? 'Try again' : 'Create'} busy={busy} disabled={saveBlocked} onCancel={onCancel} />
+      ) : (
+        <SaveBar
+          dirty={dirty}
+          busy={busy}
+          disabled={saveBlocked}
+          warning={cancelsWaitingUpdates ? SAVE_CANCELS_WAITING : undefined}
+          // After a save we couldn't confirm, the old values may not be what's saved: read it again (R8).
+          onDiscard={uncertain && onReload ? onReload : reset}
         />
-        <Inline>
-          <AxButton
-            disabled={busy || uncertain || addressBusy}
-            onClick={onCancel}
-          >
-            Cancel
-          </AxButton>
-          <AxButton
-            intent="primary"
-            type="submit"
-            busy={busy}
-            aria-describedby={cancelsWaitingUpdates ? `${id}-save-waiting` : undefined}
-            disabled={
-              addressBusy ||
-              !canEdit ||
-              (!uncertain &&
-                (!validation.success || (mode === 'edit' && !dirty)))
-            }
-          >
-            {uncertain
-              ? 'Try again'
-              : mode === 'create'
-                ? 'Create routine'
-                : 'Save'}
-          </AxButton>
-        </Inline>
-      </Inline>
+      )}
     </Form>
   );
 }

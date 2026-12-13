@@ -254,10 +254,13 @@ describe('task form validation', () => {
     expect(routineApi.update).toHaveBeenCalledOnce();
   });
 
-  it('closes without a write when Save has nothing to send', async () => {
+  // S6b-3a: on a page, Save is on the save bar, which shows only with changes; Enter in a field sends nothing either.
+  it('has no Save while nothing has changed, and Enter in a field sends nothing and stays', async () => {
     const { onCancel } = await edit(task);
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(onCancel).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument();
+    fireEvent.submit(screen.getByLabelText('Name').closest('form')!);
+    expect(onCancel).not.toHaveBeenCalled();
     expect(routineApi.update).not.toHaveBeenCalled();
   });
 });
@@ -439,13 +442,21 @@ describe('task form More options', () => {
     expect(screen.queryByText('Saving with this off cancels any updates still waiting to run.')).not.toBeInTheDocument();
   });
 
+  // R9: the kind-switch warning is a Notice by the kind radio and, in the same words, Save's description. This finds
+  // the Notice and checks the two say the same thing.
+  function kindSwitchNotice(): HTMLElement {
+    const notices = screen.getAllByRole('status').filter((n) => /Switching kinds starts this task over/.test(n.textContent ?? ''));
+    expect(notices).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveAccessibleDescription(notices[0]!.textContent!);
+    return notices[0]!;
+  }
+
   // TASK-1035. `kind` is part of a repeat's queue hash (`repeatConfigurationHash`), so saving a saved
   // Repeat that has app updates as a task cancels every update still waiting, whatever the switch says.
   it('says on the kind-switch notice that saving a repeat as a task cancels its waiting app updates', async () => {
     await edit({ ...routineFixture, webhook: { kind: 'webhook', path: '/updates' } });
     fireEvent.click(screen.getByRole('radio', { name: 'Stay on top' }));
-    expect(screen.getByText(/Switching kinds starts this task over/))
-      .toHaveTextContent('Any app updates still waiting to run will be cancelled.');
+    expect(kindSwitchNotice()).toHaveTextContent('Any app updates still waiting to run will be cancelled.');
   });
   it.each([
     ['a repeat saved without app updates', routineFixture, 'Stay on top'],
@@ -454,7 +465,7 @@ describe('task form More options', () => {
   ])('says nothing about waiting app updates on the kind-switch notice for %s', async (_label, view, kind) => {
     await edit(view);
     fireEvent.click(screen.getByRole('radio', { name: kind }));
-    expect(screen.getByText(/Switching kinds starts this task over/)).not.toHaveTextContent(/waiting/);
+    expect(kindSwitchNotice()).not.toHaveTextContent(/waiting/);
   });
 
   // TASK-1037. A switch from Repeat to a task kind forces a fresh conversation and, with no schedule,
@@ -466,12 +477,14 @@ describe('task form More options', () => {
   ])('leaves %s with nothing to save after a switch to a task kind and back', async (_label, view) => {
     const { onCancel } = await edit(view);
     fireEvent.click(screen.getByRole('radio', { name: 'Stay on top' }));
-    expect(screen.getByText(/Switching kinds starts this task over/)).toBeVisible();
+    expect(kindSwitchNotice()).toBeVisible();
     fireEvent.click(screen.getByRole('radio', { name: 'Repeat' }));
     expect(screen.queryByText(/Switching kinds starts this task over/)).not.toBeInTheDocument();
     expect(screen.queryByText(SAVE_NOTICE)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(onCancel).toHaveBeenCalledOnce();
+    // Nothing to save: no save bar, and a submit sends nothing.
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    fireEvent.submit(screen.getByLabelText('Name').closest('form')!);
+    expect(onCancel).not.toHaveBeenCalled();
     expect(routineApi.update).not.toHaveBeenCalled();
   });
 
@@ -486,8 +499,9 @@ describe('task form More options', () => {
     expect(screen.queryByText(/Switching kinds starts this task over/)).not.toBeInTheDocument();
     expect(screen.getByLabelText('Going well when')).toHaveValue('Nothing waits.');
     expect(screen.getByRole('button', { name: 'App updates: On, react within 60 min' })).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(onCancel).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+    fireEvent.submit(screen.getByLabelText('Name').closest('form')!);
+    expect(onCancel).not.toHaveBeenCalled();
     expect(routineApi.update).not.toHaveBeenCalled();
   });
 
@@ -535,15 +549,18 @@ describe('task form More options', () => {
     await edit(repeatWithUpdates);
     fill('What should Caveman do?', 'Review updates differently.');
     fireEvent.click(screen.getByRole('radio', { name: 'Stay on top' }));
-    expect(screen.getByText(/Switching kinds starts this task over/)).toHaveTextContent('Any app updates still waiting to run will be cancelled.');
+    expect(kindSwitchNotice()).toHaveTextContent('Any app updates still waiting to run will be cancelled.');
     expect(screen.queryByText(SAVE_NOTICE)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toHaveAccessibleDescription(/Any app updates still waiting to run will be cancelled\./);
   });
-  // A notice that appears mid-typing doesn't interrupt (no role="alert"); Save's description carries it.
-  it('makes the save notice a polite status', async () => {
+  // A notice that appears mid-typing doesn't interrupt (no role="alert"): it is the save bar's warning (S6b-3a),
+  // said once, and Save's description carries it.
+  it('says the save notice once, on the save bar, never as an alert', async () => {
     await edit(repeatWithUpdates);
     fill('What should Caveman do?', 'Review updates differently.');
-    expect(screen.getByText(SAVE_NOTICE).closest('[role]')).toHaveAttribute('role', 'status');
+    expect(screen.getAllByText(SAVE_NOTICE)).toHaveLength(1);
+    expect(screen.getByText(SAVE_NOTICE).closest('[data-part="save-bar"]')).not.toBeNull();
+    expect(screen.getByText(SAVE_NOTICE).closest('[role="alert"]')).toBeNull();
   });
 
   it('has no signature controls', async () => {
@@ -684,7 +701,10 @@ describe('task form save refusals', () => {
     fill('What should Caveman do?', 'Changed.');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('We couldn’t save this task. Try again.')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+    // On an edit page the retry is the save bar's Save (S6b-3a): the words are fixed.
+    expect(screen.getByText('We couldn’t confirm the result. Save sends the same change again.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/socket|routine/i);
   });
 });

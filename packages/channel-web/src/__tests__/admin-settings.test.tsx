@@ -16,7 +16,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render as renderComponent, screen, fireEvent, waitFor } from '@testing-library/react';
-import { AdminShell } from '../components/admin/AdminShell';
+import { RoutedAdminShell as AdminShell } from '../components/admin/__tests__/routed-admin-shell';
 import { UserProvider } from '../lib/user-context';
 import type { AuthUser } from '../lib/auth';
 

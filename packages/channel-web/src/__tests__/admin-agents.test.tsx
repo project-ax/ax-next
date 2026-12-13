@@ -41,7 +41,7 @@ import {
   within,
 } from '@testing-library/react';
 import { AgentForm } from '../components/admin/AgentForm';
-import { AdminShell } from '../components/admin/AdminShell';
+import { RoutedAdminShell as AdminShell } from '../components/admin/__tests__/routed-admin-shell';
 import { UserProvider } from '../lib/user-context';
 import type { AuthUser } from '../lib/auth';
 import { PROD_TOOL_CATALOG } from '../lib/__tests__/agent-tool-catalog.fixture';

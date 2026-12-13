@@ -451,3 +451,25 @@ describe('SaveBar focus', () => {
     expect(document.activeElement).toBe(document.body);
   });
 });
+
+describe('SaveBar warning', () => {
+  // jest-dom isn't a dependency of this package: read the description the way the browser does.
+  const describedBy = (el: HTMLElement) =>
+    (el.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .filter(Boolean)
+      .map((id) => document.getElementById(id)?.textContent ?? '')
+      .join(' ');
+
+  it('shows the text in the bar and Save is described by it', () => {
+    render(<SaveBar dirty warning="Saving cancels updates." onDiscard={vi.fn()} />);
+    const bar = document.querySelector('[data-part="save-bar"]') as HTMLElement;
+    expect(bar.textContent).toContain('Saving cancels updates.');
+    expect(describedBy(screen.getByRole('button', { name: 'Save' }))).toBe('Saving cancels updates.');
+  });
+
+  it('no warning, no description', () => {
+    render(<SaveBar dirty onDiscard={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('aria-describedby')).toBe(false);
+  });
+});

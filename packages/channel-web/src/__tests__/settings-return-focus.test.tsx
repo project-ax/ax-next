@@ -2,7 +2,7 @@
  * TASK-443 — closing Settings from the workspace must not drop focus on `<body>`.
  *
  * THE DEFECT. `App.tsx` renders Settings as a PANE SWAP, not as an overlay:
- * `adminSettingsOpen ? <AdminShell/> : <WorkspaceShell/>`. Opening Settings
+ * `settingsRoute !== null ? <AdminShell/> : <WorkspaceShell/>`. Opening Settings
  * unmounts the entire workspace, the user-menu trigger it was opened from
  * included; closing it mounts a brand-new workspace. Nothing in that sequence
  * moves focus, so a keyboard user who opened Settings from the menu is left on
@@ -123,31 +123,18 @@ function installShellFetch(): void {
   }) as unknown as typeof fetch;
 }
 
-function setPathname(pathname: string): void {
-  const loc = window.location;
-  Object.defineProperty(window, 'location', {
-    writable: true,
-    value: { ...loc, pathname, search: '', replace: vi.fn() },
-  });
-}
-
-let originalLocation: Location;
+// The real address (S6b-3a): Settings shows when it is a Settings path, so the history calls have to move it.
 beforeEach(() => {
-  originalLocation = window.location;
+  window.history.replaceState(null, '', '/workspace');
   mockGetSession.mockReset();
   mockGetSession.mockResolvedValue(ALICE);
   mockFetchBootstrapStatus.mockReset();
   mockFetchBootstrapStatus.mockResolvedValue('completed');
   installShellFetch();
-  setPathname('/workspace');
   vi.mocked(workspaceApi.board).mockResolvedValue({ agents: [] });
 });
 afterEach(() => {
   clearViewport();
-  Object.defineProperty(window, 'location', {
-    writable: true,
-    value: originalLocation,
-  });
 });
 
 /** The user-menu trigger, re-queried from the CURRENT tree every time. */

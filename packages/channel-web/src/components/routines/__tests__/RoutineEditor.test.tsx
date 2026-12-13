@@ -54,7 +54,7 @@ it('uses UTC when the browser reports an unusable default time zone', async () =
     render(<RoutineEditor mode="create" agentId="a" agentName="Caveman" onSaved={vi.fn()} onCancel={vi.fn()} />);
     fill('Name', 'Weekly report');
     fill('What should Caveman do?', 'Prepare the weekly report.');
-    fireEvent.click(screen.getByRole('button', { name: 'Create routine' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(routineApi.create).toHaveBeenCalledOnce());
     expect(vi.mocked(routineApi.create).mock.calls[0]![0].definition.schedule).toMatchObject({ kind: 'cron', tz: 'UTC' });
   } finally { zone.mockRestore(); cleanup(); }
@@ -66,8 +66,8 @@ it('while it saves, Save keeps its name and says it is busy, and Cancel waits', 
   render(<RoutineEditor mode="create" agentId="a" agentName="Caveman" onSaved={saved} onCancel={vi.fn()} />);
   fill('Name', 'Weekly report');
   fill('What should Caveman do?', 'Prepare the weekly report.');
-  fireEvent.click(screen.getByRole('button', { name: 'Create routine' }));
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Create routine' })).toHaveAttribute('aria-busy', 'true'));
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Create' })).toHaveAttribute('aria-busy', 'true'));
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
   finish(row);
   await waitFor(() => expect(saved).toHaveBeenCalledWith(row));
@@ -117,7 +117,9 @@ describe('structured routine form', () => {
       render(<RoutineEditor taskMode mode="edit" agentId="a" agentName="Caveman" routine={done} onSaved={vi.fn()} onCancel={vi.fn()} />);
       await screen.findByDisplayValue(row.name);
       fireEvent.click(screen.getByRole('radio', { name: 'Repeat' }));
-      expect(screen.getByText(/Switching kinds starts this task over/)).toBeVisible();
+      // R9: by the kind radio as a warning Notice, and Save's description.
+      expect(screen.getAllByRole('status').filter((n) => /Switching kinds starts this task over/.test(n.textContent ?? ''))).toHaveLength(1);
+      expect(screen.getByRole('button', { name: 'Save' })).toHaveAccessibleDescription(/Switching kinds starts this task over/);
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(routineApi.update).toHaveBeenCalledTimes(1));
       expect(vi.mocked(routineApi.update).mock.calls[0]![0].patch).toMatchObject({ kind: 'repeat' });
@@ -207,13 +209,13 @@ describe('structured routine form', () => {
       />,
     );
     expect(
-      screen.getByRole('button', { name: 'Create routine' }),
+      screen.getByRole('button', { name: 'Create' }),
     ).toBeDisabled();
     fill('Name', 'Human readable name');
     fill('Description', 'Description');
     fill('What should Caveman do?', 'line one\nline two');
     fireEvent.click(screen.getByRole('switch', { name: 'Enabled' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Create routine' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() =>
       expect(routineApi.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -329,7 +331,8 @@ describe('structured routine form', () => {
     });
     it('saves Going well when only when it changed', async () => {
       await editTask();
-      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      // Nothing changed, so there is no save bar yet.
+      expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
       fill('Going well when', 'Every article is live.');
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(routineApi.update).toHaveBeenCalledTimes(1));
@@ -359,7 +362,7 @@ describe('structured routine form', () => {
     });
     edit();
     await screen.findByDisplayValue(row.name);
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Optional settings' }));
     fill('Silence token', '');
     fireEvent.click(screen.getByRole('switch', { name: 'Active hours' }));
@@ -397,6 +400,22 @@ describe('structured routine form', () => {
       screen.getByRole('button', { name: 'Reload and discard my changes' }),
     ).toBeVisible();
   });
+  // R8: Discard after a save we couldn't confirm reads the routine again instead of putting back the old values.
+  it('Discard after an unconfirmed save reads the routine again and shows what it fetched', async () => {
+    vi.mocked(routineApi.update).mockRejectedValueOnce(new RoutineApiError(0));
+    edit();
+    await screen.findByDisplayValue(row.name);
+    fill('Name', 'Retry draft');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('We couldn’t confirm the result. Save sends the same change again.');
+    vi.mocked(routineApi.get).mockResolvedValue({ ...row, name: 'Retry draft', revision: 'opaque-v2' });
+    const reads = vi.mocked(routineApi.get).mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(routineApi.get).toHaveBeenCalledTimes(reads + 1));
+    expect(await screen.findByDisplayValue('Retry draft')).toBeVisible();
+    expect(screen.getByLabelText('Name')).not.toBeDisabled();
+    expect(screen.queryByText('We couldn’t confirm the result. Save sends the same change again.')).toBeNull();
+  });
   it('retains one exact logical operation for transport retries and guards double-clicks', async () => {
     vi.mocked(routineApi.update)
       .mockRejectedValueOnce(new RoutineApiError(0))
@@ -407,10 +426,11 @@ describe('structured routine form', () => {
     const save = screen.getByRole('button', { name: 'Save' });
     fireEvent.click(save);
     fireEvent.click(save);
-    await screen.findByRole('button', { name: 'Try again' });
+    // The save bar's Save is the retry: its notice says Save sends the same change again.
+    await screen.findByText('We couldn’t confirm the result. Save sends the same change again.');
     expect(routineApi.update).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText('Name')).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(routineApi.update).toHaveBeenCalledTimes(2));
     expect(vi.mocked(routineApi.update).mock.calls[0]).toEqual(
       vi.mocked(routineApi.update).mock.calls[1],
@@ -456,7 +476,7 @@ describe('structured routine form', () => {
     fill('Silence token', 'quiet');
     fill('Maximum quiet response characters', '100');
     fireEvent.click(screen.getByRole('radio', { name: 'One ongoing thread' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Create routine' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() =>
       expect(routineApi.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -494,7 +514,7 @@ describe('structured routine form', () => {
       fireEvent.change(input, { target: { value: input.value + character } });
     }
     expect(input).toHaveValue('push, update, ');
-    fireEvent.click(screen.getByRole('button', { name: 'Create routine' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(routineApi.create).toHaveBeenCalledWith(
       expect.objectContaining({ definition: expect.objectContaining({
         webhook: { kind: 'webhook', path: '/project-updates', events: ['push', 'update'] },
@@ -583,7 +603,6 @@ describe('waiting app updates (TASK-1037)', () => {
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
     change();
     expect(screen.getByText(NOTICE)).toBeVisible();
-    expect(screen.getByText(NOTICE).closest('[role]')).toHaveAttribute('role', 'status');
     expect(screen.getByRole('button', { name: 'Save' })).toHaveAccessibleDescription(NOTICE);
   });
   it.each<[string, RoutineView, () => unknown]>([

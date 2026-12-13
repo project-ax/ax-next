@@ -32,17 +32,18 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Reac
 import { Bot, ListChecks, MessageSquare, Plus, Repeat2 } from 'lucide-react';
 import { AsyncState, Avatar, Button as AxButton, Card, Disclosure, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuRadioGroup, Notice, Section, Stack, StatusBadge, StatusMark, Text, Tooltip } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
+import { currentPath, pushPath } from '@/lib/app-history';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
+import { leaveThen } from '@/lib/leave-guard';
 import { readNoticeTone } from '@/lib/read-register';
 import { routeLinkProps } from '@/lib/route-link';
 import { TASK_GROUP_LABELS, groupTasks, taskGroup, type ActiveTaskGroup } from '@/lib/task-groups';
 import { rowFact, rowLatest } from '@/lib/task-row-line';
-import type { WorkspaceRoute } from '@/lib/workspace-route';
+import { workspaceRoutePath, type WorkspaceRoute } from '@/lib/workspace-route';
 import type { TasksReadError, TasksState } from '@/lib/workspace-tasks';
 import type { TaskRow, UnavailableAgent } from '@/lib/workspace-types';
 import { STATE_TONE } from './bits';
 import { TASK_KIND_LABELS } from '@/lib/task-kinds';
-import { TaskDialog } from './TaskDialog';
 
 /** How often "checked 4 min ago" is recomputed, as `LearnedInChat` does. */
 const AGO_TICK_MS = 30_000;
@@ -78,17 +79,13 @@ export function TasksPage({
   retry,
   onNavigate,
   onReply,
-  onTaskWriteSucceeded,
 }: {
   state: TasksState;
   retry: () => void;
   onNavigate: (route: WorkspaceRoute) => void;
   /** A needs-you row's Reply: the shell opens the task with its reply box focused, once. */
   onReply: (route: TaskRoute) => void;
-  onTaskWriteSucceeded: () => void;
 }) {
-  const [creating, setCreating] = useState(false);
-  const createRef = useRef<HTMLButtonElement>(null);
   const tasks = state.kind === 'ready' ? state.tasks : null;
   const agents = useMemo(() => (tasks === null ? [] : rowAgents(tasks)), [tasks]);
   // What the person picked; an agent no longer among the rows (its last task
@@ -100,14 +97,13 @@ export function TasksPage({
       title="Tasks"
       actions={agents.length > 1 ? <AgentFilter agents={agents} agent={agent} onValueChange={setPicked} /> : undefined}
       primaryAction={
-        <AxButton intent="primary" icon={Plus} ref={createRef} onClick={() => setCreating(true)}>
+        // The task editor is a page of its own (S6b-3a): its back link and a landed save come back here.
+        <AxButton intent="primary" icon={Plus}
+          onClick={() => leaveThen(() => pushPath(workspaceRoutePath({ kind: 'task-new' }), { returnTo: currentPath() }))}>
           New task
         </AxButton>
       }
     >
-      <TaskDialog open={creating} onOpenChange={setCreating} onWriteSucceeded={onTaskWriteSucceeded}
-        onSaved={(agentId, routineId) => onNavigate({ kind: 'task', agentId, routineId })}
-        onClosed={() => createRef.current?.focus()} />
       {state.kind === 'loading' && (
         <AsyncState status="loading" skeleton="rows" loadingLabel="Loading tasks" />
       )}

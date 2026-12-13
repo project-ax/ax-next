@@ -88,8 +88,8 @@ function Harness({
   onNavigate: (route: WorkspaceRoute) => void;
   onReply: (route: { kind: 'task'; agentId: string; routineId: string }) => void;
 }) {
-  const { state, retry, reload } = useTasks();
-  return <TasksPage state={state} retry={retry} onNavigate={onNavigate} onReply={onReply} onTaskWriteSucceeded={reload} />;
+  const { state, retry } = useTasks();
+  return <TasksPage state={state} retry={retry} onNavigate={onNavigate} onReply={onReply} />;
 }
 
 /** The page, with the shell's `navigate` and its Reply stood in for by spies. */
@@ -122,7 +122,9 @@ function ready(tasks: TaskRow[]): TasksState {
 let warn: MockInstance;
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/workspace');
   tasksMock.mockReset();
+  vi.mocked(workspaceApi.taskAgents).mockReset();
   // `useTasks` logs every failed read, and several cases below fail on purpose.
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -133,15 +135,17 @@ afterEach(() => {
 });
 
 describe('TasksPage (TASK-909)', () => {
-  it('opens a keyboard-accessible New task dialog with an honest no-eligible-agent state (PR4)', async () => {
+  it('opens New task at its own address, remembering Tasks to come back to (S6b-3a)', async () => {
+    window.history.replaceState(null, '', '/workspace/tasks');
     tasksMock.mockResolvedValue(page([]));
-    vi.mocked(workspaceApi.taskAgents).mockResolvedValue({ agents: [] });
     renderPage();
     await screen.findByText('No tasks yet');
     fireEvent.click(screen.getByRole('button', { name: 'New task' }));
-    expect(await screen.findByRole('dialog', { name: 'New task' })).toBeVisible();
-    expect(await screen.findByText('No agents are available for a new task')).toBeVisible();
-    expect(screen.queryByRole('combobox', { name: 'Agent' })).not.toBeInTheDocument();
+    expect(window.location.pathname).toBe('/workspace/tasks/new');
+    expect(window.history.state).toEqual({ returnTo: '/workspace/tasks' });
+    // A page, not a dialog: the editor and its agent read are TaskEditorPage's (its own tests).
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(workspaceApi.taskAgents).not.toHaveBeenCalled();
   });
   it('shows Repeat failures and durable waiting counts on one line, without a fabricated report or Today task', async () => {
     vi.useFakeTimers({ now: new Date(2026, 9, 29, 12, 0).getTime(), toFake: ['Date'] });
@@ -157,7 +161,7 @@ describe('TasksPage (TASK-909)', () => {
     expect(within(rowItem('Daily digest')).getByText('Last run Mon 12:00 PM')).toBeInTheDocument();
   });
   it('draws the state it is handed, without reading anything (TASK-933)', () => {
-    render(<TasksPage onTaskWriteSucceeded={vi.fn()} state={ready([row('Sweep', { task: report('on-track') })])} retry={vi.fn()} onNavigate={vi.fn()} onReply={vi.fn()} />);
+    render(<TasksPage state={ready([row('Sweep', { task: report('on-track') })])} retry={vi.fn()} onNavigate={vi.fn()} onReply={vi.fn()} />);
     expect(screen.getByText('Sweep')).toBeTruthy();
     expect(tasksMock).not.toHaveBeenCalled();
   });
@@ -180,7 +184,7 @@ describe('TasksPage (TASK-909)', () => {
   it('puts the nav trigger in the page header in a compact shell', () => {
     render(
       <AppShell compact navLabel="Navigation" sidebar={<nav aria-label="Workspace" />}>
-        <TasksPage onTaskWriteSucceeded={vi.fn()} state={ready([])} retry={vi.fn()} onNavigate={vi.fn()} onReply={vi.fn()} />
+        <TasksPage state={ready([])} retry={vi.fn()} onNavigate={vi.fn()} onReply={vi.fn()} />
       </AppShell>,
     );
     const main = screen.getByRole('main');
@@ -197,19 +201,6 @@ describe('TasksPage (TASK-909)', () => {
     const outline = screen.getAllByRole('heading').map((h) => [h.tagName, h.textContent?.trim()]);
     expect(outline).toEqual([['H1', 'Tasks'], ['H2', 'Needs you 1'], ['H2', 'No update yet 1']]);
     expect(screen.getByRole('region', { name: 'Needs you 1' })).toBeInTheDocument();
-  });
-
-  it('returns focus to New task when its dialog closes', async () => {
-    tasksMock.mockResolvedValue(page([]));
-    vi.mocked(workspaceApi.taskAgents).mockResolvedValue({ agents: [] });
-    renderPage();
-    await screen.findByText('No tasks yet');
-    const create = screen.getByRole('button', { name: 'New task' });
-    fireEvent.click(create);
-    const dialog = await screen.findByRole('dialog', { name: 'New task' });
-    fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await waitFor(() => expect(create).toHaveFocus());
   });
 
   it('groups tasks under Needs you, Off track, On track and No update yet, with counts, hiding empty groups', async () => {
@@ -1037,7 +1028,7 @@ describe('TasksPage: Done tasks (TASK-950)', () => {
   it('the done list stays open across a re-read, and goes when the last done task is reopened', () => {
     const supportQueue = () => row('Support queue', { task: report('on-track') });
     const pageFor = (tasks: TaskRow[]) => (
-      <TasksPage onTaskWriteSucceeded={vi.fn()} state={ready(tasks)} retry={vi.fn()} onNavigate={vi.fn()} onReply={vi.fn()} />
+      <TasksPage state={ready(tasks)} retry={vi.fn()} onNavigate={vi.fn()} onReply={vi.fn()} />
     );
     const view = render(pageFor([done('Old one', ago(9 * DAY)), supportQueue()]));
     openDone(1);

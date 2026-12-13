@@ -91,11 +91,6 @@
       "count": 6
     }
   },
-  "packages/channel-web/src/components/admin/DefaultRoutinesSection.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 2
-    }
-  },
   "packages/channel-web/src/components/admin/ModelCatalogPane.tsx": {
     "ax-ui/no-classname": {
       "count": 2
@@ -204,9 +199,6 @@
     }
   },
   "packages/channel-web/src/components/routines/RoutinesList.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
     "ax-ui/no-classname": {
       "count": 3
     },
@@ -617,11 +609,6 @@
       "count": 4
     }
   },
-  "packages/channel-web/src/components/workspace/TaskDialog.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/workspace/TaskFinishDate.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 1
@@ -633,12 +620,6 @@
   "packages/channel-web/src/components/workspace/TaskForm.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 2
-    },
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 3
     }
   },
   "packages/channel-web/src/components/workspace/TaskMarkDone.tsx": {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   REPEAT_CONFIGURATION_FIELDS,
   RoutineDefinitionSchema,
@@ -49,14 +49,12 @@ export function useRoutineDraft({
   canEdit,
   save,
   onSaved,
-  onPendingChange,
 }: {
   initial: RoutineDefinition;
   mode: 'create' | 'edit';
   canEdit: boolean;
   save: (definition: RoutineDefinition, requestId: string) => Promise<unknown>;
   onSaved: (result: unknown) => void;
-  onPendingChange?: ((pending: boolean) => void) | undefined;
 }) {
   const [form, setForm] = useState(initial);
   const [eventsDraft, setEventsDraft] = useState(
@@ -122,9 +120,6 @@ export function useRoutineDraft({
   const cancelsWaitingUpdates = mode === 'edit' && initial.kind === 'repeat' && initial.webhook !== null
     && REPEAT_CONFIGURATION_FIELDS.some(field => field in sending);
   const disabled = busy || uncertain || addressBusy || !canEdit;
-  useEffect(() => {
-    onPendingChange?.(busy || uncertain || addressBusy);
-  }, [busy, uncertain, addressBusy, onPendingChange]);
   function clearErrors() {
     setError(null);
     setErrorCode(null);
@@ -193,6 +188,24 @@ export function useRoutineDraft({
       conversation: toRepeat ? (left?.conversation ?? f.conversation) : 'per-fire' }));
     clearErrors();
   }
+  /**
+   * Discard (S6b-3a): the draft goes back to `initial`, the values it was opened with, as if just opened. Errors and an
+   * unconfirmed save's request go with it; a save in flight is left to land.
+   */
+  function reset() {
+    if (flight.current) return;
+    scheduleDraft.current = initial.schedule ?? { kind: 'interval', every: '1h' };
+    webhookDraft.current = initial.webhook ?? { kind: 'webhook', path: '/project-updates' };
+    hoursDraft.current = initial.activeHours;
+    leftRepeat.current = null;
+    leftTask.current = null;
+    operation.current = null;
+    setForm(initial);
+    setEventsDraft((initial.webhook?.events ?? []).join(', '));
+    setUncertain(false);
+    setConflict(false);
+    clearErrors();
+  }
   async function submit() {
     if (
       flight.current ||
@@ -252,5 +265,9 @@ export function useRoutineDraft({
     toggleWebhook,
     changeKind,
     submit,
+    reset,
   };
 }
+
+/** TASK-1037. Said by Save (the save bar's warning, or a notice by the button) when a save would cancel a saved Repeat's waiting app updates. */
+export const SAVE_CANCELS_WAITING = 'Saving these changes cancels any app updates still waiting to run.';

@@ -799,7 +799,8 @@ describe('field props', () => {
     const sOk: P[] = [
       { dirty: true, onDiscard: f },
       { dirty: true, onDiscard: f, onSave: f, busy: true, disabled: true },
-      { dirty: false, onDiscard: f, onSave: undefined, busy: undefined, disabled: undefined },
+      { dirty: false, onDiscard: f, onSave: undefined, busy: undefined, disabled: undefined, warning: undefined },
+      { dirty: true, onDiscard: f, warning: 'Saving cancels updates.' },
     ];
     // @ts-expect-error dirty is required
     const s1: P = { onDiscard: f };
@@ -811,7 +812,9 @@ describe('field props', () => {
     const s4: P = { dirty: true, onDiscard: f, saveLabel: 'Save changes' };
     // @ts-expect-error busy is a boolean
     const s5: P = { dirty: true, onDiscard: f, busy: 'yes' };
-    void [sOk, s1, s2, s3, s4, s5];
+    // @ts-expect-error warning is a string
+    const s6: P = { dirty: true, onDiscard: f, warning: true };
+    void [sOk, s1, s2, s3, s4, s5, s6];
   });
 
   it('Combobox takes no className, style or as; needs a searchLabel and an emptyText; custom may return null', () => {

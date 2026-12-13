@@ -2,14 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { ACTIVE_HOURS_REPAIR_MESSAGE } from '@ax/routines-contract';
 import { Pencil, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { AsyncState, ConfirmAction, EmptyState, Inline, List, ListRow, Notice, Switch, Text } from '@project-ax/ui';
+import { currentPath, pushPath } from '@/lib/app-history';
+import { leaveThen } from '@/lib/leave-guard';
+import { settingsRoutePath } from '@/lib/settings-route';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   routineApi,
@@ -19,7 +15,6 @@ import {
   type Fire,
 } from '@/lib/routines';
 import { useAgentStore } from '@/lib/agent-store';
-import { RoutineEditor } from './RoutineEditor';
 import { SigningSecretHelp } from './SigningSecretHelp';
 import { FireNowControl } from './FireNowControl';
 import { FireRowsTable } from './FireRowsTable';
@@ -43,10 +38,6 @@ export interface RoutinesListProps {
   onFired: () => void;
   isAdmin?: boolean;
   origin?: 'authored' | 'default';
-  /** Bumped by a parent-owned "New routine" button to open the create dialog. */
-  createRequest?: number;
-  /** The parent draws the "New routine" button, so the list doesn't. */
-  hideCreateAction?: boolean;
 }
 export function RoutinesList({
   agentId,
@@ -54,8 +45,6 @@ export function RoutinesList({
   refreshKey = 0,
   onFired,
   origin = 'authored',
-  createRequest = 0,
-  hideCreateAction = false,
 }: RoutinesListProps) {
   const { agents, agentsStatus } = useAgentStore();
   const ids = agentId ? [agentId] : agents.map((a) => a.id);
@@ -64,9 +53,6 @@ export function RoutinesList({
   const [unreadable, setUnreadable] = useState<UnreadableRoutine[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
-  const [editing, setEditing] = useState<Routine | null>(null);
-  const [editorPending, setEditorPending] = useState(false);
-  const [creating, setCreating] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [fires, setFires] = useState<Fire[] | null>(null);
   const [firesError, setFiresError] = useState(false);
@@ -81,12 +67,7 @@ export function RoutinesList({
     setFireProtected(pending);
   }
   const flight = useRef(false);
-  const previousCreateRequest = useRef(createRequest);
   const loadedRead = useRef<string | null>(null);
-  useEffect(() => {
-    if (createRequest !== previousCreateRequest.current && agentId) setCreating(agentId);
-    previousCreateRequest.current = createRequest;
-  }, [createRequest, agentId]);
   const operation = useRef<
     | { key: string; requestId: string; kind: 'enabled'; row: Routine }
     | { key: string; requestId: string; kind: 'delete'; row: DeleteTarget }
@@ -150,12 +131,9 @@ export function RoutinesList({
     agentId === id && agentName
       ? agentName
       : (agents.find((a) => a.id === id)?.name ?? 'This agent');
-  function saved() {
-    setEditorPending(false);
-    setEditing(null);
-    setCreating(null);
-    setVersion((n) => n + 1);
-  }
+  // The editor is a page (S6b-3a); Back and a landed save return here, to the page it was opened from.
+  const openEditor = (to: Parameters<typeof settingsRoutePath>[0]) =>
+    leaveThen(() => pushPath(settingsRoutePath(to), { returnTo: currentPath() }));
   // Resolves to why the change failed, or null when it went through (or was not started). With `inDialog` the
   // failure is for the delete confirmation to show, so the page's own error line stays quiet behind it.
   function mutate(row: Routine, kind: 'enabled'): Promise<string | null>;
@@ -214,11 +192,11 @@ export function RoutinesList({
         <Text role="meta">
           {origin === 'default' ? 'Run workspace defaults and inspect their recent runs.' : 'Work that runs when its trigger fires.'}
         </Text>
-        {origin === 'authored' && !hideCreateAction && (agentId ? (
+        {origin === 'authored' && (agentId ? (
           <Button
             data-return-focus="routines-new"
             disabled={busy !== null || uncertain || fireProtected}
-            onClick={() => setCreating(agentId)}
+            onClick={() => openEditor({ kind: 'routine-new', agentId })}
           >
             New routine
           </Button>
@@ -230,7 +208,7 @@ export function RoutinesList({
                 variant="outline"
                 data-return-focus="routines-new"
                 disabled={busy !== null || uncertain || fireProtected}
-                onClick={() => setCreating(a.id)}
+                onClick={() => openEditor({ kind: 'routine-new', agentId: a.id })}
               >
                 New routine for {a.name}
               </Button>
@@ -318,7 +296,7 @@ export function RoutinesList({
                     variant="ghost"
                     aria-label={`Edit ${row.name}`}
                     disabled={busy !== null || uncertain || fireProtected}
-                    onClick={() => setEditing(row)}
+                    onClick={() => openEditor({ kind: 'routine-edit', agentId: row.agentId, routineId: row.routineId })}
                   >
                     <Pencil data-icon="inline-start" />
                   </Button>
@@ -403,40 +381,6 @@ export function RoutinesList({
           />
         ))}
         </List>
-      )}
-      {(editing || creating) && (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            if (!open && !editorPending) {
-              setEditing(null);
-              setCreating(null);
-            }
-          }}
-        >
-          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[688px]">
-            <DialogHeader>
-              <DialogTitle>
-                {editing ? 'Edit routine' : 'New routine'}
-              </DialogTitle>
-              <DialogDescription>
-                Set the trigger and the work this agent should do.
-              </DialogDescription>
-            </DialogHeader>
-            <RoutineEditor
-              mode={editing ? 'edit' : 'create'}
-              agentId={editing?.agentId ?? creating!}
-              agentName={nameFor(editing?.agentId ?? creating!)}
-              routine={editing ?? undefined}
-              onPendingChange={setEditorPending}
-              onSaved={saved}
-              onCancel={() => {
-                setEditing(null);
-                setCreating(null);
-              }}
-            />
-          </DialogContent>
-        </Dialog>
       )}
       <ConfirmAction
         open={deleting !== null}

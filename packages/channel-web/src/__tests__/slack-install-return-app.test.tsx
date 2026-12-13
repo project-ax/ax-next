@@ -87,18 +87,15 @@ function installShellFetch(): void {
   }) as unknown as typeof fetch;
 }
 
-let originalLocation: Location;
 let replaceState: MockInstance<History['replaceState']>;
 
+/** Arrive at `/` with `search`, on the real address (S6b-3a: Settings reads it); only the app's own writes are kept. */
 function arriveAt(search: string): void {
-  Object.defineProperty(window, 'location', {
-    writable: true,
-    value: { ...originalLocation, pathname: '/', search, hash: '', replace: vi.fn() },
-  });
+  window.history.replaceState(null, '', `/${search}`);
+  replaceState.mockClear();
 }
 
 beforeEach(() => {
-  originalLocation = window.location;
   toast.dismissAll();
   vi.mocked(getSession).mockReset();
   vi.mocked(fetchBootstrapStatus).mockReset();
@@ -118,7 +115,6 @@ beforeEach(() => {
 
 afterEach(() => {
   replaceState.mockRestore();
-  Object.defineProperty(window, 'location', { writable: true, value: originalLocation });
   toast.dismissAll();
 });
 
@@ -138,6 +134,8 @@ describe('back from Slack (TASK-1093)', () => {
     expect(await screen.findByText('Connected to Canopy Works')).toBeInTheDocument();
     expect(await findToast('Slack is connected.')).toBeInTheDocument();
     expect(cleanedTo()).toBe('/');
+    // S6b-3a: then Settings' own address.
+    expect(window.location.pathname + window.location.search).toBe('/workspace/settings/slack');
   });
 
   it.each([

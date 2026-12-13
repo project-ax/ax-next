@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { isLeaveGuarded } from '@/lib/leave-guard';
 import { Profiler, useLayoutEffect } from 'react';
 import { RoutineEditor } from '../RoutineEditor';
 import { routineFixture } from './routine-fixture';
@@ -196,18 +197,17 @@ describe('private task address controls', () => {
     expect(mocks.replace).not.toHaveBeenCalled();
     expect((screen.getByLabelText('Webhook URL') as HTMLInputElement).value).toContain('original-bearer');
   });
-  it('onPendingChange gets true, then false', async () => {
-    mocks.replace.mockResolvedValue({ url: '/webhooks/new-bearer', version: 'b'.repeat(64), legacyActive: false });
-    const onPendingChange = vi.fn();
-    render(<RoutineEditor mode="edit" agentId="a" agentName="Caveman" routine={view()} onSaved={vi.fn()} onCancel={vi.fn()} onPendingChange={onPendingChange} />);
-    await screen.findByDisplayValue(routineFixture.name);
+  it('while the address is being replaced, leaving asks; once it lands, it does not', async () => {
+    let land!: (value: { url: string; version: string; legacyActive: boolean }) => void;
+    mocks.replace.mockReturnValue(new Promise((resolve) => { land = resolve; }));
+    await edit();
+    expect(isLeaveGuarded()).toBe(false);
     fireEvent.click(await screen.findByRole('button', { name: 'Replace address' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Replace address' }));
     await waitFor(() => expect(mocks.replace).toHaveBeenCalled());
-    await waitFor(() => expect(onPendingChange).toHaveBeenLastCalledWith(false));
-    const pending = onPendingChange.mock.calls.map((c) => c[0]);
-    expect(pending.indexOf(true)).toBeGreaterThanOrEqual(0);
-    expect(pending.indexOf(true)).toBeLessThan(pending.lastIndexOf(false));
+    await waitFor(() => expect(isLeaveGuarded()).toBe(true));
+    await act(async () => land({ url: '/webhooks/new-bearer', version: 'b'.repeat(64), legacyActive: false }));
+    await waitFor(() => expect(isLeaveGuarded()).toBe(false));
   });
   it('Escape while replacing does nothing', async () => {
     mocks.replace.mockReturnValue(new Promise(() => {}));

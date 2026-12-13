@@ -2,7 +2,7 @@
  * Where keyboard focus goes when the Settings pane closes (TASK-443).
  *
  * THE BUG THIS EXISTS FOR. Settings is not an overlay. `App.tsx` renders it as
- * a PANE SWAP — `adminSettingsOpen ? <AdminShell/> : <WorkspaceShell/>` — so
+ * a PANE SWAP — `settingsRoute !== null ? <AdminShell/> : <WorkspaceShell/>` — so
  * opening it unmounts the whole workspace and closing it mounts a whole new
  * one. Nothing in that sequence moves focus, and the browser's rule for a
  * focused element that disappears is to drop focus on `<body>`. A keyboard

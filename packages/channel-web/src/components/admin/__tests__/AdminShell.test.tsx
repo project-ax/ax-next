@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render as renderComponent, screen, fireEvent, within, waitFor } from '@testing-library/react';
-import { AdminShell } from '../AdminShell';
+import { RoutedAdminShell as AdminShell } from './routed-admin-shell';
 import type { AdminTabId } from '../AdminSidebar';
 import { UserProvider } from '../../../lib/user-context';
 import type { AuthUser } from '../../../lib/auth';

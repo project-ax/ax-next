@@ -79,18 +79,15 @@ function installShellFetch(): void {
   }) as unknown as typeof fetch;
 }
 
-let originalLocation: Location;
 let replaceState: MockInstance<History['replaceState']>;
 
+/** Arrive at `/` with `search`, on the real address (S6b-3a: Settings reads it); only the app's own writes are kept. */
 function arriveAt(search: string): void {
-  Object.defineProperty(window, 'location', {
-    writable: true,
-    value: { ...originalLocation, pathname: '/', search, hash: '', replace: vi.fn() },
-  });
+  window.history.replaceState(null, '', `/${search}`);
+  replaceState.mockClear();
 }
 
 beforeEach(() => {
-  originalLocation = window.location;
   toast.dismissAll();
   vi.mocked(getSession).mockReset();
   vi.mocked(fetchBootstrapStatus).mockReset();
@@ -110,7 +107,6 @@ beforeEach(() => {
 
 afterEach(() => {
   replaceState.mockRestore();
-  Object.defineProperty(window, 'location', { writable: true, value: originalLocation });
   toast.dismissAll();
 });
 
@@ -177,7 +173,7 @@ describe('back from Slack for an agent\'s own bot (TASK-1167)', () => {
 });
 
 describe("back from Slack after approving a team's bot request (TASK-1169)", () => {
-  it('an admin back from approving lands in Admin › Slack with one toast, and the address ends /', async () => {
+  it('an admin back from approving lands in Admin › Slack with one toast, and the address ends /workspace/settings/slack', async () => {
     vi.mocked(getSession).mockResolvedValue(ALICE_ADMIN);
     arriveAt('?slack-bot=connected&from=admin');
     render(<App />);
@@ -187,7 +183,9 @@ describe("back from Slack after approving a team's bot request (TASK-1169)", () 
     const message = 'The Slack bot is live. Its team can add it to a channel with /invite.';
     expect(await findToast(message)).toBeInTheDocument();
     expect(toasts().getAllByText(message)).toHaveLength(1);
+    // Cleaned, then Settings' own address (S6b-3a).
     expect(movedTo()).toBe('/');
+    expect(window.location.pathname + window.location.search).toBe('/workspace/settings/slack');
   });
 
   it('ignores an agentId that rides along: that admin may not be able to open the agent', async () => {
@@ -196,6 +194,7 @@ describe("back from Slack after approving a team's bot request (TASK-1169)", () 
     render(<App />);
     expect(await screen.findByRole('heading', { level: 1, name: 'Slack' })).toBeInTheDocument();
     expect(movedTo()).toBe('/');
+    expect(window.location.pathname + window.location.search).toBe('/workspace/settings/slack');
   });
 
   it.each([

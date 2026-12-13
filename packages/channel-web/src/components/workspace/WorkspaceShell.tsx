@@ -26,6 +26,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell, RadioGroup } from '@project-ax/ui';
 import { useIsCompact } from '@/lib/use-compact';
 import { focusFirstWhenReady, NAV_TRIGGER_ATTR } from '@/lib/focus-when-ready';
+import { currentPath, pushPath, replacePath, subscribePath } from '@/lib/app-history';
+import { leaveThen } from '@/lib/leave-guard';
+import { parseSettingsRoute } from '@/lib/settings-route';
 import {
   workspaceApi,
   WorkspaceApiError,
@@ -61,6 +64,7 @@ import {
   type WorkspaceRoute,
 } from '@/lib/workspace-route';
 import { TaskCheckinPage } from './TaskCheckinPage';
+import { TaskEditorPage } from './TaskEditorPage';
 import { TaskPage } from './TaskPage';
 import { TasksPage } from './TasksPage';
 import { AgentView } from './AgentView';
@@ -186,15 +190,26 @@ function Inner({
    * `replace` swaps the current entry instead of adding one, for a move that
    * is a redirect rather than a choice (TASK-1247: an address the reader may
    * not open), so Back doesn't return to the address that bounced them.
+   *
+   * Every move asks first while a page has unsaved edits (`leaveThen`, the
+   * leave guard). `force` skips that, for the exit a page makes after its own
+   * save landed.
    */
-  const navigate = useCallback((next: WorkspaceRoute, opts?: { replace?: boolean }) => {
-    setRoute(next);
-    const path = workspaceRoutePath(next);
-    if (path !== window.location.pathname) {
-      if (opts?.replace === true) window.history.replaceState(null, '', path);
-      else window.history.pushState(null, '', path);
-    }
-  }, [setRoute]);
+  const navigate = useCallback(
+    (next: WorkspaceRoute, opts?: { replace?: boolean; force?: boolean }) => {
+      const go = () => {
+        setRoute(next);
+        const path = workspaceRoutePath(next);
+        if (path !== currentPath()) {
+          if (opts?.replace === true) replacePath(path);
+          else pushPath(path);
+        }
+      };
+      if (opts?.force === true) go();
+      else leaveThen(go);
+    },
+    [setRoute],
+  );
 
   /**
    * The task Duplicate just made, by TaskPage's own key (TASK-953): its page
@@ -233,12 +248,23 @@ function Inner({
    * surface in the app (`/chat`, `/admin`, `/setup`) is reached by a full
    * document load. Backing out of the workspace entirely is therefore a real
    * navigation and never arrives here.
+   *
+   * `app-history` tells this about every move — its own pushes included, and
+   * a Back only once the leave guard let it through — so it changes the route
+   * only when the address names a different one.
+   *
+   * A Settings path (S6b-3a) is not ours: `App.tsx` is about to swap this shell
+   * out for Settings, and read as a workspace path it would mean Today.
    */
-  useEffect(() => {
-    const onPop = () => setRoute(parseWorkspaceRoute(window.location.pathname));
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, [setRoute]);
+  useEffect(
+    () =>
+      subscribePath((path) => {
+        if (parseSettingsRoute(path) !== null) return;
+        const next = parseWorkspaceRoute(path);
+        if (workspaceRoutePath(next) !== workspaceRoutePath(routeNow.current)) setRoute(next);
+      }),
+    [setRoute],
+  );
 
   /**
    * Canonicalize whatever we were opened with, once.
@@ -311,6 +337,8 @@ function Inner({
     if (
       routeKind === 'task' ||
       routeKind === 'task-checkin' ||
+      routeKind === 'task-new' ||
+      routeKind === 'task-edit' ||
       routeKind === 'agent' ||
       routeKind === 'agent-settings'
     ) {
@@ -614,12 +642,16 @@ function Inner({
       | { kind: 'open'; agentId: string; conversationId: string | null }
       | { kind: 'new'; agentId: string },
   ) => {
-    commandNonce.current += 1;
-    setChatCommand({ ...command, nonce: commandNonce.current });
-    // Off the agent's chat (Today, Tasks, its settings page) — go there.
-    const now = routeNow.current;
-    if (now.kind !== 'agent' || now.id !== command.agentId)
-      navigate({ kind: 'agent', id: command.agentId, tab: 'chat' });
+    // The command is set only once leaving is settled: a Cancel on the
+    // unsaved-changes question must not leave it waiting for the agent's next visit.
+    leaveThen(() => {
+      commandNonce.current += 1;
+      setChatCommand({ ...command, nonce: commandNonce.current });
+      // Off the agent's chat (Today, Tasks, its settings page) — go there.
+      const now = routeNow.current;
+      if (now.kind !== 'agent' || now.id !== command.agentId)
+        navigate({ kind: 'agent', id: command.agentId, tab: 'chat' }, { force: true });
+    });
   };
   const onOpenChat = (conversationId: string | null) => {
     if (selectedAgentId === null) return;
@@ -891,7 +923,10 @@ function Inner({
     route:
       route.kind === 'agent-settings'
         ? 'agent'
-        : route.kind === 'task' || route.kind === 'task-checkin'
+        : route.kind === 'task' ||
+            route.kind === 'task-checkin' ||
+            route.kind === 'task-new' ||
+            route.kind === 'task-edit'
           ? 'tasks'
           : route.kind,
     selectedAgentId,
@@ -900,11 +935,14 @@ function Inner({
     onTasks: () => navigate({ kind: 'tasks' }),
     onAgent: openAgent,
     onOpenAdminSettings,
-    onCreateAgent,
-    onOpenAgentSettings: (id: string) => {
-      setSettingsFromMenu(true);
-      navigate({ kind: 'agent-settings', id, section: DEFAULT_SETTINGS_SECTION });
-    },
+    // The create-agent flow replaces the workspace, so an open editor with edits asks first.
+    onCreateAgent: onCreateAgent === undefined ? undefined : () => leaveThen(onCreateAgent),
+    // As with a chat pick: the flag is set only once leaving is settled.
+    onOpenAgentSettings: (id: string) =>
+      leaveThen(() => {
+        setSettingsFromMenu(true);
+        navigate({ kind: 'agent-settings', id, section: DEFAULT_SETTINGS_SECTION }, { force: true });
+      }),
     onAgentDeleted: (id: string) => {
       if (routeAgentId(routeNow.current) === id) navigate({ kind: 'today' });
       void Promise.all([refresh(), queue.refresh()]);
@@ -994,12 +1032,14 @@ function Inner({
           state={taskRead.state}
           retry={taskRead.retry}
           onNavigate={navigate}
-          onReply={(to) => {
-            // Both setters run in this one callback, so the effect above never sees the flag beside the list's route.
-            setReplyTo(JSON.stringify([to.agentId, to.routineId]));
-            navigate(to);
-          }}
-          onTaskWriteSucceeded={taskRead.reload}
+          onReply={(to) =>
+            // Both setters run in this one callback, so the effect above never sees the flag beside the list's route;
+            // and only once leaving is settled, so a Cancel leaves no flag behind.
+            leaveThen(() => {
+              setReplyTo(JSON.stringify([to.agentId, to.routineId]));
+              navigate(to, { force: true });
+            })
+          }
         />
       )}
       {route.kind === 'task' && (
@@ -1026,9 +1066,19 @@ function Inner({
             }
             // Both setters run in this one callback, so React batches them
             // and the effect above never sees the flag beside the source's route.
-            setFreshCopy(JSON.stringify([route.agentId, copyId]));
-            navigate({ kind: 'task', agentId: route.agentId, routineId: copyId });
+            // Only once leaving is settled, so a Cancel leaves no flag behind.
+            leaveThen(() => {
+              setFreshCopy(JSON.stringify([route.agentId, copyId]));
+              navigate({ kind: 'task', agentId: route.agentId, routineId: copyId }, { force: true });
+            });
           }}
+        />
+      )}
+      {(route.kind === 'task-new' || route.kind === 'task-edit') && (
+        <TaskEditorPage
+          key={workspaceRoutePath(route)}
+          route={route}
+          onTaskWriteSucceeded={taskRead.reload}
         />
       )}
       {route.kind === 'task-checkin' && (
