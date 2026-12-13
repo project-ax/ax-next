@@ -329,6 +329,40 @@ describe('the agent editor on a page', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Edit Research Bot' })).toBeInTheDocument();
   });
 
+  it('text typed while a save is in flight still asks before leaving, after the skill question is cancelled', async () => {
+    let finish: () => void = () => {};
+    vi.mocked(patchAgent).mockReturnValue(new Promise<undefined>((resolve) => (finish = () => resolve(undefined))));
+    await editFromList();
+    // Unsaved skill attachments, so a landed agent save asks before leaving.
+    fireEvent.click(await screen.findByRole('button', { name: 'Attach skill' }));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Skill to attach' }));
+    fireEvent.click(within(await screen.findByRole('listbox')).getByRole('option', { name: 'pdf-tools' }));
+    await screen.findByRole('button', { name: 'Detach pdf-tools' });
+    const form = screen.getByLabelText('Name').closest('form')!;
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(within(form).getByRole('button', { name: 'Save' })).toHaveAttribute('aria-busy', 'true'));
+    // More typing while the save is out: not part of what is being saved.
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed again' } });
+    finish();
+    let ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(question()).toBeNull());
+    expect(window.location.pathname).toBe(EDIT);
+    expect(screen.getByLabelText('Name')).toHaveValue('Renamed again');
+    // The skill edits go; the form's later typing is still unsaved, so leaving still asks.
+    const skills = screen.getByRole('heading', { name: 'Skills' }).closest('section')!;
+    fireEvent.click(within(skills).getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Detach pdf-tools' })).toBeNull());
+    fireEvent.click(screen.getByRole('link', { name: 'Back to Agents' }));
+    ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(question()).toBeNull());
+    expect(window.location.pathname).toBe(EDIT);
+    expect(screen.getByLabelText('Name')).toHaveValue('Renamed again');
+    expect(patchAgent).toHaveBeenCalledTimes(1);
+  });
+
   it('leaving with edits asks', async () => {
     await editFromList();
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Half typed' } });

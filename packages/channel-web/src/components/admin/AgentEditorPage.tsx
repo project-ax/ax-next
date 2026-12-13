@@ -163,6 +163,11 @@ function AgentEditor({ agent, initial, onPatched }: AgentEditorProps) {
   // Save never drops a saved name on its own; only the picker's Remove does.
   const [toolCatalog, setToolCatalog] = useState<ToolCatalogState>({ status: 'loading' });
   const [form, setForm] = useState<FormState>(initial);
+  // The form as last rendered, for a save landing later: what was typed while it was out is not what it saved.
+  const formRef = useRef(form);
+  useEffect(() => {
+    formRef.current = form;
+  }, [form]);
   // What loaded (or last saved): Discard puts it back, and the form is dirty when it differs. Identity and soul join it
   // when they load, so a freshly opened page is never dirty.
   const [baseline, setBaseline] = useState<FormState>(initial);
@@ -405,8 +410,9 @@ function AgentEditor({ agent, initial, onPatched }: AgentEditorProps) {
         });
       }
       if (!alive.current) return;
-      // Landed: what was sent is what's saved, so this form holds nothing unsaved now.
-      guard.release();
+      // Landed: what was sent is what's saved. The form's guard goes off only if that is still what the form holds;
+      // anything typed while the save was out keeps it on, so leaving asks rather than dropping it.
+      if (sameForm(formRef.current, saving, identityFieldsLocked)) guard.release();
       setBaseline(saving);
       if (patch !== null) onPatched?.(patch);
       // Leave for the opener. Only edits still unsaved elsewhere on the page (the agent's Skills) ask first.
