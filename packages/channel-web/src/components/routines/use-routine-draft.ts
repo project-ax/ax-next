@@ -273,3 +273,6 @@ export function useRoutineDraft({
     reset,
   };
 }
+
+/** TASK-1037. Said by Save (the save bar's warning, or a notice by the button) when a save would cancel a saved Repeat's waiting app updates. */
+export const SAVE_CANCELS_WAITING = 'Saving these changes cancels any app updates still waiting to run.';

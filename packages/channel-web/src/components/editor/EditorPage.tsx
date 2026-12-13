@@ -7,7 +7,7 @@
  * steps back in history, so the person lands on the page they left, scroll and all. A pasted or reloaded link has no
  * `returnTo`; back pushes the fallback.
  */
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, type MouseEvent, type ReactNode } from 'react';
 import { DetailPage } from '@project-ax/ui';
 import { SETTINGS_TAB_LABELS } from '@/components/admin/AdminSidebar';
 import { goBack, pushPath, readReturnTo, replacePath } from '@/lib/app-history';
@@ -44,11 +44,19 @@ export function backLabelFor(path: string): string {
   return WORKSPACE_LABELS[parseWorkspaceRoute(path).kind];
 }
 
-const FallbackContext = createContext<string | null>(null);
+interface ExitContext {
+  fallback: string;
+  /** False once the page has unmounted. */
+  alive: { current: boolean };
+}
 
-function exitsFor(fallback: string) {
+const FallbackContext = createContext<ExitContext | null>(null);
+
+function exitsFor(fallback: string, alive: { current: boolean } = { current: true }) {
   return {
     done(to?: string) {
+      // A save that lands after the person left (Discard-and-leave mid-save) moves nobody.
+      if (!alive.current) return;
       releaseAllLeaveGuards();
       if (to !== undefined) replacePath(to);
       else if (readReturnTo(knownAppPath) !== null) goBack();
@@ -65,14 +73,22 @@ function exitsFor(fallback: string) {
 
 /** For the editor inside: leave after a landed save (no question), back to the opener or to `to`. */
 export function useEditorExit(): { done(to?: string): void; cancel(): void } {
-  const fallback = useContext(FallbackContext);
-  if (fallback === null) throw new Error('useEditorExit must be used inside an EditorPage');
-  return exitsFor(fallback);
+  const context = useContext(FallbackContext);
+  if (context === null) throw new Error('useEditorExit must be used inside an EditorPage');
+  return exitsFor(context.fallback, context.alive);
 }
 
 export function EditorPage({ title, description, fallback, children }: EditorPageProps) {
   const target = readReturnTo(knownAppPath) ?? fallback;
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const exitContext = useMemo<ExitContext>(() => ({ fallback, alive }), [fallback]);
   useLayoutEffect(() => {
     titleRef.current?.focus();
   }, []);
@@ -99,7 +115,7 @@ export function EditorPage({ title, description, fallback, children }: EditorPag
     exitsFor(fallback).cancel();
   };
   return (
-    <FallbackContext.Provider value={fallback}>
+    <FallbackContext.Provider value={exitContext}>
       <DetailPage
         title={title}
         description={description}

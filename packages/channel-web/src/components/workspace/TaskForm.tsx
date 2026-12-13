@@ -57,7 +57,7 @@ import { browserTimeZone } from '@/lib/task-finish-by';
 import { cn } from '@/lib/utils';
 import { ActiveHoursDaySelector } from '@/components/routines/ActiveHoursDaySelector';
 import { WebhookAddressFields } from '@/components/routines/WebhookAddressFields';
-import { useRoutineDraft } from '@/components/routines/use-routine-draft';
+import { SAVE_CANCELS_WAITING, useRoutineDraft } from '@/components/routines/use-routine-draft';
 import { TASK_KIND_ICONS, TASK_KIND_SHORT } from './task-bits';
 import {
   durationWords,
@@ -91,8 +91,6 @@ const KIND_HELP: Record<Kind, string> = {
 };
 // The Every select's stand-in for a cron or another custom schedule: shown, never picked (More options edits it).
 const CUSTOM = '__custom';
-// TASK-1037. Said by Save (the save bar's warning) when a save would cancel a saved Repeat's waiting app updates.
-const SAVE_CANCELS_WAITING = 'Saving these changes cancels any app updates still waiting to run.';
 const KIND_SWITCH = 'Switching kinds starts this task over. Its steps, latest update, notes and finish date will be cleared.';
 const KIND_SWITCH_CANCELS_WAITING = ' Any app updates still waiting to run will be cancelled.';
 type Chip = 'agent' | 'schedule' | 'hours' | 'updates';

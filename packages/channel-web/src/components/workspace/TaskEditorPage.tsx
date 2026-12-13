@@ -10,7 +10,7 @@
  * - A landed write always invalidates the shell's tasks read (`onTaskWriteSucceeded`), even one that lands after the
  *   person left. Only a page still on screen moves anyone: one that has unmounted leaves them where they went.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AsyncState, EmptyState } from '@project-ax/ui';
 import type { RoutineView } from '@ax/routines-contract';
 import { EditorPage, useEditorExit } from '@/components/editor/EditorPage';
@@ -24,21 +24,8 @@ import { TASK_LOAD_COPY } from './TaskPage';
 type TaskAgent = { agentId: string; agentName: string };
 export type TaskEditorRoute = Extract<WorkspaceRoute, { kind: 'task-new' | 'task-edit' }>;
 
-/** False once the page has unmounted: a save that lands after that moves nothing. */
-function useMounted() {
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  return mounted;
-}
-
 function NewTask({ onTaskWriteSucceeded }: { onTaskWriteSucceeded: () => void }) {
   const exit = useEditorExit();
-  const mounted = useMounted();
   const [agents, setAgents] = useState<TaskAgent[] | null>(null);
   const [selected, setSelected] = useState('');
   const [failed, setFailed] = useState(false);
@@ -86,7 +73,6 @@ function NewTask({ onTaskWriteSucceeded }: { onTaskWriteSucceeded: () => void })
       onSaved={(saved: RoutineView) => {
         // A landed write invalidates the shell read even after this page unmounts.
         onTaskWriteSucceeded();
-        if (!mounted.current) return;
         // In the editor's place, so Back from the new task doesn't reopen an empty form.
         exit.done(workspaceRoutePath({ kind: 'task', agentId: saved.agentId, routineId: saved.routineId }));
       }}
@@ -104,7 +90,6 @@ function EditTask({
   onTaskWriteSucceeded: () => void;
 }) {
   const exit = useEditorExit();
-  const mounted = useMounted();
   const { state, refresh } = useTask(agentId, routineId);
   if (state.kind === 'loading') return <AsyncState status="loading" skeleton="block" loadingLabel="Loading task" />;
   if (state.kind === 'failed')
@@ -130,7 +115,6 @@ function EditTask({
       onCancel={exit.cancel}
       onSaved={() => {
         onTaskWriteSucceeded();
-        if (!mounted.current) return;
         exit.done();
       }}
     />

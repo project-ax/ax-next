@@ -12,9 +12,12 @@ import { backLabelFor, EditorPage, useEditorExit } from '../EditorPage';
 const TASKS = '/workspace/tasks';
 const EDITOR = '/workspace/settings/routines/defaults/new';
 
+let lastExit: ReturnType<typeof useEditorExit> | null = null;
+
 function Inside({ guard = false, to }: { guard?: boolean; to?: string | undefined }) {
   useLeaveGuard(guard);
   const exit = useEditorExit();
+  lastExit = exit;
   return (
     <>
       <button type="button" onClick={() => exit.done(to)}>
@@ -133,6 +136,20 @@ describe('EditorPage', () => {
     render(<Harness guard to="/workspace/today" />);
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(currentPath()).toBe('/workspace/today');
+    expect(window.history.length).toBe(length);
+  });
+
+  it('done() after the page has unmounted moves nothing', async () => {
+    openFrom(TASKS);
+    render(<Harness />);
+    const exit = lastExit!;
+    // The person leaves by another way (here a plain push to Today), and the page unmounts.
+    act(() => pushPath('/workspace/today'));
+    await screen.findByRole('heading', { level: 1, name: 'Destination' });
+    const length = window.history.length;
+    act(() => exit.done());
+    act(() => exit.done('/workspace/tasks'));
     expect(currentPath()).toBe('/workspace/today');
     expect(window.history.length).toBe(length);
   });

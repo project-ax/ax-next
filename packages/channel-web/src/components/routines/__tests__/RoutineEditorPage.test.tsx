@@ -7,7 +7,7 @@
  * how they look.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App } from '@/App';
 import { getSession, type AuthSession } from '@/lib/auth';
 import { currentPath, pushPath, readReturnTo } from '@/lib/app-history';
@@ -130,6 +130,29 @@ describe('the Settings routine editor on a page', () => {
     expect(screen.queryByRole('heading', { level: 1, name: 'New routine' })).toBeNull();
     // Saved, so no question: nothing to discard.
     expect(question()).toBeNull();
+    // Back is pressed for real: the empty New form is not where it goes.
+    const popped = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
+    window.history.back();
+    await popped;
+    expect(window.location.pathname).not.toBe(NEW);
+  });
+
+  it('a late save after leaving moves nothing', async () => {
+    let finish!: (value: typeof row) => void;
+    vi.mocked(routineApi.update).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    await editFromList();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(routineApi.update).toHaveBeenCalledTimes(1));
+    // Mid-save, the person leaves for the workspace and chooses Discard.
+    fireEvent.click(screen.getByRole('button', { name: 'Back to workspace' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: DISCARD_TITLE })).getByRole('button', { name: 'Discard' }));
+    await heading('Today');
+    const where = window.location.pathname;
+    await act(async () => finish({ ...row, name: 'Renamed', revision: 'opaque-v2' }));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(window.location.pathname).toBe(where);
+    expect(screen.getByRole('heading', { level: 1, name: 'Today' })).toBeVisible();
   });
 
   it('the pencil opens …/edit; Save returns to the list, which shows the change', async () => {
