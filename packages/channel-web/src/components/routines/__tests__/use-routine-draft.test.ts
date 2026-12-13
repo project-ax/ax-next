@@ -36,6 +36,31 @@ describe('useRoutineDraft', () => {
     expect(result.current.errorCode).toBeNull();
     expect(result.current.invalidField).toBeUndefined();
   });
+
+  // S6b-3a. The save bar's Discard: the draft as it was opened, and the next save a fresh request.
+  it('reset puts the opened values back and drops an unconfirmed save’s request', async () => {
+    const initial: RoutineDefinition = { ...savedRepeat, webhook: { kind: 'webhook', path: '/updates', events: ['push'] } };
+    const save = vi.fn().mockRejectedValueOnce(new RoutineApiError(500, 'unavailable')).mockResolvedValue({});
+    const { result } = renderHook(() => useRoutineDraft({ initial, mode: 'edit', canEdit: true, save, onSaved: vi.fn() }));
+    act(() => result.current.update('name', 'Renamed'));
+    act(() => result.current.editEvents('push, release'));
+    act(() => result.current.toggleSchedule(false));
+    await act(() => result.current.submit());
+    expect(result.current.uncertain).toBe(true);
+    act(() => result.current.reset());
+    expect(result.current.form).toStrictEqual(initial);
+    expect(result.current.eventsDraft).toBe('push');
+    expect(result.current.dirty).toBe(false);
+    expect(result.current.uncertain).toBe(false);
+    expect(result.current.error).toBeNull();
+    // The schedule turned off before the reset comes back as loaded, not as the draft it was.
+    act(() => result.current.toggleSchedule(false));
+    act(() => result.current.toggleSchedule(true));
+    expect(result.current.form.schedule).toStrictEqual(initial.schedule);
+    act(() => result.current.update('name', 'Again'));
+    await act(() => result.current.submit());
+    expect(save.mock.calls[1]![1]).not.toBe(save.mock.calls[0]![1]);
+  });
 });
 
 type Draft = ReturnType<typeof useRoutineDraft>;

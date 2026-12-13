@@ -79,6 +79,35 @@ describe('parseWorkspaceRoute', () => {
     expect(parseWorkspaceRoute('/workspace/tasks/%E0%A4%A/t1')).toEqual({ kind: 'tasks' });
   });
 
+  it('reads New task’s path (S6b-3a)', () => {
+    expect(parseWorkspaceRoute('/workspace/tasks/new')).toEqual({ kind: 'task-new' });
+    expect(parseWorkspaceRoute('/workspace/tasks/new/')).toEqual({ kind: 'task-new' });
+  });
+
+  it('reads a task editor’s path, and drops a tail past edit (S6b-3a)', () => {
+    const edit = { kind: 'task-edit', agentId: 'a', routineId: 'r' };
+    expect(parseWorkspaceRoute('/workspace/tasks/a/r/edit')).toEqual(edit);
+    expect(parseWorkspaceRoute('/workspace/tasks/a/r/edit/x')).toEqual(edit);
+    expect(parseWorkspaceRoute('/workspace/tasks/a%2F1/r%201/edit')).toEqual({
+      kind: 'task-edit',
+      agentId: 'a/1',
+      routineId: 'r 1',
+    });
+  });
+
+  it('reads "new" as an id wherever two ids are named, so a routine or an agent called "new" stays reachable', () => {
+    // Only `/workspace/tasks/new` alone is New task; past it, the segments are ids.
+    expect(parseWorkspaceRoute('/workspace/tasks/a/new')).toEqual({ kind: 'task', agentId: 'a', routineId: 'new' });
+    expect(parseWorkspaceRoute('/workspace/tasks/new/x')).toEqual({ kind: 'task', agentId: 'new', routineId: 'x' });
+    expect(parseWorkspaceRoute('/workspace/tasks/new/x/edit')).toEqual({ kind: 'task-edit', agentId: 'new', routineId: 'x' });
+    expect(parseWorkspaceRoute('/workspace/tasks/a/edit')).toEqual({ kind: 'task', agentId: 'a', routineId: 'edit' });
+  });
+
+  it('refuses a malformed or dot-segment id on an editor path, as on a task path', () => {
+    expect(parseWorkspaceRoute('/workspace/tasks/%E0%A4%A/r/edit')).toEqual({ kind: 'tasks' });
+    expect(parseWorkspaceRoute('/workspace/tasks/a/../edit')).toEqual({ kind: 'tasks' });
+  });
+
   it('reads an agent with no tab as that agent on chat', () => {
     expect(parseWorkspaceRoute('/workspace/agents/a1')).toEqual({
       kind: 'agent',
@@ -208,6 +237,13 @@ describe('workspaceRoutePath', () => {
     ).toBe('/workspace/tasks/a%2F1/t%201/checkins/c%201');
   });
 
+  it('writes New task and a task editor’s paths (S6b-3a)', () => {
+    expect(workspaceRoutePath({ kind: 'task-new' })).toBe('/workspace/tasks/new');
+    expect(workspaceRoutePath({ kind: 'task-edit', agentId: 'a/1', routineId: 'r 1' })).toBe(
+      '/workspace/tasks/a%2F1/r%201/edit',
+    );
+  });
+
   it('omits the chat tab, so an agent has one short shareable URL', () => {
     expect(workspaceRoutePath({ kind: 'agent', id: 'a1', tab: 'chat' })).toBe(
       '/workspace/agents/a1',
@@ -233,6 +269,10 @@ describe('the two halves agree', () => {
     { kind: 'tasks' },
     { kind: 'task', agentId: 'a/1', routineId: 't 1' },
     { kind: 'task-checkin', agentId: 'a/1', routineId: 't 1', conversationId: 'c/1' },
+    { kind: 'task-new' },
+    { kind: 'task-edit', agentId: 'a/1', routineId: 't 1' },
+    { kind: 'task-edit', agentId: 'new', routineId: 'edit' },
+    { kind: 'task', agentId: 'a1', routineId: 'new' },
         { kind: 'agent', id: 'a1', tab: 'chat' },
         { kind: 'agent', id: 'a1', tab: 'files' },
     { kind: 'agent-settings', id: 'a1', section: 'memory' },

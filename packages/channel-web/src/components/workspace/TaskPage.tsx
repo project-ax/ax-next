@@ -197,7 +197,9 @@ import { scheduleShort } from '@/lib/task-meta';
 import { AUTO_PAUSED_LINE, missSummary, missWords } from '@/lib/task-miss';
 import { foldTimeline, latestUpdateCheckIn, missCheckIn, withoutLatest } from '@/lib/task-updates';
 import { cn } from '@/lib/utils';
-import type { WorkspaceRoute } from '@/lib/workspace-route';
+import { currentPath, pushPath } from '@/lib/app-history';
+import { leaveThen } from '@/lib/leave-guard';
+import { workspaceRoutePath, type WorkspaceRoute } from '@/lib/workspace-route';
 import { useTaskPoll } from '@/lib/use-task-poll';
 import { workspaceApi } from '@/lib/workspace-api';
 import { useTask, type TaskReadError } from '@/lib/workspace-task';
@@ -215,12 +217,11 @@ import { TaskNotes } from './TaskNotes';
 import { TaskReplyBox, type TaskReplyMode } from './TaskReplyBox';
 import { TaskSteps } from './TaskSteps';
 import { TaskUpdates } from './TaskUpdates';
-import { TaskDialog } from './TaskDialog';
 import { TaskDeleteDialog } from './TaskOptions';
 import { TaskAppUpdates } from './TaskAppUpdates';
 import { RepeatTaskBody } from './RepeatTaskBody';
 
-const LOAD_COPY: Record<TaskReadError, string> = {
+export const TASK_LOAD_COPY: Record<TaskReadError, string> = {
   failed: 'We couldn’t load this task just now. Nothing was lost.',
   gone: 'We couldn’t find this task. It may have been deleted, or it belongs to someone else.',
   expired: HTTP_SESSION_ENDED,
@@ -380,7 +381,7 @@ function duplicateFailure(e: unknown): { text: string; register: AlertRegister }
         register: 'destructive',
       };
     case 404:
-      return { text: LOAD_COPY.gone, register: 'destructive' };
+      return { text: TASK_LOAD_COPY.gone, register: 'destructive' };
     default:
       return { text: REFUSED.duplicate, register: 'destructive' };
   }
@@ -538,8 +539,12 @@ export function TaskPage({
 }) {
   const { state, refresh, refreshQuietly, replaceSteps, applyAnswer } = useTask(agentId, routineId);
   const detail = state.kind === 'ready' ? state.detail : null;
-  const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // Edit opens the task editor on its own page (S6b-3a); its back link and a landed save come back here.
+  const onEdit = () =>
+    leaveThen(() =>
+      pushPath(workspaceRoutePath({ kind: 'task-edit', agentId, routineId }), { returnTo: currentPath() }),
+    );
   const poll = useTaskPoll(detail?.updates ?? null, refreshQuietly);
   const { acting, notice, press } = useTaskActions(
     agentId,
@@ -644,10 +649,6 @@ export function TaskPage({
   const note = detail === null ? null : actionNote(detail);
   return (
     <>
-      {detail !== null && <TaskDialog open={editing} onOpenChange={setEditing}
-        agent={{ agentId, agentName: detail.agentName }} routineId={routineId}
-        onWriteSucceeded={onTaskWriteSucceeded} onSaved={() => refresh()}
-        onClosed={() => moreRef.current?.focus()} />}
       {detail !== null && (
         <TaskDeleteDialog
           open={deleting}
@@ -687,7 +688,7 @@ export function TaskPage({
               boxId={boxId}
               reopenOpen={inPlace?.mode === 'reopen' && inPlace.open}
               onReopen={() => toggleBox('reopen')}
-              onEdit={() => setEditing(true)}
+              onEdit={onEdit}
               onDelete={() => setDeleting(true)}
             />
           ) : undefined
@@ -736,7 +737,7 @@ export function TaskPage({
               skeleton="block"
               loadingLabel="Loading task"
               error={{
-                message: LOAD_COPY[state.error],
+                message: TASK_LOAD_COPY[state.error],
                 tone: readNoticeTone(state.error),
                 ...(state.error === 'failed' ? { onRetry: refresh } : {}),
               }}
@@ -750,7 +751,7 @@ export function TaskPage({
                 onRefresh={refresh}
                 copyLine={copyLine && !state.detail.enabled && state.detail.permissions.edit}
                 notice={notice}
-                onEdit={() => setEditing(true)}
+                onEdit={onEdit}
               />
               {state.detail.kind === 'repeat' ? (
                 <Columns
@@ -768,7 +769,7 @@ export function TaskPage({
                       detail={state.detail}
                       agentId={agentId}
                       routineId={routineId}
-                      onEdit={() => setEditing(true)}
+                      onEdit={onEdit}
                       onNavigate={onNavigate}
                       onRefresh={refresh}
                     />
@@ -794,7 +795,7 @@ export function TaskPage({
                   onTaskWriteSucceeded={onTaskWriteSucceeded}
                   onStepsChanged={replaceSteps}
                   onNavigate={onNavigate}
-                  onEdit={() => setEditing(true)}
+                  onEdit={onEdit}
                   replyFocus={replyFocus}
                 />
               )}

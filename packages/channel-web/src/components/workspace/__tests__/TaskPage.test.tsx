@@ -224,6 +224,8 @@ async function settled(button: HTMLElement, reads: number) {
 let warn: MockInstance;
 
 beforeEach(() => {
+  // The Edit tests push the editor's address (S6b-3a); each test starts from the workspace.
+  window.history.replaceState(null, '', '/workspace');
   taskMock.mockReset();
   clearMock.mockReset();
   replyMock.mockReset();
@@ -447,8 +449,10 @@ describe('TaskPage (TASK-910)', () => {
     await renderReady();
     openAboutRow('Instructions');
     expect(within(about()).getByText('No instructions saved.')).toBeInTheDocument();
+    window.history.replaceState(null, '', '/workspace/tasks/a1/t1');
     fireEvent.click(within(about()).getByRole('button', { name: 'Add how we’ll know it’s going well' }));
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    // The task editor's own page (S6b-3a).
+    expect(window.location.pathname).toBe('/workspace/tasks/a1/t1/edit');
   });
 
   it('a going-well line nobody saved, for a viewer who can’t edit, only says so', async () => {
@@ -1435,6 +1439,7 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
   });
 
   it('a too-long brief points at the shared Edit action', async () => {
+    window.history.replaceState(null, '', '/workspace/tasks/a1/t1');
     taskMock.mockResolvedValue(detail({ noRecentUpdate: missed({ reason: 'brief-too-long' }) }));
     await renderReady();
     const banner = missBanner('Needs you');
@@ -1442,7 +1447,23 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
     const fix = within(banner).getByRole('button', { name: 'Shorten “What should Quill do?” in Edit.' });
     expect(fix).toBeEnabled();
     fireEvent.click(fix);
-    expect(await screen.findByRole('dialog', { name: 'Edit task' })).toBeInTheDocument();
+    // The task editor's own page (S6b-3a), remembering this task to come back to.
+    expect(window.location.pathname).toBe('/workspace/tasks/a1/t1/edit');
+    expect(window.history.state).toEqual({ returnTo: '/workspace/tasks/a1/t1' });
+  });
+
+  it('every Edit opens the task editor’s own page, remembering the task to come back to (S6b-3a)', async () => {
+    window.history.replaceState(null, '', '/workspace/tasks/a1/t1');
+    taskMock.mockResolvedValue(detail());
+    await renderReady();
+    const trigger = screen.getByRole('button', { name: 'More actions' });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit task' }));
+    // A menu item's action runs once the menu has closed.
+    await waitFor(() => expect(window.location.pathname).toBe('/workspace/tasks/a1/t1/edit'));
+    expect(window.history.state).toEqual({ returnTo: '/workspace/tasks/a1/t1' });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('a too-long brief, for a viewer who can’t edit, says who needs to shorten it and has no settings link', async () => {

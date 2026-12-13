@@ -193,6 +193,24 @@ export function useRoutineDraft({
       conversation: toRepeat ? (left?.conversation ?? f.conversation) : 'per-fire' }));
     clearErrors();
   }
+  /**
+   * Discard (S6b-3a): the draft goes back to `initial`, the values it was opened with, as if just opened. Errors and an
+   * unconfirmed save's request go with it; a save in flight is left to land.
+   */
+  function reset() {
+    if (flight.current) return;
+    scheduleDraft.current = initial.schedule ?? { kind: 'interval', every: '1h' };
+    webhookDraft.current = initial.webhook ?? { kind: 'webhook', path: '/project-updates' };
+    hoursDraft.current = initial.activeHours;
+    leftRepeat.current = null;
+    leftTask.current = null;
+    operation.current = null;
+    setForm(initial);
+    setEventsDraft((initial.webhook?.events ?? []).join(', '));
+    setUncertain(false);
+    setConflict(false);
+    clearErrors();
+  }
   async function submit() {
     if (
       flight.current ||
@@ -252,5 +270,6 @@ export function useRoutineDraft({
     toggleWebhook,
     changeKind,
     submit,
+    reset,
   };
 }

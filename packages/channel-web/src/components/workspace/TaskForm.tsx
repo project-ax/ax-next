@@ -3,7 +3,7 @@
  *
  * Only the brief stays as words: the kind, the name, what the agent should do
  * and how we'll know it's going well. Every other setting is a chip that opens
- * a small popover, or sits one click down under ⋯ More options.
+ * a small popover, or sits one click down under More options.
  *
  * SAME DRAFT, SAME WRITE. The draft, its validation and its one logical save
  * (request ID kept across an uncertain retry) are `useRoutineDraft`, shared
@@ -15,9 +15,14 @@
  * press shows each problem as a plain sentence under its control (a chip's
  * under the chip row), links it with aria-invalid and aria-describedby, and
  * focuses the first one, opening More options when that's where it is.
+ *
+ * ON A PAGE (S6b-3a). The form sits on `TaskEditorPage`. A new task ends with
+ * Cancel and Start task (`FormActions`); a saved one saves through the
+ * `SaveBar`, whose Discard puts the loaded values back. While there are edits,
+ * or a save is in flight or unconfirmed, leaving asks first (the leave guard).
  */
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
-import { CalendarDays, ChevronDown, Clock, Ellipsis, Plug, type LucideIcon } from 'lucide-react';
+import { CalendarDays, ChevronDown, Clock, Plug, type LucideIcon } from 'lucide-react';
 import {
   durationToSeconds,
   isTaskKind,
@@ -28,13 +33,15 @@ import {
 import {
   Avatar,
   Button as AxButton,
+  Disclosure,
   Fieldset,
   Form,
+  FormActions,
   Grid,
-  IconButton,
   Inline,
   Notice,
   RadioGroup,
+  SaveBar,
   Select,
   Stack,
   Switch,
@@ -43,10 +50,9 @@ import {
   TextField,
 } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Separator } from '@/components/ui/separator';
 import { describeCron } from '@/lib/cron-describe';
+import { useLeaveGuard } from '@/lib/leave-guard';
 import { browserTimeZone } from '@/lib/task-finish-by';
 import { cn } from '@/lib/utils';
 import { ActiveHoursDaySelector } from '@/components/routines/ActiveHoursDaySelector';
@@ -85,6 +91,10 @@ const KIND_HELP: Record<Kind, string> = {
 };
 // The Every select's stand-in for a cron or another custom schedule: shown, never picked (More options edits it).
 const CUSTOM = '__custom';
+// TASK-1037. Said by Save (the save bar's warning) when a save would cancel a saved Repeat's waiting app updates.
+const SAVE_CANCELS_WAITING = 'Saving these changes cancels any app updates still waiting to run.';
+const KIND_SWITCH = 'Switching kinds starts this task over. Its steps, latest update, notes and finish date will be cleared.';
+const KIND_SWITCH_CANCELS_WAITING = ' Any app updates still waiting to run will be cancelled.';
 type Chip = 'agent' | 'schedule' | 'hours' | 'updates';
 
 /** A pill that opens a small popover. Its name carries its current value. */
@@ -144,6 +154,7 @@ export function TaskForm({
   agentChoices?: TaskAgentChoice | undefined;
   save: (definition: RoutineDefinition, requestId: string) => Promise<unknown>;
   onSaved: (result: unknown) => void;
+  /** A new task's Cancel: leaves the page (through the leave guard). */
   onCancel: () => void;
   onReload?: () => void;
   onPendingChange?: ((pending: boolean) => void) | undefined;
@@ -152,8 +163,10 @@ export function TaskForm({
   const {
     form, eventsDraft, draftDefinition, validation, dirty, disabled, error, errorCode, invalidField,
     conflict, busy, uncertain, addressBusy, setAddressBusy, update, editEvents,
-    toggleSchedule, toggleWebhook, changeKind, submit, cancelsWaitingUpdates,
+    toggleSchedule, toggleWebhook, changeKind, submit, reset, cancelsWaitingUpdates,
   } = useRoutineDraft({ initial, mode, canEdit, save, onSaved, onPendingChange });
+  // Edits, a save in flight, or one whose result we couldn't confirm: leaving asks first.
+  useLeaveGuard(dirty || busy || uncertain);
   const [attempted, setAttempted] = useState(false);
   const [more, setMore] = useState(false);
   const [chip, setChip] = useState<Chip | null>(null);
@@ -227,8 +240,8 @@ export function TaskForm({
       setFocusTick(tick => tick + 1);
       return;
     }
-    // Nothing changed: there's nothing to send.
-    if (mode === 'edit' && !dirty) { onCancel(); return; }
+    // Nothing changed: there's nothing to send (Enter in a field; the save bar shows only with changes).
+    if (mode === 'edit' && !dirty) return;
     void submit();
   }
 
@@ -293,6 +306,12 @@ export function TaskForm({
   // notice says so for a switch to a task kind; this one, by Save, speaks for every other change. That
   // includes turning app updates off, since the switch's own help is only read while its popover is open.
   const editDropsWaiting = cancelsWaitingUpdates && !task;
+  // What Save does beyond saving, said on the save bar and read as Save's description. A switch of kind always says it
+  // starts the task over (and, from a saved repeat with app updates, cancels them); never both, as a switch to a task
+  // kind leaves `editDropsWaiting` off.
+  const saveWarning = mode === 'edit' && form.kind !== initial.kind
+    ? KIND_SWITCH + (kindDropsWaiting ? KIND_SWITCH_CANCELS_WAITING : '')
+    : editDropsWaiting ? SAVE_CANCELS_WAITING : undefined;
   const respondLabel = RESPOND_PRESETS.find(item => item.value === respondPreset(form.webhook?.respondWithin))?.label
     ?? durationWords(form.webhook?.respondWithin ?? '5m');
   const showQuiet = form.kind === 'repeat' || form.silenceToken !== null || shown.has('quietWord');
@@ -304,14 +323,6 @@ export function TaskForm({
         description={KIND_HELP[form.kind]}
         onChange={changeKind}
         options={KINDS.map(kind => ({ value: kind, label: TASK_KIND_SHORT[kind], icon: TASK_KIND_ICONS[kind] }))} />
-      {mode === 'edit' && form.kind !== initial.kind && (
-        <Stack id={`${id}-kind-switch`}>
-          <Notice tone="warning">
-            Switching kinds starts this task over. Its steps, latest update, notes and finish date will be cleared.
-            {kindDropsWaiting && ' Any app updates still waiting to run will be cancelled.'}
-          </Notice>
-        </Stack>
-      )}
 
       <Stack gap="sm">
         <TextField label="Name" hideLabel ref={register('name')} placeholder="Name" value={form.name}
@@ -424,75 +435,65 @@ export function TaskForm({
         {(['schedule', 'hours', 'updates'] as const).map(errorLine)}
       </Stack>
 
-      <Collapsible open={more} onOpenChange={setMore}>
-        <CollapsibleContent id={`${id}-more`}>
-          <Stack>
-            <Separator />
-            {form.schedule !== null && <>
-              <RadioGroup label="Schedule" appearance="segmented" value={form.schedule.kind} disabled={disabled}
-                onChange={value => {
-                  if (value === 'interval' && form.schedule?.kind !== 'interval') update('schedule', { kind: 'interval', every: '1h' });
-                  if (value === 'cron' && form.schedule?.kind !== 'cron') update('schedule', { kind: 'cron', expr: '0 8 * * 1-5', tz: browserTimeZone() ?? 'UTC' });
-                }}
-                options={[{ value: 'interval', label: 'Interval' }, { value: 'cron', label: 'Custom schedule' }]} />
-              {form.schedule.kind === 'interval'
-                ? textInput('Interval', 'customSchedule', form.schedule.every, value => update('schedule', { kind: 'interval', every: value }),
-                  { key: 'every', placeholder: '45m', help: 'A number and a unit: m for minutes, h for hours, d for days.' })
-                : <Grid columns={{ base: 1, md: 2 }} gap="md">
-                  {textInput('Cron expression', 'customSchedule', form.schedule.expr, value => {
-                    if (form.schedule?.kind === 'cron') update('schedule', { ...form.schedule, expr: value });
-                  }, { key: 'expr', error: false })}
-                  {textInput('Time zone', 'customSchedule', form.schedule.tz, value => {
-                    if (form.schedule?.kind === 'cron') update('schedule', { ...form.schedule, tz: value });
-                  }, { key: 'tz', focus: false, error: false })}
-                </Grid>}
-              {form.schedule.kind === 'cron' && errorLine('customSchedule')}
-              {form.schedule.kind === 'cron' && <Text role="caption">
-                {(() => { const words = describeCron(form.schedule.expr); return words.kind === 'described' ? words.text : 'Custom schedule'; })()} · {form.schedule.tz}
-              </Text>}
-            </>}
-            {form.activeHours && textInput('Active hours time zone', 'hoursZone', form.activeHours.tz,
-              value => { if (form.activeHours) update('activeHours', { ...form.activeHours, tz: value }); })}
-            {form.webhook !== null && <>
-              {textInput('Address name', 'address', form.webhook.path, value => {
-                if (form.webhook !== null) update('webhook', { ...form.webhook, path: value });
-              }, { maxLength: 128, help: 'The end of the web address the other app sends updates to.' })}
-              {textInput('Only these kinds of updates', 'events', eventsDraft, editEvents,
-                { placeholder: 'push, issue_comment', help: 'Event names, separated by commas. Leave it empty for every update.' })}
-              {hasAddress && canEdit && routineId !== undefined && (
-                <WebhookAddressFields key={`${agentId}/${routineId}`} agentId={agentId} routineId={routineId}
-                  path={form.webhook.path} saved={savedWebhook} disabled={disabled} onPendingChange={setAddressBusy} />
-              )}
-            </>}
-            {(form.kind === 'repeat' || shown.has('conversation')) && (
-              <RadioGroup label="Memory between runs" appearance="segmented" value={form.conversation} disabled={disabled}
-                ref={register('conversation')} error={fieldError('conversation')}
-                onChange={value => update('conversation', value)}
-                options={[{ value: 'per-fire', label: 'Start fresh each time' }, { value: 'shared', label: 'Keep one running conversation' }]} />
+      <Disclosure summary="More options" open={more} onOpenChange={setMore}>
+        <Stack>
+          {form.schedule !== null && <>
+            <RadioGroup label="Schedule" appearance="segmented" value={form.schedule.kind} disabled={disabled}
+              onChange={value => {
+                if (value === 'interval' && form.schedule?.kind !== 'interval') update('schedule', { kind: 'interval', every: '1h' });
+                if (value === 'cron' && form.schedule?.kind !== 'cron') update('schedule', { kind: 'cron', expr: '0 8 * * 1-5', tz: browserTimeZone() ?? 'UTC' });
+              }}
+              options={[{ value: 'interval', label: 'Interval' }, { value: 'cron', label: 'Custom schedule' }]} />
+            {form.schedule.kind === 'interval'
+              ? textInput('Interval', 'customSchedule', form.schedule.every, value => update('schedule', { kind: 'interval', every: value }),
+                { key: 'every', placeholder: '45m', help: 'A number and a unit: m for minutes, h for hours, d for days.' })
+              : <Grid columns={{ base: 1, md: 2 }} gap="md">
+                {textInput('Cron expression', 'customSchedule', form.schedule.expr, value => {
+                  if (form.schedule?.kind === 'cron') update('schedule', { ...form.schedule, expr: value });
+                }, { key: 'expr', error: false })}
+                {textInput('Time zone', 'customSchedule', form.schedule.tz, value => {
+                  if (form.schedule?.kind === 'cron') update('schedule', { ...form.schedule, tz: value });
+                }, { key: 'tz', focus: false, error: false })}
+              </Grid>}
+            {form.schedule.kind === 'cron' && errorLine('customSchedule')}
+            {form.schedule.kind === 'cron' && <Text role="caption">
+              {(() => { const words = describeCron(form.schedule.expr); return words.kind === 'described' ? words.text : 'Custom schedule'; })()} · {form.schedule.tz}
+            </Text>}
+          </>}
+          {form.activeHours && textInput('Active hours time zone', 'hoursZone', form.activeHours.tz,
+            value => { if (form.activeHours) update('activeHours', { ...form.activeHours, tz: value }); })}
+          {form.webhook !== null && <>
+            {textInput('Address name', 'address', form.webhook.path, value => {
+              if (form.webhook !== null) update('webhook', { ...form.webhook, path: value });
+            }, { maxLength: 128, help: 'The end of the web address the other app sends updates to.' })}
+            {textInput('Only these kinds of updates', 'events', eventsDraft, editEvents,
+              { placeholder: 'push, issue_comment', help: 'Event names, separated by commas. Leave it empty for every update.' })}
+            {hasAddress && canEdit && routineId !== undefined && (
+              <WebhookAddressFields key={`${agentId}/${routineId}`} agentId={agentId} routineId={routineId}
+                path={form.webhook.path} saved={savedWebhook} disabled={disabled} onPendingChange={setAddressBusy} />
             )}
-            {showQuiet && textInput('Quiet word (optional)', 'quietWord', form.silenceToken ?? '',
-              value => update('silenceToken', value === '' ? null : value),
-              { maxLength: 128, help: `When ${agentName}’s reply starts or ends with this word, we drop the reply and mark the run as finished quietly. Leave it empty to keep every reply.` })}
-            {showQuietLength && textInput('Treat replies this short as quiet', 'quietLength', form.silenceMaxChars,
-              value => update('silenceMaxChars', Number(value)),
-              { type: 'number', help: 'In characters, not counting the quiet word. A longer reply is kept even when it has the quiet word.' })}
-            <TextArea label="Note for you (optional)" ref={register('description')} rows={2} maxLength={2048}
-              value={form.description} disabled={disabled} onChange={value => update('description', value)}
-              error={fieldError('description')} />
-            {mode === 'create' && (
-              <Switch label="Start right away" checked={form.enabled} disabled={disabled} onChange={on => update('enabled', on)} />
-            )}
-          </Stack>
-        </CollapsibleContent>
-      </Collapsible>
-
-      {editDropsWaiting && (
-        // Not role="alert": it appears mid-typing. It is read through Save's description; a status mounted
-        // with its text may not be announced on its own.
-        <Stack id={`${id}-save-waiting`}>
-          <Notice tone="warning">Saving these changes cancels any app updates still waiting to run.</Notice>
+          </>}
+          {(form.kind === 'repeat' || shown.has('conversation')) && (
+            <RadioGroup label="Memory between runs" appearance="segmented" value={form.conversation} disabled={disabled}
+              ref={register('conversation')} error={fieldError('conversation')}
+              onChange={value => update('conversation', value)}
+              options={[{ value: 'per-fire', label: 'Start fresh each time' }, { value: 'shared', label: 'Keep one running conversation' }]} />
+          )}
+          {showQuiet && textInput('Quiet word (optional)', 'quietWord', form.silenceToken ?? '',
+            value => update('silenceToken', value === '' ? null : value),
+            { maxLength: 128, help: `When ${agentName}’s reply starts or ends with this word, we drop the reply and mark the run as finished quietly. Leave it empty to keep every reply.` })}
+          {showQuietLength && textInput('Treat replies this short as quiet', 'quietLength', form.silenceMaxChars,
+            value => update('silenceMaxChars', Number(value)),
+            { type: 'number', help: 'In characters, not counting the quiet word. A longer reply is kept even when it has the quiet word.' })}
+          <TextArea label="Note for you (optional)" ref={register('description')} rows={2} maxLength={2048}
+            value={form.description} disabled={disabled} onChange={value => update('description', value)}
+            error={fieldError('description')} />
+          {mode === 'create' && (
+            <Switch label="Start right away" checked={form.enabled} disabled={disabled} onChange={on => update('enabled', on)} />
+          )}
         </Stack>
-      )}
+      </Disclosure>
+
       {errorLine('form')}
       {error && (
         <Notice
@@ -500,23 +501,20 @@ export function TaskForm({
           {...(conflict && onReload ? { action: { label: 'Reload and discard my changes', onClick: onReload } } : {})}
         >
           {taskSaveError(errorCode, refusedField !== null && refusedField !== 'form')}
-          {uncertain && <p>We couldn’t confirm the result. Try again sends the same change.</p>}
+          {uncertain && <Text>{mode === 'edit' ? 'We couldn’t confirm the result. Save sends the same change again.'
+            : 'We couldn’t confirm the result. Try again sends the same change.'}</Text>}
         </Notice>
       )}
       {!canEdit && <Notice tone="info">You don’t have permission to edit this task.</Notice>}
 
-      <div className="sticky bottom-0 -mx-6 -mb-6 flex items-center gap-2 bg-background px-6 pb-6 pt-3">
-        <IconButton icon={Ellipsis} label="More options" intent="quiet" aria-expanded={more} aria-controls={`${id}-more`}
-          onClick={() => setMore(open => !open)} />
-        <div className="ml-auto flex gap-2">
-          <Button type="button" variant="ghost" disabled={busy || uncertain || addressBusy} onClick={onCancel}>Cancel</Button>
-          {/* Busy keeps its name and its focus, and swallows presses: one save at a time. */}
-          <AxButton type="submit" intent="primary" busy={busy} disabled={addressBusy || !canEdit}
-            aria-describedby={editDropsWaiting ? `${id}-save-waiting` : kindDropsWaiting ? `${id}-kind-switch` : undefined}>
-            {uncertain ? 'Try again' : mode === 'create' ? 'Start task' : 'Save'}
-          </AxButton>
-        </div>
-      </div>
+      {/* Busy keeps the submit's name and its focus, and swallows presses: one save at a time. */}
+      {mode === 'create' ? (
+        <FormActions submitLabel={uncertain ? 'Try again' : 'Start task'} busy={busy} disabled={addressBusy || !canEdit}
+          onCancel={onCancel} />
+      ) : (
+        <SaveBar dirty={dirty} busy={busy} disabled={addressBusy || !canEdit} warning={saveWarning}
+          onDiscard={() => { reset(); setAttempted(false); setChip(null); }} />
+      )}
     </Form>
   );
 }

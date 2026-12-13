@@ -64,6 +64,7 @@ import {
   type WorkspaceRoute,
 } from '@/lib/workspace-route';
 import { TaskCheckinPage } from './TaskCheckinPage';
+import { TaskEditorPage } from './TaskEditorPage';
 import { TaskPage } from './TaskPage';
 import { TasksPage } from './TasksPage';
 import { AgentView } from './AgentView';
@@ -336,6 +337,8 @@ function Inner({
     if (
       routeKind === 'task' ||
       routeKind === 'task-checkin' ||
+      routeKind === 'task-new' ||
+      routeKind === 'task-edit' ||
       routeKind === 'agent' ||
       routeKind === 'agent-settings'
     ) {
@@ -916,7 +919,10 @@ function Inner({
     route:
       route.kind === 'agent-settings'
         ? 'agent'
-        : route.kind === 'task' || route.kind === 'task-checkin'
+        : route.kind === 'task' ||
+            route.kind === 'task-checkin' ||
+            route.kind === 'task-new' ||
+            route.kind === 'task-edit'
           ? 'tasks'
           : route.kind,
     selectedAgentId,
@@ -925,7 +931,8 @@ function Inner({
     onTasks: () => navigate({ kind: 'tasks' }),
     onAgent: openAgent,
     onOpenAdminSettings,
-    onCreateAgent,
+    // The create-agent flow replaces the workspace, so an open editor with edits asks first.
+    onCreateAgent: onCreateAgent === undefined ? undefined : () => leaveThen(onCreateAgent),
     onOpenAgentSettings: (id: string) => {
       setSettingsFromMenu(true);
       navigate({ kind: 'agent-settings', id, section: DEFAULT_SETTINGS_SECTION });
@@ -1024,7 +1031,6 @@ function Inner({
             setReplyTo(JSON.stringify([to.agentId, to.routineId]));
             navigate(to);
           }}
-          onTaskWriteSucceeded={taskRead.reload}
         />
       )}
       {route.kind === 'task' && (
@@ -1054,6 +1060,13 @@ function Inner({
             setFreshCopy(JSON.stringify([route.agentId, copyId]));
             navigate({ kind: 'task', agentId: route.agentId, routineId: copyId });
           }}
+        />
+      )}
+      {(route.kind === 'task-new' || route.kind === 'task-edit') && (
+        <TaskEditorPage
+          key={workspaceRoutePath(route)}
+          route={route}
+          onTaskWriteSucceeded={taskRead.reload}
         />
       )}
       {route.kind === 'task-checkin' && (
