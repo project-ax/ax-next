@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { waitFor } from '@testing-library/react';
-import { currentPath, pushPath, readReturnTo, replacePath, subscribePath } from '../app-history';
+import { currentPath, pushPath, readOpenedFrom, readReturnTo, replacePath, subscribePath } from '../app-history';
 
 let unsubscribe: (() => void) | null = null;
 
@@ -67,6 +67,37 @@ describe('app-history', () => {
     expect(readReturnTo(isKnown)).toBe('/workspace/tasks');
 
     // isKnown never saw a non-string.
+    expect(isKnown.mock.calls.every(([p]) => typeof p === 'string')).toBe(true);
+  });
+
+  it('readOpenedFrom answers where a chain of returnTos started, however deep', () => {
+    const isKnown = (path: string) => (path.startsWith('/workspace') ? path : null);
+    window.history.replaceState(null, '', '/workspace/tasks');
+    // Opening names the start; a move inside carries it; an entry opened from inside remembers both.
+    pushPath('/workspace/settings/skills', { returnTo: '/workspace/tasks', openedFrom: '/workspace/tasks' });
+    expect(window.history.state).toEqual({ returnTo: '/workspace/tasks' });
+    pushPath('/workspace/settings/routines', { returnTo: '/workspace/tasks' });
+    pushPath('/workspace/settings/routines/agents/a1/r1/edit', { returnTo: '/workspace/settings/routines' });
+    expect(readReturnTo(isKnown)).toBe('/workspace/settings/routines');
+    expect(readOpenedFrom(isKnown)).toBe('/workspace/tasks');
+    replacePath('/workspace/settings/routines/agents/a1/r1/edit', { returnTo: '/workspace/settings/routines' });
+    expect(readOpenedFrom(isKnown)).toBe('/workspace/tasks');
+    // A named start wins over the carried one.
+    pushPath('/workspace/settings/skills', { returnTo: '/workspace/agents/a1', openedFrom: '/workspace/agents/a1' });
+    expect(readOpenedFrom(isKnown)).toBe('/workspace/agents/a1');
+    // An entry with no returnTo ends the chain.
+    pushPath('/workspace/tasks');
+    expect(readOpenedFrom(isKnown)).toBeNull();
+    pushPath('/workspace/tasks/new', { returnTo: '/workspace/tasks' });
+    expect(readOpenedFrom(isKnown)).toBe('/workspace/tasks');
+  });
+
+  it('readOpenedFrom goes through isKnown, never raw', () => {
+    const isKnown = vi.fn((path: string) => (path === '/workspace/tasks' ? path : null));
+    window.history.replaceState({ returnTo: '/workspace/tasks', openedFrom: '//evil.example' }, '', '/workspace/x');
+    expect(readOpenedFrom(isKnown)).toBeNull();
+    window.history.replaceState({ returnTo: '/workspace/tasks', openedFrom: 7 }, '', '/workspace/x');
+    expect(readOpenedFrom(isKnown)).toBe('/workspace/tasks');
     expect(isKnown.mock.calls.every(([p]) => typeof p === 'string')).toBe(true);
   });
 

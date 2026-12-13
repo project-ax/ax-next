@@ -311,6 +311,49 @@ describe('leaving a Settings editor for a workspace page', () => {
   });
 });
 
+describe('closing Settings after an editor', () => {
+  /** Settings opened from Tasks the way a person does it: the user menu's Settings item, then Routines. */
+  async function openRoutinesFromTasks() {
+    window.history.replaceState(null, '', '/workspace/tasks');
+    render(<App />);
+    await heading('Tasks');
+    const trigger = screen.getByRole('button', { name: /Alice/ });
+    fireEvent.pointerDown(trigger, new PointerEvent('pointerdown', { bubbles: true }));
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Settings/i }));
+    await heading('Skills');
+    fireEvent.click(screen.getByRole('button', { name: /^Routines$/ }));
+    await heading('Routines');
+    fireEvent.click(await screen.findByRole('button', { name: `Edit ${row.name}` }));
+    await heading('Edit routine');
+  }
+
+  it('Back to the tab, then close: back on Tasks', async () => {
+    await openRoutinesFromTasks();
+    fireEvent.click(screen.getByRole('link', { name: 'Back to Routines' }));
+    await heading('Routines');
+    fireEvent.click(screen.getByRole('button', { name: /^Back to workspace$/i }));
+    await heading('Tasks');
+    expect(currentPath()).toBe('/workspace/tasks');
+  });
+
+  it('a tab reached from the editor, then close: back on Tasks', async () => {
+    await openRoutinesFromTasks();
+    fireEvent.click(screen.getByRole('button', { name: /^Skills$/ }));
+    await heading('Skills');
+    fireEvent.click(screen.getByRole('button', { name: /^Back to workspace$/i }));
+    await heading('Tasks');
+    expect(currentPath()).toBe('/workspace/tasks');
+  });
+
+  it('closed straight from the editor: back on Tasks', async () => {
+    await openRoutinesFromTasks();
+    fireEvent.click(screen.getByRole('button', { name: /^Back to workspace$/i }));
+    await heading('Tasks');
+    expect(currentPath()).toBe('/workspace/tasks');
+  });
+});
+
 // Keeps `pushPath` honest as the way a page opens: an entry pushed by hand reads the same as the list's.
 it('an editor link pushed by hand reads its opener', () => {
   window.history.replaceState(null, '', LIST);

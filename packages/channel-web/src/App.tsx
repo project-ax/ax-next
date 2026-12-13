@@ -53,7 +53,7 @@ import {
 } from './lib/new-agent-return-focus';
 import { AdminShell } from './components/admin/AdminShell';
 import type { AdminTabId } from './components/admin/AdminSidebar';
-import { currentPath, pushPath, readReturnTo, replacePath, useAppPath } from './lib/app-history';
+import { currentPath, pushPath, readOpenedFrom, readReturnTo, replacePath, useAppPath } from './lib/app-history';
 import {
   allowedSettingsRoute,
   knownAppPath,
@@ -434,8 +434,13 @@ const AppContent = ({
   // Opening pushes the page's path and remembers where it was opened from (`returnTo`, read back only through
   // `knownAppPath`). A tab carries that forward; closing goes back to it — a fresh push, not `history.back()`, which
   // after tab clicks would only step back one tab — or to the workspace when there is none (a reload, a link).
+  // An editor inside Settings remembers the TAB it was opened from, so closing from it (or from a tab reached after
+  // it) goes to where Settings itself was opened from: `readOpenedFrom`, the start of the chain, which opening names.
   const openSettings = useCallback((tab: AdminTabId = 'skills') => {
-    leaveThen(() => pushPath(settingsRoutePath({ kind: 'settings', tab }), { returnTo: currentPath() }));
+    leaveThen(() => {
+      const from = currentPath();
+      pushPath(settingsRoutePath({ kind: 'settings', tab }), { returnTo: from, openedFrom: from });
+    });
   }, []);
   const navigateSettings = useCallback((route: SettingsRoute) => {
     leaveThen(() => {
@@ -444,10 +449,10 @@ const AppContent = ({
     });
   }, []);
   const closeSettings = useCallback(() => {
-    const returnTo = readReturnTo(knownAppPath);
-    leaveThen(() =>
-      pushPath(returnTo !== null && parseSettingsRoute(returnTo) === null ? returnTo : WORKSPACE_ROOT_PATH),
+    const outside = [readReturnTo(knownAppPath), readOpenedFrom(knownAppPath)].find(
+      (to) => to !== null && parseSettingsRoute(to) === null,
     );
+    leaveThen(() => pushPath(outside ?? WORKSPACE_ROOT_PATH));
   }, []);
   // `createAgentOpen` drives the explicit "+ New agent" entry into the
   // bootstrap flow (the first-run gate below uses the empty-list signal).

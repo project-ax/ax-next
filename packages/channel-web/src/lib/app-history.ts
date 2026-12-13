@@ -5,6 +5,11 @@
  * - `pushPath` / `replacePath` write `{ returnTo }` into `history.state` when given one, and `null` otherwise, then
  *   tell listeners. `readReturnTo` reads it back only through the caller's route parser: the answer is the parser's
  *   canonical path or null, never the raw stored value.
+ * - Entries that each remember a `returnTo` form a chain (Settings opened from Tasks → its Routines tab → a routine's
+ *   editor). `readOpenedFrom` answers where the chain started — Tasks — however deep it goes: each entry pushed with a
+ *   `returnTo` carries the start forward (stored as `openedFrom` only when it differs from the entry's own
+ *   `returnTo`). A caller that starts a new chain names it (`openedFrom`). An entry without `returnTo` ends the chain.
+ *   Read back the same way as `returnTo`: through the caller's parser, never raw.
  * - A `popstate` (browser Back or Forward) is told to listeners when no guard is on.
  *
  * Browser Back while a guard is on: the browser has already moved when `popstate` fires, and it can't be cancelled. So
@@ -71,18 +76,42 @@ export function currentPath(): string {
   return window.location.pathname;
 }
 
+export interface PathMove {
+  /** Where this entry's page was opened from: its back link goes there. */
+  returnTo?: string;
+  /** Start a new chain here (see the header). Left out, the current entry's start rides along. */
+  openedFrom?: string;
+}
+
+/** A string field of the current entry's state, as stored (not yet parsed). */
+function storedField(name: 'returnTo' | 'openedFrom'): string | undefined {
+  const state: unknown = window.history.state;
+  if (state === null || typeof state !== 'object') return undefined;
+  const value = (state as Record<string, unknown>)[name];
+  return typeof value === 'string' ? value : undefined;
+}
+
+function stateFor(opts: PathMove | undefined): { returnTo: string; openedFrom?: string } | null {
+  if (opts?.returnTo === undefined) return null;
+  // Carried as stored: every read parses it, so a raw value is never used.
+  const openedFrom = opts.openedFrom ?? storedField('openedFrom') ?? storedField('returnTo');
+  return openedFrom === undefined || openedFrom === opts.returnTo
+    ? { returnTo: opts.returnTo }
+    : { returnTo: opts.returnTo, openedFrom };
+}
+
 // `path` is a pathname: listeners are told it as given, the address this move wrote.
-function write(method: 'pushState' | 'replaceState', path: string, opts?: { returnTo?: string }) {
-  window.history[method](opts?.returnTo !== undefined ? { returnTo: opts.returnTo } : null, '', path);
+function write(method: 'pushState' | 'replaceState', path: string, opts?: PathMove) {
+  window.history[method](stateFor(opts), '', path);
   noteEntry();
   tell(path);
 }
 
-export function pushPath(path: string, opts?: { returnTo?: string }): void {
+export function pushPath(path: string, opts?: PathMove): void {
   write('pushState', path, opts);
 }
 
-export function replacePath(path: string, opts?: { returnTo?: string }): void {
+export function replacePath(path: string, opts?: PathMove): void {
   write('replaceState', path, opts);
 }
 
@@ -106,8 +135,12 @@ export function useAppPath(): string {
  * canonical path of a route it knows, or null. Anything else in the state (absent, not a string) is null.
  */
 export function readReturnTo(isKnown: (path: string) => string | null): string | null {
-  const state: unknown = window.history.state;
-  if (state === null || typeof state !== 'object') return null;
-  const returnTo = (state as { returnTo?: unknown }).returnTo;
-  return typeof returnTo === 'string' ? isKnown(returnTo) : null;
+  const returnTo = storedField('returnTo');
+  return returnTo === undefined ? null : isKnown(returnTo);
+}
+
+/** Where this entry's chain of `returnTo`s started (see the header), as `isKnown` parses it, or null. */
+export function readOpenedFrom(isKnown: (path: string) => string | null): string | null {
+  const openedFrom = storedField('openedFrom') ?? storedField('returnTo');
+  return openedFrom === undefined ? null : isKnown(openedFrom);
 }
