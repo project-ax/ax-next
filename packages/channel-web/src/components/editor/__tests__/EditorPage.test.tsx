@@ -2,7 +2,7 @@
  * EditorPage (S6b-3a): the DetailPage every routed editor sits on. Back goes to where the person opened the editor
  * from (history), or to the fallback for a pasted link; `done()` leaves without asking after a landed save.
  */
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { currentPath, pushPath, useAppPath } from '@/lib/app-history';
@@ -36,16 +36,38 @@ function Destination() {
     ref.current?.focus();
   }, []);
   return (
-    <h1 ref={ref} tabIndex={-1}>
-      Destination
-    </h1>
+    <header>
+      <h1 ref={ref} tabIndex={-1}>
+        Destination
+      </h1>
+    </header>
   );
 }
 
-let destination: 'focusing' | 'plain' | 'button' = 'focusing';
+let destination: 'focusing' | 'plain' | 'button' | 'loading' = 'focusing';
+
+/** A page that paints a full-screen loading state (its own h1, in no header) before its title, as the workspace does. */
+function Loading() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(true), 50);
+    return () => clearTimeout(timer);
+  }, []);
+  return ready ? (
+    <header>
+      <h1>Loaded destination</h1>
+    </header>
+  ) : (
+    <h1>Loading your workspace…</h1>
+  );
+}
 
 function Plain() {
-  return <h1>Plain destination</h1>;
+  return (
+    <header>
+      <h1>Plain destination</h1>
+    </header>
+  );
 }
 
 function WithButton() {
@@ -55,7 +77,9 @@ function WithButton() {
   }, []);
   return (
     <>
-      <h1>Button destination</h1>
+      <header>
+        <h1>Button destination</h1>
+      </header>
       <button ref={ref} type="button">
         Own control
       </button>
@@ -72,7 +96,7 @@ function Harness({ guard = false, to }: { guard?: boolean; to?: string | undefin
           <Inside guard={guard} to={to} />
         </EditorPage>
       ) : (
-        destination === 'plain' ? <Plain /> : destination === 'button' ? <WithButton /> : <Destination />
+        destination === 'plain' ? <Plain /> : destination === 'button' ? <WithButton /> : destination === 'loading' ? <Loading /> : <Destination />
       )}
       <LeaveGuardHost />
     </>
@@ -191,6 +215,19 @@ describe('EditorPage', () => {
     fireEvent.click(back);
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     const h1 = await screen.findByRole('heading', { level: 1, name: 'Plain destination' });
+    await waitFor(() => expect(document.activeElement).toBe(h1));
+  });
+
+  it("leaving for a page that is still loading waits for its title, past the loading screen's h1", async () => {
+    destination = 'loading';
+    window.history.replaceState(null, '', TASKS);
+    pushPath(EDITOR, { returnTo: TASKS });
+    render(<Harness />);
+    const back = screen.getByRole('link', { name: 'Back to Tasks' });
+    back.focus();
+    fireEvent.click(back);
+    await screen.findByRole('heading', { level: 1, name: 'Loading your workspace…' });
+    const h1 = await screen.findByRole('heading', { level: 1, name: 'Loaded destination' });
     await waitFor(() => expect(document.activeElement).toBe(h1));
   });
 

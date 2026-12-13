@@ -409,10 +409,18 @@ const AppContent = ({
   // The ref is what distinguishes "Settings just closed" from "Settings has
   // never been open", which is every other time this effect runs, first mount
   // included. Without it the app would steal focus to the user menu on load.
+  //
+  // S6b-3a — armed only while a Settings TAB shows. An editor page inside
+  // Settings (a routine, a workspace default) owns its own exit focus
+  // (`EditorPage`: the title of the page returned to), and it may have been
+  // opened from a workspace page, not from the user menu at all. Arming on it
+  // would send someone leaving the editor for agent settings or Tasks to the
+  // user menu instead.
   const settingsCloseArmed = useRef(false);
+  const settingsTabShows = settingsRoute?.kind === 'settings';
   useEffect(() => {
     if (settingsOpen) {
-      settingsCloseArmed.current = true;
+      settingsCloseArmed.current = settingsTabShows;
       return;
     }
     if (!settingsCloseArmed.current) return;
@@ -422,7 +430,7 @@ const AppContent = ({
     // paints a loading state with no sidebar in it first. See
     // `lib/settings-return-focus.ts`.
     return focusSettingsOpenerWhenReady();
-  }, [settingsOpen]);
+  }, [settingsOpen, settingsTabShows]);
   // Opening pushes the page's path and remembers where it was opened from (`returnTo`, read back only through
   // `knownAppPath`). A tab carries that forward; closing goes back to it — a fresh push, not `history.back()`, which
   // after tab clicks would only step back one tab — or to the workspace when there is none (a reload, a link).

@@ -12,6 +12,7 @@ import { DetailPage } from '@project-ax/ui';
 import { SETTINGS_TAB_LABELS } from '@/components/admin/AdminSidebar';
 import { goBack, pushPath, readReturnTo, replacePath } from '@/lib/app-history';
 import { leaveThen, releaseAllLeaveGuards } from '@/lib/leave-guard';
+import { focusFirstWhenReady, keyboardIsClaimed } from '@/lib/focus-when-ready';
 import { knownAppPath, parseSettingsRoute } from '@/lib/settings-route';
 import { parseWorkspaceRoute, type WorkspaceRoute } from '@/lib/workspace-route';
 
@@ -51,6 +52,25 @@ interface ExitContext {
 }
 
 const FallbackContext = createContext<ExitContext | null>(null);
+
+/** The last editor page's wait to focus the page it left for, if one is still running. */
+let pendingExitFocus: (() => void) | null = null;
+
+function cancelExitFocus(): void {
+  pendingExitFocus?.();
+  pendingExitFocus = null;
+}
+
+/**
+ * The page returned to's title: the h1 in a page header, which is how every page frame renders its title. Not just any
+ * h1 — the workspace paints a full-screen loading page first ("Loading your workspace…"), whose h1 is no header's and
+ * is gone a moment later, taking focus with it. A title that isn't focusable yet becomes so (`tabindex="-1"`).
+ */
+function destinationTitle(root: ParentNode): HTMLElement | null {
+  const h1 = root.querySelector<HTMLElement>('header h1');
+  if (h1 !== null && !h1.hasAttribute('tabindex')) h1.setAttribute('tabindex', '-1');
+  return h1;
+}
 
 function exitsFor(fallback: string, alive: { current: boolean } = { current: true }) {
   return {
@@ -93,20 +113,16 @@ export function EditorPage({ title, description, fallback, children }: EditorPag
     titleRef.current?.focus();
   }, []);
   // Leaving: the page returned to may not focus its title, and the control that had focus is gone with this page.
-  // One frame later, if focus is on nothing, it goes to the destination's h1. Focus someone took on purpose stays.
-  useEffect(
-    () => () => {
-      requestAnimationFrame(() => {
-        const active = document.activeElement;
-        if (active !== null && active !== document.body && active.isConnected) return;
-        const h1 = document.querySelector('h1');
-        if (h1 === null) return;
-        if (!h1.hasAttribute('tabindex')) h1.setAttribute('tabindex', '-1');
-        h1.focus();
-      });
-    },
-    [],
-  );
+  // Focus goes to the destination's h1 as soon as there is one (a workspace page paints a loading state first), with
+  // `focusFirstWhenReady`'s rules: focus someone took on purpose stays, and the wait is time-bounded. A new editor
+  // page opening calls off the wait (its own title has focus).
+  useEffect(() => {
+    cancelExitFocus();
+    return () => {
+      if (keyboardIsClaimed(document) && document.activeElement?.isConnected === true) return;
+      pendingExitFocus = focusFirstWhenReady([destinationTitle]);
+    };
+  }, []);
   const onNavigate = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
       return;

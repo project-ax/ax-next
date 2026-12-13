@@ -15,8 +15,6 @@ import { knownAppPath } from '@/lib/settings-route';
 import { routineApi, RoutineApiError } from '@/lib/routines';
 import { workspaceApi } from '@/lib/workspace-api';
 import { rail as railFixture } from '@/components/workspace/__tests__/rail-fixture';
-import { RoutinesList } from '../RoutinesList';
-import { RoutineEditorPage } from '../RoutineEditorPage';
 import { routineFixture } from './routine-fixture';
 
 vi.mock('@/lib/bootstrap-status', () => ({ fetchBootstrapStatus: vi.fn(async () => 'completed') }));
@@ -38,6 +36,7 @@ vi.mock('@/lib/workspace-api', async (importOriginal) => {
       tasks: vi.fn(async () => ({ tasks: [], unavailableAgents: [] })),
       rail: vi.fn(async () => railFixture()),
       selfChanges: vi.fn(async () => ({ changes: [] })),
+      connectors: vi.fn(),
     },
   };
 });
@@ -45,7 +44,7 @@ vi.mock('@/lib/routines', async (original) => ({
   ...(await original<typeof import('@/lib/routines')>()),
   routineApi: {
     list: vi.fn(), get: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), recentFires: vi.fn(),
-    getReceiverAccess: vi.fn(), getReceiver: vi.fn(),
+    getReceiverAccess: vi.fn(), getReceiver: vi.fn(), getConsent: vi.fn(),
   },
 }));
 // The other two categories aren't under test.
@@ -54,6 +53,12 @@ vi.mock('../AgentSelfImprovementSection', () => ({
   AgentDefaultControls: () => null,
 }));
 vi.mock('@/components/admin/DefaultRoutinesSection', () => ({ DefaultRoutinesSection: () => null }));
+// Settings opens on Skills, whose app store has its own data layer and tests: only its body is stubbed.
+vi.mock('@/components/settings/SkillsTab', async () => {
+  const { ListPage } = await import('@project-ax/ui');
+  const { useAdminPage } = await import('@/components/admin/admin-page');
+  return { SkillsTab: () => <ListPage {...useAdminPage('skills')}><div /></ListPage> };
+});
 
 const LIST = '/workspace/settings/routines';
 const NEW = `${LIST}/agents/a1/new`;
@@ -74,6 +79,10 @@ beforeEach(() => {
   vi.mocked(routineApi.list).mockResolvedValue({ routines: [row], unreadable: [] });
   vi.mocked(routineApi.get).mockResolvedValue(row);
   vi.mocked(routineApi.recentFires).mockResolvedValue([]);
+  vi.mocked(routineApi.getConsent).mockResolvedValue({ enabled: false, revision: 'c1' });
+  vi.mocked(workspaceApi.connectors).mockResolvedValue({
+    connectors: [], shared: false, manageable: true, sharedCredentials: false, connectorsSupported: true,
+  } as unknown as Awaited<ReturnType<typeof workspaceApi.connectors>>);
   vi.mocked(routineApi.create).mockResolvedValue({ ...row, routineId: 'opaque-new', name: 'Morning sweep' });
   vi.mocked(routineApi.update).mockResolvedValue({ ...row, name: 'Renamed', revision: 'opaque-v2' });
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -238,32 +247,67 @@ describe('the Settings routine editor on a page', () => {
 
 describe('from agent settings', () => {
   const AGENT_SETTINGS = '/workspace/agents/a1/settings/routines';
+  const SCOUT = { id: 'a1', name: 'Scout', state: 'resting' as const, now: null, counter: null, startedAt: null, stoppedReason: null };
 
-  it('from agent settings, the pencil’s editor goes back to agent settings', async () => {
+  /** The workspace knows Scout, so agent settings is a real page with a real title. */
+  function withScout() {
+    vi.mocked(workspaceApi.board).mockResolvedValue({ agents: [SCOUT] });
+    vi.mocked(workspaceApi.agent).mockResolvedValue({
+      agent: SCOUT,
+      conversationId: 'c-now',
+      thread: [],
+      decisions: { status: 'ok' },
+      past: [],
+      latest: null,
+      memory: { rules: { status: 'unavailable', doc: null } },
+    } as unknown as Awaited<ReturnType<typeof workspaceApi.agent>>);
     vi.mocked(routineApi.list).mockResolvedValue({
       routines: [{ ...row, routineId: 'default:heartbeat', origin: 'default', name: 'Heartbeat' }],
       unreadable: [],
     });
+  }
+
+  // The real App: agent settings is a workspace page, the editor is a Settings path. Leaving the editor must land on
+  // agent settings' title — not on the user menu, which is where closing a Settings TAB sends focus.
+  it('from agent settings, the pencil’s editor goes back to agent settings, focus on its title', async () => {
+    withScout();
     window.history.replaceState(null, '', AGENT_SETTINGS);
-    const { useAppPath } = await import('@/lib/app-history');
-    const { parseSettingsRoute } = await import('@/lib/settings-route');
-    function Harness() {
-      const route = parseSettingsRoute(useAppPath());
-      return route?.kind === 'routine-edit' ? (
-        <RoutineEditorPage route={route} />
-      ) : (
-        <RoutinesList origin="default" agentId="a1" agentName="Scout" onFired={vi.fn()} />
-      );
-    }
-    render(<Harness />);
+    render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Heartbeat' }));
     await heading('Edit routine');
     expect(window.location.pathname).toBe(`${LIST}/agents/a1/default%3Aheartbeat/edit`);
     expect(readReturnTo(knownAppPath)).toBe(AGENT_SETTINGS);
-    expect(screen.getByRole('link', { name: 'Back to Agent settings' })).toHaveAttribute('href', AGENT_SETTINGS);
-    fireEvent.click(screen.getByRole('link', { name: 'Back to Agent settings' }));
+    const back = screen.getByRole('link', { name: 'Back to Agent settings' });
+    expect(back).toHaveAttribute('href', AGENT_SETTINGS);
+    back.focus();
+    fireEvent.click(back);
     await waitFor(() => expect(currentPath()).toBe(AGENT_SETTINGS));
+    const title = await heading('Scout settings');
+    await waitFor(() => expect(document.activeElement).toBe(title));
+    // And it stays there: nothing arrives later to take it to the user menu.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Scout settings' }));
     expect(await screen.findByRole('button', { name: 'Edit Heartbeat' })).toBeVisible();
+  });
+});
+
+describe('leaving a Settings editor for a workspace page', () => {
+  it('"Back to Tasks" puts focus on Tasks’ title, not the user menu', async () => {
+    window.history.replaceState(null, '', '/workspace/tasks');
+    render(<App />);
+    await heading('Tasks');
+    act(() => pushPath(EDIT, { returnTo: '/workspace/tasks' }));
+    await heading('Edit routine');
+    await screen.findByDisplayValue(row.name);
+    const back = screen.getByRole('link', { name: 'Back to Tasks' });
+    back.focus();
+    fireEvent.click(back);
+    await waitFor(() => expect(currentPath()).toBe('/workspace/tasks'));
+    const title = await heading('Tasks');
+    await waitFor(() => expect(document.activeElement).toBe(title));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Tasks' }));
+    expect(document.activeElement?.hasAttribute('data-settings-opener')).toBe(false);
   });
 });
 
