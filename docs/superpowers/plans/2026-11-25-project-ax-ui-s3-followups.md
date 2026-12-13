@@ -314,3 +314,23 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **"Remove from this agent"** on a skill row leaves focus on the page body. This predates S6b-2.
 - **On Storage limits, collapsing a row with an unsaved draft** may drop the draft. This predates S6b-2.
 - **The Advanced limit fields** stay editable while their save runs, by choice. A value typed during the save keeps the bar up (it is compared with what was sent), so nothing is dropped. Disabling the fields would also drop focus mid-typing.
+
+## S6b-3a follow-ups
+
+- **`ConfirmAction` has `role="dialog"`,** so the "Discard unsaved changes?" question is not an `alertdialog`. Making it one means changing the shared shell for every confirm (`packages/ui`). Ruling R4.
+- **`SaveBar`'s `warning` has no live announcement.** Someone who saves with Enter from a field never hears it (`packages/ui` `SaveBar`).
+- **Discard stays enabled after an uncertain save** (R7). Freezing only Discard needs a `SaveBar` prop. Check it on the walk.
+- **The kind-switch warning** on the task page is meta text on the bar, not a `Notice` by the radio. Check it on the walk (`TaskEditorPage.tsx`).
+- **`app-history` listeners hear a path argument,** while `useAppPath` reads `location.pathname`. It also doesn't hear a bare `replaceState` writer until the next render (`lib/app-history.ts`).
+- **Back guarding relies on an import side effect** in `app-history`. A guard with no `LeaveGuardHost` mounted (the first-run branch) parks a pending move forever.
+- **Programmatic navigation asks when guarded** (deleted-agent redirect, kickoff, tab replace). Decide `force` per caller (`lib/app-history.ts` callers).
+- **`goBack()` assumes the previous entry is `returnTo`.** It can disagree with the label after a Settings tab click or a `replacePath` opener (`EditorPage.tsx`).
+- **`EditorPage` loose ends:** modified-click is untested; the target is read every render; focus runs on mount only; `backLabelFor` hard-codes "routines" for non-Settings kinds; `exitsFor` is rebuilt per click; the leave-focus frame isn't cancelled on unmount (`EditorPage.tsx`).
+- **`exitsFor`'s default stays alive in the back link, `lastExit` is not reset, and a schema parse sits in a `.then`** (`EditorPage.tsx`).
+- **Slack landing calls `replacePath` inside a `useState` initializer** (safe). It would read cleaner in App's session callback before `setMode` (`App.tsx`).
+- **`lib/settings-route.ts` imports `ADMIN_PAGES` and `ADMIN_ONLY_TABS` from components,** and `RoutinesTab` repeats the `RoutineCategory` list. Export a guard from `settings-route`.
+- **No App test** for a category push and reload. A Settings opened from a link doesn't assert focus on close (`App.test.tsx`).
+- **`TASK_LOAD_COPY` is exported from the `TaskPage` module,** and an unreadable routine (404) offers a futile "Try again". The second predates 3a.
+- **No test for Discard's focus return** on the task page (`TaskEditorPage.test.tsx`).
+- **The agent-settings test uses the harness and never renders the form;** the agent-name fallback "This agent" shows on reload until the store loads (`RoutineEditorPage.tsx`).
+- **Walk findings:** any "lost" or "look-only" findings go here once S6-walk runs.
