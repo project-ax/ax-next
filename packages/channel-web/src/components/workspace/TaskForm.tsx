@@ -508,8 +508,9 @@ export function TaskForm({
         <FormActions submitLabel={uncertain ? 'Try again' : 'Start task'} busy={busy} disabled={addressBusy || !canEdit}
           onCancel={onCancel} />
       ) : (
+        // After a save we couldn't confirm, the old values may not be what's saved: Discard reads it again (R8).
         <SaveBar dirty={dirty} busy={busy} disabled={addressBusy || !canEdit} warning={saveWarning}
-          onDiscard={() => { reset(); setAttempted(false); setChip(null); }} />
+          onDiscard={uncertain && onReload ? onReload : () => { reset(); setAttempted(false); setChip(null); }} />
       )}
     </Form>
   );

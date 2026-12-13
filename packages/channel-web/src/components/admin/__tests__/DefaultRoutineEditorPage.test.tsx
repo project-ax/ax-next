@@ -188,6 +188,22 @@ describe('the Workspace defaults editor on a page', () => {
     expect(question()).toBeNull();
   });
 
+  // R8: Discard after a save we couldn't confirm reads the default again instead of putting back the old values.
+  it('Discard after an unconfirmed save reads the default again and shows what it fetched', async () => {
+    vi.mocked(updateDefaultRoutine).mockRejectedValueOnce(new Error('network'));
+    await editFromList();
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Changed.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('We couldn’t confirm the result. Save sends the same change again.')).toBeVisible();
+    vi.mocked(getDefaultRoutine).mockResolvedValue({ ...DETAIL, description: 'Changed.' });
+    const reads = vi.mocked(getDefaultRoutine).mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(getDefaultRoutine).toHaveBeenCalledTimes(reads + 1));
+    expect(await screen.findByDisplayValue('Changed.')).toBeVisible();
+    expect(screen.queryByText('We couldn’t confirm the result. Save sends the same change again.')).toBeNull();
+    expect(window.location.pathname).toBe(EDIT);
+  });
+
   it('a non-admin on a defaults path lands on Routines', async () => {
     vi.mocked(getSession).mockResolvedValue(ALICE);
     for (const path of [NEW, EDIT, LIST]) {

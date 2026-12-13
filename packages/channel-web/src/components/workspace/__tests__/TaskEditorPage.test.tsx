@@ -576,6 +576,25 @@ describe('the task editor on a page (S6b-3a)', () => {
     );
   });
 
+  // R8: after a save we couldn't confirm, nobody knows what's saved. Discard reads the task again (the same path as
+  // "Reload and discard my changes") rather than putting back the values from before the save.
+  it('Discard after an unconfirmed edit reads the task again and shows what it fetched', async () => {
+    updateMock.mockRejectedValueOnce(new RoutineApiError(500, 'unavailable'));
+    renderAt(EDIT);
+    await screen.findByDisplayValue(VIEW.name);
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Inbox zero' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('We couldn’t confirm the result. Save sends the same change again.')).toBeVisible();
+    // It did land, as it turns out.
+    getMock.mockResolvedValue({ ...VIEW, name: 'Inbox zero', revision: 'opaque-v2' });
+    const reads = getMock.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(getMock.mock.calls.length).toBe(reads + 1));
+    expect(await screen.findByDisplayValue('Inbox zero')).toBeVisible();
+    expect(screen.queryByText('We couldn’t confirm the result. Save sends the same change again.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  });
+
   it('says an unconfirmed edit is retried by Save, with the same request', async () => {
     updateMock.mockRejectedValueOnce(new RoutineApiError(500, 'unavailable')).mockResolvedValue({ ...VIEW, name: 'Inbox zero' });
     await editFromTask();

@@ -398,6 +398,22 @@ describe('structured routine form', () => {
       screen.getByRole('button', { name: 'Reload and discard my changes' }),
     ).toBeVisible();
   });
+  // R8: Discard after a save we couldn't confirm reads the routine again instead of putting back the old values.
+  it('Discard after an unconfirmed save reads the routine again and shows what it fetched', async () => {
+    vi.mocked(routineApi.update).mockRejectedValueOnce(new RoutineApiError(0));
+    edit();
+    await screen.findByDisplayValue(row.name);
+    fill('Name', 'Retry draft');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('We couldn’t confirm the result. Save sends the same change again.');
+    vi.mocked(routineApi.get).mockResolvedValue({ ...row, name: 'Retry draft', revision: 'opaque-v2' });
+    const reads = vi.mocked(routineApi.get).mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(routineApi.get).toHaveBeenCalledTimes(reads + 1));
+    expect(await screen.findByDisplayValue('Retry draft')).toBeVisible();
+    expect(screen.getByLabelText('Name')).not.toBeDisabled();
+    expect(screen.queryByText('We couldn’t confirm the result. Save sends the same change again.')).toBeNull();
+  });
   it('retains one exact logical operation for transport retries and guards double-clicks', async () => {
     vi.mocked(routineApi.update)
       .mockRejectedValueOnce(new RoutineApiError(0))

@@ -52,6 +52,8 @@ interface DefaultProps {
   onSave: (definition: RoutineUpsertDefaultInput) => Promise<unknown>;
   onSaved: () => void;
   onCancel: () => void;
+  /** Read the saved default again (Discard after a save we couldn't confirm). */
+  onReload?: (() => void) | undefined;
 }
 const empty = (taskMode = false): RoutineDefinition => ({
   name: '',
@@ -140,6 +142,7 @@ export function DefaultRoutineEditor(props: DefaultProps) {
       defaults
       onCancel={props.onCancel}
       onSaved={props.onSaved}
+      onReload={props.onReload}
       save={async (definition) => {
         if (definition.schedule?.kind !== 'interval') return;
         const { schedule, webhook: _webhook, ...fields } = definition;
@@ -171,7 +174,7 @@ function RoutineForm({
   save: (definition: RoutineDefinition, requestId: string) => Promise<unknown>;
   onSaved: (result: unknown) => void;
   onCancel: () => void;
-  onReload?: () => void;
+  onReload?: (() => void) | undefined;
 }) {
   const id = useId();
   const [optional, setOptional] = useState(false);
@@ -497,7 +500,8 @@ function RoutineForm({
           busy={busy}
           disabled={saveBlocked}
           warning={cancelsWaitingUpdates ? SAVE_CANCELS_WAITING : undefined}
-          onDiscard={reset}
+          // After a save we couldn't confirm, the old values may not be what's saved: read it again (R8).
+          onDiscard={uncertain && onReload ? onReload : reset}
         />
       )}
     </Form>

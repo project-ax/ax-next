@@ -57,6 +57,7 @@ function EditDefault({ id }: { id: string }) {
       }}
       onSaved={() => exit.done()}
       onCancel={exit.cancel}
+      onReload={() => setTick((n) => n + 1)}
     />
   );
 }
