@@ -13,7 +13,7 @@ import { SETTINGS_TAB_LABELS } from '@/components/admin/AdminSidebar';
 import { goBack, pushPath, readReturnTo, replacePath } from '@/lib/app-history';
 import { leaveThen, releaseAllLeaveGuards } from '@/lib/leave-guard';
 import { focusFirstWhenReady, keyboardIsClaimed } from '@/lib/focus-when-ready';
-import { knownAppPath, parseSettingsRoute } from '@/lib/settings-route';
+import { knownAppPath, parseSettingsRoute, settingsRouteTab } from '@/lib/settings-route';
 import { parseWorkspaceRoute, type WorkspaceRoute } from '@/lib/workspace-route';
 
 export interface EditorPageProps {
@@ -39,8 +39,8 @@ const WORKSPACE_LABELS: Record<WorkspaceRoute['kind'], string> = {
 export function backLabelFor(path: string): string {
   const settings = parseSettingsRoute(path);
   if (settings !== null) {
-    const tab = settings.kind === 'settings' ? settings.tab : 'routines';
-    return SETTINGS_TAB_LABELS[tab];
+    if (settings.kind === 'agent-edit') return 'Edit agent';
+    return SETTINGS_TAB_LABELS[settingsRouteTab(settings)];
   }
   return WORKSPACE_LABELS[parseWorkspaceRoute(path).kind];
 }
