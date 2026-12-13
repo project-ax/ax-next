@@ -335,3 +335,19 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **No test for Discard's focus return** on the task page (`TaskEditorPage.test.tsx`).
 - **The agent-name fallback "This agent"** shows on a reloaded routine editor until the agent store loads (`RoutineEditorPage.tsx`).
 - **Walk findings:** any "lost" or "look-only" findings go here once S6-walk runs.
+
+## S6b-3b follow-ups
+
+- **The app-grant tool checklist lost its list semantics.** The package has no checkbox-list part and `as` and `className` are banned, so screen readers no longer hear "list, N items" there. Add a package checklist (`AppGrantEditor.tsx`).
+- **The agents list captions show no team or model names.** The teams and models reads stay with the editor, so the list stays one round trip. Names that used to appear after a form had been opened once are gone (`AgentsTab`).
+- **The sharing picker's error stays until the next Save.** It used to clear on edit. `FormDialog` owns the error, and a per-caller clear would bring back caller error state (`AudienceDialog.tsx`).
+- **`AudienceDialog`'s `onShare` doc should say** that a resolved call runs `onCancel` unless the caller closed the dialog itself. Its test header is stale too, and focus after a kept-open confirm relies on render order (needs a comment) (`AudienceDialog.tsx`, `AudienceDialog.test.tsx`).
+- **`use-held-through-close.ts` still says `onCloseAutoFocus`** in its doc.
+- **The app-grant tests:** the gone-row test is coupled to `parentElement`, and the double-press test doesn't press Enter (`AppGrantEditor.test.tsx`).
+- **Skill editor tests:** the double-press tests use two clicks, not a submit; raw-mode Discard transitions are untested; the agent Create test doesn't assert the list refreshes. `writeOf` stringifies on every render (`SkillForm`).
+- **`admin/SkillEditor.tsx` is a re-export used only by tests.** Delete it and point the tests at the page.
+- **`RoutedAdminShell`'s `onNavigate` skips `leaveThen` and `pushPath`.** Document it or fix it (`routed-admin-shell.tsx`).
+- **Two agent-editor race tests no longer test races,** and an order-only tool change still shows the save bar. The AdminShell absence test waits a fixed 20 ms.
+- **After a landed agent save with dirty skill attachments, a question follows.** Only the form's own guard is released, so those edits still ask (the price of call 4).
+- **Promote:** the draft is held twice (loader and page), so a retry shows a stale description; there is no late-promote test; `setBusy` runs in a `finally` after `done`; one block is mis-indented; a `getAdminAgent` mock is unexplained (`PromoteSkillPage`).
+- **Walk findings:** any "lost" or "look-only" findings go here once S6-walk runs.

@@ -104,6 +104,16 @@ channel-web edits things eight different ways. A census on main `67dc085bb` (202
    - **S6b-3b:** SkillForm, Promote, AgentForm. AudienceDialog, AppGrantEditor and ShareConfirmDialog go onto
      `FormDialog`: a people picker or a tool checklist counts as one field, so the first two are within rule 4's
      line. ShareConfirmDialog is a confirm with a second action, so it takes `FormDialog` `sm`.
+     - **Built (not merged).** The skill editor, the agent editor and Promote skill are pages under
+       `/workspace/settings`: `skills/new`, `skills/agents/<agentId>/new`, `skills/<skillId>/edit`,
+       `skills/workspace/new` and `…/<skillId>/edit` (admin), `agents/new`, `agents/<agentId>/edit`, and
+       `agents/<agentId>/authored/<skillId>/promote` (admin).
+     - **Calls the plan made:** every 3b editor lives under Settings, even the skill editor opened from agent
+       settings; edit pages save through `SaveBar` and create pages end with `FormActions`; the agent editor
+       keeps its Skills and Authored Skills sections on its page, and attachment edits turn the leave guard on;
+       Promote is its own page; ShareConfirmDialog's "Remove connections first" moves into the body as a
+       secondary `Button`; `SkillsAppStore` remembers its picked agent and tab for the session; Adopt still ends
+       in the editor; a skill edit page says "your agent" when it wasn't opened from one.
    - **S6b-3c:** `LegacyConnectorEditDialog`, `RemoteMcpConnectorForm` and the `ConnectorEditDialog` router.
    - Each editor gets a route, a `back` to where it was opened, and an unsaved-changes guard (it asks before
      leaving with edits).
