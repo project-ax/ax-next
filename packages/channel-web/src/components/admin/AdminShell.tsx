@@ -15,6 +15,7 @@ import { SlackTab } from './SlackTab';
 import { UsageTab } from './UsageTab';
 import { StorageTab } from './StorageTab';
 import { SkillsTab } from '../settings/SkillsTab';
+import { SkillEditorPage } from '../settings/SkillEditorPage';
 import { ConnectorsTab } from '../settings/ConnectorsTab';
 import { SitesTab } from '../settings/SitesTab';
 import { RoutinesTab } from '../routines/RoutinesTab';
@@ -94,6 +95,9 @@ export function AdminShell({
 
   const body = <>
     {tab === 'skills' && <SkillsTab isAdmin={isAdmin} />}
+    {(shown.kind === 'skill-new' || shown.kind === 'skill-edit' || shown.kind === 'workspace-skill-new' || shown.kind === 'workspace-skill-edit') && (
+      <SkillEditorPage key={settingsRoutePath(shown)} route={shown} />
+    )}
     {tab === 'sites' && <SitesTab />}
     {tab === 'connectors' && isAdmin && <ConnectorsTab />}
     {tab === 'providers' && <ProvidersPanel />}

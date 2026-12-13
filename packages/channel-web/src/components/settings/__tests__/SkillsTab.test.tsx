@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { SkillsTab } from '../SkillsTab';
+import { forgetSkillsStoreView } from '../SkillsAppStore';
 import type { ConnectionSkill, CatalogSkillListing } from '@/lib/connections';
 
 // SkillsTab is now thin chrome around SkillsAppStore (the app-store body, with
@@ -33,9 +34,6 @@ vi.mock('@/lib/catalog', () => ({
   listCatalogRequests: vi.fn(),
   decideCatalogRequest: vi.fn(),
 }));
-vi.mock('@/components/admin/SkillEditor', () => ({
-  SkillEditor: () => <div data-testid="skill-editor" />,
-}));
 vi.mock('@/components/admin/BundleReviewDialog', () => ({
   BundleReviewDialog: () => <div data-testid="bundle-review" />,
 }));
@@ -55,6 +53,8 @@ const CATALOG: CatalogSkillListing[] = [
 
 beforeEach(() => {
   vi.resetAllMocks();
+  // The store remembers its tab for the page load: each test starts on Installed.
+  forgetSkillsStoreView();
   vi.mocked(listChatAgents).mockResolvedValue([
     { agentId: 'a1', displayName: 'My Agent', visibility: 'personal' },
   ]);

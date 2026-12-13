@@ -39,12 +39,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Select, Stack, StatusBadge, Tabs, Text, TextField } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { MoreHorizontal, Plus, Search } from 'lucide-react';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { listChatAgents, type ChatAgentSummary } from '@/lib/agents';
 import {
   attachConnectionSkill,
@@ -57,9 +51,6 @@ import {
 import {
   listUserSkills,
   listAuthoredSkills,
-  getUserSkill,
-  createUserSkill,
-  updateUserSkill,
   deleteUserSkill,
   shareUserSkill,
   adoptAuthoredSkill,
@@ -71,41 +62,41 @@ import {
 } from '@/lib/skills';
 import { listAdminAgents, patchAgentSkillAttachments } from '@/lib/admin';
 import type { SkillSummary, AuthoredSkillListing } from '@ax/skills';
-import { SkillForm } from './SkillForm';
 import { useAdminPage } from '@/components/admin/admin-page';
-import { DialogDescription } from '@/components/ui/dialog';
 import { humanizeId } from '@/lib/humanize';
-import type { SkillEditorApi } from '@/components/admin/SkillEditor';
+import { currentPath, pushPath } from '@/lib/app-history';
+import { leaveThen } from '@/lib/leave-guard';
+import { settingsRoutePath, type SettingsRoute } from '@/lib/settings-route';
 import { SkillInstallConsentDialog } from './SkillInstallConsentDialog';
 import { AwaitingReviewSection } from './AwaitingReviewSection';
 
-/** Stable user-route api for the SkillEditor (own private skills). */
-const userSkillsApi: SkillEditorApi = {
-  getSkill: getUserSkill,
-  upsertSkill: createUserSkill,
-  updateSkill: updateUserSkill,
-};
+/**
+ * The agent picked and the tab open, per surface (keyed by the agent-settings agent id, `''` for Settings > Skills),
+ * for this page load. The editor is a page of its own now, so coming back from it mounts the store again; this lands
+ * the person on the same agent and tab. A reload starts fresh, as it always did.
+ */
+const rememberedViews = new Map<string, { agentId: string; tab: string }>();
 
-type EditorTarget =
-  | { mode: 'create-user' }
-  | { mode: 'edit-user'; skillId: string }
-  | { mode: 'create-admin' }
-  | { mode: 'edit-admin'; skillId: string };
+/** Tests only: forget every remembered agent and tab. */
+export function forgetSkillsStoreView(): void {
+  rememberedViews.clear();
+}
+
+/** Open a skill editor page, with this page as where its back link returns. */
+function openEditor(route: SettingsRoute): void {
+  leaveThen(() => pushPath(settingsRoutePath(route), { returnTo: currentPath() }));
+}
 
 export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { isAdmin: boolean; agentId?: string; agentName?: string }) {
-  const [tab, setTab] = useState('installed');
+  const viewKey = fixedAgentId ?? '';
+  // Read once, as the store mounts: what it showed last time on this surface.
+  const [remembered] = useState(() => rememberedViews.get(viewKey));
+  const [tab, setTab] = useState(remembered?.tab ?? 'installed');
   const page = useAdminPage('skills');
   // The page's primary action (or, in an agent's settings, the tabs' action): where focus parks after a removal.
   const createRef = useRef<HTMLButtonElement>(null);
   const currentAgent = useRef(fixedAgentId ?? '');
-  const scopedApi = useMemo<SkillEditorApi>(() => ({
-    ...userSkillsApi,
-    upsertSkill: async (md, opts) => {
-      const out = await createUserSkill(md, opts);
-      if (fixedAgentId) await attachConnectionSkill(fixedAgentId, out.skillId);
-      return out;
-    },
-  }), [fixedAgentId]);
+  const rememberedAgent = useRef(remembered?.agentId ?? '');
   // Agent selector (the app-store is per-agent). `agentsLoaded` distinguishes
   // "still fetching the agent list" from "fetched, and there are none" so a
   // zero-agent account doesn't get stuck on a permanent INSTALLED spinner.
@@ -127,7 +118,6 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   const [search, setSearch] = useState('');
 
   // Dialog / confirmation state.
-  const [editor, setEditor] = useState<EditorTarget | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ skillId: string; scope: 'user' | 'workspace' } | null>(null);
   const [pendingShare, setPendingShare] = useState<string | null>(null);
   const [shareResult, setShareResult] = useState<{ kind: 'submitted' | 'pending'; skillId: string } | null>(null);
@@ -188,8 +178,10 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
         if (isCancelled()) return;
         setAgents(a);
         setAgentsLoaded(true);
-        // Keep a selection already made; a retry after a failed first read has none yet.
-        if (a[0]) setAgentId((prev) => prev || a[0]!.agentId);
+        // Keep a selection already made; a retry after a failed first read has none yet. The agent picked before the
+        // person left for an editor comes back only if it is still in the list.
+        const back = a.find((agent) => agent.agentId === rememberedAgent.current);
+        if (a[0]) setAgentId((prev) => prev || (back ?? a[0]!).agentId);
       })
       .catch((e: unknown) => {
         if (!isCancelled()) {
@@ -219,13 +211,18 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   useEffect(() => {
     currentAgent.current = agentId;
     setInstalled(null);
-    setInstalling(null); setEditor(null);
+    setInstalling(null);
     void refreshInstalled(agentId);
   }, [agentId, refreshInstalled]);
 
   useEffect(() => {
     if (fixedAgentId) setAgentId(fixedAgentId);
   }, [fixedAgentId]);
+
+  // Remember what this surface shows, for the next time it mounts (back from an editor).
+  useEffect(() => {
+    rememberedViews.set(viewKey, { agentId, tab });
+  }, [viewKey, agentId, tab]);
 
   /** Try again for a failed read: re-run every read the tab depends on. */
   const retryReads = (): void => {
@@ -351,7 +348,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
    * editable user-scoped skill, then open the form-first editor on the copy. The
    * server copies manifest + body + extra files and marks the draft adopted (so
    * it drops off the authored list on the next refresh). On success we refresh
-   * and open `edit-user` on the returned skill id; on failure (e.g. the draft is
+   * and open the skill editor page on the returned skill id; on failure (e.g. the draft is
    * no longer adoptable) we surface the error and leave the list as-is.
    */
   async function handleAdopt(a: AuthoredSkillListing): Promise<void> {
@@ -366,7 +363,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
       // list (the draft drops off) and the installed/own surfaces, then open the
       // editor on the adopted copy for further editing.
       await refreshOwn();
-      setEditor({ mode: 'edit-user', skillId: out.skillId });
+      openEditor({ kind: 'skill-edit', skillId: out.skillId });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -394,19 +391,6 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
     }
   }
 
-  function editorApiFor(target: EditorTarget): SkillEditorApi | undefined {
-    // The admin variant uses the SkillEditor's default (admin /admin/skills*)
-    // api; the user variant injects the /settings/skills* api.
-    return target.mode === 'create-user' || target.mode === 'edit-user'
-      ? scopedApi
-      : undefined;
-  }
-
-  async function onEditorSaved(): Promise<void> {
-    setEditor(null);
-    await Promise.all([refreshInstalled(agentId), refreshCatalog(), refreshOwn()]);
-  }
-
   // ---- render -----------------------------------------------------------
 
   const visibleAuthored = authored.filter((a) => !fixedAgentId || a.agentId === fixedAgentId);
@@ -421,7 +405,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
 
   const ownItems = (skillId: string) => (
     <>
-      <MenuItem onSelect={() => setEditor({ mode: 'edit-user', skillId })}>Edit skill</MenuItem>
+      <MenuItem onSelect={() => openEditor({ kind: 'skill-edit', skillId })}>Edit skill</MenuItem>
       <MenuItem onSelect={() => { setShareResult(null); setPendingShare(skillId); }}>Submit to workspace</MenuItem>
       <MenuItem tone="danger" onSelect={() => setPendingDelete({ skillId, scope: 'user' })}>Delete skill</MenuItem>
     </>
@@ -511,7 +495,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                 const adminCanUnset = isAdmin && (s.source === 'default' || s.source === 'agent');
                 const items = <>
                   {isOwn && ownItems(s.skillId)}
-                  {!isOwn && isAdmin && fixedAgentId && <MenuItem onSelect={() => setEditor({ mode: 'edit-admin', skillId: s.skillId })}>Edit workspace skill</MenuItem>}
+                  {!isOwn && isAdmin && fixedAgentId && <MenuItem onSelect={() => openEditor({ kind: 'workspace-skill-edit', skillId: s.skillId })}>Edit workspace skill</MenuItem>}
                   {s.removable ? <MenuItem onSelect={() => void handleRemove(s.skillId)}>Remove from this agent</MenuItem>
                     // A workspace default is on EVERY agent; the only way to uninstall it is to unset the default
                     // (workspace-wide, not just this agent), and the label says so.
@@ -575,7 +559,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
           : 'Not installed · available in your workspace'
       }
       action={isAdmin && (
-        <AxButton size="sm" icon={Plus} onClick={() => setEditor({ mode: 'create-admin' })}>
+        <AxButton size="sm" icon={Plus} onClick={() => openEditor({ kind: 'workspace-skill-new' })}>
           Add to workspace
         </AxButton>
       )}
@@ -653,7 +637,7 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
                         <MenuItem onSelect={() => void handleSetDefault(c.skillId, !c.defaultAttached)}>
                           {c.defaultAttached ? 'Unset workspace default' : 'Set as workspace default'}
                         </MenuItem>
-                        <MenuItem onSelect={() => setEditor({ mode: 'edit-admin', skillId: c.skillId })}>Edit workspace skill</MenuItem>
+                        <MenuItem onSelect={() => openEditor({ kind: 'workspace-skill-edit', skillId: c.skillId })}>Edit workspace skill</MenuItem>
                         <MenuItem tone="danger" onSelect={() => setPendingDelete({ skillId: c.skillId, scope: 'workspace' })}>Remove from workspace</MenuItem>
                       </Menu>
                     )}
@@ -676,7 +660,12 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
   }, [activeTab, tab]);
   // Agent settings mounts only the active panel (lazy); the workspace surface keeps every panel mounted.
   const panelFor = (name: string, panel: ReactNode) => (fixedAgentId && activeTab !== name ? null : panel);
-  const createButton = <AxButton intent="primary" ref={createRef} onClick={() => setEditor({ mode: 'create-user' })}>Create</AxButton>;
+  // From an agent's Skills, the new skill is attached to that agent.
+  const createButton = (
+    <AxButton intent="primary" ref={createRef} onClick={() => openEditor(fixedAgentId ? { kind: 'skill-new', agentId: fixedAgentId } : { kind: 'skill-new' })}>
+      Create
+    </AxButton>
+  );
   const agentPicker = agents.length > 1 ? (
     // Switches which agent's skills the page shows (a view, not an action), so a native select is right.
     <Select
@@ -731,44 +720,6 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
       </Stack>
 
       {/* ---------------------------- dialogs --------------------------- */}
-
-      {editor !== null && (
-        <Dialog open onOpenChange={(o) => { if (!o) setEditor(null); }}>
-          <DialogContent className="settings-dialog max-w-[640px]">
-            <DialogHeader>
-              <DialogTitle>
-                {editor.mode === 'create-user' && 'Create skill'}
-                {editor.mode === 'edit-user' && 'Edit skill'}
-                {editor.mode === 'create-admin' && 'Add a skill to the workspace'}
-                {editor.mode === 'edit-admin' && `Edit workspace skill: ${editor.skillId}`}
-              </DialogTitle>
-              <DialogDescription>Write instructions {agentName ?? 'your agent'} can use again.</DialogDescription>
-            </DialogHeader>
-            {(() => {
-              // Build the optional props as a single object so
-              // exactOptionalPropertyTypes is happy (a `key: undefined` spread
-              // would otherwise violate it). The admin variant omits `api`
-              // entirely → SkillEditor's default admin (/admin/skills*) api.
-              const editorProps: {
-                skillId?: string;
-                api?: SkillEditorApi;
-              } = {};
-              if (editor.mode === 'edit-user' || editor.mode === 'edit-admin') {
-                editorProps.skillId = editor.skillId;
-              }
-              const api = editorApiFor(editor);
-              if (api !== undefined) editorProps.api = api;
-              return (
-                <SkillForm
-                  {...editorProps}
-                  onSaved={() => void onEditorSaved()}
-                  onCancel={() => setEditor(null)}
-                />
-              );
-            })()}
-          </DialogContent>
-        </Dialog>
-      )}
 
       {/* One dialog per opening (a fresh one each time), so a retry never starts from the last one's error or busy state. */}
       {pendingDelete !== null && (

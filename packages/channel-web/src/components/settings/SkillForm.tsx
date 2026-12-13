@@ -1,8 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, ChevronsUpDown, X } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Separator } from '@/components/ui/separator';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Plus, Trash2, X } from 'lucide-react';
 // `@ax/skills/manifest` is a pure-function SKILL.md (de)serializer (yaml + shape
 // validation) exported via a subpath so the heavy bits of @ax/skills (kysely db,
 // http routes, node:crypto via @ax/core) stay out of the browser bundle. The
@@ -17,15 +14,21 @@ import {
 } from '@ax/skills/manifest';
 import { getSkill, upsertSkill, updateSkill } from '@/lib/skills';
 import { listConnectors } from '@/lib/connectors';
+import { useLeaveGuard } from '@/lib/leave-guard';
 import {
   AsyncState,
   Button as AxButton,
   Checkbox,
   Combobox,
+  Disclosure,
+  Divider,
+  Form,
+  FormActions,
   Grid,
   Inline,
   InsetBlock,
   Notice,
+  SaveBar,
   Stack,
   StatusBadge,
   Text,
@@ -161,16 +164,83 @@ export interface SkillFormProps {
   api?: SkillEditorApi;
 }
 
+/**
+ * Everything the editor holds that Discard puts back: the form, the files, default-attached, and the raw buffer with
+ * whether it is the surface in use.
+ */
+interface SkillDraft {
+  form: SkillFormState;
+  files: BundleFile[];
+  defaultAttached: boolean;
+  advanced: boolean;
+  rawText: string;
+}
+
+const EMPTY_DRAFT: SkillDraft = { form: EMPTY_FORM, files: [], defaultAttached: false, advanced: false, rawText: '' };
+
+/** The SKILL.md the editor would send: whichever surface is active. */
+function activeSkillMdOf(draft: Pick<SkillDraft, 'advanced' | 'rawText' | 'form'>): string {
+  return draft.advanced ? draft.rawText : assembleSkillMd(draft.form);
+}
+
+/** The displayed file set, as sent (WYSIWYG): the server replaces the bundle with exactly these. Paths trimmed. */
+function filesPayloadOf(files: BundleFile[]): BundleFile[] {
+  return files.map((f) => ({ path: f.path.trim(), contents: f.contents }));
+}
+
+/**
+ * What Save would write, built by the same functions the save uses. Two drafts that would write the same thing are the
+ * same, so a freshly loaded skill (its snapshot built from what loaded) is never dirty.
+ */
+function writeOf(draft: SkillDraft): string {
+  return JSON.stringify({
+    skillMd: activeSkillMdOf(draft),
+    files: filesPayloadOf(draft.files),
+    defaultAttached: draft.defaultAttached,
+  });
+}
+
+/** Read a stored skill into a draft. */
+function draftFromDetail(detail: SkillDetail): SkillDraft {
+  // The editor OWNS the full file set it displays: on save it round-trips exactly these files (a body-only edit
+  // therefore preserves them rather than wiping the bundle, and a removed file is actually removed).
+  const files = detail.files.map((f) => ({ path: f.path, contents: f.contents }));
+  const parsed = parseSkillManifest(detail.manifestYaml);
+  if (parsed.ok) {
+    return { form: formFromParsed(parsed.value, detail.bodyMd), files, defaultAttached: detail.defaultAttached, advanced: false, rawText: '' };
+  }
+  // The stored manifest doesn't parse (shouldn't happen — the server validated it on write — but be defensive): open
+  // straight into the raw editor so the author can fix it, seeded from the stored bytes.
+  return {
+    form: { ...EMPTY_FORM, body: detail.bodyMd },
+    files,
+    defaultAttached: detail.defaultAttached,
+    advanced: true,
+    rawText:
+      '---\n' +
+      detail.manifestYaml +
+      (detail.manifestYaml.endsWith('\n') ? '' : '\n') +
+      '---\n' +
+      detail.bodyMd,
+  };
+}
+
 export function SkillForm(props: SkillFormProps) {
   // A different skill/mode owns a different draft, including pending requests.
   return <SkillFormBody key={props.skillId ?? 'new'} {...props} />;
 }
 
 function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFormProps) {
+  // What loaded (the empty form on a create page): Discard puts it back, and the draft is dirty when it differs.
+  const [loaded, setLoaded] = useState<SkillDraft>(EMPTY_DRAFT);
   const [form, setForm] = useState<SkillFormState>(EMPTY_FORM);
   const [files, setFiles] = useState<BundleFile[]>([]);
   const [loading, setLoading] = useState<boolean>(skillId !== undefined);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
+  // Set the moment a save starts: a second press (or Enter) before `saving` renders sends nothing.
+  const inFlight = useRef(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [defaultAttached, setDefaultAttached] = useState<boolean>(false);
 
@@ -202,18 +272,24 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
     };
   }, []);
 
+  /** Put a draft on screen: the load, and Discard. */
+  function show(draft: SkillDraft) {
+    setForm(draft.form);
+    setFiles(draft.files);
+    setDefaultAttached(draft.defaultAttached);
+    setAdvanced(draft.advanced);
+    setRawText(draft.rawText);
+  }
+
   useEffect(() => {
-    // Reset loading + serverError on every skillId change so the editor
-    // doesn't show stale content (or a stale error) while the new skill's
-    // fetch is in flight. Without this, an editor that was just open on
-    // skill A can briefly be saved as skill B before A's bytes are replaced.
+    // Reset loading + errors on every (re)load so the editor doesn't show stale
+    // content (or a stale error) while the skill's fetch is in flight.
     setServerError(null);
-    setAdvanced(false);
+    setLoadError(null);
     setLoading(skillId !== undefined);
     if (skillId === undefined) {
-      setForm(EMPTY_FORM);
-      setFiles([]);
-      setDefaultAttached(false);
+      setLoaded(EMPTY_DRAFT);
+      show(EMPTY_DRAFT);
       return;
     }
     let cancelled = false;
@@ -221,31 +297,12 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
       try {
         const detail = await api.getSkill(skillId);
         if (cancelled) return;
-        const parsed = parseSkillManifest(detail.manifestYaml);
-        if (parsed.ok) {
-          setForm(formFromParsed(parsed.value, detail.bodyMd));
-        } else {
-          // The stored manifest doesn't parse (shouldn't happen — the server
-          // validated it on write — but be defensive): open straight into the
-          // raw editor so the author can fix it, seeded from the stored bytes.
-          setForm({ ...EMPTY_FORM, body: detail.bodyMd });
-          setRawText(
-            '---\n' +
-              detail.manifestYaml +
-              (detail.manifestYaml.endsWith('\n') ? '' : '\n') +
-              '---\n' +
-              detail.bodyMd,
-          );
-          setAdvanced(true);
-        }
-        // The editor OWNS the full file set it displays: on save it round-trips
-        // exactly these files (a body-only edit therefore preserves them rather
-        // than wiping the bundle, and a removed file is actually removed).
-        setFiles(detail.files.map((f) => ({ path: f.path, contents: f.contents })));
-        setDefaultAttached(detail.defaultAttached);
+        const draft = draftFromDetail(detail);
+        setLoaded(draft);
+        show(draft);
       } catch (err) {
         if (cancelled) return;
-        setServerError(err instanceof Error ? err.message : String(err));
+        setLoadError(err instanceof Error ? err.message : String(err));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -254,16 +311,21 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
       cancelled = true;
     };
     // `api` is an object reference and is correctly listed as a dep below;
-    // callers are expected to pass a stable (module-level) constant so this
-    // effect doesn't re-run every render (the admin default and the user
-    // panel's `userSkillsApi` are both module-level constants).
-  }, [skillId, api]);
+    // callers are expected to pass a stable value so this effect doesn't re-run
+    // every render (the admin default is a module-level constant, and the
+    // editor page memoizes the user api).
+  }, [skillId, api, loadAttempt]);
 
   // ── Live parse of whatever surface is active ─────────────────────────────
   // In form mode we assemble + parse the form; in raw mode we split + parse the
   // raw text. The parser is the single authority for both, so the validity gate
   // (and the Save payload) are computed the same way.
-  const activeSkillMd = advanced ? rawText : assembleSkillMd(form);
+  const draft: SkillDraft = { form, files, defaultAttached, advanced, rawText };
+  const activeSkillMd = activeSkillMdOf(draft);
+  const loadedWrite = useMemo(() => writeOf(loaded), [loaded]);
+  const dirty = writeOf(draft) !== loadedWrite;
+  // Leaving with edits, or while a save is in flight, asks first.
+  useLeaveGuard(dirty || saving);
 
   const parsedResult = useMemo(() => {
     const split = splitSkillMd(activeSkillMd);
@@ -344,15 +406,24 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
     else exitAdvanced();
   }
 
+  // (TASK-343 / audit D8) The parser's `code` was prefixed onto every live
+  // error, so a simple typo read "invalid-frontmatter: ...". The code is for us;
+  // the message is already the part a person can act on.
+  const liveError = !parsedResult.ok ? parsedResult.message : null;
+
+  const saveBlocked =
+    liveError !== null ||
+    filesInvalid ||
+    !(advanced ? splitSkillMd(rawText)?.bodyMd.trim() : form.body.trim()) ||
+    (skillId !== undefined && (!parsedResult.ok || parsedResult.value.id !== skillId));
+
   async function handleSave() {
+    // Enter in a field submits too, so the gate is checked here as well as on the button.
+    if (inFlight.current || saveBlocked) return;
+    inFlight.current = true;
     setSaving(true);
     setServerError(null);
-    // Always send the displayed file set (WYSIWYG): the server replaces the
-    // bundle with exactly these files. Trim paths to match what the user sees.
-    const filesPayload: BundleFile[] = files.map((f) => ({
-      path: f.path.trim(),
-      contents: f.contents,
-    }));
+    const filesPayload = filesPayloadOf(files);
     // Save from whichever surface is active. Both flow through the same parser
     // on the server, which re-validates the manifest + the bundle.
     const skillMd = activeSkillMd;
@@ -369,6 +440,7 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
     } catch (err) {
       setServerError(err instanceof Error ? err.message : String(err));
     } finally {
+      inFlight.current = false;
       setSaving(false);
     }
   }
@@ -377,15 +449,17 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
     return <AsyncState status="loading" skeleton="lines" loadingLabel="Loading skill" />;
   }
 
-  // (TASK-343 / audit D8) The parser's `code` was prefixed onto every live
-  // error, so a simple typo read "invalid-frontmatter: ...". The code is for us;
-  // the message is already the part a person can act on.
-  const liveError = !parsedResult.ok ? parsedResult.message : null;
-
-  const saveLabel = skillId === undefined ? 'Create skill' : 'Save changes';
+  // A skill that didn't load has no form: saving over it would write a blank skill.
+  if (loadError !== null) {
+    return (
+      <Notice tone="danger" action={{ label: 'Try again', onClick: () => setLoadAttempt((n) => n + 1) }}>
+        {loadError}
+      </Notice>
+    );
+  }
 
   return (
-    <div className="flex min-h-0 flex-col gap-5">
+    <Form onSubmit={() => void handleSave()}>
       {advanced ? (
         <RawEditor
           value={rawText}
@@ -404,112 +478,98 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
         />
       )}
 
-      <Collapsible open={optionsOpen} onOpenChange={setOptionsOpen}>
-        <CollapsibleTrigger asChild>
-          <Button type="button" variant="ghost" className="w-full justify-between px-0">Advanced <ChevronsUpDown data-icon="inline-end" /></Button>
-        </CollapsibleTrigger>
-        <CollapsibleContent className="flex flex-col gap-4 pt-3">
-      {/* Advanced toggle — demotes the raw SKILL.md editor to an opt-in escape
-          hatch (TASK-133). Form is the default surface. */}
-      <Checkbox
-        id="advanced-raw"
-        label="Advanced — edit raw SKILL.md"
-        description="Edit the underlying file directly. Changes stay in sync with the form."
-        checked={advanced}
-        onChange={toggleAdvanced}
-      />
+      <Disclosure summary="Advanced" open={optionsOpen} onOpenChange={setOptionsOpen}>
+        <Stack gap="md">
+          {/* Advanced toggle — demotes the raw SKILL.md editor to an opt-in escape
+              hatch (TASK-133). Form is the default surface. */}
+          <Checkbox
+            id="advanced-raw"
+            label="Advanced — edit raw SKILL.md"
+            description="Edit the underlying file directly. Changes stay in sync with the form."
+            checked={advanced}
+            onChange={toggleAdvanced}
+          />
 
-      <Checkbox
-        id="default-attached"
-        label="Available to all my agents by default"
-        description="Adds this skill to every agent at session start, without per-agent setup."
-        checked={defaultAttached}
-        disabled={!canBeDefault}
-        onChange={setDefaultAttached}
-      />
+          <Checkbox
+            id="default-attached"
+            label="Available to all my agents by default"
+            description="Adds this skill to every agent at session start, without per-agent setup."
+            checked={defaultAttached}
+            disabled={!canBeDefault}
+            onChange={setDefaultAttached}
+          />
 
-      <Separator />
+          <Divider />
 
-      {/* Additional files — the extra (non-SKILL.md) files shipped alongside the
-          manifest. Contents render in text-only controls (Input/Textarea);
-          never via dangerouslySetInnerHTML. */}
-      <Stack gap="sm">
-        <Inline gap="none" justify="between">
-          <Stack gap="xs">
-            <Text role="body-strong">Additional files</Text>
-            <Text role="meta">
-              Extra files packaged with this skill (scripts, references). The
-              skill instructions are authored above. Up to 16 files, 512 KiB total.
-            </Text>
+          {/* Additional files — the extra (non-SKILL.md) files shipped alongside the
+              manifest. Contents render in text-only controls (Input/Textarea);
+              never via dangerouslySetInnerHTML. */}
+          <Stack gap="sm">
+            <Inline gap="none" justify="between">
+              <Stack gap="xs">
+                <Text role="body-strong">Additional files</Text>
+                <Text role="meta">
+                  Extra files packaged with this skill (scripts, references). The
+                  skill instructions are authored above. Up to 16 files, 512 KiB total.
+                </Text>
+              </Stack>
+              <AxButton size="sm" icon={Plus} onClick={addFile} disabled={files.length >= 16}>
+                Add file
+              </AxButton>
+            </Inline>
+
+            {files.length === 0 ? (
+              <Text role="meta">No extra files. This is a single-file (SKILL.md-only) skill.</Text>
+            ) : (
+              <Stack gap="md">
+                {files.map((f, idx) => {
+                  const hint = fileHints[idx];
+                  return (
+                    <InsetBlock key={idx}>
+                      <Stack gap="sm">
+                        <TextField
+                          label={`Bundle file path ${idx + 1}`}
+                          hideLabel
+                          code
+                          placeholder="scripts/run.py"
+                          value={f.path}
+                          error={hint ?? undefined}
+                          onChange={(v) => setFilePath(idx, v)}
+                          action={{
+                            label: `Remove bundle file ${f.path || idx + 1}`,
+                            icon: Trash2,
+                            onClick: () => removeFile(idx),
+                          }}
+                        />
+                        <TextArea
+                          label={`Bundle file contents ${idx + 1}`}
+                          hideLabel
+                          code
+                          rows={5}
+                          placeholder="File contents…"
+                          value={f.contents}
+                          onChange={(v) => setFileContents(idx, v)}
+                        />
+                      </Stack>
+                    </InsetBlock>
+                  );
+                })}
+              </Stack>
+            )}
           </Stack>
-          <AxButton size="sm" icon={Plus} onClick={addFile} disabled={files.length >= 16}>
-            Add file
-          </AxButton>
-        </Inline>
-
-        {files.length === 0 ? (
-          <p className="text-xs text-muted-foreground italic">
-            No extra files. This is a single-file (SKILL.md-only) skill.
-          </p>
-        ) : (
-          <Stack gap="md">
-            {files.map((f, idx) => {
-              const hint = fileHints[idx];
-              return (
-                <InsetBlock key={idx}>
-<Stack gap="sm">
-                  <TextField
-                    label={`Bundle file path ${idx + 1}`}
-                    hideLabel
-                    code
-                    placeholder="scripts/run.py"
-                    value={f.path}
-                    error={hint ?? undefined}
-                    onChange={(v) => setFilePath(idx, v)}
-                    action={{
-                      label: `Remove bundle file ${f.path || idx + 1}`,
-                      icon: Trash2,
-                      onClick: () => removeFile(idx),
-                    }}
-                  />
-                  <TextArea
-                    label={`Bundle file contents ${idx + 1}`}
-                    hideLabel
-                    code
-                    rows={5}
-                    placeholder="File contents…"
-                    value={f.contents}
-                    onChange={(v) => setFileContents(idx, v)}
-                  />
-                </Stack>
-</InsetBlock>
-              );
-            })}
-          </Stack>
-        )}
-      </Stack>
-
-        </CollapsibleContent>
-      </Collapsible>
+        </Stack>
+      </Disclosure>
 
       {serverError && (
         <Notice tone="danger">{serverError}</Notice>
       )}
 
-      <div className="flex justify-end gap-2 border-t border-border bg-background pt-4">
-        <AxButton onClick={onCancel} disabled={saving}>
-          Cancel
-        </AxButton>
-        <AxButton
-          intent="primary"
-          busy={saving}
-          onClick={() => void handleSave()}
-          disabled={liveError !== null || filesInvalid || !(advanced ? splitSkillMd(rawText)?.bodyMd.trim() : form.body.trim()) || (skillId !== undefined && (!parsedResult.ok || parsedResult.value.id !== skillId))}
-        >
-          {saveLabel}
-        </AxButton>
-      </div>
-    </div>
+      {skillId === undefined ? (
+        <FormActions submitLabel="Create skill" busy={saving} disabled={saveBlocked} onCancel={onCancel} />
+      ) : (
+        <SaveBar dirty={dirty} busy={saving} disabled={saveBlocked} onDiscard={() => show(loaded)} />
+      )}
+    </Form>
   );
 }
 

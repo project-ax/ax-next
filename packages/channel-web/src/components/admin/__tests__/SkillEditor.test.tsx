@@ -289,11 +289,14 @@ describe('SkillEditor (form-first)', () => {
       expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('github-api');
     });
 
+    // Loaded as it is stored (connectors, the unknown key): nothing to save yet.
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+
     // Edit a form field, then save. The unknown key must survive.
     fireEvent.change(screen.getByLabelText('Description'), {
       target: { value: 'Updated description.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(mockUpdateSkill).toHaveBeenCalled());
     const [, skillMd] = mockUpdateSkill.mock.calls[0]!;
@@ -337,6 +340,7 @@ describe('SkillEditor (form-first)', () => {
     await openOptions();
     const checkbox = await screen.findByLabelText(/Available to all my agents by default/i);
     await waitFor(() => expect(checkbox).toBeChecked());
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
   });
 
   // ── Additional files (preserved behaviour) ───────────────────────────────
@@ -360,6 +364,8 @@ describe('SkillEditor (form-first)', () => {
     expect((screen.getByLabelText('Bundle file path 2') as HTMLInputElement).value).toBe(
       'reference.md',
     );
+    // Loaded files are what's saved: nothing to save yet.
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
   });
 
   it('adds an additional file and forwards it through upsertSkill', async () => {
@@ -397,10 +403,12 @@ describe('SkillEditor (form-first)', () => {
 
     await openOptions();
     await screen.findByLabelText('Bundle file path 1');
+    // A body-only edit: the files aren't touched, and still go with the save.
+    fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: '# GitHub API\n\nNew usage.\n' } });
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Save changes' }).hasAttribute('disabled')).toBe(false),
+      expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(mockUpdateSkill).toHaveBeenCalled());
     const [, , opts] = mockUpdateSkill.mock.calls[0]!;
@@ -455,9 +463,9 @@ describe('SkillEditor (form-first)', () => {
     await openOptions();
     fireEvent.click(await screen.findByLabelText(/remove bundle file a\.md/i));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Save changes' }).hasAttribute('disabled')).toBe(false),
+      expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(mockUpdateSkill).toHaveBeenCalled());
     const [, , opts] = mockUpdateSkill.mock.calls[0]!;
@@ -513,7 +521,7 @@ describe('SkillEditor (form-first)', () => {
     fireEvent.click(screen.getByLabelText(/Advanced — edit raw/i));
     const raw = screen.getByLabelText('Raw SKILL.md') as HTMLTextAreaElement;
     fireEvent.change(raw, { target: { value: raw.value.replace('name: github-api', 'name: other-name') } });
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(mockUpdateSkill).not.toHaveBeenCalled();
   });
 
