@@ -46,7 +46,6 @@ interface Props {
   agentChoices?: TaskAgentChoice | undefined;
   onSaved: (routine: RoutineView) => void;
   onCancel: () => void;
-  onPendingChange?: ((pending: boolean) => void) | undefined;
 }
 interface DefaultProps {
   initial?: RoutineDefinition | RoutineUpsertDefaultInput;
@@ -113,7 +112,6 @@ export function RoutineEditor(props: Props) {
     onCancel: props.onCancel,
     onSaved: (result: unknown) => props.onSaved(result as RoutineView),
     onReload: () => setGeneration((v) => v + 1),
-    onPendingChange: props.onPendingChange,
     save: async (definition: RoutineDefinition, requestId: string) =>
       loaded
         ? routineApi.update({
@@ -162,7 +160,6 @@ function RoutineForm({
   onSaved,
   onCancel,
   onReload,
-  onPendingChange,
 }: {
   initial: RoutineDefinition;
   agentId?: string | undefined;
@@ -175,7 +172,6 @@ function RoutineForm({
   onSaved: (result: unknown) => void;
   onCancel: () => void;
   onReload?: () => void;
-  onPendingChange?: ((pending: boolean) => void) | undefined;
 }) {
   const id = useId();
   const [optional, setOptional] = useState(false);
@@ -183,7 +179,7 @@ function RoutineForm({
     form, eventsDraft, draftDefinition, validation, dirty, disabled, error, invalidField,
     conflict, busy, uncertain, addressBusy, setAddressBusy, update, editEvents,
     toggleSchedule, toggleWebhook, submit, reset, cancelsWaitingUpdates,
-  } = useRoutineDraft({ initial, mode, canEdit, save, onSaved, onPendingChange });
+  } = useRoutineDraft({ initial, mode, canEdit, save, onSaved });
   // Leaving with edits, or while a save is in flight or unconfirmed, asks first.
   useLeaveGuard(dirty || busy || uncertain || addressBusy);
   // A saved routine saves through the save bar, whose warning says what Save cancels; the other footers keep the notice.

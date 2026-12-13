@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   REPEAT_CONFIGURATION_FIELDS,
   RoutineDefinitionSchema,
@@ -49,14 +49,12 @@ export function useRoutineDraft({
   canEdit,
   save,
   onSaved,
-  onPendingChange,
 }: {
   initial: RoutineDefinition;
   mode: 'create' | 'edit';
   canEdit: boolean;
   save: (definition: RoutineDefinition, requestId: string) => Promise<unknown>;
   onSaved: (result: unknown) => void;
-  onPendingChange?: ((pending: boolean) => void) | undefined;
 }) {
   const [form, setForm] = useState(initial);
   const [eventsDraft, setEventsDraft] = useState(
@@ -122,9 +120,6 @@ export function useRoutineDraft({
   const cancelsWaitingUpdates = mode === 'edit' && initial.kind === 'repeat' && initial.webhook !== null
     && REPEAT_CONFIGURATION_FIELDS.some(field => field in sending);
   const disabled = busy || uncertain || addressBusy || !canEdit;
-  useEffect(() => {
-    onPendingChange?.(busy || uncertain || addressBusy);
-  }, [busy, uncertain, addressBusy, onPendingChange]);
   function clearErrors() {
     setError(null);
     setErrorCode(null);

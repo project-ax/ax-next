@@ -141,7 +141,6 @@ export function TaskForm({
   onSaved,
   onCancel,
   onReload,
-  onPendingChange,
 }: {
   initial: RoutineDefinition;
   agentId: string;
@@ -155,14 +154,13 @@ export function TaskForm({
   /** A new task's Cancel: leaves the page (through the leave guard). */
   onCancel: () => void;
   onReload?: () => void;
-  onPendingChange?: ((pending: boolean) => void) | undefined;
 }) {
   const id = useId();
   const {
     form, eventsDraft, draftDefinition, validation, dirty, disabled, error, errorCode, invalidField,
     conflict, busy, uncertain, addressBusy, setAddressBusy, update, editEvents,
     toggleSchedule, toggleWebhook, changeKind, submit, reset, cancelsWaitingUpdates,
-  } = useRoutineDraft({ initial, mode, canEdit, save, onSaved, onPendingChange });
+  } = useRoutineDraft({ initial, mode, canEdit, save, onSaved });
   // Edits, a save in flight, or one whose result we couldn't confirm: leaving asks first.
   useLeaveGuard(dirty || busy || uncertain || addressBusy);
   const [attempted, setAttempted] = useState(false);
