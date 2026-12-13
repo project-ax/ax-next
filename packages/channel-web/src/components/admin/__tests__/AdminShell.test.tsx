@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render as renderComponent, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { RoutedAdminShell as AdminShell } from './routed-admin-shell';
+import { AdminShell as ControlledShell } from '../AdminShell';
 import type { AdminTabId } from '../AdminSidebar';
 import { UserProvider } from '../../../lib/user-context';
 import type { AuthUser } from '../../../lib/auth';
@@ -279,6 +280,19 @@ describe('AdminShell — initialTab (TASK-627)', () => {
     );
     expect(active('AI model keys')).toBe(true);
     expect(active('Skills')).toBe(false);
+  });
+
+  it('on an editor path the owning nav item is current and its tab\'s body is not drawn', async () => {
+    render(
+      <UserProvider value={fakeUser}>
+        <ControlledShell isAdmin onClose={vi.fn()} route={{ kind: 'agent-edit', agentId: 'a1' }} onNavigate={vi.fn()} />
+      </UserProvider>,
+    );
+    expect(active('Agents')).toBe(true);
+    expect(active('Skills')).toBe(false);
+    // The editor page is drawn instead (its title says so while the agent loads, or if it can't), and the list isn't.
+    expect(await screen.findByRole('heading', { level: 1, name: /^Edit / })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New agent' })).toBeNull();
   });
 
   it('opens on Usage and limits when asked, for an admin', async () => {

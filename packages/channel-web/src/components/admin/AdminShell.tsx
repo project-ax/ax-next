@@ -2,19 +2,22 @@ import { AppShell } from '@project-ax/ui';
 import { useIsCompact } from '@/lib/use-compact';
 import { ModelsTab } from './ModelsTab';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { allowedSettingsRoute, settingsRoutePath, type SettingsRoute } from '@/lib/settings-route';
+import { allowedSettingsRoute, settingsRoutePath, settingsRouteTab, type SettingsRoute } from '@/lib/settings-route';
 import { AdminSidebar, type AdminTabId } from './AdminSidebar';
 import { AdminFrameContext, type AdminFrame } from './admin-page';
 import { ProvidersPanel } from './ProvidersPanel';
 import { ModelConfigTab } from './ModelConfigTab';
 import { AuthProvidersTab } from './AuthProvidersTab';
 import { AgentForm } from './AgentForm';
+import { AgentEditorPage } from './AgentEditorPage';
+import { PromoteSkillPage } from './PromoteSkillPage';
 import { TeamList } from './TeamList';
 import { BrandingTab } from './BrandingTab';
 import { SlackTab } from './SlackTab';
 import { UsageTab } from './UsageTab';
 import { StorageTab } from './StorageTab';
 import { SkillsTab } from '../settings/SkillsTab';
+import { SkillEditorPage } from '../settings/SkillEditorPage';
 import { ConnectorsTab } from '../settings/ConnectorsTab';
 import { SitesTab } from '../settings/SitesTab';
 import { RoutinesTab } from '../routines/RoutinesTab';
@@ -58,8 +61,9 @@ export function AdminShell({
   backLabel = 'chat',
 }: AdminShellProps) {
   const shown = allowedSettingsRoute(route, isAdmin);
-  // The editor pages belong to Routines: its nav item stays current while one is open.
-  const activeTab: AdminTabId = shown.kind === 'settings' ? shown.tab : 'routines';
+  // An editor page belongs to a tab: its nav item stays current while one is open, but the tab's own body is not drawn.
+  const activeTab: AdminTabId = settingsRouteTab(shown);
+  const tab: AdminTabId | null = shown.kind === 'settings' ? shown.tab : null;
   const compact = useIsCompact();
   const [navOpen, setNavOpen] = useState(false);
 
@@ -92,28 +96,35 @@ export function AdminShell({
   );
 
   const body = <>
-    {activeTab === 'skills' && <SkillsTab isAdmin={isAdmin} />}
-    {activeTab === 'sites' && <SitesTab />}
-    {activeTab === 'connectors' && isAdmin && <ConnectorsTab />}
-    {activeTab === 'providers' && <ProvidersPanel />}
-    {activeTab === 'model-config' && <ModelConfigTab />}
-    {activeTab === 'models' && <ModelsTab onOpenKeys={() => onNavigate({ kind: 'settings', tab: 'providers' })} />}
-    {activeTab === 'auth-providers' && <AuthProvidersTab />}
-    {activeTab === 'agents' && <AgentForm isAdmin={isAdmin} />}
+    {tab === 'skills' && <SkillsTab isAdmin={isAdmin} />}
+    {(shown.kind === 'skill-new' || shown.kind === 'skill-edit' || shown.kind === 'workspace-skill-new' || shown.kind === 'workspace-skill-edit') && (
+      <SkillEditorPage key={settingsRoutePath(shown)} route={shown} />
+    )}
+    {tab === 'sites' && <SitesTab />}
+    {tab === 'connectors' && isAdmin && <ConnectorsTab />}
+    {tab === 'providers' && <ProvidersPanel />}
+    {tab === 'model-config' && <ModelConfigTab />}
+    {tab === 'models' && <ModelsTab onOpenKeys={() => onNavigate({ kind: 'settings', tab: 'providers' })} />}
+    {tab === 'auth-providers' && <AuthProvidersTab />}
+    {tab === 'agents' && <AgentForm />}
+    {(shown.kind === 'agent-new' || shown.kind === 'agent-edit') && (
+      <AgentEditorPage key={settingsRoutePath(shown)} route={shown} isAdmin={isAdmin} />
+    )}
+    {shown.kind === 'skill-promote' && <PromoteSkillPage key={settingsRoutePath(shown)} route={shown} />}
     {(shown.kind === 'routine-new' || shown.kind === 'routine-edit') && <RoutineEditorPage key={settingsRoutePath(shown)} route={shown} />}
     {(shown.kind === 'default-routine-new' || shown.kind === 'default-routine-edit') && <DefaultRoutineEditorPage key={settingsRoutePath(shown)} route={shown} />}
-    {activeTab === 'routines' && shown.kind !== 'routine-new' && shown.kind !== 'routine-edit' && shown.kind !== 'default-routine-new' && shown.kind !== 'default-routine-edit' && (
+    {tab === 'routines' && (
       <RoutinesTab
         isAdmin={isAdmin}
         category={shown.kind === 'settings' ? shown.category ?? 'scheduled' : 'scheduled'}
         onCategory={(category) => onNavigate({ kind: 'settings', tab: 'routines', category })}
       />
     )}
-    {activeTab === 'teams' && <TeamList />}
-    {activeTab === 'slack' && isAdmin && <SlackTab />}
-    {activeTab === 'branding' && <BrandingTab />}
-    {activeTab === 'usage' && <UsageTab />}
-    {activeTab === 'storage' && <StorageTab isAdmin={isAdmin} />}
+    {tab === 'teams' && <TeamList />}
+    {tab === 'slack' && isAdmin && <SlackTab />}
+    {tab === 'branding' && <BrandingTab />}
+    {tab === 'usage' && <UsageTab />}
+    {tab === 'storage' && <StorageTab isAdmin={isAdmin} />}
   </>;
 
   return (

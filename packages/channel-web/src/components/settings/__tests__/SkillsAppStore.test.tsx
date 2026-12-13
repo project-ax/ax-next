@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { SkillsAppStore } from '../SkillsAppStore';
+import { SkillsAppStore, forgetSkillsStoreView } from '../SkillsAppStore';
+import { readReturnTo } from '@/lib/app-history';
+import { knownAppPath } from '@/lib/settings-route';
 import { AgentSettings } from '@/components/workspace/AgentSettings';
 import { humanizeId } from '@/lib/humanize';
 import type { ConnectionSkill, CatalogSkillListing } from '@/lib/connections';
@@ -38,9 +40,6 @@ vi.mock('@/lib/catalog', () => ({
 vi.mock('@/lib/admin', () => ({
   listAdminAgents: vi.fn(),
   patchAgentSkillAttachments: vi.fn(),
-}));
-vi.mock('@/components/settings/SkillForm', () => ({
-  SkillForm: () => <div data-testid="skill-editor" />,
 }));
 vi.mock('@/components/admin/BundleReviewDialog', () => ({
   BundleReviewDialog: () => <div data-testid="bundle-review" />,
@@ -82,8 +81,13 @@ const CATALOG: CatalogSkillListing[] = [
   { skillId: 'pdf-tools', description: 'Work with PDFs.', defaultAttached: false, connectors: ['pdf'] },
 ];
 
+const SKILLS = '/workspace/settings/skills';
+
 beforeEach(() => {
   vi.resetAllMocks();
+  // The store remembers its agent and tab for the page load; each test starts fresh, on Settings > Skills.
+  forgetSkillsStoreView();
+  window.history.replaceState(null, '', SKILLS);
   authoredTitle = 'An agent-authored draft.';
   mockListAgents.mockResolvedValue([
     { agentId: 'a1', displayName: 'My Agent', visibility: 'personal' },
@@ -433,8 +437,9 @@ describe('SkillsAppStore', () => {
     await waitFor(() =>
       expect(mockAdoptAuthored).toHaveBeenCalledWith('a1', 'drafted'),
     );
-    // The form-first editor (TASK-133, mocked here) opens on the adopted copy.
-    expect(await screen.findByTestId('skill-editor')).toBeInTheDocument();
+    // The editor page opens on the adopted copy, with Skills as where its back link returns.
+    await waitFor(() => expect(window.location.pathname).toBe(`${SKILLS}/drafted/edit`));
+    expect(readReturnTo(knownAppPath)).toBe(SKILLS);
   });
 
   it('while a draft is being adopted its trigger is busy and keeps its name, and every other draft\'s actions are off', async () => {
@@ -504,7 +509,7 @@ describe('SkillsAppStore', () => {
     await pickSkillAction('authored-drafted', 'Edit');
 
     expect(await screen.findByText(/not-adoptable/i)).toBeInTheDocument();
-    expect(screen.queryByTestId('skill-editor')).toBeNull();
+    expect(window.location.pathname).toBe(SKILLS);
   });
 
   // -------------------------------------------------------------------------
@@ -809,11 +814,9 @@ describe('SkillsAppStore', () => {
     await pickSkillAction('authored-drafted', 'Edit');
     await waitFor(() => expect(mockAdoptAuthored).toHaveBeenCalledWith('a1', 'drafted'));
 
-    // Editor opens on the adopted copy. Simulate the editor saving (onSaved fires).
-    // The mocked SkillEditor renders a div; we find it and simulate close via the
-    // onSaved prop — but since we mock the editor, onEditorSaved is not triggered
-    // automatically. Instead, verify that the adopted skill is visible in Installed
-    // (the own-not-installed path) which is what the bug fix ensures.
+    // The editor page opens on the adopted copy (its save is SkillEditorPage's to test). Verify
+    // that the adopted skill is visible in Installed (the own-not-installed path), which is
+    // what the bug fix ensures.
     expect(await findRow('installed-drafted')).toBeInTheDocument();
     // The authored shelf no longer shows the draft (it was adopted).
     expect(queryRow('authored-drafted')).toBeNull();
@@ -1048,7 +1051,7 @@ describe('SkillsAppStore', () => {
     expect(screen.getByRole('tab', { name: 'Installed' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Actions for my-helper' }), { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit skill' }));
-    expect(await screen.findByTestId('skill-editor')).toBeTruthy();
+    await waitFor(() => expect(window.location.pathname).toBe(`${SKILLS}/my-helper/edit`));
   });
   it('a row the person cannot change says why in its menu, and offers no action', async () => {
     mockGetConnections.mockResolvedValue({
@@ -1141,5 +1144,71 @@ describe('SkillsAppStore', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     expect(mockGetConnections).toHaveBeenCalledTimes(2);
     expect(mockListCatalog).toHaveBeenCalledTimes(2);
+  });
+
+  it('Create opens the editor for a skill attached to this agent', async () => {
+    mockListAgents.mockResolvedValue([]);
+    window.history.replaceState(null, '', '/workspace/agents/a1/settings/skills');
+    render(<SkillsAppStore isAdmin={false} agentId="a1" agentName="Alpha" />);
+    await screen.findByText('My helper');
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(window.location.pathname).toBe(`${SKILLS}/agents/a1/new`);
+    expect(readReturnTo(knownAppPath)).toBe('/workspace/agents/a1/settings/skills');
+  });
+
+  it('an admin\'s "Edit workspace skill" opens the workspace skill editor', async () => {
+    mockListAgents.mockResolvedValue([]);
+    render(<SkillsAppStore isAdmin={true} agentId="a1" agentName="Alpha" />);
+    fireEvent.pointerDown(await screen.findByRole('button', { name: 'Actions for web-search' }), MENU);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit workspace skill' }));
+    await waitFor(() => expect(window.location.pathname).toBe(`${SKILLS}/workspace/web-search/edit`));
+  });
+
+  it('remembers its tab for this agent when it mounts again', async () => {
+    mockListAgents.mockResolvedValue([]);
+    const { unmount } = render(<SkillsAppStore isAdmin={false} agentId="a1" />);
+    await screen.findByText('My helper');
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Browse' }), { button: 0, ctrlKey: false });
+    unmount();
+    const again = render(<SkillsAppStore isAdmin={false} agentId="a1" />);
+    expect(await screen.findByRole('tab', { name: 'Browse' })).toHaveAttribute('aria-selected', 'true');
+    again.unmount();
+    // Another agent's settings has its own.
+    render(<SkillsAppStore isAdmin={false} agentId="a2" />);
+    expect(await screen.findByRole('tab', { name: 'Installed' })).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+describe('the global page\'s editors', () => {
+  it('Create and "Add to workspace" open their pages, with Skills to come back to', async () => {
+    render(<SkillsAppStore isAdmin={true} />);
+    await findRow('catalog-pdf-tools');
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(window.location.pathname).toBe(`${SKILLS}/new`);
+    expect(readReturnTo(knownAppPath)).toBe(SKILLS);
+    window.history.replaceState(null, '', SKILLS);
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Browse' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to workspace' }));
+    expect(window.location.pathname).toBe(`${SKILLS}/workspace/new`);
+    window.history.replaceState(null, '', SKILLS);
+    await pickSkillAction('catalog-pdf-tools', 'Edit workspace skill');
+    await waitFor(() => expect(window.location.pathname).toBe(`${SKILLS}/workspace/pdf-tools/edit`));
+  });
+
+  it('a remembered agent that is gone falls back to the first', async () => {
+    mockListAgents.mockResolvedValue([
+      { agentId: 'a1', displayName: 'My Agent', visibility: 'personal' },
+      { agentId: 'a2', displayName: 'Other', visibility: 'personal' },
+    ]);
+    const { unmount } = render(<SkillsAppStore isAdmin={false} />);
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Agent' }), { target: { value: 'a2' } });
+    await waitFor(() => expect(mockGetConnections).toHaveBeenCalledWith('a2'));
+    unmount();
+    mockListAgents.mockResolvedValue([
+      { agentId: 'a1', displayName: 'My Agent', visibility: 'personal' },
+      { agentId: 'a3', displayName: 'Third', visibility: 'personal' },
+    ]);
+    render(<SkillsAppStore isAdmin={false} />);
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('a1'));
   });
 });

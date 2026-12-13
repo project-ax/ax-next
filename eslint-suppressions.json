@@ -73,11 +73,8 @@
     }
   },
   "packages/channel-web/src/components/admin/AuthoredSkillsSection.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 1
     }
   },
   "packages/channel-web/src/components/admin/BrandingTab.tsx": {
@@ -315,16 +312,13 @@
   },
   "packages/channel-web/src/components/settings/SkillForm.tsx": {
     "ax-ui/no-classname": {
-      "count": 7
+      "count": 4
     },
     "ax-ui/no-raw-elements": {
-      "count": 9
+      "count": 6
     }
   },
   "packages/channel-web/src/components/settings/SkillsAppStore.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
     "ax-ui/no-classname": {
       "count": 2
     }
@@ -457,17 +451,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 4
-    }
-  },
-  "packages/channel-web/src/components/workspace/AppGrantEditor.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
-    "ax-ui/no-classname": {
-      "count": 4
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 5
     }
   },
   "packages/channel-web/src/components/workspace/ArtifactPreview.tsx": {

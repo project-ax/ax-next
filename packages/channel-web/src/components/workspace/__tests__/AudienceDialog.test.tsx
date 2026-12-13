@@ -4,9 +4,19 @@
  * is switched off. Save decides "is this widening?" against the audience as
  * saved NOW, not as the section last read it: another owner may have narrowed
  * it in another tab.
+ *
+ * The "on FormDialog (S6b-3b)" block covers the picker and its share confirm
+ * on the package FormDialog: Save off with no change, a narrowing saving at
+ * once, a widening opening the confirm (whose Cancel keeps the draft), one write
+ * for two presses, a failed Share staying open with its error, focus on
+ * "Change" after a Share that lands, and "Remove connections first".
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { useState } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Button } from '@project-ax/ui';
 import type { SharingView } from '@ax/agents';
 import { getAdminAgent, listAdminAgents, type AdminAgent } from '@/lib/admin';
 import { HttpError } from '@/lib/http';
@@ -145,33 +155,33 @@ describe('AudienceDialog — Save reads what is saved now', () => {
 });
 
 describe('AudienceDialog — what a failed read says', () => {
-  async function saveWithRead(read: () => Promise<AdminAgent>) {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { sharing: _sharing, ...noSharing } = agentNow({ kind: 'everyone' });
+  it.each([
+    ['a 404 says the agent is gone', () => Promise.reject(new HttpError('/admin/agents/a1', 404)), SHARING_COPY.errors.notFound('Juniper')],
+    [
+      'a 403 says only its owners can change it (no longer an owner, say)',
+      () => Promise.reject(new HttpError('/admin/agents/a1', 403)),
+      SHARING_COPY.errors.forbidden('Juniper'),
+    ],
+    ['an answer without sharing says only its owners can change it', () => Promise.resolve(noSharing as AdminAgent), SHARING_COPY.errors.forbidden('Juniper')],
+    ['anything else says it generically', () => Promise.reject(new Error('read agent: 500')), SHARING_COPY.errors.generic],
+  ])('a failed fresh read shows the not-found / forbidden / generic copy and writes nothing: %s', async (_, read, words) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     getAgentMock.mockImplementation(read);
-    const dialog = renderDialog({ kind: 'everyone' });
+    const onClose = vi.fn();
+    const dialog = renderDialog({ kind: 'everyone' }, { onClose });
     await pickCarol(dialog);
     fireEvent.click(within(dialog).getByRole('button', { name: SHARING_COPY.picker.save }));
-    return dialog;
-  }
 
-  it('a 404 says the agent is gone', async () => {
-    const dialog = await saveWithRead(() => Promise.reject(new HttpError('/admin/agents/a1', 404)));
-    expect(await within(dialog).findByText(SHARING_COPY.errors.notFound('Juniper'))).toBeTruthy();
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(words);
+    for (const other of [SHARING_COPY.errors.notFound('Juniper'), SHARING_COPY.errors.forbidden('Juniper'), SHARING_COPY.errors.generic]) {
+      if (other !== words) expect(within(dialog).queryByText(other)).toBeNull();
+    }
     expect(setAudienceMock).not.toHaveBeenCalled();
-  });
-
-  it('a 403 says only its owners can change it (no longer an owner, say)', async () => {
-    const dialog = await saveWithRead(() => Promise.reject(new HttpError('/admin/agents/a1', 403)));
-    expect(await within(dialog).findByText(SHARING_COPY.errors.forbidden('Juniper'))).toBeTruthy();
-    expect(within(dialog).queryByText(SHARING_COPY.errors.generic)).toBeNull();
-    expect(setAudienceMock).not.toHaveBeenCalled();
-  });
-
-  it('an answer without sharing says only its owners can change it', async () => {
-    const { sharing: _sharing, ...noSharing } = agentNow({ kind: 'everyone' });
-    const dialog = await saveWithRead(() => Promise.resolve(noSharing as AdminAgent));
-    expect(await within(dialog).findByText(SHARING_COPY.errors.forbidden('Juniper'))).toBeTruthy();
-    expect(setAudienceMock).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: SHARING_COPY.confirm.title('Juniper', ['Carol']) })).toBeNull();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
 
@@ -298,5 +308,197 @@ describe('AudienceDialog — what is chosen so far is rows of one list (S4)', ()
     expect(within(row!).getByText(SHARING_COPY.picker.everyoneHint)).toBeTruthy();
     fireEvent.click(within(row!).getByRole('button', { name: SHARING_COPY.picker.remove(SHARING_COPY.audience.everyone) }));
     expect(within(dialog).getByText(SHARING_COPY.picker.emptyDraft('Juniper'))).toBeTruthy();
+  });
+});
+
+/** The section's Change button and the dialog it opens, closing it the way AgentSharing does. */
+function Section({ saved, onSaved, onOpenConnections }: {
+  saved: SharingView['audience'];
+  onSaved: (s: SharingView) => void;
+  onOpenConnections: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button intent="secondary" onClick={() => setOpen(true)}>
+        {SHARING_COPY.change}
+      </Button>
+      <AudienceDialog
+        open={open}
+        agentId="a1"
+        agentName="Juniper"
+        saved={saved}
+        ownerIds={new Set(['owner'])}
+        onSaved={onSaved}
+        onOpenConnections={onOpenConnections}
+        onClose={() => setOpen(false)}
+      />
+    </>
+  );
+}
+
+function renderSection(saved: SharingView['audience']) {
+  const onSaved = vi.fn();
+  const onOpenConnections = vi.fn();
+  render(<Section saved={saved} onSaved={onSaved} onOpenConnections={onOpenConnections} />);
+  const change = screen.getByRole('button', { name: SHARING_COPY.change });
+  change.focus();
+  fireEvent.click(change);
+  const dialog = screen.getByRole('dialog', { name: SHARING_COPY.picker.title('Juniper') });
+  return { onSaved, onOpenConnections, change, dialog };
+}
+
+function pickEveryone(dialog: HTMLElement) {
+  fireEvent.click(within(dialog).getByRole('combobox', { name: SHARING_COPY.picker.fieldLabel }));
+  fireEvent.click(screen.getByRole('option', { name: new RegExp(`^${SHARING_COPY.picker.everyoneOption}`, 'u') }));
+}
+
+const confirmEveryone = () => screen.findByRole('dialog', { name: SHARING_COPY.confirm.title('Juniper', 'everyone') });
+const saveButton = (dialog: HTMLElement) => within(dialog).getByRole('button', { name: SHARING_COPY.picker.save });
+
+async function shareReady(confirm: HTMLElement): Promise<HTMLElement> {
+  const share = within(confirm).getByRole('button', { name: SHARING_COPY.confirm.share });
+  await waitFor(() => expect(share).toBeEnabled());
+  return share;
+}
+
+describe('AudienceDialog on FormDialog (S6b-3b)', () => {
+  it('Save with no change is disabled', () => {
+    const { dialog } = renderSection({ kind: 'everyone' });
+    expect(saveButton(dialog)).toBeDisabled();
+    // The package footer's Cancel, the same words as before.
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeEnabled();
+  });
+
+  it('a narrowing saves straight away and closes', async () => {
+    getAgentMock.mockResolvedValue(agentNow({ kind: 'everyone' }));
+    setAudienceMock.mockResolvedValue(agentNow({ kind: 'just-me' }).sharing!);
+    const { dialog, onSaved, change } = renderSection({ kind: 'everyone' });
+    fireEvent.click(within(dialog).getByRole('button', { name: SHARING_COPY.picker.remove(SHARING_COPY.audience.everyone) }));
+    expect(within(dialog).getByText(SHARING_COPY.picker.narrowed('Juniper'))).toBeTruthy();
+    fireEvent.click(saveButton(dialog));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(setAudienceMock).toHaveBeenCalledTimes(1);
+    expect(setAudienceMock).toHaveBeenCalledWith('a1', { kind: 'just-me' });
+    expect(onSaved).toHaveBeenCalledWith(agentNow({ kind: 'just-me' }).sharing);
+    expect(workspaceApi.connectors).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(change));
+  });
+
+  it('a widening opens the confirm; its Cancel returns to the picker with the draft intact', async () => {
+    getAgentMock.mockResolvedValue(agentNow({ kind: 'just-me' }));
+    const { dialog } = renderSection({ kind: 'just-me' });
+    pickEveryone(dialog);
+    fireEvent.click(saveButton(dialog));
+
+    const confirm = await confirmEveryone();
+    await shareReady(confirm);
+    // The picker's 'keep-open' doesn't pull focus back out from under the confirm.
+    await waitFor(() => expect(confirm.contains(document.activeElement)).toBe(true));
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: SHARING_COPY.confirm.title('Juniper', 'everyone') })).toBeNull(),
+    );
+    const picker = screen.getByRole('dialog', { name: SHARING_COPY.picker.title('Juniper') });
+    expect(
+      within(picker).getByRole('button', { name: SHARING_COPY.picker.remove(SHARING_COPY.audience.everyone) }),
+    ).toBeTruthy();
+    expect(saveButton(picker)).toBeEnabled();
+    expect(setAudienceMock).not.toHaveBeenCalled();
+    // Focus is back in the picker, not lost to the page.
+    await waitFor(() => expect(picker.contains(document.activeElement)).toBe(true));
+  });
+
+  it('Share writes once for two presses', async () => {
+    getAgentMock.mockResolvedValue(agentNow({ kind: 'just-me' }));
+    let land!: (s: SharingView) => void;
+    setAudienceMock.mockReturnValue(new Promise((resolve) => (land = resolve)));
+    const { dialog, onSaved } = renderSection({ kind: 'just-me' });
+    pickEveryone(dialog);
+    fireEvent.click(saveButton(dialog));
+
+    const confirm = await confirmEveryone();
+    const share = await shareReady(confirm);
+    fireEvent.click(share);
+    fireEvent.click(share);
+    fireEvent.submit(share.closest('form')!);
+    expect(setAudienceMock).toHaveBeenCalledTimes(1);
+
+    // While it's sharing, Escape and Cancel do nothing.
+    fireEvent.keyDown(confirm, { key: 'Escape' });
+    expect(within(confirm).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(screen.getByRole('dialog', { name: SHARING_COPY.confirm.title('Juniper', 'everyone') })).toBeTruthy();
+
+    land(agentNow({ kind: 'everyone' }).sharing!);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(setAudienceMock).toHaveBeenCalledTimes(1);
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed Share shows sharingErrorMessage inside the confirm and stays open', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    getAgentMock.mockResolvedValue(agentNow({ kind: 'just-me' }));
+    setAudienceMock.mockRejectedValue(new SharingRequestError('/admin/agents/a1/audience', 503, 'unavailable'));
+    const { dialog, onSaved } = renderSection({ kind: 'just-me' });
+    pickEveryone(dialog);
+    fireEvent.click(saveButton(dialog));
+
+    const confirm = await confirmEveryone();
+    fireEvent.click(await shareReady(confirm));
+
+    expect(await within(confirm).findByRole('alert')).toHaveTextContent(SHARING_COPY.errors.accountsUnavailable);
+    expect(within(dialog).queryByText(SHARING_COPY.errors.accountsUnavailable)).toBeNull();
+    expect(screen.getByRole('dialog', { name: SHARING_COPY.confirm.title('Juniper', 'everyone') })).toBeTruthy();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalled();
+    // It can be tried again from where it is.
+    await shareReady(confirm);
+    warn.mockRestore();
+  });
+
+  it('after a Share that landed both close and focus is on "Change"', async () => {
+    getAgentMock.mockResolvedValue(agentNow({ kind: 'just-me' }));
+    setAudienceMock.mockResolvedValue(agentNow({ kind: 'everyone' }).sharing!);
+    const { dialog, onSaved, change } = renderSection({ kind: 'just-me' });
+    pickEveryone(dialog);
+    fireEvent.click(saveButton(dialog));
+
+    const confirm = await confirmEveryone();
+    fireEvent.click(await shareReady(confirm));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(onSaved).toHaveBeenCalledWith(agentNow({ kind: 'everyone' }).sharing);
+    await waitFor(() => expect(document.activeElement).toBe(change));
+  });
+
+  it('Remove connections first closes both and calls onOpenConnections', async () => {
+    getAgentMock.mockResolvedValue({ ...agentNow({ kind: 'just-me' }), connectorAttachments: ['gmail'] });
+    vi.mocked(workspaceApi.connectors).mockResolvedValue({
+      connectors: [{ id: 'gmail', name: 'Gmail', source: 'attached', editable: false, health: 'ok', removable: true }],
+      shared: false,
+      manageable: true,
+      sharedCredentials: false,
+      connectorsSupported: true,
+    });
+    const { dialog, onOpenConnections, onSaved } = renderSection({ kind: 'just-me' });
+    pickEveryone(dialog);
+    fireEvent.click(saveButton(dialog));
+
+    const confirm = await confirmEveryone();
+    fireEvent.click(await within(confirm).findByRole('button', { name: SHARING_COPY.confirm.removeConnectionsFirst }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(onOpenConnections).toHaveBeenCalledTimes(1);
+    expect(setAudienceMock).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it('the dialogs import no shadcn dialog, button or spinner', () => {
+    for (const file of ['AudienceDialog.tsx', 'ShareConfirmDialog.tsx']) {
+      const src = readFileSync(join(__dirname, '..', file), 'utf8');
+      expect(src).not.toMatch(/from '@\/components\/ui\/(?:dialog|button|spinner)'/);
+    }
   });
 });

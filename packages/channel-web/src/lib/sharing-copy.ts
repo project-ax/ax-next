@@ -84,7 +84,6 @@ export const SHARING_COPY = {
     searchFailed: "We couldn't search just now. Try again in a moment.",
     searchRateLimited: 'That was a lot of searches. Wait a minute and try again.',
     save: 'Save',
-    cancel: 'Cancel',
   },
 
   confirm: {
@@ -109,7 +108,6 @@ export const SHARING_COPY = {
       `Open, change and delete ${agent}'s files and artifacts, make public links to them, and read its Instructions.`,
     removeConnectionsFirst: 'Remove connections first',
     share: 'Share',
-    cancel: 'Cancel',
     loading: 'Checking its connections…',
     connectionsFailed: (agent: string): string =>
       `We couldn't check what ${agent} is connected to, so we can't show what you'd be sharing. Share stays off until we can.`,

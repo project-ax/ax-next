@@ -335,3 +335,16 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **No test for Discard's focus return** on the task page (`TaskEditorPage.test.tsx`).
 - **The agent-name fallback "This agent"** shows on a reloaded routine editor until the agent store loads (`RoutineEditorPage.tsx`).
 - **Walk findings:** any "lost" or "look-only" findings go here once S6-walk runs.
+
+## S6b-3b follow-ups
+
+- **The app-grant tool checklist lost its list semantics.** The package has no checkbox-list part and `as` and `className` are banned, so screen readers no longer hear "list, N items" there. Add a package checklist (`AppGrantEditor.tsx`).
+- **The agents list captions show no team or model names.** The teams and models reads stay with the editor, so the list stays one round trip. Names that used to appear after a form had been opened once are gone (`AgentForm.tsx`). `agentCaption`'s `teams` and `models` parameters are now unused in production: `AgentForm` passes `null, null`, and only `agent-caption.test.ts` passes real lists. Either read them for the list again or drop the parameters.
+- **The sharing picker's error stays until the next Save.** It used to clear on edit. `FormDialog` owns the error, and a per-caller clear would bring back caller error state (`AudienceDialog.tsx`).
+- **The app-grant tests:** the gone-row test is coupled to `parentElement`, and the double-press test doesn't press Enter (`AppGrantEditor.test.tsx`).
+- **Skill editor tests:** the double-press tests use two clicks, not a submit; the agent Create test doesn't assert the list refreshes. `writeOf` stringifies on every render (`SkillForm`).
+- **`RoutedAdminShell`'s `onNavigate` skips `leaveThen` and `pushPath`.** Document it or fix it (`routed-admin-shell.tsx`).
+- **Two agent-editor race tests no longer test races,** and an order-only tool change still shows the save bar. The AdminShell absence test waits a fixed 20 ms.
+- **After a landed agent save with dirty skill attachments, a question follows.** Only the form's own guard is released (and only when nothing was typed while the save was out), so those edits still ask (the price of call 4).
+- **Promote:** the draft is held twice (loader and page), so a retry shows a stale description; there is no late-promote test; `setBusy` runs in a `finally` after `done`; one block is mis-indented; a `getAdminAgent` mock is unexplained (`PromoteSkillPage`).
+- **Walk findings:** any "lost" or "look-only" findings go here once S6-walk runs.

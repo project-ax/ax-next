@@ -306,9 +306,8 @@ describe('AgentApps', () => {
     await renderApps();
     fireEvent.click(screen.getByRole('button', { name: 'Edit Linear for Sprint board' }));
     const dialog = await screen.findByRole('dialog');
-    // The tools are named once, by their Fieldset's legend: the list inside it carries no second "Tools".
-    const tools = within(dialog).getByRole('group', { name: 'Tools' });
-    expect(within(tools).getByRole('list')).not.toHaveAccessibleName();
+    // The tools are named once, by their Fieldset's legend.
+    expect(within(dialog).getByRole('group', { name: 'Tools' })).toBeTruthy();
 
     const allowed = within(dialog).getByRole('checkbox', { name: 'search_issues' });
     const asks = within(dialog).getByRole('checkbox', { name: 'create_issue' });
@@ -391,7 +390,7 @@ describe('AgentApps', () => {
     await renderApps(read({ links: [{ ...LINK, grants: [stale] }] }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit Linear for Sprint board' }));
     const dialog = await screen.findByRole('dialog');
-    const row = within(dialog).getByText('old_tool').closest('li');
+    const row = within(dialog).getByText('old_tool').parentElement;
     expect(row).not.toBeNull();
     expect(within(row as HTMLElement).getByText('No longer offered. Saving removes it.')).toBeTruthy();
     expect(within(row as HTMLElement).queryByRole('checkbox')).toBeNull();

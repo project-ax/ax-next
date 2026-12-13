@@ -49,7 +49,6 @@ const RAW_HEADER = /<header[\s>]/g;
 
 /** Exact file → [token, reason it is not a page frame]. Anything else fails. */
 const ALLOWED: Record<string, Array<[string, string]>> = {
-  'components/settings/SkillsAppStore.tsx': [['max-w-[640px]', 'the skill editor dialog (S6b)']],
   'components/workspace/AgentView.tsx': [
     ['max-w-sm', 'the loading pane\'s centred placeholder measure, not the page width'],
     ['max-w-[calc(100vw-24px)]', 'the panel drawer\'s width below lg (a Sheet), not the page width'],

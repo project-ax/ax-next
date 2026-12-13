@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { toast } from '@project-ax/ui';
 import { SkillAttachmentsSection } from '../SkillAttachmentsSection';
+import { isLeaveGuarded } from '@/lib/leave-guard';
 import type { SkillSummary } from '@ax/skills';
 
 vi.mock('@/lib/skills', () => ({
@@ -456,6 +457,26 @@ describe('SkillAttachmentsSection save bar and focus', () => {
     await waitFor(() => expect(detach('github-api')).toHaveFocus());
     fireEvent.click(detach('github-api'));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Attach skill' })).toHaveFocus());
+    await settle();
+  });
+  it('turns the leave guard on while it holds edits or is saving, and off once they are saved or discarded', async () => {
+    let finish: () => void = () => {};
+    mockPatch.mockReturnValue(new Promise((resolve) => (finish = () => resolve(undefined as never))));
+    render(<SkillAttachmentsSection isAdmin agentId={AGENT_ID} initialAttachments={[]} />);
+    await screen.findByRole('button', { name: 'Attach skill' });
+    expect(isLeaveGuarded()).toBe(false);
+    await attach('github-api');
+    await waitFor(() => expect(isLeaveGuarded()).toBe(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(isLeaveGuarded()).toBe(false));
+    await attach('github-api');
+    await waitFor(() => expect(isLeaveGuarded()).toBe(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    // Still on while the save is in flight.
+    expect(isLeaveGuarded()).toBe(true);
+    await act(async () => { finish(); });
+    await waitFor(() => expect(isLeaveGuarded()).toBe(false));
     await settle();
   });
 });

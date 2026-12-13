@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { AuthoredSkillsSection } from '../AuthoredSkillsSection';
 
 vi.mock('@/lib/admin', () => ({
@@ -38,6 +40,7 @@ const AGENT_ID = 'agent-abc';
 
 beforeEach(() => {
   vi.resetAllMocks();
+  window.history.replaceState(null, '', '/workspace');
   mockPromote.mockResolvedValue({
     promoted: true,
     skillId: SKILL_CLEAN.id,
@@ -94,185 +97,23 @@ describe('AuthoredSkillsSection', () => {
     expect(promoteBtn).not.toBeDisabled();
   });
 
-  it('opens the promote dialog when Promote is clicked on a clean skill', async () => {
+  it('Promote opens …/agents/<a>/authored/<d>/promote with returnTo the agent page', async () => {
+    window.history.replaceState(null, '', '/workspace/settings/agents/agent-abc/edit');
     mockList.mockResolvedValue([SKILL_CLEAN]);
     render(<AuthoredSkillsSection agentId={AGENT_ID} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('weather-api')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: /promote/i }));
-
-    await waitFor(() => {
-      expect(screen.getByRole('dialog')).toBeInTheDocument();
-      expect(screen.getByText('Promote skill')).toBeInTheDocument();
-    });
+    await screen.findByText('weather-api');
+    fireEvent.click(screen.getByRole('button', { name: /^Promote$/i }));
+    await waitFor(() =>
+      expect(window.location.pathname).toBe('/workspace/settings/agents/agent-abc/authored/weather-api/promote'),
+    );
+    expect(window.history.state).toEqual({ returnTo: '/workspace/settings/agents/agent-abc/edit' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('submits promoteAuthoredSkill with correct args and refreshes on success', async () => {
-    mockList.mockResolvedValue([SKILL_CLEAN]);
-    render(<AuthoredSkillsSection agentId={AGENT_ID} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('weather-api')).toBeInTheDocument();
-    });
-
-    // Open dialog
-    fireEvent.click(screen.getByRole('button', { name: /^Promote$/i }));
-
-    await waitFor(() => {
-      expect(screen.getByRole('dialog')).toBeInTheDocument();
-    });
-
-    // Add an allowed host
-    fireEvent.click(screen.getByRole('button', { name: /add host/i }));
-    const hostInput = screen.getByRole('textbox', { name: 'Allowed host 1' });
-    fireEvent.change(hostInput, { target: { value: 'api.weather.com' } });
-
-    // Add a credential slot
-    fireEvent.click(screen.getByRole('button', { name: /add credential/i }));
-    const slotInput = screen.getByRole('textbox', { name: 'Credential slot 1' });
-    fireEvent.change(slotInput, { target: { value: 'WEATHER_API_KEY' } });
-
-    // Submit — the button inside the dialog (not the list's Promote)
-    const promoteButtons = screen.getAllByRole('button', { name: /^Promote$/i });
-    // The dialog's Promote button is the last one (the list's button is hidden behind the dialog)
-    const dialogPromoteBtn = promoteButtons[promoteButtons.length - 1]!;
-    fireEvent.click(dialogPromoteBtn);
-
-    await waitFor(() => {
-      expect(mockPromote).toHaveBeenCalledWith(AGENT_ID, {
-        skillId: SKILL_CLEAN.id,
-        targetScope: 'global',
-        grants: {
-          allowedHosts: ['api.weather.com'],
-          credentials: [{ slot: 'WEATHER_API_KEY', kind: 'api-key' }],
-          mcpServers: [],
-        },
-      });
-    });
-
-    // Dialog closed after success; list refreshed (mockList called again)
-    await waitFor(() => {
-      expect(mockList).toHaveBeenCalledTimes(2);
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    });
-  });
-
-  it('filters out blank credential slots before calling promoteAuthoredSkill', async () => {
-    mockList.mockResolvedValue([SKILL_CLEAN]);
-    render(<AuthoredSkillsSection agentId={AGENT_ID} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('weather-api')).toBeInTheDocument();
-    });
-
-    // Open dialog
-    fireEvent.click(screen.getByRole('button', { name: /^Promote$/i }));
-
-    await waitFor(() => {
-      expect(screen.getByRole('dialog')).toBeInTheDocument();
-    });
-
-    // Add a credential slot but leave it blank (simulates admin clicking Add then not filling it)
-    fireEvent.click(screen.getByRole('button', { name: /add credential/i }));
-    // The slot input appears but we do NOT fill it in (blank = should be filtered)
-    expect(screen.getByPlaceholderText(/SLOT_NAME/i)).toBeInTheDocument();
-
-    // Submit
-    const promoteButtons = screen.getAllByRole('button', { name: /^Promote$/i });
-    const dialogPromoteBtn = promoteButtons[promoteButtons.length - 1]!;
-    fireEvent.click(dialogPromoteBtn);
-
-    await waitFor(() => {
-      expect(mockPromote).toHaveBeenCalledWith(AGENT_ID, {
-        skillId: SKILL_CLEAN.id,
-        targetScope: 'global',
-        grants: {
-          allowedHosts: [],
-          // The blank credential row must be filtered out — not sent to the server.
-          credentials: [],
-          mcpServers: [],
-        },
-      });
-    });
-  });
-
-  it('submits promoteAuthoredSkill with targetScope:user when user scope is selected', async () => {
-    mockList.mockResolvedValue([SKILL_CLEAN]);
-    mockPromote.mockResolvedValue({
-      promoted: true,
-      skillId: SKILL_CLEAN.id,
-      targetScope: 'user',
-    });
-    render(<AuthoredSkillsSection agentId={AGENT_ID} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('weather-api')).toBeInTheDocument();
-    });
-
-    // Open dialog
-    fireEvent.click(screen.getByRole('button', { name: /^Promote$/i }));
-
-    await waitFor(() => {
-      expect(screen.getByRole('dialog')).toBeInTheDocument();
-    });
-
-    // Change target scope to 'user' via its labelled select
-    const scope = screen.getByRole('combobox', { name: 'Target scope' });
-    fireEvent.change(scope, { target: { value: 'user' } });
-    expect(scope).toHaveDisplayValue(/User \(agent owner/i);
-
-    // Submit the dialog
-    const promoteButtons = screen.getAllByRole('button', { name: /^Promote$/i });
-    const dialogPromoteBtn = promoteButtons[promoteButtons.length - 1]!;
-    fireEvent.click(dialogPromoteBtn);
-
-    await waitFor(() => {
-      expect(mockPromote).toHaveBeenCalledWith(AGENT_ID, {
-        skillId: SKILL_CLEAN.id,
-        targetScope: 'user',
-        grants: {
-          allowedHosts: [],
-          credentials: [],
-          mcpServers: [],
-        },
-      });
-    });
-
-    // Dialog closed after success; list refreshed
-    await waitFor(() => {
-      expect(mockList).toHaveBeenCalledTimes(2);
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    });
-  });
-
-  it('surfaces promote error in the dialog without closing it', async () => {
-    mockList.mockResolvedValue([SKILL_CLEAN]);
-    mockPromote.mockRejectedValue(new Error('invalid-host: not a valid hostname'));
-    render(<AuthoredSkillsSection agentId={AGENT_ID} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('weather-api')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: /^Promote$/i }));
-
-    await waitFor(() => {
-      expect(screen.getByRole('dialog')).toBeInTheDocument();
-    });
-
-    // Submit immediately (no extra inputs needed to trigger error)
-    const promoteButtons = screen.getAllByRole('button', { name: /^Promote$/i });
-    const dialogPromoteBtn = promoteButtons[promoteButtons.length - 1]!;
-    fireEvent.click(dialogPromoteBtn);
-
-    await waitFor(() => {
-      expect(screen.getByText('invalid-host: not a valid hostname')).toBeInTheDocument();
-      // Dialog must still be open
-      expect(screen.getByRole('dialog')).toBeInTheDocument();
-    });
+  it('AuthoredSkillsSection imports no shadcn dialog or button', () => {
+    const source = readFileSync(resolve(__dirname, '../AuthoredSkillsSection.tsx'), 'utf8');
+    expect(source).not.toMatch(/@\/components\/ui\/(dialog|button)/);
+    expect(source).not.toMatch(/PromoteDialog/);
   });
 
   it('shows fetch error from listAuthoredSkills', async () => {

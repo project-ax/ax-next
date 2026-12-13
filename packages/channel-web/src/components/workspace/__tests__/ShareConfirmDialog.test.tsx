@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { AgentConnectorRow, AgentConnectorSource, AgentConnectorsRead } from '@/lib/workspace-types';
 import { SHARING_COPY, personLabel } from '@/lib/sharing-copy';
+import { SharingRequestError } from '@/lib/agent-sharing-api';
 import { ShareConfirmDialog, type ShareConfirmDialogProps } from '../ShareConfirmDialog';
 
 vi.mock('@/lib/workspace-api', async () => {
@@ -68,9 +69,7 @@ function props(over: Partial<ShareConfirmDialogProps> = {}): ShareConfirmDialogP
     agentName: AGENT,
     attachedConnectorIds: [],
     who: { kind: 'everyone' },
-    saving: false,
-    error: null,
-    onShare: vi.fn(),
+    onShare: vi.fn(() => Promise.resolve()),
     onRemoveConnectionsFirst: vi.fn(),
     onCancel: vi.fn(),
     ...over,
@@ -324,24 +323,67 @@ describe('ShareConfirmDialog', () => {
     expect(screen.getByText(SHARING_COPY.confirm.loading)).toBeInTheDocument();
   });
 
-  it('while sharing nothing closes it and every button is off; a failed Share shows its error inside', async () => {
+  it('while sharing nothing closes it and every button is off', async () => {
     connectorsMock.mockResolvedValue(answer([GMAIL]));
-    const { props: p } = renderDialog({ saving: true, error: SHARING_COPY.errors.generic });
-    await screen.findByText(ACCOUNT);
+    const { props: p } = renderDialog({ onShare: vi.fn(() => new Promise<void>(() => {})) });
+    await readLanded();
+
+    fireEvent.click(shareButton());
+    fireEvent.click(shareButton());
+    expect(p.onShare).toHaveBeenCalledTimes(1);
 
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
-    fireEvent.click(button('Close'));
     expect(p.onCancel).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
 
-    for (const name of [
-      SHARING_COPY.confirm.cancel,
-      SHARING_COPY.confirm.removeConnectionsFirst,
-      SHARING_COPY.confirm.share,
-    ]) {
+    for (const name of ['Cancel', SHARING_COPY.confirm.removeConnectionsFirst]) {
       expect(button(name)).toBeDisabled();
     }
-    expect(screen.getByRole('alert')).toHaveTextContent(SHARING_COPY.errors.generic);
+    // Share keeps its focus while busy: it says so and swallows presses.
+    expect(shareButton()).toHaveAttribute('aria-busy', 'true');
+    expect(shareButton()).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(shareButton());
+    expect(p.onShare).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed Share shows sharingErrorMessage inside it and stays open', async () => {
+    connectorsMock.mockResolvedValue(answer([GMAIL]));
+    const { props: p } = renderDialog({
+      onShare: vi.fn(() => Promise.reject(new SharingRequestError('/admin/agents/a-fern/audience', 403, 'forbidden'))),
+    });
+    await readLanded();
+
+    fireEvent.click(shareButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent(SHARING_COPY.errors.forbidden(AGENT));
+    expect(screen.getByRole('dialog', { name: SHARING_COPY.confirm.title(AGENT, 'everyone') })).toBeInTheDocument();
+    expect(p.onCancel).not.toHaveBeenCalled();
+    // Everything is back on, so it can be tried again or left.
+    await readLanded();
+    expect(button('Cancel')).toBeEnabled();
+  });
+
+  it('Share stays disabled until the connections read lands; a failed read offers Try again', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let fail!: (e: Error) => void;
+    connectorsMock
+      .mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
+      .mockResolvedValueOnce(answer([GMAIL]));
+    const { props: p } = renderDialog();
+
+    expect(shareButton()).toBeDisabled();
+    fireEvent.submit(shareButton().closest('form')!);
+    expect(p.onShare).not.toHaveBeenCalled();
+
+    await act(async () => fail(new Error('down')));
+    const alert = await screen.findByRole('alert');
+    expect(shareButton()).toBeDisabled();
+    fireEvent.click(within(alert).getByRole('button', { name: SHARING_COPY.confirm.tryAgain }));
+    expect(p.onShare).not.toHaveBeenCalled();
+
+    await readLanded();
+    fireEvent.click(shareButton());
+    expect(p.onShare).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
   });
 
   it('Cancel and Escape cancel when nothing is being shared', async () => {
@@ -349,7 +391,7 @@ describe('ShareConfirmDialog', () => {
     const { props: p } = renderDialog();
     await readLanded();
 
-    fireEvent.click(button(SHARING_COPY.confirm.cancel));
+    fireEvent.click(button('Cancel'));
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(p.onCancel).toHaveBeenCalledTimes(2);
     expect(p.onShare).not.toHaveBeenCalled();
