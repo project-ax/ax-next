@@ -28,6 +28,7 @@ import { useIsCompact } from '@/lib/use-compact';
 import { focusFirstWhenReady, NAV_TRIGGER_ATTR } from '@/lib/focus-when-ready';
 import { currentPath, pushPath, replacePath, subscribePath } from '@/lib/app-history';
 import { leaveThen } from '@/lib/leave-guard';
+import { parseSettingsRoute } from '@/lib/settings-route';
 import {
   workspaceApi,
   WorkspaceApiError,
@@ -250,10 +251,14 @@ function Inner({
    * `app-history` tells this about every move — its own pushes included, and
    * a Back only once the leave guard let it through — so it changes the route
    * only when the address names a different one.
+   *
+   * A Settings path (S6b-3a) is not ours: `App.tsx` is about to swap this shell
+   * out for Settings, and read as a workspace path it would mean Today.
    */
   useEffect(
     () =>
       subscribePath((path) => {
+        if (parseSettingsRoute(path) !== null) return;
         const next = parseWorkspaceRoute(path);
         if (workspaceRoutePath(next) !== workspaceRoutePath(routeNow.current)) setRoute(next);
       }),

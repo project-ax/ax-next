@@ -53,6 +53,15 @@ import {
 } from './lib/new-agent-return-focus';
 import { AdminShell } from './components/admin/AdminShell';
 import type { AdminTabId } from './components/admin/AdminSidebar';
+import { currentPath, pushPath, readReturnTo, replacePath, useAppPath } from './lib/app-history';
+import {
+  allowedSettingsRoute,
+  knownAppPath,
+  parseSettingsRoute,
+  settingsRoutePath,
+  type SettingsRoute,
+} from './lib/settings-route';
+import { WORKSPACE_ROOT_PATH } from './lib/workspace-route';
 import { SetupWizard } from './components/setup/SetupWizard';
 import { UserProvider } from './lib/user-context';
 import {
@@ -75,7 +84,7 @@ import {
   type SlackBotReturn,
 } from './lib/slack-bot-return';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { LeaveGuardHost } from './lib/leave-guard';
+import { LeaveGuardHost, leaveThen } from './lib/leave-guard';
 import { redirectRetiredChatPath } from './lib/retired-chat-path';
 import { applyShareReferrerPolicy, parseShareRoute } from './lib/share-route';
 import { SharedArtifactPage } from './components/SharedArtifactPage';
@@ -300,6 +309,12 @@ export const App = () => {
   return <AppContent user={mode.user} slackReturn={slackReturn} slackBotReturn={slackBotReturn} slackAdminLink={slackAdminLink} />;
 };
 
+/** This entry's `returnTo`, re-read through `knownAppPath`, for a move within Settings to carry forward. */
+function carriedReturnTo(): { returnTo?: string } {
+  const returnTo = readReturnTo(knownAppPath);
+  return returnTo === null ? {} : { returnTo };
+}
+
 const AppContent = ({
   user,
   slackReturn = null,
@@ -325,18 +340,27 @@ const AppContent = ({
     user.role === 'admin' && slackBotReturn !== null && slackBotReturn.fromAdmin ? slackBotReturn : null;
   // TASK-1170 — the Approve link in an admin's DM: Admin › Slack, no toast. Nothing for anyone else.
   const slackAdminOpen = user.role === 'admin' && slackAdminLink;
-  // `adminSettingsOpen` is set by the user menu's "Settings" entry
-  // (admin-gated). AdminSettings renders in the main pane when true. An
-  // admin back from Slack lands in it, on Admin › Slack.
-  const [adminSettingsOpen, setAdminSettingsOpen] = useState(
-    slackOutcome !== null || slackBotAdminReturn !== null || slackAdminOpen,
-  );
-  // Which tab Settings opens on — set only by a caller that knows where the
-  // person needs to go (the rail's paused-memory "Fix this", TASK-627; Slack's
-  // install return, TASK-1093).
-  const [adminSettingsTab, setAdminSettingsTab] = useState<AdminTabId | undefined>(
-    slackOutcome !== null || slackBotAdminReturn !== null || slackAdminOpen ? 'slack' : undefined,
-  );
+  // An admin back from Slack lands in Settings, on Admin › Slack: the address becomes its path before anything reads
+  // it. A replace, through app-history so Settings hears it; App's own effects have already taken the query out.
+  // Once, at first render, so nothing else is on screen first (StrictMode's second call writes the same address).
+  useState(() => {
+    if (slackOutcome !== null || slackBotAdminReturn !== null || slackAdminOpen) {
+      replacePath(settingsRoutePath({ kind: 'settings', tab: 'slack' }));
+    }
+  });
+  // S6b-3a — Settings has an address: it shows exactly when the address is a Settings path (`lib/settings-route.ts`).
+  // A non-admin on an admin-only page sees the nearest page they may open, and the address is replaced to match below.
+  const path = useAppPath();
+  const parsedSettings = parseSettingsRoute(path);
+  const settingsRoute: SettingsRoute | null =
+    parsedSettings === null ? null : allowedSettingsRoute(parsedSettings, user.role === 'admin');
+  const settingsOpen = settingsRoute !== null;
+  const settingsPath = settingsRoute === null ? null : settingsRoutePath(settingsRoute);
+  // One spelling per page (`/workspace/settings` is Skills), and the admin-only rule above, in the address too. The
+  // entry's `returnTo` rides along, so closing still goes back to where Settings was opened from.
+  useEffect(() => {
+    if (settingsPath !== null && settingsPath !== path) replacePath(settingsPath, carriedReturnTo());
+  }, [path, settingsPath]);
   // And says what happened, once (a ref, so StrictMode's second effect run
   // doesn't say it twice). A fixed sentence per outcome, nothing from the URL.
   const slackReturnToasted = useRef(false);
@@ -375,31 +399,48 @@ const AppContent = ({
   // component that knows the swap happened, and threading a prop down through
   // the sidebar to a menu would put the knowledge in more places.
   //
-  // ARMED AS A REF, FIRED FROM AN EFFECT ON `adminSettingsOpen`. The same shape
-  // `lib/consent-focus.ts`'s `useResolutionFocus` uses, for the same reason:
-  // arming must not cause a render (the close already does one), and the flag
-  // must survive that render. Keying the effect on `adminSettingsOpen` rather
-  // than on the flag also puts the effect's CLEANUP on exactly the right
-  // events — re-opening Settings, or unmounting — so a restore nobody wants
-  // any more is called off instead of landing later.
+  // ARMED AS A REF WHILE SETTINGS SHOWS, FIRED FROM AN EFFECT ON `settingsOpen`.
+  // Every way out arms it the same — the back button, a phone's back, browser
+  // Back (S6b-3a: Settings closes whenever the address stops being a Settings
+  // path). Keying the effect on `settingsOpen` also puts the effect's CLEANUP on
+  // exactly the right events — re-opening Settings, or unmounting — so a restore
+  // nobody wants any more is called off instead of landing later.
   //
   // The ref is what distinguishes "Settings just closed" from "Settings has
   // never been open", which is every other time this effect runs, first mount
   // included. Without it the app would steal focus to the user menu on load.
   const settingsCloseArmed = useRef(false);
-  const closeAdminSettings = useCallback(() => {
-    setAdminSettingsOpen(false);
-    settingsCloseArmed.current = true;
-  }, []);
   useEffect(() => {
-    if (adminSettingsOpen || !settingsCloseArmed.current) return;
+    if (settingsOpen) {
+      settingsCloseArmed.current = true;
+      return;
+    }
+    if (!settingsCloseArmed.current) return;
     settingsCloseArmed.current = false;
     // Not a plain `focusSettingsOpener()` — measured, the opener is NOT in the
     // document yet at this point. The surface coming back re-reads its data and
     // paints a loading state with no sidebar in it first. See
     // `lib/settings-return-focus.ts`.
     return focusSettingsOpenerWhenReady();
-  }, [adminSettingsOpen]);
+  }, [settingsOpen]);
+  // Opening pushes the page's path and remembers where it was opened from (`returnTo`, read back only through
+  // `knownAppPath`). A tab carries that forward; closing goes back to it — a fresh push, not `history.back()`, which
+  // after tab clicks would only step back one tab — or to the workspace when there is none (a reload, a link).
+  const openSettings = useCallback((tab: AdminTabId = 'skills') => {
+    leaveThen(() => pushPath(settingsRoutePath({ kind: 'settings', tab }), { returnTo: currentPath() }));
+  }, []);
+  const navigateSettings = useCallback((route: SettingsRoute) => {
+    leaveThen(() => {
+      const next = settingsRoutePath(route);
+      if (next !== currentPath()) pushPath(next, carriedReturnTo());
+    });
+  }, []);
+  const closeSettings = useCallback(() => {
+    const returnTo = readReturnTo(knownAppPath);
+    leaveThen(() =>
+      pushPath(returnTo !== null && parseSettingsRoute(returnTo) === null ? returnTo : WORKSPACE_ROOT_PATH),
+    );
+  }, []);
   // `createAgentOpen` drives the explicit "+ New agent" entry into the
   // bootstrap flow (the first-run gate below uses the empty-list signal).
   const [createAgentOpen, setCreateAgentOpen] = useState(false);
@@ -610,19 +651,17 @@ const AppContent = ({
           open". If you want to change this, it is a product decision; re-open
           the question rather than adding a keydown listener.
         */}
-        {adminSettingsOpen ? (
+        {settingsRoute !== null ? (
           <AdminShell
             isAdmin={user.role === 'admin'}
-            onClose={closeAdminSettings}
+            route={settingsRoute}
+            onNavigate={navigateSettings}
+            onClose={closeSettings}
             backLabel="workspace"
-            initialTab={adminSettingsTab}
           />
         ) : (
           <WorkspaceShell
-            onOpenAdminSettings={(tab?: AdminTabId) => {
-              setAdminSettingsTab(tab);
-              setAdminSettingsOpen(true);
-            }}
+            onOpenAdminSettings={openSettings}
             onCreateAgent={() => {
               setBootstrapAgentName(null);
               setLastAgentName('');

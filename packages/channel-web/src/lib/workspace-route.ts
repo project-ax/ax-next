@@ -102,7 +102,7 @@ function isAgentTab(segment: string): segment is AgentTab {
  *   would normalize the request onto a DIFFERENT endpoint before sending it.
  *   A slash needs no such guard: it encodes to `%2F` and stays one segment.
  */
-function parseIdSegment(segment: string): string | null {
+export function parseIdSegment(segment: string): string | null {
   let id: string;
   try {
     id = decodeURIComponent(segment);

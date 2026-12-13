@@ -32,27 +32,41 @@ export type AdminTabId =
 
 type NavEntry = { id: AdminTabId; label: string };
 
-const USER_NAV: NavEntry[] = [
-  { id: 'skills', label: 'Skills' },
-  { id: 'sites', label: 'Sites' },
-  { id: 'agents', label: 'Agents' },
-  { id: 'routines', label: 'Routines' },
-  { id: 'storage', label: 'Storage' },
-];
+/** What the nav calls each tab — also what an editor page's back link names ("Back to Routines"). */
+export const SETTINGS_TAB_LABELS: Record<AdminTabId, string> = {
+  skills: 'Skills',
+  sites: 'Sites',
+  agents: 'Agents',
+  routines: 'Routines',
+  storage: 'Storage',
+  connectors: 'Connectors',
+  providers: 'AI model keys',
+  models: 'Models',
+  'model-config': 'Helper model',
+  'auth-providers': 'Sign-in methods',
+  teams: 'Teams',
+  slack: 'Slack',
+  branding: 'Branding',
+  usage: 'Usage',
+};
+
+const entry = (id: AdminTabId): NavEntry => ({ id, label: SETTINGS_TAB_LABELS[id] });
+
+const USER_NAV: NavEntry[] = (['skills', 'sites', 'agents', 'routines', 'storage'] as const).map(entry);
 
 export const ADMIN_NAV: NavEntry[] = [
   // Slice 2a — only admins define connectors, so it leads the Admin group.
-  { id: 'connectors', label: 'Connectors' },
-  { id: 'providers', label: 'AI model keys' },
-  { id: 'models', label: 'Models' },
-  { id: 'model-config', label: 'Helper model' },
-  { id: 'auth-providers', label: 'Sign-in methods' },
-  { id: 'teams', label: 'Teams' },
+  entry('connectors'),
+  entry('providers'),
+  entry('models'),
+  entry('model-config'),
+  entry('auth-providers'),
+  entry('teams'),
   // TASK-1093 — before Branding, so Usage stays right after Branding.
-  { id: 'slack', label: 'Slack' },
-  { id: 'branding', label: 'Branding' },
+  entry('slack'),
+  entry('branding'),
   // TASK-692 — who used what, the two per-person limits, and the pause switch.
-  { id: 'usage', label: 'Usage' },
+  entry('usage'),
 ];
 
 export interface AdminSidebarProps {
