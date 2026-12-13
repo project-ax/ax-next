@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
+import { useContext, useId, useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
 import { BottomInsetContext } from '../internal/page.js';
 import { Inline } from '../layout/Inline.js';
 import { Button } from './Button.js';
@@ -15,6 +15,8 @@ export interface SaveBarProps {
   busy?: boolean | undefined;
   /** Disables Save only. */
   disabled?: boolean | undefined;
+  /** A line of text after "Unsaved changes"; Save is described by it. */
+  warning?: string | undefined;
 }
 
 // Stuck to the bottom of the page frame's scroller, over the body, with a top rule (the compact header's border, on the
@@ -39,7 +41,8 @@ const outside = (root: HTMLElement | null, el: Element) => {
  * clear of it. When it goes away with focus in it (a save that landed, Discard, or a confirm opened from Save), focus
  * returns to the control the person came from; if they moved elsewhere first, or focus never entered it, nothing moves.
  */
-export function SaveBar({ dirty, onDiscard, onSave, busy = false, disabled = false }: SaveBarProps) {
+export function SaveBar({ dirty, onDiscard, onSave, busy = false, disabled = false, warning }: SaveBarProps) {
+  const warningId = useId();
   const insets = useContext(BottomInsetContext);
   const [key] = useState(() => ({}));
   const root = useRef<HTMLDivElement>(null);
@@ -90,6 +93,11 @@ export function SaveBar({ dirty, onDiscard, onSave, busy = false, disabled = fal
   return (
     <div ref={root} data-part="save-bar" className={BAR} onFocus={onFocus} onBlur={onBlur}>
       <Text role="meta">Unsaved changes</Text>
+      {warning ? (
+        <Text role="meta" id={warningId}>
+          {warning}
+        </Text>
+      ) : null}
       <Inline gap="sm" justify="end">
         <Button intent="quiet" disabled={busy} onClick={() => onDiscard()}>
           Discard
@@ -99,6 +107,7 @@ export function SaveBar({ dirty, onDiscard, onSave, busy = false, disabled = fal
           type={onSave ? 'button' : 'submit'}
           busy={busy}
           disabled={disabled}
+          {...(warning ? { 'aria-describedby': warningId } : {})}
           {...(onSave ? { onClick: () => onSave() } : {})}
         >
           Save
