@@ -8,7 +8,9 @@ import {
   within,
 } from '@testing-library/react';
 import { AgentForm } from '../AgentForm';
+import { RoutedAdminShell } from './routed-admin-shell';
 import type { AdminAgent } from '@/lib/admin';
+import { parseSettingsRoute } from '@/lib/settings-route';
 import { headingOutline, headingOutlineProblems } from '@/test-utils/heading-outline';
 
 // Mock the wire clients at the lib boundary — no network.
@@ -24,8 +26,8 @@ vi.mock('@/lib/admin', () => ({
   listAgentModelOptions: vi.fn(),
   listAgentToolOptions: vi.fn(),
 }));
-// The attachment sections only render in the form view; stub them so the
-// list-view delete test stays isolated. The skill stub keeps its last
+// The attachment sections only render on the edit page; stub them so these
+// tests stay on the form. The skill stub keeps its last
 // `onSaved` so a test can play a skill-attachment save.
 const skillSection = vi.hoisted(() => ({
   onSaved: undefined as undefined | ((next: never[]) => void),
@@ -100,7 +102,25 @@ const BARE_AGENT: AdminAgent = {
   mcpConfigIds: [],
 };
 
+/** The agents list, the way Settings shows it: New agent and Edit open the editor's own page (S6b-3b). */
+const LIST = '/workspace/settings/agents';
+
+/** Settings > Agents, inside the shell, so the list's openers reach the editor page and its exits come back. */
+function renderList() {
+  window.history.replaceState(null, '', LIST);
+  return render(<RoutedAdminShell isAdmin onClose={() => {}} initialRoute={parseSettingsRoute(LIST)!} />);
+}
+
+const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+/** On the edit page Save is on the bar, which shows once something changed: rename, then save. */
+function renameAndSave(name = 'Renamed Bot') {
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: name } });
+  save();
+}
+
 beforeEach(() => {
+  window.history.replaceState(null, '', '/workspace');
   vi.mocked(getAdminAgent).mockImplementation(async (id) => {
     const agents = await listAdminAgents();
     const agent = agents.find((item) => item.id === id);
@@ -124,7 +144,7 @@ describe('AgentForm — styled delete confirm', () => {
     mockList.mockReset();
     mockList.mockRejectedValueOnce(new Error('agents-down'));
     mockList.mockResolvedValueOnce([AGENT]);
-    render(<AgentForm isAdmin />);
+    render(<AgentForm />);
     await screen.findByText('agents-down');
     expect(screen.queryByText('No agents yet.')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
@@ -134,7 +154,7 @@ describe('AgentForm — styled delete confirm', () => {
 
   it("each agent's actions menu has Edit and Delete; Delete asks \"Delete agent?\" with the data-loss copy, and once deleted, focus parks on New agent", async () => {
     mockList.mockResolvedValue([AGENT, { ...AGENT, id: 'agent-2', displayName: 'Team Bot' }]);
-    render(<AgentForm isAdmin />);
+    render(<AgentForm />);
     await screen.findByText('Team Bot');
     const trigger = screen.getByRole('button', { name: 'Actions for Research Bot' });
     expect(screen.getByRole('button', { name: 'Actions for Team Bot' })).toBeInTheDocument();
@@ -152,7 +172,7 @@ describe('AgentForm — styled delete confirm', () => {
 
   it('does not use the OS confirm; clicking delete opens a styled dialog', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm');
-    render(<AgentForm isAdmin />);
+    render(<AgentForm />);
 
     await waitFor(() => {
       expect(screen.getByText('Research Bot')).toBeTruthy();
@@ -174,7 +194,7 @@ describe('AgentForm — styled delete confirm', () => {
   // cannot be undone", which left a person free to assume their chats survive
   // the agent. It must say what goes, and must not promise anything is kept.
   it('says plainly what is deleted with the agent, and promises nothing is kept', async () => {
-    render(<AgentForm isAdmin />);
+    render(<AgentForm />);
     await waitFor(() => {
       expect(screen.getByText('Research Bot')).toBeTruthy();
     });
@@ -193,7 +213,7 @@ describe('AgentForm — styled delete confirm', () => {
   });
 
   it('confirm path → calls deleteAgent with the id', async () => {
-    render(<AgentForm isAdmin />);
+    render(<AgentForm />);
     await waitFor(() => {
       expect(screen.getByText('Research Bot')).toBeTruthy();
     });
@@ -211,7 +231,7 @@ describe('AgentForm — styled delete confirm', () => {
   });
 
   it('after an agent is deleted, focus lands on New agent', async () => {
-    render(<AgentForm isAdmin />);
+    render(<AgentForm />);
     await screen.findByText('Research Bot');
     mockList.mockResolvedValue([]);
     await chooseAgentAction('Delete');
@@ -221,7 +241,7 @@ describe('AgentForm — styled delete confirm', () => {
   });
 
   it('cancel path → dialog closes and deleteAgent is NOT called', async () => {
-    render(<AgentForm isAdmin />);
+    render(<AgentForm />);
     await waitFor(() => {
       expect(screen.getByText('Research Bot')).toBeTruthy();
     });
@@ -241,10 +261,11 @@ describe('AgentForm — styled delete confirm', () => {
 });
 
 /*
-  THE EDIT SCREEN IS IN PLACE OF THE LIST (S5b, option A). The page keeps its
-  title; the screen's own title is a section under it, with its Back beside it.
+  THE EDITOR IS A PAGE OF ITS OWN (S6b-3b). It used to be a screen in place of
+  the list (S5b, option A), under the list's title; now it has an address and
+  its own title, and its back link returns to the list.
 */
-describe('AgentForm — the page and its edit screen', () => {
+describe('AgentForm — the page and its editor page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(listAgentModelOptions).mockResolvedValue({ models: MODEL_OPTIONS, defaultModel: 'anthropic/claude-sonnet-4-6' });
@@ -254,35 +275,37 @@ describe('AgentForm — the page and its edit screen', () => {
   });
 
   it('the list is a page: h1 Agents, with New agent as its primary action', async () => {
-    render(<AgentForm isAdmin />);
+    render(<AgentForm />);
     await screen.findByText('Research Bot');
     expect(headingOutline()).toEqual(['h1: Agents']);
     const header = screen.getByRole('heading', { level: 1, name: 'Agents' }).closest('header')!;
     expect(within(header).getByRole('button', { name: 'New agent' })).toBeInTheDocument();
   });
 
-  it('the edit screen keeps the page title: h1 Agents, h2 Edit {name}; Back returns to the list', async () => {
-    render(<AgentForm isAdmin />);
+  it('the edit page is titled Edit {name} (one h1, no broken outline); Back to Agents returns to the list', async () => {
+    renderList();
     await screen.findByText('Research Bot');
     await chooseAgentAction('Edit');
-    await screen.findByRole('heading', { level: 2, name: 'Edit Research Bot' });
-    expect(headingOutline()).toEqual(['h1: Agents', 'h2: Edit Research Bot']);
+    await screen.findByRole('heading', { level: 1, name: 'Edit Research Bot' });
+    expect(window.location.pathname).toBe(`${LIST}/agent-1/edit`);
+    expect(headingOutline().filter((h) => h.startsWith('h1:'))).toEqual(['h1: Edit Research Bot']);
     expect(headingOutlineProblems()).toEqual([]);
     // The page's actions belong to the list.
     expect(screen.queryByRole('button', { name: 'New agent' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Back to Agents' }));
     expect(await screen.findByRole('list', { name: 'Agents' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Edit Research Bot' })).toBeNull();
     expect(screen.getByRole('button', { name: 'New agent' })).toBeInTheDocument();
   });
 
-  it('a new agent’s screen is titled New agent under the page title', async () => {
-    render(<AgentForm isAdmin />);
+  it('a new agent’s page is titled New agent', async () => {
+    renderList();
     await screen.findByText('Research Bot');
     fireEvent.click(screen.getByRole('button', { name: 'New agent' }));
-    await screen.findByRole('heading', { level: 2, name: 'New agent' });
-    expect(headingOutline()).toEqual(['h1: Agents', 'h2: New agent']);
+    await screen.findByRole('heading', { level: 1, name: 'New agent' });
+    expect(window.location.pathname).toBe(`${LIST}/new`);
+    expect(headingOutline().filter((h) => h.startsWith('h1:'))).toEqual(['h1: New agent']);
   });
 });
 
@@ -305,7 +328,7 @@ describe('AgentForm — team picker', () => {
         createdAt: '2026-09-01T12:00:00.000Z',
       },
     ]);
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: /new agent/i }));
     const teamRadio = await screen.findByRole('radio', { name: /team/i });
@@ -331,7 +354,7 @@ describe('AgentForm — identity editor (TASK-142, TASK-989)', () => {
       identity: 'I am Ada.',
       soul: 'I value clarity.',
     });
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
 
     await chooseAgentAction('Edit');
@@ -351,7 +374,7 @@ describe('AgentForm — identity editor (TASK-142, TASK-989)', () => {
 
   it('has no operating-instructions field and names no .ax files', async () => {
     vi.mocked(getAgentIdentity).mockResolvedValue({ identity: 'I am Ada.', soul: 'Kind.' });
-    const { container } = render(<AgentForm isAdmin />);
+    const { container } = renderList();
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
     await chooseAgentAction('Edit');
     await waitFor(() =>
@@ -372,7 +395,7 @@ describe('AgentForm — identity editor (TASK-142, TASK-989)', () => {
 
   it('shows the loading line while the identity loads', async () => {
     vi.mocked(getAgentIdentity).mockReturnValue(new Promise(() => {}));
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
     await chooseAgentAction('Edit');
     expect(await screen.findByText('Loading the agent’s identity…')).toBeTruthy();
@@ -382,7 +405,7 @@ describe('AgentForm — identity editor (TASK-142, TASK-989)', () => {
 
   it('when the identity fails to load, the fields stay disabled and Save leaves the identity alone', async () => {
     vi.mocked(getAgentIdentity).mockRejectedValue(new Error('get agent identity: 503'));
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
     await chooseAgentAction('Edit');
 
@@ -394,7 +417,7 @@ describe('AgentForm — identity editor (TASK-142, TASK-989)', () => {
     expect((screen.getByLabelText('Identity') as HTMLTextAreaElement).disabled).toBe(true);
     expect((screen.getByLabelText('Soul') as HTMLTextAreaElement).disabled).toBe(true);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    renameAndSave();
     await waitFor(() => expect(patchAgent).toHaveBeenCalled());
     // A blank form written back over text we never read is the bug this stops.
     expect(putAgentIdentity).not.toHaveBeenCalled();
@@ -404,7 +427,7 @@ describe('AgentForm — identity editor (TASK-142, TASK-989)', () => {
     vi.mocked(getAgentIdentity)
       .mockRejectedValueOnce(new Error('get agent identity: 503'))
       .mockResolvedValueOnce({ identity: 'I am Ada.', soul: 'Kind.' });
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
     await chooseAgentAction('Edit');
     await screen.findByText('We couldn’t load this agent’s identity, so saving leaves it as it is.');
@@ -423,7 +446,7 @@ describe('AgentForm — identity editor (TASK-142, TASK-989)', () => {
       identity: 'I am Ada.',
       soul: 'old soul',
     });
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
 
     await chooseAgentAction('Edit');
@@ -464,7 +487,7 @@ describe('AgentForm — identity save decoupled from tools gate (TASK-147)', () 
 
   it('an identity-only edit on a wildcard/bare agent saves without forcing a tool list', async () => {
     mockList.mockResolvedValue([BARE_AGENT]);
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => expect(screen.getByText('Bare Bot')).toBeTruthy());
 
     await chooseAgentAction('Edit');
@@ -506,7 +529,7 @@ describe('AgentForm — identity save decoupled from tools gate (TASK-147)', () 
 
   it('still blocks a NEW agent that lists no tools (gate preserved on create)', async () => {
     mockList.mockResolvedValue([]);
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() =>
       expect(screen.getByText(/No agents yet/i)).toBeTruthy(),
     );
@@ -544,7 +567,7 @@ describe('AgentForm — identity save decoupled from tools gate (TASK-147)', () 
 
   it('still blocks clearing the tool list on an agent that HAD tools (no silent demotion to wildcard)', async () => {
     mockList.mockResolvedValue([AGENT]); // allowedTools: ['Bash']
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
 
     await chooseAgentAction('Edit');
@@ -589,25 +612,23 @@ describe('AgentForm — tool picker (TASK-1214)', () => {
     vi.mocked(getAgentIdentity).mockResolvedValue({ identity: 'I am Research Bot.', soul: 'old soul' });
   });
 
-  /** Open the edit form for `agent`, the only agent in the list. */
+  /** Open the edit page for `agent`, the only agent in the list. */
   async function openEdit(agent: AdminAgent) {
     mockList.mockResolvedValue([agent]);
-    render(<AgentForm isAdmin />);
+    renderList();
     await screen.findByText(agent.displayName);
     await chooseAgentAction('Edit');
     await screen.findByRole('heading', { name: `Edit ${agent.displayName}` });
   }
 
-  /** Open the new-agent form and name the agent. */
+  /** Open the new-agent page and name the agent. */
   async function openNew(name: string) {
     mockList.mockResolvedValue([]);
-    render(<AgentForm isAdmin />);
+    renderList();
     await screen.findByText(/No agents yet/i);
     fireEvent.click(screen.getByRole('button', { name: /new agent/i }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: name } });
   }
-
-  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
   it('the Routines group adds its six tools to a new agent', async () => {
     await openNew('Fern');
@@ -661,7 +682,7 @@ describe('AgentForm — tool picker (TASK-1214)', () => {
     }
     expect(screen.queryByText(/available here/)).toBeNull();
 
-    save();
+    renameAndSave();
     await waitFor(() =>
       expect(patchAgent).toHaveBeenCalledWith(
         'agent-1',
@@ -675,7 +696,7 @@ describe('AgentForm — tool picker (TASK-1214)', () => {
     await screen.findByText(/“routines” isn’t available here/);
     expect(screen.queryByRole('checkbox', { name: 'routines' })).toBeNull();
 
-    save();
+    renameAndSave();
     await waitFor(() =>
       expect(patchAgent).toHaveBeenCalledWith(
         'agent-1',
@@ -696,7 +717,7 @@ describe('AgentForm — tool picker (TASK-1214)', () => {
     await openEdit({ ...AGENT, allowedTools: ['Bash', 'web_search', 'web_extract'] });
     await screen.findByText(/aren’t available here/);
 
-    save();
+    renameAndSave();
     await waitFor(() =>
       expect(patchAgent).toHaveBeenCalledWith(
         'agent-1',
@@ -712,7 +733,7 @@ describe('AgentForm — tool picker (TASK-1214)', () => {
     await openEdit({ ...AGENT, allowedTools: ['routines'] });
     await screen.findByText(/“routines” isn’t available here/);
 
-    save();
+    renameAndSave();
     await waitFor(() =>
       expect(patchAgent).toHaveBeenCalledWith(
         'agent-1',
@@ -758,7 +779,7 @@ describe('AgentForm — tool picker (TASK-1214)', () => {
     await openEdit({ ...AGENT, allowedTools: ['Bash', 'routines'] });
     await screen.findByText(/this agent keeps the ones it has: Bash, routines/);
 
-    save();
+    renameAndSave();
     await waitFor(() =>
       expect(patchAgent).toHaveBeenCalledWith(
         'agent-1',
@@ -806,6 +827,9 @@ describe('AgentForm — tool picker (TASK-1214)', () => {
     await screen.findByText(/We couldn’t load the list of tools\./);
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    // The typed name is an edit, so leaving asks first.
+    const ask = await screen.findByRole('dialog', { name: 'Discard unsaved changes?' });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Discard' }));
     fireEvent.click(await screen.findByRole('button', { name: /new agent/i }));
     expect(await screen.findByRole('checkbox', { name: 'Bash' })).toBeTruthy();
     expect(screen.queryByText(/couldn’t load the list of tools/)).toBeNull();
@@ -834,7 +858,7 @@ describe('AgentForm — tool picker (TASK-1214)', () => {
     await openEdit({ ...AGENT, allowedTools: ['Bash', 'routines'] });
     expect(screen.getByText('Loading the list of tools…')).toBeTruthy();
 
-    save();
+    renameAndSave();
     await waitFor(() =>
       expect(patchAgent).toHaveBeenCalledWith(
         'agent-1',
@@ -860,7 +884,7 @@ describe('AgentForm — tool picker (TASK-1214)', () => {
     await openEdit({ ...AGENT, allowedTools: ['Bash', 'Bash', 'routine_get'] });
     await screen.findByRole('checkbox', { name: 'routine_get' });
 
-    save();
+    renameAndSave();
     await waitFor(() =>
       expect(patchAgent).toHaveBeenCalledWith(
         'agent-1',
@@ -893,7 +917,7 @@ describe('AgentForm — model policy (Default, moved notice, PATCH body)', () =>
       defaultModel: 'openrouter/moonshotai/kimi-k3',
     });
     mockList.mockResolvedValue([]);
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => expect(screen.getByText(/No agents yet/i)).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: /new agent/i }));
     await waitFor(() => expect(modelSelect().value).toBe('openrouter/moonshotai/kimi-k3'));
@@ -902,7 +926,7 @@ describe('AgentForm — model policy (Default, moved notice, PATCH body)', () =>
   it('falls back to the first option when the server names no Default', async () => {
     vi.mocked(listAgentModelOptions).mockResolvedValue({ models: ADMIN_DEFAULT_OPTIONS, defaultModel: null });
     mockList.mockResolvedValue([]);
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => expect(screen.getByText(/No agents yet/i)).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: /new agent/i }));
     await waitFor(() => expect(modelSelect().value).toBe('anthropic/claude-sonnet-4-6'));
@@ -912,7 +936,7 @@ describe('AgentForm — model policy (Default, moved notice, PATCH body)', () =>
     vi.mocked(listAgentModelOptions).mockResolvedValue({ models: ADMIN_DEFAULT_OPTIONS, defaultModel: 'anthropic/claude-sonnet-4-6' });
     // The server resolved this agent onto the Default because its own model was removed.
     mockList.mockResolvedValue([{ ...AGENT, requestedModel: 'openrouter/moonshotai/kimi-k3' }]);
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
     await chooseAgentAction('Edit');
     await waitFor(() => expect(modelSelect().value).toBe('anthropic/claude-sonnet-4-6'));
@@ -929,7 +953,7 @@ describe('AgentForm — model policy (Default, moved notice, PATCH body)', () =>
   it('an edit that changes the model sends it', async () => {
     vi.mocked(listAgentModelOptions).mockResolvedValue({ models: ADMIN_DEFAULT_OPTIONS, defaultModel: 'anthropic/claude-sonnet-4-6' });
     mockList.mockResolvedValue([AGENT]);
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
     await chooseAgentAction('Edit');
     await waitFor(() => expect(modelSelect().value).toBe('anthropic/claude-sonnet-4-6'));
@@ -944,7 +968,7 @@ describe('AgentForm — model policy (Default, moved notice, PATCH body)', () =>
   it('tells the owner their agent moved, in plain words', async () => {
     vi.mocked(listAgentModelOptions).mockResolvedValue({ models: ADMIN_DEFAULT_OPTIONS, defaultModel: 'anthropic/claude-sonnet-4-6' });
     mockList.mockResolvedValue([{ ...AGENT, requestedModel: 'openrouter/moonshotai/kimi-k3' }]);
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
     await chooseAgentAction('Edit');
     expect(
@@ -957,7 +981,7 @@ describe('AgentForm — model policy (Default, moved notice, PATCH body)', () =>
   it('shows no notice for an agent on its own model', async () => {
     vi.mocked(listAgentModelOptions).mockResolvedValue({ models: ADMIN_DEFAULT_OPTIONS, defaultModel: 'anthropic/claude-sonnet-4-6' });
     mockList.mockResolvedValue([AGENT]);
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => expect(screen.getByText('Research Bot')).toBeTruthy());
     await chooseAgentAction('Edit');
     await waitFor(() => expect(modelSelect().value).toBe('anthropic/claude-sonnet-4-6'));
@@ -971,7 +995,7 @@ it('opens resolved agent details so a stored removed model is shown as the Defau
   vi.mocked(getAgentIdentity).mockResolvedValue({ identity: '', soul: '' });
   mockList.mockResolvedValue([{ ...AGENT, model: 'openrouter/removed' }]);
   vi.mocked(getAdminAgent).mockResolvedValue({ ...AGENT, requestedModel: 'openrouter/removed' });
-  render(<AgentForm isAdmin />);
+  renderList();
   await screen.findByText('Research Bot');
   await chooseAgentAction('Edit');
   expect(await screen.findByText(/Your admin changed the available models/)).toBeInTheDocument();
@@ -983,12 +1007,14 @@ it('keeps a delayed Edit read from replacing a new agent draft', async () => {
   mockList.mockResolvedValue([AGENT]);
   let release!: (agent: typeof AGENT) => void;
   vi.mocked(getAdminAgent).mockImplementation(() => new Promise((resolve) => { release = resolve; }));
-  render(<AgentForm isAdmin />);
+  renderList();
   await screen.findByText('Research Bot');
   await chooseAgentAction('Edit');
   await waitFor(() => expect(getAdminAgent).toHaveBeenCalled());
-  fireEvent.click(screen.getByRole('button', { name: 'New agent' }));
-  const name = screen.getByLabelText('Name');
+  // Each editor is a page now: back to the list (nothing typed yet, so nothing asks), then New agent.
+  fireEvent.click(screen.getByRole('link', { name: 'Back to Agents' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'New agent' }));
+  const name = await screen.findByLabelText('Name');
   fireEvent.change(name, { target: { value: 'New draft' } });
   release(AGENT);
   await waitFor(() => expect(getAdminAgent).toHaveBeenCalledWith(AGENT.id));
@@ -1004,9 +1030,12 @@ it('keeps a delayed first Edit from replacing a newer Edit', async () => {
   vi.mocked(getAdminAgent).mockImplementation((id) => new Promise((resolve) => {
     if (id === AGENT.id) first = resolve; else second = resolve;
   }));
-  render(<AgentForm isAdmin />);
+  renderList();
   await screen.findByText('Other Bot');
   await chooseAgentAction('Edit', 0);
+  // Each editor is a page now: back to the list, then the second agent's Edit.
+  fireEvent.click(await screen.findByRole('link', { name: 'Back to Agents' }));
+  await screen.findByRole('list', { name: 'Agents' });
   await chooseAgentAction('Edit', 1);
   second(other);
   await screen.findByRole('heading', { name: 'Edit Other Bot' });
@@ -1054,7 +1083,7 @@ describe('AgentForm — no per-agent connector assignment (TASK-799)', () => {
   }
 
   it('a new agent (personal, then switched to team) has no connector section', async () => {
-    render(<AgentForm isAdmin />);
+    renderList();
     await screen.findByText('Research Bot');
     fireEvent.click(screen.getByRole('button', { name: /new agent/i }));
     await waitFor(() => expect((screen.getByLabelText('Model') as HTMLSelectElement).value).not.toBe(''));
@@ -1070,7 +1099,7 @@ describe('AgentForm — no per-agent connector assignment (TASK-799)', () => {
     [0, 'Research Bot'],
     [1, 'Team Bot'],
   ])('editing agent #%i (%s), which has connectors, shows no picker and no sign-in', async (idx, name) => {
-    render(<AgentForm isAdmin />);
+    renderList();
     await screen.findByText(name);
     await chooseAgentAction('Edit', idx);
     await screen.findByRole('heading', { name: `Edit ${name}` });

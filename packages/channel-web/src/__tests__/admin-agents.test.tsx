@@ -12,13 +12,16 @@
  * `/admin/agents/:id/connector-attachments`. `mcpConfigIds` keeps its MCP-only
  * meaning and is sent as [].
  *
- * Strategy: render AgentForm directly (no shell wrapper) for all content
- * tests. AdminShell (wrapped in UserProvider) is used only for the
+ * Strategy: render AgentForm directly (no shell wrapper) for the list's own
+ * tests. The editor is a page of its own since S6b-3b (`AgentEditorPage`, at
+ * `…/settings/agents/new` and `…/settings/agents/<id>/edit`), so the form
+ * tests render the shell at the agents list and open it from there, as a
+ * person does. AdminShell (wrapped in UserProvider) is also used for the
  * "Back to chat" shell-behavior test.
  *
  *   1. AgentForm lists existing agents from `/admin/agents` and renders
  *      their displayName.
- *   2. Clicking "+ New agent" reveals the form (name, identity files, etc.).
+ *   2. Clicking "+ New agent" opens the form (name, identity files, etc.).
  *   3. Filling + submitting the form POSTs to `/admin/agents` with the
  *      camelCase shape AND the `X-Requested-With: ax-admin` CSRF header.
  *   4. Clicking "edit" on a row populates the form WITHOUT throwing —
@@ -42,6 +45,7 @@ import {
 } from '@testing-library/react';
 import { AgentForm } from '../components/admin/AgentForm';
 import { RoutedAdminShell as AdminShell } from '../components/admin/__tests__/routed-admin-shell';
+import { parseSettingsRoute } from '../lib/settings-route';
 import { UserProvider } from '../lib/user-context';
 import type { AuthUser } from '../lib/auth';
 import { PROD_TOOL_CATALOG } from '../lib/__tests__/agent-tool-catalog.fixture';
@@ -55,6 +59,14 @@ async function chooseAgentAction(item: 'Edit' | 'Delete', index = 0) {
 }
 
 const fetchMock = vi.fn();
+
+const LIST = '/workspace/settings/agents';
+
+/** Settings > Agents in the shell: New agent and Edit open the editor's page, and its exits come back here. */
+function renderList() {
+  window.history.replaceState(null, '', LIST);
+  return render(<AdminShell isAdmin onClose={() => {}} initialRoute={parseSettingsRoute(LIST)!} />);
+}
 
 const mockUser: AuthUser = {
   id: 'usr-1',
@@ -96,6 +108,7 @@ function jsonOk(body: unknown): Response {
 }
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/workspace');
   fetchMock.mockReset();
   globalThis.fetch = fetchMock as unknown as typeof fetch;
   // Default: stub all fetches with empty responses.
@@ -120,18 +133,18 @@ describe('AdminSettings — agents tab', () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     fetchMock.mockResolvedValueOnce(jsonOk({ agents: [sampleAgent({ displayName: 'ax' })] }));
 
-    render(<AgentForm isAdmin />);
+    render(<AgentForm />);
     await waitFor(() => {
       expect(screen.getByText('ax')).toBeTruthy();
     });
   });
 
-  it('clicking + New agent reveals the form', async () => {
+  it('clicking + New agent opens the form', async () => {
     fetchMock.mockReset();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     fetchMock.mockResolvedValue(jsonOk({ agents: [], teams: [], connectors: [] }));
 
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => screen.getByText(/New agent/i));
     fireEvent.click(screen.getByText(/New agent/i));
     expect(screen.getByLabelText(/name/i)).toBeTruthy();
@@ -182,7 +195,7 @@ describe('AdminSettings — agents tab', () => {
       return Promise.resolve(jsonOk({ agents: [] }));
     });
 
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => screen.getByText(/New agent/i));
     fireEvent.click(screen.getByText(/New agent/i));
     fireEvent.change(screen.getByLabelText(/name/i), {
@@ -243,7 +256,7 @@ describe('AdminSettings — agents tab', () => {
       return Promise.resolve(jsonOk({ agents: [] }));
     });
 
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => screen.getByText(/New agent/i));
     fireEvent.click(screen.getByText(/New agent/i));
     fireEvent.change(screen.getByLabelText(/name/i), {
@@ -344,7 +357,7 @@ describe('AdminSettings — agents tab', () => {
       return Promise.resolve(jsonOk({ agents: [] }));
     });
 
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => screen.getByText(/New agent/i));
     fireEvent.click(screen.getByText(/New agent/i));
     fireEvent.change(screen.getByLabelText(/name/i), { target: { value: 'new-bot' } });
@@ -384,7 +397,7 @@ describe('AdminSettings — agents tab', () => {
       return Promise.resolve(jsonOk({ agents: [] }));
     });
 
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => screen.getByText(/New agent/i));
     fireEvent.click(screen.getByText(/New agent/i));
 
@@ -415,7 +428,7 @@ describe('AdminSettings — agents tab', () => {
       return Promise.resolve(jsonOk({ agents: [] }));
     });
 
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => screen.getByText(/New agent/i));
     fireEvent.click(screen.getByText(/New agent/i));
 
@@ -467,7 +480,7 @@ describe('AdminSettings — agents tab', () => {
       return Promise.resolve(jsonOk({ agents: [teamAgent] }));
     });
 
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => screen.getByText('team-bot'));
     await chooseAgentAction('Edit');
     await screen.findByRole('heading', { name: 'Edit team-bot' });
@@ -476,6 +489,8 @@ describe('AdminSettings — agents tab', () => {
         'anthropic/claude-sonnet-4-6',
       ),
     );
+    // Save is on the edit page's bar, which shows once something changed.
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'team-bot 2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     // The identity PUT is the last write of a save — once it lands, the save is done.
@@ -520,7 +535,7 @@ describe('AdminSettings — agents tab', () => {
       return Promise.resolve(jsonOk({ teams: [] }));
     });
 
-    render(<AgentForm isAdmin />);
+    renderList();
     await waitFor(() => screen.getByText('probe'));
     // Before the camelCase fix this threw "Cannot read properties of
     // undefined (reading 'join')" inside formFromAgent.
@@ -541,7 +556,7 @@ describe('AdminSettings — agents tab', () => {
     fetchMock.mockResolvedValueOnce(jsonOk({ agents: [] }));
 
     const confirmSpy = vi.spyOn(window, 'confirm');
-    render(<AgentForm isAdmin />);
+    render(<AgentForm />);
     await waitFor(() => screen.getByText('probe'));
     await chooseAgentAction('Delete');
 

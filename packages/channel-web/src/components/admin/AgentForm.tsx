@@ -1,60 +1,31 @@
-import { movedNotice } from '@/lib/models-copy';
 /**
- * AgentForm — CRUD for agents, in the user "Settings" surface. Agents are
+ * AgentForm — the agents list, in the user "Settings" surface. Agents are
  * owner-scoped, so EVERY user manages their OWN agents here (the `/admin/agents`
- * routes are requireUser + owner-scoped, not admin-gated). `isAdmin` gates the
- * admin-only bits: the authored-skill drafts section is admin-only for now.
+ * routes are requireUser + owner-scoped, not admin-gated).
  *
  * Shape mirrors the real `/admin/agents` wire (camelCase + visibility).
  * The legacy snake_case mock fields (desc/color/tag/owner_type) have no
  * counterpart on the server — we drop them rather than send-and-pray.
  *
- * Two states share the same component:
- *
- *   - List view: every agent the actor can see, with edit + delete
- *     buttons per row, and a "+ New agent" button at the top.
- *   - Form view: opens for "+ New agent" or "edit". Submit POSTs (new)
- *     or PATCHes (edit) and re-fetches the list on success.
- *
- * Visibility radio toggles the team picker. The teams list comes from
- * `/admin/teams`. `allowedTools` is picked from the tools this deployment
- * really has (GET /admin/agents/tools, `AgentToolPicker`); a saved name that
- * list lacks is flagged with a Remove button, but a plain save sends it back
- * unchanged: a successful read only proves the name is missing from THIS boot
- * (some tools load only when configured), so only the owner removes it
- * (TASK-1214).
- * Connectors are NOT assigned here (TASK-799) — people add them from the
- * workspace rail.
+ * Every agent the actor can see, with Edit and Delete in each row's menu and
+ * "New agent" at the top. New agent and Edit open the editor on its own page
+ * (`AgentEditorPage`, S6b-3b: `…/settings/agents/new` and
+ * `…/settings/agents/<id>/edit`), which leaves back here after a save; the list
+ * reads again as it mounts.
  */
 import { useEffect, useRef, useState } from 'react';
 import {
   listAdminAgents,
-  listAgentModelOptions,
-  listAgentToolOptions,
-  getAdminAgent,
-  createAgent,
-  patchAgent,
-  getAgentIdentity,
-  putAgentIdentity,
   deleteAgent,
-  listTeams,
   type AdminAgent,
-  type AdminAgentInput,
   type AgentModelOption,
   type Team,
 } from '../../lib/admin';
-import type { ToolCatalogState } from '@/lib/agent-tool-areas';
-import { SkillAttachmentsSection } from './SkillAttachmentsSection';
-import { AuthoredSkillsSection } from './AuthoredSkillsSection';
-import { AgentToolPicker } from './AgentToolPicker';
-import { ArrowLeft, MoreHorizontal } from 'lucide-react';
+import { MoreHorizontal } from 'lucide-react';
 import {
   Button as AxButton,
-  Card,
   ConfirmAction,
   EmptyState,
-  Form,
-  FormActions,
   IconButton,
   List,
   ListPage,
@@ -62,58 +33,12 @@ import {
   Menu,
   MenuItem,
   Notice,
-  RadioGroup,
-  Section,
-  Select,
-  Stack,
-  Text,
-  TextArea,
-  TextField,
 } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
+import { currentPath, pushPath } from '@/lib/app-history';
+import { leaveThen } from '@/lib/leave-guard';
+import { settingsRoutePath, type SettingsRoute } from '@/lib/settings-route';
 import { useAdminPage } from './admin-page';
-
-type FormState = {
-  displayName: string;
-  visibility: 'personal' | 'team';
-  teamId: string;
-  /** The agent's identity and soul (TASK-142, replacing the old single
-   *  "system prompt" field) — `@ax/agents` rows since TASK-989. Loaded async
-   *  on edit-open via getAgentIdentity; saved via putAgentIdentity. The
-   *  people's Instructions are not here: they live on the agent's settings
-   *  page. */
-  identity: string;
-  soul: string;
-  model: string;
-  /** Tool names, in the order they were saved or ticked; never duplicated. */
-  allowedTools: string[];
-};
-
-const emptyForm = (): FormState => ({
-  displayName: '',
-  visibility: 'personal',
-  teamId: '',
-  identity: '',
-  soul: '',
-  // Empty until GET /admin/agents/models resolves — this deployment's
-  // allow-list decides what a valid model is, not a constant in the SPA.
-  model: '',
-  allowedTools: [],
-});
-
-const formFromAgent = (a: AdminAgent): FormState => ({
-  displayName: a.displayName,
-  visibility: a.visibility,
-  teamId: a.visibility === 'team' ? a.ownerId : '',
-  // Identity and soul are loaded separately (getAgentIdentity) once the form
-  // opens — start blank and fill them in when the fetch resolves.
-  identity: '',
-  soul: '',
-  model: a.model,
-  // A saved `Bash, Bash` goes back as one `Bash`: the picker ticks a name or
-  // doesn't, and unticking removes every copy.
-  allowedTools: [...new Set(a.allowedTools ?? [])],
-});
 
 /**
  * The model a freshly-opened picker is EFFECTIVELY showing: the user's explicit
@@ -177,47 +102,12 @@ export function agentCaption(
   return parts.join(' · ');
 }
 
-export function AgentForm({ isAdmin }: { isAdmin: boolean }) {
+export function AgentForm() {
   const page = useAdminPage('agents');
   // The list's primary action: where focus parks after a delete.
   const newRef = useRef<HTMLButtonElement>(null);
   const [pendingDelete, setPendingDelete] = useState<AdminAgent | null>(null);
   const [agents, setAgents] = useState<AdminAgent[]>([]);
-  // `null` = not yet loaded (radio disabled), `[]` = loaded but empty.
-  // Distinguishing the two prevents writing an empty `teamId` if the
-  // user toggles to `team` before `/admin/teams` resolves.
-  const [teams, setTeams] = useState<Team[] | null>(null);
-  // The selectable models for this deployment, from GET /admin/agents/models
-  // — the operator's agents allow-list, labelled by whichever
-  // `models:list-supported:<provider>` registrants are loaded (an allow-listed
-  // ref whose provider has no registrant still appears, labelled with its own
-  // id). `null` = not loaded yet, `[]` = loaded and genuinely empty (an empty
-  // allow-list), which the form calls out instead of showing a blank picker.
-  const [models, setModels] = useState<AgentModelOption[] | null>(null);
-  const [defaultModel, setDefaultModel] = useState<string | null>(null);
-  const [modelsError, setModelsError] = useState<string | null>(null);
-  const [modelsTick, setModelsTick] = useState(0);
-  const [toolsTick, setToolsTick] = useState(0);
-  // The tool names the picker offers (GET /admin/agents/tools, TASK-1214).
-  // Save never drops a saved name on its own; only the picker's Remove does.
-  const [toolCatalog, setToolCatalog] = useState<ToolCatalogState>({ status: 'loading' });
-  const [editing, setEditing] = useState<AdminAgent | 'new' | null>(null);
-  const [form, setForm] = useState<FormState>(() => emptyForm());
-  const [busy, setBusy] = useState(false);
-  const editRequest = useRef(0);
-  useEffect(() => () => { editRequest.current += 1; }, []);
-  const [error, setError] = useState<string | null>(null);
-  // Whether the agent's identity and soul are still loading (edit view). The
-  // textareas are disabled until the fetch resolves so a save can't race a
-  // half-loaded form and blank text the user never saw.
-  const [identityLoading, setIdentityLoading] = useState(false);
-  // Whether that load FAILED. The fields stay disabled and Save skips the
-  // identity write: blank fields written back over text we never read would
-  // erase it. The rest of the form still saves.
-  const [identityLoadFailed, setIdentityLoadFailed] = useState(false);
-  const [identityTick, setIdentityTick] = useState(0);
-  const identityFieldsLocked =
-    editing !== 'new' && (identityLoading || identityLoadFailed);
 
   const [listError, setListError] = useState<string | null>(null);
   const refresh = async () => {
@@ -234,521 +124,68 @@ export function AgentForm({ isAdmin }: { isAdmin: boolean }) {
     void refresh();
   }, []);
 
-  // Teams + models are only needed once the form actually opens — they feed
-  // the team picker and the model picker. Defer fetching until then so the
-  // list view stays a single round-trip. The teams lookup is best-effort: if it
-  // fails or returns a shape we can't read, fall back to an empty array — the
-  // form still submits.
-  useEffect(() => {
-    if (editing === null) return;
-    void listTeams()
-      .then((t) => setTeams(t ?? []))
-      .catch(() => setTeams([]));
-  }, [editing]);
+  // The editor is a page of its own, opened from here: its back link returns to this list.
+  const openEditor = (to: Extract<SettingsRoute, { kind: 'agent-new' | 'agent-edit' }>) =>
+    leaveThen(() => pushPath(settingsRoutePath(to), { returnTo: currentPath() }));
 
-  useEffect(() => {
-    if (editing === null) return;
-    // The model list is NOT best-effort-empty: an empty picker with no
-    // explanation is how someone ends up staring at a form they can't submit.
-    // A failure is surfaced in the form (see the Model field below).
-    setModelsError(null);
-    void listAgentModelOptions()
-      .then(({ models: m, defaultModel: d }) => { setModels(m); setDefaultModel(d); })
-      .catch((err: unknown) => {
-        setModels([]);
-        setModelsError(err instanceof Error ? err.message : String(err));
-      });
-  }, [editing, modelsTick]);
-
-  // TASK-1214 — read the tool list each time the form OPENS, so "close and
-  // reopen this form" really retries a failed read. Keyed on the form being
-  // open, not on `editing`: a skill-attachment save swaps in a new `editing`
-  // object, and re-reading then would blank the picker to "Loading…" under the
-  // person's hands. A reply that lands after the form closed is dropped, and
-  // closing resets to `loading`, so the next open never shows an old read.
-  const formOpen = editing !== null;
-  useEffect(() => {
-    if (!formOpen) return;
-    let cancelled = false;
-    void listAgentToolOptions()
-      .then((catalog) => {
-        if (!cancelled) setToolCatalog({ status: 'ok', ...catalog });
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setToolCatalog({ status: 'failed' });
-        console.warn('could not read the tool list', err);
-      });
-    return () => {
-      cancelled = true;
-      setToolCatalog({ status: 'loading' });
-    };
-  }, [formOpen, toolsTick]);
-
-  // TASK-142 — load the agent's identity and soul when editing an existing
-  // agent. A new agent has none yet (its first save writes them), so we skip
-  // the fetch for 'new'. The `cancelled` guard drops a stale resolve if the
-  // user navigates away (or to another agent) before it lands, so we never
-  // splice one agent's identity into another's form.
-  useEffect(() => {
-    setIdentityLoadFailed(false);
-  }, [editing]);
-
-  useEffect(() => {
-    if (editing === null || editing === 'new') return;
-    const agentId = editing.id;
-    let cancelled = false;
-    setIdentityLoading(true);
-    void getAgentIdentity(agentId)
-      .then((loaded) => {
-        if (cancelled) return;
-        setForm((f) => ({
-          ...f,
-          identity: loaded.identity,
-          soul: loaded.soul,
-        }));
-        setIdentityLoadFailed(false);
-      })
-      .catch(() => {
-        // Not best-effort (TASK-989): the fields stay disabled and the save
-        // leaves the identity alone, because blank fields over text we could
-        // not read are one Save away from erasing it.
-        if (!cancelled) setIdentityLoadFailed(true);
-      })
-      .finally(() => {
-        if (!cancelled) setIdentityLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [editing, identityTick]);
-
-  const startNew = () => {
-    editRequest.current += 1;
-    setBusy(false);
-    setError(null);
-    setForm(emptyForm());
-    setEditing('new');
-  };
-
-  const startEdit = async (a: AdminAgent) => {
-    const request = ++editRequest.current;
-    setError(null);
-    setBusy(true);
-    try {
-      const resolved = await getAdminAgent(a.id);
-      if (request !== editRequest.current) return;
-      setForm(formFromAgent(resolved));
-      setEditing(resolved);
-    } catch (err) {
-      if (request !== editRequest.current) return;
-      setError('We could not load this agent. Try opening it again.');
-      console.warn('could not read agent details', err);
-    } finally {
-      if (request === editRequest.current) setBusy(false);
-    }
-  };
-
-  // What the picker renders: the fetched options, plus the agent's CURRENT
-  // model when the list no longer carries it (allow-list changed, provider
-  // swapped), labelled "(not available)". The package Select would show a bare
-  // ref for a value no option holds (#401); this fallback says why it's there.
-  const fetchedModels = models ?? [];
-  const currentModelMissing =
-    form.model !== '' && !fetchedModels.some((m) => m.id === form.model);
-  const modelOptions: AgentModelOption[] = currentModelMissing
-    ? [
-        ...fetchedModels,
-        { id: form.model, label: `${form.model} (not available)`, kind: 'either' },
-      ]
-    : fetchedModels;
-
-  const selectedModel = effectiveModelId(form.model, modelOptions, defaultModel);
-
-  const cancelForm = () => {
-    editRequest.current += 1;
-    setBusy(false);
-    setEditing(null);
-    setError(null);
-  };
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (busy) return;
-    if (!form.displayName.trim()) {
-      setError('Give the agent a name.');
-      return;
-    }
-    if (form.visibility === 'team' && !form.teamId) {
-      setError('Pick the team this agent belongs to.');
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    // TASK-1214 — sent as picked, names the tool list lacks included: that
-    // list only describes this boot, so dropping them here would silently
-    // delete tools that exist when, say, a key is set. The picker's Remove
-    // button is the only way they leave. (Deduped on load and by `setTools`.)
-    const allowedTools = form.allowedTools;
-    // `mcpConfigIds` carries MCP configs only; connectors are added from the
-    // workspace rail, not this form (TASK-799). The wildcard sentinel
-    // (`allowedTools=[] && mcpConfigIds=[]`) is reserved for the dev-mode bypass
-    // and rejected by the admin API.
-    const mcpConfigIds: string[] = [];
-    // TASK-147 — a WILDCARD/BARE agent (persisted `allowedTools` empty AND no
-    // mcp configs) is a legitimate, store-allowed state. Editing such an agent's
-    // identity must NOT force the user to enumerate tools. So the tools-required
-    // gate fires only when the save would CREATE a new wildcard agent or DEMOTE
-    // a previously-tool-listed agent to wildcard — never on a bare-stays-bare
-    // identity edit. (The standalone PUT /admin/agents/:id/identity route was
-    // always ungated; this realigns the combined form with it — the TASK-143
-    // walk GLITCH.)
-    const editingExisting = editing !== null && editing !== 'new' ? editing : null;
-    const wasBare =
-      editingExisting !== null &&
-      editingExisting.allowedTools.length === 0 &&
-      editingExisting.mcpConfigIds.length === 0;
-    // "Staying bare" — editing an already-bare agent without adding any tools.
-    // This is the identity-only path the gate must let through.
-    const bareStaysBare = wasBare && allowedTools.length === 0;
-    if (allowedTools.length === 0 && !bareStaysBare) {
-      setBusy(false);
-      // Without a loaded list there is nothing to pick, so "pick one" would be
-      // an instruction nobody can follow — say what is actually in the way.
-      setError(
-        toolCatalog.status === 'loading'
-          ? 'We’re still loading the list of tools. Give it a second and try again.'
-          : toolCatalog.status === 'failed'
-            ? 'We couldn’t load the list of tools, so there’s nothing to pick yet. Use Try again on the tool list above, then save.'
-            : 'Pick at least one tool for this agent — “Files and commands” is a safe start.',
-      );
-      return;
-    }
-    // The server rejects an empty/unknown model, so say why HERE rather than
-    // shipping a blank one and surfacing a bare 400. Two distinct causes: the
-    // list is still in flight, or this deployment genuinely has no models.
-    // Gate on the DERIVED selection — the one the picker is actually showing —
-    // so this error can never contradict the visible dropdown (#401).
-    if (!selectedModel) {
-      setBusy(false);
-      setError(
-        models === null
-          ? 'We’re still loading the list of models. Give it a second and try again.'
-          : 'No model is available to assign yet. Set up a model provider first.',
-      );
-      return;
-    }
-    const base: AdminAgentInput = {
-      displayName: form.displayName.trim(),
-      model: selectedModel,
-      allowedTools,
-      mcpConfigIds,
-      visibility: form.visibility,
-      ...(form.visibility === 'team' ? { teamId: form.teamId } : {}),
-    };
-    try {
-      // The agent id the identity files are saved under: the freshly created id
-      // for a new agent, or the edited agent's id.
-      let agentId: string;
-      if (editing === 'new') {
-        const created = await createAgent(base);
-        agentId = created.id;
-      } else if (editing) {
-        // PATCH cannot change visibility/teamId; send only fields the
-        // backend accepts on update.
-// `model` goes out ONLY if the user changed it. For an agent the admin moved
-// onto the Default, `editing.model` is that Default; re-sending it would save
-// the swap as the owner's own choice.
-const patch: Partial<AdminAgentInput> = { displayName: base.displayName };
-if (base.model !== editing.model) patch.model = base.model;
-
-        // TASK-147 — on a bare-stays-bare edit, OMIT the tool fields entirely.
-        // The server's wildcard guard rejects a PATCH that sends BOTH
-        // `allowedTools: []` AND `mcpConfigIds: []`; omitting them leaves the
-        // agent's existing (empty) tool scope untouched so the identity save can
-        // proceed. For every other edit we send the tool fields as usual.
-        if (!bareStaysBare) {
-          patch.allowedTools = base.allowedTools;
-          patch.mcpConfigIds = base.mcpConfigIds;
-        }
-        await patchAgent(editing.id, patch);
-        agentId = editing.id;
-      } else {
-        // Unreachable (form view requires editing !== null), but keeps the
-        // type-narrowing honest.
-        setBusy(false);
-        return;
-      }
-      // TASK-142 — save the agent's identity and soul (scanned server-side
-      // before they are stored). A separate PUT after the agent exists (new
-      // agents are created first). Skipped when the load failed: those fields
-      // are blank placeholders, not the agent's text.
-      if (!identityLoadFailed) {
-        await putAgentIdentity(agentId, {
-          identity: form.identity,
-          soul: form.soul,
-        });
-      }
-      await refresh();
-      setEditing(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // ── List view ──────────────────────────────────────────────────────────
-  // The create/edit form is a screen in place of the list, under the same page title; the page's action is the list's.
-  if (editing === null) {
-    return (
-      <ListPage
-        {...page}
-        primaryAction={<AxButton intent="primary" ref={newRef} onClick={startNew}>New agent</AxButton>}
-      >
-        {(error || listError) && (
-          <Stack gap="sm">
-            {error && <Notice tone="danger">{error}</Notice>}
-            {listError && (
-              <Notice tone="danger" action={{ label: 'Try again', onClick: () => void refresh() }}>
-                {listError}
-              </Notice>
-            )}
-          </Stack>
-        )}
-
-        {agents.length === 0 ? (
-          listError ? null : <EmptyState title="No agents yet." description="Make one." />
-        ) : (
-          <List label="Agents">
-            {agents.map((a) => (
-              <ListRow
-                key={a.id}
-                title={a.displayName}
-                meta={agentCaption(a, teams, models)}
-                trailing={
-                  <Menu trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${a.displayName}`} intent="quiet" />}>
-                    <MenuItem onSelect={() => startEdit(a)}>Edit</MenuItem>
-                    <MenuItem tone="danger" onSelect={() => setPendingDelete(a)}>Delete</MenuItem>
-                  </Menu>
-                }
-              />
-            ))}
-          </List>
-        )}
-        {/* TASK-718: say what goes with the agent. Every item named here
-            is really deleted (conversations and their attachments, the
-            agent's saved files, its routines) -- do not add a claim
-            without the code behind it, and do not promise anything is
-            kept. Data loss, so plain and direct: no jokes. Mounted per opening, so each
-            open starts from a fresh dialog. */}
-        {pendingDelete !== null && (
-          <ConfirmAction
-            open
-            onOpenChange={(open) => { if (!open) setPendingDelete(null); }}
-            title="Delete agent?"
-            description={`Delete ${pendingDelete.displayName}? We will delete its conversations, the files in them, the files it saved and its routines along with it. This cannot be undone.`}
-            confirmLabel="Delete agent"
-            errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
-            onConfirm={async () => {
-              await deleteAgent(pendingDelete.id);
-              await refresh();
-              // The row that opened this is gone; park focus on the list's primary action.
-              focusAfterRemoval(() => newRef.current);
-            }}
-          />
-        )}
-      </ListPage>
-    );
-  }
-
-  // ── Create / edit form view ────────────────────────────────────────────
   return (
-    <ListPage {...page}>
-      <Section
-        title={editing === 'new' ? 'New agent' : `Edit ${form.displayName}`}
-        action={<AxButton intent="quiet" size="sm" icon={ArrowLeft} onClick={cancelForm}>Back</AxButton>}
-      >
-        <Card>
-          <Form onSubmit={(e) => void submit(e)}>
-            {/* Name */}
-            <TextField
-              id="agent-name"
-              label="Name"
-              value={form.displayName}
-              onChange={(value) => setForm((f) => ({ ...f, displayName: value }))}
-              required
-            />
+    <ListPage
+      {...page}
+      primaryAction={
+        <AxButton intent="primary" ref={newRef} onClick={() => openEditor({ kind: 'agent-new' })}>
+          New agent
+        </AxButton>
+      }
+    >
+      {listError && (
+        <Notice tone="danger" action={{ label: 'Try again', onClick: () => void refresh() }}>
+          {listError}
+        </Notice>
+      )}
 
-            {/* Visibility — disabled for edits: the backend rejects visibility
-                changes. `team` also waits for the teams to load: flipping to it
-                before then would write an empty teamId and the server would
-                reject the submit. */}
-            <RadioGroup
-              label="Visibility"
-              name="visibility"
-              value={form.visibility}
-              onChange={(visibility) =>
-                setForm((f) => ({
-                  ...f,
-                  visibility,
-                  teamId: visibility === 'team' ? (teams?.[0]?.id ?? '') : '',
-                }))
-              }
-              options={[
-                { value: 'personal', label: 'personal', disabled: editing !== 'new' },
-                {
-                  value: 'team',
-                  label: 'team',
-                  disabled: editing !== 'new' || teams === null,
-                  ...(editing === 'new' && teams === null ? { description: 'loading teams…' } : {}),
-                },
-              ]}
-            />
-
-            {/* Team picker (conditional) */}
-            {form.visibility === 'team' && (
-              <Select
-                id="agent-team"
-                label="Team"
-                value={form.teamId}
-                disabled={editing !== 'new'}
-                onChange={(teamId) => setForm((f) => ({ ...f, teamId }))}
-                options={(teams ?? []).map((t) => ({ value: t.id, label: t.displayName }))}
-              />
-            )}
-
-            {/* Model — the options are whatever THIS deployment allows
-                (GET /admin/agents/models = the operator's agents allow-list,
-                with labels from whichever `models:list-supported:<provider>`
-                registrants are loaded), never a list baked into the SPA.
-                Values are `provider/model-id` refs. */}
-            {editing !== null && editing !== 'new' && editing.requestedModel !== undefined && (
-              <Notice tone="info">{movedNotice(modelOptions.find((o) => o.id === editing.model)?.label ?? editing.model)}</Notice>
-            )}
-            {models !== null && modelOptions.length === 0 ? (
-              <Stack gap="sm">
-                <Text role="body-strong">Model</Text>
-                <Notice
-                  tone="danger"
-                  {...(modelsError === null
-                    ? {}
-                    : { action: { label: 'Try again', onClick: () => { setModels(null); setModelsTick((n) => n + 1); } } })}
-                >
-                  {modelsError === null
-                    ? 'No models are available yet. That usually means no model provider is configured — add a provider key on the Model config tab, then reopen this form.'
-                    : `We couldn’t load the model list (${modelsError}).`}
-                </Notice>
-              </Stack>
-            ) : (
-              <Select
-                id="agent-model"
-                label="Model"
-                // While the list loads the picker is disabled and says so (its
-                // placeholder), whatever the agent's stored model is.
-                value={models === null ? '' : selectedModel}
-                placeholder="Loading models…"
-                disabled={models === null}
-                onChange={(model) => setForm((f) => ({ ...f, model }))}
-                options={(models === null ? [] : modelOptions).map((m) => ({ value: m.id, label: m.label }))}
-              />
-            )}
-
-            {/* Identity and soul (TASK-142; `@ax/agents` rows since TASK-989).
-                The people's Instructions are edited on the agent's settings
-                page, not here. */}
-            <Stack gap="sm">
-              <TextArea
-                id="agent-identity"
-                label="Identity"
-                rows={4}
-                placeholder="Who this agent is — name, what it is, how it presents itself."
-                value={form.identity}
-                disabled={identityFieldsLocked}
-                onChange={(identity) => setForm((f) => ({ ...f, identity }))}
-                description={
-                  editing !== 'new' && identityLoadFailed
-                    ? undefined
-                    : editing !== 'new' && identityLoading
-                      ? 'Loading the agent’s identity…'
-                      : 'How this agent describes itself. It can update this as it grows.'
-                }
-              />
-              {editing !== 'new' && identityLoadFailed ? (
-                <Notice
-                  tone="danger"
-                  action={{ label: 'Try again', busy: identityLoading, onClick: () => setIdentityTick((n) => n + 1) }}
-                >
-                  We couldn’t load this agent’s identity, so saving leaves it as it is.
-                </Notice>
-              ) : null}
-            </Stack>
-
-            {/* Soul */}
-            <TextArea
-              id="agent-soul"
-              label="Soul"
-              rows={5}
-              placeholder="This agent’s values, voice, and the boundaries it holds."
-              value={form.soul}
-              disabled={identityFieldsLocked}
-              onChange={(soul) => setForm((f) => ({ ...f, soul }))}
-              description="Its values and the boundaries it holds. It can update this too."
-            />
-
-            {/* Allowed tools (TASK-1214) — ticked from the names this
-                deployment really has. `unrestricted`: an existing agent saved
-                with no tools at all (the wildcard) and still nothing picked. */}
-            <AgentToolPicker
-              onRetry={() => setToolsTick((n) => n + 1)}
-              catalog={toolCatalog}
-              selected={form.allowedTools}
-              onChange={(next) => setForm((f) => ({ ...f, allowedTools: next }))}
-              unrestricted={
-                editing !== 'new' &&
-                editing.allowedTools.length === 0 &&
-                editing.mcpConfigIds.length === 0 &&
-                form.allowedTools.length === 0
+      {agents.length === 0 ? (
+        listError ? null : <EmptyState title="No agents yet." description="Make one." />
+      ) : (
+        <List label="Agents">
+          {agents.map((a) => (
+            <ListRow
+              key={a.id}
+              title={a.displayName}
+              // Teams and models are the editor's reads; the list stays one round-trip, so the caption says who
+              // can see the agent and leaves the rest to the editor.
+              meta={agentCaption(a, null, null)}
+              trailing={
+                <Menu trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${a.displayName}`} intent="quiet" />}>
+                  <MenuItem onSelect={() => openEditor({ kind: 'agent-edit', agentId: a.id })}>Edit</MenuItem>
+                  <MenuItem tone="danger" onSelect={() => setPendingDelete(a)}>Delete</MenuItem>
+                </Menu>
               }
             />
-
-            {error && (
-              <Notice tone="danger">{error}</Notice>
-            )}
-
-            <FormActions submitLabel="Save" busy={busy} onCancel={cancelForm} />
-          </Form>
-        </Card>
-
-        {/* Skill attachments — only available when editing an existing agent.
-            New agents get their skill-attachment section after first save. */}
-        {editing !== 'new' && (
-          <SkillAttachmentsSection
-            agentId={editing.id}
-            initialAttachments={editing.skillAttachments ?? []}
-            isAdmin={isAdmin}
-            onSaved={(next) => {
-              // Functional updater + identity guard: if the user has
-              // navigated to a different agent (or to 'new') by the time
-              // the save resolves, don't reopen the stale edit view.
-              setEditing((current) => {
-                if (current === 'new' || current === null) return current;
-                if (current.id !== editing.id) return current;
-                return { ...current, skillAttachments: next };
-              });
-            }}
-          />
-        )}
-
-        {/* Authored skills — the agent's model-proposed skill DRAFTS + approval.
-            A distinct capability-grant flow whose routes stay admin-only for now
-            (its owner-scoped opening is a tracked follow-up), so it's hidden for
-            non-admins. Only meaningful once the agent exists. */}
-        {editing !== 'new' && isAdmin && (
-          <AuthoredSkillsSection agentId={editing.id} />
-        )}
-      </Section>
+          ))}
+        </List>
+      )}
+      {/* TASK-718: say what goes with the agent. Every item named here
+          is really deleted (conversations and their attachments, the
+          agent's saved files, its routines) -- do not add a claim
+          without the code behind it, and do not promise anything is
+          kept. Data loss, so plain and direct: no jokes. Mounted per opening, so each
+          open starts from a fresh dialog. */}
+      {pendingDelete !== null && (
+        <ConfirmAction
+          open
+          onOpenChange={(open) => { if (!open) setPendingDelete(null); }}
+          title="Delete agent?"
+          description={`Delete ${pendingDelete.displayName}? We will delete its conversations, the files in them, the files it saved and its routines along with it. This cannot be undone.`}
+          confirmLabel="Delete agent"
+          errorMessage={(err) => (err instanceof Error ? err.message : String(err))}
+          onConfirm={async () => {
+            await deleteAgent(pendingDelete.id);
+            await refresh();
+            // The row that opened this is gone; park focus on the list's primary action.
+            focusAfterRemoval(() => newRef.current);
+          }}
+        />
+      )}
     </ListPage>
   );
 }
-

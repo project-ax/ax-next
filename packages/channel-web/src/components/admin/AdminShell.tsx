@@ -9,6 +9,7 @@ import { ProvidersPanel } from './ProvidersPanel';
 import { ModelConfigTab } from './ModelConfigTab';
 import { AuthProvidersTab } from './AuthProvidersTab';
 import { AgentForm } from './AgentForm';
+import { AgentEditorPage } from './AgentEditorPage';
 import { TeamList } from './TeamList';
 import { BrandingTab } from './BrandingTab';
 import { SlackTab } from './SlackTab';
@@ -104,7 +105,10 @@ export function AdminShell({
     {tab === 'model-config' && <ModelConfigTab />}
     {tab === 'models' && <ModelsTab onOpenKeys={() => onNavigate({ kind: 'settings', tab: 'providers' })} />}
     {tab === 'auth-providers' && <AuthProvidersTab />}
-    {tab === 'agents' && <AgentForm isAdmin={isAdmin} />}
+    {tab === 'agents' && <AgentForm />}
+    {(shown.kind === 'agent-new' || shown.kind === 'agent-edit') && (
+      <AgentEditorPage key={settingsRoutePath(shown)} route={shown} isAdmin={isAdmin} />
+    )}
     {(shown.kind === 'routine-new' || shown.kind === 'routine-edit') && <RoutineEditorPage key={settingsRoutePath(shown)} route={shown} />}
     {(shown.kind === 'default-routine-new' || shown.kind === 'default-routine-edit') && <DefaultRoutineEditorPage key={settingsRoutePath(shown)} route={shown} />}
     {tab === 'routines' && (

@@ -6,6 +6,7 @@ import { patchAgentSkillAttachments } from '@/lib/admin';
 import type { SkillSummary } from '@ax/skills';
 import { afterDialogCloses } from '@/lib/focus-after-removal';
 import { focusFirst, type FocusTarget } from '@/lib/focus-when-ready';
+import { useLeaveGuard } from '@/lib/leave-guard';
 import {
   Button,
   Card,
@@ -64,6 +65,8 @@ export function SkillAttachmentsSection({
   const dirty =
     attachments.length !== baseline.length ||
     attachments.some((a, i) => a.skillId !== baseline[i]?.skillId);
+  // Leaving the page with attachments unsaved, or while they save, asks first: they used to be dropped silently.
+  useLeaveGuard(dirty || saving);
 
   useEffect(() => {
     setReadError(null);

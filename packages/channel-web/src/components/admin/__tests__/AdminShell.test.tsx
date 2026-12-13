@@ -290,7 +290,8 @@ describe('AdminShell — initialTab (TASK-627)', () => {
     );
     expect(active('Agents')).toBe(true);
     expect(active('Skills')).toBe(false);
-    await new Promise((r) => setTimeout(r, 20));
+    // The editor page is drawn instead (its title says so while the agent loads, or if it can't), and the list isn't.
+    expect(await screen.findByRole('heading', { level: 1, name: /^Edit / })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'New agent' })).toBeNull();
   });
 
