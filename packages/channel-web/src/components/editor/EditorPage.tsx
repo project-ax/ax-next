@@ -7,7 +7,7 @@
  * steps back in history, so the person lands on the page they left, scroll and all. A pasted or reloaded link has no
  * `returnTo`; back pushes the fallback.
  */
-import { createContext, useContext, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import { DetailPage } from '@project-ax/ui';
 import { SETTINGS_TAB_LABELS } from '@/components/admin/AdminSidebar';
 import { goBack, pushPath, readReturnTo, replacePath } from '@/lib/app-history';
@@ -74,6 +74,21 @@ export function EditorPage({ title, description, fallback, children }: EditorPag
   useLayoutEffect(() => {
     titleRef.current?.focus();
   }, []);
+  // Leaving: the page returned to may not focus its title, and the control that had focus is gone with this page.
+  // One frame later, if focus is on nothing, it goes to the destination's h1. Focus someone took on purpose stays.
+  useEffect(
+    () => () => {
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        if (active !== null && active !== document.body && active.isConnected) return;
+        const h1 = document.querySelector('h1');
+        if (h1 === null) return;
+        if (!h1.hasAttribute('tabindex')) h1.setAttribute('tabindex', '-1');
+        h1.focus();
+      });
+    },
+    [],
+  );
   const onNavigate = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
       return;

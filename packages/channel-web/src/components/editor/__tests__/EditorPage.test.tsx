@@ -39,6 +39,27 @@ function Destination() {
   );
 }
 
+let destination: 'focusing' | 'plain' | 'button' = 'focusing';
+
+function Plain() {
+  return <h1>Plain destination</h1>;
+}
+
+function WithButton() {
+  const ref = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    ref.current?.focus();
+  }, []);
+  return (
+    <>
+      <h1>Button destination</h1>
+      <button ref={ref} type="button">
+        Own control
+      </button>
+    </>
+  );
+}
+
 function Harness({ guard = false, to }: { guard?: boolean; to?: string | undefined }) {
   const path = useAppPath();
   return (
@@ -48,7 +69,7 @@ function Harness({ guard = false, to }: { guard?: boolean; to?: string | undefin
           <Inside guard={guard} to={to} />
         </EditorPage>
       ) : (
-        <Destination />
+        destination === 'plain' ? <Plain /> : destination === 'button' ? <WithButton /> : <Destination />
       )}
       <LeaveGuardHost />
     </>
@@ -57,6 +78,7 @@ function Harness({ guard = false, to }: { guard?: boolean; to?: string | undefin
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/workspace');
+  destination = 'focusing';
 });
 afterEach(cleanup);
 
@@ -140,6 +162,42 @@ describe('EditorPage', () => {
       await new Promise((r) => setTimeout(r, 100));
     });
     expect(document.activeElement).toBe(title);
+  });
+
+  it("leaving to a page that doesn't focus its title puts focus on its h1", async () => {
+    destination = 'plain';
+    window.history.replaceState(null, '', TASKS);
+    pushPath(EDITOR, { returnTo: TASKS });
+    render(<Harness guard />);
+    const back = screen.getByRole('link', { name: 'Back to Tasks' });
+    back.focus();
+    fireEvent.click(back);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    const h1 = await screen.findByRole('heading', { level: 1, name: 'Plain destination' });
+    await waitFor(() => expect(document.activeElement).toBe(h1));
+  });
+
+  it("browser Back off an editor focuses the previous page's h1", async () => {
+    destination = 'plain';
+    window.history.replaceState(null, '', TASKS);
+    pushPath(EDITOR, { returnTo: TASKS });
+    render(<Harness />);
+    window.history.back();
+    const h1 = await screen.findByRole('heading', { level: 1, name: 'Plain destination' });
+    await waitFor(() => expect(document.activeElement).toBe(h1));
+  });
+
+  it('a destination that focuses its own control keeps it', async () => {
+    destination = 'button';
+    window.history.replaceState(null, '', TASKS);
+    pushPath(EDITOR, { returnTo: TASKS });
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('link', { name: 'Back to Tasks' }));
+    const button = await screen.findByRole('button', { name: 'Own control' });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 100));
+    });
+    expect(document.activeElement).toBe(button);
   });
 
   it('done() with no opener replaces the entry with the fallback', () => {
