@@ -567,7 +567,16 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
       {skillId === undefined ? (
         <FormActions submitLabel="Create skill" busy={saving} disabled={saveBlocked} onCancel={onCancel} />
       ) : (
-        <SaveBar dirty={dirty} busy={saving} disabled={saveBlocked} onDiscard={() => show(loaded)} />
+        <SaveBar
+          dirty={dirty}
+          busy={saving}
+          disabled={saveBlocked}
+          // The loaded skill back, and no error from a save of the draft that just went.
+          onDiscard={() => {
+            show(loaded);
+            setServerError(null);
+          }}
+        />
       )}
     </Form>
   );

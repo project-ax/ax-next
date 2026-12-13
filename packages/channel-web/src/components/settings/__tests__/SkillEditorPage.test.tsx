@@ -260,6 +260,55 @@ describe('the skill editor on a page', () => {
     expect(screen.queryByText('Unsaved changes')).toBeNull();
   });
 
+  it('Discard after a failed save clears the save\'s error', async () => {
+    vi.mocked(updateUserSkill).mockRejectedValueOnce(new Error('update skill: 500'));
+    await editFromList();
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Sharper helper.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('update skill: 500')).toBeVisible();
+    expect(window.location.pathname).toBe(EDIT);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.getByLabelText('Description')).toHaveValue('My private helper.');
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    // A clean form shows no error from a save it no longer holds.
+    expect(screen.queryByText('update skill: 500')).toBeNull();
+  });
+
+  it('Discard after switching to raw and editing puts the form back as loaded', async () => {
+    await editFromList();
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Advanced — edit raw SKILL\.md/ }));
+    const raw = screen.getByLabelText('Raw SKILL.md');
+    // Switching alone is not an edit.
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    fireEvent.change(raw, { target: { value: '---\nname: my-helper\ndescription: Edited in raw.\n---\nNew body' } });
+    expect(screen.getByText('Unsaved changes')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByLabelText('Raw SKILL.md')).toBeNull();
+    expect(screen.getByLabelText('Description')).toHaveValue('My private helper.');
+    expect(screen.getByLabelText('Instructions')).toHaveValue('Do the helpful thing.');
+    expect(screen.getByRole('checkbox', { name: /Advanced — edit raw SKILL\.md/ })).not.toBeChecked();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+  });
+
+  it('a raw-loaded skill switched to the form and edited: Discard puts raw mode back', async () => {
+    vi.mocked(getUserSkill).mockResolvedValue({ ...detail('my-helper', 'x'), manifestYaml: 'description: no name\n' });
+    window.history.replaceState(null, '', EDIT);
+    render(<App />);
+    await heading('Edit skill');
+    fireEvent.change(await screen.findByLabelText('Raw SKILL.md'), {
+      target: { value: '---\nname: my-helper\ndescription: fixed\n---\nBody' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Advanced — edit raw SKILL\.md/ }));
+    expect(screen.getByLabelText('Description')).toHaveValue('fixed');
+    expect(screen.getByText('Unsaved changes')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.getByLabelText('Raw SKILL.md')).toHaveValue('---\ndescription: no name\n---\nDo the helpful thing.');
+    expect(screen.queryByLabelText('Description')).toBeNull();
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+  });
+
   it('a reload on …/skills/<id>/edit reopens the editor; a failed load shows its error', async () => {
     window.history.replaceState(null, '', EDIT);
     const { unmount } = render(<App />);
