@@ -3,9 +3,9 @@
  * move through `leaveThen`, browser Back through `app-history`, and a reload or tab close through `beforeunload`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { subscribePath } from '../app-history';
-import { isLeaveGuarded, leaveThen, LeaveGuardHost, useLeaveGuard } from '../leave-guard';
+import { isLeaveGuarded, leaveThen, LeaveGuardHost, releaseAllLeaveGuards, useLeaveGuard } from '../leave-guard';
 
 const TITLE = 'Discard unsaved changes?';
 const DESCRIPTION = 'You have changes that haven’t been saved. If you leave now, they’re lost.';
@@ -84,7 +84,8 @@ describe('leave guard', () => {
     leave();
     const asked = dialog();
     expect(within(asked).getByText(DESCRIPTION)).toBeInTheDocument();
-    expect(within(asked).getByRole('button', { name: 'Discard' })).toBeInTheDocument();
+    // tone="danger": the package exposes it only as the danger fill (its own confirm-action test reads the same class).
+    expect(within(asked).getByRole('button', { name: 'Discard' }).className).toContain('ax-bg-status-danger');
     expect(go).not.toHaveBeenCalled();
 
     fireEvent.click(within(asked).getByRole('button', { name: 'Cancel' }));
@@ -187,6 +188,46 @@ describe('leave guard', () => {
 
     await waitFor(() => expect(listener).toHaveBeenCalledWith('/workspace/tasks/a1/t1/edit'));
     expect(window.location.hash).toBe('');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('releasing every guard while the question is open closes it and drops the move', async () => {
+    const go = vi.fn();
+    render(<Probe active go={go} />);
+    leave();
+    expect(dialog()).toBeInTheDocument();
+
+    // A save that was in flight lands: its page releases every guard and decides where to go itself.
+    act(() => releaseAllLeaveGuards());
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(go).not.toHaveBeenCalled();
+    // Nothing stale is left to answer: the next leave runs at once.
+    leave();
+    expect(go).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('releasing every guard during a guarded Back stays on the page, and the next Back is not swallowed', async () => {
+    window.history.pushState(null, '', '/workspace/tasks');
+    window.history.pushState(null, '', '/workspace/tasks/a1/t1/edit');
+    const listener = vi.fn();
+    unsubscribe = subscribePath(listener);
+    render(<Probe active go={vi.fn()} />);
+
+    window.history.back();
+    await waitFor(() => expect(dialog()).toBeInTheDocument());
+
+    act(() => releaseAllLeaveGuards());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(window.location.pathname).toBe('/workspace/tasks/a1/t1/edit');
+    expect(listener).not.toHaveBeenCalled();
+
+    // Unguarded now: Back moves and listeners hear it, once.
+    window.history.back();
+    await waitFor(() => expect(listener).toHaveBeenCalledWith('/workspace/tasks'));
+    expect(window.location.pathname).toBe('/workspace/tasks');
+    expect(listener).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

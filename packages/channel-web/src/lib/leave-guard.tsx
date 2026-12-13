@@ -38,10 +38,16 @@ export function isLeaveGuarded(): boolean {
 
 function onBeforeUnload(event: BeforeUnloadEvent) {
   event.preventDefault();
+  // Older browsers prompt only when returnValue is set.
+  event.returnValue = '';
 }
 
 function changed() {
   const guarded = isLeaveGuarded();
+  // Every guard went off while the question was up (a save landed, the page released or left): nothing is unsaved
+  // any more, so the question closes and its move is dropped, never run. Whoever turned the guards off decides where
+  // the person goes. For a guarded Back, the entry put back stays and nothing moves.
+  if (!guarded) pending = null;
   if (guarded !== unloadAttached) {
     if (guarded) window.addEventListener('beforeunload', onBeforeUnload);
     else window.removeEventListener('beforeunload', onBeforeUnload);
