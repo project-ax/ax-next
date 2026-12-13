@@ -242,10 +242,7 @@ function AppsBody({
         agentId={agentId}
         target={editing}
         onClose={() => setEditing(null)}
-        onSaved={() => {
-          setEditing(null);
-          onReread();
-        }}
+        onSaved={onReread}
         onStale={onReread}
       />
       <UnlinkDialog

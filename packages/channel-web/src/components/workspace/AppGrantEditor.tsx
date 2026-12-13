@@ -24,24 +24,15 @@ import type { AppGrant, AppLink, AppMode } from '@ax/apps-bridge-contract';
 import { TOOL_KEY_RE } from '@ax/apps-bridge-contract';
 import {
   AsyncState,
-  Button as AxButton,
   Checkbox,
   Fieldset,
+  FormDialog,
   Notice,
   RadioGroup,
   Select,
   Stack,
   Text,
 } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { useHeldThroughClose } from './use-held-through-close';
 import { agentAppsErrorCopy, agentAppsStale, saveGrant } from '@/lib/agent-apps';
 import { useAgentConnectors } from '@/lib/agent-connectors';
@@ -89,34 +80,35 @@ export function AppGrantEditor({
 }) {
   // Drawn through the close animation; the body unmounts once the dialog has closed.
   const { held, release } = useHeldThroughClose(target);
+  if (held === null) return null;
   return (
-    <Dialog open={target !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto" onCloseAutoFocus={release}>
-        {held !== null && (
-          <EditorBody
-            key={`${held.link.appId}:${held.grant?.connectorId ?? ''}`}
-            agentId={agentId}
-            target={held}
-            onClose={onClose}
-            onSaved={onSaved}
-            onStale={onStale}
-          />
-        )}
-      </DialogContent>
-    </Dialog>
+    <EditorBody
+      key={`${held.link.appId}:${held.grant?.connectorId ?? ''}`}
+      agentId={agentId}
+      target={held}
+      open={target !== null}
+      onClose={onClose}
+      onClosed={release}
+      onSaved={onSaved}
+      onStale={onStale}
+    />
   );
 }
 
 function EditorBody({
   agentId,
   target,
+  open,
   onClose,
+  onClosed,
   onSaved,
   onStale,
 }: {
   agentId: string;
   target: AppGrantEditorTarget;
+  open: boolean;
   onClose: () => void;
+  onClosed: () => void;
   onSaved: () => void;
   onStale: () => void;
 }) {
@@ -126,8 +118,6 @@ function EditorBody({
   const [mode, setMode] = useState<AppMode>(grant?.mode ?? 'builder');
   // Starts from what the grant holds (see the header for which of those can stay).
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set(grant?.tools.map((t) => t.toolKey) ?? []));
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   // Allow tools, plus tools the grant holds that the connector still offers: what Save may send.
   const [savable, setSavable] = useState<ReadonlySet<string>>(new Set());
 
@@ -137,36 +127,40 @@ function EditorBody({
   const chosen = [...picked].filter((k) => savable.has(k));
   const connectorsFailed = connectors.status === 'failed' || connectors.status === 'unavailable';
 
+  // Resolve closes the dialog (through onClose); a throw shows agentAppsErrorCopy inside it.
   async function save() {
     if (connectorId === null || chosen.length === 0) return;
-    setSaving(true);
-    setError(null);
     try {
       await saveGrant(agentId, { appId: link.appId, connectorId, mode, toolKeys: chosen });
-      onSaved();
     } catch (err) {
       logRequestFailure(err, 'agent-apps');
       if (agentAppsStale(err)) onStale();
-      setError(agentAppsErrorCopy(err));
-    } finally {
-      setSaving(false);
+      throw err;
     }
+    onSaved();
   }
 
   return (
-    <>
-      <DialogHeader>
-        <DialogTitle>{grant === null ? 'Add a connector' : `Edit ${grant.connectorName}`}</DialogTitle>
-        <DialogDescription>
-          What <span className="font-medium text-foreground">{link.appName}</span> can use, and whose sign-in it uses.
-        </DialogDescription>
-      </DialogHeader>
+    <FormDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      size="md"
+      title={grant === null ? 'Add a connector' : `Edit ${grant.connectorName}`}
+      description={`What ${link.appName} can use, and whose sign-in it uses.`}
+      submitLabel="Save"
+      submitDisabled={connectorId === null || chosen.length === 0}
+      onSubmit={save}
+      errorMessage={agentAppsErrorCopy}
+      onClosed={onClosed}
+    >
       <Stack>
         <Stack gap="sm">
           <Select
             label="Connector"
             value={connectorId ?? ''}
-            disabled={grant !== null || saving}
+            disabled={grant !== null}
             placeholder={connectors.status === 'loading' ? 'Loading connectors…' : 'Choose a connector'}
             // Editing: the connector is fixed, and shown by the grant's own name whether or not the list has loaded.
             options={
@@ -191,7 +185,6 @@ function EditorBody({
         <RadioGroup
           label="Whose sign-in it uses"
           value={mode}
-          disabled={saving}
           onChange={setMode}
           options={(['builder', 'viewer'] as const).map((m) => ({ value: m, label: APP_MODE_COPY[m].choice }))}
         />
@@ -201,7 +194,6 @@ function EditorBody({
             connectorId={connectorId}
             granted={grant?.tools ?? []}
             picked={picked}
-            disabled={saving}
             onSavable={setSavable}
             onToggle={(key, on) =>
               setPicked((prev) => {
@@ -214,21 +206,7 @@ function EditorBody({
           />
         )}
       </Stack>
-      {error !== null && <Notice tone="danger">{error}</Notice>}
-      <DialogFooter>
-        <Button variant="outline" onClick={onClose} disabled={saving}>
-          Cancel
-        </Button>
-        <AxButton
-          intent="primary"
-          busy={saving}
-          disabled={connectorId === null || chosen.length === 0}
-          onClick={() => void save()}
-        >
-          Save
-        </AxButton>
-      </DialogFooter>
-    </>
+    </FormDialog>
   );
 }
 
@@ -237,7 +215,6 @@ function ToolPicker({
   connectorId,
   granted,
   picked,
-  disabled,
   onSavable,
   onToggle,
 }: {
@@ -245,7 +222,6 @@ function ToolPicker({
   connectorId: string;
   granted: AppGrant['tools'];
   picked: ReadonlySet<string>;
-  disabled: boolean;
   /** The keys Save may send: Allow tools, and granted tools still offered. */
   onSavable: (keys: ReadonlySet<string>) => void;
   onToggle: (toolKey: string, on: boolean) => void;
@@ -276,7 +252,7 @@ function ToolPicker({
       ) : tools.length === 0 && gone.length === 0 ? (
         <Text role="meta">This connector doesn&apos;t offer any tools right now.</Text>
       ) : (
-        <ul className="m-0 flex list-none flex-col gap-3 p-0">
+        <Stack>
           {tools.map((t) => {
             const name = toolNameOf(t.toolKey);
             // Why it can't be (re-)ticked: its own line, and part of the checkbox's description.
@@ -284,9 +260,9 @@ function ToolPicker({
             const can = t.verdict === 'allow';
             const on = picked.has(t.toolKey);
             // A ticked tool that isn't Allow is one the grant already holds: it can be unticked, never re-ticked.
-            const locked = disabled || (!can && !on);
+            const locked = !can && !on;
             return (
-              <li key={t.toolKey}>
+              <Stack key={t.toolKey} gap="xs">
                 <Checkbox
                   label={name}
                   checked={on}
@@ -300,16 +276,16 @@ function ToolPicker({
                     {on ? STILL_GIVEN : WHY_NOT[t.verdict]}
                   </Text>
                 )}
-              </li>
+              </Stack>
             );
           })}
           {gone.map((t) => (
-            <li key={t.toolKey} className="flex flex-wrap items-baseline gap-x-2 pl-6">
-              <span className="break-all font-mono text-sm text-muted-foreground">{t.name}</span>
-              <Text role="meta" inline>No longer offered. Saving removes it.</Text>
-            </li>
+            <Stack key={t.toolKey} gap="xs">
+              <Text role="code">{t.name}</Text>
+              <Text role="meta">No longer offered. Saving removes it.</Text>
+            </Stack>
           ))}
-        </ul>
+        </Stack>
       )}
     </Fieldset>
   );

@@ -459,17 +459,6 @@
       "count": 4
     }
   },
-  "packages/channel-web/src/components/workspace/AppGrantEditor.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
-    "ax-ui/no-classname": {
-      "count": 4
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 5
-    }
-  },
   "packages/channel-web/src/components/workspace/ArtifactPreview.tsx": {
     "ax-ui/no-classname": {
       "count": 1
