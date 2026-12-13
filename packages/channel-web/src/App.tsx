@@ -75,6 +75,7 @@ import {
   type SlackBotReturn,
 } from './lib/slack-bot-return';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { LeaveGuardHost } from './lib/leave-guard';
 import { redirectRetiredChatPath } from './lib/retired-chat-path';
 import { applyShareReferrerPolicy, parseShareRoute } from './lib/share-route';
 import { SharedArtifactPage } from './components/SharedArtifactPage';
@@ -637,9 +638,11 @@ const AppContent = ({
       {/*
         Outside the workspace boundary on purpose: if the workspace subtree
         trips, toasts (retry confirmations, error notes) must still reach
-        the user.
+        the user. The leave guard's one "Discard unsaved changes?" question
+        sits beside them for the same reason.
       */}
       <ToastRegion />
+      <LeaveGuardHost />
     </UserProvider>
   );
 };

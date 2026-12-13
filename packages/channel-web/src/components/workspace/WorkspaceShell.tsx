@@ -26,6 +26,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell, RadioGroup } from '@project-ax/ui';
 import { useIsCompact } from '@/lib/use-compact';
 import { focusFirstWhenReady, NAV_TRIGGER_ATTR } from '@/lib/focus-when-ready';
+import { currentPath, pushPath, replacePath, subscribePath } from '@/lib/app-history';
+import { leaveThen } from '@/lib/leave-guard';
 import {
   workspaceApi,
   WorkspaceApiError,
@@ -186,15 +188,26 @@ function Inner({
    * `replace` swaps the current entry instead of adding one, for a move that
    * is a redirect rather than a choice (TASK-1247: an address the reader may
    * not open), so Back doesn't return to the address that bounced them.
+   *
+   * Every move asks first while a page has unsaved edits (`leaveThen`, the
+   * leave guard). `force` skips that, for the exit a page makes after its own
+   * save landed.
    */
-  const navigate = useCallback((next: WorkspaceRoute, opts?: { replace?: boolean }) => {
-    setRoute(next);
-    const path = workspaceRoutePath(next);
-    if (path !== window.location.pathname) {
-      if (opts?.replace === true) window.history.replaceState(null, '', path);
-      else window.history.pushState(null, '', path);
-    }
-  }, [setRoute]);
+  const navigate = useCallback(
+    (next: WorkspaceRoute, opts?: { replace?: boolean; force?: boolean }) => {
+      const go = () => {
+        setRoute(next);
+        const path = workspaceRoutePath(next);
+        if (path !== currentPath()) {
+          if (opts?.replace === true) replacePath(path);
+          else pushPath(path);
+        }
+      };
+      if (opts?.force === true) go();
+      else leaveThen(go);
+    },
+    [setRoute],
+  );
 
   /**
    * The task Duplicate just made, by TaskPage's own key (TASK-953): its page
@@ -233,12 +246,19 @@ function Inner({
    * surface in the app (`/chat`, `/admin`, `/setup`) is reached by a full
    * document load. Backing out of the workspace entirely is therefore a real
    * navigation and never arrives here.
+   *
+   * `app-history` tells this about every move — its own pushes included, and
+   * a Back only once the leave guard let it through — so it changes the route
+   * only when the address names a different one.
    */
-  useEffect(() => {
-    const onPop = () => setRoute(parseWorkspaceRoute(window.location.pathname));
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, [setRoute]);
+  useEffect(
+    () =>
+      subscribePath((path) => {
+        const next = parseWorkspaceRoute(path);
+        if (workspaceRoutePath(next) !== workspaceRoutePath(routeNow.current)) setRoute(next);
+      }),
+    [setRoute],
+  );
 
   /**
    * Canonicalize whatever we were opened with, once.
