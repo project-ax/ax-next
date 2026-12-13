@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { SkillEditor } from '../SkillEditor';
+import { SkillForm } from '../SkillForm';
 import type { SkillDetail } from '@ax/skills';
 
 // Mock the wire clients.
@@ -64,9 +64,9 @@ async function fillValidForm(name = 'my-skill', description = 'Does something us
   });
 }
 
-describe('SkillEditor (form-first)', () => {
+describe('SkillForm (form-first)', () => {
   it('renders the form surface (not raw) by default, with empty fields on create', async () => {
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     const nameInput = await screen.findByLabelText('Name');
     expect((nameInput as HTMLInputElement).value).toBe('');
     expect(screen.getByLabelText('Description')).toBeTruthy();
@@ -77,7 +77,7 @@ describe('SkillEditor (form-first)', () => {
 
   it('loads an existing skill into the form fields', async () => {
     mockGetSkill.mockResolvedValueOnce(DETAIL);
-    render(<SkillEditor skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
 
     expect(screen.getByRole('status')).toHaveTextContent('Loading skill');
 
@@ -95,7 +95,7 @@ describe('SkillEditor (form-first)', () => {
   });
 
   it('disables Save when the name is empty (manifest does not parse)', async () => {
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await screen.findByLabelText('Name');
     // No name → invalid-name → Save disabled.
     await waitFor(() => {
@@ -107,7 +107,7 @@ describe('SkillEditor (form-first)', () => {
 
   it('assembles a SKILL.md from the form and calls upsertSkill', async () => {
     const onSaved = vi.fn();
-    render(<SkillEditor onSaved={onSaved} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={onSaved} onCancel={vi.fn()} />);
     await fillValidForm();
     fireEvent.change(screen.getByLabelText('Instructions'), {
       target: { value: '# Body\n\nDo the thing.\n' },
@@ -135,7 +135,7 @@ describe('SkillEditor (form-first)', () => {
     let finish!: (value: { skillId: string; created: boolean }) => void;
     mockUpsertSkill.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     const onSaved = vi.fn();
-    render(<SkillEditor onSaved={onSaved} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={onSaved} onCancel={vi.fn()} />);
     await fillValidForm();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Create skill' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Create skill' }));
@@ -146,7 +146,7 @@ describe('SkillEditor (form-first)', () => {
   });
 
   it('arrowing through the connector picker adds nothing; only a pick adds that connector', async () => {
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm();
     const trigger = screen.getByRole('combobox', { name: 'Add a connector' });
     fireEvent.keyDown(trigger, { key: 'ArrowDown' });
@@ -162,7 +162,7 @@ describe('SkillEditor (form-first)', () => {
   });
 
   it('adds a connector via the multi-select and writes it into connectors: []', async () => {
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm();
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Add a connector' }));
@@ -180,7 +180,7 @@ describe('SkillEditor (form-first)', () => {
   });
 
   it('allows free-entry of a connector id not in the owned list', async () => {
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm();
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Add a connector' }));
@@ -195,7 +195,7 @@ describe('SkillEditor (form-first)', () => {
 
   it('removes a connector chip', async () => {
     mockGetSkill.mockResolvedValueOnce(DETAIL);
-    render(<SkillEditor skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
     const removeBtn = await screen.findByLabelText('Remove connector github');
     fireEvent.click(removeBtn);
     expect(screen.queryByLabelText('Remove connector github')).toBeNull();
@@ -204,7 +204,7 @@ describe('SkillEditor (form-first)', () => {
   // ── Advanced raw toggle ──────────────────────────────────────────────────
 
   it('toggles to the raw SKILL.md editor seeded from the form, and back', async () => {
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm('greeter', 'A friendly skill.');
 
     await openOptions();
@@ -222,7 +222,7 @@ describe('SkillEditor (form-first)', () => {
   });
 
   it('syncs raw → form: an edit in raw is reflected in the form on toggle-back', async () => {
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm('greeter', 'A friendly skill.');
 
     await openOptions();
@@ -248,7 +248,7 @@ describe('SkillEditor (form-first)', () => {
   });
 
   it('stays in raw mode (and shows the error) when the raw text does not parse', async () => {
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm();
 
     await openOptions();
@@ -282,7 +282,7 @@ describe('SkillEditor (form-first)', () => {
         'license: MIT',
       ].join('\n'),
     });
-    render(<SkillEditor skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
 
     // Load into the FORM (license is not a form field — it lives in `extra`).
     await waitFor(() => {
@@ -307,7 +307,7 @@ describe('SkillEditor (form-first)', () => {
 
   it('surfaces a server-side error in the alert', async () => {
     mockUpsertSkill.mockRejectedValueOnce(new Error('name mismatch'));
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm();
 
     await waitFor(() =>
@@ -320,7 +320,7 @@ describe('SkillEditor (form-first)', () => {
   // ── default-attached checkbox (preserved behaviour) ──────────────────────
 
   it('saves the default-attached flag through upsertSkill', async () => {
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm('greeter', 'A skill.');
 
     await openOptions();
@@ -336,7 +336,7 @@ describe('SkillEditor (form-first)', () => {
 
   it('loads existing defaultAttached state on edit', async () => {
     mockGetSkill.mockResolvedValueOnce({ ...DETAIL, defaultAttached: true });
-    render(<SkillEditor skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
     await openOptions();
     const checkbox = await screen.findByLabelText(/Available to all my agents by default/i);
     await waitFor(() => expect(checkbox).toBeChecked());
@@ -353,7 +353,7 @@ describe('SkillEditor (form-first)', () => {
         { path: 'reference.md', contents: '# Ref\n' },
       ],
     });
-    render(<SkillEditor skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
 
     await openOptions();
     const pathInput = await screen.findByLabelText('Bundle file path 1');
@@ -369,7 +369,7 @@ describe('SkillEditor (form-first)', () => {
   });
 
   it('adds an additional file and forwards it through upsertSkill', async () => {
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm();
 
     await openOptions();
@@ -399,7 +399,7 @@ describe('SkillEditor (form-first)', () => {
       ...DETAIL,
       files: [{ path: 'helper.md', contents: 'help\n' }],
     });
-    render(<SkillEditor skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
 
     await openOptions();
     await screen.findByLabelText('Bundle file path 1');
@@ -419,7 +419,7 @@ describe('SkillEditor (form-first)', () => {
   });
 
   it('disables Save when an additional-file path is a traversal', async () => {
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm();
 
     await openOptions();
@@ -435,7 +435,7 @@ describe('SkillEditor (form-first)', () => {
   });
 
   it('flags the reserved .mcp.json additional-file path', async () => {
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm();
 
     await openOptions();
@@ -458,7 +458,7 @@ describe('SkillEditor (form-first)', () => {
         { path: 'b.md', contents: 'b\n' },
       ],
     });
-    render(<SkillEditor skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
 
     await openOptions();
     fireEvent.click(await screen.findByLabelText(/remove bundle file a\.md/i));
@@ -478,7 +478,7 @@ describe('SkillEditor (form-first)', () => {
       // A manifest the parser rejects (capabilities block is forbidden).
       manifestYaml: 'name: broken\ndescription: x\ncapabilities:\n  allowedHosts:\n    - api.x.com\n',
     });
-    render(<SkillEditor skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
 
     // Opens straight into the raw editor so the author can fix it.
     const raw = (await screen.findByLabelText('Raw SKILL.md')) as HTMLTextAreaElement;
@@ -491,19 +491,19 @@ describe('SkillEditor (form-first)', () => {
   it('resets drafts, connectors, advanced options and files when changing skills or modes', async () => {
     mockGetSkill.mockResolvedValueOnce(DETAIL).mockResolvedValueOnce({ ...DETAIL, id: 'second', manifestYaml: 'name: second\ndescription: Second skill', bodyMd: 'Second instructions', connectors: [] });
     const handlers = { onSaved: vi.fn(), onCancel: vi.fn() };
-    const { rerender } = render(<SkillEditor skillId="github-api" {...handlers} />);
+    const { rerender } = render(<SkillForm skillId="github-api" {...handlers} />);
     await screen.findByDisplayValue('github-api');
     await openOptions();
     fireEvent.click(screen.getByRole('button', { name: /add file/i }));
     fireEvent.change(screen.getByLabelText('Bundle file path 1'), { target: { value: 'draft.md' } });
     fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: 'Unsaved draft' } });
-    rerender(<SkillEditor skillId="second" {...handlers} />);
+    rerender(<SkillForm skillId="second" {...handlers} />);
     await screen.findByDisplayValue('second');
     expect(screen.getByLabelText('Instructions')).toHaveValue('Second instructions');
     expect(screen.queryByLabelText('Bundle file path 1')).toBeNull();
     expect(screen.queryByLabelText('Remove connector github')).toBeNull();
     expect(screen.getByLabelText('Name')).toHaveAttribute('readonly');
-    rerender(<SkillEditor {...handlers} />);
+    rerender(<SkillForm {...handlers} />);
     expect(await screen.findByLabelText('Name')).toHaveValue('');
     expect(screen.getByLabelText('Instructions')).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Create skill' })).toBeDisabled();
@@ -515,7 +515,7 @@ describe('SkillEditor (form-first)', () => {
 
   it('blocks a raw edit from changing the existing skill identity', async () => {
     mockGetSkill.mockResolvedValueOnce(DETAIL);
-    render(<SkillEditor skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
     await screen.findByDisplayValue('github-api');
     await openOptions();
     fireEvent.click(screen.getByLabelText(/Advanced — edit raw/i));
@@ -526,14 +526,14 @@ describe('SkillEditor (form-first)', () => {
   });
 
   it('requires nonempty instructions', async () => {
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm();
     fireEvent.change(screen.getByLabelText('Instructions'), { target: { value: '   ' } });
     expect(screen.getByRole('button', { name: 'Create skill' })).toBeDisabled();
   });
 
   it('loads connector suggestions from /settings/connectors (non-admins get 403 from /admin/connectors)', async () => {
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await screen.findByLabelText('Name');
     await waitFor(() => expect(mockListConnectors).toHaveBeenCalled());
     expect(mockListConnectors).toHaveBeenCalledWith('/settings/connectors');
@@ -541,7 +541,7 @@ describe('SkillEditor (form-first)', () => {
 
   it('keeps working when the connector list fails to load (free-entry still works)', async () => {
     mockListConnectors.mockRejectedValueOnce(new Error('offline'));
-    render(<SkillEditor onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await fillValidForm();
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Add a connector' }));
