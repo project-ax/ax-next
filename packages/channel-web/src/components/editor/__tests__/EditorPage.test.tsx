@@ -2,9 +2,10 @@
  * EditorPage (S6b-3a): the DetailPage every routed editor sits on. Back goes to where the person opened the editor
  * from (history), or to the fallback for a pasted link; `done()` leaves without asking after a landed save.
  */
+import { useLayoutEffect, useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { currentPath, pushPath, replacePath, useAppPath } from '@/lib/app-history';
+import { currentPath, pushPath, useAppPath } from '@/lib/app-history';
 import { LeaveGuardHost, useLeaveGuard } from '@/lib/leave-guard';
 import { backLabelFor, EditorPage, useEditorExit } from '../EditorPage';
 
@@ -26,6 +27,18 @@ function Inside({ guard = false, to }: { guard?: boolean; to?: string | undefine
   );
 }
 
+function Destination() {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    ref.current?.focus();
+  }, []);
+  return (
+    <h1 ref={ref} tabIndex={-1}>
+      Destination
+    </h1>
+  );
+}
+
 function Harness({ guard = false, to }: { guard?: boolean; to?: string | undefined }) {
   const path = useAppPath();
   return (
@@ -35,9 +48,7 @@ function Harness({ guard = false, to }: { guard?: boolean; to?: string | undefin
           <Inside guard={guard} to={to} />
         </EditorPage>
       ) : (
-        <EditorPage title={`Page ${path}`} fallback="/workspace">
-          <p>other</p>
-        </EditorPage>
+        <Destination />
       )}
       <LeaveGuardHost />
     </>
@@ -113,20 +124,32 @@ describe('EditorPage', () => {
   });
 
   it("leaving puts focus on the next page's title", async () => {
-    window.history.replaceState(null, '', '/workspace');
-    replacePath('/workspace/tasks');
+    window.history.replaceState(null, '', TASKS);
     pushPath(EDITOR, { returnTo: TASKS });
     render(<Harness guard />);
-    fireEvent.click(screen.getByRole('link', { name: 'Back to Tasks' }));
+    const back = screen.getByRole('link', { name: 'Back to Tasks' });
+    back.focus();
+    expect(document.activeElement).toBe(back);
+    fireEvent.click(back);
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(currentPath()).toBe(TASKS));
-    await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: `Page ${TASKS}` })),
-    );
+    // A different component takes over (it is not the editor's instance), and its title takes focus the way a page does.
+    const title = await screen.findByRole('heading', { level: 1, name: 'Destination' });
+    await waitFor(() => expect(document.activeElement).toBe(title));
     await act(async () => {
       await new Promise((r) => setTimeout(r, 100));
     });
-    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: `Page ${TASKS}` }));
+    expect(document.activeElement).toBe(title);
+  });
+
+  it('done() with no opener replaces the entry with the fallback', () => {
+    window.history.replaceState(null, '', EDITOR);
+    const length = window.history.length;
+    render(<Harness guard />);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(currentPath()).toBe('/workspace/settings/routines');
+    expect(window.history.length).toBe(length);
   });
 });
 
