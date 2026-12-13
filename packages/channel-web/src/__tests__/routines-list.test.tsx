@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { RoutinesList } from '../components/routines/RoutinesList';
+import { readReturnTo } from '@/lib/app-history';
+import { knownAppPath } from '@/lib/settings-route';
 import { routineApi, RoutineApiError } from '@/lib/routines';
 import { routineFixture as row } from '../components/routines/__tests__/routine-fixture';
 vi.mock('@/lib/routines', async (original) => ({
@@ -231,19 +233,12 @@ describe('routine list', () => {
     expect(screen.queryByText(/always check signatures/)).not.toBeInTheDocument();
     expect(screen.queryByText(/To stop checking/)).not.toBeInTheDocument();
   });
-  it('opens a fresh edit and sends enable/delete revision checks with retry-stable IDs', async () => {
+  it('sends enable/delete revision checks with retry-stable IDs', async () => {
     vi.mocked(routineApi.remove)
       .mockRejectedValueOnce(new RoutineApiError(0))
       .mockResolvedValue({ deleted: true, cleanupPending: false });
     show();
     await screen.findByText(row.name);
-    fireEvent.click(screen.getByRole('button', { name: `Edit ${row.name}` }));
-    await screen.findByDisplayValue(row.name);
-    expect(routineApi.get).toHaveBeenCalledWith({
-      agentId: 'a',
-      routineId: row.routineId,
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     fireEvent.click(
       screen.getByRole('button', { name: `Recent runs for ${row.name}` }),
     );
@@ -386,17 +381,22 @@ describe('a routine that can’t be read (TASK-913)', () => {
     expect(screen.queryByText('Default one')).not.toBeInTheDocument();
   });
 });
-
-describe('agent settings routine creation', () => {
-  it('opens the create dialog from a parent-owned button while list data is pending', async () => {
-    vi.mocked(routineApi.list).mockImplementation(() => new Promise(() => {}));
-    const props = { agentId: 'a', agentName: 'Caveman', onFired: vi.fn(), hideCreateAction: true };
-    const { rerender } = render(<RoutinesList {...props} createRequest={0} />);
-    expect(screen.getByText('Loading routines')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'New routine' })).toBeNull();
-    rerender(<RoutinesList {...props} createRequest={1} />);
-    expect(await screen.findByRole('dialog', { name: 'New routine' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+describe('the editors are pages (S6b-3a)', () => {
+  beforeEach(() => window.history.replaceState(null, '', '/workspace/settings/routines'));
+  it('the pencil opens the routine’s edit page, remembering the list', async () => {
+    show();
+    await screen.findByText(row.name);
+    fireEvent.click(screen.getByRole('button', { name: `Edit ${row.name}` }));
+    expect(window.location.pathname).toBe('/workspace/settings/routines/agents/a/opaque-r1/edit');
+    expect(readReturnTo(knownAppPath)).toBe('/workspace/settings/routines');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('New routine opens the agent’s new page, remembering the list', async () => {
+    show();
+    await screen.findByText(row.name);
+    fireEvent.click(screen.getByRole('button', { name: 'New routine' }));
+    expect(window.location.pathname).toBe('/workspace/settings/routines/agents/a/new');
+    expect(readReturnTo(knownAppPath)).toBe('/workspace/settings/routines');
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

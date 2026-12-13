@@ -204,9 +204,6 @@
     }
   },
   "packages/channel-web/src/components/routines/RoutinesList.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
     "ax-ui/no-classname": {
       "count": 3
     },

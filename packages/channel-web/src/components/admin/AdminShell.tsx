@@ -2,7 +2,7 @@ import { AppShell } from '@project-ax/ui';
 import { useIsCompact } from '@/lib/use-compact';
 import { ModelsTab } from './ModelsTab';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { allowedSettingsRoute, type SettingsRoute } from '@/lib/settings-route';
+import { allowedSettingsRoute, settingsRoutePath, type SettingsRoute } from '@/lib/settings-route';
 import { AdminSidebar, type AdminTabId } from './AdminSidebar';
 import { AdminFrameContext, type AdminFrame } from './admin-page';
 import { ProvidersPanel } from './ProvidersPanel';
@@ -18,6 +18,7 @@ import { SkillsTab } from '../settings/SkillsTab';
 import { ConnectorsTab } from '../settings/ConnectorsTab';
 import { SitesTab } from '../settings/SitesTab';
 import { RoutinesTab } from '../routines/RoutinesTab';
+import { RoutineEditorPage } from '../routines/RoutineEditorPage';
 
 export interface AdminShellProps {
   /**
@@ -98,7 +99,8 @@ export function AdminShell({
     {activeTab === 'models' && <ModelsTab onOpenKeys={() => onNavigate({ kind: 'settings', tab: 'providers' })} />}
     {activeTab === 'auth-providers' && <AuthProvidersTab />}
     {activeTab === 'agents' && <AgentForm isAdmin={isAdmin} />}
-    {activeTab === 'routines' && (
+    {(shown.kind === 'routine-new' || shown.kind === 'routine-edit') && <RoutineEditorPage key={settingsRoutePath(shown)} route={shown} />}
+    {activeTab === 'routines' && shown.kind !== 'routine-new' && shown.kind !== 'routine-edit' && (
       <RoutinesTab
         isAdmin={isAdmin}
         category={shown.kind === 'settings' ? shown.category ?? 'scheduled' : 'scheduled'}

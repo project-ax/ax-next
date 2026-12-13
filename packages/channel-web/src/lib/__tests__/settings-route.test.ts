@@ -49,6 +49,17 @@ const TABLE: [path: string, route: SettingsRoute, canonical: string][] = [
     { kind: 'routine-edit', agentId: 'a1', routineId: 'r1' },
     '/workspace/settings/routines/agents/a1/r1/edit',
   ],
+  // a routine whose id is literally `new`: `…/new/edit` is its editor, `…/new` is New routine
+  [
+    '/workspace/settings/routines/agents/a1/new/edit',
+    { kind: 'routine-edit', agentId: 'a1', routineId: 'new' },
+    '/workspace/settings/routines/agents/a1/new/edit',
+  ],
+  [
+    '/workspace/settings/routines/defaults/new/edit',
+    { kind: 'default-routine-edit', id: 'new' },
+    '/workspace/settings/routines/defaults/new/edit',
+  ],
   ['/workspace/settings/routines/defaults/new', { kind: 'default-routine-new' }, '/workspace/settings/routines/defaults/new'],
   [
     '/workspace/settings/routines/defaults/d1/edit',

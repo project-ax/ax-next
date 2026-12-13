@@ -49,12 +49,13 @@ function parseRoutines(rest: readonly (string | undefined)[]): SettingsRoute {
   if (first === 'agents') {
     const agentId = second === undefined ? null : parseIdSegment(second);
     if (agentId === null) return ROUTINES;
-    if (third === 'new') return { kind: 'routine-new', agentId };
+    // `…/<id>/edit` first: a routine whose id is literally `new` is `…/new/edit`, not New routine.
+    if (third === 'new' && fourth !== 'edit') return { kind: 'routine-new', agentId };
     const routineId = third === undefined || fourth !== 'edit' ? null : parseIdSegment(third);
     return routineId === null ? ROUTINES : { kind: 'routine-edit', agentId, routineId };
   }
   if (first === 'defaults') {
-    if (second === 'new') return { kind: 'default-routine-new' };
+    if (second === 'new' && third !== 'edit') return { kind: 'default-routine-new' };
     const id = second === undefined || third !== 'edit' ? null : parseIdSegment(second);
     return id === null ? DEFAULTS : { kind: 'default-routine-edit', id };
   }
