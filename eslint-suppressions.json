@@ -91,11 +91,6 @@
       "count": 6
     }
   },
-  "packages/channel-web/src/components/admin/DefaultRoutinesSection.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 2
-    }
-  },
   "packages/channel-web/src/components/admin/ModelCatalogPane.tsx": {
     "ax-ui/no-classname": {
       "count": 2

@@ -19,6 +19,7 @@ import { ConnectorsTab } from '../settings/ConnectorsTab';
 import { SitesTab } from '../settings/SitesTab';
 import { RoutinesTab } from '../routines/RoutinesTab';
 import { RoutineEditorPage } from '../routines/RoutineEditorPage';
+import { DefaultRoutineEditorPage } from './DefaultRoutineEditorPage';
 
 export interface AdminShellProps {
   /**
@@ -57,7 +58,7 @@ export function AdminShell({
   backLabel = 'chat',
 }: AdminShellProps) {
   const shown = allowedSettingsRoute(route, isAdmin);
-  // The editor pages (Tasks 6 and 7) belong to Routines: its nav item stays current while one is open.
+  // The editor pages belong to Routines: its nav item stays current while one is open.
   const activeTab: AdminTabId = shown.kind === 'settings' ? shown.tab : 'routines';
   const compact = useIsCompact();
   const [navOpen, setNavOpen] = useState(false);
@@ -100,7 +101,8 @@ export function AdminShell({
     {activeTab === 'auth-providers' && <AuthProvidersTab />}
     {activeTab === 'agents' && <AgentForm isAdmin={isAdmin} />}
     {(shown.kind === 'routine-new' || shown.kind === 'routine-edit') && <RoutineEditorPage key={settingsRoutePath(shown)} route={shown} />}
-    {activeTab === 'routines' && shown.kind !== 'routine-new' && shown.kind !== 'routine-edit' && (
+    {(shown.kind === 'default-routine-new' || shown.kind === 'default-routine-edit') && <DefaultRoutineEditorPage key={settingsRoutePath(shown)} route={shown} />}
+    {activeTab === 'routines' && shown.kind !== 'routine-new' && shown.kind !== 'routine-edit' && shown.kind !== 'default-routine-new' && shown.kind !== 'default-routine-edit' && (
       <RoutinesTab
         isAdmin={isAdmin}
         category={shown.kind === 'settings' ? shown.category ?? 'scheduled' : 'scheduled'}

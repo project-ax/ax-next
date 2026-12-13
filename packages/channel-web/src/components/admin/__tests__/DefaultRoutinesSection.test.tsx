@@ -1,38 +1,25 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { DefaultRoutinesSection } from '../DefaultRoutinesSection';
+import { currentPath, readReturnTo } from '@/lib/app-history';
+import { knownAppPath } from '@/lib/settings-route';
 import type { DefaultRoutineSummary } from '@/lib/default-routines';
 
 // Mock the wire client
 vi.mock('@/lib/default-routines', () => ({
   listDefaultRoutines: vi.fn(),
   deleteDefaultRoutine: vi.fn(),
-  getDefaultRoutine: vi.fn(),
-  upsertDefaultRoutine: vi.fn(),
-  updateDefaultRoutine: vi.fn(),
-}));
-
-// Mock the shared RoutineEditor so these tests stay focused on the section's
-// table / dialog / delete behaviour, not the editor internals.
-vi.mock('@/components/routines/RoutineEditor', () => ({
-  DefaultRoutineEditor: ({ onCancel, onSaved, onPendingChange }: { onCancel: () => void; onSaved: () => void; onPendingChange?: (pending: boolean) => void }) => (
-    <div data-testid="routine-editor">
-      <button onClick={onCancel}>Cancel editor</button>
-      <button onClick={() => onPendingChange?.(true)}>Start submission</button>
-      <button onClick={onSaved}>Finish submission</button>
-    </div>
-  ),
 }));
 
 import {
   listDefaultRoutines,
   deleteDefaultRoutine,
-  getDefaultRoutine,
 } from '@/lib/default-routines';
 
 const mockList = vi.mocked(listDefaultRoutines);
 const mockDelete = vi.mocked(deleteDefaultRoutine);
-const mockGet = vi.mocked(getDefaultRoutine);
+
+const LIST = '/workspace/settings/routines/defaults';
 
 const HEARTBEAT: DefaultRoutineSummary = {
   defaultRoutineId: 'heartbeat',
@@ -54,6 +41,7 @@ const HOURLY: DefaultRoutineSummary = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  window.history.replaceState(null, '', LIST);
   mockDelete.mockResolvedValue(undefined);
 });
 
@@ -124,84 +112,21 @@ describe('DefaultRoutinesSection', () => {
     expect(mockList).toHaveBeenCalledTimes(2);
   });
 
-  it('a failed edit read offers Try again, which reads the routine again', async () => {
-    mockList.mockResolvedValueOnce([HEARTBEAT]);
-    mockGet.mockRejectedValueOnce(new Error('edit-read-failed'));
-    mockGet.mockResolvedValueOnce({
-      ...HEARTBEAT,
-      silenceToken: null,
-      silenceMaxChars: 300,
-      conversation: 'shared',
-      kind: 'repeat',
-      goodWhen: null,
-      activeHours: null,
-      promptBody: 'check in',
-    });
-    render(<DefaultRoutinesSection />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit heartbeat' }));
-    await screen.findByText('edit-read-failed');
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByTestId('routine-editor')).toBeTruthy();
-    expect(mockGet).toHaveBeenCalledTimes(2);
-  });
-
-  it('clicking "New default routine" opens the editor dialog', async () => {
+  it('clicking "New default routine" opens its page, remembering this list', async () => {
     mockList.mockResolvedValueOnce([]);
     render(<DefaultRoutinesSection />);
-
-    await waitFor(() => {
-      expect(screen.getByText(/No default routines yet/)).toBeTruthy();
-    });
-
-    fireEvent.click(
-      screen.getByRole('button', { name: /new default routine/i }),
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText('Create a default routine')).toBeTruthy();
-    });
-    expect(screen.getByTestId('routine-editor')).toBeTruthy();
+    await screen.findByText(/No default routines yet/);
+    fireEvent.click(screen.getByRole('button', { name: /new default routine/i }));
+    expect(currentPath()).toBe(`${LIST}/new`);
+    expect(readReturnTo(knownAppPath)).toBe(LIST);
   });
 
-  it('can open a second editor after a pending submit succeeds', async () => {
-    mockList.mockResolvedValue([]);
-    render(<DefaultRoutinesSection />);
-    fireEvent.click(screen.getByRole('button',{name:/new default routine/i}));
-    fireEvent.click(await screen.findByRole('button',{name:'Start submission'}));
-    fireEvent.click(screen.getByRole('button',{name:'Finish submission'}));
-    await waitFor(() => expect(screen.queryByTestId('routine-editor')).toBeNull());
-    fireEvent.click(screen.getByRole('button',{name:/new default routine/i}));
-    expect(await screen.findByTestId('routine-editor')).toBeVisible();
-  });
-
-  it('clicking edit fetches the routine and opens the editor populated', async () => {
+  it('clicking edit opens that routine\'s page, remembering this list', async () => {
     mockList.mockResolvedValueOnce([HEARTBEAT]);
-    mockGet.mockResolvedValueOnce({
-      ...HEARTBEAT,
-      silenceToken: null,
-      silenceMaxChars: 300,
-      conversation: 'shared',
-      kind: 'repeat',
-      goodWhen: null,
-      activeHours: null,
-      promptBody: 'check in',
-    });
     render(<DefaultRoutinesSection />);
-
-    await waitFor(() => {
-      expect(screen.getByText('heartbeat')).toBeTruthy();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Edit heartbeat' }));
-
-    await waitFor(() => {
-      expect(
-        screen.getByText('Edit default routine: heartbeat'),
-      ).toBeTruthy();
-    });
-    // The editor renders once getDefaultRoutine resolves and fields load.
-    expect(await screen.findByTestId('routine-editor')).toBeTruthy();
-    expect(mockGet).toHaveBeenCalledWith('heartbeat');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit heartbeat' }));
+    expect(currentPath()).toBe(`${LIST}/heartbeat/edit`);
+    expect(readReturnTo(knownAppPath)).toBe(LIST);
   });
 
   it('clicking delete shows confirm; clicking Delete calls deleteDefaultRoutine', async () => {

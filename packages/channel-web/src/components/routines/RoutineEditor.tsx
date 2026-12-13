@@ -17,17 +17,15 @@ import { browserTimeZone } from '@/lib/task-finish-by';
 import { TaskForm, type TaskAgentChoice } from '@/components/workspace/TaskForm';
 import { ActiveHoursDaySelector } from './ActiveHoursDaySelector';
 import { WebhookAddressFields } from './WebhookAddressFields';
-import { changed, useRoutineDraft } from './use-routine-draft';
+import { SAVE_CANCELS_WAITING, changed, useRoutineDraft } from './use-routine-draft';
 import {
   AsyncState,
-  Button as AxButton,
   Checkbox,
   Disclosure,
   Fieldset,
   Form,
   FormActions,
   Grid,
-  Inline,
   Notice,
   RadioGroup,
   SaveBar,
@@ -55,7 +53,6 @@ interface DefaultProps {
   onSave: (definition: RoutineUpsertDefaultInput) => Promise<unknown>;
   onSaved: () => void;
   onCancel: () => void;
-  onPendingChange?: ((pending: boolean) => void) | undefined;
 }
 const empty = (taskMode = false): RoutineDefinition => ({
   name: '',
@@ -145,7 +142,6 @@ export function DefaultRoutineEditor(props: DefaultProps) {
       defaults
       onCancel={props.onCancel}
       onSaved={props.onSaved}
-      onPendingChange={props.onPendingChange}
       save={async (definition) => {
         if (definition.schedule?.kind !== 'interval') return;
         const { schedule, webhook: _webhook, ...fields } = definition;
@@ -188,12 +184,11 @@ function RoutineForm({
     conflict, busy, uncertain, addressBusy, setAddressBusy, update, editEvents,
     toggleSchedule, toggleWebhook, submit, reset, cancelsWaitingUpdates,
   } = useRoutineDraft({ initial, mode, canEdit, save, onSaved, onPendingChange });
-  // On a page (S6b-3a) leaving with edits, or while a save is in flight or unconfirmed, asks first. The defaults
-  // dialog (Task 7) keeps its own Cancel and blocks while pending, so it takes no part.
-  useLeaveGuard(!defaults && (dirty || busy || uncertain || addressBusy));
+  // Leaving with edits, or while a save is in flight or unconfirmed, asks first.
+  useLeaveGuard(dirty || busy || uncertain || addressBusy);
   // A saved routine saves through the save bar, whose warning says what Save cancels; the other footers keep the notice.
-  const barWarning = mode === 'edit' && !defaults;
-  const invalid = addressBusy || !canEdit || (!uncertain && !validation.success);
+  const barWarning = mode === 'edit';
+  const saveBlocked = addressBusy || !canEdit || (!uncertain && !validation.success);
   // Neither the host (core's TOOL_FIELDS) nor RoutineApiError can name
   // goodWhen, so its invalid state is the contract's own check here, which
   // already keeps Save off (TASK-953, row 10).
@@ -472,7 +467,7 @@ function RoutineForm({
           Repeat's waiting app updates, and it says so by Save too. It has no kind control. */}
       {cancelsWaitingUpdates && !barWarning && (
         <Stack id={`${id}-save-waiting`}>
-          <Notice tone="warning">Saving these changes cancels any app updates still waiting to run.</Notice>
+          <Notice tone="warning">{SAVE_CANCELS_WAITING}</Notice>
         </Stack>
       )}
       {error && (
@@ -483,7 +478,7 @@ function RoutineForm({
           {error}
           {uncertain && (
             <p>
-              {mode === 'edit' && !defaults
+              {mode === 'edit'
                 ? 'We couldn’t confirm the result. Save sends the same change again.'
                 : 'We couldn’t confirm the result. Try again sends the same change.'}
             </p>
@@ -498,29 +493,14 @@ function RoutineForm({
       {!canEdit && (
         <Notice tone="info">You don’t have permission to edit this task.</Notice>
       )}
-      {defaults ? (
-        /* The defaults dialog (Task 7) keeps its own two buttons until it moves onto a page too. */
-        <Inline justify="end">
-          <AxButton disabled={busy || uncertain || addressBusy} onClick={onCancel}>
-            Cancel
-          </AxButton>
-          <AxButton
-            intent="primary"
-            type="submit"
-            busy={busy}
-            disabled={addressBusy || !canEdit || (!uncertain && (!validation.success || (mode === 'edit' && !dirty)))}
-          >
-            {uncertain ? 'Try again' : mode === 'create' ? 'Create routine' : 'Save'}
-          </AxButton>
-        </Inline>
-      ) : mode === 'create' ? (
-        <FormActions submitLabel={uncertain ? 'Try again' : 'Create'} busy={busy} disabled={invalid} onCancel={onCancel} />
+      {mode === 'create' ? (
+        <FormActions submitLabel={uncertain ? 'Try again' : 'Create'} busy={busy} disabled={saveBlocked} onCancel={onCancel} />
       ) : (
         <SaveBar
           dirty={dirty}
           busy={busy}
-          disabled={invalid}
-          warning={cancelsWaitingUpdates ? 'Saving these changes cancels any app updates still waiting to run.' : undefined}
+          disabled={saveBlocked}
+          warning={cancelsWaitingUpdates ? SAVE_CANCELS_WAITING : undefined}
           onDiscard={reset}
         />
       )}
