@@ -209,6 +209,25 @@ describe('AgentSharing — widening asks first', () => {
     expect(screen.getByText(SHARING_COPY.audience.everyone)).toBeTruthy();
   });
 
+  it('after a Share that landed both dialogs close and focus is on Change', async () => {
+    serve({ audience: { kind: 'just-me' }, owners: [VINAY] });
+    renderSection();
+    const change = await screen.findByRole('button', { name: SHARING_COPY.change });
+    change.focus();
+    const dialog = await openChange();
+    pickFixed(dialog, SHARING_COPY.picker.everyoneOption);
+    save(dialog);
+
+    const confirm = await confirmDialog('everyone');
+    const share = within(confirm).getByRole('button', { name: SHARING_COPY.confirm.share });
+    await waitFor(() => expect(share).toBeEnabled());
+    fireEvent.click(share);
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByText(SHARING_COPY.audience.everyone)).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: SHARING_COPY.change })));
+  });
+
   it('widen without connections: no connections line or Remove connections first, and Share saves', async () => {
     serve({ audience: { kind: 'just-me' }, owners: [VINAY] });
     renderSection();
@@ -280,7 +299,7 @@ describe('AgentSharing — widening asks first', () => {
     save(dialog);
 
     const confirm = await confirmDialog('everyone');
-    fireEvent.click(within(confirm).getByRole('button', { name: SHARING_COPY.confirm.cancel }));
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
 
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: SHARING_COPY.confirm.title(FERN, 'everyone') })).toBeNull(),

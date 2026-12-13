@@ -10,8 +10,13 @@
  * Save is pressed (read fresh, since another owner may have changed it):
  *  - widening (anyone new can use it) opens ShareConfirmDialog first, which
  *    names the agent's connections. Its Cancel comes back here, draft intact;
+ *    a Share that lands closes both;
  *  - anything else saves straight away. Narrowing also says people may still
  *    remember what the agent told them.
+ *
+ * Both are package FormDialogs: they own busy, the failure Notice, closing on
+ * success, Escape and the overlay while a request is pending, and focus
+ * return. The confirmation is a second dialog drawn while this one stays open.
  *
  * Owners can always use the agent, so they're never offered and never listed,
  * and once there's more than one owner the "Just me" choice reads "Just its
@@ -22,17 +27,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
-import { Button as UiButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, Text } from '@project-ax/ui';
+import { Button, FormDialog, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Text } from '@project-ax/ui';
 import type { SharingView } from '@ax/agents';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Spinner } from '@/components/ui/spinner';
 import { getAdminAgent, listAdminAgents, type AdminAgent } from '@/lib/admin';
 import {
   AUDIENCE_MEMBERS_MAX,
@@ -63,6 +59,14 @@ export interface AudienceDialogProps {
   onClose: () => void;
 }
 
+/** A failed fresh read, carrying the words already chosen for it. */
+class ReadFailure extends Error {
+  constructor(readonly shown: string) {
+    super(shown);
+    this.name = 'ReadFailure';
+  }
+}
+
 const JUST_ME = 'just-me';
 const EVERYONE = 'everyone';
 
@@ -91,8 +95,6 @@ function OpenAudienceDialog({
   const [draft, setDraft] = useState<DraftAudience>(savedDraft);
   /** What the audience was when last read: the prop, then each Save's fresh read. */
   const [baseline, setBaseline] = useState<DraftAudience>(savedDraft);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<ShareConfirmDialogProps['who'] | null>(null);
   const [choices, setChoices] = useState<AdminAgent[]>([]);
@@ -126,7 +128,6 @@ function OpenAudienceDialog({
 
   const edit = (next: DraftAudience) => {
     setDraft(next);
-    setError(null);
     setCopyError(null);
   };
 
@@ -155,74 +156,60 @@ function OpenAudienceDialog({
     }
   };
 
+  /** Writes the draft. Throws on a refusal, for the dialog it was pressed in to show. */
   const write = async () => {
-    setSaving(true);
-    setError(null);
+    let sharing: SharingView;
     try {
-      const sharing = await setAudience(agentId, toAudienceBody(draft));
-      if (!live.current) return;
-      onSaved(sharing);
-      onClose();
+      sharing = await setAudience(agentId, toAudienceBody(draft));
     } catch (e) {
       logRequestFailure(e, 'sharing: save audience');
-      if (live.current) setError(sharingErrorMessage(e, agentName));
-    } finally {
-      if (live.current) setSaving(false);
+      throw e;
     }
+    if (live.current) onSaved(sharing);
   };
 
   // Widening is judged against the audience as saved NOW, not as the section
   // last read it: another owner may have narrowed it in another tab, and a
   // widening from there must still ask first. If that read fails, nothing is
-  // written.
-  const save = async () => {
-    setSaving(true);
-    setError(null);
+  // written. Resolving closes the dialog; 'keep-open' leaves it under the
+  // confirmation.
+  const save = async (): Promise<void | 'keep-open'> => {
     let fresh: AdminAgent;
     try {
       fresh = await getAdminAgent(agentId);
     } catch (e) {
       logRequestFailure(e, 'sharing: read the audience as saved');
-      if (live.current) {
-        setError(
-          e instanceof HttpError && e.status === 404
-            ? SHARING_COPY.errors.notFound(agentName)
-            : e instanceof HttpError && e.status === 403
-              ? SHARING_COPY.errors.forbidden(agentName)
-              : SHARING_COPY.errors.generic,
-        );
-        setSaving(false);
-      }
-      return;
+      throw new ReadFailure(
+        e instanceof HttpError && e.status === 404
+          ? SHARING_COPY.errors.notFound(agentName)
+          : e instanceof HttpError && e.status === 403
+            ? SHARING_COPY.errors.forbidden(agentName)
+            : SHARING_COPY.errors.generic,
+      );
     }
-    if (!live.current) return;
     // The server leaves `sharing` out for someone who isn't an owner (any more).
     if (fresh.sharing === undefined) {
       console.warn('[sharing: read the audience as saved] the agent came back without sharing');
-      setError(SHARING_COPY.errors.forbidden(agentName));
-      setSaving(false);
-      return;
+      throw new ReadFailure(SHARING_COPY.errors.forbidden(agentName));
     }
+    if (!live.current) return;
     const current = draftFrom(fresh.sharing.audience);
     const attached = fresh.connectorAttachments ?? [];
     // From here on "unchanged" and "narrowed" are judged against what was just read.
     setBaseline(current);
     // Someone already saved exactly this: nothing to write.
     if (sameAudience(current, draft)) {
-      setSaving(false);
       onSaved(fresh.sharing);
-      onClose();
       return;
     }
     if (isWidening(current, draft)) {
-      setSaving(false);
       setAttachedConnectorIds(attached);
       setConfirming(
         draft.kind === 'everyone'
           ? { kind: 'everyone' }
           : { kind: 'people', added: addedPeople(current, draft) },
       );
-      return;
+      return 'keep-open' as const;
     }
     await write();
   };
@@ -232,118 +219,99 @@ function OpenAudienceDialog({
   const narrowed = isNarrowing(baseline, draft);
 
   return (
-    <Dialog
-      open
-      onOpenChange={(next) => {
-        if (!next && !saving) onClose();
-      }}
-    >
-      <DialogContent className="break-words" aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>{SHARING_COPY.picker.title(agentName)}</DialogTitle>
-        </DialogHeader>
-        <Stack gap="md">
-          <PeoplePicker
-            label={SHARING_COPY.picker.fieldLabel}
-            placeholder={SHARING_COPY.picker.placeholder}
-            excludeIds={excludeIds}
-            fixedOptions={[
-              // Owners can always use it, so with co-owners this reads "Just its owners".
-              { id: JUST_ME, label: SHARING_COPY.audience.justMe(ownerIds.size) },
-              {
-                id: EVERYONE,
-                label: SHARING_COPY.picker.everyoneOption,
-                hint: SHARING_COPY.picker.everyoneHint,
-              },
-            ]}
-            onPickFixed={(id) => edit(id === EVERYONE ? { kind: 'everyone' } : { kind: 'just-me' })}
-            onPickPerson={pickPerson}
-            disabled={saving}
-            peopleDisabled={atCap}
-          />
-          {atCap && <Text role="meta">{SHARING_COPY.picker.peopleCap}</Text>}
-          {choices.length > 0 && (
-            <Inline justify="end">
-              <Menu
-                trigger={
-                  <UiButton size="sm" intent="secondary" disabled={saving}>
-                    {SHARING_COPY.picker.sameAs}
-                    <ChevronDown aria-hidden="true" />
-                  </UiButton>
-                }
-              >
-                <MenuGroup>
-                  {choices.map((a) => (
-                    <MenuItem key={a.id} onSelect={() => void copyFrom(a)}>
-                      {SHARING_COPY.picker.sameAsItem(personLabel(a.displayName))}
-                    </MenuItem>
-                  ))}
-                </MenuGroup>
-              </Menu>
-            </Inline>
-          )}
-          <DraftRows
-            agentName={agentName}
-            draft={draft}
-            disabled={saving}
-            onRemovePerson={removePerson}
-            onRemoveEveryone={() => edit({ kind: 'just-me' })}
-          />
-          {copyError !== null && (
-            <Notice tone="danger">{copyError}</Notice>
-          )}
-          {narrowed && (
-            <Notice tone="info">{SHARING_COPY.picker.narrowed(agentName)}</Notice>
-          )}
-          {error !== null && confirming === null && (
-            <Notice tone="danger">{error}</Notice>
-          )}
-        </Stack>
-        <DialogFooter>
-          <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>
-            {SHARING_COPY.picker.cancel}
-          </Button>
-          <Button type="button" disabled={unchanged || saving} onClick={() => void save()}>
-            {saving && confirming === null && <Spinner data-icon="inline-start" aria-hidden="true" />}
-            {SHARING_COPY.picker.save}
-          </Button>
-        </DialogFooter>
-        {confirming !== null && (
-          <ShareConfirmDialog
-            open
-            agentId={agentId}
-            agentName={agentName}
-            attachedConnectorIds={attachedConnectorIds}
-            who={confirming}
-            saving={saving}
-            error={error}
-            onShare={() => void write()}
-            onRemoveConnectionsFirst={() => {
-              setConfirming(null);
-              onClose();
-              onOpenConnections();
-            }}
-            onCancel={() => {
-              setConfirming(null);
-              setError(null);
-            }}
-          />
+    <>
+      <FormDialog
+        open
+        onOpenChange={(next) => {
+          if (!next) onClose();
+        }}
+        size="md"
+        title={SHARING_COPY.picker.title(agentName)}
+        submitLabel={SHARING_COPY.picker.save}
+        submitDisabled={unchanged}
+        onSubmit={save}
+        errorMessage={(e) => (e instanceof ReadFailure ? e.shown : sharingErrorMessage(e, agentName))}
+      >
+        <PeoplePicker
+          label={SHARING_COPY.picker.fieldLabel}
+          placeholder={SHARING_COPY.picker.placeholder}
+          excludeIds={excludeIds}
+          fixedOptions={[
+            // Owners can always use it, so with co-owners this reads "Just its owners".
+            { id: JUST_ME, label: SHARING_COPY.audience.justMe(ownerIds.size) },
+            {
+              id: EVERYONE,
+              label: SHARING_COPY.picker.everyoneOption,
+              hint: SHARING_COPY.picker.everyoneHint,
+            },
+          ]}
+          onPickFixed={(id) => edit(id === EVERYONE ? { kind: 'everyone' } : { kind: 'just-me' })}
+          onPickPerson={pickPerson}
+          peopleDisabled={atCap}
+        />
+        {atCap && <Text role="meta">{SHARING_COPY.picker.peopleCap}</Text>}
+        {choices.length > 0 && (
+          <Inline justify="end">
+            <Menu
+              trigger={
+                <Button size="sm" intent="secondary">
+                  {SHARING_COPY.picker.sameAs}
+                  <ChevronDown aria-hidden="true" />
+                </Button>
+              }
+            >
+              <MenuGroup>
+                {choices.map((a) => (
+                  <MenuItem key={a.id} onSelect={() => void copyFrom(a)}>
+                    {SHARING_COPY.picker.sameAsItem(personLabel(a.displayName))}
+                  </MenuItem>
+                ))}
+              </MenuGroup>
+            </Menu>
+          </Inline>
         )}
-      </DialogContent>
-    </Dialog>
+        <DraftRows
+          agentName={agentName}
+          draft={draft}
+          onRemovePerson={removePerson}
+          onRemoveEveryone={() => edit({ kind: 'just-me' })}
+        />
+        {copyError !== null && <Notice tone="danger">{copyError}</Notice>}
+        {narrowed && <Notice tone="info">{SHARING_COPY.picker.narrowed(agentName)}</Notice>}
+      </FormDialog>
+      {/* Drawn after the picker, which stays open under it. A Share that lands
+          closes both at once: focus goes back to what opened the picker. */}
+      {confirming !== null && (
+        <ShareConfirmDialog
+          open
+          agentId={agentId}
+          agentName={agentName}
+          attachedConnectorIds={attachedConnectorIds}
+          who={confirming}
+          onShare={async () => {
+            await write();
+            if (live.current) onClose();
+          }}
+          onRemoveConnectionsFirst={() => {
+            setConfirming(null);
+            onClose();
+            onOpenConnections();
+          }}
+          onCancel={() => setConfirming(null)}
+        />
+      )}
+    </>
   );
 }
 
 function DraftRows({
   agentName,
   draft,
-  disabled,
   onRemovePerson,
   onRemoveEveryone,
 }: {
   agentName: string;
   draft: DraftAudience;
-  disabled: boolean;
   onRemovePerson: (id: string) => void;
   onRemoveEveryone: () => void;
 }) {
@@ -363,16 +331,7 @@ function DraftRows({
           title={r.label}
           {...(r.hint !== undefined ? { description: r.hint } : {})}
           trailing={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={SHARING_COPY.picker.remove(r.label)}
-              disabled={disabled}
-              onClick={r.onRemove}
-            >
-              <X aria-hidden="true" />
-            </Button>
+            <IconButton label={SHARING_COPY.picker.remove(r.label)} icon={X} onClick={r.onRemove} />
           }
         />
       ))}

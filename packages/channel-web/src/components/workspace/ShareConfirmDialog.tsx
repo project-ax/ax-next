@@ -8,9 +8,10 @@
  * Instructions.
  *
  * It fails closed. The connections are read fresh each time it opens (the
- * body remounts), and Share stays off until that read lands. If the read
- * fails, or answers something we can't read, Share stays off and Try again
- * reads again: a dialog that can't say what it would share doesn't share.
+ * open half remounts, per opening and per agent), and Share stays off until
+ * that read lands. If the read fails, or answers something we can't read,
+ * Share stays off and Try again reads again: a dialog that can't say what it
+ * would share doesn't share.
  *
  * Which connections travel: every row of the agent's connections read except
  * `legacy-owned` ones. Those are the viewer's own connectors, which the agent
@@ -25,20 +26,16 @@
  * Words come from `SHARING_COPY.confirm`. Connection and person names go
  * through `personLabel` (fenced). The account is provider text, sanitized where
  * it's stored: a text node in its own `<bdi>`, as the connectors tab shows it.
+ *
+ * It is a package FormDialog: Share is its submit, so the dialog owns busy, a
+ * failed Share's words (through `sharingErrorMessage`, shown inside it while it
+ * stays open), and Escape and Cancel doing nothing while it shares. "Remove
+ * connections first" sits in the body under the connections line.
  */
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import type { PersonView } from '@ax/agents';
-import { Notice, Stack, Text } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Spinner } from '@/components/ui/spinner';
+import { Button, FormDialog, Inline, Notice, Text } from '@project-ax/ui';
+import { sharingErrorMessage } from '@/lib/agent-sharing-api';
 import { logRequestFailure } from '@/lib/http';
 import { SHARING_COPY, personLabel } from '@/lib/sharing-copy';
 import { workspaceApi } from '@/lib/workspace-api';
@@ -55,10 +52,8 @@ export interface ShareConfirmDialogProps {
    */
   attachedConnectorIds: readonly string[];
   who: { kind: 'everyone' } | { kind: 'people'; added: PersonView[] };
-  saving: boolean;
-  /** A failed Share, shown inside the dialog. */
-  error: string | null;
-  onShare: () => void;
+  /** Resolving closes it; a refusal it throws shows inside, and it stays open. */
+  onShare: () => Promise<void>;
   onRemoveConnectionsFirst: () => void;
   onCancel: () => void;
 }
@@ -144,30 +139,17 @@ function ConnectionsLine({ agentName, connections }: { agentName: string; connec
 }
 
 export function ShareConfirmDialog(props: ShareConfirmDialogProps) {
-  const { open, saving, onCancel, agentId } = props;
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next && !saving) onCancel();
-      }}
-    >
-      <DialogContent className="break-words">
-        {/* Mounted only while open, and again per agent: an answer never
-            outlives the opening (or the agent) it was read for. */}
-        <ShareConfirmBody key={agentId} {...props} />
-      </DialogContent>
-    </Dialog>
-  );
+  if (!props.open) return null;
+  // Mounted only while open, and again per agent: an answer never outlives the
+  // opening (or the agent) it was read for.
+  return <OpenShareConfirmDialog key={props.agentId} {...props} />;
 }
 
-function ShareConfirmBody({
+function OpenShareConfirmDialog({
   agentId,
   agentName,
   attachedConnectorIds,
   who,
-  saving,
-  error,
   onShare,
   onRemoveConnectionsFirst,
   onCancel,
@@ -195,55 +177,53 @@ function ShareConfirmBody({
   }, [agentId, attempt, attachedConnectorIds]);
 
   const connections = read.status === 'ready' ? read.connections : [];
-  const canShare = read.status === 'ready' && !saving;
   const title = SHARING_COPY.confirm.title(
     agentName,
     who.kind === 'everyone' ? 'everyone' : who.added.map((person) => personLabel(person.displayName)),
   );
 
   return (
-    <>
-      <DialogHeader>
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{SHARING_COPY.confirm.lead}</DialogDescription>
-      </DialogHeader>
-      <Stack gap="md">
-        {read.status === 'loading' && <Text role="meta">{SHARING_COPY.confirm.loading}</Text>}
-        {read.status === 'failed' && (
-          <Notice
-            tone="danger"
-            action={{
-              label: SHARING_COPY.confirm.tryAgain,
-              onClick: () => {
-                setRead({ status: 'loading' });
-                setAttempt((n) => n + 1);
-              },
-            }}
-          >
-            {SHARING_COPY.confirm.connectionsFailed(agentName)}
-          </Notice>
-        )}
-        {connections.length > 0 && <ConnectionsLine agentName={agentName} connections={connections} />}
-        <Text>{SHARING_COPY.confirm.memory(agentName)}</Text>
-        <Text>{SHARING_COPY.confirm.filesAndInstructions(agentName)}</Text>
-      </Stack>
-      {error !== null && (
-        <Notice tone="danger">{error}</Notice>
+    <FormDialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onCancel();
+      }}
+      size="sm"
+      title={title}
+      description={SHARING_COPY.confirm.lead}
+      submitLabel={SHARING_COPY.confirm.share}
+      // Fails closed: off until the read lands, and after it fails.
+      submitDisabled={read.status !== 'ready'}
+      onSubmit={onShare}
+      errorMessage={(e) => sharingErrorMessage(e, agentName)}
+    >
+      {read.status === 'loading' && <Text role="meta">{SHARING_COPY.confirm.loading}</Text>}
+      {read.status === 'failed' && (
+        <Notice
+          tone="danger"
+          action={{
+            label: SHARING_COPY.confirm.tryAgain,
+            onClick: () => {
+              setRead({ status: 'loading' });
+              setAttempt((n) => n + 1);
+            },
+          }}
+        >
+          {SHARING_COPY.confirm.connectionsFailed(agentName)}
+        </Notice>
       )}
-      <DialogFooter>
-        <Button type="button" variant="ghost" disabled={saving} onClick={onCancel}>
-          {SHARING_COPY.confirm.cancel}
-        </Button>
-        {connections.length > 0 && (
-          <Button type="button" variant="outline" disabled={saving} onClick={onRemoveConnectionsFirst}>
-            {SHARING_COPY.confirm.removeConnectionsFirst}
-          </Button>
-        )}
-        <Button type="button" disabled={!canShare} onClick={onShare}>
-          {saving && <Spinner data-icon="inline-start" aria-hidden="true" />}
-          {SHARING_COPY.confirm.share}
-        </Button>
-      </DialogFooter>
-    </>
+      {connections.length > 0 && (
+        <>
+          <ConnectionsLine agentName={agentName} connections={connections} />
+          <Inline>
+            <Button intent="secondary" onClick={onRemoveConnectionsFirst}>
+              {SHARING_COPY.confirm.removeConnectionsFirst}
+            </Button>
+          </Inline>
+        </>
+      )}
+      <Text>{SHARING_COPY.confirm.memory(agentName)}</Text>
+      <Text>{SHARING_COPY.confirm.filesAndInstructions(agentName)}</Text>
+    </FormDialog>
   );
 }
