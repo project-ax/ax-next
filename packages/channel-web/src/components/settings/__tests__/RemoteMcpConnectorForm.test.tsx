@@ -224,9 +224,9 @@ const addressWarning = (): HTMLElement | null =>
 /**
  * The open dialog a popover trigger controls: the one its `aria-controls` names.
  *
- * Not `findByRole('dialog')`: a tool's description opens inside the connector editor, itself a dialog, so two are open
- * at once, and the editor is still there after the popover closes. The trigger's own `aria-controls` says which dialog
- * is its, on the shadcn popover and the package's alike, named or not.
+ * Not `findByRole('dialog')`: that finds any dialog on screen (another popover, or the leave question), not this
+ * trigger's. The trigger's own `aria-controls` says which dialog is its, on the shadcn popover and the package's alike,
+ * named or not.
  */
 async function dialogOpenedBy(trigger: HTMLElement): Promise<HTMLElement> {
   return waitFor(() => {
@@ -303,7 +303,7 @@ describe('remote connector editor', () => {
   });
   // Slice 2a — a second admin may relabel a shared connector but not retarget
   // it; the server answers 403 owner-only-change. Say who can, and what to do.
-  it('a save refused as owner-only says who can change it, and stays open', async () => {
+  it('a save refused as owner-only says who can change it, and stays on the page', async () => {
     writeResponse = () =>
       new Response(JSON.stringify({ error: 'owner-only-change' }), { status: 403 });
     await openEditor();
@@ -317,7 +317,7 @@ describe('remote connector editor', () => {
       ),
     ).toBeInTheDocument();
     expect(writes[0]!.url).toBe('/admin/connectors/linear');
-    expect(currentPath()).not.toBe(LIST_PATH);
+    expect(currentPath()).toBe(editPath('linear'));
   });
   // Slice 2a — a second admin may relabel a shared connector, but the server
   // refuses (owner-only-change) a save that changes where it connects. A
@@ -742,7 +742,7 @@ describe('remote connector editor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
     // TASK-809 — a no-sign-in connector is created, then asks about its tools.
     await screen.findByRole('button', { name: 'Save' });
-    expect(currentPath()).not.toBe(LIST_PATH);
+    expect(currentPath()).toBe(NEW_REMOTE_PATH);
     expect(writes[0]!.url).toBe('/admin/connectors');
     expect(writes[0]!.body).toMatchObject({ keyMode: 'personal' });
     expect(writes[0]!.body).not.toHaveProperty('visibility');
@@ -1030,9 +1030,9 @@ describe('tool permissions (TASK-737)', () => {
     const addFirst = async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
       await waitFor(() => expect(writes).toHaveLength(1));
-      // The dialog stays open on the new connector, now asking about its tools.
+      // The page stays on the new connector, now asking about its tools.
       await screen.findByRole('button', { name: 'Save' });
-      expect(currentPath()).not.toBe(LIST_PATH);
+      expect(currentPath()).toBe(NEW_REMOTE_PATH);
     };
 
     it('a new no-sign-in connector asks for its tools after Add, and Save writes every tool shown', async () => {
@@ -1076,7 +1076,7 @@ describe('tool permissions (TASK-737)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
       await waitFor(() => expect(writes).toHaveLength(2));
       await screen.findByRole('group', { name: 'Permission for Create issue' });
-      expect(currentPath()).not.toBe(LIST_PATH);
+      expect(currentPath()).toBe(NEW_REMOTE_PATH);
       fireEvent.click(within(group('Create issue')).getByRole('radio', { name: 'Deny' }));
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
@@ -1087,7 +1087,7 @@ describe('tool permissions (TASK-737)', () => {
       expect(toolPermsPuts[0]!.body.verdicts).toHaveLength(4);
     });
 
-    it('closing the second step still refreshes the list, and writes no tools', async () => {
+    it('Skip for now on the second step leaves for the list and writes no tools', async () => {
       discovery = { hosts: ['public.example.com'], auth: 'none' };
       serve(inventory({ defaults: [] }));
       await openNew();
@@ -1111,7 +1111,7 @@ describe('tool permissions (TASK-737)', () => {
           'We saved the connector, but tool permissions can’t be saved right now. Try again in a little while.',
         ),
       ).toBeVisible();
-      expect(currentPath()).not.toBe(LIST_PATH);
+      expect(currentPath()).toBe(NEW_REMOTE_PATH);
       expect(writes).toHaveLength(1);
     });
 
@@ -1143,7 +1143,7 @@ describe('tool permissions (TASK-737)', () => {
       expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     });
 
-    it('a new OAuth connector has no tool permissions at all, and Add closes as before', async () => {
+    it('a new OAuth connector has no tool permissions at all, and Add leaves for the list as before', async () => {
       discovery = OAUTH_DISCOVERY;
       serve(inventory({ defaults: [] }));
       await openNew();
@@ -1152,7 +1152,6 @@ describe('tool permissions (TASK-737)', () => {
       expect(screen.queryByText(/Once it’s saved/)).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
       await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
-      expect(currentPath()).toBe(LIST_PATH);
       expect(toolPermsGets).toEqual([]);
       expect(toolPermsPuts).toEqual([]);
     });
@@ -1321,7 +1320,7 @@ describe('tool permissions (TASK-737)', () => {
     expect(screen.getByRole('group', { name: 'Permission for Search issues' })).toBeVisible();
   });
 
-  it('keeps the dialog open when the connector saves but its tool permissions do not', async () => {
+  it('stays on the page when the connector saves but its tool permissions do not', async () => {
     serve(inventory({ defaults: [] }));
     toolPermsPut = () => new Response(JSON.stringify({ error: 'nope' }), { status: 500 });
     await openEditor();
@@ -1333,7 +1332,7 @@ describe('tool permissions (TASK-737)', () => {
       ),
     ).toBeVisible();
     expect(writes).toHaveLength(1);
-    expect(currentPath()).not.toBe(LIST_PATH);
+    expect(currentPath()).toBe(editPath('linear'));
   });
 
   it.each([
@@ -1348,7 +1347,7 @@ describe('tool permissions (TASK-737)', () => {
     await screen.findByRole('group', { name: 'Permission for Search issues' });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(message)).toBeVisible();
-    expect(currentPath()).not.toBe(LIST_PATH);
+    expect(currentPath()).toBe(editPath('linear'));
   });
 
   describe('on its page (S6b-3c)', () => {
@@ -2229,7 +2228,7 @@ describe('no Sharing control', () => {
     rename();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/Only the admin who created this connector/)).toBeVisible();
-    expect(currentPath()).not.toBe(LIST_PATH);
+    expect(currentPath()).toBe(editPath('linear'));
   });
 });
 

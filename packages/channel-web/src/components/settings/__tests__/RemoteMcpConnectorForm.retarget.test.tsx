@@ -435,8 +435,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     expect(await screen.findByText(CONNECTOR_SIGN_OUT_FAILED_MESSAGE)).toBeVisible();
     expect(calls).toEqual(['PATCH /admin/connectors/linear']);
     expect(vault.get(OWN_SECRET_REF)).toBe(btoa('old-client-secret'));
-    expect(currentPath()).not.toBe(LIST_PATH);
-    expect(currentPath()).not.toBe(LIST_PATH);
+    expect(currentPath()).toBe(editPath('linear'));
     // What was typed is still there for the next try.
     expect(screen.getByLabelText(/Client secret/)).toHaveValue('new-client-secret');
   });
@@ -536,7 +535,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     expect(question()).toBeNull();
   });
 
-  it('partial save: a key write that fails after the PATCH says so, stays open, and Save writes it', async () => {
+  it('partial save: a key write that fails after the PATCH says so, stays on the page, and Save writes it', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     discover = () => KEY_SERVER;
     failingCredentialWrites = 1;
@@ -557,8 +556,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
       'PATCH /admin/connectors/crm',
       'POST /admin/destinations/account/credential',
     ]);
-    expect(currentPath()).not.toBe(LIST_PATH);
-    expect(currentPath()).not.toBe(LIST_PATH);
+    expect(currentPath()).toBe(editPath('crm'));
     // The connector moved and its old key is gone; the one typed is kept.
     expect(vault.has(SHARED_KEY_REF)).toBe(false);
     expect(screen.getByLabelText('Value')).toHaveValue('new-shared-key');
@@ -632,7 +630,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
         'We saved the connector, but couldn’t save the key. Try saving again. We could not confirm this key. Check it and try again.',
       ),
     ).toBeVisible();
-    expect(currentPath()).not.toBe(LIST_PATH);
+    expect(currentPath()).toBe(editPath('crm'));
   });
 
   it('partial save: a rejected client secret (422) shows the reason after the saved-the-connector sentence', async () => {
@@ -652,7 +650,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
         'We saved the connector, but couldn’t save the client secret. Try saving again. We could not confirm this key. Check it and try again.',
       ),
     ).toBeVisible();
-    expect(currentPath()).not.toBe(LIST_PATH);
+    expect(currentPath()).toBe(editPath('linear'));
   });
 
   it('partial save: a client secret write that fails after the PATCH says so, and Save writes it', async () => {
@@ -671,7 +669,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
         'We saved the connector, but couldn’t save the client secret. Try saving again.',
       ),
     ).toBeVisible();
-    expect(currentPath()).not.toBe(LIST_PATH);
+    expect(currentPath()).toBe(editPath('linear'));
     expect(screen.getByLabelText(/Client secret/)).toHaveValue('new-client-secret');
     await saveIsLive();
     fireEvent.click(saveButton());
@@ -858,7 +856,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
         'We saved the connector, but couldn’t save the key. Try saving again.',
       ),
     ).toBeVisible();
-    expect(currentPath()).not.toBe(LIST_PATH);
+    expect(currentPath()).toBe(editPath('crm'));
     // The typed key isn't saved yet: leaving asks, and Discard drops it.
     fireEvent.click(backLink());
     const ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
@@ -909,7 +907,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
         ),
       ).toBeVisible();
       expect(calls.length).toBe(before);
-      expect(currentPath()).not.toBe(LIST_PATH);
+      expect(currentPath()).toBe(editPath('crm'));
     });
 
     it('a client secret: emptying the box is refused, not shown as "Saved securely"', async () => {
@@ -940,7 +938,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
         ),
       ).toBeVisible();
       expect(calls.length).toBe(before);
-      expect(currentPath()).not.toBe(LIST_PATH);
+      expect(currentPath()).toBe(editPath('linear'));
     });
 
     // Not a move at all: a first-time secret. The PATCH names where it will be
@@ -980,7 +978,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
         ),
       ).toBeVisible();
       expect(calls.length).toBe(before);
-      expect(currentPath()).not.toBe(LIST_PATH);
+      expect(currentPath()).toBe(editPath('linear'));
       // Typed again, it is written, and the requirement lifts.
       fireEvent.change(screen.getByLabelText(/Client secret/), {
         target: { value: 'first-client-secret' },

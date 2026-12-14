@@ -873,18 +873,18 @@ describe('ConnectorsTab', () => {
       });
       const create = vi.spyOn(connectorsLib, 'createConnector');
       openConnectors();
-      const dialog = await setUpLinear();
+      const page = await setUpLinear();
       // The listing's own page; it was handed over in memory, never through the address.
       expect(currentPath()).toBe(`${DIRECTORY_PATH}/set-up`);
       expect(window.location.search).toBe('');
       expect(JSON.stringify(window.history.state)).not.toContain('Linear');
 
       expect(
-        within(dialog).getByText('Filled in from the directory. Check it over before you add it.'),
+        within(page).getByText('Filled in from the directory. Check it over before you add it.'),
       ).toBeInTheDocument();
-      await waitFor(() => expect(within(dialog).getByLabelText('Name')).toHaveValue('Linear'));
-      expect(within(dialog).getByLabelText('Server URL')).toHaveValue('https://mcp.linear.app/mcp');
-      expect(within(dialog).getByLabelText(/how to use it/i)).toHaveValue(
+      await waitFor(() => expect(within(page).getByLabelText('Name')).toHaveValue('Linear'));
+      expect(within(page).getByLabelText('Server URL')).toHaveValue('https://mcp.linear.app/mcp');
+      expect(within(page).getByLabelText(/how to use it/i)).toHaveValue(
         'Find, create and update Linear issues.',
       );
       expect(create).not.toHaveBeenCalled();
@@ -897,9 +897,9 @@ describe('ConnectorsTab', () => {
         auth: 'other',
       });
       openConnectors();
-      const dialog = await setUpLinear();
+      const page = await setUpLinear();
 
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      fireEvent.click(within(page).getByRole('button', { name: 'Cancel' }));
       await waitFor(() => expect(screen.queryByRole('heading', { level: 1, name: 'Add connector' })).toBeNull());
       await waitFor(() => expect(currentPath()).toBe(DIRECTORY_PATH));
       expect(await screen.findByLabelText('Search the directory')).toHaveValue('linear');
@@ -919,9 +919,9 @@ describe('ConnectorsTab', () => {
         .mockResolvedValue({ ...fullOf(SHARED_CONN), id: 'linear-1a2b3c4d' });
       const list = vi.mocked(connectorsLib.listConnectors);
       openConnectors();
-      const dialog = await setUpLinear();
+      const page = await setUpLinear();
 
-      const add = within(dialog).getByRole('button', { name: 'Add connector' });
+      const add = within(page).getByRole('button', { name: 'Add connector' });
       await waitFor(() => expect(add).toBeEnabled());
       fireEvent.click(add);
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 // The form on its page (S6b-3c): an edit at its own address, read through the router.
-import { LIST_PATH, openRemoteForm, stubConnectorsList } from './connector-pages';
+import { LIST_PATH, editPath, openRemoteForm, stubConnectorsList } from './connector-pages';
 import { currentPath } from '@/lib/app-history';
 import {
   TOOL_PERMISSIONS_RESET_FAILED,
@@ -101,8 +101,7 @@ describe('RemoteMcpConnectorForm — a failed tool-permission reset (TASK-758)',
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(TOOL_PERMISSIONS_RESET_FAILED_MESSAGE)).toBeVisible();
     expect(patches).toBe(1);
-    expect(currentPath()).not.toBe(LIST_PATH);
-    expect(currentPath()).not.toBe(LIST_PATH);
+    expect(currentPath()).toBe(editPath('linear'));
   });
 
   it('any other save failure keeps the generic message', async () => {
