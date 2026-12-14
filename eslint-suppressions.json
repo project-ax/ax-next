@@ -272,17 +272,6 @@
       "count": 6
     }
   },
-  "packages/channel-web/src/components/settings/LegacyConnectorEditDialog.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
-    "ax-ui/no-classname": {
-      "count": 15
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 22
-    }
-  },
   "packages/channel-web/src/components/settings/RememberedSitesPanel.tsx": {
     "ax-ui/no-classname": {
       "count": 1

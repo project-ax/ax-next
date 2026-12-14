@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ConnectorEditDialog } from '../ConnectorEditDialog';
+// Until Task 3 of S6b-3c the form is a dialog, driven as the old connector router drove it.
+import { RemoteFormDialog as ConnectorEditDialog } from './remote-form-dialog';
 import {
   TOOL_PERMISSIONS_RESET_FAILED,
   TOOL_PERMISSIONS_RESET_FAILED_MESSAGE,

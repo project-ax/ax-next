@@ -29,6 +29,8 @@ import {
   CONNECTOR_ID_TAKEN_MESSAGE,
   CONNECTOR_ID_TAKEN_REQUEST_MESSAGE,
   type Connector,
+  type ConnectorPrefill,
+  type ConnectorSummary,
 } from '@/lib/connectors';
 import { HTTP_FAILED, isConfirmedRefusal, userFacingMessage } from '@/lib/http';
 import { connectorIdFromName, pointsSomewhereNew } from '@/lib/connector-form';
@@ -77,7 +79,21 @@ import { Separator } from '@/components/ui/separator';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { ConnectorToolPermissions } from './ConnectorToolPermissions';
 import { RequestLeftOutNotice } from './RequestLeftOutNotice';
-import type { ConnectorEditDialogProps } from './LegacyConnectorEditDialog';
+
+/**
+ * The form is still a dialog (S6b-3c Task 3 puts it on its page): `ConnectorEditorPage` opens it over the page, and its
+ * `onOpenChange(false)` and `onSaved` are the page's Cancel and `done()`.
+ */
+interface RemoteMcpDialogProps {
+  /** `'new'` adds a connector; a connector edits it (the full one arrives as `connector`). */
+  target: ConnectorSummary | 'new';
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** A save landed (the form closes after it). */
+  onSaved: () => void;
+  /** "Set it up" from a request or a listing: a new connector starts from it. Agent- or stranger-written. */
+  prefill?: ConnectorPrefill;
+}
 
 function Disclosure({
   title,
@@ -127,7 +143,7 @@ export function RemoteMcpConnectorForm({
   onOpenChange,
   onSaved,
   prefill: prefillProp,
-}: ConnectorEditDialogProps & { connector?: Connector }) {
+}: RemoteMcpDialogProps & { connector?: Connector }) {
   const id = useId();
   const formRef = useRef<HTMLFormElement>(null);
   // Slice 2c — "Set it up" on a connector request. Only ever for a new one.

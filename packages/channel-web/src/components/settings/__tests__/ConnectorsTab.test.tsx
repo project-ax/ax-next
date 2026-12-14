@@ -17,6 +17,11 @@ import {
   headingOutline,
   headingOutlineProblems,
 } from '@/test-utils/heading-outline';
+import { forgetListing } from '@/lib/connector-setup-handoff';
+import { openSettingsPage } from './connector-pages';
+
+/** Connectors in Settings, as the app mounts it: the editors are pages of their own (S6b-3c). */
+const openConnectors = () => openSettingsPage({ kind: 'settings', tab: 'connectors' });
 
 const PERSONAL_CONN: ConnectorSummary = {
   id: 'my-notion',
@@ -84,6 +89,7 @@ describe('ConnectorsTab', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', LIST_PATH);
     forgetDirectoryQuery();
+    forgetListing();
     vi.spyOn(connectorsLib, 'listConnectors').mockResolvedValue([
       PERSONAL_CONN,
       SHARED_CONN,
@@ -289,22 +295,22 @@ describe('ConnectorsTab', () => {
     const create = vi
       .spyOn(connectorsLib, 'createConnector')
       .mockResolvedValue({ ...fullOf(SHARED_CONN), id: 'linear' });
-    render(<ConnectorsTab view="list" />);
+    openConnectors();
     const row = await screen.findByTestId('connector-request-linear');
     fireEvent.click(within(row).getByRole('button', { name: 'Set it up' }));
-    const dialog = await screen.findByRole('dialog');
-    const note = (await within(dialog).findByText('This request also asked for:')).closest('[role]') as HTMLElement;
+    const page = await screen.findByRole('main');
+    const note = (await within(page).findByText('This request also asked for:')).closest('[role]') as HTMLElement;
     expect(note).toHaveAttribute('role', 'status');
     expect(within(note).getByText('the npm package sneaky-extra')).toBeInTheDocument();
     expect(within(note).getByText('the PyPI package also-sneaky')).toBeInTheDocument();
     expect(
       within(note).getByText('sending the key LINEAR_API_KEY as the header X-Key'),
     ).toBeInTheDocument();
-    expect(within(dialog).queryByRole('combobox', { name: /sharing/i })).toBeNull();
+    expect(within(page).queryByRole('combobox', { name: /sharing/i })).toBeNull();
     await waitFor(() =>
-      expect(within(dialog).getByLabelText(/service name/i)).toHaveValue('Linear'),
+      expect(within(page).getByLabelText(/service name/i)).toHaveValue('Linear'),
     );
-    fireEvent.click(within(dialog).getByRole('button', { name: /^save$/i }));
+    fireEvent.click(within(page).getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     const [body] = create.mock.calls[0]!;
     expect(body).not.toHaveProperty('visibility');
@@ -358,24 +364,25 @@ describe('ConnectorsTab', () => {
 
   it('Set it up opens the create editor prefilled, and Save creates a shared connector under the requested id', async () => {
     vi.spyOn(connectorsLib, 'listAuthoredProposals')
-      .mockResolvedValueOnce([REQUEST_LINEAR]) // initial load
+      .mockResolvedValueOnce([REQUEST_LINEAR]) // the list's load
+      .mockResolvedValueOnce([REQUEST_LINEAR]) // the set-up page reads it again
       .mockResolvedValue([]); // after the create → the server cleared it
     const create = vi
       .spyOn(connectorsLib, 'createConnector')
       .mockResolvedValue({ ...fullOf(SHARED_CONN), id: 'linear' });
 
-    render(<ConnectorsTab view="list" />);
+    openConnectors();
     const row = await screen.findByTestId('connector-request-linear');
     fireEvent.click(within(row).getByRole('button', { name: 'Set it up' }));
 
-    const dialog = await screen.findByRole('dialog');
+    const page = await screen.findByRole('main');
     await waitFor(() =>
-      expect(within(dialog).getByLabelText(/service name/i)).toHaveValue('Linear'),
+      expect(within(page).getByLabelText(/service name/i)).toHaveValue('Linear'),
     );
-    expect(within(dialog).getByLabelText(/how to use it/i)).toHaveValue(
+    expect(within(page).getByLabelText(/how to use it/i)).toHaveValue(
       'Drive the Linear CLI',
     );
-    fireEvent.click(within(dialog).getByRole('button', { name: /^save$/i }));
+    fireEvent.click(within(page).getByRole('button', { name: /^save$/i }));
 
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     const [body, writeBase] = create.mock.calls[0]!;
@@ -390,10 +397,10 @@ describe('ConnectorsTab', () => {
     expect(body.capabilities.credentials).toEqual([
       expect.objectContaining({ slot: 'LINEAR_API_KEY', kind: 'api-key' }),
     ]);
-    // The shelf refreshes and the request is gone.
-    await waitFor(() =>
-      expect(screen.queryByTestId('connector-request-linear')).not.toBeInTheDocument(),
-    );
+    // Back on the list, which reads afresh: the request is gone.
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+    expect(await screen.findByText('My Notion')).toBeInTheDocument();
+    expect(screen.queryByTestId('connector-request-linear')).not.toBeInTheDocument();
   });
 
   it('Set it up says so plainly when a connector with that id already exists', async () => {
@@ -401,16 +408,16 @@ describe('ConnectorsTab', () => {
     vi.spyOn(connectorsLib, 'createConnector').mockRejectedValue(
       new Error(connectorsLib.CONNECTOR_ID_TAKEN),
     );
-    render(<ConnectorsTab view="list" />);
+    openConnectors();
     const row = await screen.findByTestId('connector-request-linear');
     fireEvent.click(within(row).getByRole('button', { name: 'Set it up' }));
-    const dialog = await screen.findByRole('dialog');
+    const page = await screen.findByRole('main');
     await waitFor(() =>
-      expect(within(dialog).getByLabelText(/service name/i)).toHaveValue('Linear'),
+      expect(within(page).getByLabelText(/service name/i)).toHaveValue('Linear'),
     );
-    fireEvent.click(within(dialog).getByRole('button', { name: /^save$/i }));
+    fireEvent.click(within(page).getByRole('button', { name: /^save$/i }));
     expect(
-      await within(dialog).findByText(
+      await within(page).findByText(
         'A connector with this id already exists. Dismiss this request if it’s no longer needed.',
       ),
     ).toBeInTheDocument();
@@ -418,7 +425,7 @@ describe('ConnectorsTab', () => {
 
   it('Set it up on an MCP request opens the remote-server form', async () => {
     vi.spyOn(connectorsLib, 'listAuthoredProposals').mockResolvedValue([REQUEST_NOTION]);
-    render(<ConnectorsTab view="list" />);
+    openConnectors();
     const row = await screen.findByTestId('connector-request-notion');
     fireEvent.click(within(row).getByRole('button', { name: 'Set it up' }));
     const dialog = await screen.findByRole('dialog');
@@ -564,7 +571,7 @@ describe('ConnectorsTab', () => {
   });
 
   it('admin "New connector" asks what kind first; MCP server opens the remote-server form', async () => {
-    render(<ConnectorsTab view="list" />);
+    openConnectors();
     await screen.findByText('My Notion');
     fireEvent.click(screen.getByRole('button', { name: /new connector/i }));
     const chooser = await screen.findByRole('dialog', { name: 'New connector' });
@@ -577,14 +584,18 @@ describe('ConnectorsTab', () => {
     ).toBeInTheDocument();
     fireEvent.click(within(chooser).getByRole('button', { name: 'Continue' }));
     expect(await screen.findByLabelText('Server URL')).toBeInTheDocument();
+    expect(currentPath()).toBe(`${LIST_PATH}/new`);
+    expect(readReturnTo(knownAppPath)).toBe(LIST_PATH);
   });
 
   it('admin per-row Edit opens the edit form prefilled', async () => {
-    render(<ConnectorsTab view="list" />);
+    openConnectors();
     await screen.findByText('My Notion');
     await pickConnectorAction('My Notion', 'Edit');
     const nameInput = await screen.findByLabelText(/service name/i);
     await waitFor(() => expect(nameInput).toHaveValue('My Notion'));
+    expect(currentPath()).toBe(`${LIST_PATH}/my-notion/edit`);
+    expect(readReturnTo(knownAppPath)).toBe(LIST_PATH);
   });
 
   it('admin Delete opens a styled confirm and deletes on confirm', async () => {
@@ -744,7 +755,8 @@ describe('ConnectorsTab', () => {
   });
 
   // TASK-1101 — Find in directory. The directory subview replaces the list;
-  // the editor opens over it, so Cancel keeps the search.
+  // its "Set it up" opens the listing's own page (S6b-3c), and the directory
+  // remembers its search, so Cancel comes back to it.
   describe('Find in directory (TASK-1101)', () => {
     const FIND = { name: 'Find in directory' };
 
@@ -857,8 +869,12 @@ describe('ConnectorsTab', () => {
         auth: 'other',
       });
       const create = vi.spyOn(connectorsLib, 'createConnector');
-      render(<RoutedConnectorsTab />);
+      openConnectors();
       const dialog = await setUpLinear();
+      // The listing's own page; it was handed over in memory, never through the address.
+      expect(currentPath()).toBe(`${DIRECTORY_PATH}/set-up`);
+      expect(window.location.search).toBe('');
+      expect(JSON.stringify(window.history.state)).not.toContain('Linear');
 
       expect(
         within(dialog).getByText('Filled in from the directory. Check it over before you add it.'),
@@ -871,19 +887,20 @@ describe('ConnectorsTab', () => {
       expect(create).not.toHaveBeenCalled();
     });
 
-    it('cancelling the editor returns to the directory with the search intact', async () => {
+    it('cancelling the editor returns to the directory with the search intact (it remembers it)', async () => {
       directoryAnswers();
       vi.spyOn(oauthLib, 'discoverOAuthHosts').mockResolvedValue({
         hosts: ['mcp.linear.app'],
         auth: 'other',
       });
-      render(<RoutedConnectorsTab />);
+      openConnectors();
       const dialog = await setUpLinear();
 
       fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add connector' })).toBeNull());
-      expect(screen.getByLabelText('Search the directory')).toHaveValue('linear');
-      expect(screen.getByRole('button', { name: 'Linear' })).toBeInTheDocument();
+      await waitFor(() => expect(currentPath()).toBe(DIRECTORY_PATH));
+      expect(await screen.findByLabelText('Search the directory')).toHaveValue('linear');
+      expect(await screen.findByRole('button', { name: 'Linear' })).toBeInTheDocument();
       expect(screen.queryByText('My Notion')).toBeNull();
     });
 
@@ -898,7 +915,7 @@ describe('ConnectorsTab', () => {
         .spyOn(connectorsLib, 'createConnector')
         .mockResolvedValue({ ...fullOf(SHARED_CONN), id: 'linear-1a2b3c4d' });
       const list = vi.mocked(connectorsLib.listConnectors);
-      render(<RoutedConnectorsTab />);
+      openConnectors();
       const dialog = await setUpLinear();
 
       const add = within(dialog).getByRole('button', { name: 'Add connector' });

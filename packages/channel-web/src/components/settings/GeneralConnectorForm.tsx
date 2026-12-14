@@ -1,11 +1,21 @@
 /**
- * LegacyConnectorEditDialog: the general connector editor, for a connector
+ * GeneralConnectorForm: the general connector editor, for a connector
  * with no MCP server (allowed hosts, keys, a package, services). TASK-128,
  * settings-unified epic. Admin-only since slice 2a. Admin › Connectors opens
  * it for a new connector ("New connector" → "Services, APIs or command-line
  * tools", TASK-1239; or "Set it up" on a request with no MCP server, slice
  * 2c) and to edit one. MCP servers use `RemoteMcpConnectorForm` (#833). It
- * reads and writes through `/admin/connectors`.
+ * writes through `/admin/connectors`; `ConnectorEditorPage` reads the
+ * connector in full before it opens this.
+ *
+ * ON A PAGE (S6b-3c; it was a dialog). It renders its own `EditorPage`. A
+ * create ends with Save and Cancel; an edit saves through a `SaveBar`, whose
+ * Discard puts back what loaded and drops a typed client secret. Leaving with
+ * edits (a typed client secret included), or mid-save, asks first. A save
+ * that landed leaves without asking, to where the page was opened from (the
+ * list reads afresh as it mounts). A save that half-landed (the connector
+ * saved, its client secret not) stays, with its copy, and Save then writes
+ * only the secret.
  *
  * MECHANISM-FIRST. A segmented picker at the top — MCP server / Direct API /
  * Command-line tool — reshapes the visible fields (the old "Advanced — how it
@@ -32,13 +42,12 @@
  * allowedHosts egress lock. Untrusted text renders through React text nodes
  * (auto-escaped), never raw HTML.
  *
- * shadcn primitives + semantic tokens only (invariant #6).
+ * @project-ax/ui parts only (invariant #6).
  */
 import { useEffect, useRef, useState } from 'react';
-import { X, ChevronDown } from 'lucide-react';
+import { X } from 'lucide-react';
 import type { ComposeAddition, ComposeDrop, ComposeInvalid } from '@ax/skills-parser';
 import {
-  getConnector,
   createConnector,
   patchConnector,
   isToolPermissionsResetFailure,
@@ -52,8 +61,6 @@ import {
   CONNECTOR_ID_TAKEN_MESSAGE,
   CONNECTOR_ID_TAKEN_REQUEST_MESSAGE,
   type Connector,
-  type ConnectorPrefill,
-  type ConnectorSummary,
   type ConnectorKeyMode,
   type ConnectorWriteBase,
   pinImages,
@@ -72,7 +79,6 @@ import {
   composeErrorMessage,
   applyPinResults,
   servicesProblem,
-  summaryToForm,
   connectorIdFromName,
   splitList,
   STARTER_SERVICE_EXAMPLES,
@@ -85,59 +91,38 @@ import {
   refForDestination,
 } from '@/lib/credentials';
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
-import {
   AsyncState,
+  Button,
   Card,
   Combobox,
+  Disclosure,
+  Divider,
   Fieldset,
   Form,
   FormActions,
+  IconButton,
   Inline,
   InsetBlock,
   Notice,
   RadioGroup,
+  SaveBar,
   Select,
   Stack,
   Switch,
   Text,
   TextArea,
   TextField,
+  Tooltip,
 } from '@project-ax/ui';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
+import { EditorPage, useEditorExit } from '@/components/editor/EditorPage';
+import { leaveThen, useLeaveGuard } from '@/lib/leave-guard';
 import { RequestLeftOutNotice } from './RequestLeftOutNotice';
+import type { ConnectorFormProps } from './ConnectorEditorPage';
 import { discoverOAuthHosts } from '@/lib/connectors-oauth';
 import {
   OAUTH_CLIENT_SECRET_SLOT,
 } from '@/lib/connector-credential-slots';
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible';
-
-export interface ConnectorEditDialogProps {
-  /** `'new'` opens a blank create form; a summary opens an edit form prefilled
-   *  from the full connector. */
-  target: ConnectorSummary | 'new';
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  /** Called after a successful create/update so the caller can refresh + close. */
-  onSaved: () => void;
-  /**
-   * Slice 2c — "Set it up" from Admin › Connectors › Awaiting approval: a
-   * `'new'` target starts from this request instead of blank, under the
-   * requested id (creating it is what clears the request). Agent-written and
-   * untrusted; the admin reviews every field and makes the key choice.
-   */
-  prefill?: ConnectorPrefill;
-}
 
 /** Per-mechanism "what the secrets are" label (truthful per the design). */
 function secretsLabel(form: ConnectorFormState): string {
@@ -203,8 +188,7 @@ const NO_PROFILE = '__none__';
  * docker-compose.yml to translate (curated: host mounts / privileged / cap_add /
  * network_mode:host / socket mounts are DROPPED and reported, un-pinned images
  * flagged, and the folders well-known images write are ADDED and reported) or
- * add/edit services by hand. Composes shadcn `Card` / `Alert` /
- * `Button` / `Input` / `Label` / `Textarea` + semantic tokens (invariant #6).
+ * add/edit services by hand. @project-ax/ui parts only (invariant #6).
  */
 function ServicesSection({
   form,
@@ -330,8 +314,6 @@ function ServicesSection({
           />
           <Inline justify="end">
             <Button
-              type="button"
-              variant="outline"
               size="sm"
               onClick={() => translate(form.composeProfile, true)}
               disabled={compose.trim().length === 0}
@@ -392,20 +374,18 @@ function ServicesSection({
 
         {Object.keys(form.pinned).length > 0 && (
           <Notice tone="info" title="We locked these to exact versions">
-            <>
-              <p className="mb-1">
+            <Stack gap="xs">
+              <Text role="meta">
                 A name like <Text role="code" inline>redis:7</Text> can change
                 over time, so we saved the exact version instead:
-              </p>
-              <ul className="list-disc pl-5">
-                {Object.entries(form.pinned).map(([tag, ref]) => (
-                  <li key={tag}>
-                    <Text role="code" inline>{tag}</Text> →{' '}
-                    <span className="font-mono break-all">{ref}</span>
-                  </li>
-                ))}
-              </ul>
-            </>
+              </Text>
+              {Object.entries(form.pinned).map(([tag, ref]) => (
+                <Text key={tag} role="meta" wrap="words">
+                  <Text role="code" inline>{tag}</Text> →{' '}
+                  <Text role="code" inline>{ref}</Text>
+                </Text>
+              ))}
+            </Stack>
           </Notice>
         )}
 
@@ -415,16 +395,14 @@ function ServicesSection({
             title="We couldn’t lock a few images to an exact version"
             action={{ label: 'Try again', onClick: () => void pinDrafts(form, seq.current) }}
           >
-            <>
-              <ul className="list-disc pl-5">
-                {form.drafts.map((d) => (
-                  <li key={d.name}>
-                    <Text role="code" inline>{d.name}</Text> ({d.image}):{' '}
-                    {pinErrors[d.name] ?? 'we haven’t looked this one up yet'}
-                  </li>
-                ))}
-              </ul>
-            </>
+            <Stack gap="xs">
+              {form.drafts.map((d) => (
+                <Text key={d.name} role="meta" wrap="words">
+                  <Text role="code" inline>{d.name}</Text> ({d.image}):{' '}
+                  {pinErrors[d.name] ?? 'we haven’t looked this one up yet'}
+                </Text>
+              ))}
+            </Stack>
           </Notice>
         )}
 
@@ -468,36 +446,32 @@ function ServicesSection({
         {/* I10 — what we removed because it can’t cross into the sandbox. */}
         {drops.length > 0 && (
           <Notice tone="warning" title="We removed a few things">
-            <>
-              <p className="mb-1">
+            <Stack gap="xs">
+              <Text role="meta">
                 These can’t cross into the sandbox — they’re how a container breaks
                 out of one, so we left them behind:
-              </p>
-              <ul className="list-disc pl-5">
-                {drops.map((d, i) => (
-                  <li key={i}>
-                    <Text role="code" inline>{d.field}</Text> on{' '}
-                    <Text role="code" inline>{d.service}</Text>
-                    {d.value ? <span className="text-muted-foreground"> ({d.value})</span> : null}
-                  </li>
-                ))}
-              </ul>
-            </>
+              </Text>
+              {drops.map((d, i) => (
+                <Text key={i} role="meta" wrap="words">
+                  <Text role="code" inline>{d.field}</Text> on{' '}
+                  <Text role="code" inline>{d.service}</Text>
+                  {d.value ? ` (${d.value})` : null}
+                </Text>
+              ))}
+            </Stack>
           </Notice>
         )}
 
         {/* I8 — un-pinned images (and other un-translatable services). */}
         {invalid.length > 0 && (
           <Notice tone="danger" title="A few services need a fix">
-            <>
-              <ul className="list-disc pl-5">
-                {invalid.map((iv, i) => (
-                  <li key={i}>
-                    <Text role="code" inline>{iv.name}</Text>: {iv.reason}
-                  </li>
-                ))}
-              </ul>
-            </>
+            <Stack gap="xs">
+              {invalid.map((iv, i) => (
+                <Text key={i} role="meta" wrap="words">
+                  <Text role="code" inline>{iv.name}</Text>: {iv.reason}
+                </Text>
+              ))}
+            </Stack>
           </Notice>
         )}
 
@@ -511,18 +485,13 @@ function ServicesSection({
             <InsetBlock key={i}>
 <Stack gap="sm">
               <Inline gap="none" justify="between">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Service {i + 1}
-                </span>
-                <Button
-                  type="button"
-                  variant="ghost"
+                <Text role="caption">Service {i + 1}</Text>
+                <IconButton
+                  icon={X}
                   size="sm"
-                  aria-label={`Remove service ${i + 1}`}
+                  label={`Remove service ${i + 1}`}
                   onClick={() => removeService(i)}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
+                />
               </Inline>
               <TextField
                 id={`svc-name-${i}`}
@@ -592,73 +561,117 @@ function ServicesSection({
           </Stack>
           <Inline wrap>
             {STARTER_SERVICE_EXAMPLES.map((ex) => (
-              <Button
-                key={ex.label}
-                type="button"
-                variant="outline"
-                size="sm"
-                title={ex.description}
-                onClick={() =>
-                  // Deep-copy so two clicks of the same chip don't alias the
-                  // shared constant's nested arrays/record across form rows.
-                  onChange([
-                    ...services,
-                    {
-                      ...ex.service,
-                      ports: [...ex.service.ports],
-                      env: { ...ex.service.env },
-                      writablePaths: [...ex.service.writablePaths],
-                    },
-                  ])
-                }
-              >
-                {ex.label}
-              </Button>
+              <Tooltip key={ex.label} label={ex.description}>
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    // Deep-copy so two clicks of the same chip don't alias the
+                    // shared constant's nested arrays/record across form rows.
+                    onChange([
+                      ...services,
+                      {
+                        ...ex.service,
+                        ports: [...ex.service.ports],
+                        env: { ...ex.service.env },
+                        writablePaths: [...ex.service.writablePaths],
+                      },
+                    ])
+                  }
+                >
+                  {ex.label}
+                </Button>
+              </Tooltip>
             ))}
           </Inline>
         </Stack>
 </InsetBlock>
 
-        <div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => onChange([...services, emptyServiceRow()])}
-          >
+        <Inline>
+          <Button size="sm" onClick={() => onChange([...services, emptyServiceRow()])}>
             Add service
           </Button>
-        </div>
+        </Inline>
       </Stack>
     </Stack>
     </Card>
   );
 }
 
+
 /** An edit saved the connector, then the client secret write failed (TASK-887:
  *  edits write the connector first). */
 const CLIENT_SECRET_AFTER_SAVE_FAILED_MESSAGE =
   'We saved the connector, but couldn’t save the client secret. Try saving again.';
 
-export function LegacyConnectorEditDialog({
-  target,
-  open,
-  onOpenChange,
-  onSaved,
-  connector,
-  prefill,
-}: ConnectorEditDialogProps & { connector?: Connector }) {
+/** The value with every object's keys in order, so two forms built by different spreads compare equal. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(record).sort().map((key) => [key, canonical(record[key])]));
+  }
+  return value;
+}
+
+/** Whether two forms show (and would save) the same thing. */
+function sameForm(a: ConnectorFormState, b: ConnectorFormState): boolean {
+  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+}
+
+/**
+ * Per-row client_secret values (keyed by row index). LOCAL state only — never on a
+ * CredentialSlotRow, so never in capabilitiesFromForm, the connector record, the
+ * form's baseline, the address or history. On save they are written to the vault
+ * and only the resulting ref (`clientSecretRef`) is placed on the slot row.
+ */
+type TypedSecrets = Record<number, string>;
+
+const anyTyped = (secrets: TypedSecrets): boolean => Object.values(secrets).some((value) => value !== '');
+
+export function GeneralConnectorForm(props: ConnectorFormProps) {
+  const { isNew, connector, fallback } = props;
+  return (
+    <EditorPage
+      title={isNew ? 'New connector' : `Edit ${connector?.name || 'connector'}`}
+      description="Curate a service the workspace can connect to. Sharing makes it available to everyone’s agents."
+      fallback={fallback}
+    >
+      <GeneralConnectorEditor {...props} />
+    </EditorPage>
+  );
+}
+
+function GeneralConnectorEditor({ isNew, connector, prefill, doneTo }: ConnectorFormProps) {
+  const exit = useEditorExit();
   // Slice 2c — opened by "Set it up": approval is a create.
-  const fromRequest = target === 'new' && prefill !== undefined;
-  const [form, setForm] = useState<ConnectorFormState>(() =>
+  const fromRequest = isNew && prefill !== undefined;
+  // The connector an edit patches (null on a create, which may still start from a draft).
+  const editing = !isNew && connector !== undefined ? connector : null;
+  // What loaded (or was prefilled, or a save landed): Discard puts it back, and the form is dirty when it differs.
+  // A page starts from its connector once; another connector is another page.
+  const [baseline, setBaseline] = useState<ConnectorFormState>(() =>
     connector ? formFromConnector(connector) : emptyConnectorForm(),
   );
+  const [form, setForm] = useState<ConnectorFormState>(baseline);
+  const [oauthClientSecrets, setOauthClientSecrets] = useState<TypedSecrets>({});
+  // The form and the typed secrets as last rendered, for a save landing later: what was typed while it was out is
+  // not what it saved.
+  const formRef = useRef(form);
+  const secretsRef = useRef(oauthClientSecrets);
+  useEffect(() => {
+    formRef.current = form;
+    secretsRef.current = oauthClientSecrets;
+  }, [form, oauthClientSecrets]);
   const [busy, setBusy] = useState(false);
+  // Set the moment a save starts: a second press (or Enter) before `busy` renders sends nothing.
+  const inFlight = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  // Discard starts the services section over (its paste box and the notes about the last file read).
+  const [servicesKey, setServicesKey] = useState(0);
   // TASK-887 — what the server holds once a save's PATCH has landed. A later
-  // save in this same open editor (a retry after the client secret write failed)
+  // save on this same page (a retry after the client secret write failed)
   // is compared with it, not with the connector as loaded: the server judges
-  // that PATCH against what it holds. Cleared when the form reloads.
+  // that PATCH against what it holds.
   const [savedCapabilities, setSavedCapabilities] = useState<Connector['capabilities'] | null>(null);
   const [hostDiscovery, setHostDiscovery] = useState<{
     url: string;
@@ -666,7 +679,7 @@ export function LegacyConnectorEditDialog({
     hosts: string[];
   } | null>(null);
   const [discoveryRetry, setDiscoveryRetry] = useState(0);
-  const discoveryUrl = open && form.mechanism === 'mcp' ? form.url.trim() : '';
+  const discoveryUrl = form.mechanism === 'mcp' ? form.url.trim() : '';
   const validDiscoveryUrl = (() => {
     try {
       const url = new URL(discoveryUrl);
@@ -677,6 +690,10 @@ export function LegacyConnectorEditDialog({
   const discoveringHosts = validDiscoveryUrl && (!currentDiscovery || currentDiscovery.status === 'loading');
   const discoveredHosts = validDiscoveryUrl && currentDiscovery?.status === 'ready'
     ? currentDiscovery.hosts : [];
+
+  // Leaving with edits (a typed client secret is one), or while a save is in flight, asks first.
+  const dirty = !sameForm(form, baseline) || anyTyped(oauthClientSecrets);
+  const guard = useLeaveGuard(dirty || busy);
 
   useEffect(() => {
     if (!validDiscoveryUrl) { setHostDiscovery(null); return; }
@@ -692,51 +709,11 @@ export function LegacyConnectorEditDialog({
     }, 500);
     return () => { cancelled = true; clearTimeout(timer); controller.abort(); };
   }, [discoveryUrl, validDiscoveryUrl, discoveryRetry]);
-  /**
-   * Per-row client_secret values (keyed by row index). These are LOCAL state —
-   * they are NEVER stored on CredentialSlotRow, NEVER flow into capabilitiesFromForm,
-   * and NEVER land on the connector record. On save they are written to the vault
-   * and only the resulting ref (`clientSecretRef`) is placed on the slot row.
-   */
-  const [oauthClientSecrets, setOauthClientSecrets] = useState<
-    Record<number, string>
-  >({});
 
   // Slice 2a: only admins define connectors, and this editor opens only from
-  // Admin › Connectors, so every read and write is the admin bundle. (The
+  // Admin › Connectors, so every write is the admin bundle. (The
   // `/settings/connectors` write routes are gone.)
   const base: ConnectorWriteBase = '/admin/connectors';
-
-  // The shared wrapper supplies the full connector before mounting this editor.
-  // Initialize synchronously from it so Save never serializes summary-only data.
-  // Standalone callers retain the original loading path.
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    setError(null);
-    setBusy(false);
-    setOauthClientSecrets({});
-    setSavedCapabilities(null);
-    if (connector) {
-      setForm(formFromConnector(connector));
-      return;
-    }
-    if (target === 'new') {
-      setForm(emptyConnectorForm());
-      return;
-    }
-    setForm({ ...emptyConnectorForm(), ...summaryToForm(target) });
-    getConnector(target.id, base)
-      .then((full) => {
-        if (!cancelled) setForm(formFromConnector(full));
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, target, base, connector]);
 
   // TASK-758 — a saved server that keeps its name but gets a new URL
   // loses its tool permissions on save (the server resets them to
@@ -744,7 +721,7 @@ export function LegacyConnectorEditDialog({
   // send, against what was loaded (or, once a save's PATCH has landed, what it
   // saved — TASK-887); a new connector has nothing to lose.
   const endpointChanged =
-    target !== 'new' &&
+    editing !== null &&
     endpointChangedServers(
       (savedCapabilities ?? form.baseCapabilities).mcpServers,
       capabilitiesFromForm(form).mcpServers,
@@ -755,7 +732,7 @@ export function LegacyConnectorEditDialog({
   // save. Compared on what Save would actually send (discovered hosts merged
   // in), against what was loaded. A create has nobody to sign out.
   const retargeted =
-    target !== 'new' &&
+    editing !== null &&
     pointsSomewhereNew(
       {
         id: form.connectorId,
@@ -773,9 +750,18 @@ export function LegacyConnectorEditDialog({
     );
   const signsInWithOAuth = capabilitiesFromForm(form).credentials.some((c) => c.kind === 'oauth');
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (busy || discoveringHosts) return;
+  const discard = () => {
+    setForm(baseline);
+    setOauthClientSecrets({});
+    setError(null);
+    setServicesKey((key) => key + 1);
+  };
+
+  const submit = async () => {
+    // Save waits for host discovery: the hosts it finds are part of what is saved.
+    if (inFlight.current || discoveringHosts) return;
+    // Enter in a field submits even with no bar showing: an edit with nothing changed has nothing to send.
+    if (editing !== null && !dirty) return;
     if (!form.name.trim()) {
       setError('Give this connector a service name first.');
       return;
@@ -786,6 +772,9 @@ export function LegacyConnectorEditDialog({
       return;
     }
     const connectorId = form.connectorId || connectorIdFromName(form.name);
+    const saving = form;
+    const savingSecrets = oauthClientSecrets;
+    inFlight.current = true;
     setBusy(true);
     setError(null);
 
@@ -812,9 +801,9 @@ export function LegacyConnectorEditDialog({
     };
     const typedSecrets: string[] = [];
     const slotPatches: Record<number, { clientSecretRef: string }> = {};
-    for (const [idxStr, secret] of Object.entries(oauthClientSecrets)) {
+    for (const [idxStr, secret] of Object.entries(savingSecrets)) {
       const idx = Number(idxStr);
-      const row = form.credentialSlots[idx];
+      const row = saving.credentialSlots[idx];
       if (!row || row.kind !== 'oauth' || !secret.trim()) continue;
       typedSecrets.push(secret);
       slotPatches[idx] = { clientSecretRef: refForDestination(secretDestination) };
@@ -829,47 +818,49 @@ export function LegacyConnectorEditDialog({
         });
       }
     };
-    if (target === 'new') {
-      try {
-        await writeClientSecrets();
-      } catch (err) {
-        setError(
-          `Failed to save OAuth client secret: ${err instanceof Error ? err.message : String(err)}`,
-        );
-        setBusy(false);
-        return;
-      }
-    }
     // Build capabilities from the slot list that now carries clientSecretRefs (not raw
-    // secrets). The raw secrets are in oauthClientSecrets (local state only) and never
-    // reach the connector body.
+    // secrets). The raw secrets are local state only and never reach the connector body.
     const formWithSecretRefs: ConnectorFormState = {
-      ...form,
-      credentialSlots: form.credentialSlots.map((row, idx) =>
+      ...saving,
+      credentialSlots: saving.credentialSlots.map((row, idx) =>
         slotPatches[idx] ? { ...row, ...slotPatches[idx] } : row,
       ),
-      allowedHosts: [...new Set([...splitList(form.allowedHosts), ...discoveredHosts])].join(', '),
+      allowedHosts: [...new Set([...splitList(saving.allowedHosts), ...discoveredHosts])].join(', '),
     };
-
     const body = {
       connectorId,
-      name: form.name.trim(),
-      description: form.description,
-      usageNote: form.usageNote,
-      keyMode: form.keyMode,
+      name: saving.name.trim(),
+      description: saving.description,
+      usageNote: saving.usageNote,
+      keyMode: saving.keyMode,
       capabilities: capabilitiesFromForm(formWithSecretRefs),
     };
+
     try {
-      if (target === 'new') {
-        await createConnector(body, base);
-      } else {
-        const saved = await patchConnector(target.id, body, base);
-        setSavedCapabilities(saved.capabilities);
+      if (editing === null) {
         try {
           await writeClientSecrets();
         } catch (err) {
-          // The connector is saved; only the secret is missing. Stay open —
-          // the typed secret is still in the field, and Save writes it. When
+          setError(
+            `Failed to save OAuth client secret: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          return;
+        }
+        await createConnector(body, base);
+      } else {
+        // A save that half-landed left only the client secret unsaved: when the form is still what that PATCH sent,
+        // the connector already holds it, so only the secret is written.
+        if (savedCapabilities === null || !sameForm(saving, baseline)) {
+          const saved = await patchConnector(editing.id, body, base);
+          setSavedCapabilities(saved.capabilities);
+          // The server holds this form now: Discard returns here, and the unsaved secret keeps the bar up.
+          setBaseline(saving);
+        }
+        try {
+          await writeClientSecrets();
+        } catch (err) {
+          // The connector is saved; only the secret is missing. Stay — the
+          // typed secret is still in the field, and Save writes it. When
           // the server answered about the secret itself, say why too; a server
           // error says nothing about it and would contradict "Try saving again".
           // Nor does a refusal with no words of its own: its fallback sentence
@@ -885,7 +876,11 @@ export function LegacyConnectorEditDialog({
           return;
         }
       }
-      onSaved();
+      // Landed: what was sent is what's saved. The guard goes off only if that is still what the page holds; anything
+      // typed while the save was out keeps it on, so leaving asks rather than dropping it.
+      if (sameForm(formRef.current, saving) && secretsRef.current === savingSecrets) guard.release();
+      setBaseline(saving);
+      leaveThen(() => exit.done(doneTo));
     } catch (err) {
       setError(
         isConnectorSignOutFailure(err)
@@ -903,6 +898,7 @@ export function LegacyConnectorEditDialog({
                   : "We couldn't save this connector. Please try again.",
       );
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
@@ -918,7 +914,7 @@ export function LegacyConnectorEditDialog({
     // Re-key oauthClientSecrets after removal: drop the removed index and shift
     // all higher indexes down by one so they stay in sync with the new row order.
     setOauthClientSecrets((prev) => {
-      const next: Record<number, string> = {};
+      const next: TypedSecrets = {};
       for (const [k, v] of Object.entries(prev)) {
         const ki = Number(k);
         if (ki === i) continue; // dropped
@@ -936,383 +932,355 @@ export function LegacyConnectorEditDialog({
       ),
     }));
 
-  // TASK-887 — once an edit's PATCH has landed the connector has changed, even
-  // if the secret write after it failed, so any way out refreshes the list
-  // (the parent's onSaved also closes the dialog).
-  const close = () => {
-    if (savedCapabilities) onSaved();
-    onOpenChange(false);
-  };
-
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(nextOpen) => (nextOpen ? onOpenChange(true) : close())}
-    >
-      <DialogContent className="max-h-[85vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>
-            {target === 'new' ? 'New connector' : `Edit ${form.name || 'connector'}`}
-          </DialogTitle>
-          <DialogDescription>
-            Curate a service the workspace can connect to. Sharing makes it available to everyone’s agents.
-          </DialogDescription>
-        </DialogHeader>
+    <Form onSubmit={() => void submit()}>
+      {fromRequest && <RequestLeftOutNotice items={prefill?.leftOut ?? []} />}
+      {/* Mechanism picker — leads the form, reshapes the fields below. */}
+      <RadioGroup
+        label="How it connects"
+        appearance="segmented"
+        value={form.mechanism}
+        onChange={(mechanism) => setForm((f) => ({ ...f, mechanism }))}
+        options={MECHANISM_OPTIONS}
+      />
 
-        <Form onSubmit={(e) => void submit(e)}>
-          {fromRequest && <RequestLeftOutNotice items={prefill?.leftOut ?? []} />}
-          {/* Mechanism picker — leads the form, reshapes the fields below. */}
-          <RadioGroup
-            label="How it connects"
-            appearance="segmented"
-            value={form.mechanism}
-            onChange={(mechanism) => setForm((f) => ({ ...f, mechanism }))}
-            options={MECHANISM_OPTIONS}
-          />
+      <TextField
+        id="connector-name"
+        label="Service name"
+        placeholder="e.g. Google Drive, Salesforce"
+        value={form.name}
+        onChange={(name) => setForm((f) => ({ ...f, name }))}
+        required
+      />
 
+      <TextField
+        id="connector-description"
+        label="Description"
+        placeholder="What this connects to"
+        value={form.description}
+        onChange={(description) => setForm((f) => ({ ...f, description }))}
+      />
+
+      <TextArea
+        id="connector-usage"
+        label="How to use it"
+        rows={3}
+        placeholder="A short note the assistant reads so it knows how to drive this service."
+        value={form.usageNote}
+        onChange={(usageNote) => setForm((f) => ({ ...f, usageNote }))}
+      />
+
+      {/* Whose key (keyMode). TASK-827 — fixed once the connector exists; the server refuses a change (400). */}
+      <Select
+        id="connector-keymode"
+        label="Whose key"
+        disabled={!isNew}
+        value={form.keyMode}
+        onChange={(v) => setForm((f) => ({ ...f, keyMode: v as ConnectorKeyMode }))}
+        options={[
+          { value: 'personal', label: 'Each agent adds its own key' },
+          { value: 'workspace', label: 'One shared key for everyone' },
+        ]}
+        description={!isNew ? 'To change whose key it uses, create a new connector.' : undefined}
+      />
+
+      {/* Per-mechanism fields. */}
+      <Divider />
+      <Stack>
+        {form.mechanism === 'mcp' && (
           <TextField
-            id="connector-name"
-            label="Service name"
-            placeholder="e.g. Google Drive, Salesforce"
-            value={form.name}
-            onChange={(name) => setForm((f) => ({ ...f, name }))}
-            required
+            id="connector-url"
+            label="URL"
+            placeholder="https://..."
+            value={form.url}
+            onChange={(url) => setForm((f) => ({ ...f, url }))}
           />
+        )}
 
+        {form.mechanism === 'cli' && (
+          <Fieldset
+            legend="Package"
+            description="A package from a public registry. The sandbox installs it on demand — its network reach is still limited to the allowed hosts below."
+          >
+            <Select
+              label="Package registry"
+              hideLabel
+              value={form.packageRegistry}
+              onChange={(v) => setForm((f) => ({ ...f, packageRegistry: v as PackageRegistry }))}
+              options={[
+                { value: 'npm', label: 'npm' },
+                { value: 'pypi', label: 'pypi' },
+              ]}
+            />
+            <TextField
+              id="connector-package"
+              label="Package name"
+              hideLabel
+              code
+              placeholder="e.g. @org/cli or some-pkg"
+              value={form.packageName}
+              onChange={(packageName) => setForm((f) => ({ ...f, packageName }))}
+            />
+          </Fieldset>
+        )}
+
+        {/* OAuth metadata and token endpoints can live on different hosts
+            than the MCP server. Keep their reach explicit and editable. */}
+        <Stack>
           <TextField
-            id="connector-description"
-            label="Description"
-            placeholder="What this connects to"
-            value={form.description}
-            onChange={(description) => setForm((f) => ({ ...f, description }))}
+            id="connector-hosts"
+            label="Allowed hosts (comma-separated)"
+            placeholder="e.g. api.stripe.com"
+            value={form.allowedHosts}
+            onChange={(allowedHosts) => setForm((f) => ({ ...f, allowedHosts }))}
+            description={
+              form.mechanism === 'mcp'
+                ? 'The server’s host is included automatically. OAuth hosts discovered below are added when you save. Enter any other hosts this connector needs here.'
+                : undefined
+            }
           />
-
-          <TextArea
-            id="connector-usage"
-            label="How to use it"
-            rows={3}
-            placeholder="A short note the assistant reads so it knows how to drive this service."
-            value={form.usageNote}
-            onChange={(usageNote) => setForm((f) => ({ ...f, usageNote }))}
-          />
-
-          {/* Whose key (keyMode). TASK-827 — fixed once the connector exists; the server refuses a change (400). */}
-          <Select
-            id="connector-keymode"
-            label="Whose key"
-            disabled={target !== 'new'}
-            value={form.keyMode}
-            onChange={(v) => setForm((f) => ({ ...f, keyMode: v as ConnectorKeyMode }))}
-            options={[
-              { value: 'personal', label: 'Each agent adds its own key' },
-              { value: 'workspace', label: 'One shared key for everyone' },
-            ]}
-            description={target !== 'new' ? 'To change whose key it uses, create a new connector.' : undefined}
-          />
-
-          {/* Per-mechanism fields. */}
-          <div className="flex flex-col gap-4 border-t border-border pt-4">
-            {form.mechanism === 'mcp' && (
-              <TextField
-                id="connector-url"
-                label="URL"
-                placeholder="https://..."
-                value={form.url}
-                onChange={(url) => setForm((f) => ({ ...f, url }))}
-              />
-            )}
-
-            {form.mechanism === 'cli' && (
-              <Fieldset
-                legend="Package"
-                description="A package from a public registry. The sandbox installs it on demand — its network reach is still limited to the allowed hosts below."
-              >
-                <Select
-                  label="Package registry"
-                  hideLabel
-                  value={form.packageRegistry}
-                  onChange={(v) => setForm((f) => ({ ...f, packageRegistry: v as PackageRegistry }))}
-                  options={[
-                    { value: 'npm', label: 'npm' },
-                    { value: 'pypi', label: 'pypi' },
-                  ]}
-                />
-                <TextField
-                  id="connector-package"
-                  label="Package name"
-                  hideLabel
-                  code
-                  placeholder="e.g. @org/cli or some-pkg"
-                  value={form.packageName}
-                  onChange={(packageName) => setForm((f) => ({ ...f, packageName }))}
-                />
-              </Fieldset>
-            )}
-
-            {/* OAuth metadata and token endpoints can live on different hosts
-                than the MCP server. Keep their reach explicit and editable. */}
-            <Stack>
-              <TextField
-                id="connector-hosts"
-                label="Allowed hosts (comma-separated)"
-                placeholder="e.g. api.stripe.com"
-                value={form.allowedHosts}
-                onChange={(allowedHosts) => setForm((f) => ({ ...f, allowedHosts }))}
-                description={
-                  form.mechanism === 'mcp'
-                    ? 'The server’s host is included automatically. OAuth hosts discovered below are added when you save. Enter any other hosts this connector needs here.'
-                    : undefined
-                }
-              />
-              {form.mechanism === 'mcp' && (
-                <Stack gap="sm">
-                  <Text role="body-strong">OAuth hosts from MCP metadata</Text>
-                  {/* No live wrapper: AsyncState and Notice carry their own live roles, and live regions must not nest. */}
-                  {discoveringHosts ? (
-                    <AsyncState status="loading" skeleton="lines" loadingLabel="Discovering OAuth hosts" />
-                  ) : currentDiscovery?.status === 'ready' ? (
-                    <>
-                      <ul className="flex flex-col gap-1 text-sm">
-                        {discoveredHosts.map((host) => <li key={host} className="break-all">{host}</li>)}
-                      </ul>
-                      <Text role="caption">These hosts will be included in the allowlist when you save.</Text>
-                    </>
-                  ) : currentDiscovery?.status === 'error' ? (
-                    <Notice
-                      tone="danger"
-                      action={{ label: 'Try again', onClick: () => setDiscoveryRetry((n) => n + 1) }}
-                    >
-                      Could not discover OAuth hosts. Check the URL, try again, or enter the hosts manually above.
-                    </Notice>
-                  ) : (
-                    <Text role="caption">Enter a public HTTPS MCP URL to discover its OAuth hosts.</Text>
-                  )}
-                </Stack>
-              )}
-            </Stack>
-
-            {/* Structured credential-slot rows. */}
-            <Stack gap="md">
-              <Inline gap="none" justify="between">
-                <Text role="body-strong">{secretsLabel(form)}</Text>
-                <Button type="button" variant="outline" size="sm" onClick={addSlot}>
-                  {form.mechanism === 'direct-api' ? 'Add key' : 'Add secret'}
-                </Button>
-              </Inline>
-              {/* (TASK-700) Once a key exists for this connector the assistant acts
-                  with it, so the form that DEFINES that says so — one notice for
-                  the section, from the first key row, gone with the last. No key
-                  rows → nothing to disclose (the line below says so). */}
-              {form.credentialSlots.length > 0 && <ConnectorAccessNotice kind="author" />}
-              {form.credentialSlots.length === 0 ? (
-                <Text role="meta">
-                  No keys needed — this connector reaches its service without one.
-                </Text>
+          {form.mechanism === 'mcp' && (
+            <Stack gap="sm">
+              <Text role="body-strong">OAuth hosts from MCP metadata</Text>
+              {/* No live wrapper: AsyncState and Notice carry their own live roles, and live regions must not nest. */}
+              {discoveringHosts ? (
+                <AsyncState status="loading" skeleton="lines" loadingLabel="Discovering OAuth hosts" />
+              ) : currentDiscovery?.status === 'ready' ? (
+                <>
+                  <Stack gap="xs">
+                    {discoveredHosts.map((host) => (
+                      <Text key={host} role="meta" wrap="words">{host}</Text>
+                    ))}
+                  </Stack>
+                  <Text role="caption">These hosts will be included in the allowlist when you save.</Text>
+                </>
+              ) : currentDiscovery?.status === 'error' ? (
+                <Notice
+                  tone="danger"
+                  action={{ label: 'Try again', onClick: () => setDiscoveryRetry((n) => n + 1) }}
+                >
+                  Could not discover OAuth hosts. Check the URL, try again, or enter the hosts manually above.
+                </Notice>
               ) : (
-                form.credentialSlots.map((row, i) => {
-                  // Derive the list of MCP server names available for an oauth
-                  // slot's `server` field. For an MCP connector, the leading
-                  // server name may not yet be in baseCapabilities (it's being
-                  // authored), so we derive it from the form fields.
-                  const existingServerNames = form.baseCapabilities.mcpServers.map(
-                    (s) => s.name,
-                  );
-                  const leadingServerName =
-                    form.mechanism === 'mcp'
-                      ? (form.baseCapabilities.mcpServers[0]?.name ??
-                        (form.connectorId || connectorIdFromName(form.name)))
-                      : undefined;
-                  const serverOptions = leadingServerName
-                    ? [
-                        leadingServerName,
-                        ...existingServerNames.filter((n) => n !== leadingServerName),
-                      ]
-                    : existingServerNames;
-
-                  return (
-                    <InsetBlock key={i}>
-<Stack gap="sm">
-                      <Inline gap="none" justify="between">
-                        <span className="text-xs font-medium text-muted-foreground">
-                          Key {i + 1}
-                        </span>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`Remove key ${i + 1}`}
-                          onClick={() => removeSlot(i)}
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </Button>
-                      </Inline>
-
-                      {/* Slot type toggle — api-key (default) or oauth. */}
-                      <RadioGroup
-                        label="Type"
-                        appearance="segmented"
-                        value={row.kind}
-                        onChange={(kind) => updateSlot(i, { kind })}
-                        options={[
-                          { value: 'api-key', label: 'API key' },
-                          { value: 'oauth', label: 'OAuth' },
-                        ]}
-                      />
-
-                      {row.kind === 'oauth' ? (
-                        /* ---- OAuth slot fields ---- */
-                        <>
-                          <TextField
-                            id={`slot-name-${i}`}
-                            label="Machine name"
-                            code
-                            placeholder="e.g. GITHUB_OAUTH"
-                            value={row.slot}
-                            onChange={(slot) => updateSlot(i, { slot })}
-                          />
-
-                          {/* Server select */}
-                          {serverOptions.length === 0 ? (
-                            <Stack gap="xs">
-                              {/* No server to pick yet, so nothing for a label to name. */}
-                              <Text role="body-strong">MCP server</Text>
-                              <Text role="caption">
-                                Add an MCP server (http) above first — an OAuth slot
-                                authorizes against its URL.
-                              </Text>
-                            </Stack>
-                          ) : (
-                            <Select
-                              id={`slot-server-${i}`}
-                              label="MCP server"
-                              value={row.server ?? ''}
-                              onChange={(server) => updateSlot(i, { server })}
-                              placeholder="Pick a server"
-                              options={serverOptions.map((name) => ({ value: name, label: name }))}
-                            />
-                          )}
-
-                          <TextField
-                            id={`slot-scopes-${i}`}
-                            label="Scopes (comma-separated)"
-                            placeholder="e.g. read, write"
-                            value={row.scopes ?? ''}
-                            onChange={(scopes) => updateSlot(i, { scopes })}
-                          />
-
-                          {/* Advanced — pinned client id/secret (optional, DCR preferred). */}
-                          <Collapsible>
-                            <CollapsibleTrigger asChild>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="flex w-full items-center justify-between px-0 text-xs text-muted-foreground"
-                                aria-label="Advanced — custom OAuth client (optional)"
-                              >
-                                <span>Advanced — custom OAuth client (optional)</span>
-                                <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                              </Button>
-                            </CollapsibleTrigger>
-                            <CollapsibleContent className="flex flex-col gap-2 pt-2">
-                              <Text role="meta">
-                                Leave blank to register automatically (recommended).
-                                Fill these in only if the service doesn't support
-                                automatic registration.
-                              </Text>
-                              <p className="break-words text-xs text-muted-foreground">
-                                Register this redirect URI with the service:{' '}
-                                <code className="break-all">{window.location.origin}/api/connectors/oauth/callback</code>
-                              </p>
-                              <TextField
-                                id={`slot-clientid-${i}`}
-                                label="Client ID"
-                                placeholder="optional"
-                                value={row.clientId ?? ''}
-                                onChange={(clientId) => updateSlot(i, { clientId })}
-                              />
-                              <TextField
-                                id={`slot-clientsecret-${i}`}
-                                label="Client secret"
-                                type="password"
-                                placeholder="optional"
-                                value={oauthClientSecrets[i] ?? ''}
-                                onChange={(v) =>
-                                  setOauthClientSecrets((prev) => ({
-                                    ...prev,
-                                    [i]: v,
-                                  }))
-                                }
-                              />
-                            </CollapsibleContent>
-                          </Collapsible>
-                        </>
-                      ) : (
-                        /* ---- API key slot fields (unchanged) ---- */
-                        <>
-                          <TextField
-                            id={`slot-desc-${i}`}
-                            label="Label (what it is)"
-                            placeholder="e.g. Personal access token"
-                            value={row.description}
-                            onChange={(description) => updateSlot(i, { description })}
-                          />
-                          <TextField
-                            id={`slot-name-${i}`}
-                            label="Machine name"
-                            code
-                            placeholder="e.g. GITHUB_TOKEN"
-                            value={row.slot}
-                            onChange={(slot) => updateSlot(i, { slot })}
-                          />
-                        </>
-                      )}
-                    </Stack>
-</InsetBlock>
-                  );
-                })
+                <Text role="caption">Enter a public HTTPS MCP URL to discover its OAuth hosts.</Text>
               )}
             </Stack>
-          </div>
-
-          {/* TASK-887 / TASK-758 — what Save will cost, right above Save. Sits
-              below every per-mechanism field: a new site is typed in the hosts
-              field, and a server address only exists for an MCP connector. */}
-          {(retargeted || endpointChanged) && (
-            <Notice tone="warning">
-              <Stack gap="sm">
-                {retargeted && (
-                  <p>
-                    Changing where this connector points signs everyone out of it.{' '}
-                    {signsInWithOAuth
-                      ? 'Each agent signs in again from its Connectors tab.'
-                      : form.keyMode === 'workspace'
-                        ? 'It also clears the shared key, and you can’t enter it again from here yet.'
-                        : 'Each agent adds its key again from its Connectors tab.'}
-                  </p>
-                )}
-                {endpointChanged && (
-                  <p>
-                    Changing this server’s address resets its tool permissions.
-                    Every tool goes back to asking first, and choices people made
-                    for their own agents are cleared too. Once it’s saved, you can
-                    choose again.
-                  </p>
-                )}
-              </Stack>
-            </Notice>
           )}
+        </Stack>
 
-          {/* Services (service bundle) — independent of the mechanism choice. */}
-          <ServicesSection form={form} setForm={setForm} />
+        {/* Structured credential-slot rows. */}
+        <Stack gap="md">
+          <Inline gap="none" justify="between">
+            <Text role="body-strong">{secretsLabel(form)}</Text>
+            <Button size="sm" onClick={addSlot}>
+              {form.mechanism === 'direct-api' ? 'Add key' : 'Add secret'}
+            </Button>
+          </Inline>
+          {/* (TASK-700) Once a key exists for this connector the assistant acts
+              with it, so the form that DEFINES that says so — one notice for
+              the section, from the first key row, gone with the last. No key
+              rows → nothing to disclose (the line below says so). */}
+          {form.credentialSlots.length > 0 && <ConnectorAccessNotice kind="author" />}
+          {form.credentialSlots.length === 0 ? (
+            <Text role="meta">
+              No keys needed — this connector reaches its service without one.
+            </Text>
+          ) : (
+            form.credentialSlots.map((row, i) => {
+              // Derive the list of MCP server names available for an oauth
+              // slot's `server` field. For an MCP connector, the leading
+              // server name may not yet be in baseCapabilities (it's being
+              // authored), so we derive it from the form fields.
+              const existingServerNames = form.baseCapabilities.mcpServers.map(
+                (s) => s.name,
+              );
+              const leadingServerName =
+                form.mechanism === 'mcp'
+                  ? (form.baseCapabilities.mcpServers[0]?.name ??
+                    (form.connectorId || connectorIdFromName(form.name)))
+                  : undefined;
+              const serverOptions = leadingServerName
+                ? [
+                    leadingServerName,
+                    ...existingServerNames.filter((n) => n !== leadingServerName),
+                  ]
+                : existingServerNames;
 
-          {error && (
-            <Notice tone="danger">{error}</Notice>
+              return (
+                <InsetBlock key={i}>
+                  <Stack gap="sm">
+                    <Inline gap="none" justify="between">
+                      <Text role="caption">Key {i + 1}</Text>
+                      <IconButton
+                        icon={X}
+                        size="sm"
+                        label={`Remove key ${i + 1}`}
+                        onClick={() => removeSlot(i)}
+                      />
+                    </Inline>
+
+                    {/* Slot type toggle — api-key (default) or oauth. */}
+                    <RadioGroup
+                      label="Type"
+                      appearance="segmented"
+                      value={row.kind}
+                      onChange={(kind) => updateSlot(i, { kind })}
+                      options={[
+                        { value: 'api-key', label: 'API key' },
+                        { value: 'oauth', label: 'OAuth' },
+                      ]}
+                    />
+
+                    {row.kind === 'oauth' ? (
+                      /* ---- OAuth slot fields ---- */
+                      <>
+                        <TextField
+                          id={`slot-name-${i}`}
+                          label="Machine name"
+                          code
+                          placeholder="e.g. GITHUB_OAUTH"
+                          value={row.slot}
+                          onChange={(slot) => updateSlot(i, { slot })}
+                        />
+
+                        {/* Server select */}
+                        {serverOptions.length === 0 ? (
+                          <Stack gap="xs">
+                            {/* No server to pick yet, so nothing for a label to name. */}
+                            <Text role="body-strong">MCP server</Text>
+                            <Text role="caption">
+                              Add an MCP server (http) above first — an OAuth slot
+                              authorizes against its URL.
+                            </Text>
+                          </Stack>
+                        ) : (
+                          <Select
+                            id={`slot-server-${i}`}
+                            label="MCP server"
+                            value={row.server ?? ''}
+                            onChange={(server) => updateSlot(i, { server })}
+                            placeholder="Pick a server"
+                            options={serverOptions.map((name) => ({ value: name, label: name }))}
+                          />
+                        )}
+
+                        <TextField
+                          id={`slot-scopes-${i}`}
+                          label="Scopes (comma-separated)"
+                          placeholder="e.g. read, write"
+                          value={row.scopes ?? ''}
+                          onChange={(scopes) => updateSlot(i, { scopes })}
+                        />
+
+                        {/* Advanced — pinned client id/secret (optional, DCR preferred). */}
+                        <Disclosure summary="Advanced — custom OAuth client (optional)">
+                          <Stack gap="sm">
+                            <Text role="meta">
+                              Leave blank to register automatically (recommended).
+                              Fill these in only if the service doesn't support
+                              automatic registration.
+                            </Text>
+                            <Text role="caption" wrap="words">
+                              Register this redirect URI with the service:{' '}
+                              <Text role="code" inline>{`${window.location.origin}/api/connectors/oauth/callback`}</Text>
+                            </Text>
+                            <TextField
+                              id={`slot-clientid-${i}`}
+                              label="Client ID"
+                              placeholder="optional"
+                              value={row.clientId ?? ''}
+                              onChange={(clientId) => updateSlot(i, { clientId })}
+                            />
+                            <TextField
+                              id={`slot-clientsecret-${i}`}
+                              label="Client secret"
+                              type="password"
+                              placeholder="optional"
+                              value={oauthClientSecrets[i] ?? ''}
+                              onChange={(v) =>
+                                setOauthClientSecrets((prev) => ({
+                                  ...prev,
+                                  [i]: v,
+                                }))
+                              }
+                            />
+                          </Stack>
+                        </Disclosure>
+                      </>
+                    ) : (
+                      /* ---- API key slot fields (unchanged) ---- */
+                      <>
+                        <TextField
+                          id={`slot-desc-${i}`}
+                          label="Label (what it is)"
+                          placeholder="e.g. Personal access token"
+                          value={row.description}
+                          onChange={(description) => updateSlot(i, { description })}
+                        />
+                        <TextField
+                          id={`slot-name-${i}`}
+                          label="Machine name"
+                          code
+                          placeholder="e.g. GITHUB_TOKEN"
+                          value={row.slot}
+                          onChange={(slot) => updateSlot(i, { slot })}
+                        />
+                      </>
+                    )}
+                  </Stack>
+                </InsetBlock>
+              );
+            })
           )}
+        </Stack>
+      </Stack>
 
-          <FormActions submitLabel="Save" busy={busy} disabled={discoveringHosts} onCancel={close} />
-        </Form>
-      </DialogContent>
-    </Dialog>
+      {/* TASK-887 / TASK-758 — what Save will cost, right above Save. Sits
+          below every per-mechanism field: a new site is typed in the hosts
+          field, and a server address only exists for an MCP connector. */}
+      {(retargeted || endpointChanged) && (
+        <Notice tone="warning">
+          <Stack gap="sm">
+            {retargeted && (
+              <Text role="meta">
+                Changing where this connector points signs everyone out of it.{' '}
+                {signsInWithOAuth
+                  ? 'Each agent signs in again from its Connectors tab.'
+                  : form.keyMode === 'workspace'
+                    ? 'It also clears the shared key, and you can’t enter it again from here yet.'
+                    : 'Each agent adds its key again from its Connectors tab.'}
+              </Text>
+            )}
+            {endpointChanged && (
+              <Text role="meta">
+                Changing this server’s address resets its tool permissions.
+                Every tool goes back to asking first, and choices people made
+                for their own agents are cleared too. Once it’s saved, you can
+                choose again.
+              </Text>
+            )}
+          </Stack>
+        </Notice>
+      )}
+
+      {/* Services (service bundle) — independent of the mechanism choice. */}
+      <ServicesSection key={servicesKey} form={form} setForm={setForm} />
+
+      {error && (
+        <Notice tone="danger">{error}</Notice>
+      )}
+
+      {isNew ? (
+        <FormActions submitLabel="Save" busy={busy} disabled={discoveringHosts} onCancel={exit.cancel} />
+      ) : (
+        <SaveBar
+          dirty={dirty}
+          busy={busy}
+          disabled={discoveringHosts}
+          onDiscard={discard}
+          onSave={() => void submit()}
+        />
+      )}
+    </Form>
   );
 }

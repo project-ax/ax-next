@@ -7,7 +7,8 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import { ConnectorEditDialog } from '../ConnectorEditDialog';
+// Until Task 3 of S6b-3c the form is a dialog, driven as the old connector router drove it.
+import { RemoteFormDialog as ConnectorEditDialog } from './remote-form-dialog';
 import type { Connector, ConnectorPrefill } from '@/lib/connectors';
 import { prefillFromDirectoryEntry } from '@/lib/connector-directory';
 import { directoryEntry } from '@/lib/__tests__/directory-fixtures';
@@ -449,18 +450,7 @@ describe('remote connector editor', () => {
     expect(screen.getByRole('button', { name: 'Add header' })).toBeVisible();
     expect(screen.queryByLabelText('Client ID')).not.toBeInTheDocument();
   });
-  it('blocks saving on a load failure and offers a safe retry', async () => {
-    failLoad = true;
-    render(<ConnectorEditDialog {...props()} />);
-    await screen.findByText(/couldn’t load/);
-    expect(
-      screen.queryByRole('button', { name: 'Save changes' }),
-    ).not.toBeInTheDocument();
-    expect(writes).toEqual([]);
-    failLoad = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await screen.findByLabelText('Name');
-  });
+  // A failed load (no form, nothing saved, Try again) is the connector page's: ConnectorEditorPage.test.tsx.
   it('keeps saved sign-in settings when the saved server cannot be checked', async () => {
     failDiscovery = true;
     await openEditor();
@@ -1000,30 +990,7 @@ describe('remote connector editor', () => {
       ).toHaveLength(1);
     });
   });
-  it.each(['api', 'cli'] as const)(
-    'keeps the %s connector editor reachable without converting it to remote MCP',
-    async (mechanism) => {
-      // A redundant fetch must not leave Save operating on summary-only data.
-      stallRepeatedConnectorLoad = true;
-      fixture.capabilities.credentials = [];
-      fixture.capabilities.mcpServers = [];
-      fixture.capabilities.packages = {
-        npm: mechanism === 'cli' ? ['example-cli'] : [],
-        pypi: [],
-      };
-      const options = props();
-      render(<ConnectorEditDialog {...options} />);
-      await screen.findByLabelText(/service name/i);
-      expect(screen.queryByLabelText('Server URL')).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
-      await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
-      expect(writes[0]!.body.capabilities).toMatchObject({
-        mcpServers: fixture.capabilities.mcpServers,
-        packages: fixture.capabilities.packages,
-      });
-      expect(connectorReads).toBe(1);
-    },
-  );
+  // A connector with no MCP server opens the general editor, read once: ConnectorEditorPage.test.tsx.
 
   it('opens a connector with several http MCP servers in the remote form', async () => {
     // With stdio gone every MCP server is http; a multi-server connector still

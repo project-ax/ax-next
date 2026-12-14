@@ -14,7 +14,7 @@
  *     carries a key or sign-in only from the TOP-LEVEL
  *     `capabilities.credentials` whose `server` names that server. A server's
  *     own `allowedHosts` / `credentials` are listed in `leftOut`, not carried;
- *   - the general editor (`LegacyConnectorEditDialog`) shows allowed hosts,
+ *   - the general editor (`GeneralConnectorForm`) shows allowed hosts,
  *     each key / sign-in row (name, label, server, scopes, client id), the
  *     LEADING package and the services.
  *

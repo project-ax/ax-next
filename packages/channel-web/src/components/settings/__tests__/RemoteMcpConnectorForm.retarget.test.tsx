@@ -5,7 +5,8 @@ import {
   reservedCredentialNameMessage,
   type RetargetSubject,
 } from '@ax/connectors';
-import { ConnectorEditDialog } from '../ConnectorEditDialog';
+// Until Task 3 of S6b-3c the form is a dialog, driven as the old connector router drove it.
+import { RemoteFormDialog as ConnectorEditDialog } from './remote-form-dialog';
 import {
   CONNECTOR_SIGN_OUT_FAILED,
   CONNECTOR_SIGN_OUT_FAILED_MESSAGE,

@@ -3,20 +3,18 @@
  *
  * An MCP server opens the remote-server form. Services, an API or a
  * command-line tool open the general editor, the one with the compose paste.
- * The parent opens that editor from `onChosen`.
+ * The parent opens that editor's page from `onChosen` (S6b-3c).
  *
- * FOCUS. `onChosen` (or `onCancel`) runs from the dialog's `onClosed`, which
- * runs after the dialog has closed and focus is back on the button that opened
- * us. So the editor records that button as its own opener and returns focus
- * there when it closes. Opening the editor in the same commit that removes
- * this dialog would record `<body>` instead. Same shape as MemoryActions
- * (TASK-949).
+ * `onChosen` (or `onCancel`) runs from the dialog's `onClosed`, after the
+ * dialog has closed and focus is back on the button that opened us, so
+ * Cancel leaves focus there. Same shape as MemoryActions (TASK-949). The
+ * editor page takes focus to its own title.
  *
  * Fixed copy only. @project-ax/ui components (invariant 6).
  */
 import { useRef, useState } from 'react';
 import { FormDialog, RadioGroup } from '@project-ax/ui';
-import type { NewConnectorKind } from './ConnectorEditDialog';
+import type { NewConnectorKind } from './ConnectorEditorPage';
 
 const KINDS: ReadonlyArray<{ value: NewConnectorKind; label: string; description: string }> = [
   { value: 'remote', label: 'MCP server', description: 'Tools from a remote server, like Linear or Notion.' },

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
-import { LegacyConnectorEditDialog } from '../LegacyConnectorEditDialog';
+import { screen, waitFor, fireEvent } from '@testing-library/react';
+import { renderGeneralForm } from './connector-pages';
 import * as connectorsLib from '@/lib/connectors';
 import * as oauthLib from '@/lib/connectors-oauth';
 import type { ConnectorSummary, Connector } from '@/lib/connectors';
@@ -43,14 +43,13 @@ function expectNoNestedLiveRegions(): void {
 }
 
 async function open() {
-  vi.spyOn(connectorsLib, 'getConnector').mockResolvedValue(full());
-  render(<LegacyConnectorEditDialog target={SUMMARY} open onOpenChange={() => {}} onSaved={() => {}} />);
+  renderGeneralForm({ isNew: false, connector: full() });
   const url = await screen.findByLabelText(/^url$/i);
   await waitFor(() => expect(url).toHaveValue('https://mcp.example.com/gdrive'));
   return url;
 }
 
-describe('LegacyConnectorEditDialog — live regions in OAuth host discovery', () => {
+describe('GeneralConnectorForm — live regions in OAuth host discovery', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('loading and a ready result are not nested live regions', async () => {

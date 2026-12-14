@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
-import { LegacyConnectorEditDialog } from '../LegacyConnectorEditDialog';
+import { screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { renderGeneralForm, LIST_PATH, DISCARD_TITLE } from './connector-pages';
+import { currentPath } from '@/lib/app-history';
 import * as connectorsLib from '@/lib/connectors';
 import * as credentialsLib from '@/lib/credentials';
 import * as oauthLib from '@/lib/connectors-oauth';
@@ -9,7 +10,7 @@ import type { ConnectorSummary, Connector, ConnectorKeyMode } from '@/lib/connec
 
 /**
  * TASK-887 — an edit that points a connector somewhere new signs everyone out
- * (the server does it inside the PATCH). The legacy editor says so before Save,
+ * (the server does it inside the PATCH). The general editor says so before Save,
  * and on an EDIT it saves the connector first and writes the typed client secret
  * after, so the server's purge can't wipe a secret typed in the same save and a
  * refused PATCH writes nothing.
@@ -68,26 +69,17 @@ function oauthConnector(): Connector {
   };
 }
 
-async function openEditor(
-  connector: Connector,
-  onSaved: () => void = () => {},
-  onOpenChange: (open: boolean) => void = () => {},
-) {
-  vi.spyOn(connectorsLib, 'getConnector').mockResolvedValue(connector);
-  render(
-    <LegacyConnectorEditDialog
-      target={connector}
-      open
-      onOpenChange={onOpenChange}
-      onSaved={onSaved}
-    />,
-  );
+async function openEditor(connector: Connector) {
+  renderGeneralForm({ isNew: false, connector });
   const hosts = await screen.findByLabelText(/allowed hosts/i);
   await waitFor(() =>
     expect(hosts).toHaveValue(connector.capabilities.allowedHosts.join(', ')),
   );
   return { hosts };
 }
+
+/** Still on the edit page: nothing left for the list. */
+const stays = () => expect(currentPath()).toMatch(/\/edit$/);
 
 async function save() {
   const button = screen.getByRole('button', { name: /^save$/i });
@@ -100,7 +92,7 @@ async function typeClientSecret(value: string) {
   fireEvent.change(await screen.findByLabelText(/client secret/i), { target: { value } });
 }
 
-describe('LegacyConnectorEditDialog — a retarget signs everyone out (TASK-887)', () => {
+describe('GeneralConnectorForm — a retarget signs everyone out (TASK-887)', () => {
   beforeEach(() => {
     vi.spyOn(oauthLib, 'discoverOAuthHosts').mockResolvedValue({
       hosts: [],
@@ -164,14 +156,13 @@ describe('LegacyConnectorEditDialog — a retarget signs everyone out (TASK-887)
     vi.spyOn(connectorsLib, 'patchConnector').mockRejectedValue(
       new Error(connectorsLib.CONNECTOR_SIGN_OUT_FAILED),
     );
-    const onSaved = vi.fn();
-    const { hosts } = await openEditor(cliConnector('personal'), onSaved);
+    const { hosts } = await openEditor(cliConnector('personal'));
     fireEvent.change(hosts, { target: { value: 'login.salesforce.com, test.salesforce.com' } });
     await save();
     expect(await screen.findByRole('alert')).toHaveTextContent(
       connectorsLib.CONNECTOR_SIGN_OUT_FAILED_MESSAGE,
     );
-    expect(onSaved).not.toHaveBeenCalled();
+    stays();
   });
 
   it('an edit writes the connector before the client secret', async () => {
@@ -183,11 +174,10 @@ describe('LegacyConnectorEditDialog — a retarget signs everyone out (TASK-887)
     vi.spyOn(credentialsLib, 'setDestinationCredential').mockImplementation(async () => {
       calls.push('secret');
     });
-    const onSaved = vi.fn();
-    await openEditor(oauthConnector(), onSaved);
+    await openEditor(oauthConnector());
     await typeClientSecret('typed-secret');
     await save();
-    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(calls).toEqual(['patch', 'secret']);
     // The PATCH names the deterministic ref before the secret exists.
     expect(connectorsLib.patchConnector).toHaveBeenCalledWith(
@@ -231,14 +221,13 @@ describe('LegacyConnectorEditDialog — a retarget signs everyone out (TASK-887)
       ),
     );
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const onSaved = vi.fn();
-    await openEditor(oauthConnector(), onSaved);
+    await openEditor(oauthConnector());
     await typeClientSecret('typed-secret');
     await save();
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'We saved the connector, but couldn’t save the client secret. Try saving again. We could not confirm this key. Check it and try again.',
     );
-    expect(onSaved).not.toHaveBeenCalled();
+    stays();
   });
 
   it('a client-secret write refused with a bare 400 adds no reason (it would say the server was unreachable)', async () => {
@@ -246,15 +235,14 @@ describe('LegacyConnectorEditDialog — a retarget signs everyone out (TASK-887)
       new HttpError('/admin/destinations/account/credential', 400),
     );
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const onSaved = vi.fn();
-    await openEditor(oauthConnector(), onSaved);
+    await openEditor(oauthConnector());
     await typeClientSecret('typed-secret');
     await save();
     const alert = await screen.findByRole('alert');
     expect(alert.textContent?.trim()).toBe(
       'We saved the connector, but couldn’t save the client secret. Try saving again.',
     );
-    expect(onSaved).not.toHaveBeenCalled();
+    stays();
   });
 
   it.each([500, 503])(
@@ -264,15 +252,14 @@ describe('LegacyConnectorEditDialog — a retarget signs everyone out (TASK-887)
         new HttpError('/admin/destinations/account/credential', status),
       );
       vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const onSaved = vi.fn();
-      await openEditor(oauthConnector(), onSaved);
+      await openEditor(oauthConnector());
       await typeClientSecret('typed-secret');
       await save();
       const alert = await screen.findByRole('alert');
       expect(alert.textContent?.trim()).toBe(
         'We saved the connector, but couldn’t save the client secret. Try saving again.',
       );
-      expect(onSaved).not.toHaveBeenCalled();
+      stays();
     },
   );
 
@@ -288,8 +275,7 @@ describe('LegacyConnectorEditDialog — a retarget signs everyone out (TASK-887)
       new Error('boom'),
     );
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const onSaved = vi.fn();
-    await openEditor(oauthConnector(), onSaved);
+    await openEditor(oauthConnector());
     const url = screen.getByLabelText(/^url$/i);
     fireEvent.change(url, { target: { value: MOVED } });
     expect(await findWarning()).toHaveTextContent(SIGNS_OUT);
@@ -308,7 +294,7 @@ describe('LegacyConnectorEditDialog — a retarget signs everyone out (TASK-887)
     fireEvent.change(url, { target: { value: MOVED } });
     await waitFor(() => expect(warning()).not.toBeInTheDocument());
     await save();
-    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(credentialsLib.setDestinationCredential).toHaveBeenCalledTimes(2);
   });
 
@@ -341,42 +327,41 @@ describe('LegacyConnectorEditDialog — a retarget signs everyone out (TASK-887)
     await waitFor(() => expect(warning()).toHaveTextContent(TOOLS_RESET));
   });
 
-  it('closing after a partial save refreshes the list (the connector did change)', async () => {
+  it('leaving after a partial save asks first, and Discard drops the typed secret', async () => {
     vi.spyOn(credentialsLib, 'setDestinationCredential').mockRejectedValue(new Error('boom'));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const onSaved = vi.fn();
-    const onOpenChange = vi.fn();
-    await openEditor(oauthConnector(), onSaved, onOpenChange);
+    await openEditor(oauthConnector());
     await typeClientSecret('typed-secret');
     await save();
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'We saved the connector, but couldn’t save the client secret. Try saving again.',
     );
-    expect(onSaved).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(onSaved).toHaveBeenCalledTimes(1);
-    expect(onOpenChange).toHaveBeenCalledWith(false);
+    stays();
+    // The secret is still typed and unsaved: the way out asks. (The list reads afresh when it mounts.)
+    fireEvent.click(screen.getByRole('link', { name: /back to connectors/i }));
+    const question = await screen.findByRole('dialog', { name: DISCARD_TITLE });
+    fireEvent.click(within(question).getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+    expect(credentialsLib.setDestinationCredential).toHaveBeenCalledTimes(1);
   });
 
-  it('closing without saving does not refresh the list', async () => {
-    const onSaved = vi.fn();
-    const onOpenChange = vi.fn();
-    await openEditor(oauthConnector(), onSaved, onOpenChange);
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(onSaved).not.toHaveBeenCalled();
+  it('leaving without saving asks nothing and writes nothing', async () => {
+    await openEditor(oauthConnector());
+    fireEvent.click(screen.getByRole('link', { name: /back to connectors/i }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(connectorsLib.patchConnector).not.toHaveBeenCalled();
   });
 
   it('a client-secret write that fails after the PATCH says so and stays open', async () => {
     vi.spyOn(credentialsLib, 'setDestinationCredential').mockRejectedValue(new Error('boom'));
-    const onSaved = vi.fn();
-    await openEditor(oauthConnector(), onSaved);
+    await openEditor(oauthConnector());
     await typeClientSecret('typed-secret');
     await save();
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'We saved the connector, but couldn’t save the client secret. Try saving again.',
     );
     expect(connectorsLib.patchConnector).toHaveBeenCalledTimes(1);
-    expect(onSaved).not.toHaveBeenCalled();
+    stays();
   });
 });

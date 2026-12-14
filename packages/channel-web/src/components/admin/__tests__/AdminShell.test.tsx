@@ -318,25 +318,29 @@ describe('AdminShell — initialTab (TASK-627)', () => {
   });
 
   it.each([
-    ['connector-new remote', { kind: 'connector-new', form: 'remote' }],
-    ['connector-new general', { kind: 'connector-new', form: 'general' }],
-    ['connector-edit', { kind: 'connector-edit', connectorId: 'c1' }],
-    ['connector-request', { kind: 'connector-request', connectorId: 'c1' }],
-    ['connector-listing', { kind: 'connector-listing' }],
-  ] as const)('on a connector editor path Connectors is current and the list is not drawn (%s)', (_name, route) => {
+    ['connector-new remote', { kind: 'connector-new', form: 'remote' }, 'Add connector'],
+    ['connector-new general', { kind: 'connector-new', form: 'general' }, 'New connector'],
+    ['connector-edit', { kind: 'connector-edit', connectorId: 'c1' }, 'Edit connector'],
+    ['connector-request', { kind: 'connector-request', connectorId: 'c1' }, 'New connector'],
+    ['connector-listing', { kind: 'connector-listing' }, 'New connector'],
+  ] as const)('on a connector editor path Connectors is current and its editor page is drawn, not the list (%s)', (_name, route, title) => {
     render(
       <UserProvider value={fakeUser}>
         <ControlledShell isAdmin onClose={vi.fn()} route={route} onNavigate={vi.fn()} />
       </UserProvider>,
     );
-    expect(active('Connectors')).toBe(true);
-    expect(active('Skills')).toBe(false);
+    // Until S6b-3c Task 3 the remote form is a modal dialog over its page, which hides the page from the a11y tree.
+    const hidden = route.kind === 'connector-new' && route.form === 'remote';
+    const current = (name: string) =>
+      screen.getByRole('button', { name, hidden }).getAttribute('aria-current') === 'page';
+    expect(current('Connectors')).toBe(true);
+    expect(current('Skills')).toBe(false);
+    expect(screen.getByRole('heading', { level: 1, name: title, hidden })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 1, name: 'Connectors' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'New connector' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Find a connector' })).toBeNull();
-    expect(
-      fetchMock.mock.calls.some(([url]) => String(url).startsWith('/admin/connectors')),
-    ).toBe(false);
+    // The list itself is not read.
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === '/admin/connectors')).toBe(false);
   });
 
   it('never draws a connector path for someone who is not an admin', () => {
