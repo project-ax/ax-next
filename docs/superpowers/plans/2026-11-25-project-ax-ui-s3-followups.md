@@ -282,17 +282,17 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 
 ## S7b-5 follow-ups
 
-- **TodayTaskGroup's Reply / Not yet.** It isn't a disclosure. The recipe that reproduces today exactly: package `Button` gains `aria-expanded`/`aria-controls` (as `IconButton` has), `TaskReplyBox` takes an `id` for its `Form`, and the box gets `formHidden={!open}` in both modes. TaskPage's Reopen and Not yet share the shape. Do it with the block move (`:50`), or in S8.
+- **TodayTaskGroup's Reply / Not yet.** It isn't a disclosure. The recipe that reproduces today exactly: package `Button` gains `aria-expanded`/`aria-controls` (as `IconButton` has), `TaskReplyBox` takes an `id` for its `Form`, and the box gets `formHidden={!open}` in both modes. TaskPage's Reopen and Not yet share the shape. Do it with the block move (`:50`), or in S8. **Closed by S6b-4.**
 - **ConnectorToolPermissions' `ToggleGroup` `aria-label={`Permission for ${title}`}`** puts a tool's title in an attribute. Use a package `RadioGroup` or hidden words (S6b, with RemoteMcpConnectorForm).
 - **The rail's trust line** (`bits.tsx` PermissionLine/GrantLine raw rows) holds a long `who` at its min-content width. The row moves to package parts (S8), along with the rest of bits.tsx.
 - **Combobox and Menu** cap at `ax-max-w-narrow` (360px), wider than a 320px viewport. `ax-max-w-popover` fits.
-- **`icon-button-triggers.test.tsx`** moves to the package Popover when TaskFinishDate does (S6b).
-- **The bans still waiting:** the shadcn `popover` (S6b), the shadcn `collapsible` (S6b plus TodayTaskGroup) and raw `code` (SkillsAppStore and AgentSlackBot in S8, LegacyConnectorEditDialog in S6b, admin/SlackTab in S8).
+- **`icon-button-triggers.test.tsx`** moves to the package Popover when TaskFinishDate does (S6b). **Closed by S6b-4.**
+- **The bans still waiting:** the shadcn `popover` (S6b), the shadcn `collapsible` (S6b plus TodayTaskGroup) and raw `code` (SkillsAppStore and AgentSlackBot in S8, LegacyConnectorEditDialog in S6b, admin/SlackTab in S8). **Closed by S6b-4.**
 - **TASK-1326: a denied tool's description popover says "can run on its own".** `hold?: boolean` can't express deny. Pre-existing.
 - **TASK-1327: `InsetBlock` draws no box on overlays in dark,** and the third-party quote in `Popover` isn't set apart by an edge. The Popover stories' `TheirWords` fixture still draws the description as body text and our two lines as meta, with no "Their words" region; make it match `TheirDescription` when the TASK-1327 screenshots are retaken.
   - Also from the S7b-5 round-3 review: under forced colours (Windows High Contrast) the inset's fill is repainted to Canvas and `fg`/`fg-muted` both become CanvasText, so the box and the type difference vanish in both themes; give `InsetBlock` an edge forced colours keeps (a 1px transparent border shows as CanvasText). And spot-check VoiceOver and NVDA for an announcement when leaving the "Their words" region; if none, nest a `<blockquote>` inside it to bring back the end-of-quote announcement.
 - **TASK-1328: the `Disclosure` summary is 18px tall on desktop.** Check WCAG 2.5.8 for the S7b-5 callers. The walk measured the task page and model catalog toggles at 18px vs 28-36px before, and the provider toggles at text width, not the full row.
-- **The package `Popover`'s `'aria-label'` prop accepts any string;** only a doc comment keeps third-party text out. S6b's TaskFinishDate and TaskForm must not interpolate task titles into it. Consider a lint guard.
+- **The package `Popover`'s `'aria-label'` prop accepts any string;** only a doc comment keeps third-party text out. S6b's TaskFinishDate and TaskForm must not interpolate task titles into it. Consider a lint guard. **Closed by S6b-4.**
 - **Tab and Shift+Tab do nothing inside a text-only `Popover`** (Radix FocusScope loop; Escape exits). Unchanged from shadcn; pinned.
 - **Mouse-wheel scrolling a long connector-form popover inside the modal editor doesn't scroll in either build** (Radix modal scroll lock). Pre-existing.
 - **Pre-existing in both builds (walk):** the rail's trust-sentence row overflows with a 60-char unbroken `who`, and memory rows put their text in an `aria-label` (`LearnedInChat.tsx`, `MemoryUsedChip.tsx`).
@@ -301,7 +301,7 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 
 ## S6b-2 follow-ups
 
-- **AgentView's rail Sheet** is the last shadcn `sheet` importer. S6b-4's sheet ban needs a package home for it.
+- **AgentView's rail Sheet** is the last shadcn `sheet` importer. S6b-4's sheet ban needs a package home for it. **Closed by S6b-4.**
 - **There is no unsaved-changes guard yet.** Leaving a settings page, or switching AgentSettings sections, with a draft drops it without asking; only ModelsTab has `beforeunload`. S6b-3's guard should cover every `SaveBar` page.
 - **On the global Skills page,** Installed rows don't offer "Edit workspace skill" to an admin; the agent page does. Parity was kept in S6b-2.
 - **Usage limits are edited inside inline expands,** and so is Branding's Dark logo. Rule 4 says an expand is for reading. Both are pre-existing.
@@ -367,3 +367,14 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **After a partial save, the bar stays** (even after Discard) until the cleared key or secret is entered again. The guard is not on.
 - **Focus after an editor closes lands on the destination page's title,** not on the control that opened it.
 - **Walk findings:** any "lost" or "look-only" findings go here once S6-walk runs.
+
+
+## S6b-4 follow-ups
+
+- **T1-m2:** no test pins the not-yet status staying visible while TodayTaskGroup's reply form is collapsed.
+- **T2-m1:** Escape with focus on the Popover surface, after a mouse click on non-focusable text, closes it through `dismiss()` only, and focus drops to `<body>`.
+- **T2-m3:** the Enter and Space keydowns in the moved disabled-trigger test (`icon-button-triggers`, now in the package) can't fail, since a keydown on a button never opens it by itself.
+- **T2-m4:** the exported `Popover` JSDoc describes only the summary form, not the anchored one.
+- **T3-m2:** on Safari and iOS a clicked button isn't focused, so the opener the sheet captures is `<body>`. Not a regression (the shadcn sheet had the same gap); check on the real-device walk.
+- **`use-opener-restore.ts` has no callers left.** Only comments name it. Delete it with `components/ui/` in S8, or sooner.
+- **Look-only changes, to check in S6-walk:** TodayTaskGroup's reply indent; the SettingChip pill loses its chevron and its red border when invalid (the error stays in its description); the compact sheet is the `sheet-wide` preset width (360px, was 320px); the sheet no longer slides in.
