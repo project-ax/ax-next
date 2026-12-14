@@ -35,15 +35,17 @@
  * chip, or Add a finish date once the date is gone), unless the person moved
  * on meanwhile. A click outside the Popover closes it and leaves focus where
  * the click put it; the Popover hands focus back to no one (`returnFocus={false}`),
- * so these rules are the only ones.
+ * so these rules are the only ones. Escape and a click outside both reach this
+ * component only as the Popover's `onOpenChange(false, reason)`: in a browser
+ * the Popover is gone before any handler inside it could see the key.
  * When that button is disabled because the refusal can't be retried, focus goes
  * to the refusal's message instead (a disabled button can't take it). A
  * press that fails leaves the field open and focuses it again, since the
  * pressed button went disabled while it sent and dropped focus on `<body>`.
  */
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { CalendarDays, CalendarPlus } from 'lucide-react';
-import { Button, Form, IconButton, Inline, Notice, Popover, Text, TextField, Tooltip } from '@project-ax/ui';
+import { Button, Form, IconButton, Inline, Notice, Popover, Text, TextField, Tooltip, type PopoverCloseReason } from '@project-ax/ui';
 import { ROUTINE_FINISH_BY_LATEST } from '@ax/routines-contract';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
 import { browserTimeZone, browserToday, finishByLine, finishByPickIssue } from '@/lib/task-finish-by';
@@ -134,12 +136,16 @@ export function TaskFinishDate({
   };
 
   /**
-   * The Popover asks to close: a click outside, or Escape. A click outside leaves focus where the click put
-   * it. Escape is the form's too (`onKeyDown`), which runs in the same keydown and calls `close()`: the two
-   * land in one commit, so Escape hands focus back as Cancel does.
+   * The Popover asks to close. Escape (from the field or the Popover's own surface) closes as Cancel does and
+   * hands focus back; a click outside, or the chip itself, leaves focus where the click put it. While a save
+   * is in flight the Popover is `locked` against Escape and a click outside, and the chip's own click stops here.
    */
-  const dismiss = () => {
+  const dismiss = (reason: PopoverCloseReason | undefined) => {
     if (saving) return;
+    if (reason === 'escape') {
+      close();
+      return;
+    }
     setEditing(false);
     setFailure((f) => (f?.dead === true ? f : null));
   };
@@ -183,12 +189,6 @@ export function TaskFinishDate({
     }
   };
 
-  const onKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
-    if (e.key !== 'Escape' || saving) return;
-    e.preventDefault();
-    close();
-  };
-
   // A refusal that pressing again can't fix outlives Cancel: the date shown may be stale
   // (the task is gone) and Change would only fail the same way, so say so and stop offering it.
   const stuck = !editing && failure?.dead === true ? failure : null;
@@ -201,7 +201,7 @@ export function TaskFinishDate({
     <>
       <Popover
         open={editing}
-        onOpenChange={(next) => (next ? open() : dismiss())}
+        onOpenChange={(next, reason) => (next ? open() : dismiss(reason))}
         label="Finish date"
         // The field is focused on open; every other focus move is this component's (WHERE FOCUS GOES).
         initialFocus={input}
@@ -237,7 +237,7 @@ export function TaskFinishDate({
         }
       >
         {/* The browser's own "value must be later" bubble would stop Save and speak in its own words. */}
-        <Form ref={form} noValidate onSubmit={() => void save(value)} onKeyDown={onKeyDown}>
+        <Form ref={form} noValidate onSubmit={() => void save(value)}>
           {/* A date the host or the rule refused is the field's own problem; any other failure isn't the
               date's fault, so it is said as the field's error without marking it invalid. */}
           <TextField

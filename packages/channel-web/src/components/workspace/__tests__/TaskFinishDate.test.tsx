@@ -254,6 +254,22 @@ describe('TaskFinishDate — setting and removing', () => {
     expect(setMock).not.toHaveBeenCalled();
   });
 
+  // S6b-4 C1 (and T2-m1). Escape reaches this component only through the Popover: in a browser the Popover
+  // closes from its document listener, and React commits that before any handler inside the dialog runs. So
+  // the key goes to the dialog's own surface here (where focus sits after a click on its text), where no
+  // handler of the form's could see it: focus must still go back to the chip.
+  it('Escape from the dialog’s own surface closes the field and hands focus back', () => {
+    renderField(FB);
+    fireEvent.click(button('Change finish date'));
+    pick('2026-11-20');
+    const dialog = screen.getByRole('dialog', { name: 'Finish date' });
+    act(() => dialog.focus());
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.queryByLabelText('Finish by')).toBeNull();
+    expect(document.activeElement).toBe(button('Change finish date'));
+    expect(setMock).not.toHaveBeenCalled();
+  });
+
   it('Cancel and Escape close the field with no request, and focus goes back', () => {
     renderField(FB);
     fireEvent.click(button('Change finish date'));
@@ -328,6 +344,22 @@ describe('TaskFinishDate — when the host says no', () => {
     expect(screen.getByText(line)).toBeTruthy();
     expect(button('Change finish date').disabled).toBe(true);
     // A disabled button can't take focus, so the message does.
+    expect(document.activeElement).toBe(screen.getByText(line).closest('[role="alert"]'));
+  });
+
+  it.each<[number, string]>([
+    [404, NOT_FOUND],
+    [401, HTTP_SESSION_ENDED],
+  ])('puts focus on the %i refusal when Escape on the dialog’s own surface closes the field (C1)', async (status, line) => {
+    setMock.mockRejectedValueOnce(new WorkspaceApiError('/p', status));
+    renderField(FB);
+    fireEvent.click(button('Change finish date'));
+    fireEvent.click(button('Save'));
+    await screen.findByText(line);
+    const dialog = screen.getByRole('dialog', { name: 'Finish date' });
+    act(() => dialog.focus());
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.queryByLabelText('Finish by')).toBeNull();
     expect(document.activeElement).toBe(screen.getByText(line).closest('[role="alert"]'));
   });
 
