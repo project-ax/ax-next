@@ -1362,6 +1362,27 @@ test('components-popover--long-token: wraps at 390 and stays on screen at 320', 
   expect(await holdsItsText(run)).toBe(true);
 });
 
+// S6b-4 Review Focus 5: the anchored form holding one radio per agent (TaskForm's agent chip). On a short screen it
+// scrolls inside its height cap, never past the viewport, and Done at its end is reached by scrolling the dialog, not the
+// page. At 320px it still fits across.
+test('components-popover--anchored-long-list: a long list scrolls inside the cap on a short screen, and fits 320px', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.goto('/iframe.html?id=components-popover--anchored-long-list&viewMode=story');
+  // The play function opens it.
+  const dialog = page.getByRole('dialog', { name: 'Agent' });
+  await dialog.waitFor();
+  const box = (await dialog.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(-0.5);
+  expect(box.x + box.width).toBeLessThanOrEqual(320.5);
+  expect(box.y + box.height).toBeLessThanOrEqual(480.5);
+  expect(await dialog.evaluate((d) => d.scrollHeight > d.clientHeight)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  const done = dialog.getByRole('button', { name: 'Done' });
+  await done.scrollIntoViewIfNeeded();
+  await expect(done).toBeInViewport();
+  expect(await dialog.evaluate((d) => d.scrollTop)).toBeGreaterThan(0);
+});
+
 // Text working (Review Focus 3): while something is in progress, a band in the text's colours sweeps across the words.
 // The glyph fill is transparent and the gradient is clipped to the text, so the moving band is what draws them.
 test('components-text--working: the band sweeps, and the words are painted through it', async ({ page }) => {

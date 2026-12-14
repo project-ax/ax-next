@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { Popover, StatusBadge, Text } from '../index.js';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Info } from 'lucide-react';
+import { createRef, useRef, useState, type ReactElement, type RefObject } from 'react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Button, IconButton, Popover, StatusBadge, Text, TextField } from '../index.js';
 
 afterEach(cleanup);
 
@@ -184,5 +186,191 @@ describe('Popover', () => {
     fireEvent.click(trigger());
     const classes = classesOf(screen.getByRole('dialog', { name: NAME }));
     expect(classes).toEqual(expect.arrayContaining(['ax-max-w-popover', 'ax-max-h-popover', 'ax-overflow-y-auto', 'ax-break-anywhere']));
+  });
+});
+
+// The anchored form: the caller owns `open` and draws the trigger. Its harness keeps `open` in state, as a caller does,
+// and reports every onOpenChange to a spy before applying it.
+function Anchored({
+  trigger,
+  onOpenChange,
+  initialFocus,
+  returnFocus,
+  locked,
+  focusOnClose,
+  content = <Text>Pick one.</Text>,
+}: {
+  trigger: ReactElement;
+  onOpenChange?: (open: boolean) => void;
+  initialFocus?: boolean;
+  returnFocus?: boolean;
+  locked?: boolean;
+  /** The caller moves focus here itself when it closes. */
+  focusOnClose?: RefObject<HTMLButtonElement | null>;
+  content?: ReactElement;
+}) {
+  const [open, setOpen] = useState(false);
+  const field = useRef<HTMLInputElement | null>(null);
+  return (
+    <>
+      <Button {...(focusOnClose ? { ref: focusOnClose } : {})}>Elsewhere</Button>
+      <Popover
+        trigger={trigger}
+        open={open}
+        onOpenChange={(next) => {
+          onOpenChange?.(next);
+          setOpen(next);
+          if (!next) focusOnClose?.current?.focus();
+        }}
+        label="Agent"
+        {...(initialFocus ? { initialFocus: field } : {})}
+        {...(returnFocus !== undefined ? { returnFocus } : {})}
+        {...(locked !== undefined ? { locked } : {})}
+      >
+        {initialFocus ? (
+          <>
+            <Button>First</Button>
+            <TextField label="Finish by" ref={field} value="" onChange={() => {}} />
+          </>
+        ) : (
+          content
+        )}
+      </Popover>
+    </>
+  );
+}
+
+// Radix's dismissable layer starts listening for an outside pointerdown from a setTimeout(0) queued on mount.
+const afterTimers = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 10)));
+
+describe('Popover, anchored', () => {
+  it('anchored: opens from its trigger and is named by label', () => {
+    const ref = createRef<HTMLButtonElement>();
+    const { container } = render(<Anchored trigger={<Button ref={ref}>Choose an agent</Button>} />);
+    const button = screen.getByRole('button', { name: 'Choose an agent' });
+    expect(ref.current).toBe(button);
+    expect(button.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(button);
+    const dialog = screen.getByRole('dialog', { name: 'Agent' });
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    expect(button.getAttribute('aria-controls')).toBe(dialog.id);
+    expect(dialog.contains(screen.getByText('Pick one.'))).toBe(true);
+    expect(container.contains(dialog)).toBe(false);
+    // The summary form's content, at the narrow width, capped so it fits 320px.
+    expect(classesOf(dialog)).toEqual(
+      expect.arrayContaining(['ax-w-narrow', 'ax-max-w-popover', 'ax-max-h-popover', 'ax-overflow-y-auto', 'ax-break-anywhere']),
+    );
+  });
+
+  it('anchored: Escape closes it through onOpenChange, and focus goes back to the trigger', async () => {
+    const onOpenChange = vi.fn();
+    render(<Anchored trigger={<Button>Choose an agent</Button>} onOpenChange={onOpenChange} />);
+    const button = screen.getByRole('button', { name: 'Choose an agent' });
+    button.focus();
+    fireEvent.click(button);
+    const dialog = screen.getByRole('dialog', { name: 'Agent' });
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(button));
+  });
+
+  it('anchored: initialFocus is focused on open', async () => {
+    render(<Anchored trigger={<Button>Change finish date</Button>} initialFocus />);
+    const button = screen.getByRole('button', { name: 'Change finish date' });
+    button.focus();
+    fireEvent.click(button);
+    // Not the first focusable inside (First): the one the caller named.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Finish by')));
+  });
+
+  it('anchored: returnFocus={false} leaves focus where the caller puts it', async () => {
+    const elsewhere = createRef<HTMLButtonElement>();
+    render(<Anchored trigger={<Button>Choose an agent</Button>} returnFocus={false} focusOnClose={elsewhere} />);
+    const button = screen.getByRole('button', { name: 'Choose an agent' });
+    button.focus();
+    fireEvent.click(button);
+    const dialog = screen.getByRole('dialog', { name: 'Agent' });
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(elsewhere.current);
+    // Radix gives focus back from a setTimeout(0): past it, focus is still where the caller put it.
+    await afterTimers();
+    expect(document.activeElement).toBe(elsewhere.current);
+  });
+
+  it.each([
+    [true, 'ignores'],
+    [false, 'closes on'],
+  ] as const)('anchored: locked=%s %s Escape and an outside pointerdown', async (locked, _does) => {
+    const onOpenChange = vi.fn();
+    render(<Anchored trigger={<Button>Change finish date</Button>} onOpenChange={onOpenChange} locked={locked} />);
+    const button = screen.getByRole('button', { name: 'Change finish date' });
+    button.focus();
+    fireEvent.click(button);
+    onOpenChange.mockClear();
+    const dialog = screen.getByRole('dialog', { name: 'Agent' });
+    await afterTimers();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    if (locked) {
+      const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+      fireEvent.pointerDown(elsewhere);
+      elsewhere.focus();
+      fireEvent.focusIn(elsewhere);
+      expect(onOpenChange).not.toHaveBeenCalled();
+      expect(screen.getByRole('dialog', { name: 'Agent' })).toBe(dialog);
+    } else {
+      expect(onOpenChange.mock.calls).toEqual([[false]]);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      // Reopened, an outside pointerdown closes it too.
+      fireEvent.click(button);
+      onOpenChange.mockClear();
+      await afterTimers();
+      fireEvent.pointerDown(screen.getByRole('button', { name: 'Elsewhere' }));
+      expect(onOpenChange.mock.calls).toEqual([[false]]);
+      expect(screen.queryByRole('dialog')).toBeNull();
+    }
+  });
+
+  // Moved from channel-web's icon-button-triggers.test.tsx, where it ran under the shadcn PopoverTrigger.
+  it('anchored: an IconButton trigger opens on click', async () => {
+    render(<Anchored trigger={<IconButton icon={Info} label="About this" />} content={<Text>Some help.</Text>} />);
+    const trigger = screen.getByRole('button', { name: 'About this' });
+    fireEvent.click(trigger);
+    expect(await screen.findByText('Some help.')).toBeTruthy();
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  // Moved from channel-web's icon-button-triggers.test.tsx: a trigger off with a reason stays focusable and says why,
+  // but neither a click nor a key opens it.
+  it('anchored: an IconButton with disabledReason is a focusable, described trigger that does not open', () => {
+    const onOpenChange = vi.fn();
+    render(
+      <Anchored
+        trigger={<IconButton icon={Info} label="About this" disabled disabledReason="Not yet." />}
+        onOpenChange={onOpenChange}
+        content={<Text>Some help.</Text>}
+      />,
+    );
+    const trigger = screen.getByRole('button', { name: 'About this' });
+    expect(trigger.getAttribute('aria-disabled')).toBe('true');
+    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
+    fireEvent.click(trigger);
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    fireEvent.keyDown(trigger, { key: ' ' });
+    expect(screen.queryByText('Some help.')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    const description = (trigger.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent)
+      .join(' ');
+    expect(description).toBe('Not yet.');
   });
 });
