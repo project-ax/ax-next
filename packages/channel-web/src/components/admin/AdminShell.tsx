@@ -101,7 +101,10 @@ export function AdminShell({
       <SkillEditorPage key={settingsRoutePath(shown)} route={shown} />
     )}
     {tab === 'sites' && <SitesTab />}
-    {tab === 'connectors' && isAdmin && <ConnectorsTab />}
+    {/* The list and the directory are one mounted tab (a route each), so moving between them keeps what it loaded. */}
+    {(tab === 'connectors' || shown.kind === 'connector-directory') && isAdmin && (
+      <ConnectorsTab view={shown.kind === 'connector-directory' ? 'directory' : 'list'} />
+    )}
     {tab === 'providers' && <ProvidersPanel />}
     {tab === 'model-config' && <ModelConfigTab />}
     {tab === 'models' && <ModelsTab onOpenKeys={() => onNavigate({ kind: 'settings', tab: 'providers' })} />}

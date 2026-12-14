@@ -23,8 +23,14 @@
  * | agent-new           | `/workspace/settings/agents/new`                                      |
  * | agent-edit          | `/workspace/settings/agents/<agentId>/edit`                           |
  * | skill-promote       | `/workspace/settings/agents/<agentId>/authored/<skillId>/promote` (admin) |
+ * | connector-new       | `/workspace/settings/connectors/new` (remote MCP server), `…/connectors/new/general` (admin) |
+ * | connector-edit      | `/workspace/settings/connectors/<connectorId>/edit` (admin)          |
+ * | connector-request   | `/workspace/settings/connectors/requests/<connectorId>/set-up` (admin) |
+ * | connector-directory | `/workspace/settings/connectors/directory` (admin)                    |
+ * | connector-listing   | `/workspace/settings/connectors/directory/set-up` (admin)             |
  *
- * `…/<id>/edit` is read before `new`, so an id that is literally `new`, `workspace` or `agents` still has an edit link.
+ * `…/<id>/edit` is read before `new`, so an id that is literally `new`, `workspace`, `agents`, `requests` or
+ * `directory` still has an edit link.
  */
 import type { AdminTabId } from '@/components/admin/AdminSidebar';
 import { ADMIN_ONLY_TABS, ADMIN_PAGES } from '@/components/admin/admin-page';
@@ -44,7 +50,12 @@ export type SettingsRoute =
   | { kind: 'workspace-skill-edit'; skillId: string }
   | { kind: 'agent-new' }
   | { kind: 'agent-edit'; agentId: string }
-  | { kind: 'skill-promote'; agentId: string; skillId: string };
+  | { kind: 'skill-promote'; agentId: string; skillId: string }
+  | { kind: 'connector-new'; form: 'remote' | 'general' }
+  | { kind: 'connector-edit'; connectorId: string }
+  | { kind: 'connector-request'; connectorId: string }
+  | { kind: 'connector-directory' }
+  | { kind: 'connector-listing' };
 
 export const SETTINGS_ROOT_PATH = '/workspace/settings';
 
@@ -55,6 +66,7 @@ const DEFAULT: SettingsRoute = { kind: 'settings', tab: DEFAULT_TAB };
 const ROUTINES: SettingsRoute = { kind: 'settings', tab: 'routines' };
 const SKILLS: SettingsRoute = { kind: 'settings', tab: 'skills' };
 const AGENTS: SettingsRoute = { kind: 'settings', tab: 'agents' };
+const CONNECTORS: SettingsRoute = { kind: 'settings', tab: 'connectors' };
 const DEFAULTS: SettingsRoute = { kind: 'settings', tab: 'routines', category: 'defaults' };
 
 function isTab(segment: string): segment is AdminTabId {
@@ -123,6 +135,30 @@ function parseAgents(rest: readonly (string | undefined)[]): SettingsRoute {
   return AGENTS;
 }
 
+/** Read the part after `/workspace/settings/connectors`. */
+function parseConnectors(rest: readonly (string | undefined)[]): SettingsRoute {
+  const [first, second, third, fourth] = rest;
+  if (first === undefined) return CONNECTORS;
+  // `…/<id>/edit` first: a connector whose id is literally `new`, `requests` or `directory` is `…/<id>/edit`.
+  if (second === 'edit' && third === undefined) {
+    const connectorId = parseIdSegment(first);
+    return connectorId === null ? CONNECTORS : { kind: 'connector-edit', connectorId };
+  }
+  if (first === 'new') {
+    if (second === undefined) return { kind: 'connector-new', form: 'remote' };
+    return second === 'general' && third === undefined ? { kind: 'connector-new', form: 'general' } : CONNECTORS;
+  }
+  if (first === 'directory') {
+    if (second === undefined) return { kind: 'connector-directory' };
+    return second === 'set-up' && third === undefined ? { kind: 'connector-listing' } : CONNECTORS;
+  }
+  if (first === 'requests' && second !== undefined && third === 'set-up' && fourth === undefined) {
+    const connectorId = parseIdSegment(second);
+    return connectorId === null ? CONNECTORS : { kind: 'connector-request', connectorId };
+  }
+  return CONNECTORS;
+}
+
 /** Read a browser pathname as a Settings route, or `null` if it isn't a Settings path. Never throws. */
 export function parseSettingsRoute(pathname: string): SettingsRoute | null {
   const segments = pathname.split('/').filter((s) => s.length > 0);
@@ -132,6 +168,7 @@ export function parseSettingsRoute(pathname: string): SettingsRoute | null {
   if (tab === 'routines') return parseRoutines(segments.slice(3));
   if (tab === 'skills') return parseSkills(segments.slice(3));
   if (tab === 'agents') return parseAgents(segments.slice(3));
+  if (tab === 'connectors') return parseConnectors(segments.slice(3));
   return { kind: 'settings', tab };
 }
 
@@ -140,6 +177,7 @@ export function settingsRoutePath(route: SettingsRoute): string {
   const routines = `${SETTINGS_ROOT_PATH}/routines`;
   const skills = `${SETTINGS_ROOT_PATH}/skills`;
   const agents = `${SETTINGS_ROOT_PATH}/agents`;
+  const connectors = `${SETTINGS_ROOT_PATH}/connectors`;
   switch (route.kind) {
     case 'settings': {
       const base = `${SETTINGS_ROOT_PATH}/${route.tab}`;
@@ -171,6 +209,16 @@ export function settingsRoutePath(route: SettingsRoute): string {
       return `${agents}/${encodeURIComponent(route.agentId)}/edit`;
     case 'skill-promote':
       return `${agents}/${encodeURIComponent(route.agentId)}/authored/${encodeURIComponent(route.skillId)}/promote`;
+    case 'connector-new':
+      return route.form === 'general' ? `${connectors}/new/general` : `${connectors}/new`;
+    case 'connector-edit':
+      return `${connectors}/${encodeURIComponent(route.connectorId)}/edit`;
+    case 'connector-request':
+      return `${connectors}/requests/${encodeURIComponent(route.connectorId)}/set-up`;
+    case 'connector-directory':
+      return `${connectors}/directory`;
+    case 'connector-listing':
+      return `${connectors}/directory/set-up`;
   }
 }
 
@@ -193,6 +241,12 @@ export function settingsRouteTab(route: SettingsRoute): AdminTabId {
     case 'agent-edit':
     case 'skill-promote':
       return 'agents';
+    case 'connector-new':
+    case 'connector-edit':
+    case 'connector-request':
+    case 'connector-directory':
+    case 'connector-listing':
+      return 'connectors';
     default: {
       const unreachable: never = route;
       return unreachable;
@@ -203,12 +257,14 @@ export function settingsRouteTab(route: SettingsRoute): AdminTabId {
 /**
  * The route this person may see for `route`. A tab this shell doesn't know, or an admin-only tab for anyone else, is
  * the default tab; a Workspace defaults page for a non-admin is the nearest page they can open, Routines; a Workspace
- * skill page is Skills, and Promote is the agent's own edit page. The server
- * enforces every admin route on its own; this only keeps the nav honest.
+ * skill page is Skills, and Promote is the agent's own edit page. A connector page belongs to the admin-only
+ * Connectors tab, so for anyone else it is the default tab, as that tab is. The server enforces every admin route on
+ * its own; this only keeps the nav honest.
  */
 export function allowedSettingsRoute(route: SettingsRoute, isAdmin: boolean): SettingsRoute {
   if (route.kind === 'settings' && (!isTab(route.tab) || (!isAdmin && ADMIN_ONLY_TABS.has(route.tab)))) return DEFAULT;
   if (isAdmin) return route;
+  if (settingsRouteTab(route) === 'connectors') return DEFAULT;
   if (route.kind === 'workspace-skill-new' || route.kind === 'workspace-skill-edit') return SKILLS;
   if (route.kind === 'skill-promote') return { kind: 'agent-edit', agentId: route.agentId };
   const defaults =

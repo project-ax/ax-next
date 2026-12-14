@@ -40,6 +40,7 @@ export function backLabelFor(path: string): string {
   const settings = parseSettingsRoute(path);
   if (settings !== null) {
     if (settings.kind === 'agent-edit') return 'Edit agent';
+    if (settings.kind === 'connector-directory') return 'Directory';
     return SETTINGS_TAB_LABELS[settingsRouteTab(settings)];
   }
   return WORKSPACE_LABELS[parseWorkspaceRoute(path).kind];

@@ -27,8 +27,11 @@
  *
  * FIND IN DIRECTORY (TASK-1101): "Find in directory" swaps this list for the
  * directory subview (`ConnectorDirectory`), which searches the host's copy of
- * the public MCP registry. Its "Set it up" opens the same create editor as a
- * request does, prefilled from the listing; nothing is saved until the admin
+ * the public MCP registry. Since S6b-3c the directory has its own address
+ * (`…/connectors/directory`): the view comes from the route, Find in directory
+ * pushes it, and the directory's Back pushes the list's. Its "Set it up"
+ * opens the same create editor as a request does, prefilled from the
+ * listing; nothing is saved until the admin
  * presses Add. The editor opens OVER the subview, so Cancel returns to the
  * search as it was. The button hides when the directory is turned off. Listing
  * text is written by strangers: it renders as text only. Full connector
@@ -68,6 +71,8 @@ import {
 } from '@/lib/connectors';
 import { searchDirectory, prefillFromDirectoryEntry } from '@/lib/connector-directory';
 import { logRequestFailure } from '@/lib/http';
+import { currentPath, pushPath } from '@/lib/app-history';
+import { settingsRoutePath } from '@/lib/settings-route';
 import { ConnectorEditDialog, type NewConnectorKind } from './ConnectorEditDialog';
 import { NewConnectorChooser } from './NewConnectorChooser';
 import { ConnectorDirectory } from './ConnectorDirectory';
@@ -140,7 +145,11 @@ function askedByCaption(g: RequestGroup): string {
 /** Every read and write here is the admin bundle (slice 2a). */
 const base: ConnectorWriteBase = '/admin/connectors';
 
-export function ConnectorsTab() {
+const LIST_PATH = settingsRoutePath({ kind: 'settings', tab: 'connectors' });
+const DIRECTORY_PATH = settingsRoutePath({ kind: 'connector-directory' });
+
+/** `view`: the list, or the directory subview that replaces it — read from the address (`AdminShell`). */
+export function ConnectorsTab({ view }: { view: 'list' | 'directory' }) {
   const page = useAdminPage('connectors');
   // The page's primary action: where focus parks after a removal.
   const newRef = useRef<HTMLButtonElement>(null);
@@ -154,8 +163,6 @@ export function ConnectorsTab() {
   const [choosing, setChoosing] = useState(false);
   // What the chooser picked: the blank editor a new connector opens.
   const [newKind, setNewKind] = useState<NewConnectorKind>('remote');
-  // The list, or the directory subview that replaces it.
-  const [view, setView] = useState<'list' | 'directory'>('list');
   // Whether to offer "Find in directory": null until the first answer, then
   // the directory's own `enabled`. A failed check offers it anyway; the
   // subview says plainly if it can't load.
@@ -292,7 +299,7 @@ export function ConnectorsTab() {
     <ListPage
       {...page}
       actions={listView && directoryOffered ? (
-        <AxButton intent="secondary" onClick={() => setView('directory')}>
+        <AxButton intent="secondary" onClick={() => pushPath(DIRECTORY_PATH, { returnTo: currentPath() })}>
           Find in directory
         </AxButton>
       ) : undefined}
@@ -303,7 +310,7 @@ export function ConnectorsTab() {
       {view === 'directory' ? (
         <ConnectorDirectory
           connectors={connectors ?? []}
-          onBack={() => setView('list')}
+          onBack={() => pushPath(LIST_PATH)}
           onSetUp={(entry) => {
             setPrefill(prefillFromDirectoryEntry(entry));
             setEditing('new');
@@ -443,7 +450,8 @@ export function ConnectorsTab() {
           }}
           onSaved={() => {
             setEditing(null);
-            setView('list');
+            // A connector added from the directory lands on the list, as it did before the directory had an address.
+            if (view === 'directory') pushPath(LIST_PATH);
             void refreshConnectors();
             void refreshRequests();
           }}

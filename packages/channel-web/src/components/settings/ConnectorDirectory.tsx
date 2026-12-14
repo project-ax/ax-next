@@ -25,6 +25,11 @@
  * case is an unmarked listing, and a duplicate connector is harmless. The
  * list view itself still reads no full records.
  *
+ * REMEMBERED SEARCH (S6b-3c). The search text lives on for this page load
+ * (`rememberedDirectoryQuery`), so coming back from a "Set it up" page, which
+ * mounts the directory again, shows the same search. The results are read
+ * again, and Show more pages are not kept. A reload starts empty.
+ *
  * UNTRUSTED. Every listing field is third-party registry text, and it renders
  * only through `DirectoryListingRow`: text nodes, the address as its host,
  * never a link. The query is the admin's own text, rendered as text too.
@@ -50,6 +55,14 @@ import { DirectoryListingRow } from './DirectoryListingRow';
 export const SEARCH_DEBOUNCE_MS = 300;
 
 const LOG_CONTEXT = 'connector-directory';
+
+/** The search text, for this page load: what the box held when the directory was last on screen. */
+let rememberedDirectoryQuery = '';
+
+/** Tests only: forget the remembered search text. */
+export function forgetDirectoryQuery(): void {
+  rememberedDirectoryQuery = '';
+}
 
 const INTRO =
   'Search a public directory of services that work with agents. Anyone can publish to it, so each result shows who published it.';
@@ -129,7 +142,7 @@ export function ConnectorDirectory({
 }) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() => rememberedDirectoryQuery);
   const [results, setResults] = useState<Results | null>(null);
   /** The query whose search failed. The failure shows only while that query is in the box. */
   const [failedQuery, setFailedQuery] = useState<string | null>(null);
@@ -213,6 +226,7 @@ export function ConnectorDirectory({
   useEffect(() => cancel, [cancel]);
 
   const onQueryChange = (value: string) => {
+    rememberedDirectoryQuery = value;
     setQuery(value);
     if (value.trim() !== '') return;
     cancel();

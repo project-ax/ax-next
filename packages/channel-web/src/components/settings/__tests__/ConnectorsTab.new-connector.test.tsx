@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { ConnectorsTab } from '../ConnectorsTab';
+import { forgetDirectoryQuery } from '../ConnectorDirectory';
 import * as connectorsLib from '@/lib/connectors';
 import * as directoryLib from '@/lib/connector-directory';
 import { directoryPage } from '@/lib/__tests__/directory-fixtures';
@@ -32,6 +33,7 @@ const flushTask = () => act(() => new Promise<void>((resolve) => setTimeout(reso
 
 describe('New connector asks what kind (TASK-1239)', () => {
   beforeEach(() => {
+    forgetDirectoryQuery();
     vi.spyOn(connectorsLib, 'listConnectors').mockResolvedValue([EXISTING]);
     vi.spyOn(connectorsLib, 'listAuthoredProposals').mockResolvedValue([]);
     vi.spyOn(directoryLib, 'searchDirectory').mockResolvedValue(directoryPage());
@@ -48,7 +50,7 @@ describe('New connector asks what kind (TASK-1239)', () => {
     const create = vi.spyOn(connectorsLib, 'createConnector').mockResolvedValue({
       ...EXISTING, id: 'dev-stack', name: 'Dev stack', capabilities: connectorsLib.emptyCapabilities(),
     });
-    render(<ConnectorsTab />);
+    render(<ConnectorsTab view="list" />);
     fireEvent.click(await screen.findByRole('button', { name: 'New connector' }));
     const chooser = await screen.findByRole('dialog', { name: 'New connector' });
     fireEvent.click(within(chooser).getByRole('radio', { name: SERVICES }));
@@ -86,7 +88,7 @@ describe('New connector asks what kind (TASK-1239)', () => {
   });
 
   it('focus returns to New connector whether the admin cancels the question or the editor after it', async () => {
-    render(<ConnectorsTab />);
+    render(<ConnectorsTab view="list" />);
     const opener = await screen.findByRole('button', { name: 'New connector' });
     // Arrive the way a keyboard user does, then activate.
     opener.focus();
@@ -108,8 +110,7 @@ describe('New connector asks what kind (TASK-1239)', () => {
 
   it('the directory’s New connector asks the same question, and Cancel leaves the directory as it was', async () => {
     vi.spyOn(directoryLib, 'searchDirectory').mockResolvedValue(directoryPage({ syncedAt: null }));
-    render(<ConnectorsTab />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Find in directory' }));
+    render(<ConnectorsTab view="directory" />);
     fireEvent.click(await screen.findByRole('button', { name: 'New connector' }));
     const chooser = await screen.findByRole('dialog', { name: 'New connector' });
     fireEvent.click(within(chooser).getByRole('button', { name: 'Cancel' }));
@@ -120,7 +121,7 @@ describe('New connector asks what kind (TASK-1239)', () => {
   });
 
   it('Escape closes the question without opening an editor, even with services picked, and the tab asks again', async () => {
-    render(<ConnectorsTab />);
+    render(<ConnectorsTab view="list" />);
     const opener = await screen.findByRole('button', { name: 'New connector' });
     opener.focus();
     fireEvent.click(opener);
@@ -138,7 +139,7 @@ describe('New connector asks what kind (TASK-1239)', () => {
   });
 
   it('a right-click or ctrl+click on the backdrop leaves the question open, like every other dialog', async () => {
-    render(<ConnectorsTab />);
+    render(<ConnectorsTab view="list" />);
     fireEvent.click(await screen.findByRole('button', { name: 'New connector' }));
     await screen.findByRole('dialog', { name: 'New connector' });
     // Radix arms its outside-click listener one task after the layer mounts.
@@ -157,8 +158,7 @@ describe('New connector asks what kind (TASK-1239)', () => {
 
   it('Continue opens the editor, and closing the editor returns focus to the button that opened the chooser', async () => {
     vi.spyOn(directoryLib, 'searchDirectory').mockResolvedValue(directoryPage({ syncedAt: null }));
-    render(<ConnectorsTab />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Find in directory' }));
+    render(<ConnectorsTab view="directory" />);
     // The directory's own New connector, not the header's: the editor must record this one.
     const opener = await screen.findByRole('button', { name: 'New connector' });
     opener.focus();
