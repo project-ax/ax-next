@@ -368,13 +368,16 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **Focus after an editor closes lands on the destination page's title,** not on the control that opened it.
 - **Walk findings:** any "lost" or "look-only" findings go here once S6-walk runs.
 
-
 ## S6b-4 follow-ups
 
-- **T1-m2:** no test pins the not-yet status staying visible while TodayTaskGroup's reply form is collapsed.
-- **T2-m1:** Escape with focus on the Popover surface, after a mouse click on non-focusable text, closes it through `dismiss()` only, and focus drops to `<body>`.
+- **T1-m2 (closed in the final-review fix wave):** a TodayTaskGroup test now pins it. Collapsed after a sent Not yet, the form `aria-controls` names is hidden, and the status sits outside it, visible and still the live region.
+- **T2-m1 and C1 (closed in the final-review fix wave):** this was worse than the surface case first logged. Every Escape from the finish date field dropped focus to `<body>` in a real browser, the stuck-refusal case included:
+  - Radix closes the popover from a document capture listener. React 19 commits that update in the microtask after the listener, before React's own root listener runs, so the form's `onKeyDown` (which held the Escape focus rule) never ran.
+  - jsdom runs no microtask between the two listeners, so the tests passed anyway.
+  - The fix: the anchored form's `onOpenChange(open, reason)` carries `'escape'` or `'outside'`, and TaskFinishDate's `dismiss(reason)` runs its Escape focus rules on `'escape'`. The form-level handler is gone.
+  - Proved in Chromium against the real component (Escape, Escape from the dialog surface, and Escape with a refusal all hand focus back; a click outside still leaves focus where it put it). Pinned by jsdom tests that send Escape to the dialog surface, and by a story spec.
 - **T2-m3:** the Enter and Space keydowns in the moved disabled-trigger test (`icon-button-triggers`, now in the package) can't fail, since a keydown on a button never opens it by itself.
-- **T2-m4:** the exported `Popover` JSDoc describes only the summary form, not the anchored one.
+- **T2-m4 (closed in the final-review fix wave):** the exported `Popover` JSDoc now describes both forms, the anchored one's Escape, close reason, `locked`, `returnFocus` and `initialFocus` included.
 - **T3-m2:** on Safari and iOS a clicked button isn't focused, so the opener the sheet captures is `<body>`. Not a regression (the shadcn sheet had the same gap); check on the real-device walk.
 - **`use-opener-restore.ts`** had no callers left after the ban, so S6b-4 deleted it; the comments that named it now point at the package's `opener.ts`.
-- **Look-only changes, to check in S6-walk:** TodayTaskGroup's reply indent; the SettingChip pill loses its chevron and its red border when invalid (the error stays in its description); the compact sheet is the `sheet-wide` preset width (360px, was 320px); the sheet no longer slides in.
+- **Look-only changes, to check in S6-walk:** TodayTaskGroup's reply indent; the SettingChip pill loses its chevron and its red border when invalid (the error stays in its description); the compact sheet is the narrow width (360px, was 320px), and the artifact viewer's wide sheet is the `sheet-wide` width (the viewport less 24px); both are capped at `sheet-wide`, so a strip of the page shows beside them, as the old sheet's cap did; the sheet no longer slides in.
