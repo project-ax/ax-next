@@ -422,7 +422,7 @@
   },
   "packages/channel-web/src/components/workspace/AgentView.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 4
+      "count": 1
     },
     "ax-ui/no-classname": {
       "count": 3

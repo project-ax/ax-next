@@ -1,7 +1,7 @@
 /**
  * "What I learned in this chat" as `AgentView` wires it (TASK-627): where the
  * block sits in the rail, and the parts that only exist because the rail is a
- * `Sheet` below `md` — the count on the toggle, the announcement while the
+ * sheet aside below `lg` — the count on the toggle, the announcement while the
  * sheet is shut, and "from your message" closing the sheet before it jumps.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

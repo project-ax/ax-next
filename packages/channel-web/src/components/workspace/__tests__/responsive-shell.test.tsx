@@ -365,6 +365,31 @@ describe('the agent pane below md', () => {
     expect(within(sheet).getByRole('heading', { level: 2, name: 'Files' })).toBeTruthy();
   });
 
+  /*
+    The toggles open the sheet from state, not from a Radix trigger, so
+    nothing in Radix knows where to send focus back. Each way of closing it
+    must land on the header toggle that opened it, not on <body>.
+  */
+  it.each(['Escape', 'Close', 'a click outside'] as const)('%s closes the sheet and returns focus to its toggle', async (how) => {
+    setViewport(true);
+    renderAgentView(true);
+    expect(await screen.findByPlaceholderText('Message Quill')).toBeTruthy();
+
+    const toggle = screen.getByRole('radio', { name: 'Files' });
+    toggle.focus();
+    fireEvent.click(toggle);
+    const sheet = await screen.findByRole('dialog', { name: 'Files panel' });
+    await waitFor(() => expect(sheet.contains(document.activeElement)).toBe(true));
+
+    if (how === 'Escape') fireEvent.keyDown(sheet, { key: 'Escape' });
+    if (how === 'Close') fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
+    if (how === 'a click outside') fireEvent.pointerDown(document.body, { button: 0 });
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Files' })));
+    expect(screen.getByRole('radio', { name: 'Files' })).toHaveAttribute('aria-checked', 'false');
+  });
+
   it('starts the sheet shut even when a desktop panel is remembered', async () => {
     /*
       Beside the thread a panel left open is a preference; over the thread it

@@ -17,9 +17,8 @@
  * turn ends we re-read the detail so the server's durable thread replaces it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AsyncState, Button as AxButton, Heading, Inline, Notice, Stack, Text, WorkspacePage } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, Heading, Inline, Notice, Stack, Text, WorkspacePage, type WorkspaceAside } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { usePanelPreference } from '@/lib/use-panel-preference';
 import { useIsCompact } from '@/lib/use-compact';
 import {
@@ -413,7 +412,7 @@ export function AgentView({
   /**
    * Below `lg` the rail is an off-canvas panel rather than a column, and this
    * is whether it is open (TASK-404). It is not reset when the viewport widens
-   * — above `lg` the `Sheet` is not mounted at all, so the flag is inert, and a
+   * — above `lg` the sheet aside is not mounted at all, so the flag is inert, and a
    * rotation back to portrait reopening the panel the person last had open is
    * the behaviour they would expect rather than a bug.
    */
@@ -452,7 +451,7 @@ export function AgentView({
 
   /*
     "What I learned in this chat" (TASK-627). The state lives HERE, not in the
-    rail: below `lg` the rail is a `Sheet` whose content is unmounted while it
+    rail: below `lg` the rail is a sheet aside whose content is unmounted while it
     is shut, and the "N new" count on its toggle and the batch announcement
     both have to keep working exactly then. It follows the conversation ON
     SCREEN, because a row's source link points into the thread beside it. `undefined` while that id is not known
@@ -2043,6 +2042,18 @@ export function AgentView({
       : null;
   const wide = shownPanel === 'artifacts' && openArtifactId !== null;
   const memoryUnseen = learnedUnseen > 0 && shownPanel !== 'memory';
+  const panelColumn: WorkspaceAside | undefined =
+    shownPanel === null
+      ? undefined
+      : {
+          label: RAIL_PANELS[shownPanel].label,
+          size: wide ? 'wide' : 'default',
+          content: <AgentRailContent panel={shownPanel} meta={panelMeta} bare={wide}>{panelBody}</AgentRailContent>,
+        };
+  const panelAside: WorkspaceAside | undefined =
+    panelColumn !== undefined && compactRail
+      ? { ...panelColumn, presentation: 'sheet', onClose: () => setSheetPanel(null), ownClose: wide }
+      : panelColumn;
   const panelToggles = (
     <ChatPanelToggles
       panels={panelIds}
@@ -2241,9 +2252,10 @@ export function AgentView({
       */}
       <div hidden={settingsPage !== null} className={cn('flex min-h-0 min-w-0 flex-1 flex-col', settingsPage !== null && 'hidden')}>
         {/*
-          The panel is the page's aside on desktop, a column beside the whole
-          frame. Below `lg` it is the sheet after this, and the aside is left
-          out, so the landmark exists only where the column does.
+          The panel is the page's aside: on desktop a column beside the whole
+          frame, below `lg` a sheet aside over it (named "<label> panel", no
+          landmark). An open artifact draws its own close control, so the
+          sheet's Close is left out then.
         */}
         <WorkspacePage
           title={agent.name}
@@ -2252,15 +2264,7 @@ export function AgentView({
           body="fill"
           actions={panelToggles}
           top={top}
-          aside={
-            !compactRail && shownPanel !== null
-              ? {
-                  label: RAIL_PANELS[shownPanel].label,
-                  size: wide ? 'wide' : 'default',
-                  content: <AgentRailContent panel={shownPanel} meta={panelMeta} bare={wide}>{panelBody}</AgentRailContent>,
-                }
-              : undefined
-          }
+          aside={panelAside}
         >
           <Heading visuallyHidden>Conversation</Heading>
           <AgentConversation
@@ -2318,13 +2322,6 @@ export function AgentView({
           />
         </WorkspacePage>
         <LearnedAnnouncer announcement={learned.announcement} />
-        {compactRail ? <Sheet open={shownPanel !== null} onOpenChange={(open) => { if (!open) setSheetPanel(null); }}>
-          <SheetContent side="right" aria-describedby={undefined} hideClose={wide} className={cn('flex max-w-[calc(100vw-24px)] flex-col gap-0 p-0', wide ? 'w-[calc(100vw-24px)]' : 'w-[320px]')}>
-            {/* Named for the view, so the sheet and its heading agree. */}
-            <SheetTitle className="sr-only">{shownPanel !== null ? `${RAIL_PANELS[shownPanel].label} panel` : 'Side panel'}</SheetTitle>
-            {shownPanel !== null && <AgentRailContent panel={shownPanel} meta={panelMeta} bare={wide}>{panelBody}</AgentRailContent>}
-          </SheetContent>
-        </Sheet> : null}
       </div>
     </MemoryFixesContext.Provider>
   );
