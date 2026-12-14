@@ -486,10 +486,16 @@ function RemoteMcpEditor({
   // or client secret the vault no longer holds, so Save still has it to do.
   const remainder =
     (clearedBySave.keys && keyMode === 'workspace') || (clearedBySave.secret && reenterSecret);
-  // An edit has something to save: the admin's edits, suggestions Save would write (TASK-764), or that remainder.
-  const unsaved = ownEdits || toolChanges.length > 0 || remainder;
+  // Hosts the server names (its sign-in's) that the saved connector doesn't allow yet: Save adds them, as it always has
+  // on an edit with nothing else changed.
+  const allowed = (patched ?? connector)?.capabilities.allowedHosts ?? [];
+  const newHosts = connector ? (discovered?.hosts ?? []).filter((h) => !allowed.includes(h)) : [];
+  // An edit has something to save: the admin's edits, suggestions Save would write (TASK-764), new hosts, or that
+  // remainder.
+  const unsaved = ownEdits || toolChanges.length > 0 || newHosts.length > 0 || remainder;
   // Leaving asks with the admin's own edits, while a save is out, and all through step two (the tool defaults aren't
-  // written yet). Suggestions alone don't ask: leaving then was the dialog's Cancel, which never did.
+  // written yet). Suggestions and new hosts alone don't ask: they're the server's, not the admin's, and leaving with
+  // them never did.
   const guard = useLeaveGuard(created !== null || ownEdits || saving);
   // The edits as last rendered, for a save landing later: what was changed while it was out is not what it saved.
   const editsRef = useRef(edits);

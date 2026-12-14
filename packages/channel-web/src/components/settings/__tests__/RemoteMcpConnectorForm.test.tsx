@@ -1360,6 +1360,41 @@ describe('tool permissions (TASK-737)', () => {
       await screen.findByRole('group', { name: 'Permission for Search issues' });
     };
 
+    it('hosts the server names that the connector doesn’t allow yet show Save on an unchanged edit, without asking to leave', async () => {
+      discovery = { hosts: ['mcp.example.com', 'login.example.com'], auth: 'none' };
+      await openEditor();
+      // Nothing typed, but Save has something to write: the new host.
+      await screen.findByRole('button', { name: 'Save' });
+      expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument();
+      // Leaving with only that pending doesn't ask: it's the server's, not an edit.
+      fireEvent.click(back());
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(question()).toBeNull();
+      expect(writes).toEqual([]);
+
+      cleanup();
+      window.history.replaceState(null, '', '/workspace');
+      await openEditor();
+      fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(question()).toBeNull();
+      expect(writes).toHaveLength(1);
+      expect((writes[0]!.body.capabilities as Connector['capabilities']).allowedHosts).toEqual(
+        expect.arrayContaining(['mcp.example.com', 'auth.example.com', 'login.example.com']),
+      );
+    });
+
+    it('an unchanged edit, its server’s hosts already allowed: no bar, and Enter sends nothing', async () => {
+      discovery = { hosts: ['mcp.example.com'], auth: 'none' };
+      await openEditor();
+      expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
+      // Enter in a field submits the form even with no bar showing.
+      fireEvent.submit(theForm());
+      await act(async () => {});
+      expect(writes).toEqual([]);
+    });
+
     it('step two: Skip for now leaves, and Save writes every choice on screen', async () => {
       discovery = { hosts: ['public.example.com'], auth: 'none' };
       serve(inventory({ defaults: [] }));
