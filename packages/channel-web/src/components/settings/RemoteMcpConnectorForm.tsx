@@ -64,6 +64,7 @@ import {
   type RemoteMcpDraft,
 } from '@/lib/remote-mcp-form';
 import { leaveThen, useLeaveGuard } from '@/lib/leave-guard';
+import { sameDraft } from '@/lib/same-draft';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { EditorPage, useEditorExit } from '@/components/editor/EditorPage';
 import { ConnectorToolPermissions } from './ConnectorToolPermissions';
@@ -89,24 +90,12 @@ import type { ConnectorFormProps } from './ConnectorEditorPage';
  * baseline Discard returns to.
  */
 
-/** The value with every object's keys in order, so two drafts built by different spreads compare equal. */
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === 'object') {
-    const record = value as Record<string, unknown>;
-    return Object.fromEntries(Object.keys(record).sort().map((key) => [key, canonical(record[key])]));
-  }
-  return value;
-}
-
 /** What the admin has set on the page: the draft, and the two choices a create adds to it. */
 interface Edits {
   draft: RemoteMcpDraft;
   usageNote: string;
   keyMode: 'personal' | 'workspace';
 }
-
-const sameEdits = (a: Edits, b: Edits): boolean => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
 /** The draft with nothing typed in it: what the server can hold, since typed values go to the vault, not the connector. */
 const withoutTyped = (draft: RemoteMcpDraft): RemoteMcpDraft => ({
@@ -481,7 +470,7 @@ function RemoteMcpEditor({
   // and key choice, and the tool choices they picked.
   const typed = draft.clientSecret !== '' || draft.headers.some((h) => h.value !== '');
   const ownEdits =
-    typed || !sameEdits(edits, baseline) || (toolsWritable && toolPermissions.edited);
+    typed || !sameDraft(edits, baseline) || (toolsWritable && toolPermissions.edited);
   // What a partial save's PATCH cleared and this page hasn't written back (TASK-887): the connector names a shared key
   // or client secret the vault no longer holds, so Save still has it to do.
   const remainder =
@@ -524,7 +513,7 @@ function RemoteMcpEditor({
   /** A write landed: leave, to where the page was opened from. Asks only if something changed while it was out. */
   function landed(sent: Edits) {
     const strip = (e: Edits): Edits => ({ ...e, draft: { ...withoutTyped(e.draft), clientSecretRef: '' } });
-    if (sameEdits(strip(editsRef.current), strip(sent))) guard.release();
+    if (sameDraft(strip(editsRef.current), strip(sent))) guard.release();
     leaveThen(() => exit.done(doneTo));
   }
 

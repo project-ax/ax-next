@@ -117,6 +117,7 @@ import {
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { EditorPage, useEditorExit } from '@/components/editor/EditorPage';
 import { leaveThen, useLeaveGuard } from '@/lib/leave-guard';
+import { sameDraft } from '@/lib/same-draft';
 import { RequestLeftOutNotice } from './RequestLeftOutNotice';
 import type { ConnectorFormProps } from './ConnectorEditorPage';
 import { discoverOAuthHosts } from '@/lib/connectors-oauth';
@@ -603,21 +604,6 @@ function ServicesSection({
 const CLIENT_SECRET_AFTER_SAVE_FAILED_MESSAGE =
   'We saved the connector, but couldn’t save the client secret. Try saving again.';
 
-/** The value with every object's keys in order, so two forms built by different spreads compare equal. */
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === 'object') {
-    const record = value as Record<string, unknown>;
-    return Object.fromEntries(Object.keys(record).sort().map((key) => [key, canonical(record[key])]));
-  }
-  return value;
-}
-
-/** Whether two forms show (and would save) the same thing. */
-function sameForm(a: ConnectorFormState, b: ConnectorFormState): boolean {
-  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
-}
-
 /**
  * Per-row client_secret values (keyed by row index). LOCAL state only — never on a
  * CredentialSlotRow, so never in capabilitiesFromForm, the connector record, the
@@ -692,7 +678,7 @@ function GeneralConnectorEditor({ isNew, connector, prefill, doneTo }: Connector
     ? currentDiscovery.hosts : [];
 
   // Leaving with edits (a typed client secret is one), or while a save is in flight, asks first.
-  const dirty = !sameForm(form, baseline) || anyTyped(oauthClientSecrets);
+  const dirty = !sameDraft(form, baseline) || anyTyped(oauthClientSecrets);
   const guard = useLeaveGuard(dirty || busy);
 
   useEffect(() => {
@@ -850,7 +836,7 @@ function GeneralConnectorEditor({ isNew, connector, prefill, doneTo }: Connector
       } else {
         // A save that half-landed left only the client secret unsaved: when the form is still what that PATCH sent,
         // the connector already holds it, so only the secret is written.
-        if (savedCapabilities === null || !sameForm(saving, baseline)) {
+        if (savedCapabilities === null || !sameDraft(saving, baseline)) {
           const saved = await patchConnector(editing.id, body, base);
           setSavedCapabilities(saved.capabilities);
           // The server holds this form now: Discard returns here, and the unsaved secret keeps the bar up.
@@ -878,7 +864,7 @@ function GeneralConnectorEditor({ isNew, connector, prefill, doneTo }: Connector
       }
       // Landed: what was sent is what's saved. The guard goes off only if that is still what the page holds; anything
       // typed while the save was out keeps it on, so leaving asks rather than dropping it.
-      if (sameForm(formRef.current, saving) && secretsRef.current === savingSecrets) guard.release();
+      if (sameDraft(formRef.current, saving) && secretsRef.current === savingSecrets) guard.release();
       setBaseline(saving);
       leaveThen(() => exit.done(doneTo));
     } catch (err) {
