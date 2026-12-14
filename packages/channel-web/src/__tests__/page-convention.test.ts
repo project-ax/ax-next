@@ -51,7 +51,6 @@ const RAW_HEADER = /<header[\s>]/g;
 const ALLOWED: Record<string, Array<[string, string]>> = {
   'components/workspace/AgentView.tsx': [
     ['max-w-sm', 'the loading pane\'s centred placeholder measure, not the page width'],
-    ['max-w-[calc(100vw-24px)]', 'the panel drawer\'s width below lg (a Sheet), not the page width'],
   ],
 };
 

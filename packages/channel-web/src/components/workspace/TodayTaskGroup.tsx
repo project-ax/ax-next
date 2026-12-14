@@ -40,7 +40,7 @@
  * (TASK-930: a miss never hides a pending ask). It opens TASK-931's reply box
  * in place, focused. The box stays mounted while it is closed, so a half-typed
  * reply and its retry id survive a collapse; `hidden` is what closes it,
- * because Radix keeps a force-mounted panel open. For ordinary replies,
+ * because the box is never unmounted. For ordinary replies,
  * `canStart` is false: a `TaskRow` carries only whether its owner may mark it done (`canMarkDone`,
  * TASK-956), not whether a reply can start a check-in, so the box never
  * promises a check-in Today can't vouch for, and the server's answer says
@@ -55,13 +55,8 @@
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight } from 'lucide-react';
-import { Button as AxButton, Inline, List, Notice, StatusMark, Text } from '@project-ax/ui';
+import { Button as AxButton, Inline, List, Notice, Stack, StatusMark, Text } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible';
 import { returnFocusToConsentRegion } from '@/lib/consent-focus';
 import { registerNoticeTone } from '@/lib/read-register';
 import { routeLinkProps } from '@/lib/route-link';
@@ -165,6 +160,8 @@ export function TodayTaskGroup({
   const claimedRow = group.reason === 'done-claimed' ? group.row : null;
   const claimed = claimedRow !== null;
   const whyId = useId();
+  // The Reply / Not yet button controls this form (`aria-controls`), whichever mode it is in.
+  const replyFormId = useId();
   const mayMarkDone = claimedRow?.canMarkDone === true;
   // Mark done is only offered on a claim, but the hook runs for every block:
   // its press is simply never reachable otherwise.
@@ -270,14 +267,7 @@ export function TodayTaskGroup({
             {heldAsk}
           </p>
         )}
-        <Collapsible
-          open={open}
-          onOpenChange={(next) => {
-            if (next) setBoxMode(claimed ? 'not-yet' : 'reply');
-            setOpen(next);
-          }}
-          className="flex min-w-0 flex-col gap-2 pl-5 pt-1.5"
-        >
+        <Stack gap="sm">
           {/* Mark done's controls and its failure: where `useMarkDone` puts focus back. */}
           <div ref={markDone.controlsRef} className="flex min-w-0 flex-col gap-2">
             {claimed && markDone.confirming ? (
@@ -306,11 +296,20 @@ export function TodayTaskGroup({
                   </AxButton>
                 )}
                 {boxRow !== null && (
-                  <CollapsibleTrigger asChild>
-                    <Button ref={replyTriggerRef} variant="outline" size="sm">
-                      {claimed ? 'Not yet' : 'Reply'}
-                    </Button>
-                  </CollapsibleTrigger>
+                  <AxButton
+                    ref={replyTriggerRef}
+                    intent="secondary"
+                    size="sm"
+                    aria-expanded={open}
+                    aria-controls={replyFormId}
+                    onClick={() => {
+                      const next = !open;
+                      if (next) setBoxMode(claimed ? 'not-yet' : 'reply');
+                      setOpen(next);
+                    }}
+                  >
+                    {claimed ? 'Not yet' : 'Reply'}
+                  </AxButton>
                 )}
                 {/* First in its row, a ghost button lines its text up with the lines above. */}
                 <Button
@@ -341,38 +340,37 @@ export function TodayTaskGroup({
             )}
           </div>
           {boxRow !== null && (
-            // Ordinary replies collapse with their receipt. A special form hides
-            // itself, keeping its single sent status outside the hidden form.
-            // No display utility here: it would beat Tailwind's `[hidden]` rule.
-            <CollapsibleContent forceMount hidden={boxMode === 'reply' && !open}>
-              <TaskReplyBox
-                // A new mode is a new question: its own draft and request id.
-                key={boxMode}
-                agentId={group.agentId}
-                routineId={group.routineId}
-                agentName={group.agentName}
-                enabled={boxRow.enabled}
-                canStart={boxMode === 'not-yet' && boxRow.canMarkDone}
-                mode={boxMode}
-                formHidden={boxMode === 'not-yet' && !open}
-                completedCheckIn={observedCheckIn}
-                onSent={(checkIn) => {
-                  if (boxMode === 'not-yet') {
-                    const at = document.activeElement;
-                    const form = replyRef.current?.closest('form');
-                    setOpen(false);
-                    if (at === null || at === document.body || form?.contains(at)) {
-                      replyTriggerRef.current?.focus();
-                    }
+            // The box stays mounted while closed, so a half-typed reply and its retry id survive a
+            // collapse; `formHidden` closes it. An ordinary reply's receipt hides with its form; a
+            // special form keeps its single sent status outside the hidden form.
+            <TaskReplyBox
+              // A new mode is a new question: its own draft and request id.
+              key={boxMode}
+              id={replyFormId}
+              agentId={group.agentId}
+              routineId={group.routineId}
+              agentName={group.agentName}
+              enabled={boxRow.enabled}
+              canStart={boxMode === 'not-yet' && boxRow.canMarkDone}
+              mode={boxMode}
+              formHidden={!open}
+              completedCheckIn={observedCheckIn}
+              onSent={(checkIn) => {
+                if (boxMode === 'not-yet') {
+                  const at = document.activeElement;
+                  const form = replyRef.current?.closest('form');
+                  setOpen(false);
+                  if (at === null || at === document.body || form?.contains(at)) {
+                    replyTriggerRef.current?.focus();
                   }
-                  if (checkIn === 'started' || checkIn === 'replayed' || checkIn === 'queued') onCheckInStarted();
-                  onReplied();
-                }}
-                inputRef={replyRef}
-              />
-            </CollapsibleContent>
+                }
+                if (checkIn === 'started' || checkIn === 'replayed' || checkIn === 'queued') onCheckInStarted();
+                onReplied();
+              }}
+              inputRef={replyRef}
+            />
           )}
-        </Collapsible>
+        </Stack>
       </div>
       {group.decisions.length > 0 && (
         // Indented so each approval's mark sits under the task's name.

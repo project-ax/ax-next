@@ -255,9 +255,10 @@ describe('the task editor (carried over from TaskDialog)', () => {
     showNew();
     await screen.findByLabelText('What should Agent 0 do?');
     fireEvent.click(screen.getByRole('button', { name: 'Agent: Agent 0' }));
-    // The picker's own popover (the nearest dialog): a shadcn element, so its classes are the cap.
+    // The picker's own popover (the nearest dialog, named in our words): the package Popover's classes are the cap.
     const popover = (await screen.findByRole('radiogroup', { name: 'Agent' })).closest('[role="dialog"]');
-    expect(popover).toHaveClass('max-h-80', 'overflow-y-auto');
+    expect(popover).toBe(screen.getByRole('dialog', { name: 'Agent' }));
+    expect(popover).toHaveClass('ax-max-h-popover', 'ax-overflow-y-auto');
     expect(popover).toContainElement(screen.getByRole('button', { name: 'Done' }));
   });
 

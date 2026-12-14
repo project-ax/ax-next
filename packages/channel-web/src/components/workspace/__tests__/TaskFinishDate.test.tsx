@@ -222,6 +222,25 @@ describe('TaskFinishDate — setting and removing', () => {
     expect(setMock).toHaveBeenCalledTimes(1);
   });
 
+  it('stays open while it sends: Escape and a click outside leave the field where it is', async () => {
+    let resolve!: (v: { finishBy: TaskFinishBy | null }) => void;
+    setMock.mockReturnValueOnce(new Promise((res) => (resolve = res)));
+    renderField(null);
+    fireEvent.click(button('Add a finish date'));
+    pick('2026-11-14');
+    fireEvent.click(button('Save'));
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    const elsewhere = button('Elsewhere');
+    fireEvent.pointerDown(elsewhere);
+    elsewhere.focus();
+    fireEvent.focusIn(elsewhere);
+    // The dialog is named in our words, never the task's.
+    expect(screen.getByRole('dialog', { name: 'Finish date' })).toContainElement(field());
+    await act(async () => resolve({ finishBy: FB }));
+    await waitFor(() => expect(screen.queryByLabelText('Finish by')).toBeNull());
+    expect(setMock).toHaveBeenCalledTimes(1);
+  });
+
   it.each<[string, string]>([
     ['a day that has gone', '2026-11-04'],
     ['nothing at all', ''],
@@ -232,6 +251,22 @@ describe('TaskFinishDate — setting and removing', () => {
     fireEvent.click(button('Save'));
     expect(screen.getByText('Pick today or a later date.')).toBeTruthy();
     expect(field().getAttribute('aria-invalid')).toBe('true');
+    expect(setMock).not.toHaveBeenCalled();
+  });
+
+  // S6b-4 C1 (and T2-m1). Escape reaches this component only through the Popover: in a browser the Popover
+  // closes from its document listener, and React commits that before any handler inside the dialog runs. So
+  // the key goes to the dialog's own surface here (where focus sits after a click on its text), where no
+  // handler of the form's could see it: focus must still go back to the chip.
+  it('Escape from the dialog’s own surface closes the field and hands focus back', () => {
+    renderField(FB);
+    fireEvent.click(button('Change finish date'));
+    pick('2026-11-20');
+    const dialog = screen.getByRole('dialog', { name: 'Finish date' });
+    act(() => dialog.focus());
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.queryByLabelText('Finish by')).toBeNull();
+    expect(document.activeElement).toBe(button('Change finish date'));
     expect(setMock).not.toHaveBeenCalled();
   });
 
@@ -309,6 +344,22 @@ describe('TaskFinishDate — when the host says no', () => {
     expect(screen.getByText(line)).toBeTruthy();
     expect(button('Change finish date').disabled).toBe(true);
     // A disabled button can't take focus, so the message does.
+    expect(document.activeElement).toBe(screen.getByText(line).closest('[role="alert"]'));
+  });
+
+  it.each<[number, string]>([
+    [404, NOT_FOUND],
+    [401, HTTP_SESSION_ENDED],
+  ])('puts focus on the %i refusal when Escape on the dialog’s own surface closes the field (C1)', async (status, line) => {
+    setMock.mockRejectedValueOnce(new WorkspaceApiError('/p', status));
+    renderField(FB);
+    fireEvent.click(button('Change finish date'));
+    fireEvent.click(button('Save'));
+    await screen.findByText(line);
+    const dialog = screen.getByRole('dialog', { name: 'Finish date' });
+    act(() => dialog.focus());
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.queryByLabelText('Finish by')).toBeNull();
     expect(document.activeElement).toBe(screen.getByText(line).closest('[role="alert"]'));
   });
 

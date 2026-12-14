@@ -231,3 +231,27 @@ export const WideAside: Story = {
     </BareShell>
   ),
 };
+
+// The same panel below the caller's breakpoint: a sheet at the right edge over the page, with Close at its top-right.
+export const AsideSheet: Story = {
+  name: 'Aside sheet',
+  tags: ['phone'],
+  render: () => (
+    <AppShell navLabel="Navigation" sidebar={null} compact>
+      <WorkspacePage
+        title="Quill"
+        density="compact"
+        body="fill"
+        actions={<IconButton label="Memory" icon={Brain} onClick={() => {}} />}
+        aside={{
+          label: 'Memory',
+          presentation: 'sheet',
+          onClose: () => {},
+          content: <Panel title="Memory">Revenue is reported against the plan, not last year.</Panel>,
+        }}
+      >
+        <Turns />
+      </WorkspacePage>
+    </AppShell>
+  ),
+};

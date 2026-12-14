@@ -1,14 +1,14 @@
 /**
  * `IconButton` sits under Radix triggers (`asChild`) all over channel-web, so it must forward their
  * ref, handlers and aria attributes. A trigger that is off with a reason (`aria-disabled`, still
- * focusable) must not open a popover on click.
+ * focusable) must not open its menu. (The Popover cases moved to the package's popover.test.tsx with
+ * the anchored Popover, S6b-4.)
  */
 import { createRef } from 'react';
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { Info, MoreHorizontal } from 'lucide-react';
+import { MoreHorizontal } from 'lucide-react';
 import { IconButton, Menu, MenuItem } from '@project-ax/ui';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 describe('IconButton as a Menu trigger', () => {
   it('opens the menu from the keyboard, and takes the trigger’s ref and aria attributes', async () => {
@@ -42,32 +42,5 @@ describe('IconButton as a Menu trigger', () => {
     fireEvent.keyDown(trigger, { key: 'ArrowDown' });
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
     expect(screen.queryByRole('menu')).toBeNull();
-  });
-});
-
-describe('IconButton under a PopoverTrigger', () => {
-  const popover = (props: { disabled?: boolean; disabledReason?: string }) => (
-    <Popover>
-      <PopoverTrigger asChild>
-        <IconButton icon={Info} label="About this" {...props} />
-      </PopoverTrigger>
-      <PopoverContent>Some help.</PopoverContent>
-    </Popover>
-  );
-
-  it('opens on click', async () => {
-    render(popover({}));
-    const trigger = screen.getByRole('button', { name: 'About this' });
-    fireEvent.click(trigger);
-    expect(await screen.findByText('Some help.')).toBeInTheDocument();
-    expect(trigger).toHaveAttribute('aria-expanded', 'true');
-  });
-
-  it('refuses to open while it is off with a reason, and says why', () => {
-    render(popover({ disabled: true, disabledReason: 'Not yet.' }));
-    const trigger = screen.getByRole('button', { name: 'About this' });
-    fireEvent.click(trigger);
-    expect(screen.queryByText('Some help.')).toBeNull();
-    expect(trigger).toHaveAccessibleDescription('Not yet.');
   });
 });

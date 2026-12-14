@@ -56,6 +56,9 @@ describe('props', () => {
     const h2: P<typeof Heading> = { style: {} };
     // @ts-expect-error as is not a prop
     const h3: P<typeof Heading> = { as: 'h1' };
+    const bAria: P<typeof Button> = { children: 'x', 'aria-expanded': undefined, 'aria-controls': undefined };
+    expectTypeOf<P<typeof Button>['aria-expanded']>().toEqualTypeOf<boolean | undefined>();
+    void bAria;
     // @ts-expect-error className is not a prop
     const b1: P<typeof Button> = { children: 'x', className: 'x' };
     // @ts-expect-error style is not a prop
@@ -383,6 +386,8 @@ describe('shell props', () => {
     const wp3: P<typeof WorkspacePage> = { title: 'x', body: 'auto', children: 'b' };
     // @ts-expect-error aside needs a label: it names the landmark
     const wp4: P<typeof WorkspacePage> = { title: 'x', aside: { content: 'x' }, children: 'b' };
+    // @ts-expect-error a sheet aside needs onClose: Escape, a click outside and Close report through it
+    const wp5: P<typeof WorkspacePage> = { title: 'x', aside: { label: 'Memory', presentation: 'sheet', content: 'x' }, children: 'b' };
     // @ts-expect-error density is a WorkspacePage prop only
     const lpd: P<typeof ListPage> = { title: 'x', density: 'compact', children: 'b' };
     const dpOk: P<typeof DetailPage> = { title: 'x', back: { label: 'Tasks', href: '/t' }, status: createElement('b'), children: 'b' };
@@ -392,8 +397,11 @@ describe('shell props', () => {
       { title: 'Today', body: undefined, top: undefined, footer: undefined, children: 'b' },
       { title: 'Quill', density: 'compact', aside: { label: 'Files', size: 'wide', content: 'x' }, children: 'b' },
       { title: 'Quill', density: undefined, aside: undefined, children: 'b' },
+      { title: 'Quill', aside: { label: 'Files', presentation: 'column', content: 'x' }, children: 'b' },
+      { title: 'Quill', aside: { label: 'Memory', presentation: 'sheet', onClose: () => {}, content: 'x' }, children: 'b' },
+      { title: 'Quill', aside: { label: 'Artifacts', size: 'wide', presentation: 'sheet', onClose: () => {}, ownClose: true, content: 'x' }, children: 'b' },
     ];
-    void [dp1, wp1, wp2, wp3, wp4, lpd, dpOk, wpOk];
+    void [dp1, wp1, wp2, wp3, wp4, wp5, lpd, dpOk, wpOk];
   });
 
   it('Menu parts take no className, style or as; an item takes icon or leading, and a string label', () => {
@@ -1331,6 +1339,27 @@ describe('field props', () => {
     const p9: P = { ...base, 'data-x': '' };
     const pOk: P[] = [base, { ...base, 'aria-label': 'x' }, { summary: 'What Linear says it does', children: ['a', 'b'] }];
     void [p1, p2, p3, p4, p5, p6, p7, p8, p9, pOk];
+  });
+  it('Popover\'s anchored form takes a trigger, open, onOpenChange and a label, and never mixes with the summary form', () => {
+    type P = Parameters<typeof Popover>[0];
+    const trigger = createElement(Button, null, 'Change finish date');
+    const anchored = { trigger, open: false, onOpenChange: (_open: boolean) => {}, label: 'Finish date', children: 'x' };
+    // @ts-expect-error one form or the other: a summary and a trigger never mix
+    const a1: P = { ...anchored, summary: 'x' };
+    // @ts-expect-error the anchored form is named by its label, not an aria-label
+    const a2: P = { ...anchored, 'aria-label': 'x' };
+    // @ts-expect-error the label is required: it names the dialog
+    const a3: P = { trigger, open: false, onOpenChange: () => {}, children: 'x' };
+    // @ts-expect-error the caller owns open: onOpenChange is required
+    const a4: P = { trigger, open: false, label: 'Finish date', children: 'x' };
+    // @ts-expect-error no styling knobs
+    const a5: P = { ...anchored, className: 'x' };
+    const aOk: P[] = [
+      anchored,
+      { ...anchored, initialFocus: createRef<HTMLInputElement>(), returnFocus: false, locked: true },
+      { ...anchored, initialFocus: undefined, returnFocus: undefined, locked: undefined },
+    ];
+    void [a1, a2, a3, a4, a5, aOk];
   });
 });
 

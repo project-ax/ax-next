@@ -10,8 +10,9 @@ export interface WorkspacePageProps extends PageHeaderProps {
   top?: ReactNode | undefined;
   /** Below the body, in the `wide` column; never scrolls. Today's composer. */
   footer?: ReactNode | undefined;
-  /** A side column beside the whole frame (header to footer). The caller leaves it out where it shows the panel some
-   *  other way (a sheet below `lg`). */
+  /** A side panel. A column beside the whole frame (header to footer) by default; with `presentation: 'sheet'`, a
+   *  modal sheet at the right edge that reports Escape, a click outside and Close to `onClose`. The caller picks the
+   *  presentation by its own breakpoint (the agent view: a sheet below `lg`). */
   aside?: WorkspaceAside | undefined;
   /** `compact`: a one-line header bar (the agent view). No description and no `back` (neither is rendered); the
    *  title truncates on one line with its full text in `title`. */

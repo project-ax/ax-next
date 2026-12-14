@@ -142,6 +142,7 @@ export function TaskReplyBox({
   inputRef,
   formHidden = false,
   compact = false,
+  id,
 }: {
   agentId: string;
   routineId: string;
@@ -162,6 +163,8 @@ export function TaskReplyBox({
   formHidden?: boolean;
   /** The task page's one-line box (see COMPACT above). */
   compact?: boolean;
+  /** The id of the box's form, for a button that controls it (`aria-controls`). */
+  id?: string | undefined;
 }) {
   const ids = useId();
   const helperId = `${ids}-helper`;
@@ -270,7 +273,7 @@ export function TaskReplyBox({
   const form = compact ? (
     // Nothing in this form submits: the Composer's Send is a plain button that calls send(), as its Enter does. The
     // Form stays for `formHidden`, as the full box's does.
-    <Form hidden={formHidden} onSubmit={() => void send()}>
+    <Form id={id} hidden={formHidden} onSubmit={() => void send()}>
       {/* The paused line is on screen, so it is the box's description; otherwise the helper is read but hidden.
           A reply the rule refuses is the box's own problem; a send that failed isn't the text's fault. */}
       <Composer
@@ -299,7 +302,7 @@ export function TaskReplyBox({
       {mode === 'reply' && receipt}
     </Form>
   ) : (
-    <Form hidden={formHidden} onSubmit={() => void send()}>
+    <Form id={id} hidden={formHidden} onSubmit={() => void send()}>
       {/* A reply the rule refuses is the box's own problem; a send that failed isn't the text's fault, so it
           is said as the box's error without marking it invalid. */}
       <TextArea

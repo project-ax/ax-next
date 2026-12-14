@@ -26,6 +26,17 @@ describe('Button', () => {
     expect(b.getAttribute('type')).toBe('button');
   });
 
+  it('forwards aria-expanded and aria-controls to the button', () => {
+    render(
+      <Button aria-expanded={false} aria-controls="x">
+        Reply
+      </Button>,
+    );
+    const b = screen.getByRole('button', { name: 'Reply' });
+    expect(b.getAttribute('aria-expanded')).toBe('false');
+    expect(b.getAttribute('aria-controls')).toBe('x');
+  });
+
   it('aria-label names a row of look-alike buttons while the visible label stays', () => {
     render(<Button aria-label="Decline Quill Bot">Decline</Button>);
     const b = screen.getByRole('button', { name: 'Decline Quill Bot' });

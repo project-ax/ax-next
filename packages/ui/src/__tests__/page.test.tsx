@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppShell, DetailPage, ListPage, NavItem, NavSection, Section, SettingsPage, StatusBadge, WorkspacePage } from '../index.js';
@@ -573,6 +573,87 @@ describe('WorkspacePage aside and compact header', () => {
     rerender(page(false));
     expect(screen.getByRole('textbox', { name: 'Message' })).toBe(msg);
     expect(msg.value).toBe('half a sentence');
+  });
+
+  describe('sheet aside', () => {
+    const sheet = (onClose: () => void, extra: { ownClose?: boolean } = {}) =>
+      ({ label: 'Memory', presentation: 'sheet', onClose, content: <p>what I learned</p>, ...extra }) as const;
+    const page = (aside?: ReturnType<typeof sheet>) => (
+      <WorkspacePage title="Quill" body="fill" actions={<button type="button">Memory</button>} aside={aside}>
+        <input aria-label="Message" />
+      </WorkspacePage>
+    );
+
+    it('is a dialog named "Memory panel", with Close', () => {
+      const onClose = vi.fn();
+      render(page(sheet(onClose)));
+      const dialog = screen.getByRole('dialog', { name: 'Memory panel' });
+      expect(dialog.textContent).toContain('what I learned');
+      // No description: the name says what it is.
+      expect(dialog.hasAttribute('aria-describedby')).toBe(false);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('Escape calls onClose and focus returns to the opener', async () => {
+      const onClose = vi.fn();
+      const { rerender } = render(page());
+      const opener = screen.getByRole('button', { name: 'Memory' });
+      act(() => opener.focus());
+      rerender(page(sheet(onClose)));
+      const dialog = screen.getByRole('dialog', { name: 'Memory panel' });
+      await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+      fireEvent.keyDown(dialog, { key: 'Escape' });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      rerender(page());
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+    });
+
+    it('focus starts on the first control in the content; with none, on the sheet, never on Close', async () => {
+      const { rerender } = render(page({ ...sheet(() => {}), content: <button type="button">Forget</button> }));
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Forget' })));
+      rerender(page());
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      rerender(page(sheet(() => {})));
+      const dialog = screen.getByRole('dialog', { name: 'Memory panel' });
+      await waitFor(() => expect(document.activeElement).toBe(dialog));
+    });
+
+    it('ownClose hides Close', () => {
+      render(page(sheet(() => {}, { ownClose: true })));
+      const dialog = screen.getByRole('dialog', { name: 'Memory panel' });
+      expect(within(dialog).queryByRole('button', { name: 'Close' })).toBeNull();
+    });
+
+    it('renders no complementary landmark', () => {
+      render(page(sheet(() => {})));
+      expect(screen.getByRole('dialog', { name: 'Memory panel' })).toBeTruthy();
+      // `hidden: true`: the modal sheet hides the page from the a11y tree, so without it this would pass vacuously.
+      expect(screen.queryByRole('complementary', { hidden: true })).toBeNull();
+    });
+
+    it('keeps the column mounted when the sheet comes and goes', () => {
+      const { rerender } = render(page());
+      const msg = screen.getByRole('textbox', { name: 'Message' }) as HTMLInputElement;
+      fireEvent.change(msg, { target: { value: 'half a sentence' } });
+      rerender(page(sheet(() => {})));
+      rerender(page());
+      expect(screen.getByRole('textbox', { name: 'Message' })).toBe(msg);
+      expect(msg.value).toBe('half a sentence');
+    });
+  });
+
+  it('a column aside is unchanged: a complementary landmark, no dialog, no Close', () => {
+    render(
+      <WorkspacePage title="Quill" body="fill" aside={{ label: 'Files', presentation: 'column', content: <p>files</p> }}>
+        x
+      </WorkspacePage>,
+    );
+    const aside = screen.getByRole('complementary', { name: 'Files' });
+    expect(aside.textContent).toBe('files');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
   });
 
   it('a compact header keeps a long title on one line with its full text', () => {

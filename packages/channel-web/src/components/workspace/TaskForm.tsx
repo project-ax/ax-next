@@ -22,7 +22,7 @@
  * or a save is in flight or unconfirmed, leaving asks first (the leave guard).
  */
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
-import { CalendarDays, ChevronDown, Clock, Plug, type LucideIcon } from 'lucide-react';
+import { CalendarDays, Clock, Plug, type LucideIcon } from 'lucide-react';
 import {
   durationToSeconds,
   isTaskKind,
@@ -40,6 +40,7 @@ import {
   Grid,
   Inline,
   Notice,
+  Popover,
   RadioGroup,
   SaveBar,
   Select,
@@ -49,12 +50,9 @@ import {
   TextArea,
   TextField,
 } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { describeCron } from '@/lib/cron-describe';
 import { useLeaveGuard } from '@/lib/leave-guard';
 import { browserTimeZone } from '@/lib/task-finish-by';
-import { cn } from '@/lib/utils';
 import { ActiveHoursDaySelector } from '@/components/routines/ActiveHoursDaySelector';
 import { WebhookAddressFields } from '@/components/routines/WebhookAddressFields';
 import { SAVE_CANCELS_WAITING, useRoutineDraft } from '@/components/routines/use-routine-draft';
@@ -95,36 +93,37 @@ const KIND_SWITCH = 'Switching kinds starts this task over. Its steps, latest up
 const KIND_SWITCH_CANCELS_WAITING = ' Any app updates still waiting to run will be cancelled.';
 type Chip = 'agent' | 'schedule' | 'hours' | 'updates';
 
-/** A pill that opens a small popover. Its name carries its current value. */
-function SettingChip({ icon: Icon, leading, label, name, open, onOpenChange, invalid, describedBy, disabled, buttonRef, scroll, children }: {
+// Our words for each chip's popover: they name the dialog, and never carry an agent's name or any other value.
+const CHIP_LABEL: Record<Chip, string> = { agent: 'Agent', schedule: 'Schedule', hours: 'Hours', updates: 'Updates' };
+
+/** A button that opens a small popover. Its name carries its current value; a problem with it is its description. */
+function SettingChip({ kind, icon, leading, label, name, open, onOpenChange, describedBy, disabled, buttonRef, children }: {
+  kind: Chip;
   icon?: LucideIcon;
   leading?: ReactNode;
   label: string;
   name: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  invalid?: boolean;
   describedBy?: string | undefined;
   disabled?: boolean;
   buttonRef?: Ref<HTMLButtonElement>;
-  /** A popover whose content can run long (one radio per agent): capped, and it scrolls. */
-  scroll?: boolean;
   children: ReactNode;
 }) {
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild>
-        <Button ref={buttonRef} type="button" variant="outline" size="sm" disabled={disabled}
-          aria-label={name} aria-describedby={describedBy}
-          className={cn('h-8 rounded-full px-3 text-[13px] font-normal', invalid && 'border-destructive')}>
-          {leading ?? (Icon && <Icon aria-hidden="true" data-icon="inline-start" />)}
+    <Popover
+      label={CHIP_LABEL[kind]}
+      open={open}
+      onOpenChange={onOpenChange}
+      trigger={
+        <AxButton intent="secondary" size="sm" icon={icon} aria-label={name} aria-describedby={describedBy}
+          disabled={disabled === true} {...(buttonRef ? { ref: buttonRef } : {})}>
+          {leading}
           {label}
-          <ChevronDown aria-hidden="true" data-icon="inline-end" className="text-muted-foreground" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className={cn('flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-4', scroll && 'max-h-80 overflow-y-auto')}>
-        {children}
-      </PopoverContent>
+        </AxButton>
+      }
+    >
+      <Stack>{children}</Stack>
     </Popover>
   );
 }
@@ -341,20 +340,22 @@ export function TaskForm({
       <Stack gap="sm">
         <Inline gap="sm" wrap>
           {mode === 'create' && agentChoices !== undefined && agentChoices.agents.length > 1 && chosenAgent && (
-            <SettingChip leading={<Avatar name={chosenAgent.agentName} size="xs" />}
+            <SettingChip kind="agent" leading={<Avatar name={chosenAgent.agentName} size="xs" />}
               label={chosenAgent.agentName} name={`Agent: ${chosenAgent.agentName}`}
-              open={chip === 'agent'} onOpenChange={openChip('agent')} disabled={disabled} scroll>
+              open={chip === 'agent'} onOpenChange={openChip('agent')} disabled={disabled}>
               {/* Arrow keys check as they move, so a change alone never closes the picker; Enter does. */}
               <RadioGroup label="Agent" hideLabel value={agentChoices.selected} disabled={disabled}
                 onChange={agentChoices.onSelect}
                 onKeyDown={event => { if (event.key === 'Enter') setChip(null); }}
                 options={agentChoices.agents.map(agent => ({ value: agent.agentId, label: agent.agentName }))} />
-              <Button type="button" variant="ghost" size="sm" className="self-end" onClick={() => setChip(null)}>Done</Button>
+              <Inline justify="end">
+                <AxButton intent="quiet" size="sm" onClick={() => setChip(null)}>Done</AxButton>
+              </Inline>
             </SettingChip>
           )}
-          <SettingChip icon={Clock} label={scheduleLabel} name={`How often: ${scheduleLabel}`}
+          <SettingChip kind="schedule" icon={Clock} label={scheduleLabel} name={`How often: ${scheduleLabel}`}
             open={chip === 'schedule'} onOpenChange={openChip('schedule')}
-            invalid={invalid('schedule')} describedBy={describedBy('schedule')} buttonRef={register('schedule')}>
+            describedBy={describedBy('schedule')} buttonRef={register('schedule')}>
             {form.kind === 'repeat' && (
               <Switch label="On a schedule" checked={form.schedule !== null} disabled={disabled} onChange={toggleSchedule} />
             )}
@@ -377,9 +378,9 @@ export function TaskForm({
             {task && <Text role="caption">The schedule stays on as a safety check, even when apps send updates.</Text>}
             {popoverError('schedule')}
           </SettingChip>
-          <SettingChip icon={CalendarDays} label={hoursLabel} name={`Active hours: ${hoursLabel}`}
+          <SettingChip kind="hours" icon={CalendarDays} label={hoursLabel} name={`Active hours: ${hoursLabel}`}
             open={chip === 'hours'} onOpenChange={openChip('hours')}
-            invalid={invalid('hours')} describedBy={describedBy('hours')} buttonRef={register('hours')}>
+            describedBy={describedBy('hours')} buttonRef={register('hours')}>
             <Switch label="Only at certain hours" checked={form.activeHours !== null} disabled={disabled || form.schedule === null}
               description={[
                 form.schedule === null ? 'Turn on a schedule first.' : null,
@@ -407,10 +408,10 @@ export function TaskForm({
             </>}
             {popoverError('hours')}
           </SettingChip>
-          <SettingChip icon={Plug} label={updatesOn ? 'App updates on' : 'App updates'}
+          <SettingChip kind="updates" icon={Plug} label={updatesOn ? 'App updates on' : 'App updates'}
             name={`App updates: ${updatesOn ? `On${task ? `, react within ${respondLabel}` : ''}` : 'Off'}`}
             open={chip === 'updates'} onOpenChange={openChip('updates')}
-            invalid={invalid('updates')} describedBy={describedBy('updates')} buttonRef={register('updates')}>
+            describedBy={describedBy('updates')} buttonRef={register('updates')}>
             <Switch label="When another app sends an update" checked={updatesOn} disabled={disabled} onChange={toggleWebhook}
               description={dropsWaiting ? 'Saving with this off cancels any updates still waiting to run.' : undefined} />
             {form.webhook !== null && task && (

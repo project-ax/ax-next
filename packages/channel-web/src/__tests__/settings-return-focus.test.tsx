@@ -13,9 +13,10 @@
  * shaped these tests. The card asked for #599's `consent-focus.ts` pattern —
  * capture the opener node, restore it on close "while the node is still
  * mounted". There is no such moment on this surface. The opener is destroyed
- * by the pane swap the instant Settings opens, and `use-opener-restore.ts`,
- * the repo's existing node-capture restore for Dialog/Sheet, deliberately
- * BAILS on exactly this case (`if (!opener || !opener.isConnected) return`)
+ * by the pane swap the instant Settings opens, and the package's `restoreOpener`
+ * (`packages/ui/src/internal/opener.ts`), the node-capture restore for
+ * dialogs and the sheet, deliberately
+ * BAILS on exactly this case (`if (lost && opener?.isConnected) opener.focus()`)
  * because focusing a detached node is a silent no-op that lands on `<body>`
  * again. So the restore has to be by IDENTITY — find the opener's successor in
  * the newly-mounted tree — and that is what `settings-return-focus.ts` does.

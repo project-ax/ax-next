@@ -144,7 +144,7 @@ channel-web edits things eight different ways. A census on main `67dc085bb` (202
      appears only once you type would hide the way forward on a blank form. On an edit page "Try again" becomes
      "Save" (the bar's words are fixed), and `SaveBar` gains a `warning` text that Save is described by.
    - Their shadcn `Collapsible`s move onto `Disclosure`.
-4. **S6b-4, after S7b-5 ships the package `Popover`.**
+4. **S6b-4, after S7b-5 ships the package `Popover`. Built.**
    - TaskForm's and TaskFinishDate's popovers move onto it.
    - Lint bans the shadcn `dialog`, `sheet`, `popover` and `collapsible` modules in channel-web. If S7b-5 has
      not merged by then, S6b-4 waits for it.

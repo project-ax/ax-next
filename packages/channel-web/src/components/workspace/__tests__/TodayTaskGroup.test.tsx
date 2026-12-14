@@ -171,6 +171,19 @@ describe('TodayTaskGroup (TASK-933)', () => {
     expect(screen.getByRole('textbox', { name: BOX })).toHaveValue('Draft it');
   });
 
+  it('Reply is a button that controls the reply form', () => {
+    renderGroup(group([asking()]));
+    const reply = screen.getByRole('button', { name: 'Reply' });
+    expect(reply).toHaveAttribute('aria-expanded', 'false');
+    const controlled = document.getElementById(reply.getAttribute('aria-controls') ?? '');
+    expect(controlled).not.toBeNull();
+    fireEvent.click(reply);
+    expect(reply).toHaveAttribute('aria-expanded', 'true');
+    expect(document.getElementById(reply.getAttribute('aria-controls') ?? '')).toBe(controlled);
+    expect(controlled).toBeVisible();
+    expect(screen.getByRole('textbox', { name: BOX })).toBeVisible();
+  });
+
   it('Reply opens the box in place, focused, and a sent reply tells Today to look again', async () => {
     sendMock.mockResolvedValue({ checkIn: 'started' });
     const { onReplied } = renderGroup(group([asking()]));
@@ -515,6 +528,17 @@ describe('a task that thinks it’s done (TASK-950)', () => {
     expect(completeMock).toHaveBeenCalledTimes(1);
   });
 
+  it('Not yet controls the same box in not-yet mode', () => {
+    renderGroup(group([claimed()]));
+    const notYet = screen.getByRole('button', { name: 'Not yet' });
+    expect(notYet).toHaveAttribute('aria-expanded', 'false');
+    expect(document.getElementById(notYet.getAttribute('aria-controls') ?? '')).not.toBeNull();
+    fireEvent.click(notYet);
+    expect(notYet).toHaveAttribute('aria-expanded', 'true');
+    expect(document.getElementById(notYet.getAttribute('aria-controls') ?? '')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: NOT_YET })).toBeVisible();
+  });
+
   it('Not yet opens the box, and its Send reopens the task and tells Today to look again', async () => {
     reopenMock.mockResolvedValue({ checkIn: 'started' });
     const { onReplied } = renderGroup(group([claimed()]));
@@ -604,6 +628,26 @@ describe('a task that thinks it’s done (TASK-950)', () => {
     expect(status).toBeVisible();
     expect(status).toHaveTextContent(line);
     expect(screen.getAllByRole('status').filter((node) => node.textContent === line)).toEqual([status]);
+    expect(status.closest('[hidden], [aria-hidden="true"]')).toBeNull();
+  });
+
+  // S6b-4 T1-m2 (plan Review Focus 4): Not yet isn't a disclosure. Collapsed, the form it controls is hidden, but the
+  // sent check-in's status sits outside that form: visible, and still the live region that announced it.
+  it('collapsed after a sent Not yet, the form is hidden and its status stays outside it, visible and announced', async () => {
+    reopenMock.mockResolvedValue({ checkIn: 'started' });
+    renderGroup(group([claimed()]));
+    const notYet = screen.getByRole('button', { name: 'Not yet' });
+    fireEvent.click(notYet);
+    fireEvent.change(screen.getByRole('textbox', { name: NOT_YET }), { target: { value: 'Two are still open' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    const status = screen.getByRole('status');
+    await waitFor(() => expect(status).toHaveTextContent('Sent. Caveman is checking in now.'));
+    expect(notYet).toHaveAttribute('aria-expanded', 'false');
+    const form = document.getElementById(notYet.getAttribute('aria-controls') ?? '');
+    expect(form).not.toBeNull();
+    expect(form).not.toBeVisible();
+    expect(form?.contains(status)).toBe(false);
+    expect(status).toBeVisible();
     expect(status.closest('[hidden], [aria-hidden="true"]')).toBeNull();
   });
 

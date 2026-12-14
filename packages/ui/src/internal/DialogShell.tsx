@@ -8,6 +8,8 @@ import { Notice } from '../components/Notice.js';
 import { Text } from '../components/Text.js';
 import { cx } from './cx.js';
 import { FIELDSET } from './FieldsetFrame.js';
+import { FOCUSABLE } from './focusable.js';
+import { captureOpener, restoreOpener } from './opener.js';
 import { useTabStopWhileScrolling } from './scroll-stop.js';
 
 /** What a failed request shows: a string is a danger Notice (role alert); `{ tone: 'info' }` is a quiet one (role status). */
@@ -226,11 +228,6 @@ const REGION =
   'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
 const BODY = 'ax-flex ax-min-w-none ax-flex-col ax-gap-md';
 
-const FOCUSABLE =
-  'input:not([type="hidden"]):not(:disabled):not([tabindex="-1"]), select:not(:disabled):not([tabindex="-1"]), ' +
-  'textarea:not(:disabled):not([tabindex="-1"]), button:not(:disabled):not([tabindex="-1"]), ' +
-  '[href]:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
-
 // While it overflows it is a Tab stop (useTabStopWhileScrolling), so a keyboard can scroll it. Its own component, so
 // the hook's ref and observers attach when the dialog content mounts, not when the (closed) dialog does.
 function ScrollRegion({ children }: { children: ReactNode }) {
@@ -301,7 +298,7 @@ export function DialogShell({
 
   const onOpenAutoFocus = (e: Event) => {
     // Still the pre-open element: FocusScope fires this before moving focus into the dialog.
-    parts.opener.current = parts.trigger.current ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    parts.opener.current = parts.trigger.current ?? captureOpener();
     const target =
       initialFocus === 'body' ? (parts.body.current?.querySelector<HTMLElement>(FOCUSABLE) ?? null) : initialFocus.current;
     if (target) {
@@ -315,10 +312,7 @@ export function DialogShell({
     e.preventDefault();
     const opener = parts.opener.current;
     parts.opener.current = null;
-    const active = document.activeElement;
-    const content = parts.content.current;
-    const lost = !active || active === document.body || !active.isConnected || Boolean(content?.contains(active));
-    if (lost && opener?.isConnected) opener.focus();
+    restoreOpener(opener, parts.content.current);
     if (parts.closing.current) {
       parts.closing.current = false;
       onClosed?.();

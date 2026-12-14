@@ -673,7 +673,7 @@ describe('task form save refusals', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     const chip = await screen.findByRole('button', { name: /^App updates: On/ });
     await waitFor(() => expect(chip).toHaveAccessibleDescription(words));
-    expect(chip).toHaveClass('border-destructive');
+    // The chip's problem is its description, above (S6b-4 dropped the red border, a look only).
     expect(screen.queryByText(/response time/)).not.toBeInTheDocument();
   });
   // The refusal says "Try again in a moment", so the retry is the expected next press. While it
@@ -688,11 +688,13 @@ describe('task form save refusals', () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     const chip = await screen.findByRole('button', { name: /^App updates: On/ });
-    await waitFor(() => expect(chip).toHaveClass('border-destructive'));
+    await waitFor(() => expect(chip).toHaveAccessibleDescription(/old signing secret/));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(routineApi.update).toHaveBeenCalledTimes(2));
     expect(screen.queryByText(/response time/)).not.toBeInTheDocument();
-    expect(chip).not.toHaveClass('border-destructive');
+    // The chip is no longer marked: it says nothing (S6b-4 dropped the red border, a look only).
+    expect(chip).not.toHaveAttribute('aria-describedby');
+    expect(chip).toHaveAccessibleDescription('');
   });
 
   it('says a failure that wasn’t the host’s answer plainly, without its text', async () => {

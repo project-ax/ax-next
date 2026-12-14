@@ -1,10 +1,17 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { Info } from 'lucide-react';
+import { CalendarDays, CalendarPlus, Info } from 'lucide-react';
+import { useState } from 'react';
+import { Inline } from '../layout/Inline.js';
 import { Stack } from '../layout/Stack.js';
+import { Button } from './Button.js';
+import { Form } from './Form.js';
+import { IconButton } from './IconButton.js';
 import { InsetBlock } from './InsetBlock.js';
 import { Popover } from './Popover.js';
+import { RadioGroup } from './RadioGroup.js';
 import { StatusBadge } from './StatusBadge.js';
 import { Text } from './Text.js';
+import { TextField } from './TextField.js';
 
 const meta = {
   title: 'Components/Popover',
@@ -117,3 +124,93 @@ export const LongToken: Story = {
   ),
   play: openIt,
 };
+
+// The anchored form: the caller draws the trigger and owns `open`. Each story keeps `open` in state, as a caller does.
+
+// A setting's small form under a secondary Button (TaskFinishDate's field). The label names the dialog in our words.
+function FinishDate() {
+  const [open, setOpen] = useState(false);
+  const [date, setDate] = useState('2026-11-14');
+  return (
+    <Popover
+      trigger={
+        <Button intent="secondary" size="sm" icon={CalendarDays}>
+          Nov 14
+        </Button>
+      }
+      open={open}
+      onOpenChange={setOpen}
+      label="Finish date"
+    >
+      <Form noValidate onSubmit={() => setOpen(false)}>
+        <TextField label="Finish by" type="date" value={date} onChange={setDate} description="Juniper will tell you if the steps left won’t fit." />
+        <Inline gap="md" wrap>
+          <Button type="submit">Save</Button>
+          <Button intent="quiet" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+        </Inline>
+      </Form>
+    </Popover>
+  );
+}
+
+export const Anchored: Story = { tags: ['opens'], render: () => <FinishDate />, play: openIt };
+
+// One radio per agent (TaskForm's agent chip): a long list scrolls inside the popover's height cap, and never pushes
+// past the viewport.
+const AGENTS = Array.from({ length: 30 }, (_, i) => ({ value: `a${i}`, label: `Agent ${i + 1}` }));
+
+function AgentPicker() {
+  const [open, setOpen] = useState(false);
+  const [agent, setAgent] = useState('a0');
+  return (
+    <Popover
+      trigger={
+        <Button intent="secondary" size="sm">
+          {AGENTS.find((a) => a.value === agent)?.label ?? 'Agent'}
+        </Button>
+      }
+      open={open}
+      onOpenChange={setOpen}
+      label="Agent"
+    >
+      <Stack>
+        <RadioGroup label="Agent" hideLabel value={agent} onChange={setAgent} options={AGENTS} />
+        <Inline justify="end">
+          <Button intent="quiet" size="sm" onClick={() => setOpen(false)}>
+            Done
+          </Button>
+        </Inline>
+      </Stack>
+    </Popover>
+  );
+}
+
+export const AnchoredLongList: Story = { tags: ['opens'], render: () => <AgentPicker />, play: openIt };
+
+// An icon-only trigger (TaskFinishDate's "Add a finish date").
+function AddFinishDate() {
+  const [open, setOpen] = useState(false);
+  const [date, setDate] = useState('');
+  return (
+    <Popover
+      trigger={<IconButton icon={CalendarPlus} label="Add a finish date" intent="quiet" size="sm" />}
+      open={open}
+      onOpenChange={setOpen}
+      label="Finish date"
+    >
+      <Form noValidate onSubmit={() => setOpen(false)}>
+        <TextField label="Finish by" type="date" value={date} onChange={setDate} />
+        <Inline gap="md" wrap>
+          <Button type="submit">Save</Button>
+          <Button intent="quiet" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+        </Inline>
+      </Form>
+    </Popover>
+  );
+}
+
+export const AnchoredIconTrigger: Story = { tags: ['opens'], render: () => <AddFinishDate />, play: openIt };

@@ -13,15 +13,15 @@
  * mechanism rather than a reuse. Both of the restores already in the tree
  * capture a NODE and focus it again later:
  *
- *   - `components/ui/use-opener-restore.ts` records `document.activeElement` at
- *     `onOpenAutoFocus` and restores it at `onCloseAutoFocus`, for Dialog and
- *     Sheet.
+ *   - the package's `captureOpener` and `restoreOpener`
+ *     (`packages/ui/src/internal/opener.ts`) record `document.activeElement` at
+ *     open and restore it on close, for DialogShell and the sheet aside.
  *   - `lib/consent-focus.ts` (#599 / TASK-427) focuses a node inside, or an
  *     ancestor region of, a consent card that is about to be replaced.
  *
  * Both depend on the target still being in the document when the restore runs,
- * and `use-opener-restore` is explicit about what happens when it is not:
- * `if (!opener || !opener.isConnected) return`. It bails, because focusing a
+ * and `restoreOpener` is explicit about what happens when it is not:
+ * `if (lost && opener?.isConnected) opener.focus()`. It bails, because focusing a
  * detached node is a silent no-op that lands on `<body>` anyway — the very
  * failure it was written to fix. On a pane swap the opener is ALWAYS detached:
  * it was destroyed the moment Settings opened. There is no "while the node is
