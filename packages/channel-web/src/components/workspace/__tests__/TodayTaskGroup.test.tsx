@@ -171,6 +171,19 @@ describe('TodayTaskGroup (TASK-933)', () => {
     expect(screen.getByRole('textbox', { name: BOX })).toHaveValue('Draft it');
   });
 
+  it('Reply is a button that controls the reply form', () => {
+    renderGroup(group([asking()]));
+    const reply = screen.getByRole('button', { name: 'Reply' });
+    expect(reply).toHaveAttribute('aria-expanded', 'false');
+    const controlled = document.getElementById(reply.getAttribute('aria-controls') ?? '');
+    expect(controlled).not.toBeNull();
+    fireEvent.click(reply);
+    expect(reply).toHaveAttribute('aria-expanded', 'true');
+    expect(document.getElementById(reply.getAttribute('aria-controls') ?? '')).toBe(controlled);
+    expect(controlled).toBeVisible();
+    expect(screen.getByRole('textbox', { name: BOX })).toBeVisible();
+  });
+
   it('Reply opens the box in place, focused, and a sent reply tells Today to look again', async () => {
     sendMock.mockResolvedValue({ checkIn: 'started' });
     const { onReplied } = renderGroup(group([asking()]));
@@ -513,6 +526,17 @@ describe('a task that thinks it’s done (TASK-950)', () => {
     fireEvent.click(anyway);
     await waitFor(() => expect(onReplied).toHaveBeenCalledTimes(1));
     expect(completeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('Not yet controls the same box in not-yet mode', () => {
+    renderGroup(group([claimed()]));
+    const notYet = screen.getByRole('button', { name: 'Not yet' });
+    expect(notYet).toHaveAttribute('aria-expanded', 'false');
+    expect(document.getElementById(notYet.getAttribute('aria-controls') ?? '')).not.toBeNull();
+    fireEvent.click(notYet);
+    expect(notYet).toHaveAttribute('aria-expanded', 'true');
+    expect(document.getElementById(notYet.getAttribute('aria-controls') ?? '')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: NOT_YET })).toBeVisible();
   });
 
   it('Not yet opens the box, and its Send reopens the task and tells Today to look again', async () => {

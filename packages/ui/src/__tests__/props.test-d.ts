@@ -56,6 +56,9 @@ describe('props', () => {
     const h2: P<typeof Heading> = { style: {} };
     // @ts-expect-error as is not a prop
     const h3: P<typeof Heading> = { as: 'h1' };
+    const bAria: P<typeof Button> = { children: 'x', 'aria-expanded': undefined, 'aria-controls': undefined };
+    expectTypeOf<P<typeof Button>['aria-expanded']>().toEqualTypeOf<boolean | undefined>();
+    void bAria;
     // @ts-expect-error className is not a prop
     const b1: P<typeof Button> = { children: 'x', className: 'x' };
     // @ts-expect-error style is not a prop
