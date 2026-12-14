@@ -1,8 +1,11 @@
 import * as RadixPopover from '@radix-ui/react-popover';
-import { useId, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { useId, useRef, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { cx } from '../internal/cx.js';
 
 export type PopoverProps = SummaryPopoverProps | AnchoredPopoverProps;
+
+/** Why the anchored form closed: Escape, or a click or focus outside it. */
+export type PopoverCloseReason = 'escape' | 'outside';
 
 export interface SummaryPopoverProps {
   /**
@@ -29,7 +32,12 @@ export interface AnchoredPopoverProps {
    */
   trigger: ReactElement;
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  /**
+   * `reason` says why it closed: `'escape'`, or `'outside'` (a click or focus outside). It is undefined when it opens,
+   * and when its trigger closes it. A caller that moves focus itself (`returnFocus={false}`) keys off it: Escape hands
+   * focus back, a click outside leaves it where the click put it.
+   */
+  onOpenChange: (open: boolean, reason?: PopoverCloseReason) => void;
   /** Our words only; names the dialog. Never a task title, a name or third-party text. */
   label: string;
   /** Focus on open; default: Radix's (the first focusable inside). */
@@ -74,9 +82,11 @@ const CONTENT =
 // by maxWidth.popover so it fits a 320px screen.
 const ANCHORED = cx(CONTENT, 'ax-w-narrow');
 
-
 /**
- * A quiet button that opens a small dialog beside it: a detail behind words in a sentence, a badge or an icon.
+ * A small dialog beside its trigger, in one of two forms.
+ *
+ * The summary form (`summary`): a quiet button that opens a small dialog beside it, a detail behind words in a sentence,
+ * a badge or an icon. It opens and closes itself.
  *
  * - The summary is phrasing content (`Text inline`, a `StatusBadge`, an icon beside `Text inline visuallyHidden`
  *   words). It is drawn as given, a text node for text, and nothing is built from it: no title, no label, no other
@@ -92,6 +102,21 @@ const ANCHORED = cx(CONTENT, 'ax-w-narrow');
  * - Its children are rendered only while open. On the server it renders its closed trigger only.
  * - Non-modal and with no scroll lock, as the shadcn popover it replaces, and with no animation. Radix gives the
  *   trigger `aria-haspopup="dialog"`, `aria-expanded` and `aria-controls` (the dialog's id).
+ *
+ * The anchored form (`trigger`): a small form under a control the caller draws (a package `Button` or `IconButton`),
+ * whose `open` the caller owns. A setting chip's picker, a date field.
+ *
+ * - `label` names the dialog. It is our words only (`'Finish date'`, `'Agent'`), never a task title, a name or any other
+ *   person's or third party's text.
+ * - Focus moves into the dialog on open: to `initialFocus` when given, else to the first focusable inside.
+ * - Escape, or a click or focus outside, asks to close: `onOpenChange(false, 'escape' | 'outside')`. Escape anywhere
+ *   while it is open counts, from the dialog's own surface too. Its trigger closes it with no reason.
+ * - `returnFocus` (default true): Escape returns focus to the trigger; a click outside leaves focus where the click put
+ *   it. With `returnFocus={false}` the package moves no focus on close, and the caller moves it, keyed off the reason.
+ * - `locked` (a save in flight): Escape and a click outside do nothing, and `onOpenChange` isn't called.
+ * - A trigger that is aria-disabled (IconButton's `disabledReason`) stays focusable and described, and never opens.
+ * - Non-modal, with no scroll lock and no animation, aligned to the trigger's start edge. Its content is the summary
+ *   form's, at the narrow width, capped to fit a 320px screen.
  */
 export function Popover(props: PopoverProps): ReactElement {
   return props.trigger !== undefined ? <AnchoredPopover {...props} /> : <SummaryPopover {...props} />;
@@ -113,20 +138,10 @@ function SummaryPopover({ summary, 'aria-label': ariaLabel, children }: SummaryP
   );
 }
 
-/**
- * The anchored form: a small dialog under a control the caller draws (a package Button or IconButton), whose `open` the
- * caller owns. A setting chip's picker, a date field.
- *
- * - `label` names the dialog. It is our words only (`'Finish date'`, `'Agent'`), never a task title, a name or any other
- *   person's or third party's text.
- * - Focus moves into the dialog on open: to `initialFocus` when given, else to the first focusable inside. Escape or a
- *   click outside asks to close (`onOpenChange(false)`). Escape returns focus to the trigger, unless `returnFocus` is
- *   false, when the caller moves it; a click outside leaves focus where the click put it.
- * - `locked` (a save in flight): Escape and a click outside do nothing, so the dialog stays until the save answers.
- * - A trigger that is aria-disabled (IconButton's `disabledReason`) stays focusable and described, and never opens.
- * - Non-modal, with no scroll lock and no animation, aligned to the trigger's start edge. Its content is the summary
- *   form's, at a fixed width.
- */
+// The anchored form (see Popover). Radix closes through onOpenChange(false) synchronously, right after it has called
+// onEscapeKeyDown or onInteractOutside, so the reason those note is the one that close carries. The note is dropped once
+// the event is over: an outside pointerdown on the trigger is noted, then Radix refuses it, and the trigger's own click
+// closes with no reason.
 function AnchoredPopover({
   trigger,
   open,
@@ -137,11 +152,22 @@ function AnchoredPopover({
   locked = false,
   children,
 }: AnchoredPopoverProps): ReactElement {
+  const reason = useRef<PopoverCloseReason | undefined>(undefined);
+  const note = (why: PopoverCloseReason) => {
+    reason.current = why;
+    queueMicrotask(() => {
+      reason.current = undefined;
+    });
+  };
+  const handleOpenChange = (next: boolean) => {
+    const why = reason.current;
+    reason.current = undefined;
+    if (next) onOpenChange(true);
+    else onOpenChange(false, why);
+  };
   return (
-    <RadixPopover.Root open={open} onOpenChange={onOpenChange}>
-      <RadixPopover.Trigger asChild>
-        {trigger}
-      </RadixPopover.Trigger>
+    <RadixPopover.Root open={open} onOpenChange={handleOpenChange}>
+      <RadixPopover.Trigger asChild>{trigger}</RadixPopover.Trigger>
       <RadixPopover.Portal>
         <RadixPopover.Content
           align="start"
@@ -158,9 +184,11 @@ function AnchoredPopover({
           }}
           onEscapeKeyDown={(event) => {
             if (locked) event.preventDefault();
+            else note('escape');
           }}
           onInteractOutside={(event) => {
             if (locked) event.preventDefault();
+            else note('outside');
           }}
         >
           {children}

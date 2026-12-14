@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { Info } from 'lucide-react';
 import { createRef, useRef, useState, type ReactElement, type RefObject } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Button, IconButton, Popover, StatusBadge, Text, TextField } from '../index.js';
+import { Button, IconButton, Popover, StatusBadge, Text, TextField, type PopoverCloseReason } from '../index.js';
 
 afterEach(cleanup);
 
@@ -201,7 +201,7 @@ function Anchored({
   content = <Text>Pick one.</Text>,
 }: {
   trigger: ReactElement;
-  onOpenChange?: (open: boolean) => void;
+  onOpenChange?: (open: boolean, reason?: PopoverCloseReason) => void;
   initialFocus?: boolean;
   returnFocus?: boolean;
   locked?: boolean;
@@ -217,8 +217,10 @@ function Anchored({
       <Popover
         trigger={trigger}
         open={open}
-        onOpenChange={(next) => {
-          onOpenChange?.(next);
+        onOpenChange={(next, reason) => {
+          // Each call as it came: one argument on open, two on close.
+          if (next) onOpenChange?.(next);
+          else onOpenChange?.(next, reason);
           setOpen(next);
           if (!next) focusOnClose?.current?.focus();
         }}
@@ -273,7 +275,7 @@ describe('Popover, anchored', () => {
     const dialog = screen.getByRole('dialog', { name: 'Agent' });
     await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
+    expect(onOpenChange.mock.calls).toEqual([[true], [false, 'escape']]);
     expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(button));
   });
@@ -324,16 +326,49 @@ describe('Popover, anchored', () => {
       expect(onOpenChange).not.toHaveBeenCalled();
       expect(screen.getByRole('dialog', { name: 'Agent' })).toBe(dialog);
     } else {
-      expect(onOpenChange.mock.calls).toEqual([[false]]);
+      expect(onOpenChange.mock.calls).toEqual([[false, 'escape']]);
       expect(screen.queryByRole('dialog')).toBeNull();
       // Reopened, an outside pointerdown closes it too.
       fireEvent.click(button);
       onOpenChange.mockClear();
       await afterTimers();
       fireEvent.pointerDown(screen.getByRole('button', { name: 'Elsewhere' }));
-      expect(onOpenChange.mock.calls).toEqual([[false]]);
+      expect(onOpenChange.mock.calls).toEqual([[false, 'outside']]);
       expect(screen.queryByRole('dialog')).toBeNull();
     }
+  });
+
+  // S6b-4 C1: a caller that moves focus itself (returnFocus={false}) learns why it closed from onOpenChange alone. In a
+  // browser Escape closes the popover before any handler inside it runs, so the reason is the only signal it gets.
+  it('anchored: onOpenChange says why it closed: Escape from the dialog surface, focus or a click outside, or the trigger', async () => {
+    const onOpenChange = vi.fn();
+    render(<Anchored trigger={<Button>Change finish date</Button>} onOpenChange={onOpenChange} returnFocus={false} />);
+    const button = screen.getByRole('button', { name: 'Change finish date' });
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+
+    // Escape on the dialog's own surface (focus there after a click on its text), not inside a control.
+    fireEvent.click(button);
+    const dialog = screen.getByRole('dialog', { name: 'Agent' });
+    dialog.focus();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(onOpenChange.mock.calls).toEqual([[true], [false, 'escape']]);
+
+    // Focus moving outside.
+    onOpenChange.mockClear();
+    fireEvent.click(button);
+    // jsdom's focus() fires focusin, as a browser does.
+    act(() => elsewhere.focus());
+    expect(onOpenChange.mock.calls).toEqual([[true], [false, 'outside']]);
+
+    // The trigger closes it with no reason, even after an outside pointerdown on it that Radix refused.
+    onOpenChange.mockClear();
+    fireEvent.click(button);
+    await afterTimers();
+    fireEvent.pointerDown(button);
+    await afterTimers();
+    fireEvent.click(button);
+    expect(onOpenChange.mock.calls).toEqual([[true], [false, undefined]]);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   // Moved from channel-web's icon-button-triggers.test.tsx, where it ran under the shadcn PopoverTrigger.

@@ -1362,6 +1362,23 @@ test('components-popover--long-token: wraps at 390 and stays on screen at 320', 
   expect(await holdsItsText(run)).toBe(true);
 });
 
+// S6b-4 M7: the anchored form with the default returnFocus. Escape from the field inside returns focus to the trigger,
+// in a real browser, where Radix's document listener closes it before anything inside the dialog sees the key.
+test('components-popover--anchored: Escape from inside returns focus to the trigger', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-popover--anchored&viewMode=story');
+  // The play function opens it.
+  const dialog = page.getByRole('dialog', { name: 'Finish date' });
+  await dialog.waitFor();
+  const trigger = page.getByRole('button', { name: 'Nov 14' });
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  const field = page.getByLabel('Finish by');
+  await expect(field).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(trigger).toBeFocused();
+});
+
 // S6b-4 Review Focus 5: the anchored form holding one radio per agent (TaskForm's agent chip). On a short screen it
 // scrolls inside its height cap, never past the viewport, and Done at its end is reached by scrolling the dialog, not the
 // page. At 320px it still fits across.
