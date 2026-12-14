@@ -782,14 +782,18 @@ describe('field props', () => {
     const fa5: P<typeof FormActions> = { ...actions, children: 'x' };
     // @ts-expect-error intent is primary or danger only
     const fa6: P<typeof FormActions> = { ...actions, intent: 'secondary' };
+    // @ts-expect-error cancelLabel is text, not an element: the button's name is its text node
+    const fa7: P<typeof FormActions> = { ...actions, cancelLabel: { label: 'x' } };
     const faOk: P<typeof FormActions>[] = [
       actions,
       { ...actions, busy: true, disabled: true, onCancel: () => {}, form: 'f' },
+      { ...actions, onCancel: () => {}, cancelLabel: 'Skip for now' },
+      { ...actions, cancelLabel: undefined },
       { ...actions, intent: 'danger' },
       { ...actions, intent: 'primary' },
       { ...actions, intent: undefined },
     ];
-    void [fm1, fm2, fm3, fm4, fm5, fmOk, fa1, fa2, fa3, fa4, fa5, fa6, faOk];
+    void [fm1, fm2, fm3, fm4, fm5, fmOk, fa1, fa2, fa3, fa4, fa5, fa6, fa7, faOk];
   });
 
   it('SaveBar takes dirty and onDiscard, an optional onSave, busy and disabled; its words and look are fixed', () => {

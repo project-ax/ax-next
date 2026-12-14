@@ -125,6 +125,29 @@ describe('FormActions', () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it('renders cancelLabel', () => {
+    const onSubmit = vi.fn();
+    const onCancel = vi.fn();
+    render(
+      <Form onSubmit={onSubmit}>
+        <FormActions submitLabel="Save" cancelLabel="Skip for now" onCancel={onCancel} />
+      </Form>,
+    );
+    // The quiet button says what it does, as a text node, in Cancel's place; it still never submits.
+    expect((screen.getAllByRole('button') as HTMLButtonElement[]).map((b) => b.textContent)).toEqual(['Skip for now', 'Save']);
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(button('Skip for now').type).toBe('button');
+    expect(button('Skip for now').getAttribute('aria-label')).toBeNull();
+    fireEvent.click(button('Skip for now'));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('cancelLabel without onCancel draws nothing more', () => {
+    render(<FormActions submitLabel="Save" cancelLabel="Skip for now" />);
+    expect((screen.getAllByRole('button') as HTMLButtonElement[]).map((b) => b.textContent)).toEqual(['Save']);
+  });
+
   it('without onCancel there is only the submit button', () => {
     render(<FormActions submitLabel="Create agent" />);
     expect((screen.getAllByRole('button') as HTMLButtonElement[]).map((b) => b.textContent)).toEqual(['Create agent']);

@@ -38,6 +38,11 @@ export interface ToolPermissionsState {
    *  person hasn't picked a choice for them. Save writes these too, so the
    *  section marks them "Suggested" until then (TASK-764). */
   suggested: ReadonlySet<string>;
+  /** The person has picked a verdict, on a row this load shows, other than the one it showed: their own unsaved edit.
+   *  Pending suggestions are not (they are `changes` all the same). */
+  edited: boolean;
+  /** Drops the person's edits: every row shows its saved default or its suggestion again. */
+  resetEdits: () => void;
 }
 
 export function useToolPermissions(
@@ -76,12 +81,14 @@ export function useToolPermissions(
   }, [connectorId, base, request]);
 
   const data = load.kind === 'ready' ? load.data : null;
+  // What each row shows without the person's edits: its saved default, else its suggestion.
+  const shown = useMemo(() => new Map(data ? initialVerdicts(data) : []), [data]);
   const verdicts = useMemo(() => {
-    const out = new Map(data ? initialVerdicts(data) : []);
+    const out = new Map(shown);
     // An edit only applies to a row the current load still shows.
     for (const [k, v] of edits) if (out.has(k)) out.set(k, v);
     return out;
-  }, [data, edits]);
+  }, [shown, edits]);
   const changes = useMemo(
     () => (data ? changedRows(savedVerdicts(data), verdicts) : []),
     [data, verdicts],
@@ -95,12 +102,17 @@ export function useToolPermissions(
         .filter((k) => !saved.has(k) && !edits.has(k)),
     );
   }, [data, edits]);
+  const edited = useMemo(() => {
+    for (const [k, v] of edits) if (shown.has(k) && shown.get(k) !== v) return true;
+    return false;
+  }, [shown, edits]);
   const setVerdict = useCallback((toolKey: string, verdict: ToolVerdict) => {
     setEdits((current) => new Map(current).set(toolKey, verdict));
   }, []);
   const reload = useCallback((refresh = false) => {
     setRequest((r) => ({ n: r.n + 1, refresh }));
   }, []);
+  const resetEdits = useCallback(() => setEdits(new Map()), []);
 
-  return { load, verdicts, setVerdict, reload, changes, suggested };
+  return { load, verdicts, setVerdict, reload, changes, suggested, edited, resetEdits };
 }

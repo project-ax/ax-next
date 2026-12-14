@@ -1,14 +1,17 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Trash2 } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import {
   AsyncState,
-  Button as AxButton,
+  Button,
+  Disclosure,
   Fieldset,
   Form,
+  FormActions,
   Grid,
   Inline,
   Notice,
   RadioGroup,
+  SaveBar,
   Stack,
   Text,
   TextArea,
@@ -30,7 +33,6 @@ import {
   CONNECTOR_ID_TAKEN_REQUEST_MESSAGE,
   type Connector,
   type ConnectorPrefill,
-  type ConnectorSummary,
 } from '@/lib/connectors';
 import { HTTP_FAILED, isConfirmedRefusal, userFacingMessage } from '@/lib/http';
 import { connectorIdFromName, pointsSomewhereNew } from '@/lib/connector-form';
@@ -61,121 +63,138 @@ import {
   serverHost,
   type RemoteMcpDraft,
 } from '@/lib/remote-mcp-form';
-import { cn } from '@/lib/utils';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible';
-import { Separator } from '@/components/ui/separator';
+import { leaveThen, useLeaveGuard } from '@/lib/leave-guard';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
+import { EditorPage, useEditorExit } from '@/components/editor/EditorPage';
 import { ConnectorToolPermissions } from './ConnectorToolPermissions';
 import { RequestLeftOutNotice } from './RequestLeftOutNotice';
+import type { ConnectorFormProps } from './ConnectorEditorPage';
 
 /**
- * The form is still a dialog (S6b-3c Task 3 puts it on its page): `ConnectorEditorPage` opens it over the page, and its
- * `onOpenChange(false)` and `onSaved` are the page's Cancel and `done()`.
+ * The remote MCP server form, on its Settings page (S6b-3c; it was a dialog). `ConnectorEditorPage` opens it to add a
+ * connector (blank, or "Set it up" from a request or a listing) and to edit one that has an MCP server, read in full.
+ *
+ * - **A create** ends with Add connector and Cancel. A connector that doesn't sign in with OAuth then stays on this page
+ *   for step two, its tools (TASK-809): Save writes every choice on screen, and "Skip for now" leaves them asking first.
+ *   In step two leaving asks first, since the tool defaults aren't written yet; its own two buttons don't.
+ * - **An edit** saves through a `SaveBar`. It shows when the admin has changed anything, or when the tool list has
+ *   suggestions waiting (Save writes those too, TASK-764). Discard puts back what the server holds, drops every typed
+ *   key, header value and client secret, and the admin's tool choices.
+ * - **Leaving** with the admin's own edits, or mid-save, asks first. Pending suggestions alone don't: leaving then was
+ *   the dialog's Cancel, which never asked. A save that landed leaves without asking.
+ * - **A partial save** (the connector saved, its client secret, key or tool permissions not) stays, with its copy. What
+ *   the server now holds becomes what Discard puts back, and Save tries the rest again.
+ *
+ * Typed keys, header values and secrets live in this component's state only: never the address, history, or the
+ * baseline Discard returns to.
  */
-interface RemoteMcpDialogProps {
-  /** `'new'` adds a connector; a connector edits it (the full one arrives as `connector`). */
-  target: ConnectorSummary | 'new';
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  /** A save landed (the form closes after it). */
-  onSaved: () => void;
-  /** "Set it up" from a request or a listing: a new connector starts from it. Agent- or stranger-written. */
-  prefill?: ConnectorPrefill;
+
+/** The value with every object's keys in order, so two drafts built by different spreads compare equal. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(record).sort().map((key) => [key, canonical(record[key])]));
+  }
+  return value;
 }
 
-function Disclosure({
-  title,
-  summary,
-  open,
-  onOpenChange,
-  children,
-}: {
-  title: string;
-  summary: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  children: ReactNode;
-}) {
+/** What the admin has set on the page: the draft, and the two choices a create adds to it. */
+interface Edits {
+  draft: RemoteMcpDraft;
+  usageNote: string;
+  keyMode: 'personal' | 'workspace';
+}
+
+const sameEdits = (a: Edits, b: Edits): boolean => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+
+/** The draft with nothing typed in it: what the server can hold, since typed values go to the vault, not the connector. */
+const withoutTyped = (draft: RemoteMcpDraft): RemoteMcpDraft => ({
+  ...draft,
+  clientSecret: '',
+  headers: draft.headers.map((h) => ({ ...h, value: '' })),
+});
+
+export function RemoteMcpConnectorForm(props: ConnectorFormProps) {
+  const { isNew, fallback, doneTo } = props;
+  const connector = isNew ? undefined : props.connector;
+  // Slice 2c — "Set it up" on a request or a listing. Only ever for a new one.
+  const prefill = isNew ? props.prefill : undefined;
+  // TASK-809 — the connector step one added, once step two (its tools) is showing.
+  const [created, setCreated] = useState<Connector | null>(null);
+  const description = connector
+    ? 'Update the remote server and how we connect.'
+    : created
+      ? `${created.name} is added. Now choose what agents may do with its tools.`
+      : prefill
+        ? prefill.fromDirectory !== undefined
+          ? 'Filled in from the directory. Check it over before you add it.'
+          : 'Filled in from the request. Check each field before you add it.'
+        : 'Connect AX to a remote MCP server.';
   return (
-    <Collapsible open={open} onOpenChange={onOpenChange}>
-      <Separator />
-      <CollapsibleTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          className="h-12 w-full justify-between gap-2 rounded-none px-0"
-        >
-          <span className="text-left font-medium">{title}</span>
-          <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
-            <span className="truncate font-normal">{summary}</span>
-            <ChevronDown
-              aria-hidden="true"
-              className={cn(
-                'shrink-0 transition-transform motion-reduce:transition-none',
-                open && 'rotate-180',
-              )}
-            />
-          </span>
-        </Button>
-      </CollapsibleTrigger>
-      <CollapsibleContent className="pb-5 pt-1">
-        <Stack>{children}</Stack>
-      </CollapsibleContent>
-    </Collapsible>
+    <EditorPage title={isNew ? 'Add connector' : 'Edit connector'} description={description} fallback={fallback}>
+      <RemoteMcpEditor
+        connector={connector}
+        prefill={prefill}
+        doneTo={doneTo}
+        created={created}
+        onCreated={setCreated}
+      />
+    </EditorPage>
   );
 }
 
-export function RemoteMcpConnectorForm({
+function RemoteMcpEditor({
   connector,
-  open,
-  onOpenChange,
-  onSaved,
-  prefill: prefillProp,
-}: RemoteMcpDialogProps & { connector?: Connector }) {
+  prefill,
+  doneTo,
+  created,
+  onCreated,
+}: {
+  connector: Connector | undefined;
+  prefill: ConnectorPrefill | undefined;
+  doneTo: string | undefined;
+  created: Connector | null;
+  onCreated: (connector: Connector) => void;
+}) {
+  const exit = useEditorExit();
   const id = useId();
   const formRef = useRef<HTMLFormElement>(null);
-  // Slice 2c — "Set it up" on a connector request. Only ever for a new one.
-  const prefill = connector ? undefined : prefillProp;
   const fromDirectory = prefill?.fromDirectory !== undefined;
-  const [draft, setDraft] = useState(() =>
-    prefill
+  // What loaded (or was prefilled, or what a save's PATCH left on the server): Discard puts it back, and the page has
+  // edits when it differs. Nothing typed is ever in it. A page starts from its connector once; another is another page.
+  const [baseline, setBaseline] = useState<Edits>(() => ({
+    draft: prefill
       ? remoteDraftFromProposal(prefill.name, prefill.capabilities)
       : remoteDraft(connector),
-  );
-  // The request's note for the assistant. Agent-written, so it's shown and
-  // editable here rather than saved unseen.
-  const [usageNote, setUsageNote] = useState(prefill?.usageNote ?? '');
+    // The request's note for the assistant. Agent-written, so it's shown and
+    // editable here rather than saved unseen.
+    usageNote: prefill?.usageNote ?? '',
+    // TASK-827 — an admin adding a connector that doesn't sign in with OAuth
+    // picks whose key it uses. Fixed once created (the server refuses a change).
+    // A request's suggestion is only the starting choice; the admin decides.
+    keyMode: prefill?.keyMode ?? 'personal',
+  }));
+  const [draft, setDraft] = useState(baseline.draft);
+  const [usageNote, setUsageNote] = useState(baseline.usageNote);
+  const [keyModeChoice, setKeyModeChoice] = useState(baseline.keyMode);
+  // The two sections open themselves on discovery (TASK-887), so their state is held here.
   const [headersOpen, setHeadersOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  // TASK-827 — an admin adding a connector that doesn't sign in with OAuth
-  // picks whose key it uses. Fixed once created (the server refuses a change).
-  // A request's suggestion is only the starting choice; the admin decides.
-  const [keyModeChoice, setKeyModeChoice] = useState<'personal' | 'workspace'>(
-    prefill?.keyMode ?? 'personal',
-  );
   // Slice 2a: only admins define connectors, and this form opens only from
   // Admin › Connectors, so every read and write is the admin bundle. (The
   // `/settings/connectors` write routes are gone.)
   const base = '/admin/connectors';
   // TASK-809 — a new connector that doesn't sign in with OAuth is added in two
-  // steps in this one dialog: Add creates it, then its tools are listed here
+  // steps on this one page: Add creates it, then its tools are listed here
   // so Save gives every one an admin default. `created` is that new connector.
-  const [created, setCreated] = useState<Connector | null>(null);
-  const toolsStepRef = useRef<HTMLDivElement>(null);
+  // Step two lands focus at the top of its tools, once.
+  const toolsStepRef = useRef<HTMLElement>(null);
+  const toolsStepFocused = useRef(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  // Set the moment a save starts: a second press (or Enter) before `saving` renders sends nothing.
+  const inFlight = useRef(false);
   const [saveError, setSaveError] = useState('');
   const [metadata, setMetadata] = useState<
     { clientId: string; redirectUri: string } | 'loading' | 'unavailable'
@@ -209,8 +228,6 @@ export function RemoteMcpConnectorForm({
     | null
   >(null);
   const fieldId = (name: string) => `${id}-${name}`;
-  // The footer's submit sits outside the form (below the scroll area) and names it.
-  const formId = fieldId('form');
   const update = <K extends keyof typeof draft>(
     key: K,
     value: (typeof draft)[K],
@@ -358,22 +375,25 @@ export function RemoteMcpConnectorForm({
     }));
     if (nextUseKey) setHeadersOpen(true);
   };
+  // With no header to fill in, a failed save's "add the key header" problem is this button's: it takes focus, and the
+  // message describes it.
+  const addHeaderRef = useRef<HTMLButtonElement>(null);
   const addHeaderButton = (
-    <Button
-      type="button"
-      variant="outline"
-      className="self-start"
-      disabled={draft.headers.length >= 4}
-      onClick={addHeader}
-      aria-invalid={draft.headers.length === 0 && Boolean(errors.keyHeader)}
-      aria-describedby={
-        draft.headers.length === 0 && errors.keyHeader
-          ? fieldId('key-header-error')
-          : undefined
-      }
-    >
-      Add header
-    </Button>
+    <Inline>
+      <Button
+        ref={addHeaderRef}
+        size="sm"
+        disabled={draft.headers.length >= 4}
+        onClick={addHeader}
+        aria-describedby={
+          draft.headers.length === 0 && errors.keyHeader
+            ? fieldId('key-header-error')
+            : undefined
+        }
+      >
+        Add header
+      </Button>
+    </Inline>
   );
 
   useEffect(() => {
@@ -453,17 +473,53 @@ export function RemoteMcpConnectorForm({
   // races past rows that are about to appear.
   const toolsLoading = toolPermissions.load.kind === 'loading';
 
+  // What an edit's Save writes to the tool list: nothing for OAuth, or while the list on hand is another address's.
+  const toolsWritable = !toolsForAnotherAddress && signIn !== 'oauth';
+  const toolChanges = toolsWritable ? toolPermissions.changes : [];
+  const edits: Edits = { draft, usageNote, keyMode: keyModeChoice };
+  // The admin's own unsaved edits: the draft (a typed key, header value or client secret included), a create's note
+  // and key choice, and the tool choices they picked.
+  const typed = draft.clientSecret !== '' || draft.headers.some((h) => h.value !== '');
+  const ownEdits =
+    typed || !sameEdits(edits, baseline) || (toolsWritable && toolPermissions.edited);
+  // What a partial save's PATCH cleared and this page hasn't written back (TASK-887): the connector names a shared key
+  // or client secret the vault no longer holds, so Save still has it to do.
+  const remainder =
+    (clearedBySave.keys && keyMode === 'workspace') || (clearedBySave.secret && reenterSecret);
+  // An edit has something to save: the admin's edits, suggestions Save would write (TASK-764), or that remainder.
+  const unsaved = ownEdits || toolChanges.length > 0 || remainder;
+  // Leaving asks with the admin's own edits, while a save is out, and all through step two (the tool defaults aren't
+  // written yet). Suggestions alone don't ask: leaving then was the dialog's Cancel, which never did.
+  const guard = useLeaveGuard(created !== null || ownEdits || saving);
+  // The edits as last rendered, for a save landing later: what was changed while it was out is not what it saved.
+  const editsRef = useRef(edits);
   useEffect(() => {
-    if (created) toolsStepRef.current?.focus();
-  }, [created]);
+    editsRef.current = edits;
+  });
 
-  // The connector already exists once step two is showing, and it has changed
-  // once an edit's PATCH has landed (TASK-887: a secret write after it may
-  // have failed), so then any way out of the dialog refreshes the list (the
-  // parents' onSaved also closes it).
-  function close() {
-    if (created || patched) onSaved();
-    onOpenChange(false);
+  useEffect(() => {
+    // The tools' section draws once their list starts loading, a render after `created` is set.
+    if (!created || toolsStepFocused.current || !toolsStepRef.current) return;
+    toolsStepFocused.current = true;
+    toolsStepRef.current.focus();
+  });
+
+  /** Puts back what the server holds: the draft, typed values dropped, and the admin's tool choices. */
+  function discard() {
+    setDraft(baseline.draft);
+    setUsageNote(baseline.usageNote);
+    setKeyModeChoice(baseline.keyMode);
+    toolPermissions.resetEdits();
+    setEditingClientSecret(false);
+    setErrors({});
+    setSaveError('');
+  }
+
+  /** A write landed: leave, to where the page was opened from. Asks only if something changed while it was out. */
+  function landed(sent: Edits) {
+    const strip = (e: Edits): Edits => ({ ...e, draft: { ...withoutTyped(e.draft), clientSecretRef: '' } });
+    if (sameEdits(strip(editsRef.current), strip(sent))) guard.release();
+    leaveThen(() => exit.done(doneTo));
   }
 
   /** Why a secret write was refused, when the server answered about the key
@@ -492,7 +548,8 @@ export function RemoteMcpConnectorForm({
 
   /** Step two of adding a connector: write its tools' defaults, nothing else. */
   async function saveCreatedTools(createdId: string) {
-    if (saving || toolsLoading) return;
+    if (inFlight.current || toolsLoading) return;
+    inFlight.current = true;
     setSaving(true);
     setSaveError('');
     try {
@@ -500,22 +557,24 @@ export function RemoteMcpConnectorForm({
       // untouched suggestions included. A list that couldn't load has none.
       if (toolPermissions.changes.length)
         await putToolPermissions(createdId, base, toolPermissions.changes);
-      onSaved();
-      onOpenChange(false);
+      // Step two's own button: it leaves without asking.
+      exit.done(doneTo);
     } catch (err) {
       setSaveError(toolPermissionsSaveError(err));
     } finally {
+      inFlight.current = false;
       setSaving(false);
     }
   }
 
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
+  async function submit() {
     if (created) {
       await saveCreatedTools(created.id);
       return;
     }
-    if (saving || blocked) return;
+    if (inFlight.current || blocked) return;
+    // Enter in a field submits even with no bar showing: an edit with nothing to save sends nothing.
+    if (connector && !unsaved) return;
     const nextErrors = remoteErrors(effectiveDraft, keyMode, {
       reenterSavedValues: reenterKeys,
     });
@@ -546,12 +605,15 @@ export function RemoteMcpConnectorForm({
       )
         setHeadersOpen(true);
       requestAnimationFrame(() =>
-        formRef.current
-          ?.querySelector<HTMLElement>('[aria-invalid="true"]')
-          ?.focus(),
+        (
+          formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
+          (nextErrors.keyHeader ? addHeaderRef.current : null)
+        )?.focus(),
       );
       return;
     }
+    const sent = edits;
+    inFlight.current = true;
     setSaving(true);
     setSaveError('');
     // Every secret this editor writes is the workspace's. Nothing is ever
@@ -603,6 +665,10 @@ export function RemoteMcpConnectorForm({
         // Every edit goes this way, not only the ones `retargeted` flags, so
         // the editor's copy of the rule can never cost a typed key.
         setPatched(await patchConnector(connectorId, input, base));
+        // The server holds this connector now, and none of what was typed (that goes to the vault, below): Discard
+        // returns here, and what's still unsaved keeps the bar up.
+        const onServer: Edits = { ...sent, draft: { ...withoutTyped(draft), clientSecretRef } };
+        setBaseline(onServer);
         // Remember what this PATCH cleared, so a retry still asks for it.
         if (reenterKeys || reenterSecret)
           setClearedBySave((current) => ({
@@ -643,6 +709,15 @@ export function RemoteMcpConnectorForm({
         }
         // Every shared value it asked for was typed, so all are written back.
         setClearedBySave((current) => ({ ...current, keys: false }));
+        // And the vault holds each typed shared value now.
+        if (keyMode === 'workspace')
+          setBaseline({
+            ...onServer,
+            draft: {
+              ...onServer.draft,
+              headers: draft.headers.map((h) => ({ ...h, value: '', saved: h.saved || h.value !== '' })),
+            },
+          });
       } else {
         // A new connector writes its secrets first, so it never names one
         // that isn't stored. Nobody has signed in to it yet.
@@ -654,23 +729,20 @@ export function RemoteMcpConnectorForm({
       }
       update('clientSecret', '');
       if (added && signIn !== 'oauth') {
-        // TASK-809 — stay open on the new connector for step two (its tools).
-        setCreated(added);
+        // TASK-809 — stay on the new connector for step two (its tools).
+        onCreated(added);
         return;
       }
-      const toolChanges =
-        toolsForAnotherAddress || signIn === 'oauth' ? [] : toolPermissions.changes;
       if (connector && toolChanges.length) {
         try {
           await putToolPermissions(connectorId, base, toolChanges);
         } catch (err) {
-          // The connector itself is saved; stay open so Save can retry this.
+          // The connector itself is saved; stay so Save can retry this.
           setSaveError(toolPermissionsSaveError(err));
           return;
         }
       }
-      onSaved();
-      onOpenChange(false);
+      landed(sent);
     } catch (err) {
       setSaveError(
         isConnectorSignOutFailure(err)
@@ -690,6 +762,7 @@ export function RemoteMcpConnectorForm({
                   : 'We couldn’t save this connector. Check the settings and try again.',
       );
     } finally {
+      inFlight.current = false;
       setSaving(false);
     }
   }
@@ -738,503 +811,466 @@ export function RemoteMcpConnectorForm({
           ? 'Each agent connects with its own account. AX identifies itself with its published client details, so there’s nothing to set up.'
           : 'Each agent connects with its own account. AX registers itself with this server automatically, so there’s nothing to set up.';
 
+  const headersSummary = draft.headers.length
+    ? `${draft.headers.length} ${draft.headers.length === 1 ? 'header' : 'headers'}`
+    : 'None';
+
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(nextOpen) => {
-        if (saving) return;
-        if (nextOpen) onOpenChange(true);
-        else close();
-      }}
-    >
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[560px] flex-col gap-0 overflow-hidden rounded-xl border-border p-0 transition-none motion-reduce:animate-none [&>button:last-child]:right-6 [&>button:last-child]:top-6 [&>button:last-child]:flex [&>button:last-child]:size-11 [&>button:last-child]:items-center [&>button:last-child]:justify-center [&>button:last-child]:rounded-md sm:[&>button:last-child]:size-10">
-        <DialogHeader className="shrink-0 px-6 pb-6 pt-6 text-left">
-          <DialogTitle className="flex h-10 items-center pr-12 leading-6">
-            {connector ? 'Edit connector' : 'Add connector'}
-          </DialogTitle>
-          <DialogDescription className="leading-5">
-            {connector
-              ? 'Update the remote server and how we connect.'
-              : created
-                ? `${created.name} is added. Now choose what agents may do with its tools.`
-                : prefill
-                  ? fromDirectory
-                    ? 'Filled in from the directory. Check it over before you add it.'
-                    : 'Filled in from the request. Check each field before you add it.'
-                  : 'Connect AX to a remote MCP server.'}
-          </DialogDescription>
-        </DialogHeader>
-        {/* The scroll area holds the form, and the footer sits outside it (its submit names the form), so the area
-            can shrink inside the dialog's height and the footer stays in view. */}
-        <div className="max-h-[660px] min-h-0 overflow-y-auto overscroll-contain px-6">
-          <Form id={formId} ref={formRef} onSubmit={(event) => void submit(event)}>
-            <Fieldset legend="Connector details" hideLegend disabled={saving}>
+    <Form ref={formRef} onSubmit={() => void submit()}>
+      <Fieldset legend="Connector details" hideLegend disabled={saving}>
+        <Stack>
+          {!created && (
+            <>
+              {prefill && <RequestLeftOutNotice items={prefill.leftOut ?? []} />}
               <Stack>
-                {!created && (
-                <>
-                {prefill && <RequestLeftOutNotice items={prefill.leftOut ?? []} />}
-                <Stack>
-                  {textField('name', 'Name', 'e.g. Linear')}
-                  {textField('url', 'Server URL', 'https://example.com/mcp')}
-                  {prefill && (
-                    <TextArea
-                      id={fieldId('usage-note')}
-                      label="How to use it"
-                      rows={3}
-                      value={usageNote}
-                      onChange={setUsageNote}
-                      description={
-                        fromDirectory
-                          ? 'Every assistant that uses this connector reads this note. The listing’s publisher wrote it, so rewrite it in your own words.'
-                          : 'Every assistant that uses this connector reads this note.'
-                      }
-                    />
-                  )}
-                </Stack>
-                {(addressChanged || retargeted) && (
-                  // TASK-790 / TASK-887 — what Save costs (permissions reset,
-                  // everyone signed out). A warning: it is about loss.
-                  <Notice tone="warning">
-                    <Stack gap="sm">
-                      {retargeted && (
-                        // TASK-887 — what Save costs: the server signs everyone
-                        // out inside it.
-                        <p>
-                          Changing where this connector points signs everyone out
-                          of it.{' '}
-                          {signIn === 'oauth'
-                            ? 'Each agent signs in again from its Connectors tab.'
-                            : keyMode === 'personal'
-                              ? 'Each agent adds its key again from its Connectors tab.'
-                              : 'It also clears the shared key, so enter it again below.'}
-                          {reenterSecret &&
-                            ' It also clears the client secret, so enter it again below.'}
-                        </p>
-                      )}
-                      {addressChanged && (
-                        <p>
-                          Changing the address resets this server’s tool permissions.
-                          Every tool goes back to asking first, and choices people made
-                          for their own agents are cleared too. Once it’s saved, you can
-                          choose again.
-                        </p>
-                      )}
-                    </Stack>
-                  </Notice>
-                )}
-                {awaitingDiscovery && (
-                  <AsyncState
-                    status="loading"
-                    skeleton="lines"
-                    loadingLabel="Checking how this server signs in"
+                {textField('name', 'Name', 'e.g. Linear')}
+                {textField('url', 'Server URL', 'https://example.com/mcp')}
+                {prefill && (
+                  <TextArea
+                    id={fieldId('usage-note')}
+                    label="How to use it"
+                    rows={3}
+                    value={usageNote}
+                    onChange={setUsageNote}
+                    description={
+                      fromDirectory
+                        ? 'Every assistant that uses this connector reads this note. The listing’s publisher wrote it, so rewrite it in your own words.'
+                        : 'Every assistant that uses this connector reads this note.'
+                    }
                   />
                 )}
-                {discoveryFailed && (
-                  <Notice
-                    tone="danger"
-                    action={{ label: 'Try again', onClick: () => setRetry((n) => n + 1) }}
-                  >
-                    {usingSavedSignIn
-                      ? 'We couldn’t reach this server to check how it signs in, so we’ll keep its saved settings.'
-                      : 'We couldn’t reach this server to check how it signs in. Check the URL and try again.'}
-                  </Notice>
-                )}
-                {signInKnown && (
-                  <>
-                    <Stack gap="sm">
-                      <Text role="body-strong">
+              </Stack>
+              {(addressChanged || retargeted) && (
+                // TASK-790 / TASK-887 — what Save costs (permissions reset,
+                // everyone signed out). A warning: it is about loss.
+                <Notice tone="warning">
+                  <Stack gap="sm">
+                    {retargeted && (
+                      // TASK-887 — what Save costs: the server signs everyone
+                      // out inside it.
+                      <Text role="meta">
+                        Changing where this connector points signs everyone out
+                        of it.{' '}
                         {signIn === 'oauth'
-                          ? 'Sign-in: OAuth'
-                          : useKey
-                            ? 'Sign-in: API key'
-                            : discovered?.auth === 'other'
+                          ? 'Each agent signs in again from its Connectors tab.'
+                          : keyMode === 'personal'
+                            ? 'Each agent adds its key again from its Connectors tab.'
+                            : 'It also clears the shared key, so enter it again below.'}
+                        {reenterSecret &&
+                          ' It also clears the client secret, so enter it again below.'}
+                      </Text>
+                    )}
+                    {addressChanged && (
+                      <Text role="meta">
+                        Changing the address resets this server’s tool permissions.
+                        Every tool goes back to asking first, and choices people made
+                        for their own agents are cleared too. Once it’s saved, you can
+                        choose again.
+                      </Text>
+                    )}
+                  </Stack>
+                </Notice>
+              )}
+              {awaitingDiscovery && (
+                <AsyncState
+                  status="loading"
+                  skeleton="lines"
+                  loadingLabel="Checking how this server signs in"
+                />
+              )}
+              {discoveryFailed && (
+                <Notice
+                  tone="danger"
+                  action={{ label: 'Try again', onClick: () => setRetry((n) => n + 1) }}
+                >
+                  {usingSavedSignIn
+                    ? 'We couldn’t reach this server to check how it signs in, so we’ll keep its saved settings.'
+                    : 'We couldn’t reach this server to check how it signs in. Check the URL and try again.'}
+                </Notice>
+              )}
+              {signInKnown && (
+                <>
+                  <Stack gap="sm">
+                    <Text role="body-strong">
+                      {signIn === 'oauth'
+                        ? 'Sign-in: OAuth'
+                        : useKey
+                          ? 'Sign-in: API key'
+                          : discovered?.auth === 'other'
                             ? 'Sign-in: request header'
                             : 'Sign-in: none'}
-                      </Text>
-                      {signInDescription && (
-                        <Text role="caption">{signInDescription}</Text>
+                    </Text>
+                    {signInDescription && (
+                      <Text role="caption">{signInDescription}</Text>
+                    )}
+                    {discovered?.auth === 'other' && (
+                      <Notice tone="info">
+                        This server asks for credentials but doesn’t
+                        support OAuth. Add the key it expects as a request
+                        header.
+                      </Notice>
+                    )}
+                    {signIn === 'oauth' && discovered && automaticMethod && (
+                      // The row keeps the button at its natural width, left-aligned.
+                      <Inline>
+                        <Button
+                          intent="quiet"
+                          size="sm"
+                          onClick={() =>
+                            update(
+                              'registration',
+                              registration === 'custom' ? 'auto' : 'custom',
+                            )
+                          }
+                        >
+                          {registration === 'custom'
+                            ? 'Use automatic setup instead'
+                            : 'Use my own OAuth client instead'}
+                        </Button>
+                      </Inline>
+                    )}
+                  </Stack>
+                  {offersOAuth && (
+                    <RadioGroup
+                      label="How people sign in"
+                      hideLabel
+                      value={useKey ? 'key' : 'oauth'}
+                      onChange={chooseSignIn}
+                      options={[
+                        { value: 'oauth', label: 'Each agent signs in (OAuth)' },
+                        { value: 'key', label: 'API key in a request header' },
+                      ]}
+                    />
+                  )}
+                  {signIn === 'oauth' && registration === 'custom' && (
+                    <Stack>
+                      {textField('clientId', 'Client ID')}
+                      {/* A typed secret is never hidden behind "Saved
+                          securely": Save would write it unseen. */}
+                      {draft.clientSecretRef &&
+                      !editingClientSecret &&
+                      !clientSecretMissing &&
+                      !reenterSecret &&
+                      !draft.clientSecret ? (
+                        <Stack gap="xs">
+                          {/* No box to name while the secret is saved: the heading is text. */}
+                          <Text role="body-strong">{clientSecretLabel}</Text>
+                          <Inline wrap>
+                            <Text role="meta" inline>Saved securely</Text>
+                            <Button size="sm" onClick={() => setEditingClientSecret(true)}>
+                              Replace
+                            </Button>
+                            <Button size="sm" intent="quiet" onClick={removeClientSecret}>
+                              Remove
+                            </Button>
+                          </Inline>
+                        </Stack>
+                      ) : (
+                        <TextField
+                          id={fieldId('client-secret')}
+                          label={clientSecretLabel}
+                          type="password"
+                          placeholder={
+                            reenterSecret
+                              ? 'Enter the client secret'
+                              : 'Enter only if the service requires it'
+                          }
+                          autoComplete="new-password"
+                          value={draft.clientSecret}
+                          onChange={(value) => update('clientSecret', value)}
+                          error={errors.clientSecret}
+                          // SIGNINS-7 — the connector names a secret the
+                          // workspace doesn't have, so sign-ins fail
+                          // until it's entered again.
+                          description={
+                            clientSecretMissing &&
+                            draft.clientId.trim() !== '' &&
+                            draft.clientSecretRef !== '' &&
+                            !errors.clientSecret
+                              ? 'The client secret is missing. Enter it again so agents can sign in.'
+                              : undefined
+                          }
+                          // TASK-887 — this save clears the saved secret: type
+                          // it again, or remove it.
+                          {...(reenterSecret
+                            ? { action: { label: 'Remove', icon: Trash2, onClick: removeClientSecret } }
+                            : {})}
+                        />
                       )}
-                      {discovered?.auth === 'other' && (
-                        <Notice tone="info">
-                          This server asks for credentials but doesn’t
-                          support OAuth. Add the key it expects as a request
-                          header.
-                        </Notice>
-                      )}
-                      {signIn === 'oauth' &&
-                        discovered &&
-                        automaticMethod && (
-                          // The wrapper keeps the link at its natural width, left-aligned.
-                          <div>
+                      <Stack gap="sm">
+                        <Text role="body-strong">Redirect URL</Text>
+                        <Inline wrap>
+                          <Text role="meta" wrap="words">
+                            {clientMetadata?.redirectUri ??
+                              'OAuth configuration unavailable'}
+                          </Text>
                           <Button
-                            type="button"
-                            variant="link"
                             size="sm"
-                            className="h-auto p-0"
-                            onClick={() =>
-                              update(
-                                'registration',
-                                registration === 'custom' ? 'auto' : 'custom',
-                              )
-                            }
+                            aria-label="Copy redirect URL"
+                            disabled={!clientMetadata}
+                            onClick={() => {
+                              void navigator.clipboard
+                                .writeText(clientMetadata!.redirectUri)
+                                .then(
+                                  () => setCopied(true),
+                                  () => setCopied(false),
+                                );
+                            }}
                           >
-                            {registration === 'custom'
-                              ? 'Use automatic setup instead'
-                              : 'Use my own OAuth client instead'}
+                            {copied ? 'Copied' : 'Copy'}
                           </Button>
-                          </div>
-                        )}
-                    </Stack>
-                    {offersOAuth && (
-                      <RadioGroup
-                        label="How people sign in"
-                        hideLabel
-                        value={useKey ? 'key' : 'oauth'}
-                        onChange={chooseSignIn}
-                        options={[
-                          { value: 'oauth', label: 'Each agent signs in (OAuth)' },
-                          { value: 'key', label: 'API key in a request header' },
-                        ]}
-                      />
-                    )}
-                    {signIn === 'oauth' && registration === 'custom' && (
-                      <Stack>
-                          {textField('clientId', 'Client ID')}
-                          {/* A typed secret is never hidden behind "Saved
-                              securely": Save would write it unseen. */}
-                          {draft.clientSecretRef &&
-                          !editingClientSecret &&
-                          !clientSecretMissing &&
-                          !reenterSecret &&
-                          !draft.clientSecret ? (
-                            <Stack gap="xs">
-                              {/* No box to name while the secret is saved: the heading is text. */}
-                              <Text role="body-strong">{clientSecretLabel}</Text>
-                              <Inline wrap>
-                                <Text role="meta" inline>Saved securely</Text>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => setEditingClientSecret(true)}
-                                >
-                                  Replace
-                                </Button>
-                                <Button type="button" size="sm" variant="ghost" onClick={removeClientSecret}>
-                                  Remove
-                                </Button>
-                              </Inline>
-                            </Stack>
-                          ) : (
-                            <TextField
-                              id={fieldId('client-secret')}
-                              label={clientSecretLabel}
-                              type="password"
-                              placeholder={
-                                reenterSecret
-                                  ? 'Enter the client secret'
-                                  : 'Enter only if the service requires it'
-                              }
-                              autoComplete="new-password"
-                              value={draft.clientSecret}
-                              onChange={(value) => update('clientSecret', value)}
-                              error={errors.clientSecret}
-                              // SIGNINS-7 — the connector names a secret the
-                              // workspace doesn't have, so sign-ins fail
-                              // until it's entered again.
-                              description={
-                                clientSecretMissing &&
-                                draft.clientId.trim() !== '' &&
-                                draft.clientSecretRef !== '' &&
-                                !errors.clientSecret
-                                  ? 'The client secret is missing. Enter it again so agents can sign in.'
-                                  : undefined
-                              }
-                              // TASK-887 — this save clears the saved secret: type
-                              // it again, or remove it.
-                              {...(reenterSecret
-                                ? { action: { label: 'Remove', icon: Trash2, onClick: removeClientSecret } }
-                                : {})}
-                            />
-                          )}
-                          <Stack gap="sm">
-                            <Text role="body-strong">Redirect URL</Text>
-                            <Inline gap="md">
-                              <p className="min-w-0 flex-1 break-all text-xs leading-4 text-muted-foreground">
-                                {clientMetadata?.redirectUri ??
-                                  'OAuth configuration unavailable'}
-                              </p>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                aria-label="Copy redirect URL"
-                                disabled={!clientMetadata}
-                                onClick={() => {
-                                  void navigator.clipboard
-                                    .writeText(clientMetadata!.redirectUri)
-                                    .then(
-                                      () => setCopied(true),
-                                      () => setCopied(false),
-                                    );
-                                }}
-                              >
-                                {copied ? 'Copied' : 'Copy'}
-                              </Button>
-                            </Inline>
-                            <Text role="caption">
-                              Register this URL with the service.
-                            </Text>
-                          </Stack>
+                        </Inline>
+                        <Text role="caption">
+                          Register this URL with the service.
+                        </Text>
                       </Stack>
-                    )}
-                    {offerKeyModeChoice && (
-                      <RadioGroup
-                        label="Whose key"
-                        value={keyModeChoice}
-                        onChange={setKeyModeChoice}
-                        options={[
-                          {
-                            value: 'workspace',
-                            label: 'One shared key for everyone',
-                            description:
-                              'You add the key once. Anyone can add this connector to their agent without a key.',
-                          },
-                          { value: 'personal', label: 'Each agent adds its own key' },
-                        ]}
-                      />
-                    )}
-                    {connector && signIn !== 'oauth' && (
-                      <Text role="caption">
-                        {keyMode === 'workspace'
-                          ? 'Everyone uses one shared key. To change this, create a new connector.'
-                          : 'Each agent adds its own key. To change this, create a new connector.'}
-                      </Text>
-                    )}
-                    <div>
+                    </Stack>
+                  )}
+                  {offerKeyModeChoice && (
+                    <RadioGroup
+                      label="Whose key"
+                      value={keyModeChoice}
+                      onChange={setKeyModeChoice}
+                      options={[
+                        {
+                          value: 'workspace',
+                          label: 'One shared key for everyone',
+                          description:
+                            'You add the key once. Anyone can add this connector to their agent without a key.',
+                        },
+                        { value: 'personal', label: 'Each agent adds its own key' },
+                      ]}
+                    />
+                  )}
+                  {connector && signIn !== 'oauth' && (
+                    <Text role="caption">
+                      {keyMode === 'workspace'
+                        ? 'Everyone uses one shared key. To change this, create a new connector.'
+                        : 'Each agent adds its own key. To change this, create a new connector.'}
+                    </Text>
+                  )}
+                  {/* Held open/closed here: discovery, a key, or a save that clears the shared key opens them (TASK-887). */}
                   <Disclosure
-                    title="Request headers"
                     summary={
-                      draft.headers.length
-                        ? `${draft.headers.length} ${draft.headers.length === 1 ? 'header' : 'headers'}`
-                        : 'None'
+                      <>
+                        <Text role="body-strong" inline>Request headers</Text>{' '}
+                        <Text role="meta" inline>{headersSummary}</Text>
+                      </>
                     }
                     open={headersOpen}
                     onOpenChange={setHeadersOpen}
                   >
-                    {keyMode === 'workspace' ? (
-                      <Text role="caption">
-                        Sent with requests to this server. Values are hidden
-                        after saving.
-                      </Text>
-                    ) : (
-                      <>
+                    <Stack>
+                      {keyMode === 'workspace' ? (
                         <Text role="caption">
-                          Sent with requests to this server.
+                          Sent with requests to this server. Values are hidden
+                          after saving.
                         </Text>
-                        <Text role="caption">
-                          Each agent adds its own value when it adds this
-                          connector.
-                        </Text>
-                      </>
-                    )}
-                    {draft.headers.map((header, index) => {
-                      const nameLabel = `Header name${draft.headers.length > 1 ? ` ${index + 1}` : ''}`;
-                      const valueLabel = `Value${draft.headers.length > 1 ? ` ${index + 1}` : ''}`;
-                      const headerName = (
-                        <TextField
-                          id={fieldId(`name-${header.slot}`)}
-                          label={nameLabel}
-                          value={header.name}
-                          placeholder="X-API-Key"
-                          error={errors[`name-${header.slot}`]}
-                          onChange={(value) =>
-                            update(
-                              'headers',
-                              draft.headers.map((h) =>
-                                h.slot === header.slot
-                                  ? { ...h, name: value }
-                                  : h,
-                              ),
-                            )
-                          }
-                          autoComplete="off"
-                          spellCheck={false}
-                        />
-                      );
-                      // TASK-887 — a save that clears the shared key asks
-                      // for a saved value again. A typed value is never
-                      // hidden: Save would write it unseen.
-                      const headerValue = header.saved && !reenterKeys && !header.value ? (
-                        <Stack gap="xs">
-                          {/* No box to name while the value is saved: the heading is text. */}
-                          <Text role="body-strong">{valueLabel}</Text>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className="h-10 justify-between font-normal text-muted-foreground"
-                            onClick={() =>
+                      ) : (
+                        <>
+                          <Text role="caption">
+                            Sent with requests to this server.
+                          </Text>
+                          <Text role="caption">
+                            Each agent adds its own value when it adds this
+                            connector.
+                          </Text>
+                        </>
+                      )}
+                      {draft.headers.map((header, index) => {
+                        const nameLabel = `Header name${draft.headers.length > 1 ? ` ${index + 1}` : ''}`;
+                        const valueLabel = `Value${draft.headers.length > 1 ? ` ${index + 1}` : ''}`;
+                        const headerName = (
+                          <TextField
+                            id={fieldId(`name-${header.slot}`)}
+                            label={nameLabel}
+                            value={header.name}
+                            placeholder="X-API-Key"
+                            error={errors[`name-${header.slot}`]}
+                            onChange={(value) =>
                               update(
                                 'headers',
                                 draft.headers.map((h) =>
                                   h.slot === header.slot
-                                    ? { ...h, saved: false }
+                                    ? { ...h, name: value }
                                     : h,
                                 ),
                               )
                             }
-                          >
-                            <span className="truncate">Saved securely</span>
-                            <span>Replace</span>
-                          </Button>
-                        </Stack>
-                      ) : (
-                        <TextField
-                          id={fieldId(`value-${header.slot}`)}
-                          label={valueLabel}
-                          type="password"
-                          value={header.value}
-                          autoComplete="new-password"
-                          error={errors[`value-${header.slot}`]}
-                          onChange={(value) =>
-                            update(
-                              'headers',
-                              draft.headers.map((h) =>
-                                h.slot === header.slot
-                                  ? { ...h, value }
-                                  : h,
-                              ),
-                            )
-                          }
-                        />
-                      );
-                      return (
-                        <Stack key={header.slot} gap="sm">
-                          {keyMode === 'workspace' ? (
-                            <Grid columns={{ base: 1, md: 2 }} gap="sm">
-                              {headerName}
-                              {headerValue}
-                            </Grid>
-                          ) : (
-                            headerName
-                          )}
-                          <Inline wrap>
-                            {index === draft.headers.length - 1 &&
-                              addHeaderButton}
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              aria-label={`Remove header ${index + 1}`}
-                              onClick={() =>
-                                update(
-                                  'headers',
-                                  draft.headers.filter(
-                                    (h) => h.slot !== header.slot,
-                                  ),
-                                )
-                              }
-                            >
-                              Remove header
-                            </Button>
-                          </Inline>
-                        </Stack>
-                      );
-                    })}
-                    {draft.headers.length === 0 && addHeaderButton}
-                    {draft.headers.length === 0 && errors.keyHeader && (
-                      // Describes the Add header button (aria-describedby), which takes focus on a failed save.
-                      <Stack id={fieldId('key-header-error')}>
-                        <Notice tone="danger">{errors.keyHeader}</Notice>
-                      </Stack>
-                    )}
-                    {/* Only a shared key is typed here, so only then is there a
-                        key to warn about. */}
-                    {keyMode === 'workspace' && draft.headers.length > 0 && (
-                      <Text role="caption">
-                        Only add a key with the permissions this assistant
-                        needs.
-                      </Text>
-                    )}
-                    {keyMode === 'workspace' && draft.headers.length > 0 && (
-                      <ConnectorAccessNotice kind="author" />
-                    )}
-                  </Disclosure>
-                      {signIn === 'oauth' && (
-                        <Disclosure
-                          title="Advanced"
-                          summary={
-                            draft.scopes.trim()
-                              ? 'Custom scopes'
-                              : 'Default scopes'
-                          }
-                          open={advancedOpen}
-                          onOpenChange={setAdvancedOpen}
-                        >
-                          {textField(
-                            'scopes',
-                            'OAuth scopes (optional)',
-                            'Use the server’s defaults',
-                          )}
-                        </Disclosure>
+                            autoComplete="off"
+                            spellCheck={false}
+                          />
+                        );
+                        // TASK-887 — a save that clears the shared key asks
+                        // for a saved value again. A typed value is never
+                        // hidden: Save would write it unseen.
+                        const headerValue = header.saved && !reenterKeys && !header.value ? (
+                          <Stack gap="xs">
+                            {/* No box to name while the value is saved: the heading is text. */}
+                            <Text role="body-strong">{valueLabel}</Text>
+                            <Inline wrap>
+                              <Text role="meta" inline>Saved securely</Text>
+                              <Button
+                                size="sm"
+                                onClick={() =>
+                                  update(
+                                    'headers',
+                                    draft.headers.map((h) =>
+                                      h.slot === header.slot
+                                        ? { ...h, saved: false }
+                                        : h,
+                                    ),
+                                  )
+                                }
+                              >
+                                Replace
+                              </Button>
+                            </Inline>
+                          </Stack>
+                        ) : (
+                          <TextField
+                            id={fieldId(`value-${header.slot}`)}
+                            label={valueLabel}
+                            type="password"
+                            value={header.value}
+                            autoComplete="new-password"
+                            error={errors[`value-${header.slot}`]}
+                            onChange={(value) =>
+                              update(
+                                'headers',
+                                draft.headers.map((h) =>
+                                  h.slot === header.slot
+                                    ? { ...h, value }
+                                    : h,
+                                ),
+                              )
+                            }
+                          />
+                        );
+                        return (
+                          <Stack key={header.slot} gap="sm">
+                            {keyMode === 'workspace' ? (
+                              <Grid columns={{ base: 1, md: 2 }} gap="sm">
+                                {headerName}
+                                {headerValue}
+                              </Grid>
+                            ) : (
+                              headerName
+                            )}
+                            <Inline wrap>
+                              {index === draft.headers.length - 1 &&
+                                addHeaderButton}
+                              <Button
+                                size="sm"
+                                intent="quiet"
+                                aria-label={`Remove header ${index + 1}`}
+                                onClick={() =>
+                                  update(
+                                    'headers',
+                                    draft.headers.filter(
+                                      (h) => h.slot !== header.slot,
+                                    ),
+                                  )
+                                }
+                              >
+                                Remove header
+                              </Button>
+                            </Inline>
+                          </Stack>
+                        );
+                      })}
+                      {draft.headers.length === 0 && addHeaderButton}
+                      {draft.headers.length === 0 && errors.keyHeader && (
+                        // Describes the Add header button (aria-describedby), which takes focus on a failed save.
+                        <Notice tone="danger" id={fieldId('key-header-error')}>
+                          {errors.keyHeader}
+                        </Notice>
                       )}
-                      <Separator />
-                    </div>
-                  </>
-                )}
+                      {/* Only a shared key is typed here, so only then is there a
+                          key to warn about. */}
+                      {keyMode === 'workspace' && draft.headers.length > 0 && (
+                        <Text role="caption">
+                          Only add a key with the permissions this assistant
+                          needs.
+                        </Text>
+                      )}
+                      {keyMode === 'workspace' && draft.headers.length > 0 && (
+                        <ConnectorAccessNotice kind="author" />
+                      )}
+                    </Stack>
+                  </Disclosure>
+                  {signIn === 'oauth' && (
+                    <Disclosure
+                      summary={
+                        <>
+                          <Text role="body-strong" inline>Advanced</Text>{' '}
+                          <Text role="meta" inline>
+                            {draft.scopes.trim() ? 'Custom scopes' : 'Default scopes'}
+                          </Text>
+                        </>
+                      }
+                      open={advancedOpen}
+                      onOpenChange={setAdvancedOpen}
+                    >
+                      {textField(
+                        'scopes',
+                        'OAuth scopes (optional)',
+                        'Use the server’s defaults',
+                      )}
+                    </Disclosure>
+                  )}
                 </>
-                )}
-                {created ? (
-                  <div ref={toolsStepRef} tabIndex={-1} className="outline-none">
-                    <ConnectorToolPermissions
-                      state={toolPermissions}
-                      connectorName={created.name}
-                      isNew={false}
-                    />
-                  </div>
-                ) : (
-                  !toolsForAnotherAddress &&
-                  // TASK-809 — no admin tool permissions for OAuth; for a new
-                  // connector, only once we know it won't sign in that way.
-                  (connector ? signIn !== 'oauth' : signInKnown && signIn !== 'oauth') && (
-                    <ConnectorToolPermissions
-                      state={toolPermissions}
-                      connectorName={connector?.name ?? draft.name}
-                      isNew={!connector}
-                    />
-                  )
-                )}
-                {errors.workspace && (
-                  <Notice tone="danger">{errors.workspace}</Notice>
-                )}
-                {saveError && (
-                  <Notice tone="danger">{saveError}</Notice>
-                )}
-              </Stack>
-            </Fieldset>
-          </Form>
-        </div>
-        {/* Not FormActions: step two's Cancel is "Skip for now". */}
-        <div className="flex shrink-0 justify-end gap-2 px-6 pb-6 pt-4">
-          <AxButton intent="quiet" disabled={saving} onClick={close}>
-            {/* Step two: the connector already exists, so this only skips
-                its tools (they ask first). "Cancel" would promise an undo, and the
-                dialog's X is already named "Close". */}
-            {created ? 'Skip for now' : 'Cancel'}
-          </AxButton>
-          <AxButton
-            intent="primary"
-            type="submit"
-            form={formId}
-            busy={saving}
-            disabled={created ? toolsLoading : blocked}
-          >
-            {connector
-              ? 'Save changes'
-              : created
-                ? 'Save'
-                : 'Add connector'}
-          </AxButton>
-        </div>
-      </DialogContent>
-    </Dialog>
+              )}
+            </>
+          )}
+          {created ? (
+            <ConnectorToolPermissions
+              state={toolPermissions}
+              connectorName={created.name}
+              isNew={false}
+              landingRef={toolsStepRef}
+            />
+          ) : (
+            !toolsForAnotherAddress &&
+            // TASK-809 — no admin tool permissions for OAuth; for a new
+            // connector, only once we know it won't sign in that way.
+            (connector ? signIn !== 'oauth' : signInKnown && signIn !== 'oauth') && (
+              <ConnectorToolPermissions
+                state={toolPermissions}
+                connectorName={connector?.name ?? draft.name}
+                isNew={!connector}
+              />
+            )
+          )}
+          {errors.workspace && (
+            <Notice tone="danger">{errors.workspace}</Notice>
+          )}
+          {saveError && (
+            <Notice tone="danger">{saveError}</Notice>
+          )}
+        </Stack>
+      </Fieldset>
+      {connector ? (
+        <SaveBar
+          dirty={unsaved}
+          busy={saving}
+          disabled={blocked}
+          onDiscard={discard}
+          onSave={() => void submit()}
+        />
+      ) : created ? (
+        // Step two: the connector already exists, so the quiet button only skips its tools (they ask first). "Cancel"
+        // would promise an undo. Both buttons leave without asking.
+        <FormActions
+          submitLabel="Save"
+          cancelLabel="Skip for now"
+          onCancel={() => exit.done(doneTo)}
+          busy={saving}
+          disabled={toolsLoading}
+        />
+      ) : (
+        <FormActions submitLabel="Add connector" onCancel={exit.cancel} busy={saving} disabled={blocked} />
+      )}
+    </Form>
   );
 }

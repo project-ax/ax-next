@@ -24,6 +24,7 @@ import {
   type ToolPermissions,
   type ToolVerdict,
 } from '@/lib/connector-tool-permissions';
+import type { Ref } from 'react';
 import type { ToolPermissionsState } from '@/lib/use-tool-permissions';
 import { cn } from '@/lib/utils';
 import { AsyncState, Fieldset, List, ListRow, Notice, StatusBadge, Text } from '@project-ax/ui';
@@ -165,11 +166,14 @@ export function ConnectorToolPermissions({
   state,
   connectorName,
   isNew,
+  landingRef,
 }: {
   state: ToolPermissionsState;
   connectorName: string;
   /** A connector that hasn't been saved yet has no tools to configure. */
   isNew: boolean;
+  /** Makes the section's opening line a place focus can be moved to (the remote form's step two, TASK-809). */
+  landingRef?: Ref<HTMLElement> | undefined;
 }) {
   if (isNew)
     return (
@@ -241,7 +245,7 @@ export function ConnectorToolPermissions({
   return (
     <Fieldset legend="Tool permissions">
       {/* Before the choices, not the Fieldset's description (which sits below them): read this first. */}
-      <Text role="caption">
+      <Text role="caption" {...(landingRef ? { landing: true, ref: landingRef } : {})}>
         Choose what agents may do with each tool. People can make these stricter
         for their own agent, never looser.
       </Text>

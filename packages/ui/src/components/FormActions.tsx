@@ -15,17 +15,30 @@ export interface FormActionsProps {
   disabled?: boolean | undefined;
   /** Adds a quiet "Cancel" before the submit button. */
   onCancel?: (() => void) | undefined;
+  /**
+   * What that quiet button says, when "Cancel" would promise an undo it can't give (a step after something was already
+   * saved: "Skip for now"). Default "Cancel". Drawn as its text, which is its name.
+   */
+  cancelLabel?: string | undefined;
   /** The form's id, when the actions sit outside it (a dialog footer). */
   form?: string | undefined;
 }
 
 /** A form's footer when it is exactly a submit plus an optional Cancel: right-aligned, Cancel first. */
-export function FormActions({ submitLabel, intent = 'primary', busy, disabled, onCancel, form }: FormActionsProps) {
+export function FormActions({
+  submitLabel,
+  intent = 'primary',
+  busy,
+  disabled,
+  onCancel,
+  cancelLabel = 'Cancel',
+  form,
+}: FormActionsProps) {
   return (
     <Inline justify="end">
       {onCancel ? (
         <Button intent="quiet" disabled={busy ?? false} onClick={() => onCancel()}>
-          Cancel
+          {cancelLabel}
         </Button>
       ) : null}
       {/* ButtonBase, not Button: the public Button has no danger intent; the danger look is ConfirmAction's. */}

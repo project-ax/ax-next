@@ -175,11 +175,13 @@ describe('New connector asks what kind (TASK-1239)', () => {
     // MCP server is the default.
     expect(within(chooser).getByRole('radio', { name: 'MCP server' })).toBeChecked();
     fireEvent.click(within(chooser).getByRole('button', { name: 'Continue' }));
-    const editor = await screen.findByRole('dialog', { name: 'Add connector' });
+    // The remote form's own page (S6b-3c), its title focused.
+    const title = await screen.findByRole('heading', { level: 1, name: 'Add connector' });
+    await waitFor(() => expect(title).toHaveFocus());
     expect(screen.queryByRole('dialog', { name: 'New connector' })).toBeNull();
     expect(currentPath()).toBe(`${LIST_PATH}/new`);
-    fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('heading', { level: 1, name: 'Add connector' })).toBeNull());
     await waitFor(() => expect(currentPath()).toBe(DIRECTORY_PATH));
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Connectors' })),

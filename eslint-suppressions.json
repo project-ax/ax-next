@@ -280,17 +280,6 @@
       "count": 1
     }
   },
-  "packages/channel-web/src/components/settings/RemoteMcpConnectorForm.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 2
-    },
-    "ax-ui/no-classname": {
-      "count": 8
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 13
-    }
-  },
   "packages/channel-web/src/components/settings/RequestLeftOutNotice.tsx": {
     "ax-ui/no-classname": {
       "count": 1

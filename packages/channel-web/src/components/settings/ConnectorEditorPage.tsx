@@ -17,9 +17,9 @@
  * and each editor gets only what it shows (`lib/connector-request-prefill`). Request and listing text is agent- or
  * stranger-written and stays text.
  *
- * Until S6b-3c Task 3 the remote form is still a dialog: it opens over a page of its own, and closing it leaves.
+ * Each editor renders its own `EditorPage`, so its title and description follow its state.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AsyncState, Button, Inline, Notice, Stack } from '@project-ax/ui';
 import {
   emptyCapabilities,
@@ -35,7 +35,7 @@ import { groupRequests } from '@/lib/connector-requests';
 import { heldListing } from '@/lib/connector-setup-handoff';
 import { currentPath, pushPath } from '@/lib/app-history';
 import { settingsRoutePath, type SettingsRoute } from '@/lib/settings-route';
-import { EditorPage, useEditorExit } from '@/components/editor/EditorPage';
+import { EditorPage } from '@/components/editor/EditorPage';
 import { GeneralConnectorForm } from './GeneralConnectorForm';
 import { RemoteMcpConnectorForm } from './RemoteMcpConnectorForm';
 
@@ -98,42 +98,6 @@ function blankGeneralDraft(): Connector {
   };
 }
 
-/**
- * Until Task 3: the remote form's dialog, open over its page. Closing it is the page's Cancel; a save that landed is the
- * page's `done()`. Only the first of the two counts: the form reports a save and then closes.
- */
-function RemoteDialog({ isNew, connector, prefill, doneTo }: Omit<ConnectorFormProps, 'fallback'>) {
-  const exit = useEditorExit();
-  const left = useRef(false);
-  return (
-    <RemoteMcpConnectorForm
-      target={isNew || connector === undefined ? 'new' : connector}
-      open
-      onOpenChange={(open) => {
-        if (open || left.current) return;
-        left.current = true;
-        exit.cancel();
-      }}
-      onSaved={() => {
-        if (left.current) return;
-        left.current = true;
-        exit.done(doneTo);
-      }}
-      {...(!isNew && connector !== undefined ? { connector } : {})}
-      {...(prefill !== undefined ? { prefill } : {})}
-    />
-  );
-}
-
-function RemoteConnectorPage(props: ConnectorFormProps) {
-  const { fallback, ...rest } = props;
-  return (
-    <EditorPage title={props.isNew ? 'Add connector' : 'Edit connector'} fallback={fallback}>
-      <RemoteDialog {...rest} />
-    </EditorPage>
-  );
-}
-
 /** A create started from a request or a listing: the editor its prefill needs, given only what that editor shows. */
 function SetUpFrom({ prefill, fallback, doneTo }: { prefill: ConnectorPrefill; fallback: string; doneTo?: string }) {
   // Worked out once: each editor starts its form from these.
@@ -145,7 +109,7 @@ function SetUpFrom({ prefill, fallback, doneTo }: { prefill: ConnectorPrefill; f
   }, [prefill]);
   if (routed.kind === 'remote')
     return (
-      <RemoteConnectorPage isNew prefill={routed.prefill} fallback={fallback} doneTo={doneTo} />
+      <RemoteMcpConnectorForm isNew prefill={routed.prefill} fallback={fallback} doneTo={doneTo} />
     );
   return <GeneralConnectorForm isNew connector={routed.draft} prefill={routed.prefill} fallback={fallback} doneTo={doneTo} />;
 }
@@ -172,7 +136,7 @@ function EditConnector({ connectorId }: { connectorId: string }) {
   }, [connectorId, retry]);
   if (loaded !== null) {
     return loaded.capabilities.mcpServers.length > 0 ? (
-      <RemoteConnectorPage isNew={false} connector={loaded} fallback={listPath()} />
+      <RemoteMcpConnectorForm isNew={false} connector={loaded} fallback={listPath()} />
     ) : (
       <GeneralConnectorForm isNew={false} connector={loaded} fallback={listPath()} />
     );
@@ -255,7 +219,7 @@ function NewConnector({ form }: { form: NewConnectorKind }) {
   // Stable for the page's life: the general editor starts its form from it once.
   const [blank] = useState(blankGeneralDraft);
   if (form === 'general') return <GeneralConnectorForm isNew connector={blank} fallback={listPath()} />;
-  return <RemoteConnectorPage isNew fallback={listPath()} />;
+  return <RemoteMcpConnectorForm isNew fallback={listPath()} />;
 }
 
 export function ConnectorEditorPage({ route }: { route: ConnectorEditorRoute }) {

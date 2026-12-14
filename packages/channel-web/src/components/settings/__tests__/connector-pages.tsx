@@ -6,6 +6,9 @@
  * - `renderGeneralForm(props)` mounts the general editor on its own, with the leave guard's question, at a connector
  *   address. Its suites test the form, and some load a connector with an MCP server, which the router would give to
  *   the remote form instead.
+ * - `openRemoteForm(target, prefill?)` opens the remote MCP server form on its page. An edit and a blank create open
+ *   at their own addresses through the router (an edit reads the connector first). "Set it up" mounts the form with
+ *   the prefill the router gives it (cut to what the form shows), so a suite can hand it any prefill.
  * - `stubConnectorsList()` answers the reads the Connectors list makes when a page leaves for it.
  */
 import { render, type RenderResult } from '@testing-library/react';
@@ -17,12 +20,15 @@ import { settingsRoutePath, type SettingsRoute } from '@/lib/settings-route';
 import * as connectorsLib from '@/lib/connectors';
 import * as directoryLib from '@/lib/connector-directory';
 import { directoryPage } from '@/lib/__tests__/directory-fixtures';
+import { prefillForRemoteForm } from '@/lib/connector-request-prefill';
 import { GeneralConnectorForm } from '../GeneralConnectorForm';
+import { RemoteMcpConnectorForm } from '../RemoteMcpConnectorForm';
 import type { ConnectorFormProps } from '../ConnectorEditorPage';
 
 export const LIST_PATH = '/workspace/settings/connectors';
 export const DIRECTORY_PATH = '/workspace/settings/connectors/directory';
 export const NEW_GENERAL_PATH = '/workspace/settings/connectors/new/general';
+export const NEW_REMOTE_PATH = '/workspace/settings/connectors/new';
 export const editPath = (id: string) => `/workspace/settings/connectors/${encodeURIComponent(id)}/edit`;
 export const DISCARD_TITLE = 'Discard unsaved changes?';
 
@@ -51,6 +57,18 @@ export function renderGeneralForm(props: Omit<ConnectorFormProps, 'fallback'> & 
   return render(
     <>
       <GeneralConnectorForm fallback={LIST_PATH} {...props} />
+      <LeaveGuardHost />
+    </>,
+  );
+}
+
+export function openRemoteForm(target: { id: string } | 'new', prefill?: connectorsLib.ConnectorPrefill): RenderResult {
+  if (target !== 'new') return openSettingsPage({ kind: 'connector-edit', connectorId: target.id });
+  if (prefill === undefined) return openSettingsPage({ kind: 'connector-new', form: 'remote' });
+  window.history.replaceState(null, '', NEW_REMOTE_PATH);
+  return render(
+    <>
+      <RemoteMcpConnectorForm isNew prefill={prefillForRemoteForm(prefill)} fallback={LIST_PATH} />
       <LeaveGuardHost />
     </>,
   );

@@ -28,6 +28,8 @@ export const Busy: Story = { args: { busy: true } };
 // A destructive submit: the danger look, Cancel still quiet.
 export const Danger: Story = { args: { submitLabel: 'Pause agents', intent: 'danger' } };
 export const Disabled: Story = { args: { disabled: true } };
+// A step after something was already saved: the quiet button skips rather than cancels.
+export const CancelLabel: Story = { args: { submitLabel: 'Save', cancelLabel: 'Skip for now' } };
 // A dialog footer: the actions sit outside the form and submit it through form=.
 export const OutsideTheForm: Story = {
   render: () => (

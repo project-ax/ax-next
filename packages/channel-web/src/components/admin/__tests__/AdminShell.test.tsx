@@ -329,13 +329,11 @@ describe('AdminShell — initialTab (TASK-627)', () => {
         <ControlledShell isAdmin onClose={vi.fn()} route={route} onNavigate={vi.fn()} />
       </UserProvider>,
     );
-    // Until S6b-3c Task 3 the remote form is a modal dialog over its page, which hides the page from the a11y tree.
-    const hidden = route.kind === 'connector-new' && route.form === 'remote';
     const current = (name: string) =>
-      screen.getByRole('button', { name, hidden }).getAttribute('aria-current') === 'page';
+      screen.getByRole('button', { name }).getAttribute('aria-current') === 'page';
     expect(current('Connectors')).toBe(true);
     expect(current('Skills')).toBe(false);
-    expect(screen.getByRole('heading', { level: 1, name: title, hidden })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 1, name: 'Connectors' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'New connector' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Find a connector' })).toBeNull();

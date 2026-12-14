@@ -428,9 +428,10 @@ describe('ConnectorsTab', () => {
     openConnectors();
     const row = await screen.findByTestId('connector-request-notion');
     fireEvent.click(within(row).getByRole('button', { name: 'Set it up' }));
-    const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByLabelText('Name')).toHaveValue('Notion');
-    expect(within(dialog).getByLabelText('Server URL')).toHaveValue(
+    // The remote form's own page (S6b-3c).
+    expect(await screen.findByRole('heading', { level: 1, name: 'Add connector' })).toBeInTheDocument();
+    expect(await screen.findByLabelText('Name')).toHaveValue('Notion');
+    expect(screen.getByLabelText('Server URL')).toHaveValue(
       'https://mcp.notion.com/mcp',
     );
   });
@@ -776,7 +777,9 @@ describe('ConnectorsTab', () => {
       fireEvent.change(box, { target: { value: 'linear' } });
       fireEvent.click(await screen.findByRole('button', { name: 'Linear' }));
       fireEvent.click(await screen.findByRole('button', { name: 'Set it up' }));
-      return screen.findByRole('dialog', { name: 'Add connector' });
+      // The remote form's own page (S6b-3c): its title, then the page it heads.
+      await screen.findByRole('heading', { level: 1, name: 'Add connector' });
+      return document.body;
     }
 
     it('offers Find in directory beside New connector', async () => {
@@ -897,7 +900,7 @@ describe('ConnectorsTab', () => {
       const dialog = await setUpLinear();
 
       fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add connector' })).toBeNull());
+      await waitFor(() => expect(screen.queryByRole('heading', { level: 1, name: 'Add connector' })).toBeNull());
       await waitFor(() => expect(currentPath()).toBe(DIRECTORY_PATH));
       expect(await screen.findByLabelText('Search the directory')).toHaveValue('linear');
       expect(await screen.findByRole('button', { name: 'Linear' })).toBeInTheDocument();
