@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 // The form on its page (S6b-3c): an edit at its own address, read through the router.
-import { LIST_PATH, editPath, openRemoteForm, stubConnectorsList } from './connector-pages';
+import { editPath, openRemoteForm, stubConnectorsList } from './connector-pages';
 import { currentPath } from '@/lib/app-history';
 import {
   TOOL_PERMISSIONS_RESET_FAILED,
