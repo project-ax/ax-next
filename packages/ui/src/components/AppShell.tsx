@@ -2,6 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { Menu } from 'lucide-react';
 import { useContext, useMemo, useRef, type ReactNode } from 'react';
 import { ButtonBase } from '../internal/ButtonBase.js';
+import { OVERLAY } from '../internal/overlay.js';
 import { ShellContext, type ShellState } from '../internal/shell.js';
 
 export interface AppShellProps {
@@ -37,8 +38,6 @@ const MAIN = {
   compact: 'ax-flex ax-min-w-none ax-flex-1 ax-flex-col ax-overflow-hidden ax-bg-surface',
 } as const;
 
-// ConfirmAction's scrim: there is no scrim token, so the canvas color at 80%.
-const OVERLAY = 'ax-fixed ax-inset-none ax-z-50 ax-bg-canvas/80';
 // The drawer: the left edge, full height, the sidebar's width (never wider than the viewport).
 const DRAWER =
   'ax-fixed ax-inset-y-none ax-left-none ax-z-50 ax-w-sidebar ax-max-w-full ax-bg-surface ax-shadow-overlay focus:ax-outline-none';

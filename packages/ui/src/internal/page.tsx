@@ -1,7 +1,12 @@
+import * as Dialog from '@radix-ui/react-dialog';
+import { X } from 'lucide-react';
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { IconButton } from '../components/IconButton.js';
 import type { WidthToken } from '../foundation/tokens.js';
 import { cx } from './cx.js';
+import { FOCUSABLE } from './focusable.js';
 import { HeadingLevelContext } from './heading-level.js';
+import { OVERLAY } from './overlay.js';
 import { PageHeader, type PageHeaderProps } from './PageHeader.js';
 import { ShellContext } from './shell.js';
 
@@ -155,16 +160,33 @@ function ScrollFrame({ width, nav, children, ...header }: Omit<PageFrameProps, '
   );
 }
 
-export interface WorkspaceAside {
-  /** Names the complementary landmark: "Memory", "Files". */
+interface AsideBase {
+  /** Names the panel: the complementary landmark ("Memory", "Files"), or the sheet ("Memory panel"). */
   label: string;
-  /** `default`: the `narrow` token. `wide`: half the page, never narrower than `form` (something to read). */
+  /** Column: `default` is the `narrow` token, `wide` half the page, never narrower than `form` (something to read).
+   *  Sheet: `default` is the `narrow` token, `wide` the viewport less xl. A sheet is never wider than the viewport. */
   size?: 'default' | 'wide' | undefined;
   content: ReactNode;
 }
 
+/** A column beside the whole frame, header to footer: a complementary landmark. */
+export interface ColumnAside extends AsideBase {
+  presentation?: 'column' | undefined;
+}
+
+/** A modal sheet at the right edge, over the page (the caller's choice, below its own breakpoint). */
+export interface SheetAside extends AsideBase {
+  presentation: 'sheet';
+  /** Escape, a click outside or Close calls it; the caller drops the aside. */
+  onClose: () => void;
+  /** The content carries its own close control (the artifact viewer): no Close button. */
+  ownClose?: boolean | undefined;
+}
+
+export type WorkspaceAside = ColumnAside | SheetAside;
+
 export interface WorkspaceFrameProps extends PageHeaderProps {
-  /** A side column beside the whole frame, header to footer. */
+  /** The side panel: a column beside the whole frame, header to footer, or a modal sheet over it. */
   aside?: WorkspaceAside | undefined;
   /** `compact`: a one-line header bar. */
   density?: 'default' | 'compact' | undefined;
@@ -184,6 +206,15 @@ const WORKSPACE_COLUMN = 'ax-flex ax-flex-1 ax-flex-col ax-min-h-none ax-min-w-n
 // A bounded flex column with a left border (border-l, as the vertical Divider) that never shrinks; its content scrolls itself.
 const ASIDE = 'ax-flex ax-flex-col ax-min-h-none ax-shrink-0 ax-overflow-hidden ax-box-border ax-border-0 ax-border-l ax-border-solid ax-border-line-border';
 const ASIDE_WIDTH = { default: 'ax-w-narrow', wide: 'ax-w-1/2 ax-min-w-form' } as const;
+// The sheet: the right edge, full height, a bounded flex column (as the column aside) whose content scrolls itself.
+// `max-w-full`: a fixed box's percentages are the viewport's, so neither width is ever wider than the screen.
+const SHEET =
+  'ax-fixed ax-inset-y-none ax-right-none ax-z-50 ax-flex ax-flex-col ax-max-w-full ax-overflow-hidden ax-box-border ' +
+  'ax-border-0 ax-border-l ax-border-solid ax-border-line-border ax-bg-surface ax-shadow-overlay focus:ax-outline-none';
+const SHEET_WIDTH = { default: 'ax-w-narrow', wide: 'ax-w-sheet-wide' } as const;
+// Close sits over the content's top-right corner, after it in the DOM: focus on open lands in the content, not on
+// Close (whose tooltip would pop and take the first Escape). The content leaves that corner free.
+const SHEET_CLOSE = 'ax-absolute ax-right-sm ax-top-sm';
 // The padded `wide` column. Padded inside the column, as Thread's column is, so on desktop the header lines up with a
 // `fill` body's thread; Thread takes the same gutter from ShellContext, so they line up compact too.
 const PADDED_WIDE = cx('ax-box-border', COLUMN, WIDTH.wide);
@@ -204,7 +235,7 @@ const present = (node: ReactNode): boolean => node !== undefined && node !== nul
  * overflow, so its child (a Thread) is the scroller and centres its own column.
  * The header is never sticky: nothing scrolls under it. The tree is the same whatever `body`, `aside`, `density` and
  * `compact` are; only classes change, plus the aside's optional slot after the column, so a draft in the footer or a
- * stream in the body survives any of them flipping.
+ * stream in the body survives any of them flipping. A sheet aside takes the same slot but draws in a portal.
  */
 export function WorkspaceFrame({ body, top, footer, aside, children, ...header }: WorkspaceFrameProps) {
   const mode = useMode();
@@ -233,12 +264,81 @@ export function WorkspaceFrame({ body, top, footer, aside, children, ...header }
             </div>
           ) : null}
         </div>
-        {aside ? (
+        {aside?.presentation === 'sheet' ? (
+          <AsideSheet aside={aside} />
+        ) : aside ? (
           <aside aria-label={aside.label} className={cx(ASIDE, ASIDE_WIDTH[aside.size ?? 'default'])}>
             <PageBody>{aside.content}</PageBody>
           </aside>
         ) : null}
       </div>
     </PageScope>
+  );
+}
+
+/**
+ * The aside as a modal sheet at the right edge, named "<label> panel", with no description. Escape, a click outside and
+ * Close report to `onClose`; the caller drops the aside. Focus moves into it on open (Radix's default: the content's
+ * first control) and, on close, back to what had it when it opened, as DialogShell does: the caller opens it from
+ * state, so Radix has no trigger to return to. Mounted only while the aside is a sheet, so a sheet that closes by being
+ * dropped unmounts; Radix still runs the close focus a tick later.
+ */
+function AsideSheet({ aside }: { aside: SheetAside }) {
+  const opener = useRef<HTMLElement | null>(null);
+  const content = useRef<HTMLDivElement | null>(null);
+  const close = useRef<HTMLDivElement>(null);
+  // Still the pre-open element: FocusScope fires this before it moves focus into the sheet. Radix then focuses the
+  // first control, unless that is Close (the content has none): then the sheet itself, announced by its name, as
+  // AppShell's drawer does, since focusing Close would pop its tooltip and the first Escape would only dismiss that.
+  const onOpenAutoFocus = (e: Event) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const first = content.current?.querySelector<HTMLElement>(FOCUSABLE) ?? null;
+    if (first === null || close.current?.contains(first)) {
+      e.preventDefault();
+      content.current?.focus();
+    }
+  };
+  // Only when focus was lost with the sheet (on <body>, detached, or still inside it): never take it from where
+  // something else put it.
+  const onCloseAutoFocus = (e: Event) => {
+    e.preventDefault();
+    const target = opener.current;
+    opener.current = null;
+    const active = document.activeElement;
+    const lost = !active || active === document.body || !active.isConnected || Boolean(content.current?.contains(active));
+    if (lost && target?.isConnected) target.focus();
+  };
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) aside.onClose();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className={OVERLAY} />
+        {/* No description, on purpose: Radix warns unless told so. */}
+        <Dialog.Content
+          ref={(el) => {
+            // Kept after unmount: the close handler runs a tick later and still asks whether focus was inside it.
+            if (el) content.current = el;
+          }}
+          className={cx(SHEET, SHEET_WIDTH[aside.size ?? 'default'])}
+          aria-describedby={undefined}
+          onOpenAutoFocus={onOpenAutoFocus}
+          onCloseAutoFocus={onCloseAutoFocus}
+        >
+          <Dialog.Title className="ax-sr-only">{`${aside.label} panel`}</Dialog.Title>
+          <PageBody>{aside.content}</PageBody>
+          {aside.ownClose ? null : (
+            <div ref={close} className={SHEET_CLOSE}>
+              <Dialog.Close asChild>
+                <IconButton icon={X} intent="quiet" label="Close" />
+              </Dialog.Close>
+            </div>
+          )}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

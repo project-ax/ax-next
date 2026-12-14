@@ -44,6 +44,9 @@
 .ax-right-lg {
     right: var(--ax-space-lg)
 }
+.ax-right-none {
+    right: var(--ax-space-none)
+}
 .ax-right-sm {
     right: var(--ax-space-sm)
 }
@@ -55,6 +58,9 @@
 }
 .ax-top-none {
     top: var(--ax-space-none)
+}
+.ax-top-sm {
+    top: var(--ax-space-sm)
 }
 .ax-top-xs {
     top: var(--ax-space-xs)
@@ -259,6 +265,9 @@
 }
 .ax-w-narrow {
     width: var(--ax-width-narrow)
+}
+.ax-w-sheet-wide {
+    width: calc(100vw - var(--ax-space-xl))
 }
 .ax-w-sidebar {
     width: 258px

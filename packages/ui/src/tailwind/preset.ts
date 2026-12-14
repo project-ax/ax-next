@@ -209,10 +209,20 @@ export const axPreset: Config = {
     // or 320px, whichever is smaller (below md, where the keyboard takes half the screen, 25% or 200px), then scrolls;
     // the spacious (welcome) one is at least 164px tall. A bounded CodeBlock (a request's input, a diff) grows to 20rem,
     // then scrolls. A dialog (ConfirmAction, FormDialog) is at most the viewport's height less the overlay's md padding
-    // above and below; its body scrolls inside it.
+    // above and below; its body scrolls inside it. A wide sheet aside (WorkspacePage, an artifact being read on a phone)
+    // is the viewport less xl, so a strip of the page still shows beside it.
     extend: {
       height: { ...CONTROL, ...AVATAR, ...IMAGE, 'skeleton-block': '160px', 'file-preview': '200px' },
-      width: { ...CONTROL, ...AVATAR, ...IMAGE, '9/10': '90%', narrow: v('width-narrow'), sidebar: '258px', 'sidebar-collapsed': '56px' },
+      width: {
+        ...CONTROL,
+        ...AVATAR,
+        ...IMAGE,
+        '9/10': '90%',
+        narrow: v('width-narrow'),
+        sidebar: '258px',
+        'sidebar-collapsed': '56px',
+        'sheet-wide': `calc(100vw - ${v('space-xl')})`,
+      },
       minHeight: { ...CONTROL, frame: '480px', 'composer-roomy': '164px' },
       minWidth: {
         ...CONTROL,

@@ -8,6 +8,7 @@ import { Notice } from '../components/Notice.js';
 import { Text } from '../components/Text.js';
 import { cx } from './cx.js';
 import { FIELDSET } from './FieldsetFrame.js';
+import { FOCUSABLE } from './focusable.js';
 import { useTabStopWhileScrolling } from './scroll-stop.js';
 
 /** What a failed request shows: a string is a danger Notice (role alert); `{ tone: 'info' }` is a quiet one (role status). */
@@ -225,11 +226,6 @@ const REGION =
   'ax-flex ax-min-h-none ax-min-w-none ax-flex-col ax-gap-md ax-overflow-y-auto ax-break-words ax-p-xs ' +
   'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
 const BODY = 'ax-flex ax-min-w-none ax-flex-col ax-gap-md';
-
-const FOCUSABLE =
-  'input:not([type="hidden"]):not(:disabled):not([tabindex="-1"]), select:not(:disabled):not([tabindex="-1"]), ' +
-  'textarea:not(:disabled):not([tabindex="-1"]), button:not(:disabled):not([tabindex="-1"]), ' +
-  '[href]:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
 
 // While it overflows it is a Tab stop (useTabStopWhileScrolling), so a keyboard can scroll it. Its own component, so
 // the hook's ref and observers attach when the dialog content mounts, not when the (closed) dialog does.

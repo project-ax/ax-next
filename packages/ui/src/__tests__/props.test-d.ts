@@ -386,6 +386,8 @@ describe('shell props', () => {
     const wp3: P<typeof WorkspacePage> = { title: 'x', body: 'auto', children: 'b' };
     // @ts-expect-error aside needs a label: it names the landmark
     const wp4: P<typeof WorkspacePage> = { title: 'x', aside: { content: 'x' }, children: 'b' };
+    // @ts-expect-error a sheet aside needs onClose: Escape, a click outside and Close report through it
+    const wp5: P<typeof WorkspacePage> = { title: 'x', aside: { label: 'Memory', presentation: 'sheet', content: 'x' }, children: 'b' };
     // @ts-expect-error density is a WorkspacePage prop only
     const lpd: P<typeof ListPage> = { title: 'x', density: 'compact', children: 'b' };
     const dpOk: P<typeof DetailPage> = { title: 'x', back: { label: 'Tasks', href: '/t' }, status: createElement('b'), children: 'b' };
@@ -395,8 +397,11 @@ describe('shell props', () => {
       { title: 'Today', body: undefined, top: undefined, footer: undefined, children: 'b' },
       { title: 'Quill', density: 'compact', aside: { label: 'Files', size: 'wide', content: 'x' }, children: 'b' },
       { title: 'Quill', density: undefined, aside: undefined, children: 'b' },
+      { title: 'Quill', aside: { label: 'Files', presentation: 'column', content: 'x' }, children: 'b' },
+      { title: 'Quill', aside: { label: 'Memory', presentation: 'sheet', onClose: () => {}, content: 'x' }, children: 'b' },
+      { title: 'Quill', aside: { label: 'Artifacts', size: 'wide', presentation: 'sheet', onClose: () => {}, ownClose: true, content: 'x' }, children: 'b' },
     ];
-    void [dp1, wp1, wp2, wp3, wp4, lpd, dpOk, wpOk];
+    void [dp1, wp1, wp2, wp3, wp4, wp5, lpd, dpOk, wpOk];
   });
 
   it('Menu parts take no className, style or as; an item takes icon or leading, and a string label', () => {
