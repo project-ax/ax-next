@@ -1,7 +1,12 @@
 import * as React from "react"
 
 /**
- * Where keyboard focus goes when a Dialog or Sheet closes.
+ * Where keyboard focus goes when a Radix overlay closes with no trigger.
+ *
+ * No Dialog or Sheet calls this any more: the shadcn modules are gone (S6b-4),
+ * and the package's DialogShell and sheet aside share `captureOpener` and
+ * `restoreOpener` (`packages/ui/src/internal/opener.ts`) instead. The notes
+ * below explain why the restore exists and when the opener is captured.
  *
  * Radix's modal content ships this default:
  *
