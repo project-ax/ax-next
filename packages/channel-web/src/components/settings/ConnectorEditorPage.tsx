@@ -20,7 +20,7 @@
  * Each editor renders its own `EditorPage`, so its title and description follow its state.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { AsyncState, Button, Inline, Notice, Stack } from '@project-ax/ui';
+import { AsyncState, Notice } from '@project-ax/ui';
 import {
   emptyCapabilities,
   getConnector,
@@ -203,14 +203,12 @@ function ListingSetUp() {
   if (prefill !== null) return <SetUpFrom prefill={prefill} fallback={directoryPath()} doneTo={listPath()} />;
   return (
     <EditorPage title="New connector" fallback={directoryPath()}>
-      <Stack gap="sm">
-        <Notice tone="info">Open this listing again from the directory.</Notice>
-        <Inline>
-          <Button intent="secondary" onClick={() => pushPath(directoryPath(), { returnTo: currentPath() })}>
-            Find in directory
-          </Button>
-        </Inline>
-      </Stack>
+      <Notice
+        tone="info"
+        action={{ label: 'Find in directory', onClick: () => pushPath(directoryPath(), { returnTo: currentPath() }) }}
+      >
+        Open this listing again from the directory.
+      </Notice>
     </EditorPage>
   );
 }
