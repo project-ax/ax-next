@@ -18,6 +18,7 @@ import {
 const ROUTINES: SettingsRoute = { kind: 'settings', tab: 'routines' };
 const SKILLS: SettingsRoute = { kind: 'settings', tab: 'skills' };
 const AGENTS: SettingsRoute = { kind: 'settings', tab: 'agents' };
+const CONNECTORS: SettingsRoute = { kind: 'settings', tab: 'connectors' };
 
 /** path → route → canonical path. */
 const TABLE: [path: string, route: SettingsRoute, canonical: string][] = [
@@ -131,6 +132,55 @@ const TABLE: [path: string, route: SettingsRoute, canonical: string][] = [
     '/workspace/settings/agents/a%2Fb/authored/d%2Fc/promote',
     { kind: 'skill-promote', agentId: 'a/b', skillId: 'd/c' },
     '/workspace/settings/agents/a%2Fb/authored/d%2Fc/promote',
+  ],
+  // S6b-3c: the connector editors and the directory
+  ['/workspace/settings/connectors', CONNECTORS, '/workspace/settings/connectors'],
+  ['/workspace/settings/connectors/new', { kind: 'connector-new', form: 'remote' }, '/workspace/settings/connectors/new'],
+  [
+    '/workspace/settings/connectors/new/general',
+    { kind: 'connector-new', form: 'general' },
+    '/workspace/settings/connectors/new/general',
+  ],
+  ['/workspace/settings/connectors/c1/edit', { kind: 'connector-edit', connectorId: 'c1' }, '/workspace/settings/connectors/c1/edit'],
+  // `…/<id>/edit` first: a connector whose id is literally `new`, `directory` or `requests` still has an edit link
+  ['/workspace/settings/connectors/new/edit', { kind: 'connector-edit', connectorId: 'new' }, '/workspace/settings/connectors/new/edit'],
+  [
+    '/workspace/settings/connectors/directory/edit',
+    { kind: 'connector-edit', connectorId: 'directory' },
+    '/workspace/settings/connectors/directory/edit',
+  ],
+  [
+    '/workspace/settings/connectors/requests/edit',
+    { kind: 'connector-edit', connectorId: 'requests' },
+    '/workspace/settings/connectors/requests/edit',
+  ],
+  [
+    '/workspace/settings/connectors/requests/c1/set-up',
+    { kind: 'connector-request', connectorId: 'c1' },
+    '/workspace/settings/connectors/requests/c1/set-up',
+  ],
+  ['/workspace/settings/connectors/directory', { kind: 'connector-directory' }, '/workspace/settings/connectors/directory'],
+  ['/workspace/settings/connectors/directory/set-up', { kind: 'connector-listing' }, '/workspace/settings/connectors/directory/set-up'],
+  // a connector path that can't be read is the Connectors tab
+  ['/workspace/settings/connectors/%E0%A4%A/edit', CONNECTORS, '/workspace/settings/connectors'],
+  ['/workspace/settings/connectors/../edit', CONNECTORS, '/workspace/settings/connectors'],
+  ['/workspace/settings/connectors/%2E%2E/edit', CONNECTORS, '/workspace/settings/connectors'],
+  ['/workspace/settings/connectors/requests/../set-up', CONNECTORS, '/workspace/settings/connectors'],
+  ['/workspace/settings/connectors/requests/%E0%A4%A/set-up', CONNECTORS, '/workspace/settings/connectors'],
+  ['/workspace/settings/connectors/c1', CONNECTORS, '/workspace/settings/connectors'],
+  ['/workspace/settings/connectors/requests/c1', CONNECTORS, '/workspace/settings/connectors'],
+  ['/workspace/settings/connectors/requests', CONNECTORS, '/workspace/settings/connectors'],
+  ['/workspace/settings/connectors/new/nope', CONNECTORS, '/workspace/settings/connectors'],
+  ['/workspace/settings/connectors/new/general/more', CONNECTORS, '/workspace/settings/connectors'],
+  ['/workspace/settings/connectors/c1/edit/more', CONNECTORS, '/workspace/settings/connectors'],
+  ['/workspace/settings/connectors/directory/nope', CONNECTORS, '/workspace/settings/connectors'],
+  ['/workspace/settings/connectors/directory/set-up/more', CONNECTORS, '/workspace/settings/connectors'],
+  ['/workspace/settings/connectors/requests/c1/set-up/more', CONNECTORS, '/workspace/settings/connectors'],
+  ['/workspace/settings/connectors/a%2Fb/edit', { kind: 'connector-edit', connectorId: 'a/b' }, '/workspace/settings/connectors/a%2Fb/edit'],
+  [
+    '/workspace/settings/connectors/requests/a%2Fb/set-up',
+    { kind: 'connector-request', connectorId: 'a/b' },
+    '/workspace/settings/connectors/requests/a%2Fb/set-up',
   ],
 ];
 
@@ -255,5 +305,35 @@ describe('S6b-3b editor routes', () => {
   it('knows each canonical editor path as itself', () => {
     for (const [, route, canonical] of TABLE) expect(knownAppPath(canonical)).toBe(settingsRoutePath(route));
     expect(knownAppPath('/workspace/settings/agents/a1/edit')).toBe('/workspace/settings/agents/a1/edit');
+  });
+});
+
+describe('S6b-3c connector routes', () => {
+  const CONNECTOR_ROUTES: SettingsRoute[] = [
+    { kind: 'connector-new', form: 'remote' },
+    { kind: 'connector-new', form: 'general' },
+    { kind: 'connector-edit', connectorId: 'c1' },
+    { kind: 'connector-request', connectorId: 'c1' },
+    { kind: 'connector-directory' },
+    { kind: 'connector-listing' },
+  ];
+
+  it('sends a non-admin on any connector path to the default route', () => {
+    for (const route of CONNECTOR_ROUTES) expect(allowedSettingsRoute(route, false)).toEqual(SKILLS);
+  });
+
+  it('leaves an admin on each connector path', () => {
+    for (const route of CONNECTOR_ROUTES) expect(allowedSettingsRoute(route, true)).toEqual(route);
+  });
+
+  it('belongs every connector kind to the Connectors nav item', () => {
+    for (const route of CONNECTOR_ROUTES) expect(settingsRouteTab(route)).toBe('connectors');
+  });
+
+  it('knows each canonical connector path as itself', () => {
+    for (const route of CONNECTOR_ROUTES) {
+      const path = settingsRoutePath(route);
+      expect(knownAppPath(path)).toBe(path);
+    }
   });
 });

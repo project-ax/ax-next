@@ -1,11 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import {
   pointsSomewhereNew as serverPointsSomewhereNew,
   reservedCredentialNameMessage,
   type RetargetSubject,
 } from '@ax/connectors';
-import { ConnectorEditDialog } from '../ConnectorEditDialog';
+// The form on its page (S6b-3c): an edit at its own address, read through the router.
+import { DISCARD_TITLE, LIST_PATH, editPath, openRemoteForm, stubConnectorsList } from './connector-pages';
+import { currentPath } from '@/lib/app-history';
 import {
   CONNECTOR_SIGN_OUT_FAILED,
   CONNECTOR_SIGN_OUT_FAILED_MESSAGE,
@@ -148,6 +150,9 @@ const subject = (c: Connector) =>
   ({ id: c.id, keyMode: c.keyMode, capabilities: c.capabilities }) as unknown as RetargetSubject;
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/workspace');
+  // A page that leaves lands on the Connectors list, which reads its own data.
+  stubConnectorsList();
   vault = new Map();
   signOuts = 0;
   calls = [];
@@ -218,25 +223,25 @@ beforeEach(() => {
   );
 });
 
+afterEach(() => vi.restoreAllMocks());
+
 async function openEditor(connector: Connector, stored: Record<string, string> = {}) {
   row = connector;
   for (const [ref, value] of Object.entries(stored)) vault.set(ref, btoa(value));
-  const options = {
-    target: connector,
-    open: true,
-    onOpenChange: vi.fn(),
-    onSaved: vi.fn(),
-  };
-  render(<ConnectorEditDialog {...options} />);
+  openRemoteForm(connector);
   await screen.findByLabelText('Name');
   await saveIsLive();
-  return options;
 }
-const saveButton = () => screen.getByRole('button', { name: 'Save changes' });
+const saveButton = () => screen.getByRole('button', { name: 'Save' });
 /** Discovery has answered for the URL on screen (it waits 500 ms after the
- *  last keystroke), so Save is live. Generous: the machine may be busy. */
+ *  last keystroke), so Save is live: the form says how the server signs in.
+ *  Generous: the machine may be busy. */
 const saveIsLive = () =>
-  waitFor(() => expect(saveButton()).toBeEnabled(), { timeout: 5000 });
+  waitFor(() => expect(screen.getByText(/^Sign-in: /)).toBeInTheDocument(), { timeout: 5000 });
+const question = () => screen.queryByRole('dialog', { name: DISCARD_TITLE });
+/** An edit to save: Save shows only once there is one. A new name points the connector nowhere new. */
+const rename = () => fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed' } });
+const backLink = () => screen.getByRole('link', { name: 'Back to Connectors' });
 async function moveTo(url: string) {
   fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: url } });
   await saveIsLive();
@@ -265,7 +270,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
 
   it('moving a per-agent-key connector says each agent adds its key again, and asks nothing more', async () => {
     discover = () => KEY_SERVER;
-    const options = await openEditor(perAgentKeyConnector());
+    await openEditor(perAgentKeyConnector());
     await moveTo('https://mcp.other-docs.example/mcp');
     expect(note()).toHaveTextContent(
       `${SIGNS_OUT} Each agent adds its key again from its Connectors tab.`,
@@ -275,7 +280,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     expect(screen.queryByText(/Send saved headers to/)).toBeNull();
     expect(screen.queryByRole('checkbox')).toBeNull();
     fireEvent.click(saveButton());
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(calls).toEqual(['PATCH /admin/connectors/docs']);
     expect(signOuts).toBe(1);
   });
@@ -308,7 +313,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
 
   it('a retarget save writes the connector first, then the re-entered key', async () => {
     discover = () => KEY_SERVER;
-    const options = await openEditor(sharedKeyConnector(), {
+    await openEditor(sharedKeyConnector(), {
       [SHARED_KEY_REF]: 'old-shared-key',
     });
     await moveTo('https://mcp.other-crm.example/mcp');
@@ -316,7 +321,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
       target: { value: 'new-shared-key' },
     });
     fireEvent.click(saveButton());
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(calls).toEqual([
       'PATCH /admin/connectors/crm',
       'POST /admin/destinations/account/credential',
@@ -334,7 +339,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
   });
 
   it('a retarget save writes the connector first, then the re-entered client secret', async () => {
-    const options = await openEditor(ownClientConnector(), {
+    await openEditor(ownClientConnector(), {
       [OWN_SECRET_REF]: 'old-client-secret',
     });
     expect(screen.getByText('Saved securely')).toBeVisible();
@@ -347,7 +352,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
       target: { value: 'new-client-secret' },
     });
     fireEvent.click(saveButton());
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(calls).toEqual([
       'PATCH /admin/connectors/linear',
       'POST /admin/destinations/account/credential',
@@ -389,7 +394,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
   });
 
   it('Remove lifts the client-secret requirement on a retarget', async () => {
-    const options = await openEditor(ownClientConnector(), {
+    await openEditor(ownClientConnector(), {
       [OWN_SECRET_REF]: 'old-client-secret',
     });
     await moveTo('https://elsewhere.example/mcp');
@@ -408,7 +413,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     expect(note()).toHaveTextContent(SIGNS_OUT);
     expect(note()).not.toHaveTextContent('client secret');
     fireEvent.click(saveButton());
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(calls).toEqual(['PATCH /admin/connectors/linear']);
     const [slot] = (writes[0]!.body.capabilities as { credentials: Record<string, unknown>[] })
       .credentials;
@@ -419,7 +424,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
 
   it('a refused PATCH (503 connector-sign-out-failed) shows its message and writes no secret', async () => {
     refusePatch = () => json({ error: CONNECTOR_SIGN_OUT_FAILED }, 503);
-    const options = await openEditor(ownClientConnector(), {
+    await openEditor(ownClientConnector(), {
       [OWN_SECRET_REF]: 'old-client-secret',
     });
     await moveTo('https://elsewhere.example/mcp');
@@ -430,8 +435,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     expect(await screen.findByText(CONNECTOR_SIGN_OUT_FAILED_MESSAGE)).toBeVisible();
     expect(calls).toEqual(['PATCH /admin/connectors/linear']);
     expect(vault.get(OWN_SECRET_REF)).toBe(btoa('old-client-secret'));
-    expect(options.onSaved).not.toHaveBeenCalled();
-    expect(options.onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(currentPath()).toBe(editPath('linear'));
     // What was typed is still there for the next try.
     expect(screen.getByLabelText(/Client secret/)).toHaveValue('new-client-secret');
   });
@@ -442,7 +446,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     discover = () => KEY_SERVER;
     refusePatch = () => json({ error: OWNER_ONLY_CHANGE }, 403);
     await openEditor(sharedKeyConnector(), { [SHARED_KEY_REF]: 'old-shared-key' });
-    fireEvent.click(screen.getByRole('button', { name: /Saved securely/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
     fireEvent.change(screen.getByLabelText('Value'), {
       target: { value: 'new-shared-key' },
     });
@@ -463,7 +467,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     discover = () => KEY_SERVER;
     refusePatch = () => json({ error: reason }, 400);
     await openEditor(sharedKeyConnector(), { [SHARED_KEY_REF]: 'old-shared-key' });
-    fireEvent.click(screen.getByRole('button', { name: /Saved securely/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
     fireEvent.change(screen.getByLabelText('Value'), {
       target: { value: 'new-shared-key' },
     });
@@ -473,11 +477,69 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     expect(vault.get(SHARED_KEY_REF)).toBe(btoa('old-shared-key'));
   });
 
-  it('partial save: a key write that fails after the PATCH says so, stays open, and Save writes it', async () => {
+  // A typed value is an unsaved change on its own, with nothing else edited: leaving asks, so it isn't dropped unseen.
+  it.each([
+    {
+      what: 'a shared key',
+      connector: sharedKeyConnector,
+      stored: { [SHARED_KEY_REF]: 'old-shared-key' },
+      signIn: KEY_SERVER,
+      label: 'Value',
+    },
+    {
+      what: 'a client secret',
+      connector: ownClientConnector,
+      stored: { [OWN_SECRET_REF]: 'old-client-secret' },
+      signIn: OAUTH_SERVER,
+      label: 'Client secret (optional)',
+    },
+  ])('$what typed alone asks before leaving; Discard in the question leaves and writes nothing', async (c) => {
+    discover = () => c.signIn;
+    const connector = c.connector();
+    await openEditor(connector, c.stored);
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    fireEvent.change(screen.getByLabelText(c.label), { target: { value: 'typed-value' } });
+    expect(saveButton()).toBeInTheDocument();
+    fireEvent.click(backLink());
+    const ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
+    expect(currentPath()).toBe(editPath(connector.id));
+    fireEvent.click(within(ask).getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+    expect(calls).toEqual([]);
+  });
+
+  // A save that points nowhere new keeps the stored key: a replacement that didn't get written is still the old one.
+  it('a replacement key that fails after the PATCH: Discard shows the old one still saved, with no bar', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     discover = () => KEY_SERVER;
     failingCredentialWrites = 1;
-    const options = await openEditor(sharedKeyConnector(), {
+    await openEditor(sharedKeyConnector(), { [SHARED_KEY_REF]: 'old-shared-key' });
+    expect(screen.getByText('Saved securely')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: 'new-shared-key' } });
+    fireEvent.click(saveButton());
+    expect(
+      await screen.findByText('We saved the connector, but couldn’t save the key. Try saving again.'),
+    ).toBeVisible();
+    expect(calls).toEqual(['PATCH /admin/connectors/crm', 'POST /admin/destinations/account/credential']);
+    expect(signOuts).toBe(0);
+    expect(vault.get(SHARED_KEY_REF)).toBe(btoa('old-shared-key'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.getByText('Saved securely')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Value')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
+    fireEvent.click(backLink());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+    expect(question()).toBeNull();
+  });
+
+  it('partial save: a key write that fails after the PATCH says so, stays on the page, and Save writes it', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    discover = () => KEY_SERVER;
+    failingCredentialWrites = 1;
+    await openEditor(sharedKeyConnector(), {
       [SHARED_KEY_REF]: 'old-shared-key',
     });
     await moveTo('https://mcp.other-crm.example/mcp');
@@ -494,14 +556,13 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
       'PATCH /admin/connectors/crm',
       'POST /admin/destinations/account/credential',
     ]);
-    expect(options.onSaved).not.toHaveBeenCalled();
-    expect(options.onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(currentPath()).toBe(editPath('crm'));
     // The connector moved and its old key is gone; the one typed is kept.
     expect(vault.has(SHARED_KEY_REF)).toBe(false);
     expect(screen.getByLabelText('Value')).toHaveValue('new-shared-key');
     await saveIsLive();
     fireEvent.click(saveButton());
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(calls).toEqual([
       'PATCH /admin/connectors/crm',
       'POST /admin/destinations/account/credential',
@@ -556,7 +617,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     discover = () => KEY_SERVER;
     failingCredentialWrites = 1;
     failingCredentialStatus = 422;
-    const options = await openEditor(sharedKeyConnector(), {
+    await openEditor(sharedKeyConnector(), {
       [SHARED_KEY_REF]: 'old-shared-key',
     });
     await moveTo('https://mcp.other-crm.example/mcp');
@@ -569,14 +630,14 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
         'We saved the connector, but couldn’t save the key. Try saving again. We could not confirm this key. Check it and try again.',
       ),
     ).toBeVisible();
-    expect(options.onSaved).not.toHaveBeenCalled();
+    expect(currentPath()).toBe(editPath('crm'));
   });
 
   it('partial save: a rejected client secret (422) shows the reason after the saved-the-connector sentence', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     failingCredentialWrites = 1;
     failingCredentialStatus = 422;
-    const options = await openEditor(ownClientConnector(), {
+    await openEditor(ownClientConnector(), {
       [OWN_SECRET_REF]: 'old-client-secret',
     });
     await moveTo('https://elsewhere.example/mcp');
@@ -589,13 +650,13 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
         'We saved the connector, but couldn’t save the client secret. Try saving again. We could not confirm this key. Check it and try again.',
       ),
     ).toBeVisible();
-    expect(options.onSaved).not.toHaveBeenCalled();
+    expect(currentPath()).toBe(editPath('linear'));
   });
 
   it('partial save: a client secret write that fails after the PATCH says so, and Save writes it', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     failingCredentialWrites = 1;
-    const options = await openEditor(ownClientConnector(), {
+    await openEditor(ownClientConnector(), {
       [OWN_SECRET_REF]: 'old-client-secret',
     });
     await moveTo('https://elsewhere.example/mcp');
@@ -608,11 +669,11 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
         'We saved the connector, but couldn’t save the client secret. Try saving again.',
       ),
     ).toBeVisible();
-    expect(options.onSaved).not.toHaveBeenCalled();
+    expect(currentPath()).toBe(editPath('linear'));
     expect(screen.getByLabelText(/Client secret/)).toHaveValue('new-client-secret');
     await saveIsLive();
     fireEvent.click(saveButton());
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(calls).toEqual([
       'PATCH /admin/connectors/linear',
       'POST /admin/destinations/account/credential',
@@ -632,7 +693,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
       vi.spyOn(console, 'warn').mockImplementation(() => {});
       discover = () => KEY_SERVER;
       failingCredentialWrites = 1;
-      const options = await openEditor(sharedKeyConnector(), {
+      await openEditor(sharedKeyConnector(), {
         [SHARED_KEY_REF]: 'old-shared-key',
       });
       await moveTo('https://mcp.other-crm.example/mcp');
@@ -657,7 +718,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
       // The key typed earlier stays in view, so Save writes what is shown.
       expect(screen.getByLabelText('Value')).toHaveValue('new-shared-key');
       fireEvent.click(saveButton());
-      await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
       expect(signOuts).toBe(2);
       expect(vault.get(SHARED_KEY_REF)).toBe(btoa('new-shared-key'));
     });
@@ -748,7 +809,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
       ],
       defaults: [],
     };
-    const options = await openEditor(sharedKeyConnector(), {
+    await openEditor(sharedKeyConnector(), {
       [SHARED_KEY_REF]: 'old-shared-key',
     });
     const toolRow = () => screen.queryByRole('group', { name: 'Permission for List records' });
@@ -768,7 +829,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     // The list on hand is the old address's, so it isn't offered as the new one's.
     expect(toolRow()).toBeNull();
     fireEvent.click(saveButton());
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(calls).toEqual([
       'PATCH /admin/connectors/crm',
       'POST /admin/destinations/account/credential',
@@ -778,11 +839,11 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     expect(calls.some((c) => c.includes('/tool-permissions'))).toBe(false);
   });
 
-  it('closing after a partial save refreshes the list (the connector did change)', async () => {
+  it('leaving after a partial save asks first; Discard leaves for the list, which reads afresh', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     discover = () => KEY_SERVER;
     failingCredentialWrites = 1;
-    const options = await openEditor(sharedKeyConnector(), {
+    await openEditor(sharedKeyConnector(), {
       [SHARED_KEY_REF]: 'old-shared-key',
     });
     await moveTo('https://mcp.other-crm.example/mcp');
@@ -795,17 +856,22 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
         'We saved the connector, but couldn’t save the key. Try saving again.',
       ),
     ).toBeVisible();
-    expect(options.onSaved).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(options.onSaved).toHaveBeenCalledTimes(1);
-    expect(options.onOpenChange).toHaveBeenCalledWith(false);
+    expect(currentPath()).toBe(editPath('crm'));
+    // The typed key isn't saved yet: leaving asks, and Discard drops it.
+    fireEvent.click(backLink());
+    const ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+    expect(await screen.findByRole('button', { name: 'New connector' })).toBeInTheDocument();
+    expect(calls).toEqual(['PATCH /admin/connectors/crm', 'POST /admin/destinations/account/credential']);
   });
 
-  it('closing without saving does not refresh the list', async () => {
-    const options = await openEditor(oauthConnector());
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(options.onOpenChange).toHaveBeenCalledWith(false);
-    expect(options.onSaved).not.toHaveBeenCalled();
+  it('leaving without saving asks nothing and writes nothing', async () => {
+    await openEditor(oauthConnector());
+    fireEvent.click(backLink());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+    expect(question()).toBeNull();
+    expect(calls).toEqual([]);
   });
 
   // A partial save's PATCH landed and cleared the saved key or secret, so a
@@ -816,7 +882,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
       vi.spyOn(console, 'warn').mockImplementation(() => {});
       discover = () => KEY_SERVER;
       failingCredentialWrites = 1;
-      const options = await openEditor(sharedKeyConnector(), {
+      await openEditor(sharedKeyConnector(), {
         [SHARED_KEY_REF]: 'old-shared-key',
       });
       await moveTo('https://mcp.other-crm.example/mcp');
@@ -841,13 +907,13 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
         ),
       ).toBeVisible();
       expect(calls.length).toBe(before);
-      expect(options.onSaved).not.toHaveBeenCalled();
+      expect(currentPath()).toBe(editPath('crm'));
     });
 
     it('a client secret: emptying the box is refused, not shown as "Saved securely"', async () => {
       vi.spyOn(console, 'warn').mockImplementation(() => {});
       failingCredentialWrites = 1;
-      const options = await openEditor(ownClientConnector(), {
+      await openEditor(ownClientConnector(), {
         [OWN_SECRET_REF]: 'old-client-secret',
       });
       await moveTo('https://elsewhere.example/mcp');
@@ -872,7 +938,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
         ),
       ).toBeVisible();
       expect(calls.length).toBe(before);
-      expect(options.onSaved).not.toHaveBeenCalled();
+      expect(currentPath()).toBe(editPath('linear'));
     });
 
     // Not a move at all: a first-time secret. The PATCH names where it will be
@@ -886,7 +952,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
       connector.capabilities.credentials = [
         { kind: 'oauth', slot: 'MCP_OAUTH', server: 'linear', clientId: 'cid' },
       ];
-      const options = await openEditor(connector);
+      await openEditor(connector);
       fireEvent.change(screen.getByLabelText(/Client secret/), {
         target: { value: 'first-client-secret' },
       });
@@ -912,13 +978,13 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
         ),
       ).toBeVisible();
       expect(calls.length).toBe(before);
-      expect(options.onSaved).not.toHaveBeenCalled();
+      expect(currentPath()).toBe(editPath('linear'));
       // Typed again, it is written, and the requirement lifts.
       fireEvent.change(screen.getByLabelText(/Client secret/), {
         target: { value: 'first-client-secret' },
       });
       fireEvent.click(saveButton());
-      await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
       expect(vault.get(OWN_SECRET_REF)).toBe(btoa('first-client-secret'));
     });
   });
@@ -927,7 +993,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
   // so Save never replaces a live key with something the admin can't see.
   it('putting the address back keeps a re-typed key in view, and Save writes what is shown', async () => {
     discover = () => KEY_SERVER;
-    const options = await openEditor(sharedKeyConnector(), {
+    await openEditor(sharedKeyConnector(), {
       [SHARED_KEY_REF]: 'old-shared-key',
     });
     await moveTo('https://mcp.other-crm.example/mcp');
@@ -939,7 +1005,7 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     expect(screen.queryByText('Saved securely')).toBeNull();
     expect(screen.getByLabelText('Value')).toHaveValue('new-shared-key');
     fireEvent.click(saveButton());
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(calls).toEqual([
       'PATCH /admin/connectors/crm',
       'POST /admin/destinations/account/credential',
@@ -966,13 +1032,15 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
       ['an OAuth connector on its own client', ownClientConnector, OAUTH_SERVER, { [OWN_SECRET_REF]: 'old' }],
       ['a shared-key connector', sharedKeyConnector, KEY_SERVER, { [SHARED_KEY_REF]: 'old' }],
     ])(
-      'a plain no-op save of %s does not warn, asks for nothing again, and signs nobody out',
+      // On the page Save shows only once there's an edit: a new name points nowhere new.
+      'a save that only renames %s does not warn, asks for nothing again, and signs nobody out',
       async (_name, make, answer, stored) => {
         discover = () => answer;
-        const options = await openEditor(make(), stored);
+        await openEditor(make(), stored);
+        rename();
         expect(note()).toBeNull();
         fireEvent.click(saveButton());
-        await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+        await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
         expect(calls).toEqual([`PATCH /admin/connectors/${row.id}`]);
         expect(signOuts).toBe(0);
         expect([...vault.keys()]).toEqual(Object.keys(stored));
@@ -983,17 +1051,18 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
       ['an OAuth connector', oauthConnector, OAUTH_SERVER, {}],
       ['a header-only connector', sharedKeyConnector, KEY_SERVER, { [SHARED_KEY_REF]: 'old' }],
     ])(
-      'no-op save with newly discovered hosts does not warn (%s)',
+      'a rename-only save with newly discovered hosts does not warn (%s)',
       async (_name, make, answer, stored) => {
         const connector = make();
         const savedUrl = connector.capabilities.mcpServers[0]!.url;
         // Discovery finds a sign-in host the row never stored.
         discover = (url) =>
           url === savedUrl ? { ...answer, hosts: ['auth.discovered.example'] } : answer;
-        const options = await openEditor(connector, stored);
+        await openEditor(connector, stored);
+        rename();
         expect(note()).toBeNull();
         fireEvent.click(saveButton());
-        await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+        await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
         // The host is saved, and that alone binds no stored credential anywhere
         // new: only a key with no header goes to these hosts.
         expect(writes[0]!.body.capabilities).toMatchObject({

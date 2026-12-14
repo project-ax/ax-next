@@ -1,10 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { ConnectorsTab } from '../ConnectorsTab';
+import { forgetDirectoryQuery } from '../ConnectorDirectory';
 import * as connectorsLib from '@/lib/connectors';
 import * as directoryLib from '@/lib/connector-directory';
 import { directoryPage } from '@/lib/__tests__/directory-fixtures';
 import type { ConnectorSummary } from '@/lib/connectors';
+import { currentPath } from '@/lib/app-history';
+import { LIST_PATH, DIRECTORY_PATH, NEW_GENERAL_PATH, openSettingsPage } from './connector-pages';
 
 const EXISTING: ConnectorSummary = {
   id: 'my-notion', name: 'My Notion', description: '', usageNote: '', keyMode: 'personal',
@@ -32,6 +35,8 @@ const flushTask = () => act(() => new Promise<void>((resolve) => setTimeout(reso
 
 describe('New connector asks what kind (TASK-1239)', () => {
   beforeEach(() => {
+    window.history.replaceState(null, '', LIST_PATH);
+    forgetDirectoryQuery();
     vi.spyOn(connectorsLib, 'listConnectors').mockResolvedValue([EXISTING]);
     vi.spyOn(connectorsLib, 'listAuthoredProposals').mockResolvedValue([]);
     vi.spyOn(directoryLib, 'searchDirectory').mockResolvedValue(directoryPage());
@@ -48,14 +53,15 @@ describe('New connector asks what kind (TASK-1239)', () => {
     const create = vi.spyOn(connectorsLib, 'createConnector').mockResolvedValue({
       ...EXISTING, id: 'dev-stack', name: 'Dev stack', capabilities: connectorsLib.emptyCapabilities(),
     });
-    render(<ConnectorsTab />);
+    openSettingsPage({ kind: 'settings', tab: 'connectors' });
     fireEvent.click(await screen.findByRole('button', { name: 'New connector' }));
     const chooser = await screen.findByRole('dialog', { name: 'New connector' });
     fireEvent.click(within(chooser).getByRole('radio', { name: SERVICES }));
     fireEvent.click(within(chooser).getByRole('button', { name: 'Continue' }));
 
     const name = await screen.findByLabelText(/service name/i);
-    const editor = name.closest('[role="dialog"]') as HTMLElement;
+    expect(currentPath()).toBe(NEW_GENERAL_PATH);
+    const editor = screen.getByRole('main');
     fireEvent.change(name, { target: { value: 'Dev stack' } });
     fireEvent.change(within(editor).getByLabelText(/paste a docker-compose/i), { target: { value: COMPOSE } });
     fireEvent.click(within(editor).getByRole('button', { name: /add services from this file/i }));
@@ -80,13 +86,13 @@ describe('New connector asks what kind (TASK-1239)', () => {
       ['redis', PINNED['redis:7']],
       ['postgres', PINNED['postgres:16']],
     ]);
-    // Saved: the editor closes and the list is read again.
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // Saved: the page leaves for the list, which is read again.
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     await waitFor(() => expect(connectorsLib.listConnectors).toHaveBeenCalledTimes(2));
   });
 
-  it('focus returns to New connector whether the admin cancels the question or the editor after it', async () => {
-    render(<ConnectorsTab />);
+  it('cancelling the question returns focus to New connector; cancelling the editor after it lands on the list’s title', async () => {
+    openSettingsPage({ kind: 'settings', tab: 'connectors' });
     const opener = await screen.findByRole('button', { name: 'New connector' });
     // Arrive the way a keyboard user does, then activate.
     opener.focus();
@@ -101,15 +107,18 @@ describe('New connector asks what kind (TASK-1239)', () => {
     const chooser = await screen.findByRole('dialog', { name: 'New connector' });
     fireEvent.click(within(chooser).getByRole('radio', { name: SERVICES }));
     fireEvent.click(within(chooser).getByRole('button', { name: 'Continue' }));
-    const editor = (await screen.findByLabelText(/service name/i)).closest('[role="dialog"]') as HTMLElement;
-    fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(document.activeElement).toBe(opener));
+    await screen.findByLabelText(/service name/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    // The editor was a page of its own: back on the list, focus is on its title.
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Connectors' })),
+    );
   });
 
   it('the directory’s New connector asks the same question, and Cancel leaves the directory as it was', async () => {
     vi.spyOn(directoryLib, 'searchDirectory').mockResolvedValue(directoryPage({ syncedAt: null }));
-    render(<ConnectorsTab />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Find in directory' }));
+    render(<ConnectorsTab view="directory" />);
     fireEvent.click(await screen.findByRole('button', { name: 'New connector' }));
     const chooser = await screen.findByRole('dialog', { name: 'New connector' });
     fireEvent.click(within(chooser).getByRole('button', { name: 'Cancel' }));
@@ -120,7 +129,7 @@ describe('New connector asks what kind (TASK-1239)', () => {
   });
 
   it('Escape closes the question without opening an editor, even with services picked, and the tab asks again', async () => {
-    render(<ConnectorsTab />);
+    render(<ConnectorsTab view="list" />);
     const opener = await screen.findByRole('button', { name: 'New connector' });
     opener.focus();
     fireEvent.click(opener);
@@ -138,7 +147,7 @@ describe('New connector asks what kind (TASK-1239)', () => {
   });
 
   it('a right-click or ctrl+click on the backdrop leaves the question open, like every other dialog', async () => {
-    render(<ConnectorsTab />);
+    render(<ConnectorsTab view="list" />);
     fireEvent.click(await screen.findByRole('button', { name: 'New connector' }));
     await screen.findByRole('dialog', { name: 'New connector' });
     // Radix arms its outside-click listener one task after the layer mounts.
@@ -155,10 +164,9 @@ describe('New connector asks what kind (TASK-1239)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('Continue opens the editor, and closing the editor returns focus to the button that opened the chooser', async () => {
+  it('Continue opens the editor, and closing the editor returns to the directory, focus on its title', async () => {
     vi.spyOn(directoryLib, 'searchDirectory').mockResolvedValue(directoryPage({ syncedAt: null }));
-    render(<ConnectorsTab />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Find in directory' }));
+    openSettingsPage({ kind: 'connector-directory' });
     // The directory's own New connector, not the header's: the editor must record this one.
     const opener = await screen.findByRole('button', { name: 'New connector' });
     opener.focus();
@@ -167,10 +175,17 @@ describe('New connector asks what kind (TASK-1239)', () => {
     // MCP server is the default.
     expect(within(chooser).getByRole('radio', { name: 'MCP server' })).toBeChecked();
     fireEvent.click(within(chooser).getByRole('button', { name: 'Continue' }));
-    const editor = await screen.findByRole('dialog', { name: 'Add connector' });
+    // The remote form's own page (S6b-3c), its title focused.
+    const title = await screen.findByRole('heading', { level: 1, name: 'Add connector' });
+    await waitFor(() => expect(title).toHaveFocus());
     expect(screen.queryByRole('dialog', { name: 'New connector' })).toBeNull();
-    fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(opener));
+    expect(currentPath()).toBe(`${LIST_PATH}/new`);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('heading', { level: 1, name: 'Add connector' })).toBeNull());
+    await waitFor(() => expect(currentPath()).toBe(DIRECTORY_PATH));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Connectors' })),
+    );
+    expect(screen.getByText('The directory isn’t available yet')).toBeInTheDocument();
   });
 });

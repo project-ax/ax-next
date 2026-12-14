@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
-import { LegacyConnectorEditDialog as ConnectorEditDialog } from '../LegacyConnectorEditDialog';
+import { act, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { renderGeneralForm, LIST_PATH } from './connector-pages';
+import { currentPath } from '@/lib/app-history';
 import { RESERVED_CREDENTIAL_NAME_REFUSAL_ENDING } from '@ax/core/error-codes';
 import * as connectorsLib from '@/lib/connectors';
 import * as credentialsLib from '@/lib/credentials';
@@ -35,7 +36,7 @@ const oauthResult = (hosts: string[]): oauthLib.OAuthDiscovery => ({
   clientRegistration: { cimd: false, dcr: true },
 });
 
-describe('ConnectorEditDialog', () => {
+describe('GeneralConnectorForm', () => {
   beforeEach(() => {
     vi.spyOn(oauthLib, 'discoverOAuthHosts').mockResolvedValue(oauthResult([]));
     vi.spyOn(connectorsLib, 'getConnector').mockResolvedValue(FULL);
@@ -59,7 +60,7 @@ describe('ConnectorEditDialog', () => {
   const gmailUrl = 'https://gmailmcp.googleapis.com/mcp/v1';
   const gmailHosts = ['accounts.google.com', 'gmailmcp.googleapis.com', 'oauth2.googleapis.com'];
   async function httpDraft(url = gmailUrl) {
-    render(<ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />);
+    renderGeneralForm({ isNew: true });
     fireEvent.change(await screen.findByLabelText(/service name/i), { target: { value: 'Gmail' } });
     fireEvent.change(screen.getByLabelText(/^url$/i), { target: { value: url } });
   }
@@ -67,8 +68,7 @@ describe('ConnectorEditDialog', () => {
   it('while it saves, Save keeps its name and says it is busy, and Cancel waits', async () => {
     let finish!: (connector: Connector) => void;
     vi.mocked(connectorsLib.createConnector).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
-    const onSaved = vi.fn();
-    render(<ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={onSaved} />);
+    renderGeneralForm({ isNew: true });
     fireEvent.change(await screen.findByLabelText(/service name/i), { target: { value: 'Stripe' } });
     fireEvent.click(screen.getByRole('radio', { name: /direct api/i }));
     fireEvent.change(screen.getByLabelText(/allowed hosts/i), { target: { value: 'api.stripe.com' } });
@@ -76,7 +76,8 @@ describe('ConnectorEditDialog', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /^save$/i })).toHaveAttribute('aria-busy', 'true'));
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
     await act(async () => finish(FULL));
-    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    // Landed: the page leaves for the list.
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
   });
 
   it('shows discovered Gmail hosts before saving, then merges them with manual hosts without duplicates', async () => {
@@ -114,10 +115,11 @@ describe('ConnectorEditDialog', () => {
       ...connectorsLib.emptyCapabilities(), allowedHosts: ['custom.example.com'], credentials: [oauthSlot],
       mcpServers: [{ name: 'gmail', transport: 'http', url: gmailUrl, allowedHosts: [], credentials: [] }, secondServer],
     } };
-    vi.mocked(connectorsLib.getConnector).mockResolvedValue(existing);
     vi.mocked(oauthLib.discoverOAuthHosts).mockResolvedValue(oauthResult(gmailHosts));
-    render(<ConnectorEditDialog target={existing} open onOpenChange={() => {}} onSaved={() => {}} />);
+    renderGeneralForm({ isNew: false, connector: existing });
     await screen.findByText('accounts.google.com', { exact: true });
+    // An edit page saves through its bar, which shows once something changed.
+    fireEvent.change(screen.getByLabelText(/^description$/i), { target: { value: 'Mail.' } });
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => expect(connectorsLib.patchConnector).toHaveBeenCalled());
     const [id, body] = vi.mocked(connectorsLib.patchConnector).mock.calls[0]!;
@@ -179,15 +181,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('create mode: a blank form, submitting calls createConnector with a slugged id', async () => {
-    const onSaved = vi.fn();
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={onSaved}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     const name = await screen.findByLabelText(/service name/i);
     fireEvent.change(name, { target: { value: 'Stripe Billing' } });
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
@@ -196,18 +190,11 @@ describe('ConnectorEditDialog', () => {
     expect(body.connectorId).toBe('stripe-billing');
     expect(body.name).toBe('Stripe Billing');
     expect(body).not.toHaveProperty('visibility');
-    expect(onSaved).toHaveBeenCalled();
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
   });
 
   it('create mode: a name-less submit never creates a connector', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     const form = (await screen.findByLabelText(/service name/i)).closest('form')!;
     fireEvent.submit(form);
     await Promise.resolve();
@@ -215,17 +202,12 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('edit mode: prefills from the full connector and patches on save', async () => {
-    const onSaved = vi.fn();
-    render(
-      <ConnectorEditDialog
-        target={SUMMARY}
-        open
-        onOpenChange={() => {}}
-        onSaved={onSaved}
-      />,
-    );
+    renderGeneralForm({ isNew: false, connector: FULL });
     const name = await screen.findByLabelText(/service name/i);
     await waitFor(() => expect(name).toHaveValue('Google Drive'));
+    // Nothing changed, nothing to save: the bar shows once something has.
+    expect(screen.queryByRole('button', { name: /^save$/i })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/^description$/i), { target: { value: 'Drive files and folders.' } });
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() =>
       // The admin variant writes via the /admin/connectors route base (TASK-129).
@@ -235,20 +217,13 @@ describe('ConnectorEditDialog', () => {
         '/admin/connectors',
       ),
     );
-    expect(onSaved).toHaveBeenCalled();
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
   });
 
   // --- mechanism-first picker ---------------------------------------------
 
   it('leads with the segmented mechanism picker (no Advanced disclosure)', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     await screen.findByLabelText(/service name/i);
     // All three mechanism options are present up-front.
     expect(screen.getByRole('radio', { name: /mcp server/i })).toBeInTheDocument();
@@ -263,14 +238,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('MCP is the default mechanism and shows the server URL (no transport, command or args)', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     await screen.findByLabelText(/service name/i);
     expect(screen.getByLabelText(/^url$/i)).toBeInTheDocument();
     // Local (stdio) servers are gone: there is nothing to pick or type for one.
@@ -282,14 +250,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('Direct API hides the server URL + package picker', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     await screen.findByLabelText(/service name/i);
     fireEvent.click(screen.getByRole('radio', { name: /direct api/i }));
     expect(screen.queryByLabelText(/^url$/i)).toBeNull();
@@ -298,7 +259,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('lets an HTTP MCP connector save the hosts needed for Google OAuth', async () => {
-    render(<ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />);
+    renderGeneralForm({ isNew: true });
     fireEvent.change(await screen.findByLabelText(/service name/i), { target: { value: 'Gmail' } });
     fireEvent.change(screen.getByLabelText(/^url$/i), { target: { value: 'https://gmailmcp.googleapis.com/mcp/v1' } });
     await waitFor(() => expect(screen.getByRole('button', { name: /^save$/i })).toBeEnabled());
@@ -314,14 +275,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('Command-line tool shows the npm/pypi package picker and submits packages', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     const name = await screen.findByLabelText(/service name/i);
     fireEvent.change(name, { target: { value: 'My CLI' } });
     fireEvent.click(screen.getByRole('radio', { name: /command-line tool/i }));
@@ -338,14 +292,7 @@ describe('ConnectorEditDialog', () => {
   // --- structured credential slot rows ------------------------------------
 
   it('credential slots are structured rows (Label + Machine name only — no share-by-service field)', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     const name = await screen.findByLabelText(/service name/i);
     fireEvent.change(name, { target: { value: 'OAuth Svc' } });
     fireEvent.click(screen.getByRole('radio', { name: /direct api/i }));
@@ -368,14 +315,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('edit mode prefills the structured slot row from the loaded connector', async () => {
-    render(
-      <ConnectorEditDialog
-        target={SUMMARY}
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: false, connector: FULL });
     await screen.findByLabelText(/service name/i);
     await waitFor(() =>
       expect(screen.getByLabelText(/machine name/i)).toHaveValue('token'),
@@ -385,28 +325,14 @@ describe('ConnectorEditDialog', () => {
   // --- admin vs user variant ----------------------------------------------
 
   it('admin variant has no Sharing control and no default-on control', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     await screen.findByLabelText(/service name/i);
     expect(screen.queryByText(/^Sharing$/i)).toBeNull();
     expect(screen.queryByText(/default-on/i)).toBeNull();
   });
 
   it('creates a new connector with no visibility in the body', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     const name = await screen.findByLabelText(/service name/i);
     fireEvent.change(name, { target: { value: 'My Private' } });
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
@@ -418,14 +344,7 @@ describe('ConnectorEditDialog', () => {
 
   // Slice 2a: the /settings/connectors write routes are gone.
   it('creates through the /admin/connectors route base', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     const name = await screen.findByLabelText(/service name/i);
     fireEvent.change(name, { target: { value: 'My Private' } });
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
@@ -439,14 +358,7 @@ describe('ConnectorEditDialog', () => {
   const PINNED = 'docker.io/library/postgres@sha256:' + 'a'.repeat(64);
 
   it('renders a Services (service bundle) section with a compose paste box', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     await screen.findByLabelText(/service name/i);
     // The section title (an exact "Services" text node) + paste box + translate.
     expect(
@@ -459,14 +371,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('pasting a compose with a host mount shows the "we removed these" drop notice', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     await screen.findByLabelText(/service name/i);
     const paste = screen.getByLabelText(/paste a docker-compose/i);
     fireEvent.change(paste, {
@@ -486,9 +391,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('pasting a postgres compose shows what we added', async () => {
-    render(
-      <ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />,
-    );
+    renderGeneralForm({ isNew: true });
     await screen.findByLabelText(/service name/i);
     fireEvent.change(screen.getByLabelText(/paste a docker-compose/i), {
       target: { value: `services:\n  db:\n    image: ${PINNED}\n    ports: ["5432:5432"]\n` },
@@ -502,9 +405,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('a compose with no known image shows no added notice', async () => {
-    render(
-      <ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />,
-    );
+    renderGeneralForm({ isNew: true });
     await screen.findByLabelText(/service name/i);
     fireEvent.change(screen.getByLabelText(/paste a docker-compose/i), {
       target: {
@@ -522,9 +423,7 @@ describe('ConnectorEditDialog', () => {
     const pin = vi.spyOn(connectorsLib, 'pinImages').mockResolvedValue([
       { image: 'redis:7', pinned: `redis@sha256:${'c'.repeat(64)}` },
     ]);
-    render(
-      <ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />,
-    );
+    renderGeneralForm({ isNew: true });
     await screen.findByLabelText(/service name/i);
     fireEvent.change(screen.getByLabelText(/paste a docker-compose/i), {
       target: { value: `services:\n  cache:\n    image: redis:7\n` },
@@ -542,9 +441,7 @@ describe('ConnectorEditDialog', () => {
       { image: 'redis:7', error: 'image not found' },
     ]);
     const create = vi.spyOn(connectorsLib, 'createConnector');
-    render(
-      <ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />,
-    );
+    renderGeneralForm({ isNew: true });
     fireEvent.change(await screen.findByLabelText(/service name/i), { target: { value: 'Cache' } });
     fireEvent.change(screen.getByLabelText(/paste a docker-compose/i), {
       target: { value: `services:\n  cache:\n    image: redis:7\n` },
@@ -561,9 +458,7 @@ describe('ConnectorEditDialog', () => {
   const TWO_PROFILES = `services:\n  a:\n    image: ${PINNED}\n    profiles: [one]\n  b:\n    image: ${PINNED}\n    profiles: [two]\n`;
 
   async function openAndPaste(yaml: string) {
-    render(
-      <ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />,
-    );
+    renderGeneralForm({ isNew: true });
     fireEvent.change(await screen.findByLabelText(/service name/i), { target: { value: 'Mine' } });
     fireEvent.change(screen.getByLabelText(/paste a docker-compose/i), { target: { value: yaml } });
     fireEvent.click(screen.getByRole('button', { name: /add services from this file/i }));
@@ -704,7 +599,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('A8d: the on-demand switch explains both settings in plain words', async () => {
-    render(<ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />);
+    renderGeneralForm({ isNew: true });
     await screen.findByLabelText(/service name/i);
     expect(
       screen.getByText('Off: they start with every sandbox (up to 8). On: they start together, only when the agent asks (up to 16).'),
@@ -728,9 +623,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('lists app services to run in the sandbox', async () => {
-    render(
-      <ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />,
-    );
+    renderGeneralForm({ isNew: true });
     await screen.findByLabelText(/service name/i);
     fireEvent.change(screen.getByLabelText(/paste a docker-compose/i), {
       target: {
@@ -744,14 +637,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('a malformed compose paste shows an error, not a crash', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     await screen.findByLabelText(/service name/i);
     const paste = screen.getByLabelText(/paste a docker-compose/i);
     fireEvent.change(paste, { target: { value: '- not a mapping' } });
@@ -764,14 +650,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('a translated pinned service submits onto capabilities.services', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     const name = await screen.findByLabelText(/service name/i);
     fireEvent.change(name, { target: { value: 'PG bundle' } });
     const paste = screen.getByLabelText(/paste a docker-compose/i);
@@ -797,14 +676,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('a starter-example chip drops its proven descriptor onto capabilities.services (TASK-159)', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     const name = await screen.findByLabelText(/service name/i);
     fireEvent.change(name, { target: { value: 'Mongo bundle' } });
     // One click on the MongoDB example chip fills a service row with the proven
@@ -830,23 +702,18 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('edit mode prefills declared services from the loaded connector', async () => {
-    vi.spyOn(connectorsLib, 'getConnector').mockResolvedValue({
-      ...FULL,
-      capabilities: {
-        ...FULL.capabilities,
-        services: [
-          { name: 'db', image: PINNED, ports: [5432], env: {}, writablePaths: [] },
-        ],
+    renderGeneralForm({
+      isNew: false,
+      connector: {
+        ...FULL,
+        capabilities: {
+          ...FULL.capabilities,
+          services: [
+            { name: 'db', image: PINNED, ports: [5432], env: {}, writablePaths: [] },
+          ],
+        },
       },
     });
-    render(
-      <ConnectorEditDialog
-        target={SUMMARY}
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
     await screen.findByLabelText(/service name/i);
     await waitFor(() =>
       expect(screen.getByDisplayValue(PINNED)).toBeInTheDocument(),
@@ -857,14 +724,7 @@ describe('ConnectorEditDialog', () => {
     vi.spyOn(connectorsLib, 'createConnector').mockRejectedValue(
       new Error('connector id taken'),
     );
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     const name = await screen.findByLabelText(/service name/i);
     fireEvent.change(name, { target: { value: 'Dup' } });
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
@@ -879,14 +739,7 @@ describe('ConnectorEditDialog', () => {
     // try again" would be a dead end: the editor must say what to change.
     const reason = `"GIT_TOKEN"${RESERVED_CREDENTIAL_NAME_REFUSAL_ENDING}`;
     vi.spyOn(connectorsLib, 'createConnector').mockRejectedValue(new Error(reason));
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     const name = await screen.findByLabelText(/service name/i);
     fireEvent.change(name, { target: { value: 'Git' } });
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
@@ -897,14 +750,7 @@ describe('ConnectorEditDialog', () => {
   // --- oauth credential slot rows (Task 14) --------------------------------
 
   it('switching a slot row to kind "oauth" shows server select + scopes and hides api-key fields; Advanced fields are hidden until opened', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     await screen.findByLabelText(/service name/i);
 
     // Add a slot row (starts as api-key).
@@ -939,7 +785,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('authoring an oauth slot (server + scopes) produces the correct capabilities.credentials entry', async () => {
-    // Stub getConnector to return a connector with an http MCP server so the
+    // A connector with an http MCP server, so the
     // server select has an option to pick.
     const OAUTH_FULL: Connector = {
       ...FULL,
@@ -956,16 +802,7 @@ describe('ConnectorEditDialog', () => {
         ],
       },
     };
-    vi.spyOn(connectorsLib, 'getConnector').mockResolvedValue(OAUTH_FULL);
-
-    render(
-      <ConnectorEditDialog
-        target={SUMMARY}
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: false, connector: OAUTH_FULL });
     const nameInput = await screen.findByLabelText(/service name/i);
     await waitFor(() => expect(nameInput).toHaveValue('Google Drive'));
 
@@ -1013,14 +850,7 @@ describe('ConnectorEditDialog', () => {
   });
 
   it('entering a client_secret in Advanced calls setDestinationCredential and sets clientSecretRef; raw secret is absent from connector body', async () => {
-    render(
-      <ConnectorEditDialog
-        target="new"
-        open
-        onOpenChange={() => {}}
-        onSaved={() => {}}
-      />,
-    );
+    renderGeneralForm({ isNew: true });
     const nameInput = await screen.findByLabelText(/service name/i);
     fireEvent.change(nameInput, { target: { value: 'My OAuth Svc' } });
 
@@ -1092,7 +922,7 @@ describe('ConnectorEditDialog', () => {
 // a key added for it will hand the assistant. It appears with the FIRST key row
 // (a connector that needs no key hands over nothing to disclose) and goes when the
 // last row does.
-describe('ConnectorEditDialog — access disclosure (TASK-700)', () => {
+describe('GeneralConnectorForm — access disclosure (TASK-700)', () => {
   const NOTICE = 'connector-access-notice';
 
   beforeEach(() => {
@@ -1104,9 +934,7 @@ describe('ConnectorEditDialog — access disclosure (TASK-700)', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('editing a connector that takes a key: shows the author notice above the key rows', async () => {
-    render(
-      <ConnectorEditDialog target={SUMMARY} open onOpenChange={() => {}} onSaved={() => {}} />,
-    );
+    renderGeneralForm({ isNew: false, connector: FULL });
     // FULL declares one key, loaded asynchronously into the form.
     const keyRow = await screen.findByText('Key 1');
     const notice = screen.getByTestId(NOTICE);
@@ -1119,9 +947,7 @@ describe('ConnectorEditDialog — access disclosure (TASK-700)', () => {
   });
 
   it('a new connector with no keys yet shows no notice; adding a key brings it, removing the key takes it away', async () => {
-    render(
-      <ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />,
-    );
+    renderGeneralForm({ isNew: true });
     await screen.findByLabelText(/service name/i);
     expect(screen.getByText(/No keys needed/i)).toBeInTheDocument();
     expect(screen.queryByTestId(NOTICE)).toBeNull();
@@ -1134,9 +960,7 @@ describe('ConnectorEditDialog — access disclosure (TASK-700)', () => {
   });
 
   it('two key rows still get ONE notice', async () => {
-    render(
-      <ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />,
-    );
+    renderGeneralForm({ isNew: true });
     await screen.findByLabelText(/service name/i);
     const add = screen.getByRole('button', { name: /^add (key|secret)$/i });
     fireEvent.click(add);
@@ -1147,9 +971,7 @@ describe('ConnectorEditDialog — access disclosure (TASK-700)', () => {
 
   it('a notice is not a save error: the destructive alert stays the only role=alert', async () => {
     vi.mocked(connectorsLib.createConnector).mockRejectedValue(new Error('nope'));
-    render(
-      <ConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />,
-    );
+    renderGeneralForm({ isNew: true });
     fireEvent.change(await screen.findByLabelText(/service name/i), { target: { value: 'Stripe' } });
     fireEvent.click(screen.getByRole('button', { name: /^add (key|secret)$/i }));
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }));

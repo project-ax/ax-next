@@ -114,6 +114,13 @@ function emptyResponse(url: string): Response {
       headers: { 'content-type': 'application/json' },
     });
   }
+  // The connector directory (TASK-1101): on and synced, nothing listed until someone types.
+  if (url.startsWith('/admin/connectors/directory')) {
+    return new Response(
+      JSON.stringify({ enabled: true, entries: [], syncedAt: new Date().toISOString(), stale: false, verifiedOnly: false }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  }
   if (url.startsWith('/admin/models/policy')) return new Response(JSON.stringify({ source: 'builtin', version: 0, allowed: ['anthropic/claude-sonnet-4-6'], default: 'anthropic/claude-sonnet-4-6' }), { status: 200 });
   if (url.startsWith('/admin/models/catalog')) return new Response(JSON.stringify({ providers: [] }), { status: 200 });
   return new Response(JSON.stringify({ providers: [], agents: [], teams: [], connectors: [] }), {
@@ -293,6 +300,58 @@ describe('AdminShell — initialTab (TASK-627)', () => {
     // The editor page is drawn instead (its title says so while the agent loads, or if it can't), and the list isn't.
     expect(await screen.findByRole('heading', { level: 1, name: /^Edit / })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'New agent' })).toBeNull();
+  });
+
+  it('the directory address draws the directory under Connectors', async () => {
+    render(
+      <UserProvider value={fakeUser}>
+        <ControlledShell isAdmin onClose={vi.fn()} route={{ kind: 'connector-directory' }} onNavigate={vi.fn()} />
+      </UserProvider>,
+    );
+    expect(active('Connectors')).toBe(true);
+    expect(screen.getByRole('heading', { level: 1, name: 'Connectors' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Find a connector' })).toBeInTheDocument();
+    expect(await screen.findByLabelText('Search the directory')).toBeInTheDocument();
+    // The directory is in place of the list: the list's own actions aren't drawn.
+    expect(screen.queryByRole('button', { name: 'New connector' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Find in directory' })).toBeNull();
+  });
+
+  it.each([
+    ['connector-new remote', { kind: 'connector-new', form: 'remote' }, 'Add connector'],
+    ['connector-new general', { kind: 'connector-new', form: 'general' }, 'New connector'],
+    ['connector-edit', { kind: 'connector-edit', connectorId: 'c1' }, 'Edit connector'],
+    ['connector-request', { kind: 'connector-request', connectorId: 'c1' }, 'New connector'],
+    ['connector-listing', { kind: 'connector-listing' }, 'New connector'],
+  ] as const)('on a connector editor path Connectors is current and its editor page is drawn, not the list (%s)', (_name, route, title) => {
+    render(
+      <UserProvider value={fakeUser}>
+        <ControlledShell isAdmin onClose={vi.fn()} route={route} onNavigate={vi.fn()} />
+      </UserProvider>,
+    );
+    const current = (name: string) =>
+      screen.getByRole('button', { name }).getAttribute('aria-current') === 'page';
+    expect(current('Connectors')).toBe(true);
+    expect(current('Skills')).toBe(false);
+    expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Connectors' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New connector' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Find a connector' })).toBeNull();
+    // The list itself is not read.
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === '/admin/connectors')).toBe(false);
+  });
+
+  it('never draws a connector path for someone who is not an admin', () => {
+    render(
+      <UserProvider value={{ ...fakeUser, role: 'user' }}>
+        <ControlledShell isAdmin={false} onClose={vi.fn()} route={{ kind: 'connector-directory' }} onNavigate={vi.fn()} />
+      </UserProvider>,
+    );
+    expect(active('Skills')).toBe(true);
+    expect(screen.queryByRole('heading', { name: 'Find a connector' })).toBeNull();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).startsWith('/admin/connectors')),
+    ).toBe(false);
   });
 
   it('opens on Usage and limits when asked, for an admin', async () => {

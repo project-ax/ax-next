@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
-import { LegacyConnectorEditDialog } from '../LegacyConnectorEditDialog';
+import { screen, waitFor, fireEvent } from '@testing-library/react';
+import { renderGeneralForm, editPath } from './connector-pages';
+import { currentPath } from '@/lib/app-history';
 import * as connectorsLib from '@/lib/connectors';
 import * as oauthLib from '@/lib/connectors-oauth';
 import type { ConnectorSummary, Connector } from '@/lib/connectors';
 
 /**
- * TASK-758 — the legacy editor says, before Save, that a new server URL
+ * TASK-758 — the general editor says, before Save, that a new server URL
  * resets the server's tool permissions; and when the server refuses the save
  * because that reset failed, it says so plainly instead of the generic
  * "couldn't save".
@@ -54,21 +55,13 @@ const findWarning = () =>
   });
 
 async function openEditor(connector: Connector) {
-  vi.spyOn(connectorsLib, 'getConnector').mockResolvedValue(connector);
-  render(
-    <LegacyConnectorEditDialog
-      target={SUMMARY}
-      open
-      onOpenChange={() => {}}
-      onSaved={() => {}}
-    />,
-  );
+  renderGeneralForm({ isNew: false, connector });
   const url = await screen.findByLabelText(/^url$/i);
   await waitFor(() => expect(url).toHaveValue(URL_SAVED));
   return { url };
 }
 
-describe('LegacyConnectorEditDialog — endpoint change resets tool permissions (TASK-758)', () => {
+describe('GeneralConnectorForm — endpoint change resets tool permissions (TASK-758)', () => {
   beforeEach(() => {
     vi.spyOn(oauthLib, 'discoverOAuthHosts').mockResolvedValue({
       hosts: [],
@@ -96,9 +89,7 @@ describe('LegacyConnectorEditDialog — endpoint change resets tool permissions 
   });
 
   it('a new connector never warns — it has no permissions to lose', async () => {
-    render(
-      <LegacyConnectorEditDialog target="new" open onOpenChange={() => {}} onSaved={() => {}} />,
-    );
+    renderGeneralForm({ isNew: true });
     fireEvent.change(await screen.findByLabelText(/service name/i), { target: { value: 'X' } });
     fireEvent.change(screen.getByLabelText(/^url$/i), { target: { value: 'https://mcp.example.com/x' } });
     expect(warning()).not.toBeInTheDocument();
@@ -108,18 +99,7 @@ describe('LegacyConnectorEditDialog — endpoint change resets tool permissions 
     vi.spyOn(connectorsLib, 'patchConnector').mockRejectedValue(
       new Error(connectorsLib.TOOL_PERMISSIONS_RESET_FAILED),
     );
-    const onSaved = vi.fn();
-    vi.spyOn(connectorsLib, 'getConnector').mockResolvedValue(full());
-    render(
-      <LegacyConnectorEditDialog
-        target={SUMMARY}
-        open
-        onOpenChange={() => {}}
-        onSaved={onSaved}
-      />,
-    );
-    const url = await screen.findByLabelText(/^url$/i);
-    await waitFor(() => expect(url).toHaveValue(URL_SAVED));
+    const { url } = await openEditor(full());
     fireEvent.change(url, { target: { value: 'https://mcp.example.com/gdrive-v2' } });
     // Save waits for the new URL's host discovery to settle.
     const save = screen.getByRole('button', { name: /^save$/i });
@@ -128,7 +108,8 @@ describe('LegacyConnectorEditDialog — endpoint change resets tool permissions 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       connectorsLib.TOOL_PERMISSIONS_RESET_FAILED_MESSAGE,
     );
-    expect(onSaved).not.toHaveBeenCalled();
+    // It stays on the page.
+    expect(currentPath()).toBe(editPath(SUMMARY.id));
   });
 
   // Slice 2a — any admin may edit a shared connector, but only the admin who
@@ -138,18 +119,7 @@ describe('LegacyConnectorEditDialog — endpoint change resets tool permissions 
     vi.spyOn(connectorsLib, 'patchConnector').mockRejectedValue(
       new Error('owner-only-change'),
     );
-    const onSaved = vi.fn();
-    vi.spyOn(connectorsLib, 'getConnector').mockResolvedValue(full());
-    render(
-      <LegacyConnectorEditDialog
-        target={SUMMARY}
-        open
-        onOpenChange={() => {}}
-        onSaved={onSaved}
-      />,
-    );
-    const url = await screen.findByLabelText(/^url$/i);
-    await waitFor(() => expect(url).toHaveValue(URL_SAVED));
+    const { url } = await openEditor(full());
     fireEvent.change(url, { target: { value: 'https://mcp.example.com/gdrive-v2' } });
     const save = screen.getByRole('button', { name: /^save$/i });
     await waitFor(() => expect(save).toBeEnabled());
@@ -162,6 +132,7 @@ describe('LegacyConnectorEditDialog — endpoint change resets tool permissions 
       expect.anything(),
       '/admin/connectors',
     );
-    expect(onSaved).not.toHaveBeenCalled();
+    // It stays on the page.
+    expect(currentPath()).toBe(editPath(SUMMARY.id));
   });
 });

@@ -15,7 +15,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { ConnectorDirectory, SEARCH_DEBOUNCE_MS } from '../ConnectorDirectory';
+import { ConnectorDirectory, SEARCH_DEBOUNCE_MS, forgetDirectoryQuery } from '../ConnectorDirectory';
 import * as directoryLib from '@/lib/connector-directory';
 import * as connectorsLib from '@/lib/connectors';
 import type { DirectoryPage } from '@/lib/connector-directory';
@@ -116,6 +116,7 @@ let search: MockInstance<typeof directoryLib.searchDirectory>;
 let getConnector: MockInstance<typeof connectorsLib.getConnector>;
 
 beforeEach(() => {
+  forgetDirectoryQuery();
   freezeClock();
   search = vi
     .spyOn(directoryLib, 'searchDirectory')
@@ -828,6 +829,35 @@ describe('ConnectorDirectory', () => {
       fireEvent.click(within(sheet).getByRole('button', { name: 'Set it up' }));
       await waitFor(() => expect(onSetUp).toHaveBeenCalledTimes(1));
       expect(onSetUp).toHaveBeenCalledWith(linear);
+    });
+
+    it('the directory remembers its search', async () => {
+      // S6b-3c call 2: "Set it up" leaves the directory for a page of its own, and coming back mounts it again.
+      const first = renderDirectory();
+      typeQuery(await searchBox(), 'linear');
+      await waitFor(() => expect(rowNames()).toEqual(['Linear', 'Quick Notes']));
+      first.unmount();
+
+      search.mockClear();
+      search.mockImplementation(async (q) => (q === '' ? directoryPage() : directoryPage({ entries: [tickets] })));
+      renderDirectory();
+      expect(await searchBox()).toHaveValue('linear');
+      // The results are for the remembered text, read again (Show more pages are not kept).
+      await waitFor(() => expect(rowNames()).toEqual(['Tickets']));
+      expect(queries()).toEqual(['', 'linear']);
+    });
+
+    it('a cleared box is remembered as cleared', async () => {
+      const first = renderDirectory();
+      const box = await searchBox();
+      typeQuery(box, 'linear');
+      await waitFor(() => expect(rowNames()).toEqual(['Linear', 'Quick Notes']));
+      typeQuery(box, '');
+      first.unmount();
+
+      renderDirectory();
+      expect(await searchBox()).toHaveValue('');
+      expect(screen.queryByRole('list', { name: 'Directory results' })).toBeNull();
     });
 
     it('leaving while the directory loads cancels the load', async () => {

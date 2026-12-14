@@ -97,7 +97,7 @@ describe('connector access disclosure: coverage (TASK-700)', () => {
   it('finds the surfaces it is meant to guard (a scan that matches nothing guards nothing)', () => {
     const rels = scanned.map((s) => s.rel);
     for (const expected of [
-      'components/settings/LegacyConnectorEditDialog.tsx',
+      'components/settings/GeneralConnectorForm.tsx',
       'components/settings/RemoteMcpConnectorForm.tsx',
       'components/workspace/GrantRow.tsx',
       'components/workspace/AddConnector.tsx',

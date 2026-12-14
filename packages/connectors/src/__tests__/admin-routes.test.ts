@@ -1069,7 +1069,7 @@ describe('admin connector routes', () => {
       }
     });
 
-    // What the admin editor (LegacyConnectorEditDialog) sends for an unchanged
+    // What the admin editor (GeneralConnectorForm) sends for an unchanged
     // connector with no MCP servers, plus a new name: the whole form, with
     // `capabilities` rebuilt from the form (channel-web's connector-form test
     // pins that this round trip reproduces the stored capabilities). A

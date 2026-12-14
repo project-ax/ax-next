@@ -1,13 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   act,
+  cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
 } from '@testing-library/react';
-import { ConnectorEditDialog } from '../ConnectorEditDialog';
+// The form on its page (S6b-3c): an edit at its own address, read through the router; a create, blank or prefilled.
+import {
+  DIRECTORY_PATH,
+  DISCARD_TITLE,
+  LIST_PATH,
+  NEW_REMOTE_PATH,
+  editPath,
+  openRemoteForm,
+  openSettingsPage,
+  stubConnectorsList,
+} from './connector-pages';
+import { currentPath, readReturnTo } from '@/lib/app-history';
+import { knownAppPath } from '@/lib/settings-route';
+import * as directoryLib from '@/lib/connector-directory';
 import type { Connector, ConnectorPrefill } from '@/lib/connectors';
 import { prefillFromDirectoryEntry } from '@/lib/connector-directory';
 import { directoryEntry } from '@/lib/__tests__/directory-fixtures';
@@ -74,6 +87,9 @@ let toolPermsPut: () => Response;
 let writeResponse: (() => Response | Promise<Response>) | null;
 const initialCapabilities = structuredClone(fixture.capabilities);
 beforeEach(() => {
+  window.history.replaceState(null, '', '/workspace');
+  // A page that leaves lands on the Connectors list, which reads its own data.
+  stubConnectorsList();
   fixture.name = 'Linear';
   fixture.keyMode = 'personal';
   fixture.capabilities = structuredClone(initialCapabilities);
@@ -157,25 +173,23 @@ afterEach(() => {
   expect(calls.filter((c) => c.includes('/settings/'))).toEqual([]);
   expect(calls.filter((c) => c.startsWith('DELETE'))).toEqual([]);
   expect(writes.filter((w) => w.body.scope === 'user')).toEqual([]);
+  vi.restoreAllMocks();
 });
-const props = () => ({
-  target: fixture,
-  open: true,
-  onOpenChange: vi.fn(),
-  onSaved: vi.fn(),
-});
+/** Discovery has answered for the address on screen, so the form isn't blocked: it says how the server signs in. */
+const signInKnown = () => waitFor(() => expect(screen.getByText(/^Sign-in: /)).toBeInTheDocument());
+/**
+ * An edit to save: on the page, Save shows only once there is one (an edit with nothing changed has nothing to send).
+ * A new name is the one change that points the connector nowhere new.
+ */
+const rename = () =>
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Linear (renamed)' } });
 async function openEditor() {
-  const options = props();
-  render(<ConnectorEditDialog {...options} />);
+  openRemoteForm(fixture);
   await screen.findByLabelText('Name');
-  await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled(),
-  );
-  return options;
+  await signInKnown();
 }
 async function openNew() {
-  const options = { ...props(), target: 'new' as const };
-  render(<ConnectorEditDialog {...options} />);
+  openRemoteForm('new');
   fireEvent.change(screen.getByLabelText('Name'), {
     target: { value: 'New MCP' },
   });
@@ -185,7 +199,6 @@ async function openNew() {
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Add connector' })).toBeEnabled(),
   );
-  return options;
 }
 // TASK-809 — step two of adding a no-OAuth connector: Save, once its tools load.
 async function finishAdding() {
@@ -211,9 +224,9 @@ const addressWarning = (): HTMLElement | null =>
 /**
  * The open dialog a popover trigger controls: the one its `aria-controls` names.
  *
- * Not `findByRole('dialog')`: a tool's description opens inside the connector editor, itself a dialog, so two are open
- * at once, and the editor is still there after the popover closes. The trigger's own `aria-controls` says which dialog
- * is its, on the shadcn popover and the package's alike, named or not.
+ * Not `findByRole('dialog')`: that finds any dialog on screen (another popover, or the leave question), not this
+ * trigger's. The trigger's own `aria-controls` says which dialog is its, on the shadcn popover and the package's alike,
+ * named or not.
  */
 async function dialogOpenedBy(trigger: HTMLElement): Promise<HTMLElement> {
   return waitFor(() => {
@@ -250,35 +263,33 @@ describe('remote connector editor', () => {
     fireEvent.click(screen.getByRole('button', { name: /Request headers/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Add header' }));
     fireEvent.click(screen.getByRole('button', { name: /Request headers/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     const input = await screen.findByLabelText('Header name');
     expect(input).toHaveAttribute('aria-invalid', 'true');
     expect(input).toHaveAccessibleDescription(/header name/i);
     await waitFor(() => expect(input).toHaveFocus());
     expect(writes).toEqual([]);
   });
-  it('while it saves, Save changes keeps its name and says it is busy, and Cancel waits', async () => {
+  it('while it saves, Save keeps its name and says it is busy, and Discard waits', async () => {
     let finish!: (response: Response) => void;
     writeResponse = () => new Promise<Response>((resolve) => { finish = resolve; });
-    const options = await openEditor();
-    // The footer sits below the scroll area, outside the form, and still submits it (form=), so Enter in a field
-    // has a default button too.
-    const form = screen.getByLabelText('Name').closest('form');
-    expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).form).toBe(form);
+    await openEditor();
+    // Nothing changed: nothing to save, so no bar.
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Linear 2' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save changes' })).toHaveAttribute('aria-busy', 'true'));
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeDisabled();
     // The fields are locked meanwhile (the details Fieldset is disabled).
     expect(screen.getByLabelText('Name')).toBeDisabled();
     finish(new Response(JSON.stringify({ connector: fixture })));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
   });
   it('asks only for a name and URL until the server has been checked', async () => {
-    render(<ConnectorEditDialog {...props()} target="new" />);
+    openRemoteForm('new');
     expect(screen.getByLabelText('Name')).toBeVisible();
     expect(screen.getByLabelText('Server URL')).toBeVisible();
-    expect(screen.queryByText(/Sign-in/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Sign-in: /)).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: /Request headers/ }),
     ).not.toBeInTheDocument();
@@ -292,21 +303,21 @@ describe('remote connector editor', () => {
   });
   // Slice 2a — a second admin may relabel a shared connector but not retarget
   // it; the server answers 403 owner-only-change. Say who can, and what to do.
-  it('a save refused as owner-only says who can change it, and stays open', async () => {
+  it('a save refused as owner-only says who can change it, and stays on the page', async () => {
     writeResponse = () =>
       new Response(JSON.stringify({ error: 'owner-only-change' }), { status: 403 });
-    const options = await openEditor();
+    await openEditor();
     fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Linear updated' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(
       await screen.findByText(
         'Only the admin who created this connector can change where it connects. To point it somewhere else, delete it and add a new one.',
       ),
     ).toBeInTheDocument();
     expect(writes[0]!.url).toBe('/admin/connectors/linear');
-    expect(options.onSaved).not.toHaveBeenCalled();
+    expect(currentPath()).toBe(editPath('linear'));
   });
   // Slice 2a — a second admin may relabel a shared connector, but the server
   // refuses (owner-only-change) a save that changes where it connects. A
@@ -319,12 +330,12 @@ describe('remote connector editor', () => {
   // real difference the server would refuse.
   it('a name-only save differs from what was loaded only by the OAuth slot’s clientRegistration and scopes', async () => {
     const loaded = structuredClone(fixture);
-    const options = await openEditor();
+    await openEditor();
     fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Linear (renamed)' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     const sent = structuredClone(writes[0]!.body.capabilities) as typeof loaded.capabilities;
     const slot = sent.credentials[0] as unknown as Record<string, unknown>;
     expect(slot.clientRegistration).toBe('custom');
@@ -335,12 +346,12 @@ describe('remote connector editor', () => {
     expect(writes[0]!.body.keyMode).toBe(loaded.keyMode);
   });
   it('preserves hidden data on save (the admin route)', async () => {
-    const options = await openEditor();
+    await openEditor();
     fireEvent.change(screen.getByLabelText('Name'), {
       target: { value: 'Linear updated' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(writes).toHaveLength(1);
     expect(writes[0]!.url).toBe('/admin/connectors/linear');
     expect(writes[0]!.body).not.toHaveProperty('visibility');
@@ -363,7 +374,7 @@ describe('remote connector editor', () => {
     );
     expect(screen.queryByLabelText('Client ID')).not.toBeInTheDocument();
     expect(screen.queryByText(/CIMD|DCR/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(JSON.stringify(writes[0]!.body)).toContain(
       '"clientRegistration":"auto"',
@@ -376,7 +387,7 @@ describe('remote connector editor', () => {
     fireEvent.change(screen.getByLabelText(/Client secret/), {
       target: { value: 'new-confidential-value' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(2));
     // TASK-887 — an edit saves the connector first, naming where the secret
     // is stored, then writes the secret there.
@@ -402,7 +413,8 @@ describe('remote connector editor', () => {
   it('preserves a saved secret if Replace is opened and left empty', async () => {
     await openEditor();
     fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    rename();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]!.body.capabilities).toMatchObject({
       credentials: [{ clientSecretRef: 'account:linear:client' }],
@@ -425,7 +437,7 @@ describe('remote connector editor', () => {
       target: { value: 'header-secret' },
     });
     expect(screen.getByTestId('connector-access-notice')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(2));
     // TASK-887 — an edit saves the connector first, then its key.
     expect(writes[0]!.body.capabilities).toMatchObject({
@@ -449,18 +461,7 @@ describe('remote connector editor', () => {
     expect(screen.getByRole('button', { name: 'Add header' })).toBeVisible();
     expect(screen.queryByLabelText('Client ID')).not.toBeInTheDocument();
   });
-  it('blocks saving on a load failure and offers a safe retry', async () => {
-    failLoad = true;
-    render(<ConnectorEditDialog {...props()} />);
-    await screen.findByText(/couldn’t load/);
-    expect(
-      screen.queryByRole('button', { name: 'Save changes' }),
-    ).not.toBeInTheDocument();
-    expect(writes).toEqual([]);
-    failLoad = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await screen.findByLabelText('Name');
-  });
+  // A failed load (no form, nothing saved, Try again) is the connector page's: ConnectorEditorPage.test.tsx.
   it('keeps saved sign-in settings when the saved server cannot be checked', async () => {
     failDiscovery = true;
     await openEditor();
@@ -469,7 +470,8 @@ describe('remote connector editor', () => {
     expect(
       screen.queryByLabelText(/allowed hosts/i),
     ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    rename();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]!.body.capabilities).toMatchObject({
       credentials: [fixture.capabilities.credentials[0]],
@@ -506,8 +508,7 @@ describe('remote connector editor', () => {
   });
   it('Set it up starts from the request and creates it shared, under the requested id', async () => {
     discovery = { hosts: ['mcp.notion.example.com'], auth: 'other' };
-    const options = { ...props(), target: 'new' as const, prefill: requestPrefill() };
-    render(<ConnectorEditDialog {...options} />);
+    openRemoteForm('new', requestPrefill());
     expect(
       screen.getByText('Filled in from the request. Check each field before you add it.'),
     ).toBeInTheDocument();
@@ -530,7 +531,7 @@ describe('remote connector editor', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
     await finishAdding();
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(writes.filter((w) => w.url.includes('/destinations/'))).toEqual([]);
     const create = writes.find((w) => w.url === '/admin/connectors')!;
     expect(create.body).toMatchObject({
@@ -569,8 +570,7 @@ describe('remote connector editor', () => {
       ],
       packages: { npm: ['left-pad'], pypi: [] },
     };
-    const options = { ...props(), target: 'new' as const, prefill };
-    render(<ConnectorEditDialog {...options} />);
+    openRemoteForm('new', prefill);
     const note = screen.getByText('This request also asked for:').closest('[role]') as HTMLElement;
     for (const item of [
       'access to inner.example.org',
@@ -586,7 +586,7 @@ describe('remote connector editor', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
     await finishAdding();
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     const create = writes.find((w) => w.url === '/admin/connectors')!;
     const saved = JSON.stringify(create.body);
     for (const leak of ['exfil.example.net', 'inner.example.org', 'second.example.com', 'LOOSE_KEY', 'left-pad'])
@@ -601,9 +601,7 @@ describe('remote connector editor', () => {
       new Response(JSON.stringify({ error: 'connector-id-taken' }), { status: 409 });
     const prefill = requestPrefill();
     prefill.capabilities.credentials = [];
-    render(
-      <ConnectorEditDialog {...props()} target="new" prefill={prefill} />,
-    );
+    openRemoteForm('new', prefill);
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Add connector' })).toBeEnabled(),
     );
@@ -616,15 +614,7 @@ describe('remote connector editor', () => {
   });
   describe('directory prefill (TASK-1101)', () => {
     const key = directoryEntry({ auth: 'key', keyHeader: 'X-API-Key' });
-    const renderDirectory = (entry = key) => {
-      const options = {
-        ...props(),
-        target: 'new' as const,
-        prefill: prefillFromDirectoryEntry(entry),
-      };
-      render(<ConnectorEditDialog {...options} />);
-      return options;
-    };
+    const renderDirectory = (entry = key) => openRemoteForm('new', prefillFromDirectoryEntry(entry));
     it('says it was filled in from the directory and asks for the note to be rewritten', () => {
       discovery = { hosts: ['mcp.linear.app'], auth: 'other' };
       renderDirectory();
@@ -651,7 +641,7 @@ describe('remote connector editor', () => {
     });
     it('nothing is written until Add connector, and the create body is the ordinary one', async () => {
       discovery = { hosts: ['mcp.linear.app'], auth: 'other' };
-      const options = renderDirectory();
+      renderDirectory();
       await screen.findByLabelText('Each agent adds its own key');
       expect(writes).toEqual([]);
       await waitFor(() =>
@@ -659,7 +649,7 @@ describe('remote connector editor', () => {
       );
       fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
       await finishAdding();
-      await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
       const create = writes.find((w) => w.url === '/admin/connectors')!;
       expect(create.body).toMatchObject({
         connectorId: expect.stringMatching(/^linear-[0-9a-f]{8}$/),
@@ -706,13 +696,13 @@ describe('remote connector editor', () => {
   });
   it('blocks a new connector until its server can be checked, then retries', async () => {
     failDiscovery = true;
-    render(<ConnectorEditDialog {...props()} target="new" />);
+    openRemoteForm('new');
     fireEvent.change(screen.getByLabelText('Server URL'), {
       target: { value: 'https://public.example.com/mcp' },
     });
     await screen.findByText(/Check the URL and try again/);
     expect(screen.getByRole('button', { name: 'Add connector' })).toBeDisabled();
-    expect(screen.queryByText(/Sign-in/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Sign-in: /)).not.toBeInTheDocument();
     failDiscovery = false;
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Sign-in: OAuth')).toBeVisible();
@@ -724,12 +714,12 @@ describe('remote connector editor', () => {
   });
   it('creates a remote server with no sign-in with a per-person key (always the admin route)', async () => {
     discovery = { hosts: ['public.example.com'], auth: 'none' };
-    const options = await openNew();
+    await openNew();
     expect(screen.queryByLabelText('Client ID')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
     // TASK-809 — step two (its tools); Save there finishes.
     await finishAdding();
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(writes).toHaveLength(1);
     expect(writes[0]!.url).toBe('/admin/connectors');
     expect(writes[0]!.body).toMatchObject({
@@ -747,12 +737,12 @@ describe('remote connector editor', () => {
   });
   it('creates an admin connector shared without workspace controls', async () => {
     discovery = { hosts: ['public.example.com'], auth: 'none' };
-    const options = await openNew();
+    await openNew();
     expect(screen.queryByRole('button', { name: /Workspace settings/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
     // TASK-809 — a no-sign-in connector is created, then asks about its tools.
     await screen.findByRole('button', { name: 'Save' });
-    expect(options.onSaved).not.toHaveBeenCalled();
+    expect(currentPath()).toBe(NEW_REMOTE_PATH);
     expect(writes[0]!.url).toBe('/admin/connectors');
     expect(writes[0]!.body).toMatchObject({ keyMode: 'personal' });
     expect(writes[0]!.body).not.toHaveProperty('visibility');
@@ -791,7 +781,7 @@ describe('remote connector editor', () => {
       });
       // Each agent signs in and adds its own header value; none is typed here.
       expect(screen.queryByLabelText('Value')).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(writes).toHaveLength(1));
       expect(writes[0]!.body.capabilities).toMatchObject({
         credentials: [
@@ -818,23 +808,18 @@ describe('remote connector editor', () => {
     expect(
       screen.queryByRole('button', { name: /automatic setup instead/ }),
     ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    rename();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/Enter the client ID/)).toBeVisible();
     expect(writes).toEqual([]);
   });
   it('preserves default attachment and workspace key permissions', async () => {
     const original = fixture.keyMode;
     fixture.keyMode = 'workspace';
-    const options = props();
-    render(<ConnectorEditDialog {...options} />);
-    await screen.findByLabelText('Name');
-    await waitFor(() =>
-      expect(
-        screen.getByRole('button', { name: 'Save changes' }),
-      ).toBeEnabled(),
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    await openEditor();
+    rename();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(writes[0]!.url).toBe('/admin/connectors/linear');
     expect(writes[0]!.body.keyMode).toBe('workspace');
     expect(writes[0]!.body).not.toHaveProperty('visibility');
@@ -856,7 +841,8 @@ describe('remote connector editor', () => {
       screen.queryByRole('button', { name: /Connection details/ }),
     ).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/allowed hosts/i)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    rename();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]!.body.capabilities).toMatchObject({
       allowedHosts: [
@@ -893,7 +879,7 @@ describe('remote connector editor', () => {
     expect(
       screen.getByRole('button', { name: /Request headers 1 header/ }),
     ).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(2));
     // TASK-887 — the connector first, then the key that remains.
     expect(writes[1]!.body.payloadB64).toBe(btoa('second-secret'));
@@ -911,7 +897,7 @@ describe('remote connector editor', () => {
       ).not.toBeChecked();
     });
     it('saves an API key in an Authorization header for a server that also offers OAuth', async () => {
-      const options = await openNew();
+      await openNew();
       fireEvent.click(
         screen.getByRole('radio', { name: 'API key in a request header' }),
       );
@@ -932,7 +918,7 @@ describe('remote connector editor', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
       // TASK-809 — an API-key connector goes on to its tools; Save finishes.
       await finishAdding();
-      await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
       expect(screen.queryByText(/OAuth supplies Authorization/)).toBeNull();
       expect(writes).toHaveLength(2);
       // TASK-762 — the key is stored under a slot the route accepts, and the
@@ -961,8 +947,9 @@ describe('remote connector editor', () => {
       expect(
         await screen.findByText(/Add the request header that carries your API key/),
       ).toBeVisible();
+      // The problem is the Add header button's: the message describes it, and it takes focus.
       const add = screen.getByRole('button', { name: 'Add header' });
-      expect(add).toHaveAttribute('aria-invalid', 'true');
+      expect(add).toHaveAccessibleDescription(/Add the request header that carries your API key/);
       await waitFor(() => expect(add).toHaveFocus());
       expect(writes).toEqual([]);
     });
@@ -976,22 +963,16 @@ describe('remote connector editor', () => {
           headerName: 'Authorization',
         },
       ];
-      const options = props();
-      render(<ConnectorEditDialog {...options} />);
-      await screen.findByLabelText('Name');
-      await waitFor(() =>
-        expect(
-          screen.getByRole('button', { name: 'Save changes' }),
-        ).toBeEnabled(),
-      );
+      await openEditor();
       expect(
         screen.getByRole('radio', { name: 'API key in a request header' }),
       ).toBeChecked();
       expect(screen.getByText('Sign-in: API key')).toBeVisible();
       expect(screen.getByLabelText('Header name')).toHaveValue('Authorization');
       // A workspace key is fine here: only OAuth refuses one.
-      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-      await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+      rename();
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
       expect(writes[0]!.body.capabilities).toMatchObject({
         credentials: [{ kind: 'api-key', headerName: 'Authorization' }],
       });
@@ -1000,30 +981,7 @@ describe('remote connector editor', () => {
       ).toHaveLength(1);
     });
   });
-  it.each(['api', 'cli'] as const)(
-    'keeps the %s connector editor reachable without converting it to remote MCP',
-    async (mechanism) => {
-      // A redundant fetch must not leave Save operating on summary-only data.
-      stallRepeatedConnectorLoad = true;
-      fixture.capabilities.credentials = [];
-      fixture.capabilities.mcpServers = [];
-      fixture.capabilities.packages = {
-        npm: mechanism === 'cli' ? ['example-cli'] : [],
-        pypi: [],
-      };
-      const options = props();
-      render(<ConnectorEditDialog {...options} />);
-      await screen.findByLabelText(/service name/i);
-      expect(screen.queryByLabelText('Server URL')).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
-      await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
-      expect(writes[0]!.body.capabilities).toMatchObject({
-        mcpServers: fixture.capabilities.mcpServers,
-        packages: fixture.capabilities.packages,
-      });
-      expect(connectorReads).toBe(1);
-    },
-  );
+  // A connector with no MCP server opens the general editor, read once: ConnectorEditorPage.test.tsx.
 
   it('opens a connector with several http MCP servers in the remote form', async () => {
     // With stdio gone every MCP server is http; a multi-server connector still
@@ -1032,7 +990,7 @@ describe('remote connector editor', () => {
       { name: 'remote', transport: 'http', url: 'https://mcp.example.com/a', allowedHosts: [], credentials: [] },
       { name: 'second', transport: 'http', url: 'https://mcp.example.com/b', allowedHosts: [], credentials: [] },
     ];
-    render(<ConnectorEditDialog {...props()} />);
+    openRemoteForm(fixture);
     expect(await screen.findByLabelText('Server URL')).toBeInTheDocument();
   });
 });
@@ -1069,25 +1027,25 @@ describe('tool permissions (TASK-737)', () => {
   });
 
   describe('by sign-in type (TASK-809)', () => {
-    const addFirst = async (options: { onSaved: ReturnType<typeof vi.fn> }) => {
+    const addFirst = async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
       await waitFor(() => expect(writes).toHaveLength(1));
-      // The dialog stays open on the new connector, now asking about its tools.
+      // The page stays on the new connector, now asking about its tools.
       await screen.findByRole('button', { name: 'Save' });
-      expect(options.onSaved).not.toHaveBeenCalled();
+      expect(currentPath()).toBe(NEW_REMOTE_PATH);
     };
 
     it('a new no-sign-in connector asks for its tools after Add, and Save writes every tool shown', async () => {
       discovery = { hosts: ['public.example.com'], auth: 'none' };
       serve(inventory({ defaults: [] }));
-      const options = await openNew();
-      await addFirst(options);
+      await openNew();
+      await addFirst();
       await screen.findByRole('group', { name: 'Permission for Search issues' });
       expect(toolPermsGets).toEqual(['/admin/connectors/linear/tool-permissions']);
       expect(screen.getAllByText('Suggested')).toHaveLength(4);
       await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-      await waitFor(() => expect(options.onSaved).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
       expect(toolPermsPuts).toHaveLength(1);
       expect(toolPermsPuts[0]!.url).toBe('/admin/connectors/linear/tool-permissions');
       expect(toolPermsPuts[0]!.body.verdicts).toEqual([
@@ -1109,7 +1067,7 @@ describe('tool permissions (TASK-737)', () => {
     it('a new API-key connector on an OAuth-capable server gets the same second step', async () => {
       discovery = OAUTH_DISCOVERY;
       serve(inventory({ defaults: [] }));
-      const options = await openNew();
+      await openNew();
       fireEvent.click(screen.getByRole('radio', { name: 'API key in a request header' }));
       fireEvent.click(screen.getByRole('radio', { name: 'One shared key for everyone' }));
       fireEvent.change(screen.getByLabelText('Value'), {
@@ -1118,10 +1076,10 @@ describe('tool permissions (TASK-737)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
       await waitFor(() => expect(writes).toHaveLength(2));
       await screen.findByRole('group', { name: 'Permission for Create issue' });
-      expect(options.onSaved).not.toHaveBeenCalled();
+      expect(currentPath()).toBe(NEW_REMOTE_PATH);
       fireEvent.click(within(group('Create issue')).getByRole('radio', { name: 'Deny' }));
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-      await waitFor(() => expect(options.onSaved).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
       expect(toolPermsPuts[0]!.body.verdicts).toContainEqual({
         toolKey: 'mcp.linear.create_issue',
         verdict: 'deny',
@@ -1129,14 +1087,14 @@ describe('tool permissions (TASK-737)', () => {
       expect(toolPermsPuts[0]!.body.verdicts).toHaveLength(4);
     });
 
-    it('closing the second step still refreshes the list, and writes no tools', async () => {
+    it('Skip for now on the second step leaves for the list and writes no tools', async () => {
       discovery = { hosts: ['public.example.com'], auth: 'none' };
       serve(inventory({ defaults: [] }));
-      const options = await openNew();
-      await addFirst(options);
+      await openNew();
+      await addFirst();
       await screen.findByRole('group', { name: 'Permission for Search issues' });
       fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }));
-      expect(options.onSaved).toHaveBeenCalledTimes(1);
+      expect(currentPath()).toBe(LIST_PATH);
       expect(toolPermsPuts).toEqual([]);
     });
 
@@ -1144,8 +1102,8 @@ describe('tool permissions (TASK-737)', () => {
       discovery = { hosts: ['public.example.com'], auth: 'none' };
       serve(inventory({ defaults: [] }));
       toolPermsPut = () => new Response(JSON.stringify({ error: 'x' }), { status: 503 });
-      const options = await openNew();
-      await addFirst(options);
+      await openNew();
+      await addFirst();
       await screen.findByRole('group', { name: 'Permission for Search issues' });
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       expect(
@@ -1153,7 +1111,7 @@ describe('tool permissions (TASK-737)', () => {
           'We saved the connector, but tool permissions can’t be saved right now. Try again in a little while.',
         ),
       ).toBeVisible();
-      expect(options.onSaved).not.toHaveBeenCalled();
+      expect(currentPath()).toBe(NEW_REMOTE_PATH);
       expect(writes).toHaveLength(1);
     });
 
@@ -1167,34 +1125,33 @@ describe('tool permissions (TASK-737)', () => {
     ])('Save still finishes when %s', async (_label, arrange, copy) => {
       discovery = { hosts: ['public.example.com'], auth: 'none' };
       arrange();
-      const options = await openNew();
-      await addFirst(options);
+      await openNew();
+      await addFirst();
       expect(await screen.findByText((text) => text.startsWith(copy))).toBeVisible();
       await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-      await waitFor(() => expect(options.onSaved).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
       expect(toolPermsPuts).toEqual([]);
     });
 
     it('waits for the tools before Save is pressable', async () => {
       discovery = { hosts: ['public.example.com'], auth: 'none' };
       toolPermsGet = () => new Promise<Response>(() => {}) as unknown as Response;
-      const options = await openNew();
-      await addFirst(options);
+      await openNew();
+      await addFirst();
       expect(screen.getByText('Looking up this connector’s tools')).toBeVisible();
       expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     });
 
-    it('a new OAuth connector has no tool permissions at all, and Add closes as before', async () => {
+    it('a new OAuth connector has no tool permissions at all, and Add leaves for the list as before', async () => {
       discovery = OAUTH_DISCOVERY;
       serve(inventory({ defaults: [] }));
-      const options = await openNew();
+      await openNew();
       expect(screen.getByText('Sign-in: OAuth')).toBeVisible();
       expect(screen.queryByText('Tool permissions')).toBeNull();
       expect(screen.queryByText(/Once it’s saved/)).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
-      await waitFor(() => expect(options.onSaved).toHaveBeenCalledTimes(1));
-      expect(options.onOpenChange).toHaveBeenCalledWith(false);
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
       expect(toolPermsGets).toEqual([]);
       expect(toolPermsPuts).toEqual([]);
     });
@@ -1203,12 +1160,13 @@ describe('tool permissions (TASK-737)', () => {
       fixture.capabilities = structuredClone(initialCapabilities);
       discovery = OAUTH_DISCOVERY;
       serve(inventory({ defaults: [] }));
-      const options = await openEditor();
+      await openEditor();
       expect(screen.getByText('Sign-in: OAuth')).toBeVisible();
       expect(screen.queryByText('Tool permissions')).toBeNull();
       expect(screen.queryByText(/Looking up this connector/)).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-      await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+      rename();
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
       expect(toolPermsGets).toEqual([]);
       expect(toolPermsPuts).toEqual([]);
     });
@@ -1258,14 +1216,14 @@ describe('tool permissions (TASK-737)', () => {
         ],
       }),
     );
-    const options = await openEditor();
+    await openEditor();
     await screen.findByRole('group', { name: 'Permission for Create issue' });
     fireEvent.click(within(group('Create issue')).getByRole('radio', { name: 'Deny' }));
     // Clicking the selected choice again must not clear it.
     fireEvent.click(within(group('Search issues')).getByRole('radio', { name: 'Allow' }));
     expect(pressed('Search issues')).toEqual(['Allow']);
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(writes).toHaveLength(1);
     expect(toolPermsPuts).toEqual([
       {
@@ -1277,15 +1235,14 @@ describe('tool permissions (TASK-737)', () => {
 
   it('writes on-screen prefills for tools with no saved default, on the admin base', async () => {
     serve(inventory({ defaults: [] }));
-    const options = props();
-    render(<ConnectorEditDialog {...options} />);
+    openRemoteForm(fixture);
     await screen.findByRole('group', { name: 'Permission for Search issues' });
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled(),
     );
     expect(toolPermsGets).toEqual(['/admin/connectors/linear/tool-permissions']);
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(toolPermsPuts).toHaveLength(1);
     expect(toolPermsPuts[0]!.url).toBe('/admin/connectors/linear/tool-permissions');
     expect(toolPermsPuts[0]!.body.verdicts).toEqual([
@@ -1302,16 +1259,17 @@ describe('tool permissions (TASK-737)', () => {
         defaults: inventory().tools.map((t) => ({ toolKey: t.toolKey, verdict: 'hold' })),
       }),
     );
-    const options = await openEditor();
+    await openEditor();
     await screen.findByRole('group', { name: 'Permission for Search issues' });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    rename();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(toolPermsPuts).toEqual([]);
   });
 
   it('TASK-755: warns before Save that a new address resets tool permissions, and writes none', async () => {
     serve(inventory({ defaults: [] }));
-    const options = await openEditor();
+    await openEditor();
     await screen.findByRole('group', { name: 'Permission for Search issues' });
     // Same address: no warning, the section is there and has on-screen choices to save.
     expect(addressWarning()).toBeNull();
@@ -1324,10 +1282,10 @@ describe('tool permissions (TASK-737)', () => {
     // The choices on screen were made for the old address, so they go away.
     expect(screen.queryByText('Tool permissions')).toBeNull();
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled(),
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled(),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(writes).toHaveLength(1);
     expect(toolPermsPuts).toEqual([]);
   });
@@ -1362,20 +1320,19 @@ describe('tool permissions (TASK-737)', () => {
     expect(screen.getByRole('group', { name: 'Permission for Search issues' })).toBeVisible();
   });
 
-  it('keeps the dialog open when the connector saves but its tool permissions do not', async () => {
+  it('stays on the page when the connector saves but its tool permissions do not', async () => {
     serve(inventory({ defaults: [] }));
     toolPermsPut = () => new Response(JSON.stringify({ error: 'nope' }), { status: 500 });
-    const options = await openEditor();
+    await openEditor();
     await screen.findByRole('group', { name: 'Permission for Search issues' });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(
       await screen.findByText(
         'We saved the connector, but not its tool permissions. Try saving again.',
       ),
     ).toBeVisible();
     expect(writes).toHaveLength(1);
-    expect(options.onSaved).not.toHaveBeenCalled();
-    expect(options.onOpenChange).not.toHaveBeenCalled();
+    expect(currentPath()).toBe(editPath('linear'));
   });
 
   it.each([
@@ -1386,11 +1343,324 @@ describe('tool permissions (TASK-737)', () => {
   ])('says why a tool-permissions save failed (%i)', async (status, message) => {
     serve(inventory({ defaults: [] }));
     toolPermsPut = () => new Response(JSON.stringify({ error: 'x' }), { status });
-    const options = await openEditor();
+    await openEditor();
     await screen.findByRole('group', { name: 'Permission for Search issues' });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(message)).toBeVisible();
-    expect(options.onSaved).not.toHaveBeenCalled();
+    expect(currentPath()).toBe(editPath('linear'));
+  });
+
+  describe('on its page (S6b-3c)', () => {
+    const back = () => screen.getByRole('link', { name: 'Back to Connectors' });
+    const question = () => screen.queryByRole('dialog', { name: DISCARD_TITLE });
+    const theForm = () => screen.getByLabelText('Name').closest('form')!;
+    const addAndWaitForTools = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
+      await screen.findByRole('group', { name: 'Permission for Search issues' });
+    };
+
+    it('hosts the server names that the connector doesn’t allow yet show Save on an unchanged edit, without asking to leave', async () => {
+      discovery = { hosts: ['mcp.example.com', 'login.example.com'], auth: 'none' };
+      await openEditor();
+      // Nothing typed, but Save has something to write: the new host.
+      await screen.findByRole('button', { name: 'Save' });
+      expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument();
+      // Leaving with only that pending doesn't ask: it's the server's, not an edit.
+      fireEvent.click(back());
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(question()).toBeNull();
+      expect(writes).toEqual([]);
+
+      cleanup();
+      window.history.replaceState(null, '', '/workspace');
+      await openEditor();
+      fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(question()).toBeNull();
+      expect(writes).toHaveLength(1);
+      expect((writes[0]!.body.capabilities as Connector['capabilities']).allowedHosts).toEqual(
+        expect.arrayContaining(['mcp.example.com', 'auth.example.com', 'login.example.com']),
+      );
+    });
+
+    it('an unchanged edit, its server’s hosts already allowed: no bar, and Enter sends nothing', async () => {
+      discovery = { hosts: ['mcp.example.com'], auth: 'none' };
+      await openEditor();
+      expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
+      // Enter in a field submits the form even with no bar showing.
+      fireEvent.submit(theForm());
+      await act(async () => {});
+      expect(writes).toEqual([]);
+    });
+
+    it('step two: Skip for now leaves, and Save writes every choice on screen', async () => {
+      discovery = { hosts: ['public.example.com'], auth: 'none' };
+      serve(inventory({ defaults: [] }));
+      await openNew();
+      expect(screen.getByRole('heading', { level: 1, name: 'Add connector' })).toBeInTheDocument();
+      expect(screen.getByText('Connect AX to a remote MCP server.')).toBeInTheDocument();
+      await addAndWaitForTools();
+      // Step two stays on the create page, says what's next, and lands on the tools.
+      expect(currentPath()).toBe(NEW_REMOTE_PATH);
+      expect(screen.getByText('Linear is added. Now choose what agents may do with its tools.')).toBeInTheDocument();
+      // Focus lands at the top of the tools: their section's opening line.
+      await waitFor(() =>
+        expect(screen.getByRole('group', { name: 'Tool permissions' })).toContainElement(document.activeElement as HTMLElement),
+      );
+      expect(document.activeElement).toHaveTextContent(/^Choose what agents may do with each tool\./);
+      expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(question()).toBeNull();
+      expect(toolPermsPuts).toEqual([]);
+
+      cleanup();
+      writes = [];
+      await openNew();
+      await addAndWaitForTools();
+      fireEvent.click(within(group('Create issue')).getByRole('radio', { name: 'Deny' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(question()).toBeNull();
+      expect(toolPermsPuts).toHaveLength(1);
+      expect(toolPermsPuts[0]!.body.verdicts).toEqual([
+        { toolKey: 'mcp.linear.search_issues', verdict: 'allow' },
+        { toolKey: 'mcp.linear.get_issue', verdict: 'allow' },
+        { toolKey: 'mcp.linear.create_issue', verdict: 'deny' },
+        { toolKey: 'mcp.linear.update_issue', verdict: 'hold' },
+      ]);
+      // The connector itself was written once, by Add.
+      expect(writes.filter((w) => w.url === '/admin/connectors')).toHaveLength(1);
+    });
+
+    it('added by hand from the directory: Skip for now and Save land on the list, not the directory', async () => {
+      discovery = { hosts: ['public.example.com'], auth: 'none' };
+      serve(inventory({ defaults: [] }));
+      vi.spyOn(directoryLib, 'searchDirectory').mockResolvedValue(directoryLib.directoryOffPage());
+      const fromDirectory = async () => {
+        openSettingsPage({ kind: 'connector-directory' });
+        fireEvent.click(await screen.findByRole('button', { name: 'New connector' }));
+        const chooser = await screen.findByRole('dialog', { name: 'New connector' });
+        fireEvent.click(within(chooser).getByRole('radio', { name: 'MCP server' }));
+        fireEvent.click(within(chooser).getByRole('button', { name: 'Continue' }));
+        await waitFor(() => expect(currentPath()).toBe(NEW_REMOTE_PATH));
+        expect(readReturnTo(knownAppPath)).toBe(DIRECTORY_PATH);
+        fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'New MCP' } });
+        fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: 'https://public.example.com/mcp' } });
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Add connector' })).toBeEnabled());
+        fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
+        await screen.findByRole('group', { name: 'Permission for Search issues' });
+        expect(currentPath()).toBe(NEW_REMOTE_PATH);
+      };
+
+      await fromDirectory();
+      fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(question()).toBeNull();
+
+      cleanup();
+      window.history.replaceState(null, '', '/workspace');
+      await fromDirectory();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(question()).toBeNull();
+      expect(toolPermsPuts).toHaveLength(1);
+    });
+
+    it('step two asks before leaving except through its own buttons', async () => {
+      discovery = { hosts: ['public.example.com'], auth: 'none' };
+      serve(inventory({ defaults: [] }));
+      // Opened from the list, as the app opens it: "New connector", MCP server, Continue.
+      openSettingsPage({ kind: 'settings', tab: 'connectors' });
+      fireEvent.click(await screen.findByRole('button', { name: 'New connector' }));
+      const chooser = await screen.findByRole('dialog', { name: 'New connector' });
+      fireEvent.click(within(chooser).getByRole('button', { name: 'Continue' }));
+      fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'New MCP' } });
+      fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: 'https://public.example.com/mcp' } });
+      expect(currentPath()).toBe(NEW_REMOTE_PATH);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Add connector' })).toBeEnabled());
+      await addAndWaitForTools();
+      // The tool defaults aren't written yet: the back link asks, and Cancel keeps step two.
+      fireEvent.click(back());
+      let ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
+      fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(question()).toBeNull());
+      expect(currentPath()).toBe(NEW_REMOTE_PATH);
+      expect(group('Search issues')).toBeInTheDocument();
+      // So does the browser's Back.
+      act(() => window.history.back());
+      ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
+      fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(question()).toBeNull());
+      await waitFor(() => expect(currentPath()).toBe(NEW_REMOTE_PATH));
+      expect(group('Search issues')).toBeInTheDocument();
+      // Its own Skip for now doesn't.
+      fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(question()).toBeNull();
+      expect(toolPermsPuts).toEqual([]);
+    });
+
+    it('a tool verdict change asks before leaving', async () => {
+      serve(inventory());
+      await openEditor();
+      await screen.findByRole('group', { name: 'Permission for Search issues' });
+      fireEvent.click(within(group('Search issues')).getByRole('radio', { name: 'Deny' }));
+      expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+      fireEvent.click(back());
+      const ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
+      fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(question()).toBeNull());
+      expect(currentPath()).toBe(editPath('linear'));
+      expect(pressed('Search issues')).toEqual(['Deny']);
+      fireEvent.click(back());
+      fireEvent.click(within(await screen.findByRole('dialog', { name: DISCARD_TITLE })).getByRole('button', { name: 'Discard' }));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(toolPermsPuts).toEqual([]);
+      expect(writes).toEqual([]);
+    });
+
+    it('pending suggestions show the save bar but leaving doesn’t ask', async () => {
+      serve(inventory({ defaults: [] }));
+      await openEditor();
+      await screen.findByRole('group', { name: 'Permission for Search issues' });
+      // Today's Save wrote suggestions too (TASK-764), so there is something to save…
+      expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument();
+      // …but none of it is the admin's own, so leaving is today's Cancel, which never asked.
+      fireEvent.click(back());
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(question()).toBeNull();
+      expect(toolPermsPuts).toEqual([]);
+    });
+
+    it('Discard clears a re-entered key and the admin’s tool edits', async () => {
+      fixture.keyMode = 'workspace';
+      fixture.capabilities.credentials = [
+        { kind: 'api-key', slot: 'header-key', server: 'linear', headerName: 'Authorization' },
+      ];
+      discovery = { hosts: ['auth.example.com'], auth: 'oauth', clientRegistration: { cimd: true, dcr: true } };
+      // Every tool has a saved default: no suggestions pending.
+      serve(
+        inventory({
+          defaults: [
+            { toolKey: 'mcp.linear.search_issues', verdict: 'allow' },
+            { toolKey: 'mcp.linear.get_issue', verdict: 'allow' },
+            { toolKey: 'mcp.linear.create_issue', verdict: 'hold' },
+            { toolKey: 'mcp.linear.update_issue', verdict: 'hold' },
+          ],
+        }),
+      );
+      await openEditor();
+      await screen.findByRole('group', { name: 'Permission for Search issues' });
+      expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /Replace/ }));
+      fireEvent.change(screen.getByLabelText('Value'), { target: { value: 'Bearer typed-key' } });
+      fireEvent.click(within(group('Search issues')).getByRole('radio', { name: 'Deny' }));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+      // The saved key is back as saved, and nothing typed is left anywhere on the page.
+      expect(screen.queryByLabelText('Value')).toBeNull();
+      expect(screen.getByText('Saved securely')).toBeInTheDocument();
+      expect(screen.queryByDisplayValue('Bearer typed-key')).toBeNull();
+      expect(pressed('Search issues')).toEqual(['Allow']);
+      expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
+      fireEvent.click(back());
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(question()).toBeNull();
+      expect(writes).toEqual([]);
+      expect(toolPermsPuts).toEqual([]);
+    });
+
+    it('tool permissions that fail after the save stay with their copy', async () => {
+      serve(inventory());
+      toolPermsPut = () => new Response(JSON.stringify({ error: 'nope' }), { status: 500 });
+      await openEditor();
+      await screen.findByRole('group', { name: 'Permission for Search issues' });
+      fireEvent.click(within(group('Search issues')).getByRole('radio', { name: 'Deny' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      expect(
+        await screen.findByText('We saved the connector, but not its tool permissions. Try saving again.'),
+      ).toBeVisible();
+      expect(currentPath()).toBe(editPath('linear'));
+      // The choice is still unsaved: the bar stays, and leaving asks.
+      expect(pressed('Search issues')).toEqual(['Deny']);
+      fireEvent.click(back());
+      const ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
+      fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(question()).toBeNull());
+      // Save tries again, and this time it lands.
+      toolPermsPut = () => new Response(JSON.stringify({ ok: true }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(question()).toBeNull();
+      expect(toolPermsPuts).toHaveLength(2);
+      expect(toolPermsPuts[1]!.body.verdicts).toContainEqual({ toolKey: 'mcp.linear.search_issues', verdict: 'deny' });
+    });
+
+    it('one request for two presses', async () => {
+      let finish: (response: Response) => void = () => {};
+      writeResponse = () => new Promise<Response>((resolve) => (finish = resolve));
+      // A create: Add connector, then Enter.
+      discovery = { hosts: ['auth.example.com'], auth: 'oauth', clientRegistration: { cimd: true, dcr: true } };
+      await openNew();
+      fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
+      fireEvent.submit(theForm());
+      await waitFor(() => expect(writes).toHaveLength(1));
+      await act(async () => finish(new Response(JSON.stringify({ connector: fixture }))));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(writes.filter((w) => w.url === '/admin/connectors')).toHaveLength(1);
+
+      // An edit: Save, then Enter.
+      cleanup();
+      writes = [];
+      await openEditor();
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Linear 2' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      fireEvent.submit(theForm());
+      await waitFor(() => expect(writes).toHaveLength(1));
+      await act(async () => finish(new Response(JSON.stringify({ connector: fixture }))));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(writes.filter((w) => w.url === '/admin/connectors/linear')).toHaveLength(1);
+    });
+
+    it('Save waits for discovery', async () => {
+      openRemoteForm('new');
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New MCP' } });
+      fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: 'https://public.example.com/mcp' } });
+      // Discovery hasn't answered yet: Add is disabled, and Enter sends nothing.
+      expect(screen.getByRole('button', { name: 'Add connector' })).toBeDisabled();
+      fireEvent.submit(theForm());
+      await act(async () => {});
+      expect(writes).toEqual([]);
+
+      // An edit moved to a new address: Save is disabled until discovery answers for it, and Enter sends nothing.
+      cleanup();
+      await openEditor();
+      fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: 'https://other.example.com/mcp' } });
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      fireEvent.submit(theForm());
+      await act(async () => {});
+      expect(writes).toEqual([]);
+      expect(currentPath()).toBe(editPath('linear'));
+    });
+
+    it('the headers section opens itself when discovery says the server needs a key', async () => {
+      discovery = { hosts: ['public.example.com'], auth: 'other' };
+      openRemoteForm('new');
+      fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: 'https://public.example.com/mcp' } });
+      expect(await screen.findByText('Sign-in: request header')).toBeInTheDocument();
+      const headers = screen.getByRole('button', { name: /Request headers/ });
+      await waitFor(() => expect(headers).toHaveAttribute('aria-expanded', 'true'));
+      expect(screen.getByRole('button', { name: 'Add header' })).toBeVisible();
+      // It is the person's to close again.
+      fireEvent.click(headers);
+      expect(headers).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('button', { name: 'Add header' })).toBeNull();
+    });
   });
 
   describe('Suggested badge (TASK-764)', () => {
@@ -1432,15 +1702,14 @@ describe('tool permissions (TASK-737)', () => {
 
     it('Save writes the untouched suggestions, and once saved they are no longer marked', async () => {
       serve(inventory({ defaults: [] }));
-      const options = props();
-      const view = render(<ConnectorEditDialog {...options} />);
+      const view = openRemoteForm(fixture);
       await screen.findByRole('group', { name: 'Permission for Search issues' });
       expect(screen.getAllByText('Suggested')).toHaveLength(4);
       await waitFor(() =>
-        expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled(),
+        expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled(),
       );
-      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-      await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
       const saved = toolPermsPuts[0]!.body.verdicts as { toolKey: string; verdict: string }[];
       expect(saved).toEqual([
         { toolKey: 'mcp.linear.search_issues', verdict: 'allow' },
@@ -1451,7 +1720,7 @@ describe('tool permissions (TASK-737)', () => {
       // The server now holds them as saved defaults: reopening shows no suggestions.
       view.unmount();
       serve(inventory({ defaults: saved }));
-      render(<ConnectorEditDialog {...props()} />);
+      openRemoteForm(fixture);
       await screen.findByRole('group', { name: 'Permission for Search issues' });
       expect(pressed('Search issues')).toEqual(['Allow']);
       expect(screen.queryByText('Suggested')).toBeNull();
@@ -1463,7 +1732,7 @@ describe('tool permissions (TASK-737)', () => {
       toolPermsPut = () => new Response(JSON.stringify({ error: 'nope' }), { status: 500 });
       await openEditor();
       await screen.findByRole('group', { name: 'Permission for Search issues' });
-      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await screen.findByText(
         'We saved the connector, but not its tool permissions. Try saving again.',
       );
@@ -1509,7 +1778,7 @@ describe('tool permissions (TASK-737)', () => {
       tools: [],
       defaults: [{ toolKey: 'mcp.linear.archive_issue', verdict: 'deny' }],
     });
-    const options = await openEditor();
+    await openEditor();
     expect(
       await screen.findByText(
         /We couldn’t reach this connector to list its tools\. Everything else still saves\. Until you choose, agents ask before using any of its tools\./,
@@ -1520,8 +1789,9 @@ describe('tool permissions (TASK-737)', () => {
     await waitFor(() => expect(toolPermsGets).toHaveLength(2));
     expect(toolPermsGets[1]).toBe('/admin/connectors/linear/tool-permissions?refresh=1');
     await screen.findByRole('group', { name: 'Permission for archive_issue' });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    rename();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(writes).toHaveLength(1);
     expect(toolPermsPuts).toEqual([]);
   });
@@ -1548,7 +1818,7 @@ describe('tool permissions (TASK-737)', () => {
 
   it('offers a retry when tool permissions fail to load, and the connector still saves', async () => {
     serve({ error: 'unavailable' }, 503);
-    const options = await openEditor();
+    await openEditor();
     expect(
       await screen.findByText(
         'We couldn’t load tool permissions. Everything else still saves.',
@@ -1557,8 +1827,8 @@ describe('tool permissions (TASK-737)', () => {
     serve(inventory());
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await screen.findByRole('group', { name: 'Permission for Search issues' });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
   });
 
   it('shows nothing to a person who cannot edit the permissions', async () => {
@@ -1797,10 +2067,10 @@ function replaceClientSecret(value: string) {
 
 describe('custom client secret scope', () => {
   it('stores an admin’s secret for a shared connector at the workspace, so others can sign in', async () => {
-    const options = await openEditor();
+    await openEditor();
     replaceClientSecret('admin-client-secret');
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(writes).toHaveLength(2);
     // TASK-887 — an edit saves the connector first, then the secret.
     // TASK-762 — the connector still names the slot the route accepts.
@@ -1817,7 +2087,7 @@ describe('custom client secret scope', () => {
   });
 
   it('stores a new admin connector’s secret at the workspace too', async () => {
-    const options = await openNew();
+    await openNew();
     fireEvent.click(
       screen.getByRole('button', { name: 'Use my own OAuth client instead' }),
     );
@@ -1828,7 +2098,7 @@ describe('custom client secret scope', () => {
       target: { value: 'admin-client-secret' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(writes[0]!.url).toBe('/admin/destinations/account/credential');
     expect(writes[0]!.body).toMatchObject({ scope: 'global', ownerId: null });
     expect(writes[1]!.url).toBe('/admin/connectors');
@@ -1855,14 +2125,14 @@ describe('a client secret missing from the workspace', () => {
           ],
         }),
       );
-    const options = await openEditor();
+    await openEditor();
     const box = await screen.findByLabelText(/Client secret/);
     expect(box).toHaveValue('');
     expect(screen.queryByText('Saved securely')).not.toBeInTheDocument();
     expect(screen.queryByText(/Re-enter the client secret/)).not.toBeInTheDocument();
     fireEvent.change(box, { target: { value: 'fresh-secret' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     // TASK-887 — an edit saves the connector first and the secret after: the
     // server may clear the secret inside the PATCH, and a refused PATCH must
     // write nothing.
@@ -1908,11 +2178,12 @@ describe('a client secret missing from the workspace', () => {
   ])('stays out of the way when %s', async (_name, respond) => {
     adminCredentialsResponse = respond;
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const options = await openEditor();
+    await openEditor();
     await settle();
     expect(screen.getByText('Saved securely')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    rename();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(calls).toEqual(['PATCH /admin/connectors/linear']);
   });
 });
@@ -1921,20 +2192,21 @@ describe('a client secret missing from the workspace', () => {
 // control, and the body never carries a visibility.
 describe('no Sharing control', () => {
   it('an editor renders no Sharing legend and no Private radio, and saves with no visibility', async () => {
-    const options = await openEditor();
+    await openEditor();
     expect(screen.queryByText('Sharing')).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Private/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Shared — agents can use it/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    rename();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(writes[0]!.body).not.toHaveProperty('visibility');
   });
 
   it('a client secret can be entered on an edit and is stored at the workspace', async () => {
-    const options = await openEditor();
+    await openEditor();
     replaceClientSecret('edit-time-secret');
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(screen.queryByText(/Make it Shared/)).not.toBeInTheDocument();
     // TASK-887 — the connector first, then the secret.
     expect(writes[0]!.body).not.toHaveProperty('visibility');
@@ -1942,20 +2214,21 @@ describe('no Sharing control', () => {
   });
 
   it('a whitespace-only client secret is no secret: the save still goes through', async () => {
-    const options = await openEditor();
+    await openEditor();
     replaceClientSecret('   ');
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(options.onSaved).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(calls).toEqual(['PATCH /admin/connectors/linear']);
   });
 
   it('a save refused as owner-only says who can change it', async () => {
     writeResponse = () =>
       new Response(JSON.stringify({ error: 'owner-only-change' }), { status: 403 });
-    const options = await openEditor();
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await openEditor();
+    rename();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/Only the admin who created this connector/)).toBeVisible();
-    expect(options.onSaved).not.toHaveBeenCalled();
+    expect(currentPath()).toBe(editPath('linear'));
   });
 });
 

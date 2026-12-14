@@ -21,27 +21,36 @@
  *
  * AWAITING APPROVAL (slice 2c): an agent that needs a connector nobody has
  * defined files a request, and every admin sees every person's requests here.
- * Approval is creation — "Set it up" opens the normal create editor prefilled
- * from the request, and the server clears the request when the
- * connector is created. "Dismiss" clears it without creating anything.
+ * Approval is creation — "Set it up" opens the request's create page
+ * (`…/connectors/requests/<id>/set-up`), prefilled from it, and the server
+ * clears the request when the connector is created. "Dismiss" clears it
+ * without creating anything.
+ *
+ * EDITORS ARE PAGES (S6b-3c): Edit, "Set it up" and "New connector" push the
+ * editor's own Settings address, remembering this one (`returnTo`), and
+ * `ConnectorEditorPage` draws it. This tab reads its lists afresh whenever it
+ * mounts, so it is current when an editor leaves for it.
  *
  * FIND IN DIRECTORY (TASK-1101): "Find in directory" swaps this list for the
  * directory subview (`ConnectorDirectory`), which searches the host's copy of
- * the public MCP registry. Its "Set it up" opens the same create editor as a
- * request does, prefilled from the listing; nothing is saved until the admin
- * presses Add. The editor opens OVER the subview, so Cancel returns to the
- * search as it was. The button hides when the directory is turned off. Listing
+ * the public MCP registry. Since S6b-3c the directory has its own address
+ * (`…/connectors/directory`): the view comes from the route, Find in directory
+ * pushes it, and the directory's Back pushes the list's. Its "Set it up"
+ * hands the listing over in memory (`lib/connector-setup-handoff`) and opens
+ * the listing's create page, prefilled from it; nothing is saved until the
+ * admin presses Add. The directory remembers its search, so Cancel returns
+ * to it as it was. The button hides when the directory is turned off. Listing
  * text is written by strangers: it renders as text only. Full connector
  * records are read only while the subview is open, so the list view still
  * reads none.
  *
  * NEW CONNECTOR (TASK-1239): "New connector" (here, and the directory's
  * by-hand buttons) first asks what kind (`NewConnectorChooser`). An MCP
- * server opens the remote-server form. Services, an API or a command-line
- * tool open the general editor blank, the only editor with the compose
- * paste. The editor opens once the chooser has closed, so it hands focus
- * back to the button that started it. "Set it up" skips the question: a
- * request or a listing already says what it is.
+ * server opens the remote-server form (`…/connectors/new`). Services, an API
+ * or a command-line tool open the general editor blank
+ * (`…/connectors/new/general`), the only editor with the compose paste.
+ * "Set it up" skips the question: a request or a listing already says what
+ * it is.
  *
  * Untrusted text (connector name / description, and everything in a request,
  * which an agent wrote) renders through React text nodes (auto-escaped) —
@@ -59,16 +68,17 @@ import {
   CONNECTOR_GONE_MESSAGE,
   listAuthoredProposals,
   dismissAuthoredProposal,
-  prefillFromProposal,
   proposalReach,
   type AuthoredProposal,
-  type ConnectorPrefill,
   type ConnectorSummary,
   type ConnectorWriteBase,
 } from '@/lib/connectors';
-import { searchDirectory, prefillFromDirectoryEntry } from '@/lib/connector-directory';
+import { searchDirectory } from '@/lib/connector-directory';
+import { groupRequests, type RequestGroup } from '@/lib/connector-requests';
+import { holdListing } from '@/lib/connector-setup-handoff';
 import { logRequestFailure } from '@/lib/http';
-import { ConnectorEditDialog, type NewConnectorKind } from './ConnectorEditDialog';
+import { currentPath, pushPath } from '@/lib/app-history';
+import { settingsRoutePath, type SettingsRoute } from '@/lib/settings-route';
 import { NewConnectorChooser } from './NewConnectorChooser';
 import { ConnectorDirectory } from './ConnectorDirectory';
 import { RoleCard } from '@/components/admin/RoleCard';
@@ -85,37 +95,6 @@ function needsCaption(keyMode: ConnectorSummary['keyMode']): string {
   return keyMode === 'workspace'
     ? 'One shared key for everyone'
     : 'Each agent adds its own key';
-}
-
-/**
- * One shelf row per requested connector id. Several people may ask for the
- * same one; the row shows (and "Set it up" starts from) the newest request,
- * and its caption says whose that is. Dismiss clears them all (the server
- * clears every request with that id).
- */
-interface RequestGroup {
-  connectorId: string;
-  newest: AuthoredProposal;
-  /** Who asked, de-duplicated, in list order. */
-  people: string[];
-}
-
-function groupRequests(requests: readonly AuthoredProposal[]): RequestGroup[] {
-  const groups = new Map<string, RequestGroup>();
-  for (const r of requests) {
-    const g = groups.get(r.connectorId);
-    if (!g) {
-      groups.set(r.connectorId, {
-        connectorId: r.connectorId,
-        newest: r,
-        people: [r.proposedBy.label],
-      });
-      continue;
-    }
-    if (r.updatedAt > g.newest.updatedAt) g.newest = r;
-    if (!g.people.includes(r.proposedBy.label)) g.people.push(r.proposedBy.label);
-  }
-  return [...groups.values()];
 }
 
 /** "Alice", "Alice and Bob", "Alice, Bob and Carol". */
@@ -140,22 +119,18 @@ function askedByCaption(g: RequestGroup): string {
 /** Every read and write here is the admin bundle (slice 2a). */
 const base: ConnectorWriteBase = '/admin/connectors';
 
-export function ConnectorsTab() {
+/** Opens a Settings page from here, remembering this one so its back link returns. Paths are made when used, not at import. */
+const open = (route: SettingsRoute) => pushPath(settingsRoutePath(route), { returnTo: currentPath() });
+
+/** `view`: the list, or the directory subview that replaces it — read from the address (`AdminShell`). */
+export function ConnectorsTab({ view }: { view: 'list' | 'directory' }) {
   const page = useAdminPage('connectors');
   // The page's primary action: where focus parks after a removal.
   const newRef = useRef<HTMLButtonElement>(null);
   const [connectors, setConnectors] = useState<ConnectorSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Authoring: the connector being created/edited (null = closed).
-  const [editing, setEditing] = useState<ConnectorSummary | 'new' | null>(null);
-  // "Set it up": the request the create editor starts from (null = blank).
-  const [prefill, setPrefill] = useState<ConnectorPrefill | null>(null);
   // "New connector" asks what kind first (TASK-1239): the chooser is open.
   const [choosing, setChoosing] = useState(false);
-  // What the chooser picked: the blank editor a new connector opens.
-  const [newKind, setNewKind] = useState<NewConnectorKind>('remote');
-  // The list, or the directory subview that replaces it.
-  const [view, setView] = useState<'list' | 'directory'>('list');
   // Whether to offer "Find in directory": null until the first answer, then
   // the directory's own `enabled`. A failed check offers it anyway; the
   // subview says plainly if it can't load.
@@ -277,7 +252,7 @@ export function ConnectorsTab() {
         {...(canEdit ? {
           trailing: (
             <Menu trigger={<IconButton icon={MoreHorizontal} label={`Actions for ${c.name}`} intent="quiet" />}>
-              <MenuItem onSelect={() => setEditing(c)}>Edit</MenuItem>
+              <MenuItem onSelect={() => open({ kind: 'connector-edit', connectorId: c.id })}>Edit</MenuItem>
               <MenuItem tone="danger" onSelect={() => setPendingDelete(c)}>Delete</MenuItem>
             </Menu>
           ),
@@ -292,7 +267,7 @@ export function ConnectorsTab() {
     <ListPage
       {...page}
       actions={listView && directoryOffered ? (
-        <AxButton intent="secondary" onClick={() => setView('directory')}>
+        <AxButton intent="secondary" onClick={() => open({ kind: 'connector-directory' })}>
           Find in directory
         </AxButton>
       ) : undefined}
@@ -303,10 +278,11 @@ export function ConnectorsTab() {
       {view === 'directory' ? (
         <ConnectorDirectory
           connectors={connectors ?? []}
-          onBack={() => setView('list')}
+          onBack={() => pushPath(settingsRoutePath({ kind: 'settings', tab: 'connectors' }))}
           onSetUp={(entry) => {
-            setPrefill(prefillFromDirectoryEntry(entry));
-            setEditing('new');
+            // In memory only: a stranger's listing never goes into the address or history.
+            holdListing(entry);
+            open({ kind: 'connector-listing' });
           }}
           onNewConnector={() => setChoosing(true)}
         />
@@ -388,10 +364,7 @@ export function ConnectorsTab() {
                           </Button>
                           <Button
                             size="sm"
-                            onClick={() => {
-                              setPrefill(prefillFromProposal(r));
-                              setEditing('new');
-                            }}
+                            onClick={() => open({ kind: 'connector-request', connectorId: g.connectorId })}
                           >
                             Set it up
                           </Button>
@@ -422,30 +395,7 @@ export function ConnectorsTab() {
           onCancel={() => setChoosing(false)}
           onChosen={(kind) => {
             setChoosing(false);
-            setPrefill(null);
-            setNewKind(kind);
-            setEditing('new');
-          }}
-        />
-      )}
-
-      {/* Admin curation: create / edit the connector definition. "Set it up"
-          is the same create, started from a request; the server clears the
-          request when it's created, so both lists refresh. */}
-      {editing !== null && (
-        <ConnectorEditDialog
-          target={editing}
-          {...(editing === 'new' && prefill ? { prefill } : {})}
-          {...(editing === 'new' && !prefill ? { kind: newKind } : {})}
-          open
-          onOpenChange={(o) => {
-            if (!o) setEditing(null);
-          }}
-          onSaved={() => {
-            setEditing(null);
-            setView('list');
-            void refreshConnectors();
-            void refreshRequests();
+            open({ kind: 'connector-new', form: kind });
           }}
         />
       )}

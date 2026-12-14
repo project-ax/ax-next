@@ -348,3 +348,22 @@ What the controls PR (S6a-1: `Menu`, `Tooltip`, `Tabs`, `DataTable`) leaves open
 - **After a landed agent save with dirty skill attachments, a question follows.** Only the form's own guard is released (and only when nothing was typed while the save was out), so those edits still ask (the price of call 4).
 - **Promote:** the draft is held twice (loader and page), so a retry shows a stale description; there is no late-promote test; `setBusy` runs in a `finally` after `done`; one block is mis-indented; a `getAdminAgent` mock is unexplained (`PromoteSkillPage`).
 - **Walk findings:** any "lost" or "look-only" findings go here once S6-walk runs.
+
+## S6b-3c follow-ups
+
+- **The directory's remembered search outlives sign-out.** `rememberedDirectoryQuery` is never cleared when the admin signs out. It is the admin's own search text, held in memory only.
+- **`RoutedConnectorsTab` copies `AdminShell`'s route mapping.** The `AdminShell` suite covers the real one. Comment wrap in the same file.
+- **A stale `leaveThen` after unmount can release another page's guard.** It is the pattern 3b inherited, and `AgentEditorPage` was off-limits (`ConnectorEditorPage.tsx`).
+- **A held directory listing is never cleared in production.** `forgetListing` runs only in tests, so Forward can reopen a stale listing.
+- **`GeneralConnectorForm` has a few mis-indented blocks** (around lines 294, 486, 543, 553, 584 and 595).
+- **`ConnectorFormProps` allows `isNew: false` with no connector.** Make the type say it can't.
+- **The general-form suites mount the form directly,** not through `RoutedAdminShell`. The page wiring is covered in `ConnectorEditorPage.test`. An MCP-server fixture would route to the remote form, so this stays.
+- **"Add header" lost its `aria-invalid`.** The package `Button` doesn't carry it (`RemoteMcpConnectorForm`).
+- **Step two's focus has no target when the tools read gets a 403.**
+- **Two `aria-label`s stay on the remote form** (around lines 1009 and 1166), and the directory's "Back to connectors" keeps its `aria-label` (`ConnectorDirectory`). Move them to text nodes.
+- **Discard with only newly discovered hosts pending leaves the bar up.** The hosts are still unsaved, the same price the plan accepted for pending suggestions. It can look like Discard did nothing.
+- **`newHosts` compares hosts case-sensitively.** A case-only difference from the server shows a Save bar that does nothing useful.
+- **An edit page can't be saved with nothing changed,** except when the server names new hosts (that shows Save). The old dialog always had a Save button.
+- **After a partial save, the bar stays** (even after Discard) until the cleared key or secret is entered again. The guard is not on.
+- **Focus after an editor closes lands on the destination page's title,** not on the control that opened it.
+- **Walk findings:** any "lost" or "look-only" findings go here once S6-walk runs.

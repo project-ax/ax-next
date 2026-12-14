@@ -19,6 +19,7 @@ import { StorageTab } from './StorageTab';
 import { SkillsTab } from '../settings/SkillsTab';
 import { SkillEditorPage } from '../settings/SkillEditorPage';
 import { ConnectorsTab } from '../settings/ConnectorsTab';
+import { ConnectorEditorPage } from '../settings/ConnectorEditorPage';
 import { SitesTab } from '../settings/SitesTab';
 import { RoutinesTab } from '../routines/RoutinesTab';
 import { RoutineEditorPage } from '../routines/RoutineEditorPage';
@@ -101,7 +102,13 @@ export function AdminShell({
       <SkillEditorPage key={settingsRoutePath(shown)} route={shown} />
     )}
     {tab === 'sites' && <SitesTab />}
-    {tab === 'connectors' && isAdmin && <ConnectorsTab />}
+    {/* The list and the directory are one mounted tab (a route each), so moving between them keeps what it loaded. */}
+    {(tab === 'connectors' || shown.kind === 'connector-directory') && isAdmin && (
+      <ConnectorsTab view={shown.kind === 'connector-directory' ? 'directory' : 'list'} />
+    )}
+    {(shown.kind === 'connector-new' || shown.kind === 'connector-edit' || shown.kind === 'connector-request' || shown.kind === 'connector-listing') && (
+      <ConnectorEditorPage key={settingsRoutePath(shown)} route={shown} />
+    )}
     {tab === 'providers' && <ProvidersPanel />}
     {tab === 'model-config' && <ModelConfigTab />}
     {tab === 'models' && <ModelsTab onOpenKeys={() => onNavigate({ kind: 'settings', tab: 'providers' })} />}

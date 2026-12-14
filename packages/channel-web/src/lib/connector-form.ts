@@ -1,8 +1,8 @@
 /**
  * connector-form — shared connector create/edit form state + capability
  * (de)serialization. The single source of truth for the connector form logic
- * (invariant #4), used by `ConnectorEditDialog` (inline admin curation, folded
- * into ConnectorsTab in TASK-127) and — once TASK-129 lands the user-authoring
+ * (invariant #4), used by `GeneralConnectorForm` (admin curation, on its own
+ * Settings page since S6b-3c) and — once TASK-129 lands the user-authoring
  * entry points — the user authoring path. No React here: pure form-state
  * derivation, unit-testable on its own.
  *
@@ -310,7 +310,7 @@ function buildLeadingMcpServer(
   return {
     // `||` (not `??`): a NEW connector has `form.connectorId === ''` (empty, not
     // nullish), which would defeat `??` and leave the server name empty — breaking
-    // the oauth slot's `server` reference. Mirror the ConnectorEditDialog server
+    // the oauth slot's `server` reference. Mirror the GeneralConnectorForm server
     // picker's derivation so the name the author saw selected is what we persist.
     name: existing?.name || form.connectorId || connectorIdFromName(form.name),
     allowedHosts: existing?.allowedHosts ?? [],
@@ -483,7 +483,7 @@ export function capabilitiesFromForm(
   const base = form.baseCapabilities;
   const allowedHosts = splitList(form.allowedHosts);
   // The leading MCP server's name (same derivation as buildLeadingMcpServer +
-  // the ConnectorEditDialog server picker) so an oauth slot binds to it even when
+  // the GeneralConnectorForm server picker) so an oauth slot binds to it even when
   // the author left the pre-selected sole server untouched.
   const leadingServerName =
     form.mechanism === 'mcp'
