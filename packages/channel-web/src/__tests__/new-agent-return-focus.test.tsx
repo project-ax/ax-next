@@ -6,7 +6,7 @@
  * the create flow, and `App.tsx`'s bootstrap gate REPLACES the whole tree with
  * it: the row is destroyed on open, and a brand-new workspace is mounted on
  * close. Escape, the ✕, and a finished create all left focus on `<body>` — the
- * old dialog's own restore (`use-opener-restore.ts`) found its captured opener
+ * old dialog's own restore (the since-deleted `use-opener-restore.ts`) found its captured opener
  * detached and correctly declined to focus it.
  *
  * TASK-689 turned that dialog into a `SetupShell` card (`NewAgentCard`): the ✕

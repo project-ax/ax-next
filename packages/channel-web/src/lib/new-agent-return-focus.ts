@@ -6,7 +6,7 @@
  * with the new-agent card (and, after a create, with the "Setting up your
  * agent…" screen), so the row that opened it is destroyed on open and a fresh
  * workspace is mounted on close. When that card was still a Radix dialog, the
- * dialog's own restore (`components/ui/use-opener-restore.ts`) captured a
+ * dialog's own restore (the since-deleted `components/ui/use-opener-restore.ts`) captured a
  * node, found it detached, and correctly bailed — so Escape, Close and a
  * finished create all used to leave focus on `<body>`. (TASK-689 made it a
  * card with its own Cancel and Escape; the reason this module exists is the

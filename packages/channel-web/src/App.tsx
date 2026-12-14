@@ -390,7 +390,7 @@ const AppContent = ({
   // Settings is a PANE SWAP, not an overlay: the branches below render either
   // `AdminShell` or the surface it was opened from, never both. So the control
   // that opened it is destroyed on open and a NEW one is created on close, and
-  // neither `components/ui/use-opener-restore.ts` (Dialog/Sheet) nor
+  // neither the package's `captureOpener`/`restoreOpener` (`packages/ui/src/internal/opener.ts`; DialogShell and the sheet aside) nor
   // `lib/consent-focus.ts` (#599) can help — both restore a captured NODE, and
   // both correctly refuse to focus a detached one. The restore has to be by
   // identity, after the remount.
