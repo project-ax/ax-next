@@ -275,6 +275,31 @@ describe('the connector editor pages', () => {
     expect(connectorsLib.createConnector).toHaveBeenCalledTimes(1);
   });
 
+  it('a connector added by hand from the directory lands on the list; Cancel goes back to the directory', async () => {
+    vi.mocked(directoryLib.searchDirectory).mockResolvedValue(directoryLib.directoryOffPage());
+    const chooseGeneral = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'New connector' }));
+      const chooser = await screen.findByRole('dialog', { name: 'New connector' });
+      fireEvent.click(within(chooser).getByRole('radio', { name: 'Services, APIs or command-line tools' }));
+      fireEvent.click(within(chooser).getByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(currentPath()).toBe(NEW_GENERAL_PATH));
+      expect(readReturnTo(knownAppPath)).toBe(DIRECTORY_PATH);
+    };
+    openSettingsPage({ kind: 'connector-directory' });
+    await chooseGeneral();
+    // Cancel, untouched: back where it was opened from.
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(currentPath()).toBe(DIRECTORY_PATH));
+
+    await chooseGeneral();
+    fireEvent.change(await screen.findByLabelText(/service name/i), { target: { value: 'Dev stack' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+    expect(await screen.findByText('Stripe')).toBeInTheDocument();
+    expect(connectorsLib.createConnector).toHaveBeenCalledTimes(1);
+    expect(question()).toBeNull();
+  });
+
   it('the chooser’s General opens …/connectors/new/general', async () => {
     openSettingsPage({ kind: 'settings', tab: 'connectors' });
     fireEvent.click(await screen.findByRole('button', { name: 'New connector' }));

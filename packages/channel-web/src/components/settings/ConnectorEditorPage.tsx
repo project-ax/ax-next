@@ -33,8 +33,8 @@ import { prefillFromDirectoryEntry } from '@/lib/connector-directory';
 import { prefillForGeneralForm, prefillForRemoteForm } from '@/lib/connector-request-prefill';
 import { groupRequests } from '@/lib/connector-requests';
 import { heldListing } from '@/lib/connector-setup-handoff';
-import { currentPath, pushPath } from '@/lib/app-history';
-import { settingsRoutePath, type SettingsRoute } from '@/lib/settings-route';
+import { currentPath, pushPath, readReturnTo } from '@/lib/app-history';
+import { knownAppPath, settingsRoutePath, type SettingsRoute } from '@/lib/settings-route';
 import { EditorPage } from '@/components/editor/EditorPage';
 import { GeneralConnectorForm } from './GeneralConnectorForm';
 import { RemoteMcpConnectorForm } from './RemoteMcpConnectorForm';
@@ -218,8 +218,11 @@ function ListingSetUp() {
 function NewConnector({ form }: { form: NewConnectorKind }) {
   // Stable for the page's life: the general editor starts its form from it once.
   const [blank] = useState(blankGeneralDraft);
-  if (form === 'general') return <GeneralConnectorForm isNew connector={blank} fallback={listPath()} />;
-  return <RemoteMcpConnectorForm isNew fallback={listPath()} />;
+  // Opened from the directory ("set it up by hand"): a landed save goes to the Connectors list, as one set up from a
+  // listing does. Read once: where this page came from doesn't change while it's open. Cancel still goes back.
+  const [doneTo] = useState(() => (readReturnTo(knownAppPath) === directoryPath() ? listPath() : undefined));
+  if (form === 'general') return <GeneralConnectorForm isNew connector={blank} fallback={listPath()} doneTo={doneTo} />;
+  return <RemoteMcpConnectorForm isNew fallback={listPath()} doneTo={doneTo} />;
 }
 
 export function ConnectorEditorPage({ route }: { route: ConnectorEditorRoute }) {

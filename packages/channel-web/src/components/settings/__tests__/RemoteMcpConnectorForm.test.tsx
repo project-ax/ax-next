@@ -9,6 +9,7 @@ import {
 } from '@testing-library/react';
 // The form on its page (S6b-3c): an edit at its own address, read through the router; a create, blank or prefilled.
 import {
+  DIRECTORY_PATH,
   DISCARD_TITLE,
   LIST_PATH,
   NEW_REMOTE_PATH,
@@ -17,7 +18,9 @@ import {
   openSettingsPage,
   stubConnectorsList,
 } from './connector-pages';
-import { currentPath } from '@/lib/app-history';
+import { currentPath, readReturnTo } from '@/lib/app-history';
+import { knownAppPath } from '@/lib/settings-route';
+import * as directoryLib from '@/lib/connector-directory';
 import type { Connector, ConnectorPrefill } from '@/lib/connectors';
 import { prefillFromDirectoryEntry } from '@/lib/connector-directory';
 import { directoryEntry } from '@/lib/__tests__/directory-fixtures';
@@ -1396,6 +1399,41 @@ describe('tool permissions (TASK-737)', () => {
       ]);
       // The connector itself was written once, by Add.
       expect(writes.filter((w) => w.url === '/admin/connectors')).toHaveLength(1);
+    });
+
+    it('added by hand from the directory: Skip for now and Save land on the list, not the directory', async () => {
+      discovery = { hosts: ['public.example.com'], auth: 'none' };
+      serve(inventory({ defaults: [] }));
+      vi.spyOn(directoryLib, 'searchDirectory').mockResolvedValue(directoryLib.directoryOffPage());
+      const fromDirectory = async () => {
+        openSettingsPage({ kind: 'connector-directory' });
+        fireEvent.click(await screen.findByRole('button', { name: 'New connector' }));
+        const chooser = await screen.findByRole('dialog', { name: 'New connector' });
+        fireEvent.click(within(chooser).getByRole('radio', { name: 'MCP server' }));
+        fireEvent.click(within(chooser).getByRole('button', { name: 'Continue' }));
+        await waitFor(() => expect(currentPath()).toBe(NEW_REMOTE_PATH));
+        expect(readReturnTo(knownAppPath)).toBe(DIRECTORY_PATH);
+        fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'New MCP' } });
+        fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: 'https://public.example.com/mcp' } });
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Add connector' })).toBeEnabled());
+        fireEvent.click(screen.getByRole('button', { name: 'Add connector' }));
+        await screen.findByRole('group', { name: 'Permission for Search issues' });
+        expect(currentPath()).toBe(NEW_REMOTE_PATH);
+      };
+
+      await fromDirectory();
+      fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(question()).toBeNull();
+
+      cleanup();
+      window.history.replaceState(null, '', '/workspace');
+      await fromDirectory();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+      expect(question()).toBeNull();
+      expect(toolPermsPuts).toHaveLength(1);
     });
 
     it('step two asks before leaving except through its own buttons', async () => {
