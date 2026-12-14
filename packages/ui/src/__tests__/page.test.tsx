@@ -629,7 +629,8 @@ describe('WorkspacePage aside and compact header', () => {
     it('renders no complementary landmark', () => {
       render(page(sheet(() => {})));
       expect(screen.getByRole('dialog', { name: 'Memory panel' })).toBeTruthy();
-      expect(document.querySelector('aside')).toBeNull();
+      // `hidden: true`: the modal sheet hides the page from the a11y tree, so without it this would pass vacuously.
+      expect(screen.queryByRole('complementary', { hidden: true })).toBeNull();
     });
 
     it('keeps the column mounted when the sheet comes and goes', () => {

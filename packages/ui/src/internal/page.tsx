@@ -1,11 +1,12 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { IconButton } from '../components/IconButton.js';
 import type { WidthToken } from '../foundation/tokens.js';
 import { cx } from './cx.js';
 import { FOCUSABLE } from './focusable.js';
 import { HeadingLevelContext } from './heading-level.js';
+import { captureOpener, restoreOpener } from './opener.js';
 import { OVERLAY } from './overlay.js';
 import { PageHeader, type PageHeaderProps } from './PageHeader.js';
 import { ShellContext } from './shell.js';
@@ -287,26 +288,26 @@ function AsideSheet({ aside }: { aside: SheetAside }) {
   const opener = useRef<HTMLElement | null>(null);
   const content = useRef<HTMLDivElement | null>(null);
   const close = useRef<HTMLDivElement>(null);
+  // Kept after unmount: the close handler runs a tick later and still asks whether focus was inside it.
+  const keepContent = useCallback((el: HTMLDivElement | null) => {
+    if (el) content.current = el;
+  }, []);
   // Still the pre-open element: FocusScope fires this before it moves focus into the sheet. Radix then focuses the
   // first control, unless that is Close (the content has none): then the sheet itself, announced by its name, as
   // AppShell's drawer does, since focusing Close would pop its tooltip and the first Escape would only dismiss that.
   const onOpenAutoFocus = (e: Event) => {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    opener.current = captureOpener();
     const first = content.current?.querySelector<HTMLElement>(FOCUSABLE) ?? null;
     if (first === null || close.current?.contains(first)) {
       e.preventDefault();
       content.current?.focus();
     }
   };
-  // Only when focus was lost with the sheet (on <body>, detached, or still inside it): never take it from where
-  // something else put it.
   const onCloseAutoFocus = (e: Event) => {
     e.preventDefault();
     const target = opener.current;
     opener.current = null;
-    const active = document.activeElement;
-    const lost = !active || active === document.body || !active.isConnected || Boolean(content.current?.contains(active));
-    if (lost && target?.isConnected) target.focus();
+    restoreOpener(target, content.current);
   };
   return (
     <Dialog.Root
@@ -319,10 +320,7 @@ function AsideSheet({ aside }: { aside: SheetAside }) {
         <Dialog.Overlay className={OVERLAY} />
         {/* No description, on purpose: Radix warns unless told so. */}
         <Dialog.Content
-          ref={(el) => {
-            // Kept after unmount: the close handler runs a tick later and still asks whether focus was inside it.
-            if (el) content.current = el;
-          }}
+          ref={keepContent}
           className={cx(SHEET, SHEET_WIDTH[aside.size ?? 'default'])}
           aria-describedby={undefined}
           onOpenAutoFocus={onOpenAutoFocus}
