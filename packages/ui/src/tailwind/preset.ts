@@ -251,6 +251,9 @@ export const axPreset: Config = {
         'file-preview': 'min(100%, 320px)',
         bubble: '80%',
         popover: `min(${v('width-narrow')}, var(--radix-popover-content-available-width))`,
+        // A sheet aside of either size (WorkspacePage) is at most the wide sheet's width, so a strip of the page shows
+        // beside it to tap, even on a phone no wider than the narrow width.
+        'sheet-wide': `calc(100vw - ${v('space-xl')})`,
       },
       // ListRow's stretched primary action needs an empty ::after: Tailwind's after: variant reads --tw-content, which
       // only the base layer sets, and this package emits utilities only. Its focus ring is drawn inside that layer

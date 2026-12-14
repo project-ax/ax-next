@@ -317,6 +317,9 @@
 .ax-max-w-popover {
     max-width: min(var(--ax-width-narrow), var(--radix-popover-content-available-width))
 }
+.ax-max-w-sheet-wide {
+    max-width: calc(100vw - var(--ax-space-xl))
+}
 .ax-max-w-wide {
     max-width: var(--ax-width-wide)
 }

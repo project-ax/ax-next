@@ -1379,6 +1379,19 @@ test('components-popover--anchored: Escape from inside returns focus to the trig
   await expect(trigger).toBeFocused();
 });
 
+// S6b-4 M4: on a 360px phone the default sheet (the narrow width, 360px) is capped at the sheet-wide width, so a strip
+// of the page still shows beside it to tap. Its own Close is there too.
+test('components-workspacepage--aside-sheet: at 360px a strip of the page shows beside the sheet', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto('/iframe.html?id=components-workspacepage--aside-sheet&viewMode=story');
+  const sheet = page.getByRole('dialog', { name: 'Memory panel' });
+  await sheet.waitFor();
+  const box = (await sheet.boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(360.5);
+  expect(box.x).toBeGreaterThanOrEqual(23.5);
+  await expect(sheet.getByRole('button', { name: 'Close' })).toBeVisible();
+});
+
 // S6b-4 Review Focus 5: the anchored form holding one radio per agent (TaskForm's agent chip). On a short screen it
 // scrolls inside its height cap, never past the viewport, and Done at its end is reached by scrolling the dialog, not the
 // page. At 320px it still fits across.

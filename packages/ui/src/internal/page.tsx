@@ -208,9 +208,10 @@ const WORKSPACE_COLUMN = 'ax-flex ax-flex-1 ax-flex-col ax-min-h-none ax-min-w-n
 const ASIDE = 'ax-flex ax-flex-col ax-min-h-none ax-shrink-0 ax-overflow-hidden ax-box-border ax-border-0 ax-border-l ax-border-solid ax-border-line-border';
 const ASIDE_WIDTH = { default: 'ax-w-narrow', wide: 'ax-w-1/2 ax-min-w-form' } as const;
 // The sheet: the right edge, full height, a bounded flex column (as the column aside) whose content scrolls itself.
-// `max-w-full`: a fixed box's percentages are the viewport's, so neither width is ever wider than the screen.
+// `max-w-sheet-wide`: neither width is ever wider than the viewport less xl, so a strip of the page always shows beside
+// the sheet to tap outside it (the narrow width alone would cover a 360px phone).
 const SHEET =
-  'ax-fixed ax-inset-y-none ax-right-none ax-z-50 ax-flex ax-flex-col ax-max-w-full ax-overflow-hidden ax-box-border ' +
+  'ax-fixed ax-inset-y-none ax-right-none ax-z-50 ax-flex ax-flex-col ax-max-w-sheet-wide ax-overflow-hidden ax-box-border ' +
   'ax-border-0 ax-border-l ax-border-solid ax-border-line-border ax-bg-surface ax-shadow-overlay focus:ax-outline-none';
 const SHEET_WIDTH = { default: 'ax-w-narrow', wide: 'ax-w-sheet-wide' } as const;
 // Close sits over the content's top-right corner, after it in the DOM: focus on open lands in the content, not on
