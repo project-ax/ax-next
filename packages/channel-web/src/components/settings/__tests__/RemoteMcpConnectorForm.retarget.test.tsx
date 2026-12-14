@@ -6,7 +6,7 @@ import {
   type RetargetSubject,
 } from '@ax/connectors';
 // The form on its page (S6b-3c): an edit at its own address, read through the router.
-import { DISCARD_TITLE, LIST_PATH, openRemoteForm, stubConnectorsList } from './connector-pages';
+import { DISCARD_TITLE, LIST_PATH, editPath, openRemoteForm, stubConnectorsList } from './connector-pages';
 import { currentPath } from '@/lib/app-history';
 import {
   CONNECTOR_SIGN_OUT_FAILED,
@@ -476,6 +476,38 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     expect(await screen.findByText(reason)).toBeVisible();
     expect(screen.queryByText(/couldn’t save this connector/)).toBeNull();
     expect(vault.get(SHARED_KEY_REF)).toBe(btoa('old-shared-key'));
+  });
+
+  // A typed value is an unsaved change on its own, with nothing else edited: leaving asks, so it isn't dropped unseen.
+  it.each([
+    {
+      what: 'a shared key',
+      connector: sharedKeyConnector,
+      stored: { [SHARED_KEY_REF]: 'old-shared-key' },
+      signIn: KEY_SERVER,
+      label: 'Value',
+    },
+    {
+      what: 'a client secret',
+      connector: ownClientConnector,
+      stored: { [OWN_SECRET_REF]: 'old-client-secret' },
+      signIn: OAUTH_SERVER,
+      label: 'Client secret (optional)',
+    },
+  ])('$what typed alone asks before leaving; Discard in the question leaves and writes nothing', async (c) => {
+    discover = () => c.signIn;
+    const connector = c.connector();
+    await openEditor(connector, c.stored);
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    fireEvent.change(screen.getByLabelText(c.label), { target: { value: 'typed-value' } });
+    expect(saveButton()).toBeInTheDocument();
+    fireEvent.click(backLink());
+    const ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
+    expect(currentPath()).toBe(editPath(connector.id));
+    fireEvent.click(within(ask).getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+    expect(calls).toEqual([]);
   });
 
   // A save that points nowhere new keeps the stored key: a replacement that didn't get written is still the old one.

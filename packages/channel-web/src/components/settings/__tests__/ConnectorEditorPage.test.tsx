@@ -429,6 +429,34 @@ describe('leaving the general editor', () => {
     expect(connectorsLib.patchConnector).toHaveBeenCalledTimes(1);
   });
 
+  it('text typed while a save is in flight still asks before leaving after the save lands', async () => {
+    let finish: (c: Connector) => void = () => {};
+    vi.mocked(connectorsLib.patchConnector).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    openSettingsPage({ kind: 'connector-edit', connectorId: 'stripe' });
+    fireEvent.change(await screen.findByLabelText(/^description$/i), { target: { value: 'Card payments.' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(connectorsLib.patchConnector).toHaveBeenCalledTimes(1));
+    // More typing while the save is out: not part of what is being saved.
+    fireEvent.change(screen.getByLabelText(/^description$/i), { target: { value: 'Card payments, and more.' } });
+    await act(async () => finish(STRIPE));
+
+    // The landed save asks before leaving, since the page holds more than it sent.
+    let ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(question()).toBeNull());
+    expect(currentPath()).toBe(editPath('stripe'));
+    expect(screen.getByLabelText(/^description$/i)).toHaveValue('Card payments, and more.');
+
+    // Still unsaved, so leaving by the back link asks too.
+    fireEvent.click(back());
+    ask = await screen.findByRole('dialog', { name: DISCARD_TITLE });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(question()).toBeNull());
+    expect(currentPath()).toBe(editPath('stripe'));
+    expect(screen.getByLabelText(/^description$/i)).toHaveValue('Card payments, and more.');
+    expect(connectorsLib.patchConnector).toHaveBeenCalledTimes(1);
+  });
+
   it('Save waits for discovery', async () => {
     vi.mocked(oauthLib.discoverOAuthHosts).mockReturnValue(new Promise(() => {}));
     openSettingsPage({ kind: 'connector-new', form: 'general' });
