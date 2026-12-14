@@ -478,6 +478,32 @@ describe('RemoteMcpConnectorForm — pointing a connector somewhere new signs ev
     expect(vault.get(SHARED_KEY_REF)).toBe(btoa('old-shared-key'));
   });
 
+  // A save that points nowhere new keeps the stored key: a replacement that didn't get written is still the old one.
+  it('a replacement key that fails after the PATCH: Discard shows the old one still saved, with no bar', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    discover = () => KEY_SERVER;
+    failingCredentialWrites = 1;
+    await openEditor(sharedKeyConnector(), { [SHARED_KEY_REF]: 'old-shared-key' });
+    expect(screen.getByText('Saved securely')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: 'new-shared-key' } });
+    fireEvent.click(saveButton());
+    expect(
+      await screen.findByText('We saved the connector, but couldn’t save the key. Try saving again.'),
+    ).toBeVisible();
+    expect(calls).toEqual(['PATCH /admin/connectors/crm', 'POST /admin/destinations/account/credential']);
+    expect(signOuts).toBe(0);
+    expect(vault.get(SHARED_KEY_REF)).toBe(btoa('old-shared-key'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.getByText('Saved securely')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Value')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
+    fireEvent.click(backLink());
+    await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
+    expect(question()).toBeNull();
+  });
+
   it('partial save: a key write that fails after the PATCH says so, stays open, and Save writes it', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     discover = () => KEY_SERVER;

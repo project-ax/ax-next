@@ -667,7 +667,22 @@ function RemoteMcpEditor({
         setPatched(await patchConnector(connectorId, input, base));
         // The server holds this connector now, and none of what was typed (that goes to the vault, below): Discard
         // returns here, and what's still unsaved keeps the bar up.
-        const onServer: Edits = { ...sent, draft: { ...withoutTyped(draft), clientSecretRef } };
+        // A header's stored value is still there unless this save cleared it: Replace only opened its box, and the
+        // value typed there isn't stored until the key write below lands.
+        const stored = withoutTyped(draft);
+        const onServer: Edits = {
+          ...sent,
+          draft: {
+            ...stored,
+            headers: reenterKeys
+              ? stored.headers
+              : stored.headers.map((h) => ({
+                  ...h,
+                  saved: baseline.draft.headers.find((before) => before.slot === h.slot)?.saved ?? h.saved,
+                })),
+            clientSecretRef,
+          },
+        };
         setBaseline(onServer);
         // Remember what this PATCH cleared, so a retry still asks for it.
         if (reenterKeys || reenterSecret)
