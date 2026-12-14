@@ -34,8 +34,8 @@
  * cancelling (or Escape) hand focus back to the button that replaces it (the
  * chip, or Add a finish date once the date is gone), unless the person moved
  * on meanwhile. A click outside the Popover closes it and leaves focus where
- * the click put it; the Popover's own focus moves are switched off, so these
- * rules are the only ones.
+ * the click put it; the Popover hands focus back to no one (`returnFocus={false}`),
+ * so these rules are the only ones.
  * When that button is disabled because the refusal can't be retried, focus goes
  * to the refusal's message instead (a disabled button can't take it). A
  * press that fails leaves the field open and focuses it again, since the
@@ -43,9 +43,7 @@
  */
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 import { CalendarDays, CalendarPlus } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Button as AxButton, Form, IconButton, Inline, Notice, Text, TextField, Tooltip } from '@project-ax/ui';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Button, Form, IconButton, Inline, Notice, Popover, Text, TextField, Tooltip } from '@project-ax/ui';
 import { ROUTINE_FINISH_BY_LATEST } from '@ax/routines-contract';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
 import { browserTimeZone, browserToday, finishByLine, finishByPickIssue } from '@/lib/task-finish-by';
@@ -106,8 +104,8 @@ export function TaskFinishDate({
   const stuckMessage = useRef<HTMLDivElement | null>(null);
   const focusTrigger = useRef(false);
 
-  // Opening focuses the field; closing hands focus to the button that replaces it. A save closes
-  // the field and hands the page its answer in one batch, so the new button is there by now. When
+  // Opening focuses the field (the Popover's `initialFocus`); closing hands focus to the button that
+  // replaces it. A save closes the field and hands the page its answer in one batch, so the new button is there by now. When
   // that button went disabled (a refusal that can't be retried), a disabled button can't take
   // focus, so the message under it does.
   //
@@ -116,9 +114,7 @@ export function TaskFinishDate({
   // effect then runs after paint: for that frame focus sat on <body>, and a key pressed in it
   // went nowhere.
   useLayoutEffect(() => {
-    if (editing) {
-      input.current?.focus();
-    } else if (focusTrigger.current) {
+    if (!editing && focusTrigger.current) {
       focusTrigger.current = false;
       (stuckMessage.current ?? trigger.current)?.focus();
     }
@@ -137,7 +133,11 @@ export function TaskFinishDate({
     setFailure((f) => (f?.dead === true ? f : null));
   };
 
-  /** A click outside: the field closes, and focus stays where the click put it. */
+  /**
+   * The Popover asks to close: a click outside, or Escape. A click outside leaves focus where the click put
+   * it. Escape is the form's too (`onKeyDown`), which runs in the same keydown and calls `close()`: the two
+   * land in one commit, so Escape hands focus back as Cancel does.
+   */
   const dismiss = () => {
     if (saving) return;
     setEditing(false);
@@ -199,9 +199,17 @@ export function TaskFinishDate({
   const dead = failure?.dead === true;
   return (
     <>
-      <Popover open={editing} onOpenChange={(next) => (next ? open() : dismiss())}>
-        <PopoverTrigger asChild>
-          {finishBy === null ? (
+      <Popover
+        open={editing}
+        onOpenChange={(next) => (next ? open() : dismiss())}
+        label="Finish date"
+        // The field is focused on open; every other focus move is this component's (WHERE FOCUS GOES).
+        initialFocus={input}
+        returnFocus={false}
+        // While a save is in flight, Escape and a click outside leave the field open.
+        locked={saving}
+        trigger={
+          finishBy === null ? (
             <IconButton
               ref={trigger}
               icon={CalendarPlus}
@@ -215,75 +223,53 @@ export function TaskFinishDate({
             <ChipTip line={line ?? ''}>
               <Button
                 ref={trigger}
-                type="button"
-                variant="ghost"
+                intent="quiet"
                 size="sm"
-                className="h-7 gap-1.5 px-1.5 text-[13px] font-normal"
+                icon={CalendarDays}
                 disabled={stuck !== null}
                 aria-describedby={describedBy}
               >
-                <CalendarDays data-icon="inline-start" aria-hidden="true" />
                 <span aria-hidden="true">{finishByShort(finishBy)}</span>
                 <Text inline visuallyHidden>Change finish date</Text>
               </Button>
             </ChipTip>
-          )}
-        </PopoverTrigger>
-        <PopoverContent
-          align="start"
-          className="w-72"
-          // This component moves focus itself (WHERE FOCUS GOES); Escape is the form's. The field
-          // is in a portal that mounts a render after the Popover opens, so it's focused from here.
-          onOpenAutoFocus={(e) => {
-            e.preventDefault();
-            input.current?.focus();
-          }}
-          onCloseAutoFocus={(e) => e.preventDefault()}
-          onEscapeKeyDown={(e) => e.preventDefault()}
-          onInteractOutside={(e) => {
-            if (saving) e.preventDefault();
-          }}
-        >
-          {/* The browser's own "value must be later" bubble would stop Save and speak in its own words. */}
-          <Form ref={form} noValidate onSubmit={() => void save(value)} onKeyDown={onKeyDown}>
-            {/* A date the host or the rule refused is the field's own problem; any other failure isn't the
-                date's fault, so it is said as the field's error without marking it invalid. */}
-            <TextField
-              label="Finish by"
-              ref={input}
-              type="date"
-              min={today}
-              max={ROUTINE_FINISH_BY_LATEST}
-              value={value}
-              readOnly={saving}
-              description={`${agentName} will tell you if the steps left won’t fit.`}
-              error={failure?.line}
-              invalid={failure?.rule}
-              onChange={(next) => {
-                setValue(next);
-                setFailure((f) => (f?.dead === true ? f : null));
-              }}
-            />
-            <Inline gap="md" wrap>
-              <AxButton type="submit" intent="secondary" busy={saving} disabled={dead}>
-                Save
-              </AxButton>
-              {finishBy !== null && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={saving || dead}
-                  onClick={() => void save(null)}
-                >
-                  Remove date
-                </Button>
-              )}
-              <Button type="button" variant="ghost" disabled={saving} onClick={close}>
-                Cancel
+          )
+        }
+      >
+        {/* The browser's own "value must be later" bubble would stop Save and speak in its own words. */}
+        <Form ref={form} noValidate onSubmit={() => void save(value)} onKeyDown={onKeyDown}>
+          {/* A date the host or the rule refused is the field's own problem; any other failure isn't the
+              date's fault, so it is said as the field's error without marking it invalid. */}
+          <TextField
+            label="Finish by"
+            ref={input}
+            type="date"
+            min={today}
+            max={ROUTINE_FINISH_BY_LATEST}
+            value={value}
+            readOnly={saving}
+            description={`${agentName} will tell you if the steps left won’t fit.`}
+            error={failure?.line}
+            invalid={failure?.rule}
+            onChange={(next) => {
+              setValue(next);
+              setFailure((f) => (f?.dead === true ? f : null));
+            }}
+          />
+          <Inline gap="md" wrap>
+            <Button type="submit" intent="secondary" busy={saving} disabled={dead}>
+              Save
+            </Button>
+            {finishBy !== null && (
+              <Button intent="quiet" disabled={saving || dead} onClick={() => void save(null)}>
+                Remove date
               </Button>
-            </Inline>
-          </Form>
-        </PopoverContent>
+            )}
+            <Button intent="quiet" disabled={saving} onClick={close}>
+              Cancel
+            </Button>
+          </Inline>
+        </Form>
       </Popover>
       {/* The whole line, said as the chip's description and shown in its tooltip. */}
       {line !== null && (

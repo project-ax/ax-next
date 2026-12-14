@@ -222,6 +222,25 @@ describe('TaskFinishDate — setting and removing', () => {
     expect(setMock).toHaveBeenCalledTimes(1);
   });
 
+  it('stays open while it sends: Escape and a click outside leave the field where it is', async () => {
+    let resolve!: (v: { finishBy: TaskFinishBy | null }) => void;
+    setMock.mockReturnValueOnce(new Promise((res) => (resolve = res)));
+    renderField(null);
+    fireEvent.click(button('Add a finish date'));
+    pick('2026-11-14');
+    fireEvent.click(button('Save'));
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    const elsewhere = button('Elsewhere');
+    fireEvent.pointerDown(elsewhere);
+    elsewhere.focus();
+    fireEvent.focusIn(elsewhere);
+    // The dialog is named in our words, never the task's.
+    expect(screen.getByRole('dialog', { name: 'Finish date' })).toContainElement(field());
+    await act(async () => resolve({ finishBy: FB }));
+    await waitFor(() => expect(screen.queryByLabelText('Finish by')).toBeNull());
+    expect(setMock).toHaveBeenCalledTimes(1);
+  });
+
   it.each<[string, string]>([
     ['a day that has gone', '2026-11-04'],
     ['nothing at all', ''],
