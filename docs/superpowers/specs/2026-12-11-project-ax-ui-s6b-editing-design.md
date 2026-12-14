@@ -104,7 +104,7 @@ channel-web edits things eight different ways. A census on main `67dc085bb` (202
    - **S6b-3b:** SkillForm, Promote, AgentForm. AudienceDialog, AppGrantEditor and ShareConfirmDialog go onto
      `FormDialog`: a people picker or a tool checklist counts as one field, so the first two are within rule 4's
      line. ShareConfirmDialog is a confirm with a second action, so it takes `FormDialog` `sm`.
-     - **Built (not merged).** The skill editor, the agent editor and Promote skill are pages under
+     - **Merged #1323.** The skill editor, the agent editor and Promote skill are pages under
        `/workspace/settings`: `skills/new`, `skills/agents/<agentId>/new`, `skills/<skillId>/edit`,
        `skills/workspace/new` and `…/<skillId>/edit` (admin), `agents/new`, `agents/<agentId>/edit`, and
        `agents/<agentId>/authored/<skillId>/promote` (admin).
@@ -115,6 +115,22 @@ channel-web edits things eight different ways. A census on main `67dc085bb` (202
        secondary `Button`; `SkillsAppStore` remembers its picked agent and tab for the session; Adopt still ends
        in the editor; a skill edit page says "your agent" when it wasn't opened from one.
    - **S6b-3c:** `LegacyConnectorEditDialog`, `RemoteMcpConnectorForm` and the `ConnectorEditDialog` router.
+     - **Built (not merged).** The general connector editor, the remote MCP server form and the router between
+       them are pages under `/workspace/settings` (all admin-only): `connectors/new` (remote form),
+       `connectors/new/general`, `connectors/<connectorId>/edit`, `connectors/requests/<connectorId>/set-up`,
+       `connectors/directory` (the directory, not an editor) and `connectors/directory/set-up`.
+     - **Calls the plan made:** `…/<id>/edit` matches first; the directory is an address and remembers its search
+       for the session; a request's "Set it up" re-reads the request on load; a listing's "Set it up" is handed
+       over in memory, never through the URL or `history.state`, so a reload on that path says there is no
+       listing; edit pages save through `SaveBar`, create pages end with `FormActions`; a partial save stays on
+       the page and Save retries the rest; the remote form's step two stays on its create page with the guard on
+       (`FormActions` gains `cancelLabel`); tool permissions on the remote edit page show the bar for pending
+       suggestions, but the guard counts only the admin's edits; each editor renders its own `EditorPage`; the
+       files lose "dialog" in their names (`GeneralConnectorForm`, `ConnectorEditorPage`, `ConnectorFormProps`).
+     - **Behaviour notes:**
+       - An edit page can't be saved with nothing changed, except when the server names new hosts. That shows Save.
+       - After a partial save, the bar stays (even after Discard) until the cleared key or secret is entered again.
+       - Focus after an editor closes lands on the destination page's title.
    - Each editor gets a route, a `back` to where it was opened, and an unsaved-changes guard (it asks before
      leaving with edits).
    - **Settings gets URLs** (`/workspace/settings/<tab>` and `/workspace/settings/routines/<category>`), because four
