@@ -142,9 +142,26 @@ describe('the connector editor pages', () => {
     expect(screen.queryByLabelText(/service name/i)).toBeNull();
     expect(screen.queryByRole('button', { name: /^save/i })).toBeNull();
     expect(connectorsLib.patchConnector).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    const tryAgain = screen.getByRole('button', { name: 'Try again' });
+    tryAgain.focus();
+    fireEvent.click(tryAgain);
     expect(await screen.findByLabelText(/service name/i)).toHaveValue('Stripe');
     expect(screen.getByRole('heading', { level: 1, name: 'Edit Stripe' })).toBeInTheDocument();
+    // Try again goes with the error it sat in; focus lands on the page's title, never <body> (S6-walk).
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Edit Stripe' })));
+  });
+
+  it('Try again that fails again keeps focus on the page, never <body> (S6-walk)', async () => {
+    vi.mocked(connectorsLib.getConnector).mockRejectedValue(new Error('get connector: 404'));
+    openSettingsPage({ kind: 'connector-edit', connectorId: 'missing' });
+    const message = 'We couldn’t load this connector. Your existing settings are safe.';
+    await screen.findByText(message);
+    const tryAgain = screen.getByRole('button', { name: 'Try again' });
+    tryAgain.focus();
+    fireEvent.click(tryAgain);
+    await waitFor(() => expect(connectorsLib.getConnector).toHaveBeenCalledTimes(2));
+    await screen.findByText(message);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Edit connector' })));
   });
 
   it.each(['api', 'cli'] as const)(
