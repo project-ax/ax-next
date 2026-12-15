@@ -75,3 +75,25 @@ export const WrittenText: Story = {
       'Notes from the agent:\nsee https://example.com/a/very/long/path/that/has/no/spaces/in/it/at/all/and/keeps/going/and/going/forever\nthen reply.',
   },
 };
+
+// Spoken: the shown words are short; a screen reader says the sentence instead.
+export const Spoken: Story = {
+  render: () => (
+    <Stack gap="sm">
+      <Text role="body-strong" spoken="Steps · 1 of 2 done">1/2</Text>
+      <Text role="caption" spoken="Updated 2 hours ago">2 hr ago</Text>
+    </Stack>
+  ),
+};
+
+// Live: changes are read out. The empty line takes no room, so the Stack's gap holds no blank line.
+export const Live: Story = {
+  render: () => (
+    <Stack gap="sm">
+      <Text>First line</Text>
+      <Text live="polite">{''}</Text>
+      <Text>Third line</Text>
+      <Text live="polite" role="meta">Saved just now</Text>
+    </Stack>
+  ),
+};

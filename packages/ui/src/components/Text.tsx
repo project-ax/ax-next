@@ -27,6 +27,21 @@ export interface TextProps {
   landing?: boolean | undefined;
   /** Reaches the element in every shape (`p`, `span` with `inline`, `code`). Calling `focus()` on it moves focus only with `landing`. */
   ref?: Ref<HTMLElement> | undefined;
+  /**
+   * What a screen reader says instead of the words shown. The shown words sit in an `aria-hidden` span; these sit
+   * beside them in a span whose only class is `ax-sr-only`. For a short form of a longer sentence ("1/2", said as
+   * "Steps · 1 of 2 done"). `''` says nothing: shown, not said (news another live line is already saying).
+   * Ignored with `visuallyHidden`.
+   */
+  spoken?: string | undefined;
+  /**
+   * A line whose changes are read out: `role="status"` (polite). `'off'` keeps the region but silences it for now
+   * (`aria-live="off"`), for a line whose news another live line is saying. Keep it mounted and change its words: a
+   * region created already holding words often isn't read. While empty it takes no room (`empty:ax-sr-only`): it stays
+   * in the accessibility tree, out of the layout, so a Stack's gap holds no blank line. Ignored with `visuallyHidden`
+   * (an unseen live line is `Announcer`).
+   */
+  live?: 'polite' | 'off' | undefined;
   children?: ReactNode;
 }
 
@@ -55,7 +70,7 @@ const CODE_INLINE = 'ax-break-words';
 // in each sweep. An inline box is as wide as its words, across every line they wrap onto.
 const WORKING = 'motion-safe:ax-text-working motion-safe:ax-animate-working';
 
-export function Text({ role = 'body', inline, truncate, wrap, id, visuallyHidden, working, landing, ref, children }: TextProps) {
+export function Text({ role = 'body', inline, truncate, wrap, id, visuallyHidden, working, landing, spoken, live, ref, children }: TextProps) {
   // Drop the role classes: .ax-m-none comes after .ax-sr-only in ui.css and would cancel its margin:-1px.
   const className = visuallyHidden
     ? 'ax-sr-only'
@@ -66,24 +81,36 @@ export function Text({ role = 'body', inline, truncate, wrap, id, visuallyHidden
         truncate && 'ax-truncate',
         wrap && WRAP[wrap],
         landing && TEXT_LANDING,
+        live && 'empty:ax-sr-only',
       );
-  const words = working && !visuallyHidden ? <span className={WORKING}>{children}</span> : children;
+  const banded = working && !visuallyHidden ? <span className={WORKING}>{children}</span> : children;
+  // Said words replace the shown ones for a screen reader; '' says nothing.
+  const words =
+    spoken !== undefined && !visuallyHidden ? (
+      <>
+        <span aria-hidden="true">{banded}</span>
+        {spoken !== '' && <span className="ax-sr-only">{spoken}</span>}
+      </>
+    ) : (
+      banded
+    );
+  const liveProps = live && !visuallyHidden ? { role: 'status', 'aria-live': live === 'off' ? ('off' as const) : undefined } : {};
   // Hidden words are never a landing: nobody would see where focus went.
   const tabIndex = landing && !visuallyHidden ? -1 : undefined;
   if (role === 'code') {
     // translate="no": code is read exactly (an approval's tool name), so browser page translation must not rewrite it.
     return (
-      <code ref={ref} id={id} className={className} tabIndex={tabIndex} translate="no">
+      <code ref={ref} id={id} className={className} tabIndex={tabIndex} translate="no" {...liveProps}>
         {words}
       </code>
     );
   }
   return inline ? (
-    <span ref={ref as Ref<HTMLSpanElement> | undefined} id={id} className={className} tabIndex={tabIndex}>
+    <span ref={ref as Ref<HTMLSpanElement> | undefined} id={id} className={className} tabIndex={tabIndex} {...liveProps}>
       {words}
     </span>
   ) : (
-    <p ref={ref as Ref<HTMLParagraphElement> | undefined} id={id} className={className} tabIndex={tabIndex}>
+    <p ref={ref as Ref<HTMLParagraphElement> | undefined} id={id} className={className} tabIndex={tabIndex} {...liveProps}>
       {words}
     </p>
   );

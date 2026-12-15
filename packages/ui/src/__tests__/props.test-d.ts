@@ -1466,3 +1466,18 @@ describe('Button link form and ToggleGroup props', () => {
     void [ok, t1, t2, t3, t4, t5, t6, t7, ToggleGroup];
   });
 });
+
+describe('S8-2 props', () => {
+  it('Text spoken is a string and live is polite or off', () => {
+    // @ts-expect-error spoken is a string
+    const a: ComponentProps<typeof Text> = { spoken: 1 };
+    // @ts-expect-error spoken is a string, never an element
+    const b: ComponentProps<typeof Text> = { spoken: createElement('b') };
+    // @ts-expect-error live is polite or off
+    const c: ComponentProps<typeof Text> = { live: 'assertive' };
+    // @ts-expect-error live is polite or off
+    const d: ComponentProps<typeof Text> = { live: true };
+    const ok: ComponentProps<typeof Text>[] = [{ spoken: 'x' }, { spoken: '' }, { live: 'polite' }, { live: 'off' }];
+    void [a, b, c, d, ok];
+  });
+});
