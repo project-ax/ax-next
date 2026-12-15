@@ -16,32 +16,28 @@
  * went wrong" on the surfaces it sits inside. The headline is the Notice title;
  * the sentence about being tricked is its body.
  *
- * The wrapper keeps `data-testid="connector-access-notice"`: the workspace/ and
- * admin/ tests that mount this through their own surfaces still find it there.
+ * `AccessNoticeScope` keeps `data-testid="connector-access-notice"`: the workspace/,
+ * settings/ and admin/ tests that mount this through their own surfaces still find it there.
  */
-import { Notice } from '@project-ax/ui';
+import { CustomSection, Notice } from '@project-ax/ui';
+import { AccessNoticeScope } from '@/composites/AccessNoticeScope';
 import {
   connectorAccessCopy,
   type ConnectorAccessNoticeKind,
 } from '@/lib/connector-access-copy';
 
-export function ConnectorAccessNotice({
-  kind,
-  className,
-}: {
-  kind: ConnectorAccessNoticeKind;
-  /** Layout only (margin / max width) — the surface decides where it sits. */
-  className?: string;
-}) {
+export function ConnectorAccessNotice({ kind }: { kind: ConnectorAccessNoticeKind }) {
   const { headline, details } = connectorAccessCopy(kind);
   return (
-    <div data-testid="connector-access-notice" className={className}>
-      <Notice tone="info" title={headline}>
+    <CustomSection reason="No package part carries a test id: the settings, workspace and admin tests that mount this disclosure through their own surfaces find it by one.">
+      <AccessNoticeScope>
         {/* The second paragraph carries the sentence about being tricked, which
             is the one least worth skimming — so it is the Notice body, not a
             footnote. */}
-        {details}
-      </Notice>
-    </div>
+        <Notice tone="info" title={headline}>
+          {details}
+        </Notice>
+      </AccessNoticeScope>
+    </CustomSection>
   );
 }

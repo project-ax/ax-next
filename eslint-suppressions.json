@@ -130,14 +130,6 @@
       "count": 3
     }
   },
-  "packages/channel-web/src/components/credentials/ConnectorAccessNotice.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/routines/AgentSelfImprovementSection.tsx": {
     "ax-ui/no-classname": {
       "count": 1
@@ -295,17 +287,6 @@
   "packages/channel-web/src/components/slack/SlackConfigToken.tsx": {
     "ax-ui/no-classname": {
       "count": 1
-    }
-  },
-  "packages/channel-web/src/components/workspace/AddConnector.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 3
-    },
-    "ax-ui/no-classname": {
-      "count": 6
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 9
     }
   },
   "packages/channel-web/src/components/workspace/AgentActivity.tsx": {
