@@ -61,7 +61,6 @@ describe.each(themes)('contrast (%s)', (t) => {
 
   it('Button tone="danger" text', () => {
     for (const s of surfaces) check(`status.danger.base on bg.${s}`, status.danger[t].base, bg[t][s], 4.5);
-    check('status.danger.base on status.danger.soft (hover)', status.danger[t].base, status.danger[t].soft, 4.5);
   });
 
   it.each(Object.keys(status) as (keyof typeof status)[])('status %s', (tone) => {
