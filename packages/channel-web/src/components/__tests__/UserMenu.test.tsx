@@ -74,6 +74,13 @@ describe('UserMenu as the Settings opener (TASK-443)', () => {
     expect(trigger.hasAttribute(SETTINGS_OPENER_ATTR)).toBe(false);
   });
 
+  // `Menu width="trigger"` sizes the popover to the trigger, so a trigger that shrank to a short name would squeeze
+  // the menu's header and items. jsdom has no layout, so this pins the class that makes it fill the sidebar.
+  it('the expanded trigger fills the sidebar width, so the menu is as wide as the sidebar', () => {
+    render(<UserMenu onOpenAdminSettings={vi.fn()} />);
+    expect(screen.getByRole('button', { name: /Uma/ }).className.split(/\s+/)).toContain('ax-w-full');
+  });
+
   it('marks exactly one node, because the restore takes the first match', () => {
     render(<UserMenu onOpenAdminSettings={vi.fn()} />);
     expect(
