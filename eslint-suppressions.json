@@ -430,13 +430,13 @@
   },
   "packages/channel-web/src/components/workspace/TaskPage.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 12
+      "count": 8
     },
     "ax-ui/no-classname": {
-      "count": 24
+      "count": 15
     },
     "ax-ui/no-raw-elements": {
-      "count": 28
+      "count": 16
     }
   },
   "packages/channel-web/src/components/workspace/bits.tsx": {
@@ -448,17 +448,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 18
-    }
-  },
-  "packages/channel-web/src/components/workspace/task-bits.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
     }
   }
 }

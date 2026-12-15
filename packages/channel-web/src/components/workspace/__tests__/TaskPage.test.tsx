@@ -1590,7 +1590,7 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
       'Press Resume, and it’ll try again at its next check-in.',
     );
     // Not the plain paused line: this one is shown, since the pill can't say why.
-    expect(pageNote(note)).not.toHaveClass('sr-only');
+    expect(pageNote(note)).not.toHaveClass('ax-sr-only');
     expect(
       within(missBanner('Needs you')).getByText(
         'Its last 5 check-ins didn’t leave an update. It checked in but didn’t say how it went.',
@@ -3350,7 +3350,7 @@ describe('TaskPage: the minimal header and the ⋯ menu (2026-10-29)', () => {
     expect(tip).toHaveTextContent(why);
   });
 
-  it('a paused task’s Resume is the page’s one primary action, in words; its paused line is hidden text', async () => {
+  it('a paused task’s Resume is the page’s one primary action, in words; its paused line shows under the meta row', async () => {
     taskMock.mockResolvedValue(detail({ enabled: false, nextCheckAt: null, task: report({ ask: null }) }));
     await renderReady();
     const resume = screen.getByRole('button', { name: 'Resume' });
@@ -3358,7 +3358,10 @@ describe('TaskPage: the minimal header and the ⋯ menu (2026-10-29)', () => {
     expect(resume).toHaveClass('ax-bg-action');
     expect(screen.getByRole('button', { name: 'Check now' })).not.toHaveClass('ax-bg-action');
     expect(screen.getByRole('heading', { level: 1 }).parentElement).toHaveTextContent('Paused');
-    expect(pageNote(PAUSED_NOTE)).toHaveClass('sr-only');
+    const paused = pageNote(PAUSED_NOTE);
+    expect(paused).toBeVisible();
+    expect(paused).not.toHaveClass('ax-sr-only');
+    expect(paused).not.toHaveClass('sr-only');
   });
 
   it('a Repeat job’s pill says Scheduled, or Paused, and its runs past the newest four wait behind N earlier', async () => {

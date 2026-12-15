@@ -90,9 +90,8 @@
  * every disabled text button points at (`aria-describedby`). A disabled icon
  * action says the same words itself (`IconButton`'s `disabledReason`: its
  * description and the second line of its tooltip, and it stays focusable so
- * the tooltip opens). The plain paused line is already
- * the pill, so it is hidden text there, shown only when focus lands on it;
- * the others (no longer allowed, or auto-paused) are shown.
+ * the tooltip opens). Every note is shown; the plain paused line
+ * explains the pill.
  *
  * THE PAUSED-COPY LINE (TASK-953). A copy opens paused, and its page says so
  * once, with the way to change it. The shell tells the page it was just
@@ -185,7 +184,7 @@ import {
 } from 'lucide-react';
 import { AsyncState, Avatar, Button, Card, CustomSection, DetailPage, formatTimestamp, Grid, Heading, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Stack, StatusBadge, StatusMark, Text, Timestamp } from '@project-ax/ui';
 import { TaskReadingBlock } from '@/composites/TaskReadingBlock';
-import { RESOLUTION_FOCUS_RING, takeResolutionFocus } from '@/lib/consent-focus';
+import { takeResolutionFocus } from '@/lib/consent-focus';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
 import { readNoticeTone, registerNoticeTone, type AlertRegister } from '@/lib/read-register';
 import { linkOf, routeLinkProps } from '@/lib/route-link';
@@ -205,7 +204,8 @@ import { useTask, type TaskReadError } from '@/lib/workspace-task';
 import type { TaskDetail, TaskFinishBy, TaskReplyCheckIn, TaskStep } from '@/lib/workspace-types';
 import { STATE_TONE } from './bits';
 import { momentWords } from '@/lib/moment-words';
-import { MetaChip, TASK_KIND_ICONS, TASK_KIND_SHORT } from './task-bits';
+import { MetaChip } from '@/composites/MetaChip';
+import { TASK_KIND_ICONS, TASK_KIND_SHORT } from './task-bits';
 import { TaskFinishDate } from './TaskFinishDate';
 import {
   MARK_DONE_NOT_ALLOWED,
@@ -260,7 +260,7 @@ const CHANGED_ELSEWHERE =
   'This task changed while you had it open. We’ve loaded the latest, so try again.';
 const PAUSED_ELSEWHERE = 'This task is paused, so it can’t check in. Resume it first.';
 const NOT_THEIRS = 'You can’t change this task any more.';
-/** The plain paused note: the pill already says it, so it's hidden text (see WHY A BUTTON IS OFF). */
+/** The plain paused note: it explains the pill (see WHY A BUTTON IS OFF). */
 const PAUSED_NOTE = 'Paused. It won’t check in until you resume it.';
 
 /**
@@ -705,27 +705,18 @@ export function TaskPage({
             />
           )}
           {note !== null && (
-            <p
-              ref={noteRef}
-              id={noteId}
-              tabIndex={-1}
-              className={cn(
-                'self-start rounded-sm text-[13px] text-muted-foreground',
-                RESOLUTION_FOCUS_RING,
-                note === PAUSED_NOTE && 'sr-only focus:not-sr-only',
-              )}
-            >
+            <Text role="meta" landing ref={noteRef} id={noteId}>
               {note}
-            </p>
+            </Text>
           )}
         </Stack>
         )}
-        {/* Mounted with the page, before the task arrives, and outside the Stack above so the Stack can be absent while loading. Empty, it is out of the layout (sr-only) and takes no room, until a check-in has something to say. */}
-        <p role="status" className="text-[13px] empty:sr-only">
+        {/* Mounted with the page, before the task arrives, and outside the Stack above so the Stack can be absent while loading. Empty, it takes no room, until a check-in has something to say. */}
+        <Text live="polite">
           {detail !== null && (
             <PollLine poll={poll} agentName={detail.agentName} repeat={detail.kind === 'repeat'} />
           )}
-        </p>
+        </Text>
         <Stack gap="lg">
           {state.kind === 'loading' && (
             <AsyncState status="loading" skeleton="block" loadingLabel="Loading task" />
@@ -992,24 +983,28 @@ function MetaRow({
   // The short moment the chip shows: "30 min ago" today, the date once it is a week old.
   const doneDay = done ? (formatTimestamp(detail.doneAt as string, { now }) ?? '') : '';
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <span className="inline-flex items-center gap-1.5 text-[13px]">
+    <Inline gap="md" wrap>
+      <Inline gap="xs">
         <Avatar name={agentName} size="xs" />
-        {agentName}
-      </span>
-      <MetaChip
-        icon={TASK_KIND_ICONS[detail.kind]}
-        label={TASK_KIND_SHORT[detail.kind]}
-        description={TASK_KIND_LABELS[detail.kind]}
-      />
-      {!done && detail.schedule !== null && (
+        <Text inline>{agentName}</Text>
+      </Inline>
+      <CustomSection reason="No package part is a short fact whose whole sentence shows in a tooltip on hover and keyboard focus.">
         <MetaChip
-          icon={Clock}
-          {...withLabel(scheduleShort(detail.schedule))}
-          description={`${agentName} ${detail.kind === 'repeat' ? 'runs' : 'checks in'} ${detail.schedule}.${
-            next === null ? '' : ` Next ${detail.kind === 'repeat' ? 'run' : 'check'} ${next}.`
-          }`}
+          icon={TASK_KIND_ICONS[detail.kind]}
+          label={TASK_KIND_SHORT[detail.kind]}
+          description={TASK_KIND_LABELS[detail.kind]}
         />
+      </CustomSection>
+      {!done && detail.schedule !== null && (
+        <CustomSection reason="No package part is a short fact whose whole sentence shows in a tooltip on hover and keyboard focus.">
+          <MetaChip
+            icon={Clock}
+            {...withLabel(scheduleShort(detail.schedule))}
+            description={`${agentName} ${detail.kind === 'repeat' ? 'runs' : 'checks in'} ${detail.schedule}.${
+              next === null ? '' : ` Next ${detail.kind === 'repeat' ? 'run' : 'check'} ${next}.`
+            }`}
+          />
+        </CustomSection>
       )}
       {/* A Done task has no date left to keep (TASK-950): it shows neither the date nor the field. */}
       {detail.kind === 'get-done' && !done && (
@@ -1022,13 +1017,15 @@ function MetaRow({
         />
       )}
       {done && doneDay !== '' && (
-        <MetaChip
-          icon={Check}
-          label={doneDay}
-          description={doneWhen === null ? 'You marked it done.' : `You marked it done ${doneWhen}.`}
-        />
+        <CustomSection reason="No package part is a short fact whose whole sentence shows in a tooltip on hover and keyboard focus.">
+          <MetaChip
+            icon={Check}
+            label={doneDay}
+            description={doneWhen === null ? 'You marked it done.' : `You marked it done ${doneWhen}.`}
+          />
+        </CustomSection>
       )}
-    </div>
+    </Inline>
   );
 }
 
@@ -1073,13 +1070,13 @@ function PageAlerts({
   );
 }
 
-/** A Repeat job's two columns from `lg` (the side one 290px), one below it: the runs, then About, in DOM order. */
+/** A Repeat job's two equal columns from `lg`, one below it: the runs, then About, in DOM order. */
 function Columns({ main, side }: { main: ReactNode; side: ReactNode }) {
   return (
-    <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_290px] lg:items-start">
-      <div className="flex min-w-0 flex-col gap-4">{main}</div>
+    <Grid columns={{ base: 1, lg: 2 }} gap="lg">
+      <Stack gap="lg">{main}</Stack>
       <Stack gap="lg">{side}</Stack>
-    </div>
+    </Grid>
   );
 }
 
@@ -1261,7 +1258,7 @@ function TaskBody({
         only its form hides after a successful send. Its single sent status
         stays outside that hidden form, visible and accessible after closure.
       */}
-      <div id={boxId}>
+      <Stack id={boxId}>
         {inPlace !== null && (
           <TaskReplyBox
             key={inPlace.mode}
@@ -1278,16 +1275,12 @@ function TaskBody({
             onSendStart={onReplySendStart}
           />
         )}
-      </div>
+      </Stack>
       {/*
         In the DOM in the order a phone shows them (latest, steps, check-ins,
         About), so reading and Tab order match what's seen (WCAG 1.3.2, 2.4.3).
-        From `lg` each card is placed: the latest and the check-ins on the
-        left, the steps and About on the right. Three rows keep the columns
-        from waiting on each other: the check-ins start right under the
-        latest card (they span its row's neighbours), and the steps span the
-        first two rows, so About starts under them. Only when the latest card
-        is taller than the steps does About wait for it.
+        From `lg`, two equal columns filled row by row: the latest beside the
+        steps, then the check-ins beside About.
       */}
       <Grid columns={{ base: 1, lg: 2 }}>
         {/*
@@ -1386,9 +1379,9 @@ function PollLine({ poll, agentName, repeat }: { poll: TaskPoll; agentName: stri
     case 'checking':
       return (
         // The reply box already said a reply started it: shown, not said again.
-        <span aria-hidden={poll.startedBy === 'reply' || undefined}>
+        <Text inline spoken={poll.startedBy === 'reply' ? '' : undefined}>
           {repeat ? RUNNING : CHECKING_IN}
-        </span>
+        </Text>
       );
     case 'arrived':
       if (poll.arrived?.status === 'error') return repeat ? RUN_DIDNT_FINISH : DIDNT_FINISH;
@@ -1617,13 +1610,9 @@ function DoneBanner({
   return (
     <section aria-label="Done">
       <Notice tone="success" announce={false}>
-        <p
-          ref={doneLineRef}
-          tabIndex={-1}
-          className={cn('m-0 rounded-sm', RESOLUTION_FOCUS_RING)}
-        >
+        <Text role="meta" landing ref={doneLineRef}>
           {doneWhen === null ? 'You marked this done.' : `You marked this done ${doneWhen}.`}
-        </p>
+        </Text>
       </Notice>
     </section>
   );
@@ -1636,16 +1625,14 @@ function ClaimBanner({ detail, finish, unticked }: { detail: TaskDetail; finish:
   return (
     <section aria-labelledby={headingId}>
       <Notice tone="info" announce={false}>
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <span className="shrink-0">
-            <Avatar name={agentName} size="sm" />
-          </span>
+        <Inline gap="sm">
+          <Avatar name={agentName} size="sm" />
           <Heading id={headingId} role="subheading">
             {detail.noRecentUpdate !== null
               ? `${agentName} said it thinks this is done.`
               : `${agentName} thinks this is done.`}
           </Heading>
-        </div>
+        </Inline>
         <MarkDoneControls
           variant="claim"
           finish={finish}
@@ -1666,10 +1653,9 @@ function ClaimBanner({ detail, finish, unticked }: { detail: TaskDetail; finish:
 function aboutMeta(meta: string | undefined, metaWords?: string): ReactNode {
   if (meta === undefined) return undefined;
   return (
-    <>
-      <span aria-hidden={metaWords !== undefined || undefined}>{meta}</span>
-      {metaWords !== undefined && <Text inline visuallyHidden>{metaWords}</Text>}
-    </>
+    <Text role="meta" inline spoken={metaWords}>
+      {meta}
+    </Text>
   );
 }
 
