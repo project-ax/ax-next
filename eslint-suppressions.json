@@ -427,17 +427,6 @@
       "count": 9
     }
   },
-  "packages/channel-web/src/components/workspace/ConnectorDetails.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 7
-    },
-    "ax-ui/no-classname": {
-      "count": 15
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 15
-    }
-  },
   "packages/channel-web/src/components/workspace/ConnectorsTab.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 5

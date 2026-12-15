@@ -306,8 +306,8 @@ describe('the details view', () => {
     renderTab();
     await openDetails('Linear');
     const word = await screen.findByText('Not signed in yet');
-    expect(word.closest('p')?.className).toContain('text-muted-foreground');
-    expect(word.closest('p')?.className).not.toContain('text-destructive');
+    expect(word.parentElement?.className).toContain('ax-text-fg-muted');
+    expect(word.parentElement?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('neutral');
     expect(screen.queryByText('Sign-in needed')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     const dialog = await screen.findByRole('dialog');
