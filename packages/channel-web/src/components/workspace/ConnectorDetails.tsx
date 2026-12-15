@@ -49,10 +49,9 @@ import {
   Stack,
   Text,
   Timestamp,
-  Tooltip,
+  ToggleGroup,
 } from '@project-ax/ui';
 import { Button } from '@/components/ui/button';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { TOOL_VERDICT_OPTIONS } from '@/components/settings/ConnectorToolPermissions';
 import {
   ceilingReason,
@@ -619,48 +618,24 @@ function VerdictToggle({
   onChange: (verdict: AgentToolVerdict) => void;
 }) {
   return (
-      <ToggleGroup
-        type="single"
-        variant="outline"
-        size="sm"
-        className={cn('shrink-0 gap-0.5', busy && 'opacity-60')}
-        aria-label={`What it may do with ${tool.title}`}
-        aria-busy={busy || undefined}
-        value={tool.verdict}
-        onValueChange={(value) => {
-          // A single toggle group lets you press the selected item off; a tool
-          // always has exactly one choice, so an empty value is ignored. So is
-          // a segment the ceiling rules out, and a press mid-write.
-          if (!value || busy || value === tool.verdict) return;
-          const verdict = value as AgentToolVerdict;
-          if (ceilingReason(verdict, tool.ceiling, tool.verdict) !== null) return;
-          onChange(verdict);
-        }}
-      >
-        {TOOL_VERDICT_OPTIONS.map(({ value, label, Icon, on }) => {
-          const reason = ceilingReason(value, tool.ceiling, tool.verdict);
-          const item = (
-            <ToggleGroupItem
-              key={value}
-              value={value}
-              aria-label={label}
-              aria-disabled={reason !== null || undefined}
-              className={cn(
-                'size-7 min-w-7 px-0',
-                on,
-                reason !== null && 'cursor-not-allowed opacity-40 hover:bg-transparent',
-              )}
-            >
-              <Icon aria-hidden="true" />
-            </ToggleGroupItem>
-          );
-          if (reason === null) return item;
-          return (
-            <Tooltip key={value} label={reason}>
-              {item}
-            </Tooltip>
-          );
-        })}
-      </ToggleGroup>
+    <ToggleGroup
+      type="single"
+      required
+      size="sm"
+      busy={busy}
+      label={`What it may do with ${tool.title}`}
+      items={TOOL_VERDICT_OPTIONS.map(({ value, label, Icon }) => {
+        const reason = ceilingReason(value, tool.ceiling, tool.verdict);
+        return { value, label, icon: Icon, ...(reason !== null ? { disabledReason: reason } : {}) };
+      })}
+      value={tool.verdict}
+      onChange={(value) => {
+        // The group ignores presses while busy, on a segment the ceiling rules
+        // out, and on the chosen one (`required`); this guard stays for an
+        // unchanged value all the same.
+        if (!value || value === tool.verdict) return;
+        onChange(value);
+      }}
+    />
   );
 }

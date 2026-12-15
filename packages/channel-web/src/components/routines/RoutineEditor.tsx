@@ -299,7 +299,6 @@ function RoutineForm({
                 >
                   <ActiveHoursDaySelector value={form.activeHours.days} disabled={disabled}
                     invalid={activeDaysInvalid}
-                    inFieldset
                     onChange={days => { if (form.activeHours) update('activeHours', { ...form.activeHours, days }); }} />
                 </Fieldset>
                 <Grid columns={{ base: 1, md: 3 }} gap="md">

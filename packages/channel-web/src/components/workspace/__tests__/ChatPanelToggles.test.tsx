@@ -82,7 +82,9 @@ describe('ChatPanelToggles', () => {
       />,
     );
     const memory = toggle('Memory, 2 new memories');
-    expect(memory.querySelector('span.rounded-full')).not.toBeNull();
-    expect(toggle('Files').querySelector('span.rounded-full')).toBeNull();
+    // The news is in the name; the dot is for the eye only.
+    expect(memory.querySelector('[data-dot]')).not.toBeNull();
+    expect(memory.querySelector('[data-dot]')?.getAttribute('aria-hidden')).toBe('true');
+    expect(toggle('Files').querySelector('[data-dot]')).toBeNull();
   });
 });

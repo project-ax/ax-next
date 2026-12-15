@@ -286,7 +286,7 @@ describe('AgentView — the block below md', () => {
 
     const toggle = await memoryToggle(learnedToggleLabel(2));
     // The count is in the name; the eye gets a dot.
-    expect(toggle.querySelector('span.rounded-full')).not.toBeNull();
+    expect(toggle.querySelector('[data-dot]')).not.toBeNull();
     const region = document.querySelector('[data-learned-announcer]');
     await waitFor(() => expect(region?.textContent).toBe(learnedAnnouncement(2)));
 

@@ -5,8 +5,7 @@ import {
   Link as LinkIcon,
   Terminal,
 } from 'lucide-react';
-import { AsyncState, Card, ConfirmAction, Disclosure, Fieldset, FormDialog, Inline, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
-import { Separator } from '@/components/ui/separator';
+import { AsyncState, Card, ConfirmAction, Disclosure, Divider, Fieldset, FormDialog, Inline, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
 import { useAgentAbilities } from '@/lib/agent-abilities';
 import type { AgentRailData, GrantRow } from '@/lib/workspace-api';
 import type { AgentAbility } from '@/lib/workspace-types';
@@ -377,9 +376,7 @@ function Permissions({
                   three blocks findable without adding three headings that
                   repeat what each row already says.
                 */}
-              {i > 0 && rows[i - 1]?.verdict !== row.verdict && (
-                <Separator className="my-2" />
-              )}
+              {i > 0 && rows[i - 1]?.verdict !== row.verdict && <Divider />}
               <PermissionLine row={row} />
             </Fragment>
           ))}

@@ -166,7 +166,8 @@ describe('structured routine form', () => {
       await hours();
       for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) fireEvent.click(screen.getByRole('button', { name: day }));
       // The Fieldset names the days, and its error describes them; the day buttons' own group is invalid.
-      const days = screen.getByRole('group', { name: 'Active days' });
+      // The Fieldset comes first; the day buttons' own group (inside it) carries the same name.
+      const days = screen.getAllByRole('group', { name: 'Active days' })[0]!;
       expect(days).toHaveAccessibleDescription(expect.stringContaining('Choose at least one active day.'));
       expect(within(days).getByRole('group')).toHaveAttribute('aria-invalid', 'true');
       expect(screen.getByRole('alert')).toHaveTextContent('Choose at least one active day.');

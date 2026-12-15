@@ -860,17 +860,26 @@ describe('ACCENT_SOFT_PAIRS covers every soft tint the tree paints as text', () 
   });
 
   /**
-   * The scan anchor, pinned on this card's own family because it is two files
-   * and it is the pairing the defect lived in. A rename, a move or a third
-   * badge shows up here as a red test naming the file, which is the cheapest
-   * possible way to be told.
+   * The scan anchor: every family's sites, pinned by name. A rename, a move or
+   * a new site shows up here as a red test naming the file, which is the
+   * cheapest possible way to be told; and the one non-empty family proves the
+   * scan still sees the tree, so an empty scan can't forge the zero-sites
+   * exemption below.
+   *
+   * TASK-445's warning pair was the selected "Ask first" toggle in the
+   * connector editor (TASK-737). S8-1 moved the tool verdicts onto the package
+   * ToggleGroup and dropped their per-verdict colours (the icon and the label
+   * carry the meaning), so nothing paints that pair any more; its
+   * ACCENT_SOFT_PAIRS row stays measured all the same.
    */
-  it('finds the warning tint exactly where TASK-445 measured it', () => {
-    expect(softTextSites('warning')).toEqual([
-      // TASK-737: the selected "Ask first" toggle in the connector editor.
-      // Same --warning on --warning-soft pair the loop below measures.
-      'components/settings/ConnectorToolPermissions.tsx',
-    ]);
+  it('finds each soft tint exactly where the tree paints it as text', () => {
+    expect(Object.fromEntries(SOFT_FAMILIES.map((f) => [f, softTextSites(f)]))).toEqual({
+      // The connector details view's destructive action hover.
+      destructive: ['components/workspace/ConnectorDetails.tsx'],
+      primary: [],
+      rule: [],
+      warning: [],
+    });
   });
 
   /**

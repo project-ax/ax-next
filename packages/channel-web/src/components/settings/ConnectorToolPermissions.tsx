@@ -26,32 +26,17 @@ import {
 } from '@/lib/connector-tool-permissions';
 import type { Ref } from 'react';
 import type { ToolPermissionsState } from '@/lib/use-tool-permissions';
-import { cn } from '@/lib/utils';
-import { AsyncState, Fieldset, List, ListRow, Notice, StatusBadge, Text } from '@project-ax/ui';
+import { AsyncState, Fieldset, List, ListRow, Notice, StatusBadge, Text, ToggleGroup } from '@project-ax/ui';
 import { TheirDescription } from '@/components/workspace/bits';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 
 /** Shared with the rail's connector details view (TASK-742): one look for the three choices. */
-export const TOOL_VERDICT_OPTIONS: { value: ToolVerdict; label: string; Icon: LucideIcon; on: string }[] = [
-  {
-    value: 'allow',
-    label: 'Allow',
-    Icon: Check,
-    on: 'data-[state=on]:bg-primary-soft data-[state=on]:text-primary',
-  },
-  {
-    value: 'hold',
-    label: 'Ask first',
-    Icon: Hand,
-    on: 'data-[state=on]:bg-warning-soft data-[state=on]:text-warning',
-  },
-  {
-    value: 'deny',
-    label: 'Deny',
-    Icon: Ban,
-    on: 'data-[state=on]:bg-destructive-soft data-[state=on]:text-destructive',
-  },
+export const TOOL_VERDICT_OPTIONS: { value: ToolVerdict; label: string; Icon: LucideIcon }[] = [
+  { value: 'allow', label: 'Allow', Icon: Check },
+  { value: 'hold', label: 'Ask first', Icon: Hand },
+  { value: 'deny', label: 'Deny', Icon: Ban },
 ];
+
+const TOOL_VERDICT_ITEMS = TOOL_VERDICT_OPTIONS.map(({ value, label, Icon }) => ({ value, label, icon: Icon }));
 
 const STILL_SAVES =
   'Everything else still saves. Until you choose, agents ask before using any of its tools.';
@@ -87,25 +72,18 @@ function ToolRow({
             description={clampDescription(tool.description)}
           />
         )}
+        {/* `required`: a tool always has exactly one choice, so pressing the chosen one does nothing. */}
         <ToggleGroup
           type="single"
-          variant="outline"
+          required
           size="sm"
-          className="shrink-0"
-          aria-label={`Permission for ${title}`}
-          value={verdict ?? ''}
-          onValueChange={(value) => {
-            // A single toggle group lets you click the selected item off; a tool
-            // always has exactly one choice, so ignore the empty value.
-            if (value) onChange(value as ToolVerdict);
+          label={`Permission for ${title}`}
+          items={TOOL_VERDICT_ITEMS}
+          value={verdict ?? null}
+          onChange={(value) => {
+            if (value) onChange(value);
           }}
-        >
-          {TOOL_VERDICT_OPTIONS.map(({ value, label, Icon, on }) => (
-            <ToggleGroupItem key={value} value={value} aria-label={label} className={cn(on)}>
-              <Icon />
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+        />
       </>}
     />
   );

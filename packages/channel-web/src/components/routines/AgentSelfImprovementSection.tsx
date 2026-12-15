@@ -20,8 +20,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Separator } from '@/components/ui/separator';
-import { AsyncState, Card, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
+import { AsyncState, Card, Divider, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
 import { useAgentStore } from '@/lib/agent-store';
 import { routineApi } from '@/lib/routines';
 
@@ -191,7 +190,7 @@ export function AgentSelfImprovementSection({
 
   if (agentId) return <Stack gap="lg">
     <AgentToggleRow key={agentId} agentId={agentId} agentName={agentName ?? 'This agent'} onChanged={onChanged} focused />
-    <Separator />
+    <Divider />
     <Stack gap="sm" align="start">
       <p className="text-sm">Skills {agentName ?? 'this agent'} writes</p>
       <Text role="meta">Find {agentName ?? 'this agent'}’s authored skills in Skills → Installed.</Text>

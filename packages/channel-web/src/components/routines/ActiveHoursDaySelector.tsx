@@ -1,27 +1,23 @@
 import { ACTIVE_HOURS_DAYS, type ActiveHoursDay } from '@ax/routines-contract';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { ToggleGroup } from '@project-ax/ui';
 import { ACTIVE_DAY_NAMES } from '@/lib/task-schedule';
 
+const DAY_ITEMS = ACTIVE_HOURS_DAYS.map(day => ({ value: day, label: ACTIVE_DAY_NAMES[day] }));
+
 /**
- * Undefined means every day visually; only a person changing selection writes days. `inFieldset`: a Fieldset around it
- * names it ("Active days") and carries its help and error, so the buttons' group takes no name of its own (one name,
- * said once).
+ * Undefined means every day visually; only a person changing selection writes days. The group is always named
+ * "Active days": inside a Fieldset whose legend says the same, that is a harmless repeat. The caller's error reaches it
+ * through `invalid` and `describedBy`.
  */
-export function ActiveHoursDaySelector({ value, onChange, disabled, invalid, describedBy, inFieldset }: {
+export function ActiveHoursDaySelector({ value, onChange, disabled, invalid, describedBy }: {
   value: ActiveHoursDay[] | undefined;
   onChange: (days: ActiveHoursDay[]) => void;
   disabled?: boolean;
   invalid?: boolean;
   describedBy?: string;
-  inFieldset?: boolean;
 }) {
-  return <ToggleGroup type="multiple" variant="outline" size="sm" aria-label={inFieldset ? undefined : 'Active days'}
-    aria-invalid={invalid || undefined} aria-describedby={describedBy}
-    value={value ?? [...ACTIVE_HOURS_DAYS]} disabled={Boolean(disabled)}
-    onValueChange={days => onChange(ACTIVE_HOURS_DAYS.filter(day => days.includes(day)))}
-    className="flex-wrap justify-start">
-    {ACTIVE_HOURS_DAYS.map(day => <ToggleGroupItem key={day} value={day} aria-label={ACTIVE_DAY_NAMES[day]}>
-      {ACTIVE_DAY_NAMES[day].slice(0, 3)}
-    </ToggleGroupItem>)}
-  </ToggleGroup>;
+  // The package reports the pressed days in `items` order, which is calendar order.
+  return <ToggleGroup type="multiple" size="sm" label="Active days" items={DAY_ITEMS}
+    value={value ?? ACTIVE_HOURS_DAYS} disabled={Boolean(disabled)} invalid={Boolean(invalid)} aria-describedby={describedBy}
+    onChange={onChange} />;
 }
