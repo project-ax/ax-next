@@ -30,7 +30,7 @@
  * it, TASK-949), and once none is left unticked the question closes.
  *
  * WHERE FOCUS GOES, on both pages alike. The caller puts `buttonRef` on Mark
- * done and `controlsRef` on what holds it, the question and the failure. A
+ * done and `controlsId` on what holds it, the question and the failure. A
  * press disables its button, and Cancel unmounts itself, and either drops
  * focus on `<body>`. So after a failed press focus goes back to the button (or
  * into the question, if it is open), and after Cancel to the button, unless
@@ -41,8 +41,8 @@
  * caller's to place: the task page focuses its Done line, Today the consent
  * region.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Inline, Notice, Stack } from '@project-ax/ui';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Button, Inline, Notice, Stack, Text } from '@project-ax/ui';
 import { takeResolutionFocus } from '@/lib/consent-focus';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
 import type { AlertRegister } from '@/lib/read-register';
@@ -103,7 +103,9 @@ export function useMarkDone({
   const [pending, setPending] = useState<string | null>(null);
   const inFlight = useRef(false);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
-  const controlsRef = useRef<HTMLDivElement | null>(null);
+  // What holds Mark done, the question and the failure, found by id: the caller draws it as a package part.
+  const controlsId = useId();
+  const controls = () => document.getElementById(controlsId);
   // Set by a press that is on its way, and by Cancel; read once, in the effect below.
   const wasBusy = useRef(false);
   const cancelled = useRef(false);
@@ -125,10 +127,10 @@ export function useMarkDone({
     wasConfirming.current = confirming;
     if (!afterFailure && !afterCancel && !afterRead) return;
     const target = confirming
-      ? controlsRef.current?.querySelector('button')
+      ? controls()?.querySelector('button')
       : buttonRef.current;
     const at = document.activeElement;
-    const here = at === null || at === document.body || controlsRef.current?.contains(at) === true;
+    const here = at === null || at === document.body || controls()?.contains(at) === true;
     if (here && target != null && target !== at) takeResolutionFocus(target);
   }, [busy, failure, confirming]);
 
@@ -172,7 +174,7 @@ export function useMarkDone({
     confirming,
     failure,
     buttonRef,
-    controlsRef,
+    controlsId,
     press: () => {
       if (inFlight.current) return;
       if (unticked > 0) {
@@ -213,8 +215,9 @@ export function MarkDoneConfirmation({
   }, []);
   return (
     <Notice tone="info">
-      <Stack gap="md" align="start">
-        <p>{untickedLine(unticked)}</p>
+      {/* Stretched, so its line wraps inside the Notice rather than holding it at the line's width. */}
+      <Stack gap="md">
+        <Text role="meta">{untickedLine(unticked)}</Text>
         <Inline gap="sm" wrap>
           <Button
             ref={first}

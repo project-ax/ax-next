@@ -1831,7 +1831,7 @@ type MarkDone = ReturnType<typeof useMarkDone>;
 
 /** What the claim banner, the steps footer and the body share about finishing a task. */
 interface Finish {
-  /** Its `buttonRef` goes on whichever Mark done is on screen (the claim's or the footer's; never both), its `controlsRef` on what holds it. */
+  /** Its `buttonRef` goes on whichever Mark done is on screen (the claim's or the footer's; never both), its `controlsId` on what holds it. */
   markDone: MarkDone;
   doneLineRef: RefObject<HTMLParagraphElement | null>;
   boxId: string;
@@ -1886,7 +1886,7 @@ function MarkDoneControls({
       ? `Only you can mark this task done. When ${agentName} thinks it’s finished, it’ll ask you here and on Today.`
       : 'Only you can mark this task done.';
   return (
-    <div ref={markDone.controlsRef} className="flex flex-col gap-2">
+    <Stack id={markDone.controlsId} gap="sm">
       {markDone.confirming ? (
         <MarkDoneConfirmation
           unticked={unticked}
@@ -1927,6 +1927,6 @@ function MarkDoneControls({
       {markDone.failure !== null && (
         <Notice tone={registerNoticeTone(markDone.failure.register)}>{markDone.failure.text}</Notice>
       )}
-    </div>
+    </Stack>
   );
 }

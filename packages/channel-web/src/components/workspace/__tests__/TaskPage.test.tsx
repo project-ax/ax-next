@@ -2341,6 +2341,21 @@ describe('TaskPage: finishing a task (TASK-950)', () => {
     expect(completeMock.mock.calls[1]![2]).toEqual(completeMock.mock.calls[0]![2]);
   });
 
+  it('a Mark done anyway nobody could confirm puts focus back on it from <body>', async () => {
+    taskMock.mockResolvedValue(claimed({ steps: [STEPS[1]!] }));
+    await renderReady();
+    fireEvent.click(within(claim()).getByRole('button', { name: 'Mark done' }));
+    const answer = deferred<{ done: true }>();
+    completeMock.mockReturnValue(answer.promise);
+    const anyway = screen.getByRole('button', { name: 'Mark done anyway' });
+    act(() => anyway.focus());
+    fireEvent.click(anyway);
+    dropFocusOnBody();
+    await act(async () => answer.reject(new WorkspaceApiError('/tasks/a1/t1/complete', 503)));
+    await waitFor(() => expect(anyway).not.toHaveAttribute('aria-busy'));
+    expect(document.activeElement).toBe(anyway);
+  });
+
   /** Presses whichever Mark done is on screen (never both are), and Mark done anyway if it asks. */
   async function pressMarkDone() {
     fireEvent.click(await screen.findByRole('button', { name: 'Mark done' }));
