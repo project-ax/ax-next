@@ -599,8 +599,6 @@ describe('the task editor on a page (S6b-3a)', () => {
     expect(screen.queryAllByRole('status').filter((n) => n.textContent === words)).toHaveLength(0);
   });
 
-  // R8: after a save we couldn't confirm, nobody knows what's saved. Discard reads the task again (the same path as
-  // "Reload and discard my changes") rather than putting back the values from before the save.
   // The page's own focus net acts last (S6-walk fix): an ordinary Discard still hands focus back to the field the
   // person came from, as SaveBar promises, not to the page title.
   it('Discard from the keyboard puts focus back on the field the person came from, not the title', async () => {
@@ -617,6 +615,8 @@ describe('the task editor on a page (S6b-3a)', () => {
     expect(document.activeElement).toBe(screen.getByLabelText('Name'));
   });
 
+  // R8: after a save we couldn't confirm, nobody knows what's saved. Discard reads the task again (the same path as
+  // "Reload and discard my changes") rather than putting back the values from before the save.
   it('Discard after an unconfirmed edit reads the task again and shows what it fetched', async () => {
     updateMock.mockRejectedValueOnce(new RoutineApiError(500, 'unavailable'));
     renderAt(EDIT);
