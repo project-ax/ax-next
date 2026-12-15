@@ -30,6 +30,11 @@ describe('ExternalLink', () => {
     expect(screen.getByRole('link', { name: 'Example' }).getAttribute('href')).toBe('https://example.com/a%20b');
   });
 
+  it('still links a URL with an @ in its path', () => {
+    render(<ExternalLink href="https://example.com/@foo">Profile</ExternalLink>);
+    expect(screen.getByRole('link', { name: 'Profile' }).getAttribute('href')).toBe('https://example.com/@foo');
+  });
+
   it.each([
     ['javascript:', 'javascript:alert(1)'],
     ['mixed-case javascript:', 'JaVaScRiPt:alert(1)'],
@@ -44,6 +49,8 @@ describe('ExternalLink', () => {
     ['a newline before javascript:', '\njavascript:alert(1)'],
     ['a NUL before javascript:', '\u0000javascript:alert(1)'],
     ['an empty string', ''],
+    ['a username that looks like a host', 'https://api.slack.com@evil.example/'],
+    ['a username and password', 'https://user:pw@example.com/'],
   ])('refuses a link for %s and shows the words', (_name, href) => {
     const { container } = render(<ExternalLink href={href}>The words</ExternalLink>);
     expect(container.querySelector('a')).toBeNull();
