@@ -363,6 +363,9 @@
 .ax-cursor-pointer {
     cursor: pointer
 }
+.ax-cursor-wait {
+    cursor: wait
+}
 .ax-select-none {
     user-select: none
 }
@@ -1222,6 +1225,9 @@
 }
 .aria-disabled\:ax-pointer-events-none[aria-disabled="true"] {
     pointer-events: none
+}
+.aria-disabled\:ax-cursor-not-allowed[aria-disabled="true"] {
+    cursor: not-allowed
 }
 .aria-disabled\:ax-cursor-wait[aria-disabled="true"] {
     cursor: wait

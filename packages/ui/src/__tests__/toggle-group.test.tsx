@@ -221,6 +221,70 @@ describe('ToggleGroup states', () => {
     expect(screen.getAllByRole('button').map((b) => b.tabIndex)).toEqual([-1, 0, -1]);
   });
 
+  it('arrow keys move focus between icon items too (each wrapped in its tooltip trigger)', async () => {
+    type Panel = 'files' | 'tasks' | 'learned';
+    render(
+      <ToggleGroup<Panel>
+        type="single"
+        label="Side panel"
+        items={[
+          { value: 'files', label: 'Files', icon: FileText },
+          { value: 'tasks', label: 'Tasks', icon: ListTodo, dot: true },
+          { value: 'learned', label: 'Learned', icon: Columns2 },
+        ]}
+        value={null}
+        onChange={() => {}}
+      />,
+    );
+    const [files, tasks, learned] = screen.getAllByRole('radio');
+    act(() => files!.focus());
+    fireEvent.keyDown(files!, { key: 'ArrowRight' });
+    await waitFor(() => expect(document.activeElement).toBe(tasks));
+    fireEvent.keyDown(tasks!, { key: 'ArrowRight' });
+    await waitFor(() => expect(document.activeElement).toBe(learned));
+    // loop: past the last item focus wraps to the first.
+    fireEvent.keyDown(learned!, { key: 'ArrowRight' });
+    await waitFor(() => expect(document.activeElement).toBe(files));
+    fireEvent.keyDown(files!, { key: 'ArrowLeft' });
+    await waitFor(() => expect(document.activeElement).toBe(learned));
+  });
+
+  it('multiple: a disabledReason item ignores a press and is described by its reason', () => {
+    const onChange = vi.fn();
+    const REASON_DAY = 'Routines never run on Wednesdays.';
+    const items: ToggleGroupItem<Day>[] = [
+      { value: 'mon', label: 'Mon' },
+      { value: 'wed', label: 'Wed', disabledReason: REASON_DAY },
+    ];
+    render(<ToggleGroup type="multiple" label="Active days" items={items} value={['mon']} onChange={onChange} />);
+    const wed = screen.getByRole('button', { name: 'Wed', description: REASON_DAY });
+    expect(wed.getAttribute('aria-disabled')).toBe('true');
+    expect((wed as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(wed);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(wed.getAttribute('aria-pressed')).toBe('false');
+    // The pressable item still works.
+    fireEvent.click(screen.getByRole('button', { name: 'Mon' }));
+    expect(onChange).toHaveBeenCalledWith([]);
+  });
+
+  it('a blocked or busy item gets no hover fill and a not-allowed or wait cursor', () => {
+    const items: ToggleGroupItem<Day>[] = [
+      { value: 'mon', label: 'Mon' },
+      { value: 'tue', label: 'Tue', disabledReason: 'No.' },
+    ];
+    const { rerender } = render(<ToggleGroup type="multiple" label="Days" items={items} value={[]} onChange={() => {}} />);
+    const cls = (name: string) => screen.getByRole('button', { name }).getAttribute('class')!.split(' ');
+    expect(cls('Mon')).toContain('hover:ax-bg-muted');
+    expect(cls('Tue')).not.toContain('hover:ax-bg-muted');
+    expect(cls('Tue')).toContain('aria-disabled:ax-cursor-not-allowed');
+    rerender(<ToggleGroup type="multiple" busy label="Days" items={items} value={[]} onChange={() => {}} />);
+    for (const name of ['Mon', 'Tue']) {
+      expect(cls(name)).not.toContain('hover:ax-bg-muted');
+      expect(cls(name)).toContain('ax-cursor-wait');
+    }
+  });
+
   it('invalid + aria-describedby land on the group', () => {
     render(
       <>

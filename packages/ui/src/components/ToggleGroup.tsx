@@ -59,10 +59,14 @@ const ROOT = 'ax-flex ax-max-w-full ax-min-w-none ax-flex-wrap ax-items-center a
 const ITEM =
   'ax-relative ax-box-border ax-inline-flex ax-items-center ax-justify-center ax-shrink-0 ax-min-w-none ax-rounded-md ' +
   'ax-border ax-border-solid ax-border-line-border ax-bg-surface-raised ax-text-fg ax-font-sans ax-text-body ' +
-  'ax-cursor-pointer ax-transition-colors ax-duration-fast hover:ax-bg-muted ax-min-h-touch md:ax-min-h-none ' +
+  'ax-cursor-pointer ax-transition-colors ax-duration-fast ax-min-h-touch md:ax-min-h-none aria-disabled:ax-cursor-not-allowed ' +
   'aria-pressed:ax-bg-accent-soft aria-pressed:ax-text-accent aria-checked:ax-bg-accent-soft aria-checked:ax-text-accent ' +
   'disabled:ax-pointer-events-none disabled:ax-opacity-50 aria-disabled:ax-opacity-50 ' +
   'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
+// Only an item a press would change gets the hover fill. A blocked item (disabledReason) shows not-allowed; every item
+// of a busy group shows the wait cursor (a blocked item keeps not-allowed: its aria-disabled rule is more specific).
+const PRESSABLE = 'hover:ax-bg-muted';
+const BUSY = 'ax-cursor-wait';
 const TEXT_SIZE = { sm: 'ax-h-control-sm ax-px-sm', md: 'ax-h-control-md ax-px-md' } as const;
 const ICON_SIZE = {
   sm: 'ax-h-control-sm ax-w-control-sm ax-min-w-touch md:ax-min-w-none',
@@ -97,7 +101,7 @@ export function ToggleGroup<V extends string>(props: ToggleGroupProps<V>) {
         aria-disabled={reason ? true : undefined}
         aria-describedby={reason ? reasonId(i) : undefined}
         onClick={busy || reason ? ignore : undefined}
-        className={cx(ITEM, Icon ? ICON_SIZE[size] : TEXT_SIZE[size])}
+        className={cx(ITEM, busy ? BUSY : !reason && PRESSABLE, Icon ? ICON_SIZE[size] : TEXT_SIZE[size])}
       >
         {Icon ? <Icon aria-hidden="true" className={BUTTON_GLYPH} /> : <bdi className={TEXT}>{item.label}</bdi>}
         {item.dot ? <span data-dot="" aria-hidden="true" className={DOT} /> : null}
