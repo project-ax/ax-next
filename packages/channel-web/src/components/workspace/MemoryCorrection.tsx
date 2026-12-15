@@ -23,8 +23,7 @@ import {
   useState,
   type RefObject,
 } from 'react';
-import { ConfirmAction, FormDialog, Inline, Notice, RadioGroup, Stack, TextField } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ConfirmAction, FormDialog, Inline, Notice, RadioGroup, Stack, TextField } from '@project-ax/ui';
 import { afterDialogCloses } from '@/lib/focus-after-removal';
 import { RESOLUTION_FOCUS_RING, takeResolutionFocus } from '@/lib/consent-focus';
 import { cn } from '@/lib/utils';
@@ -699,7 +698,7 @@ export function MemoryReceipt({
         {offer && (
           <Button
             type="button"
-            variant="secondary"
+            intent="secondary"
             size="sm"
             aria-label={label}
             disabled={receipt.status === 'undoing'}

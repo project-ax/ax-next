@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { RoutineWebhookStatusOutputSchema, type RoutineWebhookStatus, type WebhookDetectedApp, type WebhookRefusalReason } from '@ax/routines-contract';
 import { routineApi } from '@/lib/routines';
-import { AsyncState, Text, Timestamp } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { AsyncState, Button, Inline, Text, Timestamp } from '@project-ax/ui';
 const reasons: Record<WebhookRefusalReason, string> = {
   signature: 'the signature didn’t match. Check the signing secret',
   secret: 'the signing secret wasn’t available. Save it and try again',
@@ -49,6 +48,6 @@ export function TaskAppConnection({ agentId, routineId }: { agentId: string; rou
           <ul className="list-disc pl-5">{status.refusals.map(item => <li key={item.reason}>{item.count} because {reasons[item.reason]}.</li>)}</ul>
         </div>}
       </div> : <AsyncState status="loading" skeleton="lines" loadingLabel="Checking app connection" />}
-    <Button type="button" variant="outline" className="self-start" disabled={!status && !failed} onClick={refresh}>Check connection</Button>
+    <Inline><Button type="button" intent="secondary" disabled={!status && !failed} onClick={refresh}>Check connection</Button></Inline>
   </div>;
 }

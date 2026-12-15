@@ -118,6 +118,8 @@ describe('AgentArtifacts', () => {
     renderPanel();
     const link = await screen.findByRole('link', { name: /Download all/ });
     fireEvent.click(link);
+    // In flight: still a link, marked unavailable.
+    expect(link).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(link);
     await waitFor(() => expect(saveFromUrl).toHaveBeenCalledTimes(1));
     expect(probeMock).toHaveBeenCalledTimes(1);

@@ -33,8 +33,7 @@
  * hand focus back to the button, which is still there.
  */
 import { useRef, useState } from 'react';
-import { ConfirmAction, InsetBlock, Text, type DialogFailure } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ConfirmAction, Inline, InsetBlock, Text, type DialogFailure } from '@project-ax/ui';
 import { afterDialogCloses } from '@/lib/focus-after-removal';
 import { RESOLUTION_FOCUS_RING, takeResolutionFocus } from '@/lib/consent-focus';
 import { HTTP_SESSION_ENDED, logRequestFailure } from '@/lib/http';
@@ -120,9 +119,11 @@ export function TaskNotes({
           <InsetBlock>
             <p className="m-0 whitespace-pre-wrap break-words">{notes}</p>
           </InsetBlock>
-          <Button variant="outline" size="sm" className="self-start" onClick={() => setConfirming(true)}>
-            Clear notes
-          </Button>
+          <Inline>
+            <Button intent="secondary" size="sm" onClick={() => setConfirming(true)}>
+              Clear notes
+            </Button>
+          </Inline>
         </>
       )}
       <ConfirmAction

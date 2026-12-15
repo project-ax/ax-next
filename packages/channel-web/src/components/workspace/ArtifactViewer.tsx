@@ -11,12 +11,11 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, Download, Link as LinkIcon, X } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { artifactTypeLine, versionLabel } from '@/lib/artifact-labels';
 import { copyShareLink } from '@/lib/copy-share-link';
 import { saveFromContentOrigin } from '@/lib/file-download';
 import { logRequestFailure } from '@/lib/http';
-import { AsyncState, Button as AxButton, Heading, IconButton, Inline, InsetBlock, toast } from '@project-ax/ui';
+import { AsyncState, Button, Heading, IconButton, Inline, InsetBlock, toast } from '@project-ax/ui';
 import { useResolvedTheme } from '@/lib/theme';
 import { useArtifact } from '@/lib/use-artifact';
 import { workspaceApi } from '@/lib/workspace-api';
@@ -198,12 +197,12 @@ export function ArtifactViewer({
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
             <span className="text-muted-foreground">Viewing {versionLabel(shownVersion)}</span>
             <div className="ml-auto flex items-center gap-1">
-              <Button type="button" size="sm" variant="ghost" onClick={() => setPicked(null)}>
+              <Button type="button" size="sm" intent="quiet" onClick={() => setPicked(null)}>
                 Back to latest
               </Button>
-              <AxButton intent="secondary" size="sm" busy={restoring} onClick={() => void restore()}>
+              <Button intent="secondary" size="sm" busy={restoring} onClick={() => void restore()}>
                 Restore this version
-              </AxButton>
+              </Button>
             </div>
           </div>
         </InsetBlock>

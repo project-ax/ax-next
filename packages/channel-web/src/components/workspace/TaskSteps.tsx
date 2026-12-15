@@ -93,7 +93,7 @@ import {
   type RoutineStepOp,
 } from '@ax/routines-contract';
 import {
-  Button as AxButton,
+  Button,
   Card,
   Checkbox,
   Form,
@@ -109,7 +109,6 @@ import {
   TextField,
   Tooltip,
 } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, isSessionEnded, logRequestFailure } from '@/lib/http';
 import { registerNoticeTone, type AlertRegister } from '@/lib/read-register';
 import { cn } from '@/lib/utils';
@@ -825,10 +824,10 @@ function StepEditor({
         }}
       />
       <Inline gap="sm">
-        <AxButton type="submit" size="sm" intent="secondary" busy={sending} disabled={(busy && !sending) || !canSubmit}>
+        <Button type="submit" size="sm" intent="secondary" busy={sending} disabled={(busy && !sending) || !canSubmit}>
           {submit}
-        </AxButton>
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
+        </Button>
+        <Button type="button" size="sm" intent="quiet" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
       </Inline>

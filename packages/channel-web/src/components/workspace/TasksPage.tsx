@@ -30,8 +30,7 @@
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Bot, ListChecks, MessageSquare, Plus, Repeat2 } from 'lucide-react';
-import { AsyncState, Avatar, Button as AxButton, Card, Disclosure, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuRadioGroup, Notice, Section, Stack, StatusBadge, StatusMark, Text, Tooltip } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { AsyncState, Avatar, Button, Card, Disclosure, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuRadioGroup, Notice, Section, Stack, StatusBadge, StatusMark, Text, Tooltip } from '@project-ax/ui';
 import { currentPath, pushPath } from '@/lib/app-history';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { leaveThen } from '@/lib/leave-guard';
@@ -98,10 +97,10 @@ export function TasksPage({
       actions={agents.length > 1 ? <AgentFilter agents={agents} agent={agent} onValueChange={setPicked} /> : undefined}
       primaryAction={
         // The task editor is a page of its own (S6b-3a): its back link and a landed save come back here.
-        <AxButton intent="primary" icon={Plus}
+        <Button intent="primary" icon={Plus}
           onClick={() => leaveThen(() => pushPath(workspaceRoutePath({ kind: 'task-new' }), { returnTo: currentPath() }))}>
           New task
-        </AxButton>
+        </Button>
       }
     >
       {state.kind === 'loading' && (
@@ -157,9 +156,9 @@ function AgentFilter({
         ) : (
           // The agent's avatar stands for the filter; IconButton only draws an icon.
           <Tooltip label={`Showing ${agent.agentName}’s tasks. Change filter`} repeatsName>
-            <AxButton intent="secondary" aria-label={`Showing ${agent.agentName}’s tasks. Change filter`}>
+            <Button intent="secondary" aria-label={`Showing ${agent.agentName}’s tasks. Change filter`}>
               <Avatar name={agent.agentName} size="sm" />
-            </AxButton>
+            </Button>
           </Tooltip>
         )
       }
@@ -264,9 +263,8 @@ function TaskBoard({
           <span>Nothing is running right now.</span>
           {paused.length > 0 && !pausedOpen && (
             <Button
-              variant="link"
+              intent="quiet"
               size="sm"
-              className="h-auto px-0 text-[13px]"
               onClick={() => {
                 setPausedOpen(true);
                 // This button goes once the list opens; focus lands on the toggle that closes it.

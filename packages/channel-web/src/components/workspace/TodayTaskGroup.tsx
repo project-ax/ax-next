@@ -54,12 +54,10 @@
  * so it can open in a new tab too (`routeLinkProps`).
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight } from 'lucide-react';
-import { Button as AxButton, Inline, List, Notice, Stack, StatusMark, Text } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { Button, Inline, List, Notice, Stack, StatusMark, Text } from '@project-ax/ui';
 import { returnFocusToConsentRegion } from '@/lib/consent-focus';
 import { registerNoticeTone } from '@/lib/read-register';
-import { routeLinkProps } from '@/lib/route-link';
+import { linkOf, routeLinkProps } from '@/lib/route-link';
 import { TASK_GROUP_LABELS, type TodayTaskReason } from '@/lib/task-groups';
 import { AUTO_PAUSED_LINE, missSummary } from '@/lib/task-miss';
 import type { TodayGroup } from '@/lib/today-queue';
@@ -283,7 +281,7 @@ export function TodayTaskGroup({
               <Inline wrap>
                 {/* Outline: Approve stays the one primary action on Today. */}
                 {claimed && (
-                  <AxButton
+                  <Button
                     ref={markDone.buttonRef}
                     intent="secondary"
                     size="sm"
@@ -293,10 +291,10 @@ export function TodayTaskGroup({
                     onClick={markDone.press}
                   >
                     Mark done
-                  </AxButton>
+                  </Button>
                 )}
                 {boxRow !== null && (
-                  <AxButton
+                  <Button
                     ref={replyTriggerRef}
                     intent="secondary"
                     size="sm"
@@ -309,24 +307,16 @@ export function TodayTaskGroup({
                     }}
                   >
                     {claimed ? 'Not yet' : 'Reply'}
-                  </AxButton>
+                  </Button>
                 )}
-                {/* First in its row, a ghost button lines its text up with the lines above. */}
                 <Button
-                  asChild
                   size="sm"
-                  variant="ghost"
-                  className={cn(boxRow === null && '-ml-3')}
+                  intent="quiet"
+                  {...linkOf(
+                    routeLinkProps({ kind: 'task', agentId: group.agentId, routineId: group.routineId }, onNavigate),
+                  )}
                 >
-                  <a
-                    {...routeLinkProps(
-                      { kind: 'task', agentId: group.agentId, routineId: group.routineId },
-                      onNavigate,
-                    )}
-                  >
-                    Open task
-                    <ArrowRight data-icon="inline-end" aria-hidden="true" />
-                  </a>
+                  Open task
                 </Button>
               </Inline>
             )}

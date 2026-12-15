@@ -183,8 +183,7 @@ import {
   Target,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Avatar, Button as AxButton, Card, CustomSection, DetailPage, formatTimestamp, Grid, Heading, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Stack, StatusBadge, StatusMark, Text, Timestamp } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { AsyncState, Avatar, Button, Card, CustomSection, DetailPage, formatTimestamp, Grid, Heading, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Stack, StatusBadge, StatusMark, Text, Timestamp } from '@project-ax/ui';
 import { TaskReadingBlock } from '@/composites/TaskReadingBlock';
 import { RESOLUTION_FOCUS_RING, takeResolutionFocus } from '@/lib/consent-focus';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
@@ -206,7 +205,7 @@ import { useTask, type TaskReadError } from '@/lib/workspace-task';
 import type { TaskDetail, TaskFinishBy, TaskReplyCheckIn, TaskStep } from '@/lib/workspace-types';
 import { STATE_TONE } from './bits';
 import { momentWords } from '@/lib/moment-words';
-import { IconLink, MetaChip, TASK_KIND_ICONS, TASK_KIND_SHORT } from './task-bits';
+import { MetaChip, TASK_KIND_ICONS, TASK_KIND_SHORT } from './task-bits';
 import { TaskFinishDate } from './TaskFinishDate';
 import {
   MARK_DONE_NOT_ALLOWED,
@@ -891,7 +890,7 @@ function TaskActions({
       <>
         <Button
           size="sm"
-          variant="outline"
+          intent="secondary"
           disabled={!permissions.edit}
           aria-describedby={describedBy(!permissions.edit)}
           aria-expanded={reopenOpen}
@@ -933,7 +932,7 @@ function TaskActions({
       />
       {!enabled && !claimed ? (
         // Resume is the page's one job: words, and primary.
-        <AxButton
+        <Button
           ref={refs.toggle}
           size="sm"
           intent="primary"
@@ -944,7 +943,7 @@ function TaskActions({
           onClick={() => onPress('resume')}
         >
           Resume
-        </AxButton>
+        </Button>
       ) : (
         <IconButton
           ref={refs.toggle}
@@ -1485,10 +1484,11 @@ function LatestUpdate({
               full={done ? `Last update ${momentWords(task.reportedAt, now) ?? ''}`.trim() : checkedSentence('Checked', task.reportedAt, enabled, next, now)}
             />
             {fromCheckIn === null ? null : (
-              <IconLink
+              <IconButton
                 icon={ArrowUpRight}
                 label="See what it did"
-                {...routeLinkProps({ kind: 'task-checkin', agentId, routineId, conversationId: fromCheckIn }, onNavigate)}
+                size="sm"
+                {...linkOf(routeLinkProps({ kind: 'task-checkin', agentId, routineId, conversationId: fromCheckIn }, onNavigate))}
               />
             )}
           </div>
@@ -1571,10 +1571,11 @@ function MissLine({
         <p className="min-w-0 flex-1 break-words text-[14px] leading-6">{missSummary(miss)}</p>
         <WhenLine at={miss.at} now={now} full={checkedSentence('Last check-in', miss.at, enabled, next, now)} />
         {missed !== null && (
-          <IconLink
+          <IconButton
             icon={ArrowUpRight}
             label="See what it did"
-            {...routeLinkProps({ kind: 'task-checkin', agentId, routineId, conversationId: missed }, onNavigate)}
+            size="sm"
+            {...linkOf(routeLinkProps({ kind: 'task-checkin', agentId, routineId, conversationId: missed }, onNavigate))}
           />
         )}
       </div>
@@ -1582,14 +1583,7 @@ function MissLine({
         {fix === null ? (
           <Text role="meta">{words.fix}</Text>
         ) : (
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className="h-auto whitespace-normal p-0 text-left text-[13px]"
-            disabled={busy && !words.settingsLink}
-            onClick={fix}
-          >
+          <Button type="button" intent="quiet" size="sm" disabled={busy && !words.settingsLink} onClick={fix}>
             {words.fix}
           </Button>
         )}
@@ -1696,7 +1690,7 @@ function AboutList({
   const notes = detail.task?.agentNotes ?? null;
   const noteLines = notes === null ? 0 : notes.split('\n').filter((l) => l.trim() !== '').length;
   const editLink = permissions.edit && (
-    <Button type="button" variant="link" size="sm" className="h-auto p-0 text-[13px]" onClick={onEdit}>
+    <Button type="button" intent="quiet" size="sm" onClick={onEdit}>
       Edit task
     </Button>
   );
@@ -1861,7 +1855,7 @@ function MarkDoneControls({
   const { markDone } = finish;
   const claim = variant === 'claim';
   const button = (
-    <AxButton
+    <Button
       ref={markDone.buttonRef}
       type="button"
       size="sm"
@@ -1873,7 +1867,7 @@ function MarkDoneControls({
       onClick={markDone.press}
     >
       Mark done
-    </AxButton>
+    </Button>
   );
   const footerLine = !canEdit
     ? MARK_DONE_NOT_ALLOWED
@@ -1896,7 +1890,7 @@ function MarkDoneControls({
             <Button
               type="button"
               size="sm"
-              variant="outline"
+              intent="secondary"
               aria-expanded={finish.notYetOpen}
               aria-controls={finish.boxId}
               onClick={finish.onNotYet}

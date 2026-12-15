@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { routineApi, type Routine } from '@/lib/routines';
-import { AsyncState, Stack, Text } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { AsyncState, Button, Inline, Stack, Text } from '@project-ax/ui';
 import { CredentialSlotRow } from '@/components/credentials/CredentialSlotRow';
 import { TaskAppConnection } from './TaskAppConnection';
 import { WebhookAddressFields } from '@/components/routines/WebhookAddressFields';
@@ -51,6 +50,6 @@ function AppSetup({ agentId, routineId, onEdit }: Parameters<typeof TaskAppUpdat
         <Text role="meta">The address and signing secret stay private. The agent receives only the app’s updates.</Text>
       </Stack> : <AsyncState status="loading" skeleton="block" loadingLabel="Loading app setup" />}
     </div>
-    <Button type="button" variant="outline" size="sm" className="self-start" disabled={row === null || busy} onClick={onEdit}>Edit app setup</Button>
+    <Inline><Button type="button" intent="secondary" size="sm" disabled={row === null || busy} onClick={onEdit}>Edit app setup</Button></Inline>
   </div>;
 }

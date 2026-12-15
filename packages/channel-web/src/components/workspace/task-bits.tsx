@@ -1,7 +1,7 @@
 /**
  * Small shared pieces of the Tasks surfaces (the minimal redesign, 2026-10-29):
- * the kind icon, an icon-and-few-words meta chip, an icon-only action button
- * and link, a compact row time, and the status pill.
+ * the kind icon, an icon-and-few-words meta chip, a compact row time, and the
+ * status pill. Icon-only actions and links are the package `IconButton`.
  *
  * WORDS MOVE INTO TOOLTIPS, NEVER OUT OF THE PAGE. The design replaces meta
  * text with icons, so every icon here carries its full sentence in two
@@ -14,9 +14,7 @@
  * tooltip as well: `Tooltip repeatsName` keeps the open tooltip from adding the
  * same words as a description.
  */
-import type { ComponentProps } from 'react';
 import { ListChecks, RefreshCw, Repeat2, type LucideIcon } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { TASK_KIND_LABELS } from '@/lib/task-kinds';
 import { Text, Tooltip } from '@project-ax/ui';
 import { cn } from '@/lib/utils';
@@ -79,28 +77,3 @@ export function seeWhatItDidLabel(stamp: string | null): string {
   return stamp !== null ? `See what it did, ${stamp}` : 'See what it did';
 }
 
-/**
- * A link drawn as an icon-only button (ArrowUpRight "See what it did"): a real
- * `<a>`, so it opens in a new tab too. Its name is `label` in hidden text,
- * followed by `children` (more hidden words, say the entry's time, so a list
- * of them still says which is which); the tooltip says `label`.
- */
-export function IconLink({
-  icon: Icon,
-  label,
-  className,
-  children,
-  ...props
-}: Omit<ComponentProps<'a'>, 'aria-label'> & { icon: LucideIcon; label: string }) {
-  return (
-    <Tooltip label={label} repeatsName>
-      <Button asChild variant="ghost" size="icon" className={cn('size-7 shrink-0 text-muted-foreground', className)}>
-        <a {...props}>
-          <Icon aria-hidden="true" />
-          <Text inline visuallyHidden>{label}</Text>
-          {children}
-        </a>
-      </Button>
-    </Tooltip>
-  );
-}

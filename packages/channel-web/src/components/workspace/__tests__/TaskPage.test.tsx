@@ -352,9 +352,9 @@ describe('TaskPage (TASK-910)', () => {
     const { onNavigate } = await renderReady();
     const link = within(latestUpdate()).getByRole('link', { name: 'See what it did' });
     expect(link).toHaveAttribute('href', '/workspace/tasks/a1/t1/checkins/c1');
-    // An icon: its words are its name and its tooltip.
-    expect(link.textContent).toBe('See what it did');
-    expect(within(link).getByText('See what it did')).toHaveClass('ax-sr-only');
+    // An icon: its words are its name and its tooltip, said once.
+    expect(link).toHaveAccessibleName('See what it did');
+    expect(link).toHaveAccessibleDescription('');
     fireEvent.click(link);
     expect(onNavigate).toHaveBeenCalledWith({
       kind: 'task-checkin',
