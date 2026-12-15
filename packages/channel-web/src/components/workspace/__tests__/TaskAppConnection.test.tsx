@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RoutineWebhookStatus } from '@ax/routines-contract';
 import { TaskAppUpdates } from '../TaskAppUpdates';
@@ -76,6 +76,13 @@ describe('app connection truth and recovery', () => {
     expect(document.body).not.toHaveTextContent('PRIVATE-provider-detail');
     fireEvent.click(screen.getByRole('button', { name: 'Check connection' }));
     expect(await loaded()).toHaveTextContent('Waiting for the first update');
+  });
+  it('the refusal reasons are a list inside the status region', async () => {
+    vi.mocked(routineApi.getWebhookStatus).mockResolvedValue({ ...waiting, refusals: [{ reason: 'signature', count: 4 }, { reason: 'capacity', count: 2 }] });
+    show(); const status = await loaded();
+    const items = within(within(status).getByRole('list')).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent('4 because the signature didn’t match');
   });
   it('Try again on a failed check reads the status again', async () => {
     vi.mocked(routineApi.getWebhookStatus).mockRejectedValueOnce(new Error('boom'));

@@ -60,7 +60,6 @@ import { RoutineReplyTextSchema } from '@ax/routines-contract';
 import { Button as AxButton, Composer, Form, Inline, Text, TextArea } from '@project-ax/ui';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
 import { workspaceApi } from '@/lib/workspace-api';
-import { cn } from '@/lib/utils';
 import type { TaskReplyCheckIn } from '@/lib/workspace-types';
 
 const UNCONFIRMED =
@@ -256,9 +255,9 @@ export function TaskReplyBox({
   };
 
   const receipt = (
-    <p role="status" className={cn('text-muted-foreground', compact ? 'text-[13px]' : 'text-sm')}>
+    <Text role="meta" live="polite">
       {sent === null ? '' : sentLine(agentName, sent.checkIn, sent.enabled, mode)}
-    </p>
+    </Text>
   );
 
   const label =

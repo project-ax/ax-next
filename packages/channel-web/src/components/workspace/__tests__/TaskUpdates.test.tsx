@@ -150,6 +150,15 @@ describe('TaskUpdates (TASK-910)', () => {
     ]);
   });
 
+  it('the fold is an item of Updates and opens to Earlier check-ins', () => {
+    renderThread([onTrack(1), onTrack(2), onTrack(3)]);
+    const fold = screen.getByRole('button', { name: '2 earlier check-ins, all on track' });
+    expect(fold.closest('li')).not.toBeNull();
+    expect(within(screen.getByRole('list', { name: 'Updates' })).getAllByRole('listitem').some((li) => li.contains(fold))).toBe(true);
+    fireEvent.click(fold);
+    expect(screen.getByRole('list', { name: 'Earlier check-ins' })).toBeInTheDocument();
+  });
+
   it('a quiet fold mounts its check-ins only while open', () => {
     renderThread([onTrack(1), onTrack(2), onTrack(3), onTrack(4), onTrack(5), onTrack(6)]);
     const fold = screen.getByRole('button', { name: '5 earlier check-ins, all on track' });

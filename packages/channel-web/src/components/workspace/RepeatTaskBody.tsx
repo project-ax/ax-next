@@ -82,9 +82,9 @@ export function RepeatTaskBody({
     <Section title="Run history" titleHidden>
       <Card>
         <Stack gap="xs">
-          <p role="status" aria-live={quiet ? 'off' : undefined} className="text-[13px] text-muted-foreground">
+          <Text role="meta" live={quiet ? 'off' : 'polite'}>
             {repeatStatusLine(detail.repeat, detail.enabled)}
-          </p>
+          </Text>
           {runs.length === 0 ? (
             <Text role="meta">No runs yet.</Text>
           ) : (
