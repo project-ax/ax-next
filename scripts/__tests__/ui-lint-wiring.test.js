@@ -95,6 +95,35 @@ describe('ui lint wiring', () => {
     }
   });
 
+  // S8-1 final review: the page side bans every shadcn module, not a name list, so one the shadcn CLI re-adds
+  // (components.json still writes into src/components/ui/ until S8-6) can't be imported on a page either.
+  it('a new channel-web page importing any shadcn module, listed or not, errors', async () => {
+    const cases = [
+      ['@/components/ui/accordion', 'packages/channel-web/src/components/NewThing.tsx'],
+      ['./ui/accordion', 'packages/channel-web/src/components/NewThing.tsx'],
+      ['../components/ui/scroll-area', 'packages/channel-web/src/lib/NewThing.tsx'],
+    ];
+    for (const [spec, file] of cases) {
+      const messages = await lint(`import * as M from '${spec}';\nexport const X = M;\n`, file);
+      const hit = messages.find((m) => m.ruleId === 'ax-ui/no-internal-imports');
+      expect(hit, `${spec} from ${file}`).toBeDefined();
+      expect(hit.severity).toBe(2);
+    }
+  });
+
+  // The control: the full ban is about components/ui, so a page's ordinary imports still pass.
+  it('a new channel-web page importing the package or its own modules passes the import ban', async () => {
+    const cases = [
+      ["import { Button } from '@project-ax/ui';\nexport const X = Button;\n", 'packages/channel-web/src/components/NewThing.tsx'],
+      ["import * as M from '@/lib/utils';\nexport const X = M;\n", 'packages/channel-web/src/components/NewThing.tsx'],
+      ["import * as M from './ui-helpers';\nexport const X = M;\n", 'packages/channel-web/src/components/NewThing.tsx'],
+    ];
+    for (const [code, file] of cases) {
+      const messages = await lint(code, file);
+      expect(messages.map((m) => m.ruleId), code).not.toContain('ax-ui/no-internal-imports');
+    }
+  });
+
   // S5a: the frame and its rows. AppShell renders the page's one <main>, and Sidebar its <aside> and <nav>; a footer
   // goes in Sidebar's footer slot, and a NavSection on its own is a <nav>.
   it('a new channel-web file with a raw <main>, <aside>, <footer> or <nav> errors', async () => {
@@ -256,7 +285,7 @@ describe('ui lint wiring', () => {
       [probe('<section className="flex" />'), 'ax-ui/composites-only-preset'],
       [probe('<section style={{}} />'), 'ax-ui/no-style-prop'],
       [probe('<section className="ax-p-[3px]" />'), 'ax-ui/no-arbitrary-values'],
-      // `accordion` is not in the page-side uiModules list (S8-1 put `button` on it): this proves the full ban.
+      // `accordion` was never a channel-web module: any components/ui import is banned here.
       [probe('<Accordion />', "import { Accordion } from '@/components/ui/accordion';\n"), 'ax-ui/no-internal-imports'],
     ];
     for (const [code, id] of cases) {

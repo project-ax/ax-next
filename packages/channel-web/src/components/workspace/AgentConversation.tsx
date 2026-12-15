@@ -1135,7 +1135,8 @@ function ThreadRow({
 
   if (m.kind === 'fold') {
     // One rule above the words: the package `Divider` doesn't grow to fill a row, so the two rules either side of
-    // them became one (S8-1). It is decorative; the words say what happened.
+    // them became one (S8-1). The package `Divider` is an `<hr>`, so screen readers announce a separator before the
+    // words; the words are what say what happened (the shadcn `Separator` it replaced was decorative).
     return (
       <Stack gap="xs">
         <Divider />

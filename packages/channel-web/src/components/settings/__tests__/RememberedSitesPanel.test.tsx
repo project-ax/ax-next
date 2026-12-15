@@ -171,9 +171,10 @@ describe('RememberedSitesPanel', () => {
     expect(screen.queryByText(EMPTY_COPY)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Ask again' })).toBeNull();
 
-    // AND IT ADDS NO HEADING. `ui/alert.tsx` hardcodes `AlertTitle` to `<h5>`,
-    // so the obvious "We couldn't load your list" title lands as an h2 → h5
-    // jump under this section's own heading — `ConnectorsTab.test.tsx` caught
+    // AND IT ADDS NO HEADING. The shadcn `ui/alert.tsx` (deleted in S8-1)
+    // hardcoded `AlertTitle` to `<h5>`, so the obvious "We couldn't load your
+    // list" title landed as an h2 → h5 jump under this section's own heading —
+    // `ConnectorsTab.test.tsx` caught
     // exactly that while this was being built. Pinned here as well, because the
     // temptation to add the title back lives in THIS file, and the test that
     // would object is three directories away.

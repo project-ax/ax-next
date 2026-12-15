@@ -379,6 +379,26 @@ describe('Button and IconButton link form', () => {
     expect(onNavigate).not.toHaveBeenCalled();
   });
 
+  it('disabled link: aria-disabled="true" (not busy), still an <a href>, and a click is prevented and doesn\'t call onNavigate', () => {
+    const onNavigate = vi.fn();
+    render(
+      <>
+        <Button href="/tasks/42" disabled onNavigate={onNavigate}>
+          Open task
+        </Button>
+        <IconButton label="Open routine" icon={Plus} href="/routines/7" disabled onNavigate={onNavigate} />
+      </>,
+    );
+    for (const name of ['Open task', 'Open routine']) {
+      const link = screen.getByRole('link', { name });
+      expect(link.getAttribute('href'), name).not.toBeNull();
+      expect(link.getAttribute('aria-disabled'), name).toBe('true');
+      expect(link.hasAttribute('aria-busy'), name).toBe(false);
+      expect(fireEvent.click(link), name).toBe(false);
+    }
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
   it('a link ref reaches the <a>', () => {
     const ref = createRef<HTMLAnchorElement>();
     render(
