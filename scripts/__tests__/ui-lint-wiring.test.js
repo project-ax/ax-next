@@ -78,6 +78,23 @@ describe('ui lint wiring', () => {
     }
   });
 
+  // S8-1 review: a relative import is the shape Task 5's census missed (ErrorBoundary and UserMenu imported
+  // './ui/button'), so the ban is pinned on relative paths too, from beside the directory and from another folder.
+  it('a new channel-web file importing a shadcn module by a relative path errors', async () => {
+    const cases = [];
+    for (const mod of ['button', 'separator', 'spinner', 'toggle', 'toggle-group', 'alert']) {
+      cases.push([`./ui/${mod}`, 'packages/channel-web/src/components/NewThing.tsx']);
+      cases.push([`../components/ui/${mod}`, 'packages/channel-web/src/lib/NewThing.tsx']);
+      cases.push([`../../components/ui/${mod}`, 'packages/channel-web/src/components/workspace/NewThing.tsx']);
+    }
+    for (const [spec, file] of cases) {
+      const messages = await lint(`import * as M from '${spec}';\nexport const X = M;\n`, file);
+      const hit = messages.find((m) => m.ruleId === 'ax-ui/no-internal-imports');
+      expect(hit, `${spec} from ${file}`).toBeDefined();
+      expect(hit.severity).toBe(2);
+    }
+  });
+
   // S5a: the frame and its rows. AppShell renders the page's one <main>, and Sidebar its <aside> and <nav>; a footer
   // goes in Sidebar's footer slot, and a NavSection on its own is a <nav>.
   it('a new channel-web file with a raw <main>, <aside>, <footer> or <nav> errors', async () => {

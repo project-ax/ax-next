@@ -23,8 +23,10 @@ describe('readAlertVariant', () => {
   /*
     A session that ran out is not a malfunction. Nothing broke, nobody files
     anything, and the only move available — sign in again — is not repair. Red
-    would contradict the sentence sitting in it: `ui/alert.tsx` recolours the
-    whole body, so `destructive` would render "Nothing has been decided without
+    would contradict the sentence sitting in it: a red alert reads as
+    a fault (the shadcn `ui/alert.tsx` this was written for, deleted in S8-1,
+    recoloured the whole body; the package `Notice` paints `danger` now), so
+    `destructive` would render "Nothing has been decided without
     you" in the colour of something having gone wrong.
   */
   it('never reddens an expired session, whatever else is true', () => {
@@ -71,8 +73,9 @@ describe('readAlertVariant', () => {
   });
 
   /*
-    `ui/alert.tsx` offers exactly two variants and there is no warning tier, so
-    every kind has to land on one of them. This is what stops a fourth kind
+    The register has exactly two values and no warning tier (the variants the
+    shadcn `ui/alert.tsx` offered before S8-1 deleted it), so every kind has to
+    land on one of them. This is what stops a fourth kind
     being added with no register and defaulting to whatever `<Alert>` does.
   */
   it('answers for every kind it admits', () => {
