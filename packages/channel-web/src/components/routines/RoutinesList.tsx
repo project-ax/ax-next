@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ACTIVE_HOURS_REPAIR_MESSAGE } from '@ax/routines-contract';
 import { Pencil, ChevronRight } from 'lucide-react';
-import { AsyncState, Button, ConfirmAction, EmptyState, IconButton, Inline, List, ListRow, Notice, Switch, Text } from '@project-ax/ui';
+import { AsyncState, Button, ConfirmAction, EmptyState, IconButton, Inline, List, ListRow, Notice, Stack, Switch, Text } from '@project-ax/ui';
 import { currentPath, pushPath } from '@/lib/app-history';
 import { leaveThen } from '@/lib/leave-guard';
 import { settingsRoutePath } from '@/lib/settings-route';
@@ -63,6 +63,8 @@ export function RoutinesList({
   const fireProtectedRef = useRef(false);
   // The page's primary action: where focus parks after a delete takes its row away (the first agent's, with no agent).
   const newButton = useRef<HTMLButtonElement>(null);
+  // The fallback landing when New routine cannot take focus: the page's own intro line, always rendered.
+  const introRef = useRef<HTMLElement>(null);
   function protectFire(pending: boolean) {
     fireProtectedRef.current = pending;
     setFireProtected(pending);
@@ -188,9 +190,9 @@ export function RoutinesList({
     }
   }
   return (
-    <div className="flex flex-col gap-4" tabIndex={-1} data-return-focus="routines-list">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Text role="meta">
+    <Stack gap="lg">
+      <Inline justify="between" wrap gap="sm">
+        <Text role="meta" landing ref={introRef}>
           {origin === 'default' ? 'Run workspace defaults and inspect their recent runs.' : 'Work that runs when its trigger fires.'}
         </Text>
         {origin === 'authored' && (agentId ? (
@@ -223,7 +225,7 @@ export function RoutinesList({
             ))}
           </Inline>
         ))}
-      </div>
+      </Inline>
       {error && (
         <Notice
           tone="danger"
@@ -265,7 +267,7 @@ export function RoutinesList({
                 <TriggerChip schedule={row.schedule} webhook={row.webhook} />
                 {!agentId && <>{' · '}{nameFor(row.agentId)}</>}
                 {row.delivery !== null && row.delivery !== undefined && row.delivery.waiting > 0 && (
-                  <>{' · '}<span role="status">{row.delivery.waiting} app {row.delivery.waiting === 1 ? 'update' : 'updates'} waiting.</span></>
+                  <>{' · '}<Text role="meta" inline live="polite">{row.delivery.waiting} app {row.delivery.waiting === 1 ? 'update' : 'updates'} waiting.</Text></>
                 )}
               </>}
               {...(row.lastWarning === ACTIVE_HOURS_REPAIR_MESSAGE ? { description: row.lastWarning } : {})}
@@ -307,7 +309,7 @@ export function RoutinesList({
                 )}
               </>}
               {...(expanded === rowKey(row) ? { below: (
-                <div className="flex flex-col gap-3 pb-4">
+                <Stack gap="md">
                   {row.description && (
                     <Text role="meta">
                       {row.description}
@@ -360,7 +362,7 @@ export function RoutinesList({
                   ) : (
                     <Text role="meta">No runs yet.</Text>
                   )}
-                </div>
+                </Stack>
               ) } : {})}
             />
         ))}
@@ -399,9 +401,9 @@ export function RoutinesList({
           const failure = await mutate(deleting, 'delete', true);
           if (failure !== null) throw new Error(failure);
           // The routine's row is gone; park focus on the page's primary action.
-          focusAfterRemoval(() => newButton.current, '[data-return-focus="routines-list"]');
+          focusAfterRemoval(() => newButton.current, () => introRef.current);
         }}
       />
-    </div>
+    </Stack>
   );
 }

@@ -47,7 +47,7 @@ export { InsetBlock, type InsetBlockProps } from './components/InsetBlock.js';
 export { List, ListRow, type ListProps, type ListRowProps, type ListDensity } from './components/List.js';
 export { Disclosure, type DisclosureProps } from './components/Disclosure.js';
 export { Popover, type PopoverCloseReason, type PopoverProps } from './components/Popover.js';
-export { Timeline, TimelineEntry, type TimelineProps, type TimelineEntryProps, type TimelineEntryAction } from './components/Timeline.js';
+export { Timeline, TimelineEntry, TimelineFold, type TimelineFoldProps, type TimelineProps, type TimelineEntryProps, type TimelineEntryAction } from './components/Timeline.js';
 export { FileTile, type FileTileProps, type FileTileVariant, type FileTileStatus } from './components/FileTile.js';
 export { fileIcon, formatFileSize } from './internal/file.js';
 export { CustomSection, defineComposite, type CustomSectionProps, type CompositeDefinition, type CompositeComponent, type CompositeProps } from './components/CustomSection.js';

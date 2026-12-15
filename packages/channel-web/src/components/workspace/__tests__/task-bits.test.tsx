@@ -6,9 +6,8 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { Clock, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { IconButton } from '@project-ax/ui';
-import { MetaChip } from '../task-bits';
 
 describe('IconButton (the Tasks icon action)', () => {
   it('an enabled action is named by its label, and its open tooltip adds no second description', async () => {
@@ -50,17 +49,6 @@ describe('IconButton (the Tasks icon action)', () => {
     render(<IconButton icon={RefreshCw} label="Send" disabled disabledReason="Write something first." />);
     fireEvent.pointerMove(screen.getByRole('button', { name: 'Send' }), { pointerType: 'mouse' });
     expect(await screen.findByRole('tooltip', {}, { timeout: 2000 })).toHaveTextContent('Write something first.');
-  });
-});
-
-describe('MetaChip', () => {
-  it('says its sentence once: its hidden text, not again as its open tooltip’s description', async () => {
-    render(<MetaChip icon={Clock} label="1 hr" description="Quill checks in every hour." />);
-    const chip = screen.getByText('Quill checks in every hour.', { selector: '.ax-sr-only' }).parentElement!;
-    act(() => chip.focus());
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Quill checks in every hour.');
-    expect(chip).not.toHaveAttribute('aria-describedby');
-    expect(chip).toHaveAccessibleDescription('');
   });
 });
 

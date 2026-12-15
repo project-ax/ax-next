@@ -82,9 +82,10 @@
  * person audits it. Each box is named by its step's text and described by
  * "added by {agent}" (hidden text; on screen it's the step's tooltip since
  * the minimal redesign, 2026-10-29), and each options button points at the text it opens
- * (`aria-describedby`), so fifty of them still say which is which.
+ * (`aria-describedby`), so fifty of them still say which is which. Each
+ * step's row is the `TaskStepItem` composite, in the package `List`.
  */
-import { useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ListChecks, MoreHorizontal, Plus, Square, SquareCheck } from 'lucide-react';
 import {
   ROUTINE_STEP_TEXT_MAX_CHARS,
@@ -96,9 +97,11 @@ import {
   Button,
   Card,
   Checkbox,
+  CustomSection,
   Form,
   IconButton,
   Inline,
+  List,
   Menu,
   MenuGroup,
   MenuItem,
@@ -107,13 +110,12 @@ import {
   Stack,
   Text,
   TextField,
-  Tooltip,
 } from '@project-ax/ui';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, isSessionEnded, logRequestFailure } from '@/lib/http';
 import { registerNoticeTone, type AlertRegister } from '@/lib/read-register';
-import { cn } from '@/lib/utils';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { TaskStep, TaskStepsResponse } from '@/lib/workspace-types';
+import { TaskStepItem } from '@/composites/TaskStepItem';
 
 /** What a step the server couldn't read says instead of its text. */
 export const STEP_CANT_SHOW = 'We can’t show this step’s text.';
@@ -124,8 +126,6 @@ const AS_WRITTEN = 'We couldn’t save that step as written. Change it and try a
 const SKIPPED = 'That step was changed or removed meanwhile, so we’ve loaded the latest.';
 const DUPLICATE = 'That step is already on the list.';
 const ALREADY_LISTED = 'That step is already on the list, so we’ve loaded the latest.';
-/** A step's text is a tab stop while it carries an "added by" tooltip, so the ring shows where focus is. */
-const AGENT_TEXT = 'rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 const AT_CAP = `A task can have up to ${ROUTINE_STEPS_MAX} steps.`;
 /** A skipped add at the cap: the list filled meanwhile. The open add editor's note already states the cap. */
@@ -489,9 +489,12 @@ export function TaskSteps({
         // Seen as "1/2"; heard as the whole count.
         <>
           <ListChecks aria-hidden="true" width={14} height={14} />{' '}
-          <span aria-hidden="true">{steps.length === 0 ? 'Steps' : `${done}/${steps.length}`}</span>
-          <Text inline visuallyHidden>
-            {steps.length === 0 ? 'Steps' : `Steps · ${done} of ${steps.length} done`}
+          <Text
+            inline
+            role="body-strong"
+            spoken={steps.length === 0 ? 'Steps' : `Steps · ${done} of ${steps.length} done`}
+          >
+            {steps.length === 0 ? 'Steps' : `${done}/${steps.length}`}
           </Text>
         </>
       }
@@ -517,7 +520,7 @@ export function TaskSteps({
               {readOnly ? 'No steps.' : `No steps yet. Add one, or ${agentName} drafts them at its next check-in.`}
             </Text>
           ) : (
-            <ul className="flex flex-col gap-1">
+            <List label="Steps">
               {steps.map((step, index) => {
                 if (readOnly) return <DoneStep key={step.id} step={step} agentName={agentName} />;
                 const editing = editor?.kind === 'edit' && editor.id === step.id ? editor : null;
@@ -557,7 +560,7 @@ export function TaskSteps({
                   </StepRow>
                 );
               })}
-            </ul>
+            </List>
           )}
           {listFailure !== null && (
             <Notice tone={registerNoticeTone(listFailure.register)}>{listFailure.line}</Notice>
@@ -588,9 +591,9 @@ export function TaskSteps({
             Mounted with the section, not with its sentence: a region created and
             filled together is the announcement screen readers drop (TASK-651).
           */}
-          <p role="status" className="text-[12px] text-muted-foreground empty:-mt-2">
-            {notSaved ? NOT_SAVED_DONE : (skipped ?? '')}
-          </p>
+          <Text role="caption" live="polite">
+            {notSaved ? NOT_SAVED_DONE : skipped}
+          </Text>
           {footer}
         </Stack>
       </Card>
@@ -605,37 +608,17 @@ export function TaskSteps({
 function DoneStep({ step, agentName }: { step: TaskStep; agentName: string }) {
   const Box = step.done ? SquareCheck : Square;
   return (
-    <li className="flex min-w-0 items-start gap-2 text-[14px] leading-relaxed">
-      <Box aria-hidden="true" className="mt-2 size-4 shrink-0 text-muted-foreground" />
-      <span className="flex min-w-0 flex-1 flex-col py-1.5">
-        <AddedBy by={step.byAgent ? agentName : null}>
-          <span
-            tabIndex={step.byAgent ? 0 : undefined}
-            className={cn(AGENT_TEXT, 'break-words', step.text === null && 'text-muted-foreground')}
-          >
-            <Text inline visuallyHidden>{step.done ? 'Done: ' : 'Not done: '}</Text>
-            {step.text ?? STEP_CANT_SHOW}
-          </span>
-        </AddedBy>
+    <CustomSection reason="No package row holds a step's box, words that are a Tab stop for their tooltip, an editor and options, and dims while a change to it is out.">
+      <TaskStepItem
+        box={<Box aria-hidden="true" size={16} />}
+        text={step.text ?? STEP_CANT_SHOW}
+        missing={step.text === null}
+        spokenBefore={step.done ? 'Done: ' : 'Not done: '}
+        addedBy={step.byAgent ? agentName : null}
+      >
         {step.byAgent && <Text inline visuallyHidden>{`added by ${agentName}`}</Text>}
-      </span>
-    </li>
-  );
-}
-
-/**
- * Who added a step, said on hover over its text (the minimal redesign,
- * 2026-10-29). The same words stay in hidden text beside it, which is what a
- * screen reader hears (the box's description), so this tooltip is only a
- * picture of them. Nothing when the person added it.
- */
-function AddedBy({ by, children }: { by: string | null; children: ReactElement }) {
-  if (by === null) return <>{children}</>;
-  return (
-    // The words are already said in hidden text (the box's description), so the open tooltip adds none.
-    <Tooltip label={`added by ${by}`} side="bottom" repeatsName>
-      {children}
-    </Tooltip>
+      </TaskStepItem>
+    </CustomSection>
   );
 }
 
@@ -675,47 +658,46 @@ function StepRow({
   // one is out, and `checked` is controlled, so it doesn't flip), rather than going `disabled`.
   const boxSent = sent === 'tick' || sent === 'untick';
   return (
-    <li
-      aria-busy={sent !== null || undefined}
-      className={cn('flex min-w-0 items-start gap-2 text-[14px] leading-relaxed', sent !== null && 'opacity-60')}
-    >
-      {/* Named by the step's text, hidden: the row shows that text beside it (or its editor). */}
-      <Checkbox
-        ref={boxRef}
-        label={step.text ?? STEP_CANT_SHOW}
-        hideLabel
-        checked={step.done}
-        disabled={busy && !boxSent}
-        busy={boxSent}
-        aria-describedby={step.byAgent ? byId : undefined}
-        onChange={onTick}
-      />
-      <div className="flex min-w-0 flex-1 flex-col py-1.5">
-        {/* While the step is reworded its editor takes the text's place. The text stays, unseen, for a screen
-            reader reading the row; the box is named by its own hidden label, not by this text. */}
-        <AddedBy by={step.byAgent && !editing ? agentName : null}>
-          <span
-            id={textId}
-            tabIndex={step.byAgent && !editing ? 0 : undefined}
-            className={cn(AGENT_TEXT, 'break-words', step.text === null && 'text-muted-foreground', editing && 'sr-only')}
-          >
-            {step.text ?? STEP_CANT_SHOW}
-          </span>
-        </AddedBy>
+    <CustomSection reason="No package row holds a step's box, words that are a Tab stop for their tooltip, an editor and options, and dims while a change to it is out.">
+      <TaskStepItem
+        // Named by the step's text, hidden: the row shows that text beside it (or its editor).
+        box={
+          <Checkbox
+            ref={boxRef}
+            label={step.text ?? STEP_CANT_SHOW}
+            hideLabel
+            checked={step.done}
+            disabled={busy && !boxSent}
+            busy={boxSent}
+            aria-describedby={step.byAgent ? byId : undefined}
+            onChange={onTick}
+          />
+        }
+        text={step.text ?? STEP_CANT_SHOW}
+        missing={step.text === null}
+        textId={textId}
+        // Who added it is a tooltip on the words; while the editor takes their place, the words stay for a screen
+        // reader reading the row (the box is named by its own hidden label, not by them).
+        addedBy={step.byAgent && !editing ? agentName : null}
+        wordsHidden={editing}
+        busy={sent !== null}
+        options={
+          !editing && (
+            <StepOptions
+              textId={textId}
+              busy={busy}
+              sent={sent === 'remove'}
+              buttonRef={optionsRef}
+              onEdit={onEdit}
+              onDelete={onDelete}
+            />
+          )
+        }
+      >
         {step.byAgent && <Text inline visuallyHidden id={byId}>{`added by ${agentName}`}</Text>}
         {children}
-      </div>
-      {!editing && (
-        <StepOptions
-          textId={textId}
-          busy={busy}
-          sent={sent === 'remove'}
-          buttonRef={optionsRef}
-          onEdit={onEdit}
-          onDelete={onDelete}
-        />
-      )}
-    </li>
+      </TaskStepItem>
+    </CustomSection>
   );
 }
 

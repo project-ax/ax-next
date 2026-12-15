@@ -33,12 +33,11 @@
  * hand focus back to the button, which is still there.
  */
 import { useRef, useState } from 'react';
-import { Button, ConfirmAction, Inline, InsetBlock, Text, type DialogFailure } from '@project-ax/ui';
+import { Button, ConfirmAction, Inline, InsetBlock, Stack, Text, type DialogFailure } from '@project-ax/ui';
 import { afterDialogCloses } from '@/lib/focus-after-removal';
-import { RESOLUTION_FOCUS_RING, takeResolutionFocus } from '@/lib/consent-focus';
+import { takeResolutionFocus } from '@/lib/consent-focus';
 import { HTTP_SESSION_ENDED, logRequestFailure } from '@/lib/http';
 import { toReadOutcome, type ReadOutcome } from '@/lib/read-register';
-import { cn } from '@/lib/utils';
 import { workspaceApi } from '@/lib/workspace-api';
 
 /**
@@ -77,7 +76,7 @@ export function TaskNotes({
 }) {
   const [confirming, setConfirming] = useState(false);
   const [cleared, setCleared] = useState<Cleared>(null);
-  const outcome = useRef<HTMLParagraphElement>(null);
+  const outcome = useRef<HTMLElement>(null);
 
   // Adjusted while rendering (React's "storing information from previous
   // renders"), so the line is never painted beside newer notes, even once.
@@ -105,19 +104,19 @@ export function TaskNotes({
   }
 
   return (
-    <div className="flex flex-col gap-2 text-[13px] leading-relaxed">
+    <Stack gap="sm">
       {cleared !== null && (
-        <p ref={outcome} tabIndex={-1} className={cn('self-start rounded-sm', RESOLUTION_FOCUS_RING)}>
+        <Text landing ref={outcome}>
           Notes cleared.
-        </p>
+        </Text>
       )}
       {notes === null ? (
-        <p className="text-muted-foreground">None. It keeps notes here between check-ins.</p>
+        <Text role="meta">None. It keeps notes here between check-ins.</Text>
       ) : (
         <>
           <Text role="meta">{`${agentName} keeps these for its next check-in.`}</Text>
           <InsetBlock>
-            <p className="m-0 whitespace-pre-wrap break-words">{notes}</p>
+            <Text wrap="lines">{notes}</Text>
           </InsetBlock>
           <Inline>
             <Button intent="secondary" size="sm" onClick={() => setConfirming(true)}>
@@ -135,6 +134,6 @@ export function TaskNotes({
         errorMessage={(e) => CLEAR_FAILED[toReadOutcome(e)]}
         onConfirm={clear}
       />
-    </div>
+    </Stack>
   );
 }

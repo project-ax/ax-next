@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { routineApi, type Routine } from '@/lib/routines';
-import { AsyncState, Button, Inline, Stack, Text } from '@project-ax/ui';
+import { AsyncState, Button, Fieldset, Inline, Stack, Text } from '@project-ax/ui';
 import { CredentialSlotRow } from '@/components/credentials/CredentialSlotRow';
 import { TaskAppConnection } from './TaskAppConnection';
 import { WebhookAddressFields } from '@/components/routines/WebhookAddressFields';
@@ -33,12 +33,11 @@ function AppSetup({ agentId, routineId, onEdit }: Parameters<typeof TaskAppUpdat
     }).catch(() => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [agentId, routineId, generation]);
-  return <div role="group" aria-label="App update setup" className="flex min-w-0 flex-col gap-3 text-[13px]">
-    <p className="text-muted-foreground">{row?.kind === 'repeat' ? 'Each accepted update queues one run.' : `Batch updates into a check-in within ${row?.webhook?.respondWithin ?? '5m'}, during active hours.`}</p>
-    <div>
-      {failed ? <AsyncState status="error" skeleton="block" loadingLabel="Loading app setup"
+  return <Fieldset legend="App update setup" hideLegend>
+    <Text role="meta">{row?.kind === 'repeat' ? 'Each accepted update queues one run.' : `Batch updates into a check-in within ${row?.webhook?.respondWithin ?? '5m'}, during active hours.`}</Text>
+    {failed ? <AsyncState status="error" skeleton="block" loadingLabel="Loading app setup"
         error={{ message: 'We couldn’t load app setup. Your access or the task may have changed.', onRetry: () => setGeneration(value => value + 1) }} /> : row?.webhook ? <Stack>
-        <p className="text-sm">Paste this address into the other app’s webhook settings.</p>
+        <Text>Paste this address into the other app’s webhook settings.</Text>
         <WebhookAddressFields agentId={agentId} routineId={routineId} path={row.webhook.path} saved disabled={busy} onPendingChange={setBusy} />
         {row.permissions.manageSecret ? <>
           <CredentialSlotRow
@@ -49,7 +48,6 @@ function AppSetup({ agentId, routineId, onEdit }: Parameters<typeof TaskAppUpdat
         {!busy && <TaskAppConnection key={connectionGeneration} agentId={agentId} routineId={routineId} />}
         <Text role="meta">The address and signing secret stay private. The agent receives only the app’s updates.</Text>
       </Stack> : <AsyncState status="loading" skeleton="block" loadingLabel="Loading app setup" />}
-    </div>
     <Inline><Button type="button" intent="secondary" size="sm" disabled={row === null || busy} onClick={onEdit}>Edit app setup</Button></Inline>
-  </div>;
+  </Fieldset>;
 }

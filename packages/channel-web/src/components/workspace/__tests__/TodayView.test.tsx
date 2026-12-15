@@ -522,6 +522,17 @@ describe('the queue is one list (one divider method)', () => {
     expect(within(rows[2]!).getByRole('button', { name: 'Send the reply to Dana?' })).toBeInTheDocument();
   });
 
+  it('a task block is a row of the queue holding a group named by its level-2 heading, which says the name and the state', () => {
+    renderToday({ tasks: [needsYouTask()] });
+    const queue = screen.getByRole('list', { name: 'Waiting on you' });
+    const rows = within(queue).getAllByRole('listitem').filter((li) => li.closest('ul') === queue);
+    expect(rows).toHaveLength(1);
+    const block = within(rows[0]!).getByRole('group', { name: new RegExp(TASK_NAME) });
+    const heading = within(block).getByRole('heading', { level: 2 });
+    expect(block).toHaveAttribute('aria-labelledby', heading.id);
+    expect(heading).toHaveAccessibleName(new RegExp(`^${TASK_NAME}\\s*, needs you`));
+  });
+
   it('draws a task’s approvals as a named list inside its block, and none when it has none', () => {
     renderToday({
       tasks: [needsYouTask()],

@@ -14,6 +14,10 @@ interface IconButtonCommonProps {
   disabled?: boolean;
   /** Why it's disabled. Read only while `disabled`. */
   disabledReason?: string | undefined;
+  /** Read as the button's description and nowhere else: a `hidden` node, as `disabledReason`'s, so reading the page
+   *  line by line doesn't say it again. Our words, or a name the page already shows. aria-describedby order: the
+   *  caller's ids, then this, then the disabled reason. */
+  description?: string | undefined;
   tooltipSide?: 'top' | 'right' | 'bottom' | 'left';
   'aria-describedby'?: string | undefined;
   'aria-expanded'?: boolean | undefined;
@@ -51,13 +55,15 @@ export function IconButton({
   size = 'md',
   disabled,
   disabledReason,
+  description,
   tooltipSide,
   'aria-describedby': describedBy,
   ...rest
 }: IconButtonProps) {
   const reasonId = useId();
+  const descriptionId = useId();
   const reason = disabled && disabledReason ? disabledReason : undefined;
-  const describedByIds = [describedBy, reason ? reasonId : undefined].filter(Boolean).join(' ') || undefined;
+  const describedByIds = [describedBy, description ? descriptionId : undefined, reason ? reasonId : undefined].filter(Boolean).join(' ') || undefined;
   return (
     <>
       <TooltipWithReason label={label} repeatsName reason={reason} {...(tooltipSide ? { side: tooltipSide } : {})}>
@@ -75,6 +81,11 @@ export function IconButton({
       </TooltipWithReason>
       {/* hidden, not visually hidden: aria-describedby still reads a hidden node, and a screen reader reading the page
           line by line doesn't hear the reason again after every blocked button. The tooltip shows it on screen. */}
+      {description ? (
+        <span id={descriptionId} hidden>
+          {description}
+        </span>
+      ) : null}
       {reason ? (
         <span id={reasonId} hidden>
           {reason}

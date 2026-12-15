@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import type { MouseEvent } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { StatusBadge, StatusMark, Timeline, TimelineEntry } from '../index.js';
+import { StatusBadge, StatusMark, Timeline, TimelineEntry, TimelineFold } from '../index.js';
 
 afterEach(cleanup);
 
@@ -149,5 +149,43 @@ describe('Timeline', () => {
     expect(html).toContain('<time');
     expect(html).not.toContain('style=');
     expect(html).not.toMatch(/ax-border-b|ax-divide|<hr/);
+  });
+});
+
+describe('TimelineFold', () => {
+  const ui = () => (
+    <Timeline label="Check-ins">
+      <TimelineEntry mark={<StatusMark tone="success" label="On track" />} time={FIVE_MIN} now={NOW}>
+        First.
+      </TimelineEntry>
+      <TimelineFold summary="2 earlier check-ins, all on track" label="Earlier check-ins">
+        <TimelineEntry mark={<StatusMark tone="success" label="On track" />} time={FIVE_MIN} now={NOW}>
+          Older one.
+        </TimelineEntry>
+        <TimelineEntry mark={<StatusMark tone="success" label="On track" />} time={FIVE_MIN} now={NOW}>
+          Older two.
+        </TimelineEntry>
+      </TimelineFold>
+    </Timeline>
+  );
+
+  it("is one listitem of the outer list; closed, its summary button has aria-expanded=false and the inner list isn't shown", () => {
+    render(ui());
+    const outer = screen.getByRole('list', { name: 'Check-ins' });
+    expect(within(outer).getAllByRole('listitem', { hidden: false }).length).toBeGreaterThanOrEqual(2);
+    const b = screen.getByRole('button', { name: '2 earlier check-ins, all on track' });
+    expect(b.getAttribute('aria-expanded')).toBe('false');
+    expect(b.closest('li')?.parentElement).toBe(outer);
+    expect(screen.queryByRole('list', { name: 'Earlier check-ins' })).toBeNull();
+    expect(screen.queryByText('Older one.')).toBeNull();
+  });
+
+  it('opened, the inner list is named by label and holds the entries', () => {
+    render(ui());
+    fireEvent.click(screen.getByRole('button', { name: '2 earlier check-ins, all on track' }));
+    const inner = screen.getByRole('list', { name: 'Earlier check-ins' });
+    expect(within(inner).getByText('Older one.')).toBeTruthy();
+    expect(within(inner).getByText('Older two.')).toBeTruthy();
+    expect(within(inner).getAllByRole('listitem')).toHaveLength(2);
   });
 });

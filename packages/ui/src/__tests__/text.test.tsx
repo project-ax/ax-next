@@ -309,3 +309,86 @@ describe('Text working in ui.css', () => {
     ]);
   });
 });
+
+describe('Text spoken and live', () => {
+  it('spoken names a button; the shown words sit in an aria-hidden span', () => {
+    render(
+      <button type="button">
+        <Text inline spoken="Change finish date">Nov 14</Text>
+      </button>,
+    );
+    expect(screen.getByRole('button', { name: 'Change finish date' })).toBeTruthy();
+    const shown = screen.getByText('Nov 14');
+    expect(shown.tagName).toBe('SPAN');
+    expect(shown.getAttribute('aria-hidden')).toBe('true');
+  });
+  it('spoken="" hides the shown words and adds no ax-sr-only span', () => {
+    const { container } = render(<Text spoken="">2 hr ago</Text>);
+    expect(screen.getByText('2 hr ago').getAttribute('aria-hidden')).toBe('true');
+    expect(container.querySelector('.ax-sr-only')).toBeNull();
+  });
+  it('spoken with working: the band span is inside the aria-hidden span', () => {
+    render(<Text working spoken="Thinking">...</Text>);
+    const band = screen.getByText('...');
+    expect(band.className).toContain('ax-animate-working');
+    expect(band.parentElement!.getAttribute('aria-hidden')).toBe('true');
+  });
+  it('spoken with visuallyHidden: one element, class exactly ax-sr-only, no aria-hidden span', () => {
+    const { container } = render(<Text visuallyHidden spoken="said" live="polite" landing working>shown</Text>);
+    const el = container.firstElementChild!;
+    expect(container.children).toHaveLength(1);
+    expect(el.className).toBe('ax-sr-only');
+    expect(el.textContent).toBe('shown');
+    expect(el.children).toHaveLength(0);
+    expect(el.getAttribute('role')).toBeNull();
+    expect(el.getAttribute('tabindex')).toBeNull();
+  });
+  it('spoken with role="code": the code element keeps translate="no" and holds both spans', () => {
+    const { container } = render(<Text role="code" spoken="said">1/2</Text>);
+    const el = container.firstElementChild!;
+    expect(el.tagName).toBe('CODE');
+    expect(el.getAttribute('translate')).toBe('no');
+    expect(el.children).toHaveLength(2);
+    expect(el.children[0]!.getAttribute('aria-hidden')).toBe('true');
+    expect(el.children[1]!.className).toBe('ax-sr-only');
+    expect(el.children[1]!.textContent).toBe('said');
+  });
+  it('spoken with landing and ref: the outer element is the landing and the ref', () => {
+    const ref = createRef<HTMLElement>();
+    const { container } = render(<Text ref={ref} landing id="x" truncate wrap="words" spoken="said">shown</Text>);
+    const el = container.firstElementChild!;
+    expect(ref.current).toBe(el);
+    expect(el.getAttribute('tabindex')).toBe('-1');
+    expect(el.id).toBe('x');
+    expect(el.className).toContain('ax-truncate');
+    expect(el.className).toContain('ax-break-words');
+  });
+  it('live="polite": role=status, no aria-live, empty:ax-sr-only', () => {
+    const { container } = render(<Text live="polite">hi</Text>);
+    const el = container.firstElementChild!;
+    expect(el.getAttribute('role')).toBe('status');
+    expect(el.getAttribute('aria-live')).toBeNull();
+    expect(el.className.split(' ')).toContain('empty:ax-sr-only');
+  });
+  it('live="off": role=status and aria-live=off', () => {
+    const el = render(<Text live="off">hi</Text>).container.firstElementChild!;
+    expect(el.getAttribute('role')).toBe('status');
+    expect(el.getAttribute('aria-live')).toBe('off');
+  });
+  it('live with visuallyHidden: no role', () => {
+    const el = render(<Text live="polite" visuallyHidden>hi</Text>).container.firstElementChild!;
+    expect(el.getAttribute('role')).toBeNull();
+    expect(el.getAttribute('aria-live')).toBeNull();
+  });
+  it('ui.css holds the empty:ax-sr-only variant', () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../ui.css'), 'utf8');
+    expect(css).toContain('.empty\\:ax-sr-only:empty');
+  });
+  it('untrusted words stay text', () => {
+    const { container } = render(<Text spoken="<img src=x onerror=alert(1)>">{'<b>x</b>'}</Text>);
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('b')).toBeNull();
+    expect(container.textContent).toContain('<b>x</b>');
+    expect(container.textContent).toContain('<img src=x onerror=alert(1)>');
+  });
+});

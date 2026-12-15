@@ -46,7 +46,7 @@
  * recorded, and a link from any of them would open the gone state
  * (`sharedConversationIds`).
  */
-import { Disclosure, Section, Stack, StatusMark, StatusBadge, Text, Timeline, TimelineEntry } from '@project-ax/ui';
+import { Disclosure, Section, Stack, StatusMark, StatusBadge, Text, Timeline, TimelineEntry, TimelineFold } from '@project-ax/ui';
 import { momentWords } from '@/lib/moment-words';
 import { routeLinkProps } from '@/lib/route-link';
 import { readingText } from '@/lib/task-reading';
@@ -158,24 +158,18 @@ function Entries({
           return <ReplyEntry key={`reply:${item.reply.sentAt}:${i}`} reply={item.reply} now={now} />;
         }
         return (
-          <li key={`fold:${item.updates[0]?.firedAt}:${i}`}>
-            <Fold updates={item.updates} now={now} links={links} />
-          </li>
+          <TimelineFold
+            key={`fold:${item.updates[0]?.firedAt}:${i}`}
+            summary={`${item.updates.length} earlier check-ins, all on track`}
+            label="Earlier check-ins"
+          >
+            {item.updates.map((update, j) => (
+              <UpdateEntry key={`${update.firedAt}:${j}`} update={update} now={now} links={links} />
+            ))}
+          </TimelineFold>
         );
       })}
     </Timeline>
-  );
-}
-
-function Fold({ updates, now, links }: { updates: TaskUpdate[]; now: Date; links: EntryLinks }) {
-  return (
-    <Disclosure summary={`${updates.length} earlier check-ins, all on track`}>
-      <Timeline label="Earlier check-ins">
-        {updates.map((update, i) => (
-          <UpdateEntry key={`${update.firedAt}:${i}`} update={update} now={now} links={links} />
-        ))}
-      </Timeline>
-    </Disclosure>
   );
 }
 

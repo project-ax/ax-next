@@ -192,8 +192,8 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 | Component | Notes |
 |---|---|
 | `Button` | `intent: primary \| secondary \| quiet`, `size: sm \| md`, `busy`. Drops today's `navigation`, `settings-nav`, `settings-row`, `send` variants (those were layout jobs). `tone="danger"` only on a quiet or secondary button that starts a removal (S8-4); the removal still asks through `ConfirmAction`, whose confirm is the one solid danger button. |
-| `IconButton` | `label` required; tooltip built in (merges `IconTooltip` and `Tip`). |
-| `Text`, `Heading` | `role` from the text-role tokens. `Heading` level is derived from context (`PageHeader` = h1, `Section` = h2…), not chosen per call site. `visuallyHidden` keeps the words for screen readers only (a region's heading, what an icon means): same tag, level and `id`, and `ax-sr-only` as the only class. |
+| `IconButton` | `label` required; tooltip built in (merges `IconTooltip` and `Tip`). `description` is a hidden description (as `disabledReason`). |
+| `Text`, `Heading` | `role` from the text-role tokens. `Heading` level is derived from context (`PageHeader` = h1, `Section` = h2…), not chosen per call site. `visuallyHidden` keeps the words for screen readers only (a region's heading, what an icon means): same tag, level and `id`, and `ax-sr-only` as the only class. `spoken` says a sentence in place of a shown short form; `live` makes a visible status line (`'off'` silences it), which takes no room while empty; `landing` is a focus target. |
 | `TextField`, `TextArea`, `Select`, `Combobox`, `Checkbox`, `Switch`, `RadioGroup` | Field wrapper built in: label, description, error. Replaces bare `Label`+`Input`, hand-rolled `FieldHint`, ad hoc error text. |
 | `StatusBadge` | `tone: neutral \| info \| success \| warning \| danger`, optional `dot`, `size`. One emphasis ladder: success is never louder than warning. Replaces SourceBadge, TaskStatusPill, StatusChip, StatusDot, StateDot pills, dead AgentStateLabel. |
 | `StatusMark` | The bare dot/diamond. `waiting` is always the diamond (today: diamond, circle, pill). |
@@ -211,7 +211,7 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 | `List` + `ListRow` | `leading`, `title`, `meta`, `trailing`, `description`, `onOpen`, `menu`, `expandable`, `density`. List owns dividers. Replaces ~20 row implementations (DecisionRow header, TaskItem, LinkRow, ApprovalRow, ToolRow, SettingsRow, SettingsDetailRow, SkillRow, Sites rows, AuthProviders li, AgentToggleRow, RoleCard, AwaitingReview…) and three divider methods. |
 | `KeyValueList` | StorageTab/SlackTab `dl`s, DetailItem. |
 | `DataTable` | `columns`, `rows`, `loading`, `error`, `empty` required. FactsMemory, UsagePrices, SlackBots, Storage and DefaultRoutines tables. |
-| `Timeline` + `TimelineEntry` | UpdateEntry, RunRow, ReplyEntry (near byte-identical today). |
+| `Timeline` + `TimelineEntry` | UpdateEntry, RunRow, ReplyEntry (near byte-identical today). `TimelineFold` folds a run of entries into one item. |
 | `AsyncState` | `status`, `skeleton: rows \| lines \| block`, `empty`, `error {onRetry}`. Replaces PaneStatus, ReadFailure, ReadError×2, LoadingRows/Loading×2, Note×2, SectionNote, three identical LoadFailures, ~15 loose "Loading…" `<p>`s. |
 | `EmptyState` | one look (today four), can reuse the page's primary action. |
 | `Notice` | `tone: info \| warning \| danger \| success`, `title?`, `action?`, `onDismiss?`. Replaces Alert-with-overrides (90 uses, no warning tone today), tinted Card banners, RunWarning, RequestLeftOutNotice, SigningSecretHelp. |
