@@ -22,8 +22,7 @@
  * useful and harmless.
  */
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { Button } from './ui/button';
-import { Card, Inline, Stack, Text } from '@project-ax/ui';
+import { Button, Card, Inline, Stack, Text } from '@project-ax/ui';
 
 interface ErrorBoundaryProps {
   /** Which surface this boundary guards — shown in the console log line. */
@@ -100,8 +99,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               safe — give it another try, or reload the page for a fresh start.
             </Text>
             <Inline>
-              <Button onClick={this.handleRetry}>Try again</Button>
-              <Button variant="outline" onClick={this.handleReload}>
+              <Button intent="primary" onClick={this.handleRetry}>Try again</Button>
+              <Button onClick={this.handleReload}>
                 Reload page
               </Button>
             </Inline>
