@@ -1,4 +1,4 @@
-import { useContext, useId, useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
+import { useContext, useId, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from 'react';
 import { BottomInsetContext } from '../internal/page.js';
 import { Inline } from '../layout/Inline.js';
 import { Button } from './Button.js';
@@ -17,6 +17,9 @@ export interface SaveBarProps {
   disabled?: boolean | undefined;
   /** A line of text after "Unsaved changes"; Save is described by it. */
   warning?: string | undefined;
+  /** Where focus goes when the bar goes away holding it and the control the person came from is gone (Discard put
+   *  back a list without the row they were on). Read at that moment; a missing or disabled target leaves focus alone. */
+  fallbackFocus?: RefObject<HTMLElement | null> | undefined;
 }
 
 // Stuck to the bottom of the page frame's scroller, over the body, with a top rule (the compact header's border, on the
@@ -41,7 +44,7 @@ const outside = (root: HTMLElement | null, el: Element) => {
  * clear of it. When it goes away with focus in it (a save that landed, Discard, or a confirm opened from Save), focus
  * returns to the control the person came from; if they moved elsewhere first, or focus never entered it, nothing moves.
  */
-export function SaveBar({ dirty, onDiscard, onSave, busy = false, disabled = false, warning }: SaveBarProps) {
+export function SaveBar({ dirty, onDiscard, onSave, busy = false, disabled = false, warning, fallbackFocus }: SaveBarProps) {
   const warningId = useId();
   const insets = useContext(BottomInsetContext);
   const [key] = useState(() => ({}));
@@ -49,6 +52,9 @@ export function SaveBar({ dirty, onDiscard, onSave, busy = false, disabled = fal
   // Where focus came into the bar from, and whether the bar still holds it. They outlive a hide.
   const returnTo = useRef<HTMLElement | null>(null);
   const claim = useRef(false);
+  // The latest fallback ref, read when the bar hides (the hide's cleanup closes over the first render's props otherwise).
+  const fallback = useRef(fallbackFocus);
+  fallback.current = fallbackFocus;
 
   // The bar's height is the frame's bottom inset while it shows.
   useLayoutEffect(() => {
@@ -71,7 +77,7 @@ export function SaveBar({ dirty, onDiscard, onSave, busy = false, disabled = fal
     return () => {
       if (!claim.current) return;
       claim.current = false;
-      setTimeout(() => setTimeout(() => restore(returnTo.current), 0), 0);
+      setTimeout(() => setTimeout(() => restore(returnTo.current, fallback.current), 0), 0);
     };
   }, [dirty]);
 
@@ -117,9 +123,16 @@ export function SaveBar({ dirty, onDiscard, onSave, busy = false, disabled = fal
   );
 }
 
-// Only when focus was dropped (to <body>, or on a removed node), and only to a control that is still there and usable.
-function restore(to: HTMLElement | null) {
+// Only when focus was dropped (to <body>, or on a removed node), and only to a control that is still there and usable:
+// the one they came from, else the caller's fallback.
+function restore(to: HTMLElement | null, fallback: RefObject<HTMLElement | null> | undefined) {
   const active = document.activeElement;
   const lost = !active || active === document.body || !active.isConnected;
-  if (lost && to?.isConnected && !to.matches(':disabled')) to.focus();
+  if (!lost) return;
+  const usable = (el: HTMLElement | null | undefined): el is HTMLElement => !!el?.isConnected && !el.matches(':disabled');
+  if (usable(to)) to.focus();
+  else {
+    const next = fallback?.current;
+    if (usable(next)) next.focus();
+  }
 }

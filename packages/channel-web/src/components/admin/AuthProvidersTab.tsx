@@ -8,7 +8,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
-import { AsyncState, Button as AxButton, ConfirmAction, IconButton, List, ListPage, ListRow, Menu, MenuItem, Notice, Switch } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, ConfirmAction, IconButton, List, ListPage, ListRow, Menu, MenuItem, Notice, Switch, Text } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   listAuthProviders,
@@ -220,7 +220,9 @@ export function AuthProvidersTab() {
               key={p.kind}
               title={labelFor(p.kind)}
               {...(wired ? {} : { meta: <span id={hintId}>No longer supported, so it does nothing. You can remove it.</span> })}
-              description={`Client ID: ${p.clientId}`}
+              // Under the row, not its description: a description is clamped to two lines, and a Client ID is one
+              // long run an admin must be able to read whole, on a phone too (S6-walk). It wraps anywhere instead.
+              below={<Text role="meta" wrap="words">{`Client ID: ${p.clientId}`}</Text>}
               trailing={<>
                 {/* (D5) Was a hand-rolled switch — two divs and a translate. The
                     primitive is installed and brings its own keyboard handling.

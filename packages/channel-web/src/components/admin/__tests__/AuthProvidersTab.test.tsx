@@ -149,6 +149,12 @@ describe('AuthProvidersTab — sign-in methods list', () => {
     const [google, github] = within(list).getAllByRole('listitem');
     expect(within(google!).getByText('Client ID: client-123.apps.googleusercontent.com')).toBeInTheDocument();
     expect(within(github!).getByText('Client ID: gh-1')).toBeInTheDocument();
+    // The whole ID can be read on a phone (S6-walk): it wraps, and nothing clamps it to two lines as a row
+    // description is.
+    const id = within(google!).getByText('Client ID: client-123.apps.googleusercontent.com');
+    expect(id.closest('[data-part="description"]')).toBeNull();
+    expect(id.closest('[class*="line-clamp"]')).toBeNull();
+    expect(id.className).toMatch(/ax-break-words/);
     // The name is text, not a button that opens a sheet.
     expect(within(google!).getByText('Google').closest('button')).toBeNull();
     expect(within(list).queryByRole('button', { name: 'Google' })).toBeNull();

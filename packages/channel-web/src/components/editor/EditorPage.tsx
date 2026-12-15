@@ -99,6 +99,47 @@ export function useEditorExit(): { done(to?: string): void; cancel(): void } {
   return exitsFor(context.fallback, context.alive);
 }
 
+/**
+ * The last word on focus inside an editor page. An editor that re-reads itself (Discard after a save we couldn't
+ * confirm, a 409's "Reload and discard my changes", Try again on a load error) remounts its body, and the control
+ * that had focus goes with it. A dialog's focus scope used to catch that; a page has none, so focus fell to `<body>`
+ * (S6-walk). When the control last focused inside the page has left the document and nothing holds focus, the page's
+ * title takes it.
+ *
+ * It acts last and only on a real loss. It waits three ticks, past every two-tick restore in the app (SaveBar's,
+ * DialogShell's, `afterDialogCloses`), so a restore the editor makes itself wins. It forgets focus that moved outside
+ * the page (a dialog, the shell), so those surfaces' own restores are never second-guessed. A page that has gone
+ * focuses nothing. Returns the cleanup.
+ */
+function keepFocusOnThePage(title: HTMLElement | null): () => void {
+  // The page's column: its header (the title's) and its body, SaveBar included.
+  const page = title?.closest('header')?.parentElement ?? null;
+  if (title === null || page === null) return () => undefined;
+  let last: Element | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const onFocusIn = (event: FocusEvent) => {
+    last = event.target instanceof Element && page.contains(event.target) ? event.target : null;
+  };
+  const afterTicks = (n: number, fn: () => void) => {
+    timer = setTimeout(() => (n > 1 ? afterTicks(n - 1, fn) : fn()), 0);
+  };
+  const observer = new MutationObserver(() => {
+    if (last === null || last.isConnected || keyboardIsClaimed(document)) return;
+    last = null;
+    afterTicks(3, () => {
+      // No scroll: on a phone the header scrolls away, and a jump to the top reads as the page moving under them.
+      if (!keyboardIsClaimed(document) && title.isConnected) title.focus({ preventScroll: true });
+    });
+  });
+  document.addEventListener('focusin', onFocusIn);
+  observer.observe(page, { childList: true, subtree: true });
+  return () => {
+    document.removeEventListener('focusin', onFocusIn);
+    observer.disconnect();
+    clearTimeout(timer);
+  };
+}
+
 export function EditorPage({ title, description, fallback, children }: EditorPageProps) {
   const target = readReturnTo(knownAppPath) ?? fallback;
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -124,6 +165,7 @@ export function EditorPage({ title, description, fallback, children }: EditorPag
       pendingExitFocus = focusFirstWhenReady([destinationTitle]);
     };
   }, []);
+  useEffect(() => keepFocusOnThePage(titleRef.current), []);
   const onNavigate = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
       return;

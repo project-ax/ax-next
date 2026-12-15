@@ -1,8 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { useState } from 'react';
 import { render as renderComponent, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { RoutedAdminShell as AdminShell } from './routed-admin-shell';
 import { AdminShell as ControlledShell } from '../AdminShell';
 import type { AdminTabId } from '../AdminSidebar';
+import { LeaveGuardHost, leaveThen, useLeaveGuard } from '../../../lib/leave-guard';
+import type { SettingsRoute } from '../../../lib/settings-route';
 import { UserProvider } from '../../../lib/user-context';
 import type { AuthUser } from '../../../lib/auth';
 
@@ -469,6 +472,45 @@ it('moves Settings navigation into a closable sheet on narrow screens', async ()
     fireEvent.click(within(sheet).getByRole('button', { name: 'Models' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.getByRole('heading', { level: 1, name: 'Available models' })).toBeInTheDocument();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+/*
+  A TAB PICKED IN THE DRAWER WITH UNSAVED EDITS (S6-walk). The pick closes the drawer and asks "Discard unsaved
+  changes?". The tab that asked has gone with the drawer, so Cancel can't hand focus back to it: it lands on the
+  drawer's trigger, as the workspace drawer's does.
+*/
+it('on a phone, Cancel on the leave question after a drawer pick puts focus on "Open settings navigation", never <body>', async () => {
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+    matches: query === 'not all and (min-width: 768px)', media: query,
+    addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  })));
+  function Unsaved() {
+    useLeaveGuard(true);
+    return null;
+  }
+  function Guarded() {
+    const [route, setRoute] = useState<SettingsRoute>({ kind: 'settings', tab: 'teams' });
+    return (
+      <UserProvider value={fakeUser}>
+        <ControlledShell isAdmin onClose={vi.fn()} backLabel="chat" route={route} onNavigate={(next) => leaveThen(() => setRoute(next))} />
+        <Unsaved />
+        <LeaveGuardHost />
+      </UserProvider>
+    );
+  }
+  try {
+    render(<Guarded />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open settings navigation' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Settings navigation' });
+    const skills = within(sheet).getByRole('button', { name: 'Skills' });
+    skills.focus();
+    fireEvent.click(skills);
+    const question = await screen.findByRole('dialog', { name: 'Discard unsaved changes?' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings navigation' })).toBeNull());
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Discard unsaved changes?' })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open settings navigation' })));
   } finally { vi.unstubAllGlobals(); }
 });
 

@@ -14,6 +14,8 @@
  */
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { ConfirmAction } from '@project-ax/ui';
+import { afterDialogCloses } from './focus-after-removal';
+import { focusFirst, keyboardIsClaimed, NAV_TRIGGER_ATTR } from './focus-when-ready';
 
 const TITLE = 'Discard unsaved changes?';
 const DESCRIPTION = 'You have changes that haven’t been saved. If you leave now, they’re lost.';
@@ -115,6 +117,33 @@ export function useLeaveGuard(active: boolean): { release(): void } {
 
 const asking = () => pending !== null;
 
+/**
+ * After Cancel: the question hands focus back to what tried to leave, but a pick in a compact nav drawer closed the
+ * drawer, and the pick went with it (S6-walk). Then focus lands on the drawer's trigger, the control on screen that
+ * leads back to it, as the workspace does after a drawer pick. Only when focus was lost: a restore that landed stays.
+ */
+function afterCancel(): void {
+  afterDialogCloses(() => {
+    if (!keyboardIsClaimed(document)) focusFirst([shownNavTrigger]);
+  });
+}
+
+// The first trigger on screen. A page can keep another page mounted but hidden, each with its own trigger (AppShell's
+// close restore skips hidden ones the same way): focusing a hidden one would leave the person on <body> again.
+function shownNavTrigger(root: ParentNode): HTMLElement | null {
+  const triggers = root.querySelectorAll<HTMLElement>(`[${NAV_TRIGGER_ATTR}]`);
+  return [...triggers].find(isShown) ?? null;
+}
+
+// Neither it nor an ancestor is display:none. checkVisibility where the browser has it; otherwise (jsdom) by hand.
+function isShown(el: HTMLElement): boolean {
+  if (typeof el.checkVisibility === 'function') return el.checkVisibility();
+  for (let node: Element | null = el; node !== null; node = node.parentElement) {
+    if (getComputedStyle(node).display === 'none') return false;
+  }
+  return true;
+}
+
 /** The one question, mounted once in App beside the toasts. Cancel returns focus to what tried to leave. */
 export function LeaveGuardHost() {
   const open = useSyncExternalStore(subscribeLeaveGuard, asking, asking);
@@ -137,6 +166,7 @@ export function LeaveGuardHost() {
         if (next || pending === null) return;
         pending = null;
         changed();
+        afterCancel();
       }}
       title={TITLE}
       description={DESCRIPTION}

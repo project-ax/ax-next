@@ -436,6 +436,23 @@ describe('SkillAttachmentsSection save bar and focus', () => {
     expect(screen.queryByRole('button', { name: 'Attach skill' })).toBeNull();
   });
 
+  it('Discard that takes away the row focus came from puts focus on "Attach skill", never <body> (S6-walk)', async () => {
+    render(<SkillAttachmentsSection isAdmin agentId={AGENT_ID} initialAttachments={[]} />);
+    await attach('github-api');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Attach skill' })).toHaveFocus());
+    await attach('slack-notify');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Detach slack-notify' })).toHaveFocus());
+    fireEvent.click(screen.getByRole('button', { name: 'Detach github-api' }));
+    await settle();
+    expect(screen.getByRole('button', { name: 'Detach slack-notify' })).toHaveFocus();
+    // Tab from that row's Detach to the bar's Discard: the saved list has no rows, so the Detach goes too.
+    const discard = screen.getByRole('button', { name: 'Discard' });
+    act(() => discard.focus());
+    fireEvent.click(discard);
+    expect(screen.queryByRole('button', { name: 'Detach slack-notify' })).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Attach skill' })).toHaveFocus());
+  });
+
   it('Cancel in the picker puts focus back on "Attach skill"', async () => {
     render(<SkillAttachmentsSection isAdmin agentId={AGENT_ID} initialAttachments={[]} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Attach skill' }));

@@ -265,6 +265,87 @@ describe('EditorPage', () => {
   });
 });
 
+/** An editor body that re-reads itself (Discard after an unconfirmed save, a 409's "Reload and discard", Try again on a
+ *  load error): the whole body remounts, taking the focused control with it. */
+function Reloading({ restore }: { restore?: 'own' | undefined }) {
+  const [generation, setGeneration] = useState(0);
+  return (
+    <ReloadingBody
+      key={generation}
+      onReload={() => {
+        setGeneration((n) => n + 1);
+        // An editor that puts focus somewhere itself, after its own two-tick wait, and only when focus was lost: real
+        // restores (SaveBar's, DialogShell's, focusAfterRemoval) yield to focus someone else already placed. So this
+        // only lands if the page's own restore waits past it.
+        if (restore === 'own')
+          setTimeout(() => setTimeout(() => {
+            if (document.activeElement === document.body) document.getElementById('editor-name')?.focus();
+          }, 0), 0);
+      }}
+    />
+  );
+}
+
+function ReloadingBody({ onReload }: { onReload: () => void }) {
+  return (
+    <>
+      <button type="button" onClick={onReload}>
+        Try again
+      </button>
+      <button type="button" id="editor-name">
+        Name
+      </button>
+    </>
+  );
+}
+
+const ticks = (n: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, n)));
+
+describe('EditorPage: focus lost to a reload inside the page', () => {
+  beforeEach(() => window.history.replaceState(null, '', EDITOR));
+
+  it('a reload that takes the focused control puts focus on the title, never <body>', async () => {
+    render(
+      <EditorPage title="Edit task" fallback={TASKS}>
+        <Reloading />
+      </EditorPage>,
+    );
+    const tryAgain = screen.getByRole('button', { name: 'Try again' });
+    tryAgain.focus();
+    fireEvent.click(tryAgain);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Edit task' })));
+  });
+
+  it("an editor that restores focus itself keeps its own target", async () => {
+    render(
+      <EditorPage title="Edit task" fallback={TASKS}>
+        <Reloading restore="own" />
+      </EditorPage>,
+    );
+    const tryAgain = screen.getByRole('button', { name: 'Try again' });
+    tryAgain.focus();
+    fireEvent.click(tryAgain);
+    await ticks(30);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Name' }));
+  });
+
+  it('focus outside the page (a dialog, the shell) is not the page\'s to restore', async () => {
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    render(
+      <EditorPage title="Edit task" fallback={TASKS}>
+        <Reloading />
+      </EditorPage>,
+    );
+    outside.focus();
+    // Something in the page changes while focus is elsewhere, and the outside control then goes.
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    outside.remove();
+    await ticks(30);
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
 describe('backLabelFor', () => {
   it('names a workspace kind or a Settings tab', () => {
     expect(backLabelFor('/workspace')).toBe('Today');
