@@ -390,7 +390,7 @@ describe('navigating', () => {
     /*
       The switcher used to clamp the agent's name to the sidebar's width and
       carry the whole name in `title`. Since S8-1 it wraps the name instead
-      (the AgentSwitcherMenu composite), so all of it is on screen and nothing
+      (the SidebarMenu composite), so all of it is on screen and nothing
       needs a hover. jsdom has no CSS, so this asserts that the element holding
       the name has the whole name and is not the truncating kind.
     */

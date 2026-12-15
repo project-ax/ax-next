@@ -18,7 +18,8 @@ import { useUser } from '../lib/user-context';
 import { signOut } from '../lib/auth';
 import { useTheme, setTheme, type Theme } from '../lib/theme';
 import { Avatar, CustomSection, MenuItem, MenuRadioGroup, MenuSub, Text } from '@project-ax/ui';
-import { AccountMenu } from '@/composites/AccountMenu';
+import { SidebarMenu } from '@/composites/SidebarMenu';
+import { SETTINGS_OPENER_ATTR } from '../lib/settings-return-focus';
 
 interface ThemeOption {
   value: Theme;
@@ -44,10 +45,13 @@ export function UserMenu({
   if (!user) return null;
 
   return (
-    <CustomSection reason="The trigger shows who is signed in: an avatar and a person-written name that must wrap in the sidebar, or the avatar alone in the 56px rail, and it carries the Settings return-focus attribute. A package Button never wraps or takes data attributes, and IconButton takes only a glyph.">
-      <AccountMenu
+    <CustomSection reason="The package Menu has no avatar-led trigger that wraps: this one shows who is signed in (avatar, name, role), with a person-written name that must wrap in the sidebar, or the avatar alone in the 56px rail, and carries a return-focus data attribute.">
+      <SidebarMenu
         name={user.name}
-        role={user.role === 'admin' ? 'Admin' : 'Member'}
+        secondary={user.role === 'admin' ? 'Admin' : 'Member'}
+        label={collapsed ? `${user.name}, account menu` : undefined}
+        tooltip={{ label: `${user.name}, account menu`, repeatsName: collapsed }}
+        avatarTone="neutral"
         collapsed={collapsed}
         // TASK-443 — where focus comes back to when Settings closes.
         //
@@ -63,7 +67,7 @@ export function UserMenu({
         // (that was TASK-340's dead-control bug), and marking a menu whose
         // `onOpenAdminSettings` is undefined would hand focus to a control
         // that goes nowhere.
-        opensSettings={onOpenAdminSettings !== undefined}
+        openerAttr={onOpenAdminSettings !== undefined ? SETTINGS_OPENER_ATTR : undefined}
         header={
           <>
             <div className="flex items-center gap-2.5">
@@ -89,7 +93,7 @@ export function UserMenu({
           />
         </MenuSub>
         <MenuItem onSelect={() => signOut()}>Sign out</MenuItem>
-      </AccountMenu>
+      </SidebarMenu>
     </CustomSection>
   );
 }

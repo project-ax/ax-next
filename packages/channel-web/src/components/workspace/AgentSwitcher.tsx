@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { EllipsisVertical, Plus, Settings, Trash2 } from 'lucide-react';
 import { Button, ConfirmAction, CustomSection, IconButton, Menu, MenuGroup, MenuItem, StatusMark } from '@project-ax/ui';
-import { AgentSwitcherMenu } from '@/composites/AgentSwitcherMenu';
+import { SidebarMenu } from '@/composites/SidebarMenu';
 import { deleteAgent } from '@/lib/admin';
 import { canDeleteAgent, canManageAgent } from '@/lib/agent-sharing';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
@@ -87,11 +87,13 @@ export function AgentSwitcher({
   return (
     <>
       <div className={cn('flex items-center gap-0.5', collapsed && 'justify-center')}>
-        <CustomSection reason="The trigger shows the selected agent: an avatar and a person-written name that must wrap in the sidebar, or the avatar alone with a corner mark in the 56px rail. A package Button never wraps, and IconButton takes only a glyph.">
-          <AgentSwitcherMenu
+        <CustomSection reason="The package Menu has no avatar-led trigger that wraps: this one shows the selected agent (avatar, name, waiting mark), with a person-written name that must wrap in the sidebar, or the avatar alone in the 56px rail, and carries a return-focus data attribute.">
+          <SidebarMenu
             name={selected.name}
             label={switcherLabel}
-            othersWaiting={othersWaiting}
+            mark={othersWaiting ? <StatusMark tone="warning" /> : undefined}
+            {...(collapsed ? { tooltip: { label: 'Switch agent', repeatsName: true } } : {})}
+            openerAttr={NEW_AGENT_OPENER_ATTR}
             collapsed={collapsed}
           >
             <MenuGroup>
@@ -118,7 +120,7 @@ export function AgentSwitcher({
                 </MenuItem>
               </MenuGroup>
             )}
-          </AgentSwitcherMenu>
+          </SidebarMenu>
         </CustomSection>
         {!collapsed && (canSettings || canDelete) && (
           <Menu
