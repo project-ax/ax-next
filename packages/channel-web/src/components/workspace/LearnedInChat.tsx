@@ -14,7 +14,7 @@
  * shared ones in `MemoryCorrection.tsx`. The state behind this block is
  * `useConversationMemory`, owned by `AgentView` (see that hook for why).
  */
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Disclosure, Inline, List, ListRow, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
 import type { FactMemoryStatement } from '@/lib/workspace-api';
 import type { ConversationMemory, LearnedRow } from '@/lib/use-conversation-memory';
@@ -489,26 +489,27 @@ function LearnedLine({
   const text = memoryStatementText(row);
   // A link only to a turn that is on screen (`source`): one that is not would jump nowhere.
   const turnId = row.sourceTurnId;
-  const linked = turnId !== undefined && source !== undefined;
   // Hovering or focusing the source link previews (highlights) the message it came from. The package Button takes
-  // no pointer or focus handlers, so they go on its element through the ref.
-  const sourceLink = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const el = sourceLink.current;
-    if (!linked || turnId === undefined || el === null) return;
-    const on = () => previewSource(turnId, true);
-    const off = () => previewSource(turnId, false);
-    el.addEventListener('mouseenter', on);
-    el.addEventListener('mouseleave', off);
-    el.addEventListener('focus', on);
-    el.addEventListener('blur', off);
-    return () => {
-      el.removeEventListener('mouseenter', on);
-      el.removeEventListener('mouseleave', off);
-      el.removeEventListener('focus', on);
-      el.removeEventListener('blur', off);
-    };
-  }, [linked, turnId]);
+  // no pointer or focus handlers, so they go on its element through a callback ref: attached when the element
+  // mounts, removed when it goes (React 19 runs the returned cleanup).
+  const sourceLink = useCallback(
+    (el: HTMLButtonElement | null) => {
+      if (el === null || turnId === undefined) return;
+      const on = () => previewSource(turnId, true);
+      const off = () => previewSource(turnId, false);
+      el.addEventListener('mouseenter', on);
+      el.addEventListener('mouseleave', off);
+      el.addEventListener('focus', on);
+      el.addEventListener('blur', off);
+      return () => {
+        el.removeEventListener('mouseenter', on);
+        el.removeEventListener('mouseleave', off);
+        el.removeEventListener('focus', on);
+        el.removeEventListener('blur', off);
+      };
+    },
+    [turnId],
+  );
   return (
     <ListRow
       title={text}

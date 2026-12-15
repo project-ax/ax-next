@@ -1535,6 +1535,7 @@ function MissLine({
   onEdit: () => void;
 }) {
   const headingId = useId();
+  const fixId = useId();
   const miss = detail.noRecentUpdate;
   if (miss === null) return null;
   const { enabled, permissions, agentName } = detail;
@@ -1546,18 +1547,18 @@ function MissLine({
   });
   const next = enabled && detail.nextCheckAt !== null ? momentWords(detail.nextCheckAt, now) : null;
   const missed = missCheckIn(miss, detail.updates);
-  // The button does what its words say: Edit, Resume or Check now. A too-long brief nobody here may
-  // shorten names no action, so it stays words.
-  const fix: (() => void) | null = words.settingsLink
-    ? onEdit
+  // The sentence always shows; the button under it does what the sentence says, and is named for it:
+  // Edit, Resume or Check now. A too-long brief nobody here may shorten names no action, so it stays words.
+  const fix: { label: string; run: () => void } | null = words.settingsLink
+    ? { label: 'Edit', run: onEdit }
     : miss.reason === 'brief-too-long'
       ? null
       : !enabled
         ? permissions.edit
-          ? () => onPress('resume')
+          ? { label: 'Resume', run: () => onPress('resume') }
           : null
         : permissions.fire && miss.reason !== 'interrupted'
-          ? () => onPress('check')
+          ? { label: 'Check now', run: () => onPress('check') }
           : null;
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-1.5">
@@ -1580,13 +1581,23 @@ function MissLine({
         )}
       </div>
       <div className="pl-[18px]">
-        {fix === null ? (
-          <Text role="meta">{words.fix}</Text>
-        ) : (
-          <Button type="button" intent="quiet" size="sm" disabled={busy && !words.settingsLink} onClick={fix}>
+        <Stack gap="xs" align="start">
+          <Text role="meta" id={fixId}>
             {words.fix}
-          </Button>
-        )}
+          </Text>
+          {fix !== null && (
+            <Button
+              type="button"
+              intent="quiet"
+              size="sm"
+              disabled={busy && !words.settingsLink}
+              aria-describedby={fixId}
+              onClick={fix.run}
+            >
+              {fix.label}
+            </Button>
+          )}
+        </Stack>
       </div>
     </section>
   );
