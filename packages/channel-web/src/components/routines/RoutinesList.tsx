@@ -203,12 +203,12 @@ export function RoutinesList({
             New routine
           </Button>
         ) : (
-          <Inline wrap>
+          <Inline gap="lg" wrap>
             {/* The agent's name is the person's words, so it sits beside the button as text that wraps: the button
                 never wraps, and a long name inside it would push the row wider than a phone. The button's name still
                 says whose routine it makes. */}
             {agents.map((a, i) => (
-              <Inline key={a.id} gap="xs">
+              <Inline key={a.id} gap="xs" wrap>
                 <Text role="meta" inline wrap="words">{a.name}</Text>
                 <Button
                   {...(i === 0 ? { ref: newButton } : {})}
