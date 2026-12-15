@@ -5,10 +5,11 @@ import {
   Link as LinkIcon,
   Terminal,
 } from 'lucide-react';
-import { AsyncState, Card, ConfirmAction, Disclosure, Divider, Fieldset, FormDialog, Inline, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
+import { AsyncState, Card, ConfirmAction, CustomSection, Disclosure, Divider, Fieldset, FormDialog, Inline, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
 import { useAgentAbilities } from '@/lib/agent-abilities';
 import type { AgentRailData, GrantRow } from '@/lib/workspace-api';
 import type { AgentAbility } from '@/lib/workspace-types';
+import { GrantLinesLanding } from '@/composites/GrantLinesLanding';
 import { AddConnector } from './AddConnector';
 import { AgentConnectors } from './AgentConnectors';
 import { GrantLine, PermissionLine, readFailureCopy } from './bits';
@@ -172,17 +173,15 @@ export function ConnectorsTab({
         one record of what this agent can reach never arrived.
       */}
       {rail === null && !loading && (
-        <div className="mt-2">
-          <Notice
-            tone="danger"
-            {...(onConnectorsChanged !== undefined
-              ? { action: { label: 'Try again', onClick: onConnectorsChanged } }
-              : {})}
-          >
-            We couldn’t read what {name} can reach just now. Treat it as unknown
-            rather than empty.
-          </Notice>
-        </div>
+        <Notice
+          tone="danger"
+          {...(onConnectorsChanged !== undefined
+            ? { action: { label: 'Try again', onClick: onConnectorsChanged } }
+            : {})}
+        >
+          We couldn’t read what {name} can reach just now. Treat it as unknown
+          rather than empty.
+        </Notice>
       )}
       {/*
         The toggle is a heading (`heading`). The count is a Text, not a bare number: in the summary's flex row a bare
@@ -250,7 +249,6 @@ function OtherAbilities({ agentId, name }: { agentId: string; name: string }) {
             const rowNote = note(on);
             const shownHint = rowNote?.hint;
             const description = rowNote?.description;
-            const descriptionId = description ? `${id}-description` : undefined;
             return (
               <ListRow
                 key={ability}
@@ -258,43 +256,29 @@ function OtherAbilities({ agentId, name }: { agentId: string; name: string }) {
                 leading={<Icon aria-hidden="true" width={16} height={16} />}
                 {...(shownHint ? { meta: shownHint } : {})}
                 trailing={
-                  <>
-                    <Switch
-                      id={id}
-                      label={label}
-                      hideLabel
-                      checked={on}
-                      busy={pending.has(ability)}
-                      aria-describedby={descriptionId}
-                      onChange={(next) => {
-                        if (ability === 'runCode' && !next) {
-                          setConfirmRunCodeOff(true);
-                          return;
-                        }
-                        void change(ability, next);
-                      }}
-                    />
-                    {description && (
-                      // TASK-768 — aria-describedby, not aria-description: the
-                      // latter is read unevenly (VoiceOver). `hidden` keeps the
-                      // sentence out of browse-mode reading (no echo after the
-                      // row) while the switch's description still resolves it.
-                      <span id={descriptionId} hidden>
-                        {description}
-                      </span>
-                    )}
-                  </>
+                  // TASK-768: `hideDescription` keeps the sentence the switch's description without drawing it.
+                  <Switch
+                    id={id}
+                    label={label}
+                    hideLabel
+                    {...(description ? { description, hideDescription: true } : {})}
+                    checked={on}
+                    busy={pending.has(ability)}
+                    onChange={(next) => {
+                      if (ability === 'runCode' && !next) {
+                        setConfirmRunCodeOff(true);
+                        return;
+                      }
+                      void change(ability, next);
+                    }}
+                  />
                 }
               />
             );
           })}
         </List>
       </Card>
-      {failed && (
-        <div className="mt-3">
-          <Notice tone="danger">We couldn’t change that just now. Nothing changed.</Notice>
-        </div>
-      )}
+      {failed && <Notice tone="danger">We couldn’t change that just now. Nothing changed.</Notice>}
       <ConfirmAction
         open={confirmRunCodeOff}
         onOpenChange={setConfirmRunCodeOff}
@@ -358,7 +342,7 @@ function Permissions({
     );
   }
   return (
-    <Stack gap="none">
+    <Stack gap="md">
       {rows.length === 0 && (
         <Text role="meta">
           Nothing here describes {name}&apos;s reach yet. That means we
@@ -383,20 +367,18 @@ function Permissions({
         </Stack>
       )}
       {unrestrictedTools && (
-        <div className="mt-3">
-          <Notice tone="warning">
-            Nothing limits which tools {name} can use — it can reach anything
-            installed here, now or later. The rules above are what&apos;s
-            installed today, not a boundary.
-          </Notice>
-        </div>
+        <Notice tone="warning">
+          Nothing limits which tools {name} can use — it can reach anything
+          installed here, now or later. The rules above are what&apos;s
+          installed today, not a boundary.
+        </Notice>
       )}
       {incomplete && (
-        <p className="mt-2 text-[11.5px] leading-relaxed text-muted-foreground">
+        <Text role="meta">
           One of the places we look didn&apos;t answer, so the rules above may
           be missing something. It is not a complete list of what {name} cannot
           do.
-        </p>
+        </Text>
       )}
     </Stack>
   );
@@ -472,7 +454,9 @@ function Grants({
     (r) => r.ref.grant === 'site' && !r.revocable,
   );
   return (
-    <div className="flex flex-col" tabIndex={-1} data-return-focus="grant-lines">
+    <CustomSection reason="GrantLine (workspace/bits.tsx) hands focus back after a revoke by its data-return-focus mark, and no package part carries a data attribute.">
+    <GrantLinesLanding>
+    <Stack gap="xs">
       {rows.length === 0 && moved === 0 && (
         <Text role="meta">
           {shared
@@ -489,27 +473,27 @@ function Grants({
         />
       ))}
       {shared && siteYouCannotRemove && (
-        <p className="mt-2 text-[11.5px] leading-relaxed text-muted-foreground">
+        <Text role="meta">
           Sites allowed here reach everyone who uses {name}. A team admin can
           remove them.
-        </p>
+        </Text>
       )}
       {moved > 0 && (
-        <p className="text-[12px] leading-relaxed text-muted-foreground">
+        <Text role="meta">
           Access you approved for a connector is in that connector&apos;s
           details.
-        </p>
+        </Text>
       )}
       {incomplete && (
-        <p className="mt-2 text-[11.5px] leading-relaxed text-muted-foreground">
+        <Text role="meta">
           One of the places we look didn&apos;t answer, so there may be more
           than this.
-        </p>
+        </Text>
       )}
-      {notice !== null && (
-        <p className="mt-2 text-[11.5px] text-muted-foreground">{notice}</p>
-      )}
-    </div>
+      {notice !== null && <Text role="meta">{notice}</Text>}
+    </Stack>
+    </GrantLinesLanding>
+    </CustomSection>
   );
 }
 

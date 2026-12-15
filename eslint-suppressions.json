@@ -335,17 +335,6 @@
       "count": 3
     }
   },
-  "packages/channel-web/src/components/workspace/AgentConnectors.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 2
-    },
-    "ax-ui/no-classname": {
-      "count": 5
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 5
-    }
-  },
   "packages/channel-web/src/components/workspace/AgentFiles.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 5
@@ -425,17 +414,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 9
-    }
-  },
-  "packages/channel-web/src/components/workspace/ConnectorsTab.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 5
-    },
-    "ax-ui/no-classname": {
-      "count": 9
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 10
     }
   },
   "packages/channel-web/src/components/workspace/FactsMemory.tsx": {

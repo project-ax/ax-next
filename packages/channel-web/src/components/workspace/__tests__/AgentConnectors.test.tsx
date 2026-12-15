@@ -10,12 +10,12 @@
  * row the server still has, and never says anyone was signed out. The empty
  * state; "+ Add" / "Add connector" open the Add subview (TASK-740).
  *
- * TASK-741 (slice 8): an errored row wears ONE red icon after its name — no
- * inline error text — whose reason is its accessible name and a tooltip that
- * opens on keyboard focus too.
+ * TASK-741 (slice 8): an errored row wears ONE red mark after its name; the
+ * reason is the row's description, read with its title (the mark itself is
+ * decorative and does nothing).
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { workspaceApi, WorkspaceApiError, type AgentDetail } from '@/lib/workspace-api';
 import { BeginOAuthError, beginOAuth, getOAuthStatus } from '@/lib/connectors-oauth';
 import type { AgentConnectorRow, AgentConnectorToolsRead } from '@/lib/workspace-types';
@@ -30,6 +30,14 @@ function rowTitleBefore(icon: HTMLElement): string | null | undefined {
   const title = icon.closest('li')?.querySelector('button');
   if (title == null) return undefined;
   return title.compareDocumentPosition(icon) & Node.DOCUMENT_POSITION_FOLLOWING ? title.textContent : undefined;
+}
+
+/** The status mark in the row whose title button is `name`: a decorative svg carrying `data-tone`. */
+function rowMark(name: string): HTMLElement {
+  const title = screen.getByRole('button', { name });
+  const mark = title.closest('li')?.querySelector<HTMLElement>('[data-tone]');
+  if (mark == null) throw new Error(`no status mark in the ${name} row`);
+  return mark;
 }
 
 vi.mock('@/lib/workspace-api', async () => {
@@ -286,7 +294,7 @@ describe('row menu (slice 3: Edit and Remove, plus a fix when needed)', () => {
       shared: false, connectorsSupported: true, manageable: true, sharedCredentials: false,
     });
     renderTab();
-    expect(await screen.findByRole('button', { name: 'Can’t reach it' })).toBeTruthy();
+    expect(await screen.findByText('Can’t reach it')).toBeVisible();
     expect(await menuItems('Gmail')).toEqual(['Edit', 'Remove from Quill']);
   });
 
@@ -448,7 +456,7 @@ describe('Sign in again', () => {
       shared: true, connectorsSupported: true, manageable: true, sharedCredentials: true,
     });
     renderTab();
-    expect(await screen.findByRole('button', { name: 'Team sign-in expired' })).toBeTruthy();
+    expect(await screen.findByText('Team sign-in expired')).toBeVisible();
     const menu = await openMenu('Gmail');
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Sign in again' }));
     const dialog = await screen.findByRole('dialog');
@@ -607,22 +615,26 @@ describe('a member on a team agent', () => {
     },
   );
 
-  it('an ask-owner row wears the muted icon saying who can set it up', async () => {
+  it('an ask-owner row wears the neutral mark, and its title is described by who can set it up', async () => {
     asMember();
     renderTab();
-    const icon = await screen.findByRole('button', { name: ASK_OWNER });
-    expect(rowTitleBefore(icon)).toBe('Gmail');
-    expect(icon.className).toContain('text-muted-foreground');
-    expect(icon.className).not.toContain('text-destructive');
-    act(() => icon.focus());
-    expect((await screen.findByRole('tooltip')).textContent).toBe(ASK_OWNER);
+    expect(await screen.findByText(ASK_OWNER)).toBeVisible();
+    const mark = rowMark('Gmail');
+    expect(rowTitleBefore(mark)).toBe('Gmail');
+    expect(mark.getAttribute('data-tone')).toBe('neutral');
+    expect(screen.queryByRole('button', { name: ASK_OWNER })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Gmail' })).toHaveAccessibleDescription(ASK_OWNER);
   });
 
   it('an expired sign-in — theirs or the team’s — says who can fix it', async () => {
     asMember();
     renderTab();
-    const icons = await screen.findAllByRole('button', { name: EXPIRED_ASK_OWNER });
-    expect(icons.map((i) => rowTitleBefore(i))).toEqual(['Notion', 'Jira']);
+    expect(await screen.findAllByText(EXPIRED_ASK_OWNER)).toHaveLength(2);
+    expect(['Notion', 'Jira'].map((n) => rowTitleBefore(rowMark(n)))).toEqual(['Notion', 'Jira']);
+    expect(screen.queryByRole('button', { name: EXPIRED_ASK_OWNER })).toBeNull();
+    for (const n of ['Notion', 'Jira']) {
+      expect(screen.getByRole('button', { name: n })).toHaveAccessibleDescription(EXPIRED_ASK_OWNER);
+    }
   });
 
   it('Edit opens the details view, with no setup button', async () => {
@@ -643,7 +655,7 @@ describe('a member on a team agent', () => {
       shared: true, connectorsSupported: true, manageable: true, sharedCredentials: false,
     });
     renderTab();
-    expect(await screen.findByRole('button', { name: EXPIRED_ASK_OWNER })).toBeTruthy();
+    expect(await screen.findByText(EXPIRED_ASK_OWNER)).toBeVisible();
     expect(await menuItems('Gmail')).toEqual(['Edit', 'Remove from Quill']);
   });
 
@@ -697,27 +709,24 @@ describe('connector health (TASK-741)', () => {
     connectorsMock.mockResolvedValue({ connectors: ERRORED, shared: false, connectorsSupported: true, manageable: true, sharedCredentials: false });
   });
 
-  it('puts ONE icon after an errored name, named by its reason, and a visible status', async () => {
+  it('puts ONE mark after an errored name, and the reason as the row’s visible status', async () => {
     renderTab();
-    const expired = await screen.findByRole('button', { name: 'Sign-in expired' });
-    const unreachable = screen.getByRole('button', { name: 'Can’t reach it' });
-    // Right after the name, inside the same row.
-    expect(rowTitleBefore(expired)).toBe('Gmail');
-    expect(rowTitleBefore(unreachable)).toBe('Slack');
-    expect(expired.querySelector('svg.lucide-circle-alert')).not.toBeNull();
-    expect(expired.className).toContain('text-destructive');
-    // The healthy row has no icon, and the reason appears in the row status.
-    expect(screen.getAllByRole('button', { name: /^Sign-in expired$|Can’t reach it/ })).toHaveLength(2);
-    expect(screen.getByText('Sign-in expired')).toBeVisible();
+    expect(await screen.findByText('Sign-in expired')).toBeVisible();
     expect(screen.getByText('Can’t reach it')).toBeVisible();
+    // Right after the name, inside the same row.
+    expect(rowTitleBefore(rowMark('Gmail'))).toBe('Gmail');
+    expect(rowTitleBefore(rowMark('Slack'))).toBe('Slack');
+    expect(rowMark('Gmail').getAttribute('data-tone')).toBe('danger');
+    expect(rowMark('Slack').getAttribute('data-tone')).toBe('danger');
+    // The mark is not a control: the reason is not a button's name any more.
+    expect(screen.queryByRole('button', { name: 'Sign-in expired' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Can’t reach it' })).toBeNull();
   });
 
-  it('shows the reason in a tooltip when the icon gets keyboard focus', async () => {
+  it('the reason is the row title’s description, so a screen reader hears it with the name', async () => {
     renderTab();
-    const icon = await screen.findByRole('button', { name: 'Sign-in expired' });
-    icon.focus();
-    const tip = await screen.findByRole('tooltip');
-    expect(tip.textContent).toBe('Sign-in expired');
+    await screen.findByText('Sign-in expired');
+    expect(screen.getByRole('button', { name: 'Gmail' })).toHaveAccessibleDescription(/Sign-in expired/);
   });
 
   // TASK-756 — a team agent's shared sign-in is the team's, not this person's.
@@ -730,10 +739,10 @@ describe('connector health (TASK-741)', () => {
       connectorsSupported: true, manageable: true, sharedCredentials: true,
     });
     renderTab();
-    const icon = await screen.findByRole('button', { name: 'Team sign-in expired' });
-    icon.focus();
-    expect((await screen.findByRole('tooltip')).textContent).toBe('Team sign-in expired');
-    expect(screen.queryByRole('button', { name: 'Sign-in expired' })).toBeNull();
+    expect(await screen.findByText('Team sign-in expired')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Gmail' })).toHaveAccessibleDescription(/Team sign-in expired/);
+    expect(screen.queryByText('Sign-in expired')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Team sign-in expired' })).toBeNull();
   });
 });
 
@@ -750,11 +759,12 @@ describe("a connector a session can't fully load (TASK-745)", () => {
   const ASK_ADMIN = 'Couldn’t load it. Ask a workspace admin to fix it.';
   const FIX_IN_SETTINGS = 'Couldn’t load it. Fix it in Admin › Connectors.';
 
-  it('wears the error icon after its name; someone who isn’t an admin is told to ask one — even for a connector they may edit', async () => {
+  it('wears the error mark after its name; someone who isn’t an admin is told to ask one — even for a connector they may edit', async () => {
     renderTab();
-    const icons = await screen.findAllByRole('button', { name: ASK_ADMIN });
-    expect(icons.map((i) => rowTitleBefore(i))).toEqual(['Linear', 'Gmail']);
-    expect(icons[0]!.querySelector('svg.lucide-circle-alert')).not.toBeNull();
+    expect(await screen.findAllByText(ASK_ADMIN)).toHaveLength(2);
+    expect(['Linear', 'Gmail'].map((n) => rowTitleBefore(rowMark(n)))).toEqual(['Linear', 'Gmail']);
+    expect(rowMark('Linear').getAttribute('data-tone')).toBe('danger');
+    expect(screen.queryByRole('button', { name: ASK_ADMIN })).toBeNull();
     // The old advice pointed at a menu item the rail no longer has.
     expect(screen.queryByRole('button', { name: /Edit connector/ })).toBeNull();
     // No jargon reaches the person.
@@ -763,17 +773,15 @@ describe("a connector a session can't fully load (TASK-745)", () => {
 
   it('a workspace admin is pointed at Admin › Connectors, whether or not the row is editable', async () => {
     renderTab(ADMIN);
-    const icons = await screen.findAllByRole('button', { name: FIX_IN_SETTINGS });
-    expect(icons.map((i) => rowTitleBefore(i))).toEqual(['Linear', 'Gmail']);
-    expect(screen.queryByRole('button', { name: ASK_ADMIN })).toBeNull();
+    expect(await screen.findAllByText(FIX_IN_SETTINGS)).toHaveLength(2);
+    expect(['Linear', 'Gmail'].map((n) => rowTitleBefore(rowMark(n)))).toEqual(['Linear', 'Gmail']);
+    expect(screen.queryByText(ASK_ADMIN)).toBeNull();
   });
 
-  it('shows the reason in a tooltip on keyboard focus', async () => {
+  it('the reason is the row title’s description', async () => {
     renderTab(ADMIN);
-    const [icon] = await screen.findAllByRole('button', { name: FIX_IN_SETTINGS });
-    icon!.focus();
-    const tip = await screen.findByRole('tooltip');
-    expect(tip.textContent).toBe(FIX_IN_SETTINGS);
+    await screen.findAllByText(FIX_IN_SETTINGS);
+    expect(screen.getByRole('button', { name: 'Linear' })).toHaveAccessibleDescription(FIX_IN_SETTINGS);
   });
 
   it('offers no fix — signing in again would not fix it — and no Edit connector', async () => {
