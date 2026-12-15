@@ -1,12 +1,11 @@
 import { useState } from 'react';
-import { Button } from '@/components/ui/button';
 import { RoutinesList } from './RoutinesList';
 import {
   AgentSelfImprovementSection,
   AgentDefaultControls,
 } from './AgentSelfImprovementSection';
 import { RoutineConsentSection } from './RoutineConsentSection';
-import { ListPage, Stack, Tabs, Text } from '@project-ax/ui';
+import { Button, Inline, ListPage, Stack, Tabs, Text } from '@project-ax/ui';
 import { useAdminPage } from '@/components/admin/admin-page';
 import { DefaultRoutinesSection } from '@/components/admin/DefaultRoutinesSection';
 import type { RoutineCategory } from '@/lib/settings-route';
@@ -57,7 +56,9 @@ export function RoutinesTab({
   return (
     <Stack gap="lg">
       <Text role="meta">Scheduled work you create lives in Tasks. Housekeeping keeps this agent’s built-in maintenance running.</Text>
-      <Button variant="outline" className="self-start" asChild><a href="/workspace/tasks">Open Tasks</a></Button>
+      <Inline>
+        <Button href="/workspace/tasks">Open Tasks</Button>
+      </Inline>
       <RoutineConsentSection agentId={agentId} agentName={agentName ?? 'This agent'} />
       <AgentSelfImprovementSection agentId={agentId} agentName={agentName} onChanged={refresh} onViewSkills={onViewSkills} />
       <AgentDefaultControls agentId={agentId} onChanged={refresh} />

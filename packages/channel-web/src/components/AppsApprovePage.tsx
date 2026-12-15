@@ -41,7 +41,7 @@ import type { ApprovalPrompt, ApprovePageIds } from '@ax/apps-bridge-contract';
 import { replaceSurfaceRewriters } from '@ax/core/surface-text';
 import {
   AsyncState,
-  Button as AxButton,
+  Button,
   EmptyState,
   FocusPage,
   Inline,
@@ -50,7 +50,6 @@ import {
   Stack,
   Text,
 } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
 import { WORKSPACE_ROOT_PATH } from '@/lib/workspace-route';
 import {
   AgentAppsError,
@@ -245,17 +244,15 @@ function Approve({
       )}
       <Inline justify="end">
         {none ? (
-          <Button asChild variant="outline">
-            <a href={WORKSPACE_ROOT_PATH}>Go to your agents</a>
-          </Button>
+          <Button href={WORKSPACE_ROOT_PATH}>Go to your agents</Button>
         ) : (
           <>
-            <Button asChild variant="ghost">
-              <a href={WORKSPACE_ROOT_PATH}>Not now</a>
+            <Button href={WORKSPACE_ROOT_PATH} intent="quiet">
+              Not now
             </Button>
-            <AxButton intent="primary" busy={sending} disabled={choice === null || sending || refreshing} onClick={allow}>
+            <Button intent="primary" busy={sending} disabled={choice === null || sending || refreshing} onClick={allow}>
               Allow
-            </AxButton>
+            </Button>
           </>
         )}
       </Inline>

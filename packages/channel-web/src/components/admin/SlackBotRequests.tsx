@@ -22,8 +22,7 @@
  * sits (h2 under the Slack page's h1) and the outline never skips one.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { Button as AxButton, Card, FormDialog, formatTimestamp, List, ListRow, Notice, Section, Stack, Text } from '@project-ax/ui';
+import { Button, Card, FormDialog, formatTimestamp, List, ListRow, Notice, Section, Stack, Text } from '@project-ax/ui';
 import { SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
 import { logRequestFailure } from '@/lib/http';
 import { goToSlack } from '@/lib/slack-admin';
@@ -142,13 +141,14 @@ export function SlackBotRequests() {
                       {/* Every row's buttons read the same, so each names its bot for a screen reader. */}
                       <Button
                         size="sm"
+                        intent="primary"
                         aria-label={`Approve ${request.botName}`}
                         disabled={declining !== null}
                         onClick={() => setApproving(request)}
                       >
                         Approve…
                       </Button>
-                      <AxButton
+                      <Button
                         size="sm"
                         intent="secondary"
                         aria-label={`Decline ${request.botName}`}
@@ -157,7 +157,7 @@ export function SlackBotRequests() {
                         onClick={() => void decline(request)}
                       >
                         Decline
-                      </AxButton>
+                      </Button>
                     </>}
                     {...(declineFailed === request.requestId ? { below: <Notice tone="danger">{COPY['declineFailed']}</Notice> } : {})}
                   />

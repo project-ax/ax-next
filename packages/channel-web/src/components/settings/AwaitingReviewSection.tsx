@@ -16,8 +16,7 @@
  * text nodes (auto-escaped) — never raw HTML.
  */
 import { useEffect, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { AsyncState, List, ListRow, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
+import { AsyncState, Button, List, ListRow, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
 import { listCatalogRequests } from '@/lib/catalog';
 import type { CatalogRequest } from '@ax/skills';
 import { BundleReviewDialog } from '@/components/admin/BundleReviewDialog';
@@ -83,7 +82,6 @@ export function AwaitingReviewSection({ onReviewed }: { onReviewed: () => void }
                   description={r.description}
                   trailing={
                     <Button
-                      variant="outline"
                       size="sm"
                       aria-label={`Review ${r.skillId}`}
                       onClick={() => setReviewing(r)}

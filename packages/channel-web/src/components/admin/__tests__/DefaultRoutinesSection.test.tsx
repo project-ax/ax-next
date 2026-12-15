@@ -150,6 +150,20 @@ describe('DefaultRoutinesSection', () => {
     });
   });
 
+  // The row's delete button goes with the row, so focus parks on the section's New default routine.
+  it('after a delete, focus lands on New default routine', async () => {
+    mockList.mockResolvedValue([HEARTBEAT, HOURLY]);
+    render(<DefaultRoutinesSection />);
+    const trigger = await screen.findByRole('button', { name: 'Delete heartbeat' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole('dialog');
+    mockList.mockResolvedValue([HOURLY]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByText('heartbeat')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New default routine' })).toHaveFocus());
+  });
+
   it('server-side delete error surfaces in the alert', async () => {
     mockList.mockResolvedValue([HEARTBEAT]);
     mockDelete.mockRejectedValueOnce(new Error('delete-failed'));

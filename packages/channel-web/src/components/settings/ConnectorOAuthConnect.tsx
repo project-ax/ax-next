@@ -17,8 +17,7 @@
  * shadcn primitives + semantic tokens only (invariant #6). No raw colors.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Inline, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { Button, Inline, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { getOAuthStatus, type OAuthStatus } from '@/lib/connectors-oauth';
 import type { OAuthMode } from '@/lib/oauth-failure';
@@ -158,12 +157,13 @@ export function ConnectorOAuthConnect({
             {`Signing in lets this agent use your ${serviceName} account for everyone who uses this agent. Only people already on it are affected.`}
           </Notice>
           <Inline gap="none" justify="end">
-            <Button onClick={() => setConsented(true)}>Continue</Button>
+            <Button intent="primary" onClick={() => setConsented(true)}>Continue</Button>
           </Inline>
         </Stack>
       ) : (
         <Inline gap="none" justify="end">
           <Button
+            intent="primary"
             onClick={() => void handleConnect()}
             disabled={busy || status === 'checking'}
           >

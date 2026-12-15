@@ -19,8 +19,7 @@
  * the user doesn't own would just surface a 403 — the gate isn't here.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { AsyncState, Card, Divider, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
+import { AsyncState, Button, Card, Divider, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
 import { useAgentStore } from '@/lib/agent-store';
 import { routineApi } from '@/lib/routines';
 
@@ -194,7 +193,7 @@ export function AgentSelfImprovementSection({
     <Stack gap="sm" align="start">
       <p className="text-sm">Skills {agentName ?? 'this agent'} writes</p>
       <Text role="meta">Find {agentName ?? 'this agent'}’s authored skills in Skills → Installed.</Text>
-      {onViewSkills && <Button variant="outline" onClick={onViewSkills}>View skills</Button>}
+      {onViewSkills && <Button onClick={onViewSkills}>View skills</Button>}
     </Stack>
   </Stack>;
 

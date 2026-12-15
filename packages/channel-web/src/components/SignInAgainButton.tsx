@@ -13,22 +13,17 @@
  * On success `signInWithGoogle()` navigates away, so nothing after it runs.
  */
 import { useState } from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, Text } from '@project-ax/ui';
 import { signInWithGoogle } from '@/lib/auth';
 import { SIGN_IN_FAILED } from './LoginPage';
 
-export function SignInAgainButton({
-  variant = 'outline',
-}: {
-  variant?: 'outline' | 'secondary';
-}) {
+export function SignInAgainButton() {
   const [failed, setFailed] = useState(false);
 
   return (
     <>
       <Button
         size="sm"
-        variant={variant}
         onClick={() => {
           setFailed(false);
           void signInWithGoogle().catch((err: unknown) => {
@@ -41,9 +36,9 @@ export function SignInAgainButton({
         Sign in
       </Button>
       {failed && (
-        <span className="text-[12.5px] leading-relaxed text-muted-foreground">
+        <Text role="meta" inline>
           {SIGN_IN_FAILED}
-        </span>
+        </Text>
       )}
     </>
   );

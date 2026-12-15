@@ -113,6 +113,21 @@ async function editFromList() {
 }
 
 describe('the Settings routine editor on a page', () => {
+  // With no agent in scope the list offers one New routine per agent; a delete parks focus on the first of them.
+  it('after a delete, focus lands on the first agent’s New routine', async () => {
+    vi.mocked(routineApi.remove).mockResolvedValue({ deleted: true, cleanupPending: false });
+    await openList();
+    fireEvent.click(screen.getByRole('button', { name: `Recent runs for ${row.name}` }));
+    const trigger = await screen.findByRole('button', { name: 'Delete routine' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole('dialog');
+    vi.mocked(routineApi.list).mockResolvedValue({ routines: [], unreadable: [] });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByText(row.name)).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New routine for Scout' })).toHaveFocus());
+  });
+
   it('New routine for X opens …/agents/X/new focused on "New routine"', async () => {
     await openList();
     fireEvent.click(await screen.findByRole('button', { name: 'New routine for Scout' }));

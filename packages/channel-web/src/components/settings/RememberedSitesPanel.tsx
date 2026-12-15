@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { AsyncState, Card, EmptyState, formatTimestamp, List, ListRow, Section, StatusBadge, Timestamp } from '@project-ax/ui';
+import { AsyncState, Button, Card, EmptyState, formatTimestamp, List, ListRow, Section, StatusBadge, Timestamp } from '@project-ax/ui';
 import { logRequestFailure } from '@/lib/http';
 import {
   listRememberedSites,
@@ -180,7 +179,7 @@ export function RememberedSitesPanel() {
                       <StatusBadge tone="neutral">Set by your admin</StatusBadge>
                     ) : (
                       <Button
-                        variant="ghost"
+                        intent="quiet"
                         size="sm"
                         disabled={revoking.has(site.host)}
                         onClick={() => void askAgain(site.host)}

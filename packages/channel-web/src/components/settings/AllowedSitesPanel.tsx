@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AsyncState, Button as AxButton, Card, ConfirmAction, EmptyState, List, ListRow, Section, Text } from '@project-ax/ui';
+import { AsyncState, Button, Card, ConfirmAction, EmptyState, List, ListRow, Section, Text } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
-import { Button } from '@/components/ui/button';
 import { listChatAgents, type ChatAgentSummary } from '@/lib/agents';
 import { listAllAllowedSites, setSiteAgents } from '@/lib/connections';
 import { SiteAgentsDialog } from './SiteAgentsDialog';
@@ -119,9 +118,9 @@ export function AllowedSitesPanel() {
       // the thing is not.
       description="Sites your agents may reach. These are plain web addresses rather than connected services, and each one lists which agents it applies to — add a site ahead of time, or allow it when an agent asks mid-task. A team agent’s sites are in that agent’s settings, under Connectors."
       action={
-        <AxButton size="sm" ref={addRef} disabled={agents.length === 0} onClick={() => setAdding(true)}>
+        <Button size="sm" ref={addRef} disabled={agents.length === 0} onClick={() => setAdding(true)}>
           Add a site
-        </AxButton>
+        </Button>
       }
     >
       {error && (
@@ -159,7 +158,7 @@ export function AllowedSitesPanel() {
                   // Under the row, wrapping: a description would clamp at two lines and hide the later agents.
                   below={<Text role="meta">{isAllAgents(ids) ? 'All agents' : ids.slice().sort().map(agentName).join(', ')}</Text>}
                   trailing={<>
-                    <Button variant="outline" size="sm" onClick={() => setEditingHost(host)}>
+                    <Button size="sm" onClick={() => setEditingHost(host)}>
                       Edit
                     </Button>
                     <ConfirmAction

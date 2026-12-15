@@ -383,6 +383,21 @@ describe('a routine that can’t be read (TASK-913)', () => {
 });
 describe('the editors are pages (S6b-3a)', () => {
   beforeEach(() => window.history.replaceState(null, '', '/workspace/settings/routines'));
+  // The row's Delete routine goes with the row, so focus parks on the list's New routine.
+  it('after a delete, focus lands on New routine', async () => {
+    vi.mocked(routineApi.remove).mockResolvedValue({ deleted: true, cleanupPending: false });
+    show();
+    await screen.findByText(row.name);
+    fireEvent.click(screen.getByRole('button', { name: `Recent runs for ${row.name}` }));
+    const trigger = await screen.findByRole('button', { name: 'Delete routine' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole('dialog');
+    vi.mocked(routineApi.list).mockResolvedValue({ routines: [], unreadable: [] });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByText(row.name)).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New routine' })).toHaveFocus());
+  });
   it('the pencil opens the routine’s edit page, remembering the list', async () => {
     show();
     await screen.findByText(row.name);
