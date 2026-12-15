@@ -177,8 +177,8 @@ describe('task form validation', () => {
     for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) fireEvent.click(screen.getByRole('button', { name: day }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     fireEvent.click(await screen.findByRole('button', { name: /^Active hours:/ }));
-    // The Fieldset (first) carries the days' help; the buttons' own group repeats its name and says what's wrong.
-    const days = screen.getAllByRole('group', { name: 'Active days' })[0]!;
+    // The Fieldset names the days once and carries their help; the buttons' own group is unnamed and says what's wrong.
+    const days = screen.getByRole('group', { name: 'Active days' });
     expect(days).toHaveAccessibleDescription('Days name when the window starts. Overnight hours continue into the next morning.');
     const buttons = within(days).getByRole('group');
     expect(buttons).toHaveAttribute('aria-invalid', 'true');

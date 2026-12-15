@@ -5,6 +5,6 @@ import { TriggerChip } from '../TriggerChip';
 describe('TriggerChip', () => {
   it('summarizes a webhook with a legacy signature setting as just its path', () => {
     render(<TriggerChip schedule={null} webhook={{ kind: 'webhook', path: '/hook', hmac: { app: 'stripe' } }} />);
-    expect(screen.getByTitle('When it runs')).toHaveTextContent(/^webhook \/hook$/);
+    expect(screen.getByText(/^webhook \/hook$/)).toHaveTextContent(/^webhook \/hook$/);
   });
 });

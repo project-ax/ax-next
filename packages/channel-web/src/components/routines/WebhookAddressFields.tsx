@@ -59,7 +59,7 @@ export function WebhookAddressFields({ agentId, routineId, path, saved, disabled
       {legacy && <Text role="caption">{legacy}</Text>}
     </>}
     <Inline><AxButton disabled={disabled} onClick={() => setConfirm(true)}>Replace address</AxButton></Inline>
-    <Text role="caption" inline><span role="status">{notice}</span></Text>
+    <Text role="caption" live="polite">{notice}</Text>
     <ConfirmAction open={confirm} onOpenChange={setConfirm} title="Replace this task’s address?"
       description="Its current and earlier addresses will stop accepting updates. Copy the new address into the other app afterward. Other tasks keep their addresses."
       confirmLabel="Replace address" onConfirm={replace} />

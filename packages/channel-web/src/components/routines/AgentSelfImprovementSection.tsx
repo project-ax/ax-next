@@ -191,7 +191,7 @@ export function AgentSelfImprovementSection({
     <AgentToggleRow key={agentId} agentId={agentId} agentName={agentName ?? 'This agent'} onChanged={onChanged} focused />
     <Divider />
     <Stack gap="sm" align="start">
-      <p className="text-sm">Skills {agentName ?? 'this agent'} writes</p>
+      <Text>Skills {agentName ?? 'this agent'} writes</Text>
       <Text role="meta">Find {agentName ?? 'this agent'}’s authored skills in Skills → Installed.</Text>
       {onViewSkills && <Button onClick={onViewSkills}>View skills</Button>}
     </Stack>

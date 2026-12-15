@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AsyncState, ConfirmAction, Notice, Text } from '@project-ax/ui';
+import { AsyncState, ConfirmAction, Inline, Notice, Stack, Text } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { ALWAYS_ALLOW_STILL_ASKS } from '@/components/workspace/decision-copy';
 import { routineApi, type RoutineConsent } from '@/lib/routines';
@@ -66,13 +66,14 @@ export function RoutineConsentSection({
     focusAfterRemoval('[data-return-focus="routine-consent"]');
   }
   return (
-    <section aria-label="Task permissions" className="flex flex-col gap-2" tabIndex={-1} data-return-focus="routine-consent">
+    <section aria-label="Task permissions" tabIndex={-1} data-return-focus="routine-consent">
+      <Stack gap="sm">
       {consent === null && error === null && (
         <AsyncState status="loading" skeleton="lines" loadingLabel="Loading task permissions" />
       )}
       {consent !== null && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+        <Inline justify="between" wrap gap="md">
+          <Stack gap="none">
             <Text role="body-strong">
               {consent.enabled
                 ? 'Always allow for this agent'
@@ -83,7 +84,7 @@ export function RoutineConsentSection({
                 ? `${agentName} may create and edit tasks for you. ${ALWAYS_ALLOW_STILL_ASKS}`
                 : `Choose Always Allow on a request from ${agentName} to permit future creates and edits.`}
             </Text>
-          </div>
+          </Stack>
           {consent.enabled && (
             <ConfirmAction
               trigger={{ label: 'Revoke', intent: 'secondary', size: 'sm' }}
@@ -94,13 +95,14 @@ export function RoutineConsentSection({
               onConfirm={revoke}
             />
           )}
-        </div>
+        </Inline>
       )}
       {error && (
         <Notice tone="danger" action={{ label: 'Try again', onClick: () => reload.current() }}>
           {error}
         </Notice>
       )}
+      </Stack>
     </section>
   );
 }

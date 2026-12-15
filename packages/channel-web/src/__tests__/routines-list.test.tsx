@@ -398,6 +398,26 @@ describe('the editors are pages (S6b-3a)', () => {
     await waitFor(() => expect(screen.queryByText(row.name)).toBeNull());
     await waitFor(() => expect(screen.getByRole('button', { name: 'New routine' })).toHaveFocus());
   });
+  // focusFirst skips a New routine that cannot take focus, so the page's own intro line is the fallback.
+  it('deleting the last routine while New routine is disabled lands focus on the intro line', async () => {
+    vi.mocked(routineApi.remove).mockResolvedValue({ deleted: true, cleanupPending: false });
+    show();
+    await screen.findByText(row.name);
+    fireEvent.click(screen.getByRole('button', { name: `Recent runs for ${row.name}` }));
+    const trigger = await screen.findByRole('button', { name: 'Delete routine' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole('dialog');
+    // The re-read after the delete runs once the page has settled; disable New routine in the DOM there. React keeps
+    // its own prop (enabled), so nothing re-enables it before focus is parked.
+    vi.mocked(routineApi.list).mockImplementation(async () => {
+      (screen.getByRole('button', { name: 'New routine', hidden: true }) as HTMLButtonElement).disabled = true;
+      return { routines: [], unreadable: [] };
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByText(row.name)).toBeNull());
+    await waitFor(() => expect(screen.getByText('Work that runs when its trigger fires.')).toHaveFocus());
+  });
   it('the pencil opens the routine’s edit page, remembering the list', async () => {
     show();
     await screen.findByText(row.name);

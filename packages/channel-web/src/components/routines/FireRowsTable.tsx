@@ -30,7 +30,7 @@
  * wasn't.
  */
 import { useState } from 'react';
-import { List, ListRow, Notice, Stack, StatusBadge, Timestamp, type StatusTone } from '@project-ax/ui';
+import { Button, List, ListRow, Notice, Stack, StatusBadge, Text, Timestamp, type StatusTone } from '@project-ax/ui';
 import { RUN_SOURCE_WORDS, type Fire, type FireStatus } from '../../lib/routines';
 import { RunWarning } from './RunWarning';
 
@@ -41,20 +41,14 @@ const TRUNCATE_AT = 120;
 
 function PromptCell({ prompt }: { prompt: string }) {
   const [expanded, setExpanded] = useState(false);
-  if (prompt.length <= TRUNCATE_AT) {
-    return <span className="font-mono text-[11.5px] text-foreground/85 break-all">{prompt}</span>;
-  }
+  if (prompt.length <= TRUNCATE_AT) return <Text role="code">{prompt}</Text>;
   return (
-    <span className="font-mono text-[11.5px] text-foreground/85 break-all">
-      {expanded ? prompt : `${prompt.slice(0, TRUNCATE_AT)}…`}{' '}
-      <button
-        type="button"
-        className="inline text-[11px] text-muted-foreground hover:text-foreground underline underline-offset-2"
-        onClick={() => setExpanded((v) => !v)}
-      >
+    <Stack gap="xs" align="start">
+      <Text role="code">{expanded ? prompt : `${prompt.slice(0, TRUNCATE_AT)}…`}</Text>
+      <Button intent="quiet" size="sm" onClick={() => setExpanded((v) => !v)}>
         {expanded ? 'show less' : 'show more'}
-      </button>
-    </span>
+      </Button>
+    </Stack>
   );
 }
 
