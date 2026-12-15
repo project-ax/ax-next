@@ -194,6 +194,39 @@ function description(el: HTMLElement): string {
     .trim();
 }
 
+describe('IconButton description', () => {
+  it("description: the button's accessible description is the text, held in a hidden node", () => {
+    render(<IconButton label="Open" icon={Plus} description="Opens the Monday report." />);
+    const b = screen.getByRole('button', { name: 'Open', description: 'Opens the Monday report.' });
+    const node = document.getElementById(b.getAttribute('aria-describedby') ?? '');
+    expect(node?.textContent).toBe('Opens the Monday report.');
+    expect(node?.hasAttribute('hidden')).toBe(true);
+    expect(isInaccessible(node!)).toBe(true);
+  });
+
+  it("with the caller's aria-describedby and a disabledReason, the ids are caller, description, reason", () => {
+    render(
+      <>
+        <p id="hint">Hint.</p>
+        <IconButton label="More" icon={Plus} aria-describedby="hint" description="Desc." disabled disabledReason="Reason." />
+      </>,
+    );
+    const b = screen.getByRole('button', { name: 'More' });
+    const ids = (b.getAttribute('aria-describedby') ?? '').split(/\s+/);
+    expect(ids).toHaveLength(3);
+    expect(ids[0]).toBe('hint');
+    expect(description(b)).toBe('Hint. Desc. Reason.');
+  });
+
+  it('the tooltip still shows only the label', async () => {
+    render(<IconButton label="Open" icon={Plus} description="Opens the Monday report." />);
+    await act(async () => {
+      screen.getByRole('button', { name: 'Open' }).focus();
+    });
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Open');
+  });
+});
+
 describe('IconButton disabled reasons', () => {
   const REASON = "Only the task's owner can change it.";
 

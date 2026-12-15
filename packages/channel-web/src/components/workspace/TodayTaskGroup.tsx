@@ -54,14 +54,14 @@
  * so it can open in a new tab too (`routeLinkProps`).
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Button, Inline, List, Notice, Stack, StatusMark, Text } from '@project-ax/ui';
+import { Button, CustomSection, Inline, List, Notice, Stack, StatusMark, Text } from '@project-ax/ui';
+import { TodayTaskBlock } from '@/composites/TodayTaskBlock';
 import { returnFocusToConsentRegion } from '@/lib/consent-focus';
 import { registerNoticeTone } from '@/lib/read-register';
 import { linkOf, routeLinkProps } from '@/lib/route-link';
 import { TASK_GROUP_LABELS, type TodayTaskReason } from '@/lib/task-groups';
 import { AUTO_PAUSED_LINE, missSummary } from '@/lib/task-miss';
 import type { TodayGroup } from '@/lib/today-queue';
-import { cn } from '@/lib/utils';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import { isOpenDecision, type TaskRow } from '@/lib/workspace-types';
 import { STATE_TONE } from './bits';
@@ -206,68 +206,24 @@ export function TodayTaskGroup({
   const heldAsk = claimAsk === null ? askLine : `${group.agentName} asks: ${claimAsk}`;
 
   return (
-    // A labelled group, not a `<section>`: a labelled section is a region
-    // landmark, and Today can hold many blocks (TodayView's consent wrapper
-    // does the same).
-    // A list item that holds a heading and a named group, which a `ListRow` has no way to say: the row's divider
-    // is still the list's (no border here).
-    <li>
-    <div ref={rootRef} role="group" aria-labelledby={headingId} className="min-w-0">
-      <div className="flex min-w-0 flex-col gap-1 px-3 py-3">
-        <h2 id={headingId} className="flex min-w-0 items-start gap-3">
-          {/* `h-5` is the first line's height, so the mark stays on it however the heading wraps. */}
-          <span className="flex h-5 shrink-0 items-center">
-            {mark !== null && <StatusMark tone={STATE_TONE[mark]} />}
-          </span>
-          {/* At phone width the agent's name wraps under the task's instead of squeezing it. */}
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-            <span
-              className="min-w-0 max-w-full truncate text-[13px] font-medium leading-5"
-              title={group.taskName}
-            >
-              {group.taskName}
-            </span>
-            {/* The mark is `aria-hidden`, so the state is said here (`StatusMark`'s rule). */}
-            {mark !== null && (
-              <Text inline visuallyHidden>{`, ${TASK_GROUP_LABELS[mark].toLowerCase()}`}</Text>
-            )}
-            <span
-              className="min-w-0 max-w-full truncate text-[12.5px] leading-5 text-muted-foreground"
-              title={meta}
-            >
-              {meta}
-            </span>
-          </span>
-        </h2>
-        {claimed && (
-          <p className="break-words pl-5 text-[13.5px] font-medium leading-relaxed">
-            {`${group.agentName} thinks this is done.`}
-          </p>
-        )}
-        {body !== null && (
-          <p
-            className={cn(
-              'line-clamp-2 break-words pl-5',
-              group.reason === null
-                ? 'text-[12.5px] text-muted-foreground'
-                : 'text-[13.5px] leading-relaxed',
-            )}
-            title={body}
-          >
-            {body}
-          </p>
-        )}
-        {heldAsk !== null && (
-          <p
-            className="line-clamp-2 break-words pl-5 text-[12.5px] text-muted-foreground"
-            title={heldAsk}
-          >
-            {heldAsk}
-          </p>
-        )}
+    <CustomSection reason="No package part is a list item holding a named group with its own heading, and Text can't clamp a line to two with its whole text on hover.">
+      <TodayTaskBlock
+        groupRef={rootRef}
+        headingId={headingId}
+        mark={mark === null ? null : <StatusMark tone={STATE_TONE[mark]} />}
+        name={group.taskName}
+        state={mark === null ? undefined : `, ${TASK_GROUP_LABELS[mark].toLowerCase()}`}
+        meta={meta}
+        claim={claimed ? `${group.agentName} thinks this is done.` : undefined}
+        body={body === null ? undefined : { text: body, quiet: group.reason === null }}
+        held={heldAsk ?? undefined}
+        approvals={
+          group.decisions.length > 0 ? <List label={`Approvals for ${group.taskName}`}>{children}</List> : undefined
+        }
+      >
         <Stack gap="sm">
           {/* Mark done's controls and its failure: where `useMarkDone` puts focus back. */}
-          <div ref={markDone.controlsRef} className="flex min-w-0 flex-col gap-2">
+          <Stack id={markDone.controlsId} gap="sm">
             {claimed && markDone.confirming ? (
               // Asked in place of the actions; Mark done anyway is a side action here.
               <MarkDoneConfirmation
@@ -328,7 +284,7 @@ export function TodayTaskGroup({
             {claimed && markDone.failure !== null && (
               <Notice tone={registerNoticeTone(markDone.failure.register)}>{markDone.failure.text}</Notice>
             )}
-          </div>
+          </Stack>
           {boxRow !== null && (
             // The box stays mounted while closed, so a half-typed reply and its retry id survive a
             // collapse; `formHidden` closes it. An ordinary reply's receipt hides with its form; a
@@ -361,14 +317,7 @@ export function TodayTaskGroup({
             />
           )}
         </Stack>
-      </div>
-      {group.decisions.length > 0 && (
-        // Indented so each approval's mark sits under the task's name.
-        <div className="min-w-0 pl-5">
-          <List label={`Approvals for ${group.taskName}`}>{children}</List>
-        </div>
-      )}
-    </div>
-    </li>
+      </TodayTaskBlock>
+    </CustomSection>
   );
 }

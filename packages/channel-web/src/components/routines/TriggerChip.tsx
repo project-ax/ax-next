@@ -1,8 +1,9 @@
 /**
  * TriggerChip — compact summary of a routine's trigger spec. Mirrors the
- * way CredentialsList renders the kind subtitle: monospace, restrained,
+ * way CredentialsList renders the kind subtitle: restrained,
  * just enough info to recognize the trigger at a glance.
  */
+import { Text } from '@project-ax/ui';
 import { describeCron } from '@/lib/cron-describe';
 import type { TriggerSpec } from '../../lib/routines';
 import type { RoutineSchedule, WebhookTrigger } from '@ax/routines-contract';
@@ -22,12 +23,5 @@ function summarize(t: TriggerSpec): string {
 
 export function TriggerChip({ schedule, webhook }: { schedule: RoutineSchedule | null; webhook: WebhookTrigger | null }) {
   const text = [schedule === null ? null : summarize(schedule), webhook === null ? null : summarize(webhook)].filter(Boolean).join(' · ');
-  return (
-    <span
-      className="text-xs text-muted-foreground"
-      title="When it runs"
-    >
-      {text}
-    </span>
-  );
+  return <Text role="caption" inline>{text}</Text>;
 }

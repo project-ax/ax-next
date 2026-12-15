@@ -66,13 +66,13 @@ function Harness({
   );
 }
 
-/** The harness with the page's refs wired: `buttonRef` on Mark done, `controlsRef` on what holds it. */
+/** The harness with the page's refs wired: `buttonRef` on Mark done, `controlsId` on what holds it. */
 function FocusHarness({ unticked, doneAt = null, claim = CLAIM }: { unticked: number } & Partial<Shown>) {
   const m = useMarkDone({ agentId: 'a1', routineId: 't1', doneAt, claim, unticked, onDone: () => {} });
   return (
     <div>
       <button type="button">Elsewhere</button>
-      <div ref={m.controlsRef}>
+      <div id={m.controlsId}>
         {m.confirming ? (
           <MarkDoneConfirmation
             unticked={unticked}
@@ -304,6 +304,50 @@ describe('useMarkDone', () => {
     const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
     act(() => elsewhere.focus());
     view.rerender(<FocusHarness unticked={0} />);
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  /**
+   * Presses `button` with the answer held, moves focus to `to` (or drops it on `<body>`, as a browser does from a
+   * button that goes disabled: jsdom keeps it there, so a decoy takes it and leaves), then fails the press.
+   */
+  async function failWhileBusy(button: HTMLElement, to?: HTMLElement) {
+    let fail!: (e: unknown) => void;
+    completeMock.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    act(() => button.focus());
+    fireEvent.click(button);
+    if (to === undefined) {
+      const decoy = document.createElement('button');
+      document.body.append(decoy);
+      act(() => decoy.focus());
+      act(() => decoy.remove());
+      expect(document.activeElement).toBe(document.body);
+    } else {
+      act(() => to.focus());
+    }
+    await act(async () => fail(new WorkspaceApiError('/x', 503)));
+  }
+
+  it('a failed press puts focus back on Mark done', async () => {
+    render(<FocusHarness unticked={0} />);
+    const button = screen.getByRole('button', { name: 'Mark done' });
+    await failWhileBusy(button);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('a failed Mark done anyway puts focus back on the question’s first button', async () => {
+    render(<FocusHarness unticked={2} />);
+    press();
+    const anyway = screen.getByRole('button', { name: 'Mark done anyway' });
+    await failWhileBusy(anyway);
+    expect(document.activeElement).toBe(anyway);
+  });
+
+  it('a failed press leaves focus alone when the person moved on', async () => {
+    render(<FocusHarness unticked={2} />);
+    press();
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+    await failWhileBusy(screen.getByRole('button', { name: 'Mark done anyway' }), elsewhere);
     expect(document.activeElement).toBe(elsewhere);
   });
 

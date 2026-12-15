@@ -2,6 +2,7 @@ import * as Tooltip from '@radix-ui/react-tooltip';
 import { ArrowUpRight } from 'lucide-react';
 import type { MouseEvent, ReactNode } from 'react';
 import { TOOLTIP_CLASS } from '../internal/tooltip.js';
+import { Disclosure } from './Disclosure.js';
 import { Timestamp } from './Timestamp.js';
 
 export interface TimelineProps {
@@ -98,6 +99,26 @@ export function TimelineEntry({ mark, children, detail, full = false, time, now,
       ) : (
         <span aria-hidden="true" className={ACTION_BOX} />
       )}
+    </li>
+  );
+}
+
+export interface TimelineFoldProps {
+  /** The toggle's words: what is folded ("3 earlier check-ins, all on track"). */
+  summary: string;
+  /** Names the folded list, as Timeline's label does. */
+  label: string;
+  /** The folded entries: TimelineEntry items. */
+  children: ReactNode;
+}
+
+/** A run of entries folded into one item of a Timeline: a Disclosure whose content is a nested Timeline. */
+export function TimelineFold({ summary, label, children }: TimelineFoldProps) {
+  return (
+    <li className="ax-m-none">
+      <Disclosure summary={summary}>
+        <Timeline label={label}>{children}</Timeline>
+      </Disclosure>
     </li>
   );
 }

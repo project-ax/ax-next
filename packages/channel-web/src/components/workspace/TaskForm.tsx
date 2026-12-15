@@ -390,7 +390,7 @@ export function TaskForm({
               ].filter(Boolean).join(' ') || undefined}
               onChange={on => update('activeHours', on ? { start: '09:00', end: '17:00', tz: browserTimeZone() ?? 'UTC' } : null)} />
             {form.activeHours && <>
-              {/* The Fieldset carries the days' help; their own group repeats its name and says what's wrong. */}
+              {/* The Fieldset names the days and carries their help; it has no error of its own, so the days' unnamed group points at the popover's error. */}
               <Fieldset legend="Active days" description="Days name when the window starts. Overnight hours continue into the next morning.">
                 <ActiveHoursDaySelector value={form.activeHours.days} disabled={disabled}
                   invalid={invalid('hours') && form.activeHours.days?.length === 0}

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { routineApi, RoutineApiError, type Routine } from '@/lib/routines';
-import { Button as AxButton, Notice, Stack } from '@project-ax/ui';
+import { Button as AxButton, Notice, Stack, Text } from '@project-ax/ui';
 export function FireNowControl({
   routine,
   onFired,
@@ -71,9 +71,7 @@ export function FireNowControl({
         (failed ? (
           <Notice tone="danger">{status}</Notice>
         ) : (
-          <p role="status" className="text-xs text-muted-foreground">
-            {status}
-          </p>
+          <Text role="caption" live="polite">{status}</Text>
         ))}
     </Stack>
   );

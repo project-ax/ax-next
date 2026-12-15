@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, FormDialog, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, SaveBar, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure, Popover } from '../index.js';
+import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, FormDialog, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, SaveBar, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure, Popover, TimelineFold } from '../index.js';
 
 import { BasePage, FocusPage, ToggleGroup, type ToggleGroupItem, type ToggleGroupProps } from '../index.js';
 describe('props', () => {
@@ -1464,5 +1464,45 @@ describe('Button link form and ToggleGroup props', () => {
     expectTypeOf<Parameters<Extract<TG, { type: 'multiple' }>['onChange']>[0]>().toEqualTypeOf<('a' | 'b')[]>();
     expectTypeOf<Parameters<Extract<TG, { type: 'single' }>['onChange']>[0]>().toEqualTypeOf<'a' | 'b' | null>();
     void [ok, t1, t2, t3, t4, t5, t6, t7, ToggleGroup];
+  });
+});
+
+describe('S8-2 props', () => {
+  it('Text spoken is a string and live is polite or off', () => {
+    // @ts-expect-error spoken is a string
+    const a: ComponentProps<typeof Text> = { spoken: 1 };
+    // @ts-expect-error spoken is a string, never an element
+    const b: ComponentProps<typeof Text> = { spoken: createElement('b') };
+    // @ts-expect-error live is polite or off
+    const c: ComponentProps<typeof Text> = { live: 'assertive' };
+    // @ts-expect-error live is polite or off
+    const d: ComponentProps<typeof Text> = { live: true };
+    const ok: ComponentProps<typeof Text>[] = [{ spoken: 'x' }, { spoken: '' }, { live: 'polite' }, { live: 'off' }];
+    void [a, b, c, d, ok];
+  });
+
+  it('ToggleGroup names itself by label or inFieldset, never both or neither; TimelineFold; IconButton description', () => {
+    const base = { type: 'multiple', items: [{ value: 'a', label: 'A' }], value: [], onChange: () => {} } as const;
+    // @ts-expect-error label and inFieldset are exclusive
+    const a: ToggleGroupProps<'a'> = { ...base, label: 'x', inFieldset: true };
+    // @ts-expect-error a group needs a name: label or inFieldset
+    const b: ToggleGroupProps<'a'> = { ...base };
+    const ok: ToggleGroupProps<'a'>[] = [
+      { ...base, label: 'x' },
+      { ...base, inFieldset: true },
+    ];
+    // @ts-expect-error TimelineFold needs summary, label and children
+    const f1: ComponentProps<typeof TimelineFold> = { label: 'x', children: 'y' };
+    // @ts-expect-error TimelineFold needs a label
+    const f2: ComponentProps<typeof TimelineFold> = { summary: 'x', children: 'y' };
+    // @ts-expect-error TimelineFold needs children
+    const f3: ComponentProps<typeof TimelineFold> = { summary: 'x', label: 'y' };
+    const fOk: ComponentProps<typeof TimelineFold> = { summary: 'x', label: 'y', children: 'z' };
+    // @ts-expect-error description is a string
+    const d1: ComponentProps<typeof IconButton> = { label: 'x', icon: Plus, description: 1 };
+    // @ts-expect-error description is a string, never an element
+    const d2: ComponentProps<typeof IconButton> = { label: 'x', icon: Plus, description: createElement('b') };
+    const dOk: ComponentProps<typeof IconButton> = { label: 'x', icon: Plus, description: 'x' };
+    void [a, b, ok, f1, f2, f3, fOk, d1, d2, dOk];
   });
 });

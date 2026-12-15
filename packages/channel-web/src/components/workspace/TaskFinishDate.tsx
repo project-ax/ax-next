@@ -229,8 +229,7 @@ export function TaskFinishDate({
                 disabled={stuck !== null}
                 aria-describedby={describedBy}
               >
-                <span aria-hidden="true">{finishByShort(finishBy)}</span>
-                <Text inline visuallyHidden>Change finish date</Text>
+                <Text inline spoken="Change finish date">{finishByShort(finishBy)}</Text>
               </Button>
             </ChipTip>
           )

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { RoutineWebhookStatusOutputSchema, type RoutineWebhookStatus, type WebhookDetectedApp, type WebhookRefusalReason } from '@ax/routines-contract';
 import { routineApi } from '@/lib/routines';
-import { AsyncState, Button, Inline, Text, Timestamp } from '@project-ax/ui';
+import { AsyncState, Button, CustomSection, Inline, Stack, Text, Timestamp } from '@project-ax/ui';
+import { AppConnectionStatus } from '@/composites/AppConnectionStatus';
 const reasons: Record<WebhookRefusalReason, string> = {
   signature: 'the signature didn’t match. Check the signing secret',
   secret: 'the signing secret wasn’t available. Save it and try again',
@@ -33,21 +34,22 @@ export function TaskAppConnection({ agentId, routineId }: { agentId: string; rou
   // Evidence saved before app detection has a checked signature but no app, so whether it had a timestamp is unknown.
   const timestampUnknown = status?.app === null;
   const noTimestamp = !!status?.signatureChecked && !status.timestampChecked && !timestampUnknown;
-  return <div className="flex min-w-0 flex-col gap-3">
-    <p className="text-sm">Send a test from the other app’s webhook settings, then check the connection here. An accepted test follows the task’s usual update rules and may start paid work.</p>
+  return <Stack gap="md">
+    <Text>Send a test from the other app’s webhook settings, then check the connection here. An accepted test follows the task’s usual update rules and may start paid work.</Text>
     {failed ? <AsyncState status="error" skeleton="lines" loadingLabel="Checking app connection"
       error={{ message: 'We couldn’t check the connection.', onRetry: refresh }} />
-      : status ? <div className="flex flex-col gap-2" role="status">
-        <p className="text-sm">{status.lastAcceptedAt ? <>{name} connected · last accepted update <Timestamp value={status.lastAcceptedAt} /> · {status.signatureChecked ? (noTimestamp ? 'signature checked, no timestamp' : 'signature checked') : 'signature not checked'}</>
-          : status.verifiedAt ? <>{name} address verified <Timestamp value={status.verifiedAt} /> · Waiting for the first update</>
-            : status.setupReady ? 'Waiting for the first update' : 'Waiting for setup'}</p>
-        {status.lastAcceptedAt && noTimestamp && <Text role="meta">This app doesn’t sign the time it sent each update, so we can’t spot an old update that’s sent again.</Text>}
-        {status.lastAcceptedAt && <Text role="meta">Accepted means safely received. Check Updates for the check-in’s result.</Text>}
-        {status.refusals.length > 0 && <div className="flex flex-col gap-1 text-sm text-muted-foreground">
-          <p>Updates turned away since <Timestamp value={status.windowStart} />:</p>
-          <ul className="list-disc pl-5">{status.refusals.map(item => <li key={item.reason}>{item.count} because {reasons[item.reason]}.</li>)}</ul>
-        </div>}
-      </div> : <AsyncState status="loading" skeleton="lines" loadingLabel="Checking app connection" />}
+      : status ? <CustomSection reason="No package part is a live region over several lines, and the package has no bulleted list.">
+        <AppConnectionStatus refusals={status.refusals.length > 0 ? {
+          lead: <>Updates turned away since <Timestamp value={status.windowStart} />:</>,
+          items: status.refusals.map(item => ({ key: item.reason, text: `${item.count} because ${reasons[item.reason]}.` })),
+        } : undefined}>
+          <Text>{status.lastAcceptedAt ? <>{name} connected · last accepted update <Timestamp value={status.lastAcceptedAt} /> · {status.signatureChecked ? (noTimestamp ? 'signature checked, no timestamp' : 'signature checked') : 'signature not checked'}</>
+            : status.verifiedAt ? <>{name} address verified <Timestamp value={status.verifiedAt} /> · Waiting for the first update</>
+              : status.setupReady ? 'Waiting for the first update' : 'Waiting for setup'}</Text>
+          {status.lastAcceptedAt && noTimestamp && <Text role="meta">This app doesn’t sign the time it sent each update, so we can’t spot an old update that’s sent again.</Text>}
+          {status.lastAcceptedAt && <Text role="meta">Accepted means safely received. Check Updates for the check-in’s result.</Text>}
+        </AppConnectionStatus>
+      </CustomSection> : <AsyncState status="loading" skeleton="lines" loadingLabel="Checking app connection" />}
     <Inline><Button type="button" intent="secondary" disabled={!status && !failed} onClick={refresh}>Check connection</Button></Inline>
-  </div>;
+  </Stack>;
 }

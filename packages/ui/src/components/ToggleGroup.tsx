@@ -19,8 +19,6 @@ export interface ToggleGroupItem<V extends string> {
 }
 
 interface ToggleGroupCommonProps<V extends string> {
-  /** Names the group. */
-  label: string;
   items: readonly ToggleGroupItem<V>[];
   size?: 'sm' | 'md';
   disabled?: boolean;
@@ -46,9 +44,22 @@ interface ToggleGroupMultipleProps<V extends string> extends ToggleGroupCommonPr
   required?: never;
 }
 
+type ToggleGroupName =
+  | {
+      /** Names the group. */
+      label: string;
+      inFieldset?: never;
+    }
+  | {
+      /** Inside a `Fieldset` whose legend names it: the group keeps role="group", aria-invalid and aria-describedby,
+       *  but no name of its own, so the legend's name is said once. */
+      inFieldset: true;
+      label?: never;
+    };
+
 // V is inferred from `items` alone (NoInfer elsewhere): inferring it from a single group's `value` as well would widen a
 // multiple group's V to string.
-export type ToggleGroupProps<V extends string> = ToggleGroupSingleProps<V> | ToggleGroupMultipleProps<V>;
+export type ToggleGroupProps<V extends string> = (ToggleGroupSingleProps<V> | ToggleGroupMultipleProps<V>) & ToggleGroupName;
 
 // Items wrap onto the next line on a narrow screen rather than scrolling the page sideways. Radix's roving focus group
 // parks focus on the root for a moment on the way to an item; the class hides that, as in Tabs.
@@ -86,7 +97,7 @@ function ignore(e: MouseEvent<HTMLButtonElement>) {
 }
 
 export function ToggleGroup<V extends string>(props: ToggleGroupProps<V>) {
-  const { label, items, size = 'md', disabled, busy, invalid, 'aria-describedby': describedBy } = props;
+  const { items, size = 'md', disabled, busy, invalid, 'aria-describedby': describedBy } = props;
   const base = useId();
   const reasonId = (i: number) => `${base}-reason-${i}`;
   const known = (v: string): v is V => items.some((item) => item.value === v);
@@ -137,7 +148,7 @@ export function ToggleGroup<V extends string>(props: ToggleGroupProps<V>) {
   });
 
   const common = {
-    'aria-label': label,
+    'aria-label': props.inFieldset ? undefined : props.label,
     'aria-busy': busy ? true : undefined,
     'aria-invalid': invalid ? true : undefined,
     'aria-describedby': describedBy,

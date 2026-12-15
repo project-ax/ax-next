@@ -12,6 +12,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { todayQueue, type TodayGroup } from '@/lib/today-queue';
 import { WorkspaceApiError, workspaceApi } from '@/lib/workspace-api';
 import type { Decision, TaskRow, TaskRowReport } from '@/lib/workspace-types';
+import { rowItemsThatWontShrink } from '@/test-utils/flex-shrink';
 import { MARK_DONE_NOT_ALLOWED } from '../TaskMarkDone';
 import { CANT_SHOW } from '../TaskPage';
 import { TodayTaskGroup } from '../TodayTaskGroup';
@@ -265,7 +266,7 @@ describe('TodayTaskGroup (TASK-933)', () => {
       'Its last 3 check-ins didn’t leave an update. It checked in but didn’t say how it went.',
     );
     const said = within(block).getByText('Caveman said: Two tickets are still open.');
-    expect(said).toHaveClass('text-muted-foreground');
+    expect(said).toHaveClass('ax-text-fg-muted');
     expect(miss.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(block).getByRole('button', { name: 'Reply' })).toBeInTheDocument();
     first.unmount();
@@ -381,10 +382,31 @@ describe('TodayTaskGroup (TASK-933)', () => {
       group([row({ name, task: report('needs-you', { ask }) })]),
     );
     const line = screen.getByText(ask);
-    expect(line).toHaveAttribute('title', ask);
+    expect(line.closest('[title]')).toHaveAttribute('title', ask);
     const heading = screen.getByText(name);
-    expect(heading).toHaveAttribute('title', name);
+    expect(heading.closest('[title]')).toHaveAttribute('title', name);
     expect(container.querySelector('img, strong, em')).toBeNull();
+  });
+
+  it('is a list item holding a group named by its level-2 heading, which says the name and the state', () => {
+    renderGroup(group([asking()]));
+    const block = screen.getByRole('group', { name: /^Zero open support tickets\s*, needs you/ });
+    expect(block.parentElement?.tagName).toBe('LI');
+    const heading = within(block).getByRole('heading', { level: 2 });
+    expect(block).toHaveAttribute('aria-labelledby', heading.id);
+    expect(heading).toHaveAccessibleName(/^Zero open support tickets\s*, needs you/);
+  });
+
+  it('a long unbroken name, ask or held line never holds the block wider than the screen', () => {
+    // jsdom lays nothing out: this pins what the wrap (or the name's one truncated line) depends on, that no flex row
+    // between each line and the list item holds it at its min-content width (`rowItemsThatWontShrink` says why).
+    const name = 'n'.repeat(120);
+    const ask = 'a'.repeat(120);
+    renderGroup(group([row({ name, task: report('needs-you', { ask }), noRecentUpdate: misses(3) })]));
+    const li = screen.getByRole('group', { name: new RegExp(`^${name}`) }).closest('li')!;
+    for (const text of [name, `Caveman asks: ${ask}`, 'Task · Caveman']) {
+      expect(rowItemsThatWontShrink(screen.getByText(text), li), text).toEqual([]);
+    }
   });
 
   it('draws its approvals inside the block', () => {
@@ -465,7 +487,7 @@ describe('a task that thinks it’s done (TASK-950)', () => {
     expect(block).toHaveTextContent(', needs you');
     expect(within(block).getByText('Caveman thinks this is done.')).toBeInTheDocument();
     expect(within(block).getByText(UPDATE)).toBeInTheDocument();
-    expect(within(block).getByText(`Caveman asks: ${ASK}`)).toHaveClass('text-muted-foreground');
+    expect(within(block).getByText(`Caveman asks: ${ASK}`)).toHaveClass('ax-text-fg-muted');
     expect(within(block).queryByRole('button', { name: 'Reply' })).toBeNull();
     expect(within(block).getByRole('link', { name: /Open task/ })).toBeInTheDocument();
   });
@@ -814,6 +836,26 @@ describe('a task that thinks it’s done (TASK-950)', () => {
     act(() => cancel.focus());
     fireEvent.click(cancel);
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Mark done' }));
+  });
+
+  it('Mark done’s question, its reason and its failure never hold the block wider than the screen (S8-2)', async () => {
+    // As above: no flex row between each line in Mark done's controls and the list item holds it at its min-content
+    // width, so it wraps inside the block on a phone.
+    const off = renderGroup(group([claimed({ canMarkDone: false })]));
+    const reason = screen.getByText(MARK_DONE_NOT_ALLOWED);
+    expect(rowItemsThatWontShrink(reason, reason.closest('li')!)).toEqual([]);
+    off.unmount();
+
+    const asking = renderGroup(group([claimed({ steps: { done: 1, total: 3 } })]));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }));
+    const question = screen.getByText('2 steps aren’t ticked. They’ll stay on the task as they are.');
+    expect(rowItemsThatWontShrink(question, question.closest('li')!)).toEqual([]);
+    asking.unmount();
+
+    renderGroup(group([claimed()]));
+    await failWhileBusy(screen.getByRole('button', { name: 'Mark done' }), 503);
+    const failure = screen.getByText(UNCONFIRMED);
+    expect(rowItemsThatWontShrink(failure, failure.closest('li')!)).toEqual([]);
   });
 
   it('hands focus to Today’s consent region before the block leaves', async () => {

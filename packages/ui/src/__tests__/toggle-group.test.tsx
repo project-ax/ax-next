@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { Columns2, FileText, ListTodo } from 'lucide-react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ToggleGroup } from '../index.js';
+import { Fieldset, ToggleGroup } from '../index.js';
 import type { ToggleGroupItem } from '../index.js';
 
 afterEach(cleanup);
@@ -308,5 +308,36 @@ describe('ToggleGroup states', () => {
     const html = renderToString(<ToggleGroup type="multiple" label="Days" items={DAYS} value={['mon']} onChange={() => {}} />);
     expect(html).toContain('aria-pressed="true"');
     expect(html).not.toContain('style=');
+  });
+});
+
+describe('ToggleGroup inFieldset', () => {
+  const setup = (extra: object = {}) =>
+    render(
+      <Fieldset legend="Active days" description="Pick the days it runs.">
+        <ToggleGroup type="multiple" inFieldset items={DAYS} value={[]} onChange={() => {}} {...extra} />
+      </Fieldset>,
+    );
+
+  it('exactly one group is named "Active days" (the fieldset); the toggle root has no accessible name and no aria-label', () => {
+    setup();
+    expect(screen.getAllByRole('group', { name: 'Active days' })).toHaveLength(1);
+    const root = screen.getAllByRole('group').find((g) => g.querySelector('button') && g.tagName !== 'FIELDSET')!;
+    expect(root.getAttribute('role')).toBe('group');
+    expect(root.hasAttribute('aria-label')).toBe(false);
+    expect(screen.getAllByRole('group')).toHaveLength(2);
+  });
+
+  it('keeps invalid and aria-describedby on the root, and arrow keys still reach every item', async () => {
+    setup({ invalid: true, 'aria-describedby': 'err' });
+    const root = screen.getAllByRole('group').find((g) => g.querySelector('button') && g.tagName !== 'FIELDSET')!;
+    expect(root.getAttribute('aria-invalid')).toBe('true');
+    expect(root.getAttribute('aria-describedby')).toBe('err');
+    const items = screen.getAllByRole('button');
+    act(() => items[0]!.focus());
+    for (let i = 1; i < items.length; i++) {
+      fireEvent.keyDown(items[i - 1]!, { key: 'ArrowRight' });
+      await waitFor(() => expect(document.activeElement).toBe(items[i]));
+    }
   });
 });

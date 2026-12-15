@@ -89,34 +89,29 @@ describe('FireRowsTable warning', () => {
 
   it("shows a fire's warning under its status", () => {
     render(<FireRowsTable fires={[{ ...firstFire, warning: WARNING }]} />);
-    const line = screen.getByTestId('routine-warning');
+    const text = screen.getByText(WARNING);
+    const line = text.closest('p')!;
     expect(line.textContent).toContain(WARNING);
-    expect(line.getAttribute('title')).toBe(WARNING);
-    expect(screen.getByText(WARNING)).toBeTruthy();
     // The run history wraps, so the whole sentence reads; isolated direction.
-    const text = line.querySelector('[dir="auto"]')!;
-    expect(text.className).toContain('break-words');
-    expect(text.className).not.toContain('truncate');
-    expect(text.textContent).toContain(WARNING);
+    expect(text.tagName).toBe('BDI');
+    expect(line.className).toContain('ax-break-words');
+    expect(line.className).not.toContain('ax-truncate');
   });
 
   it('is not styled as an error', () => {
     const { container } = render(
       <FireRowsTable fires={[{ ...firstFire, warning: WARNING }]} />,
     );
-    const line = screen.getByTestId('routine-warning');
-    expect(line.className).toContain('text-muted-foreground');
-    expect(line.className).not.toContain('destructive');
-    // Nothing inside the warning line is destructive either.
-    expect(line.querySelector('[class*="destructive"]')).toBeNull();
-    // And no destructive text anywhere in the row apart from the status chip
-    // (which is `ok` here, so nothing at all).
-    expect(container.querySelector('[class*="destructive"]')).toBeNull();
+    const line = screen.getByText(WARNING).closest('p')!;
+    expect(line.className).toContain('ax-text-fg-muted');
+    expect(line.closest('[class*="status-danger"]')).toBeNull();
+    // No danger text anywhere in the row apart from the status chip (which is `ok` here, so nothing at all).
+    expect(container.querySelector('[class*="ax-text-status-danger"]')).toBeNull();
   });
 
   it('draws no warning line for a fire without one', () => {
     render(<FireRowsTable fires={[firstFire, secondFire]} />);
-    expect(screen.queryByTestId('routine-warning')).toBeNull();
+    expect(screen.queryByText('Warning:')).toBeNull();
   });
 
   it('keeps a warning and an error apart: the error stays destructive, the warning does not', () => {
@@ -128,8 +123,10 @@ describe('FireRowsTable warning', () => {
     // The whole message wraps in a danger notice under the row (not a one-line badge); the warning stays out of it.
     const error = screen.getByText('boom');
     expect(error.closest('[class*="status-danger"]')).not.toBeNull();
-    expect(error.closest('li')).toBe(screen.getByTestId('routine-warning').closest('li'));
-    expect(screen.getByTestId('routine-warning').className).not.toContain('destructive');
+    const warning = screen.getByText(WARNING);
+    expect(error.closest('li')).toBe(warning.closest('li'));
+    expect(warning.closest('[class*="status-danger"]')).toBeNull();
+    expect(warning.closest('p')!.className).not.toContain('ax-text-status-danger');
   });
 
   it('renders a hostile warning as literal text', () => {

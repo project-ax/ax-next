@@ -291,7 +291,7 @@ function RoutineForm({
               />
               {form.activeHours && (
                 <>
-                {/* The Fieldset carries the days' help and error; their own group repeats its name. */}
+                {/* The Fieldset names the days and carries their help and their error; the days' own group is unnamed and needs no describedBy. */}
                 <Fieldset
                   legend="Active days"
                   description="Selected days name when the window starts. Overnight hours continue into the next morning."
@@ -475,18 +475,16 @@ function RoutineForm({
         >
           {error}
           {uncertain && (
-            <p>
+            <Text role="meta">
               {mode === 'edit'
                 ? 'We couldn’t confirm the result. Save sends the same change again.'
                 : 'We couldn’t confirm the result. Try again sends the same change.'}
-            </p>
+            </Text>
           )}
         </Notice>
       )}
       {!validation.success && issueShown && (
-        <p id={`${id}-issue`} className="text-sm text-destructive" role="status">
-          {validation.error.issues[0]?.message}
-        </p>
+        <Text id={`${id}-issue`} live="polite">{validation.error.issues[0]?.message}</Text>
       )}
       {!canEdit && (
         <Notice tone="info">You don’t have permission to edit this task.</Notice>

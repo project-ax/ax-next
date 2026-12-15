@@ -1,7 +1,7 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite';
 import { StatusBadge } from './StatusBadge.js';
 import { StatusMark } from './StatusMark.js';
-import { Timeline, TimelineEntry } from './Timeline.js';
+import { Timeline, TimelineEntry, TimelineFold } from './Timeline.js';
 
 // Fixed clock so screenshots never drift. Baselines run in a browser pinned to UTC / en-US (playwright.config.ts).
 const NOW = new Date('2026-10-23T19:00:00Z');
@@ -96,6 +96,33 @@ export const LongText: Story = {
       </TimelineEntry>
       <TimelineEntry mark={<StatusBadge tone="neutral" size="sm">You</StatusBadge>} time="2026-10-23T18:30:00Z" now={NOW}>
         {`${LONG}-${LONG}`.replace(/\s/g, '_')}
+      </TimelineEntry>
+    </Timeline>
+  ),
+};
+
+export const WithFold: Story = {
+  render: () => (
+    <Timeline label="Check-ins">
+      <TimelineEntry mark={<StatusMark tone="warning" label="Needs you" />} time="2026-10-23T18:55:00Z" now={NOW}>
+        One invoice has no purchase order.
+      </TimelineEntry>
+      <TimelineEntry mark={<StatusMark tone="success" label="On track" />} time="2026-10-22T18:55:00Z" now={NOW}>
+        All three invoices matched the ledger.
+      </TimelineEntry>
+      <TimelineFold summary="3 earlier check-ins, all on track" label="Earlier check-ins">
+        <TimelineEntry mark={<StatusMark tone="success" label="On track" />} time="2026-10-21T18:55:00Z" now={NOW}>
+          Reconciled the morning batch.
+        </TimelineEntry>
+        <TimelineEntry mark={<StatusMark tone="success" label="On track" />} time="2026-10-20T18:55:00Z" now={NOW}>
+          Reconciled the morning batch.
+        </TimelineEntry>
+        <TimelineEntry mark={<StatusMark tone="success" label="On track" />} time="2026-10-19T18:55:00Z" now={NOW}>
+          Reconciled the morning batch.
+        </TimelineEntry>
+      </TimelineFold>
+      <TimelineEntry mark={<StatusMark tone="neutral" label="No recent update" />} time="2026-10-10T19:00:00Z" now={NOW}>
+        Nothing to report.
       </TimelineEntry>
     </Timeline>
   ),

@@ -165,8 +165,8 @@ describe('structured routine form', () => {
     it('keeps an empty selection editable but refuses its real submit with an accessible error', async () => {
       await hours();
       for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) fireEvent.click(screen.getByRole('button', { name: day }));
-      // The Fieldset (first) carries the days' error; the buttons' own group repeats its name and is invalid.
-      const days = screen.getAllByRole('group', { name: 'Active days' })[0]!;
+      // The Fieldset names the days once and carries their error; the buttons' own group is unnamed and invalid.
+      const days = screen.getByRole('group', { name: 'Active days' });
       expect(days).toHaveAccessibleDescription(expect.stringContaining('Choose at least one active day.'));
       expect(within(days).getByRole('group')).toHaveAttribute('aria-invalid', 'true');
       expect(screen.getByRole('alert')).toHaveTextContent('Choose at least one active day.');

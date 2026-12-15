@@ -12,6 +12,7 @@
  * the expected words from the frozen `NOW` (local noon), so nothing depends on where or when the
  * suite runs.
  */
+import { rowItemsThatWontShrink } from '@/test-utils/flex-shrink';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest';
 import { act, fireEvent, isInaccessible, render, screen, waitFor, within } from '@testing-library/react';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
@@ -1115,11 +1116,35 @@ describe('TaskPage (TASK-910)', () => {
   it('the agent’s words are quoted, but our own “can’t show” sentence isn’t', async () => {
     taskMock.mockResolvedValue(detail({ task: report({ ask: null }) }));
     const view = await renderReady();
-    expect(within(latestUpdate()).getByText('3 open. I’m answering #4411 and #4412 now.').className).toMatch(/before:content/);
+    expect(within(latestUpdate()).getByText('3 open. I’m answering #4411 and #4412 now.').closest('q')).not.toBeNull();
     view.unmount();
     taskMock.mockResolvedValue(detail({ task: report({ ask: null, update: null }) }));
     await renderReady();
-    expect(within(latestUpdate()).getByText('It left an update we can’t show.').className).not.toMatch(/before:content|after:content/);
+    expect(within(latestUpdate()).getByText('It left an update we can’t show.').closest('q')).toBeNull();
+  });
+
+  it.each<[string, { ask: string | null; update: string }, string, boolean]>([
+    ['the latest update', { ask: null, update: 'u'.repeat(120) }, 'u'.repeat(120), false],
+    ['the ask line in the card', { ask: 'a'.repeat(120), update: 'On it.' }, `Quill asks: ${'a'.repeat(120)}`, true],
+  ])('a 120-character token in %s wraps: nothing holds it wide in a row', async (_name, over, text, held) => {
+    taskMock.mockResolvedValue(
+      detail({ task: report({ ...over }), ...(held ? { noRecentUpdate: { inARow: 1, reason: 'no-report' as const, at: REPORTED, autoPaused: false } } : {}) }),
+    );
+    await renderReady();
+    const card = latestUpdate();
+    expect(rowItemsThatWontShrink(within(card).getByText(text), card)).toEqual([]);
+  });
+
+  it('a 120-character ask in the banner wraps, and the avatar sits above it, never stretched', async () => {
+    const ask = 'a'.repeat(120);
+    taskMock.mockResolvedValue(detail({ task: report({ ask }) }));
+    await renderReady();
+    const banner = askBanner();
+    expect(rowItemsThatWontShrink(within(banner).getByText(ask), banner)).toEqual([]);
+    const avatar = banner.querySelector('.ax-w-avatar-sm');
+    expect(avatar).not.toBeNull();
+    // Its own row, so the banner's column can't stretch it.
+    expect(avatar!.parentElement).toHaveClass('ax-flex', 'ax-flex-row');
   });
 
   it('someone who can’t edit sees each About row’s state, never an Edit they can’t use', async () => {
@@ -1382,7 +1407,7 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
     const ask = within(latest).getByText(
       'Quill asks: Want me to draft a reply to #4410 for you to send?',
     );
-    expect(ask).toHaveClass('text-muted-foreground');
+    expect(ask).toHaveClass('ax-text-fg-muted');
     const text = latest.textContent ?? '';
     expect(text.indexOf(LAST_UPDATE)).toBeLessThan(text.indexOf('Quill asks:'));
   });
@@ -1590,7 +1615,7 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
       'Press Resume, and it’ll try again at its next check-in.',
     );
     // Not the plain paused line: this one is shown, since the pill can't say why.
-    expect(pageNote(note)).not.toHaveClass('sr-only');
+    expect(pageNote(note)).not.toHaveClass('ax-sr-only');
     expect(
       within(missBanner('Needs you')).getByText(
         'Its last 5 check-ins didn’t leave an update. It checked in but didn’t say how it went.',
@@ -1844,7 +1869,7 @@ describe('TaskPage: replies and checking in now (TASK-931)', () => {
     const latest = latestUpdate();
     expect(
       within(latest).getByText('Quill asks: Want me to draft a reply to #4410 for you to send?'),
-    ).toHaveClass('text-muted-foreground');
+    ).toHaveClass('ax-text-fg-muted');
     fireEvent.click(within(latest).getByRole('button', { name: 'Reply' }));
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: BOX }));
   });
@@ -2339,6 +2364,21 @@ describe('TaskPage: finishing a task (TASK-950)', () => {
     fireEvent.click(anyway);
     await waitFor(() => expect(completeMock).toHaveBeenCalledTimes(2));
     expect(completeMock.mock.calls[1]![2]).toEqual(completeMock.mock.calls[0]![2]);
+  });
+
+  it('a Mark done anyway nobody could confirm puts focus back on it from <body>', async () => {
+    taskMock.mockResolvedValue(claimed({ steps: [STEPS[1]!] }));
+    await renderReady();
+    fireEvent.click(within(claim()).getByRole('button', { name: 'Mark done' }));
+    const answer = deferred<{ done: true }>();
+    completeMock.mockReturnValue(answer.promise);
+    const anyway = screen.getByRole('button', { name: 'Mark done anyway' });
+    act(() => anyway.focus());
+    fireEvent.click(anyway);
+    dropFocusOnBody();
+    await act(async () => answer.reject(new WorkspaceApiError('/tasks/a1/t1/complete', 503)));
+    await waitFor(() => expect(anyway).not.toHaveAttribute('aria-busy'));
+    expect(document.activeElement).toBe(anyway);
   });
 
   /** Presses whichever Mark done is on screen (never both are), and Mark done anyway if it asks. */
@@ -3335,7 +3375,7 @@ describe('TaskPage: the minimal header and the ⋯ menu (2026-10-29)', () => {
     expect(tip).toHaveTextContent(why);
   });
 
-  it('a paused task’s Resume is the page’s one primary action, in words; its paused line is hidden text', async () => {
+  it('a paused task’s Resume is the page’s one primary action, in words; its paused line shows under the meta row', async () => {
     taskMock.mockResolvedValue(detail({ enabled: false, nextCheckAt: null, task: report({ ask: null }) }));
     await renderReady();
     const resume = screen.getByRole('button', { name: 'Resume' });
@@ -3343,7 +3383,10 @@ describe('TaskPage: the minimal header and the ⋯ menu (2026-10-29)', () => {
     expect(resume).toHaveClass('ax-bg-action');
     expect(screen.getByRole('button', { name: 'Check now' })).not.toHaveClass('ax-bg-action');
     expect(screen.getByRole('heading', { level: 1 }).parentElement).toHaveTextContent('Paused');
-    expect(pageNote(PAUSED_NOTE)).toHaveClass('sr-only');
+    const paused = pageNote(PAUSED_NOTE);
+    expect(paused).toBeVisible();
+    expect(paused).not.toHaveClass('ax-sr-only');
+    expect(paused).not.toHaveClass('sr-only');
   });
 
   it('a Repeat job’s pill says Scheduled, or Paused, and its runs past the newest four wait behind N earlier', async () => {
