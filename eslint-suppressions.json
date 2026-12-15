@@ -439,17 +439,6 @@
       "count": 28
     }
   },
-  "packages/channel-web/src/components/workspace/TaskSteps.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 3
-    },
-    "ax-ui/no-classname": {
-      "count": 8
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 9
-    }
-  },
   "packages/channel-web/src/components/workspace/bits.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 9

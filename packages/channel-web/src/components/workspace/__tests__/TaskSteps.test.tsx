@@ -202,6 +202,75 @@ describe('TaskSteps: what it shows (TASK-948)', () => {
   it('the can’t-show line uses the decided apostrophe', () => {
     expect(STEP_CANT_SHOW).toBe('We can’t show this step’s text.');
   });
+
+  it('is heard as the whole count, and seen as the short one', () => {
+    renderSteps(STEPS);
+    const heading = screen.getByRole('heading', { level: 2, name: 'Steps · 1 of 3 done' });
+    expect(within(heading).getByText('1/3')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('mounts its status line with the section, before it has words to say', () => {
+    renderSteps();
+    const status = screen.getByRole('status');
+    expect(status.textContent).toBe('');
+    expect(screen.getByRole('region', { name: /^Steps/ })).toContainElement(status);
+  });
+});
+
+/**
+ * A step's words: who added them is a tooltip on the words (the minimal redesign, 2026-10-29), so the words are a Tab
+ * stop exactly while that tooltip is there. Found through the id the step's options button points at.
+ */
+describe('TaskSteps: a step’s words', () => {
+  const wordsOf = (stepText: string) => {
+    const id = options(stepText).getAttribute('aria-describedby');
+    expect(id).not.toBeNull();
+    return document.getElementById(id!)!;
+  };
+
+  it('the agent’s words are a Tab stop whose tooltip says who added them; the person’s are not', async () => {
+    const error = vi.spyOn(console, 'error');
+    renderSteps();
+    const agents = wordsOf('Export every article');
+    expect(agents).toHaveTextContent('Export every article');
+    expect(agents).toHaveAttribute('tabindex', '0');
+    act(() => agents.focus());
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('added by Quill');
+    act(() => agents.blur());
+
+    const persons = wordsOf('Check the redirects');
+    expect(persons).toHaveTextContent('Check the redirects');
+    expect(persons).not.toHaveAttribute('tabindex');
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('while a step is reworded its words stay for a screen reader only, and are no Tab stop', async () => {
+    const error = vi.spyOn(console, 'error');
+    renderSteps();
+    const id = options('Tell the team').getAttribute('aria-describedby')!;
+    await edit('Tell the team');
+    const words = document.getElementById(id)!;
+    expect(words).toHaveTextContent('Tell the team');
+    expect(words).toHaveClass('ax-sr-only');
+    expect(words).not.toHaveAttribute('tabindex');
+    fireEvent.keyDown(editInput(), { key: 'Escape' });
+    // Back in place: seen, and a Tab stop again.
+    expect(document.getElementById(id)).not.toHaveClass('ax-sr-only');
+    expect(document.getElementById(id)).toHaveAttribute('tabindex', '0');
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('a Done task’s words are a Tab stop with that tooltip only where the agent added the step', async () => {
+    const error = vi.spyOn(console, 'error');
+    render(<TaskSteps agentId="a1" routineId="t1" agentName="Quill" steps={PLAN} onChanged={vi.fn()} readOnly />);
+    const [agents, persons] = within(screen.getByRole('list')).getAllByRole('listitem');
+    const stop = agents!.querySelector('[tabindex="0"]') as HTMLElement;
+    expect(stop).toHaveTextContent('Done: Export every article');
+    act(() => stop.focus());
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('added by Quill');
+    expect(persons!.querySelector('[tabindex]')).toBeNull();
+    expect(error).not.toHaveBeenCalled();
+  });
 });
 
 describe('TaskSteps: ticking (TASK-949)', () => {
