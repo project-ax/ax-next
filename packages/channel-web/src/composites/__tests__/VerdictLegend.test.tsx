@@ -14,6 +14,8 @@ describe('VerdictLegend', () => {
   it('is a list named by its label, one item per entry, in order', () => {
     render(<VerdictLegend label="What the choices mean" items={ITEMS} />);
     const list = screen.getByRole('list', { name: 'What the choices mean' });
+    // jsdom gives a ul an implicit list role; Safari needs the explicit one.
+    expect(list).toHaveAttribute('role', 'list');
     const items = screen.getAllByRole('listitem');
     expect(items).toHaveLength(3);
     expect(items.map((li) => li.textContent)).toEqual(['Allow', 'Ask first', 'Deny']);

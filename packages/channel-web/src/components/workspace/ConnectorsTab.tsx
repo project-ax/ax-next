@@ -455,44 +455,44 @@ function Grants({
   );
   return (
     <CustomSection reason="GrantLine (workspace/bits.tsx) hands focus back after a revoke by its data-return-focus mark, and no package part carries a data attribute.">
-    <GrantLinesLanding>
-    <Stack gap="xs">
-      {rows.length === 0 && moved === 0 && (
-        <Text role="meta">
-          {shared
-            ? 'Nothing yet — nobody has granted anything beyond the rules above.'
-            : "Nothing yet — you haven't granted anything beyond the rules above."}
-        </Text>
-      )}
-      {rows.map((row, i) => (
-        <GrantLine
-          key={`${row.source}#${String(i)}`}
-          row={row}
-          busy={revoking.has(row.source)}
-          onRevoke={onRevoke}
-        />
-      ))}
-      {shared && siteYouCannotRemove && (
-        <Text role="meta">
-          Sites allowed here reach everyone who uses {name}. A team admin can
-          remove them.
-        </Text>
-      )}
-      {moved > 0 && (
-        <Text role="meta">
-          Access you approved for a connector is in that connector&apos;s
-          details.
-        </Text>
-      )}
-      {incomplete && (
-        <Text role="meta">
-          One of the places we look didn&apos;t answer, so there may be more
-          than this.
-        </Text>
-      )}
-      {notice !== null && <Text role="meta">{notice}</Text>}
-    </Stack>
-    </GrantLinesLanding>
+      <GrantLinesLanding>
+        <Stack gap="xs">
+          {rows.length === 0 && moved === 0 && (
+            <Text role="meta">
+              {shared
+                ? 'Nothing yet — nobody has granted anything beyond the rules above.'
+                : "Nothing yet — you haven't granted anything beyond the rules above."}
+            </Text>
+          )}
+          {rows.map((row, i) => (
+            <GrantLine
+              key={`${row.source}#${String(i)}`}
+              row={row}
+              busy={revoking.has(row.source)}
+              onRevoke={onRevoke}
+            />
+          ))}
+          {shared && siteYouCannotRemove && (
+            <Text role="meta">
+              Sites allowed here reach everyone who uses {name}. A team admin can
+              remove them.
+            </Text>
+          )}
+          {moved > 0 && (
+            <Text role="meta">
+              Access you approved for a connector is in that connector&apos;s
+              details.
+            </Text>
+          )}
+          {incomplete && (
+            <Text role="meta">
+              One of the places we look didn&apos;t answer, so there may be more
+              than this.
+            </Text>
+          )}
+          {notice !== null && <Text role="meta">{notice}</Text>}
+        </Stack>
+      </GrantLinesLanding>
     </CustomSection>
   );
 }
