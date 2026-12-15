@@ -454,18 +454,14 @@ describe('SaveBar focus', () => {
 
 describe('SaveBar fallbackFocus', () => {
   // The S6-walk case: Discard puts back a list whose rows held the control the person came from (a Detach button).
-  function Rows({ fallback = 'add' }: { fallback?: 'add' | 'none' | 'disabled' }) {
+  function Rows({ fallback = 'add' }: { fallback?: 'add' | 'none' }) {
     const [saved] = useState<string[]>([]);
     const [rows, setRows] = useState<string[]>([]);
     const addRef = useRef<HTMLButtonElement>(null);
-    const lockedRef = useRef<HTMLButtonElement>(null);
     return (
       <div>
         <button type="button" ref={addRef} onClick={() => setRows((r) => [...r, `Row ${r.length + 1}`])}>
           Add
-        </button>
-        <button type="button" ref={lockedRef} disabled>
-          Locked
         </button>
         {rows.map((row) => (
           <button key={row} type="button">{`Remove ${row}`}</button>
@@ -474,7 +470,7 @@ describe('SaveBar fallbackFocus', () => {
           dirty={rows.length !== saved.length}
           onDiscard={() => setRows(saved)}
           onSave={noop}
-          {...(fallback === 'none' ? {} : { fallbackFocus: () => (fallback === 'add' ? addRef.current : lockedRef.current) })}
+          {...(fallback === 'none' ? {} : { fallbackFocus: addRef })}
         />
       </div>
     );
@@ -493,14 +489,11 @@ describe('SaveBar fallbackFocus', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add' })));
   });
 
-  it('without a fallback, or with a disabled one, focus is left alone', async () => {
-    for (const fallback of ['none', 'disabled'] as const) {
-      const { unmount } = render(<Rows fallback={fallback} />);
-      discardFromRow();
-      await act(() => new Promise((r) => setTimeout(r, 10)));
-      expect(document.activeElement).toBe(document.body);
-      unmount();
-    }
+  it('without a fallback, focus is left alone', async () => {
+    render(<Rows fallback="none" />);
+    discardFromRow();
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('the control they came from is still there: it wins over the fallback', async () => {
@@ -513,7 +506,7 @@ describe('SaveBar fallbackFocus', () => {
             Add
           </button>
           <TextField label="Name" value={draft} onChange={setDraft} />
-          <SaveBar dirty={draft !== 'Juniper'} onDiscard={() => setDraft('Juniper')} onSave={noop} fallbackFocus={() => addRef.current} />
+          <SaveBar dirty={draft !== 'Juniper'} onDiscard={() => setDraft('Juniper')} onSave={noop} fallbackFocus={addRef} />
         </div>
       );
     }

@@ -127,7 +127,8 @@ function keepFocusOnThePage(title: HTMLElement | null): () => void {
     if (last === null || last.isConnected || keyboardIsClaimed(document)) return;
     last = null;
     afterTicks(3, () => {
-      if (!keyboardIsClaimed(document) && title.isConnected) title.focus();
+      // No scroll: on a phone the header scrolls away, and a jump to the top reads as the page moving under them.
+      if (!keyboardIsClaimed(document) && title.isConnected) title.focus({ preventScroll: true });
     });
   });
   document.addEventListener('focusin', onFocusIn);

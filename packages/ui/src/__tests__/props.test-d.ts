@@ -813,7 +813,7 @@ describe('field props', () => {
       { dirty: true, onDiscard: f, onSave: f, busy: true, disabled: true },
       { dirty: false, onDiscard: f, onSave: undefined, busy: undefined, disabled: undefined, warning: undefined },
       { dirty: true, onDiscard: f, warning: 'Saving cancels updates.' },
-      { dirty: true, onDiscard: f, fallbackFocus: () => null, warning: undefined },
+      { dirty: true, onDiscard: f, fallbackFocus: { current: null }, warning: undefined },
       { dirty: true, onDiscard: f, fallbackFocus: undefined },
     ];
     // @ts-expect-error dirty is required
@@ -828,7 +828,7 @@ describe('field props', () => {
     const s5: P = { dirty: true, onDiscard: f, busy: 'yes' };
     // @ts-expect-error warning is a string
     const s6: P = { dirty: true, onDiscard: f, warning: true };
-    // @ts-expect-error fallbackFocus is read when the bar hides: a function, not an element
+    // @ts-expect-error fallbackFocus is a ref, read when the bar hides, not an element
     const s7: P = { dirty: true, onDiscard: f, fallbackFocus: document.body };
     void [sOk, s1, s2, s3, s4, s5, s6, s7];
   });

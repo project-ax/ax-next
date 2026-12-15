@@ -240,7 +240,7 @@ export function SkillAttachmentsSection({
         </Stack>
       </Card>
       {/* Discard can take away the row focus came from (a Detach): "Attach skill" is where it lands then. */}
-      <SaveBar dirty={dirty} onSave={() => void save()} busy={saving} onDiscard={discard} fallbackFocus={() => attachRef.current} />
+      <SaveBar dirty={dirty} onSave={() => void save()} busy={saving} onDiscard={discard} fallbackFocus={attachRef} />
     </Section>
   );
 }

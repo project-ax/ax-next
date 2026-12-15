@@ -147,7 +147,8 @@ describe('the connector editor pages', () => {
     fireEvent.click(tryAgain);
     expect(await screen.findByLabelText(/service name/i)).toHaveValue('Stripe');
     expect(screen.getByRole('heading', { level: 1, name: 'Edit Stripe' })).toBeInTheDocument();
-    // Try again goes with the error it sat in; focus lands on the page's title, never <body> (S6-walk).
+    // The loaded form opens on its own EditorPage, whose title takes focus on mount. (The fix for a Try again that
+    // fails again, S6-walk, is pinned by the next test.)
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Edit Stripe' })));
   });
 

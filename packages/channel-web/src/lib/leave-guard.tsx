@@ -124,8 +124,24 @@ const asking = () => pending !== null;
  */
 function afterCancel(): void {
   afterDialogCloses(() => {
-    if (!keyboardIsClaimed(document)) focusFirst([`[${NAV_TRIGGER_ATTR}]`]);
+    if (!keyboardIsClaimed(document)) focusFirst([shownNavTrigger]);
   });
+}
+
+// The first trigger on screen. A page can keep another page mounted but hidden, each with its own trigger (AppShell's
+// close restore skips hidden ones the same way): focusing a hidden one would leave the person on <body> again.
+function shownNavTrigger(root: ParentNode): HTMLElement | null {
+  const triggers = root.querySelectorAll<HTMLElement>(`[${NAV_TRIGGER_ATTR}]`);
+  return [...triggers].find(isShown) ?? null;
+}
+
+// Neither it nor an ancestor is display:none. checkVisibility where the browser has it; otherwise (jsdom) by hand.
+function isShown(el: HTMLElement): boolean {
+  if (typeof el.checkVisibility === 'function') return el.checkVisibility();
+  for (let node: Element | null = el; node !== null; node = node.parentElement) {
+    if (getComputedStyle(node).display === 'none') return false;
+  }
+  return true;
 }
 
 /** The one question, mounted once in App beside the toasts. Cancel returns focus to what tried to leave. */

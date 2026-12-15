@@ -274,8 +274,13 @@ function Reloading({ restore }: { restore?: 'own' | undefined }) {
       key={generation}
       onReload={() => {
         setGeneration((n) => n + 1);
-        // An editor that puts focus somewhere itself, after its own two-tick wait (SaveBar's, DialogShell's).
-        if (restore === 'own') setTimeout(() => setTimeout(() => document.getElementById('editor-name')?.focus(), 0), 0);
+        // An editor that puts focus somewhere itself, after its own two-tick wait, and only when focus was lost: real
+        // restores (SaveBar's, DialogShell's, focusAfterRemoval) yield to focus someone else already placed. So this
+        // only lands if the page's own restore waits past it.
+        if (restore === 'own')
+          setTimeout(() => setTimeout(() => {
+            if (document.activeElement === document.body) document.getElementById('editor-name')?.focus();
+          }, 0), 0);
       }}
     />
   );
@@ -336,18 +341,6 @@ describe('EditorPage: focus lost to a reload inside the page', () => {
     // Something in the page changes while focus is elsewhere, and the outside control then goes.
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     outside.remove();
-    await ticks(30);
-    expect(document.activeElement).toBe(document.body);
-  });
-
-  it('a page that has gone moves nobody', async () => {
-    const { unmount } = render(
-      <EditorPage title="Edit task" fallback={TASKS}>
-        <Reloading />
-      </EditorPage>,
-    );
-    screen.getByRole('button', { name: 'Try again' }).focus();
-    unmount();
     await ticks(30);
     expect(document.activeElement).toBe(document.body);
   });

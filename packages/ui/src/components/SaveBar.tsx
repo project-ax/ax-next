@@ -1,4 +1,4 @@
-import { useContext, useId, useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
+import { useContext, useId, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from 'react';
 import { BottomInsetContext } from '../internal/page.js';
 import { Inline } from '../layout/Inline.js';
 import { Button } from './Button.js';
@@ -19,7 +19,7 @@ export interface SaveBarProps {
   warning?: string | undefined;
   /** Where focus goes when the bar goes away holding it and the control the person came from is gone (Discard put
    *  back a list without the row they were on). Read at that moment; a missing or disabled target leaves focus alone. */
-  fallbackFocus?: (() => HTMLElement | null) | undefined;
+  fallbackFocus?: RefObject<HTMLElement | null> | undefined;
 }
 
 // Stuck to the bottom of the page frame's scroller, over the body, with a top rule (the compact header's border, on the
@@ -52,7 +52,7 @@ export function SaveBar({ dirty, onDiscard, onSave, busy = false, disabled = fal
   // Where focus came into the bar from, and whether the bar still holds it. They outlive a hide.
   const returnTo = useRef<HTMLElement | null>(null);
   const claim = useRef(false);
-  // The latest fallback, read when the bar hides (the hide's cleanup closes over the first render's props otherwise).
+  // The latest fallback ref, read when the bar hides (the hide's cleanup closes over the first render's props otherwise).
   const fallback = useRef(fallbackFocus);
   fallback.current = fallbackFocus;
 
@@ -125,14 +125,14 @@ export function SaveBar({ dirty, onDiscard, onSave, busy = false, disabled = fal
 
 // Only when focus was dropped (to <body>, or on a removed node), and only to a control that is still there and usable:
 // the one they came from, else the caller's fallback.
-function restore(to: HTMLElement | null, fallback: (() => HTMLElement | null) | undefined) {
+function restore(to: HTMLElement | null, fallback: RefObject<HTMLElement | null> | undefined) {
   const active = document.activeElement;
   const lost = !active || active === document.body || !active.isConnected;
   if (!lost) return;
   const usable = (el: HTMLElement | null | undefined): el is HTMLElement => !!el?.isConnected && !el.matches(':disabled');
   if (usable(to)) to.focus();
   else {
-    const next = fallback?.();
+    const next = fallback?.current;
     if (usable(next)) next.focus();
   }
 }

@@ -2,6 +2,7 @@
  * The leave guard (S6b-3a): a page with unsaved edits asks "Discard unsaved changes?" before any way out — an in-app
  * move through `leaveThen`, browser Back through `app-history`, and a reload or tab close through `beforeunload`.
  */
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { subscribePath } from '../app-history';
@@ -111,6 +112,46 @@ describe('leave guard', () => {
     fireEvent.click(cancel);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  // S6-walk: a pick in a compact nav drawer asks, and the drawer (with the pick) goes. Cancel then lands on the drawer's
+  // trigger that is on screen, skipping one a hidden page keeps mounted, as AppShell's close restore does.
+  it('Cancel after the control that asked has gone: focus goes to the shown nav trigger, never <body>', async () => {
+    function Drawer() {
+      const [open, setOpen] = useState(true);
+      useLeaveGuard(true);
+      return (
+        <>
+          <div hidden>
+            <button type="button" data-nav-trigger="">
+              Hidden page's trigger
+            </button>
+          </div>
+          <button type="button" data-nav-trigger="">
+            Open navigation
+          </button>
+          {open ? (
+            <button
+              type="button"
+              onClick={() => {
+                leaveThen(vi.fn());
+                setOpen(false);
+              }}
+            >
+              Pick in drawer
+            </button>
+          ) : null}
+          <LeaveGuardHost />
+        </>
+      );
+    }
+    render(<Drawer />);
+    const pick = screen.getByRole('button', { name: 'Pick in drawer' });
+    pick.focus();
+    fireEvent.click(pick);
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open navigation' })));
   });
 
   it('release() lets the next leaveThen through without asking', () => {
