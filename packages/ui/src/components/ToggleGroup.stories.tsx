@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { FileText, ListTodo, Sparkles } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Stack } from '../layout/Stack.js';
+import { Fieldset } from './Fieldset.js';
 import { Text } from './Text.js';
 import { ToggleGroup, type ToggleGroupItem } from './ToggleGroup.js';
 
@@ -104,6 +105,18 @@ export const WithDot: Story = {
         value={value}
         onChange={setValue}
       />
+    );
+  },
+};
+
+// Inside a Fieldset: the legend names the group once, so the toggle group carries no name of its own.
+export const InFieldset: Story = {
+  render: function InFieldset() {
+    const [value, setValue] = useState<Day[]>(['mon', 'tue']);
+    return (
+      <Fieldset legend="Active days" description="It only runs on the days you pick.">
+        <ToggleGroup type="multiple" inFieldset items={DAYS} value={value} onChange={setValue} />
+      </Fieldset>
     );
   },
 };
