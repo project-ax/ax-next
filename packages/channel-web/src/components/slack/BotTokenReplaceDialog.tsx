@@ -20,8 +20,17 @@
  * `onClosed` runs once it has.
  */
 import { useRef, useState } from 'react';
-import { FormDialog } from '@project-ax/ui';
-import { SlackAppsLink, TokenField } from './SlackConfigToken';
+import { FormDialog, Markdown } from '@project-ax/ui';
+import { SLACK_APPS_URL, TokenField } from './SlackConfigToken';
+
+/**
+ * The steps, as Markdown. Our own words only: this must never take server, agent or user text
+ * (a bot name, a workspace name, an error), and any URL in it is one of our own constants.
+ */
+const REPLACE_TOKEN_STEPS = [
+  `1. Open [Slack's app settings](${SLACK_APPS_URL}). Under **Your App Configuration Tokens**, find this workspace. Slack allows one token per person there, so if one is listed, revoke it, then click **Generate Token**.`,
+  '2. Paste its refresh token below. We keep it encrypted, and nobody can read it back.',
+].join('\n');
 
 /** What a refusal says, and whether it belongs under the token field. */
 type ReplaceError = { field: 'refreshToken' | null; message: string };
@@ -100,14 +109,7 @@ function ReplaceForm({
       failureFocus={inputRef}
       {...(onClosed !== undefined ? { onClosed } : {})}
     >
-      <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
-        <li>
-          Open <SlackAppsLink />. Under <strong>Your App Configuration Tokens</strong>, find this workspace. Slack
-          allows one token per person there, so if one is listed, revoke it, then click{' '}
-          <strong>Generate Token</strong>.
-        </li>
-        <li>Paste its refresh token below. We keep it encrypted, and nobody can read it back.</li>
-      </ol>
+      <Markdown text={REPLACE_TOKEN_STEPS} />
       <TokenField
         id="slack-bot-replace-refresh-token"
         label="Refresh token"

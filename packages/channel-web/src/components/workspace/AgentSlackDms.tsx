@@ -45,14 +45,14 @@ const sameName = (a: string, b: string): boolean => a.trim().toLocaleLowerCase()
  * successful switch fails: the switch still happened.
  */
 export function AgentSlackDmsSwitched({ botName, switched }: { botName: string; switched: { self: string; from: string } }) {
-  const ref = useRef<HTMLElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.focus();
   }, []);
   return (
-    <section ref={ref} tabIndex={-1}>
-      <Notice tone="success">{COPY.switched(botName, switched.self, switched.from)}</Notice>
-    </section>
+    <Notice tone="success" tabIndex={-1} ref={ref}>
+      {COPY.switched(botName, switched.self, switched.from)}
+    </Notice>
   );
 }
 
@@ -111,12 +111,12 @@ export function AgentSlackDms({
   };
 
   return (
-    <div className="flex flex-col items-start gap-3">
+    <Stack gap="md" align="start">
       <Text role="meta">{COPY.goesTo(botName, other)}</Text>
       {failed && <Notice tone="danger">{COPY.notSwitched}</Notice>}
       <Button size="sm" busy={busy} onClick={() => void choose()}>
         {COPY.useInstead(self)}
       </Button>
-    </div>
+    </Stack>
   );
 }

@@ -5,7 +5,9 @@
  * ships.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
+import type { ReactElement, ReactNode } from 'react';
+import { Section } from '@project-ax/ui';
 import { AgentSlack } from '../AgentSlack';
 import {
   AGENT_SLACK_DM_COPY as DM,
@@ -23,6 +25,12 @@ import {
 } from '@/lib/agent-slack';
 import { renderSlackAvatar } from '@/lib/slack-avatar';
 import { slackCardText, slackCardWordsFound } from '@/test-utils/slack-card-words';
+
+/** As on the page: AgentSettings' section (an h2) puts each card's title at h3 (AgentRail.test does the same). */
+function InSettingsSection({ children }: { children: ReactNode }) {
+  return <Section title="Slack">{children}</Section>;
+}
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: InSettingsSection });
 
 vi.mock('@/lib/agent-slack', async (original) => ({
   ...(await original<typeof import('@/lib/agent-slack')>()),
@@ -112,7 +120,7 @@ describe('the states', () => {
     expect(await screen.findByText(/Slack isn't connected to this workspace yet/)).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
     // No bot card: nothing can be asked for while Slack isn't connected.
-    expect(screen.queryByRole('heading')).toBeNull();
+    expect(screen.queryByRole('heading', { level: 3 })).toBeNull();
   });
 
   it("no workspace, but the agent's own bot is live: the live card still shows", async () => {

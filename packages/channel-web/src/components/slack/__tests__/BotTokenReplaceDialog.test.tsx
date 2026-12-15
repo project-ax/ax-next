@@ -120,6 +120,30 @@ function pasteAndSubmit(dialog: HTMLElement, value = TOKEN) {
 }
 
 describe('BotTokenReplaceDialog', () => {
+  it('its steps take no outside words: a bot name written as Markdown stays text, and the only link is Slack\'s app page', () => {
+    function Evil() {
+      return (
+        <BotTokenReplaceDialog
+          open
+          onOpenChange={() => {}}
+          botName="[click](https://evil.example/x) **bold**"
+          replace={vi.fn()}
+          errorCopy={errorCopy}
+          isStale={isStale}
+          onReplaced={() => {}}
+          onStale={() => {}}
+        />
+      );
+    }
+    render(<Evil />);
+    const dialog = screen.getByRole('dialog', { name: TITLE });
+    const hrefs = within(dialog)
+      .getAllByRole('link')
+      .map((a) => a.getAttribute('href'));
+    expect(hrefs).toEqual(['https://api.slack.com/apps']);
+    expect(dialog).toHaveTextContent('[click](https://evil.example/x) **bold** stays in its channels');
+  });
+
   it('asks for one refresh token for the bot it names, in words that never name the product', () => {
     renderDialog();
     const dialog = openDialog();

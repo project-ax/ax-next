@@ -9,7 +9,9 @@
  * item runs only once the menu has closed, so a test awaits what it does.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
+import type { ReactElement, ReactNode } from 'react';
+import { Section } from '@project-ax/ui';
 import { AgentSlackBot } from '../AgentSlackBot';
 import { beforeNoon, freezeClock, thawClock } from '@/test-utils/time';
 import {
@@ -32,6 +34,12 @@ import { BOT_TOKEN_COPY } from '@/lib/slack-token-copy';
 import { fakeConfigRefreshToken } from '@/test-utils/fake-slack-tokens';
 import { fileInputFor } from '@/test-utils/file-input';
 import { slackCardText, slackCardWordsFound } from '@/test-utils/slack-card-words';
+
+/** As on the page: AgentSettings' section (an h2) puts each card's title at h3 (AgentRail.test does the same). */
+function InSettingsSection({ children }: { children: ReactNode }) {
+  return <Section title="Slack">{children}</Section>;
+}
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: InSettingsSection });
 
 vi.mock('@/lib/agent-slack', async (original) => ({
   ...(await original<typeof import('@/lib/agent-slack')>()),
@@ -643,13 +651,29 @@ describe('pending', () => {
     cancel.mockReturnValueOnce(out.promise);
     const onChanged = renderIt(PENDING);
     await choose('Quill Bot', 'Cancel request');
-    const status = await screen.findByRole('status');
-    expect(status).toHaveTextContent('Cancelling…');
+    // The status region is mounted with the card, so wait for its words.
+    const status = screen.getByRole('status');
+    await waitFor(() => expect(status).toHaveTextContent('Cancelling…'));
     // The spinner is decoration: its own status role stays out of the way.
     expect(within(status).queryByRole('status')).toBeNull();
     expect(screen.getByRole('button', { name: 'Actions for Quill Bot' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Continue in Slack' })).toBeDisabled();
     expect(onChanged).not.toHaveBeenCalled();
+    out.resolve({ appDeleted: true });
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  });
+
+  it('the live status line is mounted with the card, empty, and only then gets its words', async () => {
+    // A live region that mounts already holding words isn't reliably announced: it must exist first, then change.
+    const out = deferred<{ appDeleted: boolean }>();
+    cancel.mockReturnValueOnce(out.promise);
+    const onChanged = renderIt(PENDING);
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('');
+    await choose('Quill Bot', 'Cancel request');
+    // The same node, now with words: that change is what gets announced.
+    expect(screen.getByRole('status')).toBe(status);
+    await waitFor(() => expect(status).toHaveTextContent('Cancelling…'));
     out.resolve({ appDeleted: true });
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
   });
@@ -772,8 +796,19 @@ describe('pending', () => {
     expect(alert).toHaveTextContent('Something went wrong. Try again in a minute.');
     expect(alert).not.toHaveTextContent(/Slack/);
     expect(onChanged).not.toHaveBeenCalled();
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText('Cancelling…')).toBeNull();
     expect(screen.getByRole('button', { name: 'Actions for Quill Bot' })).toBeEnabled();
+  });
+});
+
+describe('the install-it-myself steps', () => {
+  it('take no outside words: a typed bot name stays out of them, and the only link is Slack\'s app page', () => {
+    renderIt(NONE_NO_TOKEN);
+    chooseSelf();
+    fireEvent.change(screen.getByLabelText('Bot name'), { target: { value: '[click](https://evil.example/x)' } });
+    const steps = screen.getByRole('list');
+    expect(within(steps).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['https://api.slack.com/apps']);
+    expect(steps).not.toHaveTextContent('evil');
   });
 });
 
@@ -805,7 +840,7 @@ describe('requested', () => {
   it('Cancel request cancels, saying so while it is out, then re-reads', async () => {
     const onChanged = renderIt(REQUESTED);
     await choose('Quill Bot', 'Cancel request');
-    expect(await screen.findByRole('status')).toHaveTextContent('Cancelling…');
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Cancelling…'));
     expect(screen.getByRole('button', { name: 'Actions for Quill Bot' })).toBeDisabled();
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(cancelAsk).toHaveBeenCalledWith('a1');
@@ -836,7 +871,7 @@ describe('requested', () => {
     await choose('Quill Bot', 'Cancel request');
     expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong. Try again in a minute.');
     expect(onChanged).not.toHaveBeenCalled();
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText('Cancelling…')).toBeNull();
     expect(screen.getByRole('button', { name: 'Actions for Quill Bot' })).toBeEnabled();
     await choose('Quill Bot', 'Cancel request');
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
