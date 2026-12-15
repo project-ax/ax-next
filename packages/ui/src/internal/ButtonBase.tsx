@@ -1,4 +1,4 @@
-import type { ComponentProps, MouseEvent, ReactNode } from 'react';
+import type { ComponentProps, MouseEvent, ReactNode, Ref } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { cx } from './cx.js';
 import { Spinner } from './Spinner.js';
@@ -7,8 +7,9 @@ export type ButtonBaseIntent = 'primary' | 'secondary' | 'quiet';
 export type ButtonBaseSize = 'sm' | 'md';
 
 // Internal: not exported from the package. Spreads the remaining props so Radix triggers (asChild) can attach handlers and refs.
+// With `href` it renders an <a> with the same look (the public link form); otherwise a <button>.
 export interface ButtonBaseProps
-  extends Omit<ComponentProps<'button'>, 'className' | 'style' | 'children' | 'type'> {
+  extends Omit<ComponentProps<'button'>, 'className' | 'style' | 'children' | 'type' | 'ref'> {
   intent: ButtonBaseIntent;
   size: ButtonBaseSize;
   // Internal destructive look (ConfirmAction); the public Button has no danger intent.
@@ -20,6 +21,13 @@ export interface ButtonBaseProps
   icon?: LucideIcon | undefined;
   iconOnly?: boolean;
   children?: ReactNode;
+  // A <button>'s ref, or the <a>'s in the link form.
+  ref?: Ref<HTMLButtonElement> | Ref<HTMLAnchorElement> | undefined;
+  // The link form. `onNavigate` gets every click on the anchor, the real event: the caller decides whether to
+  // preventDefault (in-app routing) and lets modifier clicks through, as ListRow's href does.
+  href?: string | undefined;
+  onNavigate?: ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined;
+  download?: string | true | undefined;
 }
 
 const BASE =
@@ -59,10 +67,14 @@ export function buttonLookClass(intent: ButtonBaseIntent, size: ButtonBaseSize):
 }
 export const BUTTON_GLYPH = GLYPH;
 
-// Busy buttons stay focusable (a `disabled` attribute would drop focus to <body>), so clicks, and form submits, are swallowed here.
-function suppress(e: MouseEvent<HTMLButtonElement>) {
+// Busy buttons stay focusable (a `disabled` attribute would drop focus to <body>), so clicks, and form submits, are swallowed
+// here. On a link it stops the navigation (and the download).
+function suppress(e: MouseEvent<HTMLElement>) {
   e.preventDefault();
 }
+
+// A link has no native disabled state, and the underline would break the button look.
+const LINK = 'ax-no-underline';
 
 export function ButtonBase({
   intent,
@@ -76,6 +88,10 @@ export function ButtonBase({
   disabled,
   onClick,
   children,
+  ref,
+  href,
+  onNavigate,
+  download,
   ...rest
 }: ButtonBaseProps) {
   const spinnerInIconSlot = Boolean(Icon) || Boolean(iconOnly);
@@ -85,6 +101,7 @@ export function ButtonBase({
     iconOnly ? ICON_ONLY_SIZE[size] : SIZE[size],
     iconOnly ? 'ax-gap-sm' : busy && !spinnerInIconSlot ? SPACING_BUSY_NO_ICON : SPACING_IDLE,
     (disabled || softDisabled) && 'ax-opacity-50',
+    href !== undefined && LINK,
   );
   // With an icon the spinner takes the icon's slot; without one it sits in flow with tighter padding (SPACING_BUSY_NO_ICON).
   let lead: ReactNode = null;
@@ -93,9 +110,34 @@ export function ButtonBase({
   } else if (Icon) {
     lead = <Icon aria-hidden="true" className={GLYPH} />;
   }
+  if (href !== undefined) {
+    // No native disabled on an <a>: disabled, like busy and softDisabled, is aria-disabled with the click swallowed.
+    const blocked = busy || softDisabled || disabled;
+    // A wrapping Radix trigger (the IconButton tooltip) hands its own onClick through `rest`; it runs after onNavigate.
+    const onLinkClick = (e: MouseEvent<HTMLAnchorElement>) => {
+      onNavigate?.(e);
+      onClick?.(e as unknown as MouseEvent<HTMLButtonElement>);
+    };
+    return (
+      <a
+        {...(rest as ComponentProps<'a'>)}
+        ref={ref as Ref<HTMLAnchorElement> | undefined}
+        href={href}
+        download={download === true ? '' : download}
+        aria-busy={busy ? true : undefined}
+        aria-disabled={blocked ? true : undefined}
+        onClick={blocked ? suppress : onLinkClick}
+        className={className}
+      >
+        {lead}
+        {children}
+      </a>
+    );
+  }
   return (
     <button
       {...rest}
+      ref={ref as Ref<HTMLButtonElement> | undefined}
       type={type}
       disabled={softDisabled ? undefined : disabled}
       aria-busy={busy ? true : undefined}

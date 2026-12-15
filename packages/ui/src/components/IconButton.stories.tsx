@@ -1,6 +1,6 @@
 import * as Tooltip from '@radix-ui/react-tooltip';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { Plus, Trash2 } from 'lucide-react';
+import { Download, ExternalLink, Plus, Trash2 } from 'lucide-react';
 import { ButtonBase } from '../internal/ButtonBase.js';
 import { Inline } from '../layout/Inline.js';
 import { TOOLTIP_CLASS, TOOLTIP_REASON_CLASS, TOOLTIP_TEXT_CLASS } from '../internal/tooltip.js';
@@ -64,5 +64,15 @@ export const DisabledWithReason: Story = {
         </Tooltip.Portal>
       </Tooltip.Root>
     </Tooltip.Provider>
+  ),
+};
+
+// The link form: an <a href> named by `label`, with the same tooltip.
+export const Link: Story = {
+  render: () => (
+    <Inline gap="md">
+      <IconButton label="Open task" icon={ExternalLink} href="#/tasks/42" />
+      <IconButton label="Download report" icon={Download} href="#/files/report.csv" download="report.csv" intent="secondary" />
+    </Inline>
   ),
 };

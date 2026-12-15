@@ -18,6 +18,7 @@ export { Button, type ButtonProps, type ButtonIntent, type ButtonSize } from './
 export { Tooltip, type TooltipProps } from './components/Tooltip.js';
 export { Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, type MenuProps, type MenuItemProps, type MenuGroupProps, type MenuRadioGroupProps, type MenuSubProps } from './components/Menu.js';
 export { Tabs, type TabsProps } from './components/Tabs.js';
+export { ToggleGroup, type ToggleGroupProps, type ToggleGroupItem } from './components/ToggleGroup.js';
 export { IconButton, type IconButtonProps } from './components/IconButton.js';
 export { Notice, type NoticeProps, type NoticeTone } from './components/Notice.js';
 export { EmptyState, type EmptyStateProps } from './components/EmptyState.js';

@@ -5,7 +5,7 @@ import { ButtonBase } from '../internal/ButtonBase.js';
 import type { ButtonSize } from './Button.js';
 import { TooltipWithReason } from './Tooltip.js';
 
-export interface IconButtonProps {
+interface IconButtonCommonProps {
   label: string;
   icon: LucideIcon;
   intent?: 'primary' | 'secondary' | 'quiet';
@@ -14,14 +14,34 @@ export interface IconButtonProps {
   disabled?: boolean;
   /** Why it's disabled. Read only while `disabled`. */
   disabledReason?: string | undefined;
-  type?: 'button' | 'submit';
   tooltipSide?: 'top' | 'right' | 'bottom' | 'left';
   'aria-describedby'?: string | undefined;
   'aria-expanded'?: boolean | undefined;
   'aria-controls'?: string | undefined;
+}
+
+// The button form: a <button>.
+export interface IconButtonActionProps extends IconButtonCommonProps {
+  type?: 'button' | 'submit';
   onClick?: (e: MouseEvent<HTMLButtonElement>) => void;
   ref?: Ref<HTMLButtonElement>;
+  href?: never;
+  onNavigate?: never;
+  download?: never;
 }
+
+// The link form, as Button's: an <a href> named by `label`, with the same tooltip. `onNavigate` gets every click.
+export interface IconButtonLinkProps extends IconButtonCommonProps {
+  href: string;
+  onNavigate?: (event: MouseEvent<HTMLAnchorElement>) => void;
+  /** The file name to save as, or `true` for the URL's own name. */
+  download?: string | true;
+  ref?: Ref<HTMLAnchorElement>;
+  type?: never;
+  onClick?: never;
+}
+
+export type IconButtonProps = IconButtonActionProps | IconButtonLinkProps;
 
 // Rest props (and ref) are forwarded: IconButton sits under Radix triggers (asChild) that attach handlers and refs.
 export function IconButton({

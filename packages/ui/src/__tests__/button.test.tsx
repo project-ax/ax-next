@@ -2,6 +2,7 @@
 import { isInaccessible } from '@testing-library/dom';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Plus } from 'lucide-react';
+import { createRef, type MouseEvent as ReactMouseEvent } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Button, IconButton } from '../index.js';
@@ -300,5 +301,111 @@ describe('buttons never shrink below their label', () => {
     );
     expect(screen.getByRole('button', { name: 'Add file' }).classList.contains('ax-shrink-0')).toBe(true);
     expect(screen.getByRole('button', { name: 'Add item' }).classList.contains('ax-shrink-0')).toBe(true);
+  });
+});
+
+describe('Button and IconButton link form', () => {
+  it('link form renders <a href> with the button look; a plain click calls onNavigate', () => {
+    const onNavigate = vi.fn((e: ReactMouseEvent<HTMLAnchorElement>) => e.preventDefault());
+    render(
+      <>
+        <Button intent="primary" size="sm" href="#/tasks/42" onNavigate={onNavigate}>
+          Open task
+        </Button>
+        <Button intent="primary" size="sm">
+          Same look
+        </Button>
+      </>,
+    );
+    const link = screen.getByRole('link', { name: 'Open task' });
+    expect(link.tagName).toBe('A');
+    expect(link.getAttribute('href')).toBe('#/tasks/42');
+    expect(link.hasAttribute('type')).toBe(false);
+    // The button look: every class the same-intent button carries, plus no underline.
+    const buttonClasses = screen.getByRole('button', { name: 'Same look' }).getAttribute('class')!.split(' ');
+    expect(link.getAttribute('class')!.split(' ')).toEqual(expect.arrayContaining([...buttonClasses, 'ax-no-underline']));
+    // fireEvent returns false when the default was prevented: here by the caller's handler.
+    expect(fireEvent.click(link)).toBe(false);
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+  });
+
+  it("a click with metaKey still calls onNavigate, and the caller's routeLinkProps decides", () => {
+    const seen: Array<{ meta: boolean; prevented: boolean; target: EventTarget }> = [];
+    const onNavigate = vi.fn((e: ReactMouseEvent<HTMLAnchorElement>) => {
+      seen.push({ meta: e.metaKey, prevented: e.defaultPrevented, target: e.currentTarget });
+      if (!e.metaKey) e.preventDefault();
+    });
+    render(
+      <Button href="#/tasks/42" onNavigate={onNavigate}>
+        Open task
+      </Button>,
+    );
+    const link = screen.getByRole('link', { name: 'Open task' });
+    expect(fireEvent.click(link, { metaKey: true })).toBe(true);
+    expect(fireEvent.click(link)).toBe(false);
+    expect(seen).toEqual([
+      { meta: true, prevented: false, target: link },
+      { meta: false, prevented: false, target: link },
+    ]);
+  });
+
+  it('download passes through', () => {
+    render(
+      <>
+        <Button href="/files/report.csv" download="report.csv">
+          Download report
+        </Button>
+        <Button href="/files/all.zip" download>
+          Download all
+        </Button>
+      </>,
+    );
+    expect(screen.getByRole('link', { name: 'Download report' }).getAttribute('download')).toBe('report.csv');
+    expect(screen.getByRole('link', { name: 'Download all' }).getAttribute('download')).toBe('');
+  });
+
+  it('busy link: aria-disabled="true", and a click is prevented and doesn\'t call onNavigate', () => {
+    const onNavigate = vi.fn();
+    render(
+      <Button href="/files/all.zip" download busy onNavigate={onNavigate}>
+        Download all
+      </Button>,
+    );
+    const link = screen.getByRole('link', { name: 'Download all' });
+    expect(link.getAttribute('aria-disabled')).toBe('true');
+    expect(link.getAttribute('aria-busy')).toBe('true');
+    expect(link.querySelector('svg.ax-animate-spin')).not.toBeNull();
+    expect(fireEvent.click(link)).toBe(false);
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it('a link ref reaches the <a>', () => {
+    const ref = createRef<HTMLAnchorElement>();
+    render(
+      <Button href="/x" ref={ref}>
+        Go
+      </Button>,
+    );
+    expect(ref.current).toBe(screen.getByRole('link', { name: 'Go' }));
+  });
+
+  it('IconButton link form: <a> named by label, tooltip as today', async () => {
+    const onNavigate = vi.fn((e: ReactMouseEvent<HTMLAnchorElement>) => e.preventDefault());
+    render(<IconButton label="Open task" icon={Plus} href="#/tasks/42" onNavigate={onNavigate} />);
+    const link = screen.getByRole('link', { name: 'Open task' });
+    expect(link.tagName).toBe('A');
+    expect(link.getAttribute('href')).toBe('#/tasks/42');
+    expect(link.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+    expect(fireEvent.click(link)).toBe(false);
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      link.focus();
+    });
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Open task');
+  });
+
+  it('IconButton link form: download passes through', () => {
+    render(<IconButton label="Download file" icon={Plus} href="/f.txt" download="f.txt" />);
+    expect(screen.getByRole('link', { name: 'Download file' }).getAttribute('download')).toBe('f.txt');
   });
 });
