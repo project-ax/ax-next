@@ -61,8 +61,8 @@
  * lines with no `title`, its whole text still in the page for a screen reader
  * and on the check-in's own page, and a failure's reason is never clamped.
  * `**bold**` and `<img>` show as those characters. The quote marks around the
- * latest update are CSS, so they're never part of its text, and our own
- * "can't show" sentence gets none.
+ * latest update are the `q` element's own (generated, not text), so they're
+ * never part of its text, and our own "can't show" sentence gets none.
  *
  * A GET-DONE TASK'S FINISH DATE (TASK-951) is a meta chip, "Nov 14 · 9 days",
  * which is also the button that sets, changes or removes it
@@ -194,7 +194,6 @@ import { TASK_KIND_LABELS } from '@/lib/task-kinds';
 import { scheduleShort } from '@/lib/task-meta';
 import { AUTO_PAUSED_LINE, missSummary, missWords } from '@/lib/task-miss';
 import { foldTimeline, latestUpdateCheckIn, missCheckIn, withoutLatest } from '@/lib/task-updates';
-import { cn } from '@/lib/utils';
 import { currentPath, pushPath } from '@/lib/app-history';
 import { leaveThen } from '@/lib/leave-guard';
 import { workspaceRoutePath, type WorkspaceRoute } from '@/lib/workspace-route';
@@ -1241,14 +1240,13 @@ function TaskBody({
       {banner === 'ask' && (
         <section aria-label={`${agentName} asks`}>
           <Notice tone="warning" announce={false}>
-            <div className="flex items-start gap-2.5">
-              <span className="mt-0.5 shrink-0">
+            <Stack gap="sm">
+              {/* In its own row so the column never stretches it. */}
+              <Inline>
                 <Avatar name={agentName} size="sm" />
-              </span>
-              <p className="min-w-0 whitespace-pre-wrap break-words text-[15px] leading-relaxed">
-                {detail.task?.ask}
-              </p>
-            </div>
+              </Inline>
+              <Text wrap="lines">{detail.task?.ask}</Text>
+            </Stack>
             {replyBox}
           </Notice>
         </section>
@@ -1398,12 +1396,9 @@ function PollLine({ poll, agentName, repeat }: { poll: TaskPoll; agentName: stri
  */
 function WhenLine({ at, now, full }: { at: string; now: Date; full: string | null }) {
   return (
-    <span className="shrink-0 text-[12px] leading-6 tabular-nums text-muted-foreground">
-      <span aria-hidden="true">
-        <Timestamp value={at} now={now} />
-      </span>
-      {full !== null && <Text inline visuallyHidden>{full}</Text>}
-    </span>
+    <Text role="caption" inline spoken={full ?? ''}>
+      <Timestamp value={at} now={now} />
+    </Text>
   );
 }
 
@@ -1454,23 +1449,23 @@ function LatestUpdate({
   return (
     <Section title="Latest update" titleHidden>
       <Stack gap="sm">
-        {missLine !== null && <div className="text-muted-foreground">{missLine}</div>}
+        {missLine}
         {task === null ? (
-          <p className="flex items-center gap-2 text-[14px] text-muted-foreground">
+          <Inline gap="sm">
             <StatusMark tone="neutral" />
-            <span>{next === null || done ? 'No update yet.' : `No update yet. It’ll check in ${next}.`}</span>
-          </p>
+            <Text role="meta">{next === null || done ? 'No update yet.' : `No update yet. It’ll check in ${next}.`}</Text>
+          </Inline>
         ) : (
-          <div className="flex items-start gap-3">
-            <p
-              className={cn(
-                'min-w-0 flex-1 whitespace-pre-wrap break-words text-[15px] leading-6',
-                // Quote marks are for the agent's words; "It left an update we can't show." is ours.
-                cantShow ? 'text-muted-foreground' : "before:content-['“'] after:content-['”']",
-              )}
-            >
-              {cantShow ? CANT_SHOW : task.update}
-            </p>
+          <Stack gap="xs">
+            {cantShow ? (
+              // Quote marks are for the agent's words (the q element's own); "It left an update we can't show." is ours.
+              <Text role="meta">{CANT_SHOW}</Text>
+            ) : (
+              <Text wrap="lines">
+                <q>{task.update}</q>
+              </Text>
+            )}
+            <Inline gap="sm">
             <WhenLine
               at={task.reportedAt}
               now={now}
@@ -1484,15 +1479,18 @@ function LatestUpdate({
                 {...linkOf(routeLinkProps({ kind: 'task-checkin', agentId, routineId, conversationId: fromCheckIn }, onNavigate))}
               />
             )}
-          </div>
+            </Inline>
+          </Stack>
         )}
         {task?.ask != null && banner !== 'ask' && !done && (
-          <div className="flex items-start gap-2">
-            <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] leading-6 text-muted-foreground">
+          <Stack gap="xs">
+            <Text role="meta" wrap="lines">
               {`${agentName} asks: ${task.ask}`}
-            </p>
-            <IconButton icon={MessageSquare} label="Reply" intent="quiet" size="sm" onClick={onReply} />
-          </div>
+            </Text>
+            <Inline>
+              <IconButton icon={MessageSquare} label="Reply" intent="quiet" size="sm" onClick={onReply} />
+            </Inline>
+          </Stack>
         )}
       </Stack>
     </Section>
@@ -1554,15 +1552,14 @@ function MissLine({
           ? { label: 'Check now', run: () => onPress('check') }
           : null;
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-1.5">
-      <div className="flex items-start gap-2.5">
-        <span className="flex h-6 items-center">
-          <StatusMark tone={STATE_TONE[group]} />
-        </span>
+    <section aria-labelledby={headingId}>
+      <Stack gap="xs">
+        <Inline gap="sm" align="start">
+        <StatusMark tone={STATE_TONE[group]} />
         <Heading id={headingId} visuallyHidden>
           {TASK_GROUP_LABELS[group]}
         </Heading>
-        <p className="min-w-0 flex-1 break-words text-[14px] leading-6">{missSummary(miss)}</p>
+        <Text wrap="words">{missSummary(miss)}</Text>
         <WhenLine at={miss.at} now={now} full={checkedSentence('Last check-in', miss.at, enabled, next, now)} />
         {missed !== null && (
           <IconButton
@@ -1572,8 +1569,7 @@ function MissLine({
             {...linkOf(routeLinkProps({ kind: 'task-checkin', agentId, routineId, conversationId: missed }, onNavigate))}
           />
         )}
-      </div>
-      <div className="pl-[18px]">
+        </Inline>
         <Stack gap="xs" align="start">
           <Text role="meta" id={fixId}>
             {words.fix}
@@ -1591,7 +1587,7 @@ function MissLine({
             </Button>
           )}
         </Stack>
-      </div>
+      </Stack>
     </section>
   );
 }

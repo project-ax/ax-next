@@ -12,6 +12,7 @@
  * the expected words from the frozen `NOW` (local noon), so nothing depends on where or when the
  * suite runs.
  */
+import { rowItemsThatWontShrink } from '@/test-utils/flex-shrink';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from 'vitest';
 import { act, fireEvent, isInaccessible, render, screen, waitFor, within } from '@testing-library/react';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
@@ -1115,11 +1116,35 @@ describe('TaskPage (TASK-910)', () => {
   it('the agent’s words are quoted, but our own “can’t show” sentence isn’t', async () => {
     taskMock.mockResolvedValue(detail({ task: report({ ask: null }) }));
     const view = await renderReady();
-    expect(within(latestUpdate()).getByText('3 open. I’m answering #4411 and #4412 now.').className).toMatch(/before:content/);
+    expect(within(latestUpdate()).getByText('3 open. I’m answering #4411 and #4412 now.').closest('q')).not.toBeNull();
     view.unmount();
     taskMock.mockResolvedValue(detail({ task: report({ ask: null, update: null }) }));
     await renderReady();
-    expect(within(latestUpdate()).getByText('It left an update we can’t show.').className).not.toMatch(/before:content|after:content/);
+    expect(within(latestUpdate()).getByText('It left an update we can’t show.').closest('q')).toBeNull();
+  });
+
+  it.each<[string, { ask: string | null; update: string }, string, boolean]>([
+    ['the latest update', { ask: null, update: 'u'.repeat(120) }, 'u'.repeat(120), false],
+    ['the ask line in the card', { ask: 'a'.repeat(120), update: 'On it.' }, `Quill asks: ${'a'.repeat(120)}`, true],
+  ])('a 120-character token in %s wraps: nothing holds it wide in a row', async (_name, over, text, held) => {
+    taskMock.mockResolvedValue(
+      detail({ task: report({ ...over }), ...(held ? { noRecentUpdate: { inARow: 1, reason: 'no-report' as const, at: REPORTED, autoPaused: false } } : {}) }),
+    );
+    await renderReady();
+    const card = latestUpdate();
+    expect(rowItemsThatWontShrink(within(card).getByText(text), card)).toEqual([]);
+  });
+
+  it('a 120-character ask in the banner wraps, and the avatar sits above it, never stretched', async () => {
+    const ask = 'a'.repeat(120);
+    taskMock.mockResolvedValue(detail({ task: report({ ask }) }));
+    await renderReady();
+    const banner = askBanner();
+    expect(rowItemsThatWontShrink(within(banner).getByText(ask), banner)).toEqual([]);
+    const avatar = banner.querySelector('.ax-w-avatar-sm');
+    expect(avatar).not.toBeNull();
+    // Its own row, so the banner's column can't stretch it.
+    expect(avatar!.parentElement).toHaveClass('ax-flex', 'ax-flex-row');
   });
 
   it('someone who can’t edit sees each About row’s state, never an Edit they can’t use', async () => {
@@ -1382,7 +1407,7 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
     const ask = within(latest).getByText(
       'Quill asks: Want me to draft a reply to #4410 for you to send?',
     );
-    expect(ask).toHaveClass('text-muted-foreground');
+    expect(ask).toHaveClass('ax-text-fg-muted');
     const text = latest.textContent ?? '';
     expect(text.indexOf(LAST_UPDATE)).toBeLessThan(text.indexOf('Quill asks:'));
   });
@@ -1844,7 +1869,7 @@ describe('TaskPage: replies and checking in now (TASK-931)', () => {
     const latest = latestUpdate();
     expect(
       within(latest).getByText('Quill asks: Want me to draft a reply to #4410 for you to send?'),
-    ).toHaveClass('text-muted-foreground');
+    ).toHaveClass('ax-text-fg-muted');
     fireEvent.click(within(latest).getByRole('button', { name: 'Reply' }));
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: BOX }));
   });
