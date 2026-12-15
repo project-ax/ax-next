@@ -444,7 +444,7 @@ export function TodayView({
                 same component, and an optional prop would be how a no-op
                 default gets added later and swallows the click.
               */}
-              <SignInAgainButton variant="secondary" />
+              <SignInAgainButton />
             </Stack>
           ) : (
             DECISION_READ_FAILED
@@ -475,7 +475,7 @@ export function TodayView({
           {grantsError === 'expired' ? (
             <Stack gap="sm" align="start">
               {DECISION_SESSION_EXPIRED}
-              <SignInAgainButton variant="secondary" />
+              <SignInAgainButton />
             </Stack>
           ) : (
             GRANT_READ_FAILED
@@ -501,7 +501,7 @@ export function TodayView({
           {tasksError === 'expired' ? (
             <Stack gap="sm" align="start">
               {DECISION_SESSION_EXPIRED}
-              <SignInAgainButton variant="secondary" />
+              <SignInAgainButton />
             </Stack>
           ) : (
             <Stack gap="sm" align="start">

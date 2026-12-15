@@ -42,8 +42,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BotTokenReplaceDialog } from '@/components/slack/BotTokenReplaceDialog';
-import { Button } from '@/components/ui/button';
-import { AsyncState, Card, ConfirmAction, DataTable, Inline, Notice, Section, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
+import { AsyncState, Button, Card, ConfirmAction, DataTable, Inline, Notice, Section, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
 import { logRequestFailure } from '@/lib/http';
 import {
   disconnectTeamBot,
@@ -157,7 +156,6 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
         <Inline gap="sm" justify="end">
           {bot.state === 'live' && bot.viewerIsApprover && (
             <Button
-              variant="outline"
               size="sm"
               aria-label={`Replace token for ${bot.botName}`}
               onClick={() => {
@@ -169,7 +167,6 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
             </Button>
           )}
           <Button
-            variant="outline"
             size="sm"
             aria-label={`Disconnect ${bot.botName}`}
             onClick={() => setAsking(bot)}

@@ -42,8 +42,7 @@
  * region.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button as AxButton, Inline, Notice, Stack } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { Button, Inline, Notice, Stack } from '@project-ax/ui';
 import { takeResolutionFocus } from '@/lib/consent-focus';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
 import type { AlertRegister } from '@/lib/read-register';
@@ -217,7 +216,7 @@ export function MarkDoneConfirmation({
       <Stack gap="md" align="start">
         <p>{untickedLine(unticked)}</p>
         <Inline gap="sm" wrap>
-          <AxButton
+          <Button
             ref={first}
             type="button"
             size="sm"
@@ -226,8 +225,8 @@ export function MarkDoneConfirmation({
             onClick={onConfirm}
           >
             Mark done anyway
-          </AxButton>
-          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
+          </Button>
+          <Button type="button" size="sm" intent="quiet" disabled={busy} onClick={onCancel}>
             Cancel
           </Button>
         </Inline>

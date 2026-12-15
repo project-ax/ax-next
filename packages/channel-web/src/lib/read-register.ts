@@ -121,11 +121,14 @@
  * + `h1`, so it has no variant to agree or disagree with. `AgentRail.tsx`'s
  * `unrestrictedTools` notice is neutral-with-an-icon for a capability WARNING
  * (nothing limits this agent's tools), which is not a failed read and has
- * nowhere else to go: `ui/alert.tsx` offers no warning tier.
+ * nowhere else to go: the register has no warning tier (the shadcn
+ * `ui/alert.tsx` it was written for offered none; S8-1 deleted it, and the
+ * register now speaks `Notice`'s `info`/`danger` through `readNoticeTone`).
  *
  * THE HONEST COUNTERARGUMENT, recorded because it nearly won. Painting the
  * in-thread card red turns its heading — 'Your assistant is waiting on you' —
- * red too, because `ui/alert.tsx` recolours the whole body. A hold existing is
+ * red too: the shadcn `ui/alert.tsx` this was written for recoloured the whole
+ * body (deleted in S8-1; the package `Notice` paints `danger` now). A hold existing is
  * normal, not a fault, and red arguably misattributes to it. It loses on this:
  * once the retry budget is spent, that reader is in precisely the state a
  * `TodayView` reader is in on their first failure — a hold exists, we cannot
@@ -226,7 +229,11 @@ export function toReadOutcome(e: unknown): ReadOutcome {
   return 'failed';
 }
 
-/** The two variants `ui/alert.tsx` offers. There is no warning tier. */
+/**
+ * The two registers, named after the variants the shadcn `ui/alert.tsx` offered
+ * (deleted in S8-1). There is no warning tier. `registerNoticeTone` maps them to
+ * the package `Notice`'s `info` and `danger`.
+ */
 export type AlertRegister = 'default' | 'destructive';
 
 /**

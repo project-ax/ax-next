@@ -335,7 +335,7 @@ export default tseslint.config(
     // TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset and Combobox;
     // progress — S7-2, by Progress; the modules themselves are deleted as of
     // S7-3, when the chat and task-reply composers moved to Composer); its
-    // `uiModules` list widens per area as S5–S8 replace each shadcn primitive.
+    // `uiModules` list widened per area until S8-1, which bans every module.
     // custom-section, composites-only-preset and define-composite are on in
     // full (S2c, the composites escape hatch): CustomSection takes a static
     // reason and exactly one composite, ax- preset classes appear only inside
@@ -346,14 +346,16 @@ export default tseslint.config(
     // regenerates eslint-suppressions.json. See
     // docs/superpowers/plans/2026-11-24-project-ax-ui-roadmap.md.
     files: ['packages/channel-web/src/**/*.tsx'],
+    // S8-1 deleted src/components/ui/; its ignore stays until S8-6 re-targets components.json (the shadcn CLI's
+    // destination) at packages/ui.
     ignores: ['packages/channel-web/src/components/ui/**', '**/__tests__/**', '**/*.test.tsx'],
     plugins: { 'ax-ui': axUi },
     rules: {
       'ax-ui/no-arbitrary-values': 'error',
       'ax-ui/no-style-prop': 'error',
       // Intrinsic elements only: a banned module's components can't be imported, so
-      // they carry no className. S8 adds `components` for the partly replaced
-      // modules (shadcn Button) and ends with the full list (roadmap).
+      // they carry no className. S8-1 banned and deleted the last shadcn modules
+      // (shadcn Button included); the rest of S8 is in the roadmap.
       'ax-ui/no-classname': ['error', { intrinsicOnly: true }],
       // Banned so far: div, span, p, h2–h6 (S2a); ul, ol, li, dl, dt, dd, time
       // (S4); aside, main, footer, nav (S5a); table, thead, tbody, tr, td, th
@@ -363,9 +365,11 @@ export default tseslint.config(
       // and h1 (S5b-2b, by the page types' PageHeader, none frozen). section
       // and article wait for S5b's Section; button comes later.
       'ax-ui/no-raw-elements': ['error', { elements: ['div', 'span', 'p', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'time', 'h2', 'h3', 'h4', 'h5', 'h6', 'aside', 'main', 'footer', 'nav', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'input', 'textarea', 'select', 'label', 'form', 'fieldset', 'legend', 'img', 'iframe', 'progress', 'pre', 'header', 'h1'] }],
-      // Radix, @project-ax/ui internals, and the shadcn modules S3, S4, S6a-1, S6a-2, S7-2, S5b-2b (breadcrumb) and S6b-4 (dialog, sheet, popover, collapsible) replaced.
-      // Widens per area in S5–S8 (spinner stays: whole-page boot + in-button).
-      'ax-ui/no-internal-imports': ['error', { uiModules: ['alert', 'skeleton', 'empty', 'badge', 'card', 'dropdown-menu', 'tooltip', 'tabs', 'table', 'input', 'textarea', 'label', 'select', 'checkbox', 'switch', 'radio-group', 'field', 'input-group', 'command', 'progress', 'breadcrumb', 'dialog', 'sheet', 'popover', 'collapsible'] }],
+      // Radix, @project-ax/ui internals, and every shadcn module (`{}`: no `uiModules` list = every
+      // components/ui module). The list widened per area from S3 to S8-1, which replaced the last six and deleted
+      // src/components/ui/; the final review made it the full ban, so a module re-added by the shadcn CLI
+      // (components.json still points there until S8-6) can't be imported on a page either.
+      'ax-ui/no-internal-imports': ['error', {}],
       'ax-ui/custom-section': 'error',
       'ax-ui/composites-only-preset': 'error',
       'ax-ui/define-composite': 'error',
@@ -382,7 +386,7 @@ export default tseslint.config(
     // The import ban runs at full scope here, because composites use only
     // public exports (spec section 9). Its options are written `{}` on purpose:
     // flat config keeps an earlier block's options when a later one gives only
-    // a severity, so a bare 'error' would keep the page-side `uiModules` list.
+    // a severity. (Since S8-1 the page side is `{}` too.)
     //
     // The ax-ui plugin comes from the block above; don't declare it again.
     // Keep this `files` glob different from the block above: the ratchet

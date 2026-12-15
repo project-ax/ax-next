@@ -352,9 +352,9 @@ describe('TaskPage (TASK-910)', () => {
     const { onNavigate } = await renderReady();
     const link = within(latestUpdate()).getByRole('link', { name: 'See what it did' });
     expect(link).toHaveAttribute('href', '/workspace/tasks/a1/t1/checkins/c1');
-    // An icon: its words are its name and its tooltip.
-    expect(link.textContent).toBe('See what it did');
-    expect(within(link).getByText('See what it did')).toHaveClass('ax-sr-only');
+    // An icon: its words are its name and its tooltip, said once.
+    expect(link).toHaveAccessibleName('See what it did');
+    expect(link).toHaveAccessibleDescription('');
     fireEvent.click(link);
     expect(onNavigate).toHaveBeenCalledWith({
       kind: 'task-checkin',
@@ -1326,6 +1326,13 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
     return screen.getByRole('region', { name: word });
   }
 
+  /** The page's own button, not the miss banner's button of the same name (the fix under its sentence). */
+  function pageButton(name: string, banner = 'Needs you'): HTMLElement {
+    const own = screen.getAllByRole('button', { name }).filter((b) => !missBanner(banner).contains(b));
+    expect(own).toHaveLength(1);
+    return own[0]!;
+  }
+
   function missedEntry(
     over: Partial<TaskDetail['updates'][number]> = {},
   ): TaskDetail['updates'][number] {
@@ -1357,8 +1364,10 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
     expect(within(latest).getByText(`Checked ${REPORTED_WORDS} · Next check ${NEXT_WORDS}`)).toHaveClass('ax-sr-only');
     // The stale status is not drawn as if it were current: the pill says the miss.
     expect(screen.queryByText('On track')).toBeNull();
-    // The fix is a button that does it.
-    fireEvent.click(within(banner).getByRole('button', { name: 'Press Check now to try again.' }));
+    // The fix is a button, named for what it does and described by the sentence, that does it.
+    const fix = within(banner).getByRole('button', { name: 'Check now' });
+    expect(fix).toHaveAccessibleDescription('Press Check now to try again.');
+    fireEvent.click(fix);
     await waitFor(() => expect(fireNowMock).toHaveBeenCalledTimes(1));
   });
 
@@ -1444,7 +1453,9 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
     await renderReady();
     const banner = missBanner('Needs you');
     expect(within(banner).getByText('Its instructions are too long to load.')).toBeInTheDocument();
-    const fix = within(banner).getByRole('button', { name: 'Shorten “What should Quill do?” in Edit.' });
+    expect(within(banner).getByText('Shorten “What should Quill do?” in Edit.')).toBeInTheDocument();
+    const fix = within(banner).getByRole('button', { name: 'Edit' });
+    expect(fix).toHaveAccessibleDescription('Shorten “What should Quill do?” in Edit.');
     expect(fix).toBeEnabled();
     fireEvent.click(fix);
     // The task editor's own page (S6b-3a), remembering this task to come back to.
@@ -1485,6 +1496,31 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
     expect(within(banner).queryByText(/Shorten/)).toBeNull();
   });
 
+  it('a miss with nothing to press shows its sentence and no button', async () => {
+    taskMock.mockResolvedValue(detail({ noRecentUpdate: missed({ reason: 'interrupted' }) }));
+    await renderReady();
+    const banner = missBanner('Needs you');
+    expect(
+      within(banner).getByText('Nothing to do. It’ll try again at its next check-in.'),
+    ).toBeInTheDocument();
+    expect(within(banner).queryByRole('button')).toBeNull();
+  });
+
+  it('the Check now fix is held while its check-in is out', async () => {
+    taskMock.mockResolvedValue(detail({ noRecentUpdate: missed({ reason: 'failed' }) }));
+    fireNowMock.mockReturnValue(new Promise(() => {}));
+    await renderReady();
+    const fix = within(missBanner('Needs you')).getByRole('button', { name: 'Check now' });
+    expect(fix).toBeEnabled();
+    fireEvent.click(fix);
+    await waitFor(() => expect(fixButton()).toBeDisabled());
+    expect(fireNowMock).toHaveBeenCalledTimes(1);
+
+    function fixButton(): HTMLElement {
+      return within(missBanner('Needs you')).getByRole('button', { name: 'Check now' });
+    }
+  });
+
   it('only a too-long brief gets the settings link', async () => {
     taskMock.mockResolvedValue(detail({ noRecentUpdate: missed({ reason: 'failed' }) }));
     await renderReady();
@@ -1497,9 +1533,9 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
     );
     await renderReady();
     const banner = missBanner('Needs you');
-    expect(
-      within(banner).getByRole('button', { name: 'Press Resume, and it’ll try again at its next check-in.' }),
-    ).toBeEnabled();
+    const fix = within(banner).getByRole('button', { name: 'Resume' });
+    expect(fix).toBeEnabled();
+    expect(fix).toHaveAccessibleDescription('Press Resume, and it’ll try again at its next check-in.');
     expect(within(banner).queryByText(/Press Check now/)).toBeNull();
     expect(within(banner).getByText(`Last check-in ${MISSED_WORDS} · Paused`)).toBeInTheDocument();
   });
@@ -1548,7 +1584,11 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
     expect(pageNote(note)).toBeInTheDocument();
     expect(screen.queryByText(PAUSED_NOTE)).toBeNull();
     expect(screen.getByRole('button', { name: 'Check now' })).toHaveAccessibleDescription(note);
-    expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled();
+    expect(pageButton('Resume')).toBeEnabled();
+    // The banner's fix resumes too, described by its sentence.
+    expect(within(missBanner('Needs you')).getByRole('button', { name: 'Resume' })).toHaveAccessibleDescription(
+      'Press Resume, and it’ll try again at its next check-in.',
+    );
     // Not the plain paused line: this one is shown, since the pill can't say why.
     expect(pageNote(note)).not.toHaveClass('sr-only');
     expect(
@@ -1598,7 +1638,7 @@ describe('TaskPage: a missed check-in (TASK-930)', () => {
     await renderReady();
     expect(pageNote(AUTO_PAUSED, { exact: false })).toBeInTheDocument();
     expect(within(missBanner('Needs you')).getByText(/didn’t leave an update/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    fireEvent.click(pageButton('Resume'));
     await screen.findByRole('button', { name: 'Pause' });
     expect(updateMock).toHaveBeenCalledWith({
       agentId: 'a1',

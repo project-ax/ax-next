@@ -3,7 +3,7 @@ import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
 import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, FormDialog, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, SaveBar, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure, Popover } from '../index.js';
 
-import { BasePage, FocusPage } from '../index.js';
+import { BasePage, FocusPage, ToggleGroup, type ToggleGroupItem, type ToggleGroupProps } from '../index.js';
 describe('props', () => {
   it('forbid className/style/as and off-scale values', () => {
     type P<T extends (props: never) => unknown> = Parameters<T>[0];
@@ -1399,5 +1399,70 @@ describe('full-screen page props', () => {
       { title: 'Q3 pipeline', description: 'd', primaryAction: createElement('button'), children: 'b' },
     ];
     void [f1, f2, f3, f4, f5, fOk, b1, b2, b3, b4, bOk];
+  });
+});
+
+describe('Button link form and ToggleGroup props', () => {
+  it('the link form takes no type, form or onClick; the button form takes no href', () => {
+    type B = ComponentProps<typeof Button>;
+    type IB = ComponentProps<typeof IconButton>;
+    const ok: B[] = [
+      { href: '/x', children: 'x' },
+      { href: '/x', onNavigate: (e) => e.preventDefault(), download: true, busy: true, children: 'x' },
+      { href: '/x', download: 'report.csv', ref: createRef<HTMLAnchorElement>(), children: 'x' },
+      { type: 'submit', form: 'f', onClick: () => {}, ref: createRef<HTMLButtonElement>(), children: 'x' },
+    ];
+    // @ts-expect-error a link is not a submit button
+    const l1: B = { href: '/x', type: 'submit', children: 'x' };
+    // @ts-expect-error a link navigates through onNavigate, not onClick
+    const l2: B = { href: '/x', onClick: () => {}, children: 'x' };
+    // @ts-expect-error a link submits no form
+    const l3: B = { href: '/x', form: 'f', children: 'x' };
+    // @ts-expect-error onNavigate needs href
+    const l4: B = { onNavigate: () => {}, children: 'x' };
+    // @ts-expect-error download needs href
+    const l5: B = { download: true, children: 'x' };
+    // @ts-expect-error a link's ref is an anchor
+    const l6: B = { href: '/x', ref: createRef<HTMLButtonElement>(), children: 'x' };
+    const ibOk: IB[] = [
+      { label: 'x', icon: Plus, href: '/x', onNavigate: () => {} },
+      { label: 'x', icon: Plus, href: '/x', download: 'f.txt' },
+    ];
+    // @ts-expect-error a link is not a submit button
+    const il1: IB = { label: 'x', icon: Plus, href: '/x', type: 'submit' };
+    // @ts-expect-error a link navigates through onNavigate, not onClick
+    const il2: IB = { label: 'x', icon: Plus, href: '/x', onClick: () => {} };
+    void [ok, l1, l2, l3, l4, l5, l6, ibOk, il1, il2];
+  });
+
+  it('ToggleGroup: the value matches the type', () => {
+    type TG = ToggleGroupProps<'a' | 'b'>;
+    const items: ToggleGroupItem<'a' | 'b'>[] = [
+      { value: 'a', label: 'A' },
+      { value: 'b', label: 'B', icon: Plus, disabledReason: 'No.', dot: true },
+    ];
+    const ok: TG[] = [
+      { type: 'single', required: true, label: 'L', items, value: null, onChange: () => {} },
+      { type: 'single', label: 'L', items, value: 'a', onChange: (v) => void v },
+      { type: 'multiple', label: 'L', items, value: [], onChange: (v) => void v, invalid: true, 'aria-describedby': 'e' },
+      { type: 'multiple', label: 'L', items, value: ['a', 'b'], onChange: () => {}, busy: true, disabled: false, size: 'sm' },
+    ];
+    // @ts-expect-error a multiple group's value is a list
+    const t1: TG = { type: 'multiple', label: 'L', items, value: 'a', onChange: () => {} };
+    // @ts-expect-error a single group's value is one value or null
+    const t2: TG = { type: 'single', label: 'L', items, value: ['a'], onChange: () => {} };
+    // @ts-expect-error required is single-only
+    const t3: TG = { type: 'multiple', required: true, label: 'L', items, value: [], onChange: () => {} };
+    // @ts-expect-error not an item value
+    const t4: TG = { type: 'single', label: 'L', items, value: 'c', onChange: () => {} };
+    // @ts-expect-error the group needs a label
+    const t5: TG = { type: 'single', items, value: null, onChange: () => {} };
+    // @ts-expect-error className is not a prop
+    const t6: TG = { type: 'single', label: 'L', items, value: null, onChange: () => {}, className: 'x' };
+    // @ts-expect-error size is a token
+    const t7: TG = { type: 'single', label: 'L', items, value: null, onChange: () => {}, size: 'lg' };
+    expectTypeOf<Parameters<Extract<TG, { type: 'multiple' }>['onChange']>[0]>().toEqualTypeOf<('a' | 'b')[]>();
+    expectTypeOf<Parameters<Extract<TG, { type: 'single' }>['onChange']>[0]>().toEqualTypeOf<'a' | 'b' | null>();
+    void [ok, t1, t2, t3, t4, t5, t6, t7, ToggleGroup];
   });
 });

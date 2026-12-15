@@ -14,12 +14,12 @@ import { PersonalUsageLine } from './PersonalUsageLine';
  * or the shell shows, and the user-scoped Settings routes server-force the
  * caller's own id (a user can only ever read/change their own data).
  */
-import { SETTINGS_OPENER_ATTR } from '../lib/settings-return-focus';
 import { useUser } from '../lib/user-context';
 import { signOut } from '../lib/auth';
 import { useTheme, setTheme, type Theme } from '../lib/theme';
-import { Avatar, Menu, MenuItem, MenuRadioGroup, MenuSub, Text, Tooltip } from '@project-ax/ui';
-import { Button } from './ui/button';
+import { Avatar, CustomSection, MenuItem, MenuRadioGroup, MenuSub, Text } from '@project-ax/ui';
+import { SidebarMenu } from '@/composites/SidebarMenu';
+import { SETTINGS_OPENER_ATTR } from '../lib/settings-return-focus';
 
 interface ThemeOption {
   value: Theme;
@@ -45,22 +45,21 @@ export function UserMenu({
   if (!user) return null;
 
   return (
-    <div className="user-row-wrap relative">
-      <Menu
-        width="trigger"
-        align="start"
-        trigger={
-          <Tooltip label={`${user.name}, account menu`} side="right" repeatsName={collapsed}>
-      <Button variant="ghost"
-        type="button"
-        aria-label={collapsed ? `${user.name}, account menu` : undefined}
+    <CustomSection reason="The package Menu has no avatar-led trigger that wraps: this one shows who is signed in (avatar, name, role), with a person-written name that must wrap in the sidebar, or the avatar alone in the 56px rail, and carries a return-focus data attribute.">
+      <SidebarMenu
+        name={user.name}
+        secondary={user.role === 'admin' ? 'Admin' : 'Member'}
+        label={collapsed ? `${user.name}, account menu` : undefined}
+        tooltip={{ label: `${user.name}, account menu`, repeatsName: collapsed }}
+        avatarTone="neutral"
+        collapsed={collapsed}
         // TASK-443 — where focus comes back to when Settings closes.
         //
         // Settings is a pane swap, not an overlay: opening it unmounts this
         // whole sidebar, so there is no surviving node for a captured-ref
         // restore to aim at, and a detached-node restore silently lands on
         // `<body>`. `focusSettingsOpener` finds THIS control's successor in the
-        // re-mounted tree by this attribute instead. See
+        // re-mounted tree by its attribute instead. See
         // `lib/settings-return-focus.ts`.
         //
         // Conditional on purpose: only a menu that can really open Settings
@@ -68,47 +67,7 @@ export function UserMenu({
         // (that was TASK-340's dead-control bug), and marking a menu whose
         // `onOpenAdminSettings` is undefined would hand focus to a control
         // that goes nowhere.
-        {...(onOpenAdminSettings ? { [SETTINGS_OPENER_ATTR]: '' } : {})}
-        // Keep `user-row` as a structural test hook — no CSS targets it.
-        // The sidebar's footer supplies the inset, so the trigger takes
-        // `w-full` and fills the wrap's content area exactly —
-        // earlier `w-[calc(100%-16px)]` left an extra 16px gap on the
-        // right edge and pushed the avatar off-centre when collapsed.
-        className="
-          user-row group flex items-center gap-2.5 cursor-pointer w-full
-          h-auto min-h-11 px-1.5 py-[7px] rounded-md transition-colors
-          hover:bg-muted aria-expanded:bg-muted
-        "
-      >
-        <Avatar name={user.name} size="md" tone="neutral" />
-        <span className={collapsed ? 'sr-only' : 'flex min-w-0 flex-1 flex-col gap-px text-left'}>
-          <span className="user-name text-[12.5px] leading-[1.15] tracking-[-0.005em] text-foreground truncate">
-            {user.name}
-          </span>
-          <span className="user-email text-[10.5px] leading-[1.15] text-muted-foreground truncate">
-            {user.role === 'admin' ? 'Admin' : 'Member'}
-          </span>
-        </span>
-        {!collapsed && <svg
-          viewBox="0 0 10 10"
-          aria-hidden="true"
-          className="
-            shrink-0 h-2.5 w-2.5 text-muted-foreground transition-transform duration-150
-            group-aria-expanded:rotate-180
-          "
-        >
-          <path
-            d="M2.5 6 L5 3.5 L7.5 6"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            fill="none"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>}
-      </Button>
-          </Tooltip>
-        }
+        openerAttr={onOpenAdminSettings !== undefined ? SETTINGS_OPENER_ATTR : undefined}
         header={
           <>
             <div className="flex items-center gap-2.5">
@@ -134,7 +93,7 @@ export function UserMenu({
           />
         </MenuSub>
         <MenuItem onSelect={() => signOut()}>Sign out</MenuItem>
-      </Menu>
-    </div>
+      </SidebarMenu>
+    </CustomSection>
   );
 }

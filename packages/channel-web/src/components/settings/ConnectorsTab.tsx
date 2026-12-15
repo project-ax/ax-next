@@ -59,7 +59,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
-import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuItem, Notice, Section, Stack, Text, Timestamp } from '@project-ax/ui';
+import { AsyncState, Button, ConfirmAction, EmptyState, IconButton, Inline, List, ListPage, ListRow, Menu, MenuItem, Notice, Section, Stack, Text, Timestamp } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   listConnectors,
@@ -83,7 +83,6 @@ import { NewConnectorChooser } from './NewConnectorChooser';
 import { ConnectorDirectory } from './ConnectorDirectory';
 import { RoleCard } from '@/components/admin/RoleCard';
 import { useAdminPage } from '@/components/admin/admin-page';
-import { Button } from '@/components/ui/button';
 
 /**
  * Mechanism-free "what it needs" caption — keyMode only, no transport vocab.
@@ -267,12 +266,12 @@ export function ConnectorsTab({ view }: { view: 'list' | 'directory' }) {
     <ListPage
       {...page}
       actions={listView && directoryOffered ? (
-        <AxButton intent="secondary" onClick={() => open({ kind: 'connector-directory' })}>
+        <Button intent="secondary" onClick={() => open({ kind: 'connector-directory' })}>
           Find in directory
-        </AxButton>
+        </Button>
       ) : undefined}
       primaryAction={listView ? (
-        <AxButton intent="primary" ref={newRef} onClick={() => setChoosing(true)}>New connector</AxButton>
+        <Button intent="primary" ref={newRef} onClick={() => setChoosing(true)}>New connector</Button>
       ) : undefined}
     >
       {view === 'directory' ? (
@@ -350,25 +349,26 @@ export function ConnectorsTab({ view }: { view: 'list' | 'directory' }) {
                           Requested <Timestamp value={r.updatedAt} />
                         </Text>
                         {reach.length > 0 && (
-                          <p className="break-words text-sm text-muted-foreground">
+                          <Text role="meta" wrap="words">
                             {`Would reach ${reach.join(', ')}`}
-                          </p>
+                          </Text>
                         )}
-                        <div className="flex flex-wrap items-center justify-end gap-2">
+                        <Inline wrap justify="end">
                           <Button
-                            variant="ghost"
+                            intent="quiet"
                             size="sm"
                             onClick={() => setDismissing(g)}
                           >
                             Dismiss
                           </Button>
                           <Button
+                            intent="primary"
                             size="sm"
                             onClick={() => open({ kind: 'connector-request', connectorId: g.connectorId })}
                           >
                             Set it up
                           </Button>
-                        </div>
+                        </Inline>
                       </Stack>
                     </RoleCard>
                   </div>

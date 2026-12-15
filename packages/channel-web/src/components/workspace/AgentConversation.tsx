@@ -28,9 +28,8 @@ import {
   type ReactNode,
 } from 'react';
 import { Layers, Plus, Square } from 'lucide-react';
-import { Announcer, AsyncState, Button, Composer, CustomSection, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
+import { Announcer, AsyncState, Button, Composer, CustomSection, Divider, EmptyState, Image, Inline, List, Markdown, Message, Notice, Stack, Text, Thread } from '@project-ax/ui';
 import { workspaceApi } from '@/lib/workspace-api';
-import { Separator } from '@/components/ui/separator';
 import { signInWithGoogle } from '@/lib/auth';
 import { readNoticeTone } from '@/lib/read-register';
 import { askOwnerInstead, turnErrorText } from '@/lib/turn-error-labels';
@@ -1135,19 +1134,19 @@ function ThreadRow({
   }
 
   if (m.kind === 'fold') {
-    // The two rules stay the app's `Separator`: the package `Divider` can't grow to fill a row. S8 settles them when
-    // it deletes `components/ui/`.
+    // One rule above the words: the package `Divider` doesn't grow to fill a row, so the two rules either side of
+    // them became one (S8-1). The package `Divider` is an `<hr>`, so screen readers announce a separator before the
+    // words; the words are what say what happened (the shadcn `Separator` it replaced was decorative).
     return (
-      <Inline gap="md">
-        <Separator className="flex-1" />
+      <Stack gap="xs">
+        <Divider />
         <Inline gap="xs">
           <Layers size={11} aria-hidden="true" />
           <Text role="caption" inline>
             {m.text}
           </Text>
         </Inline>
-        <Separator className="flex-1" />
-      </Inline>
+      </Stack>
     );
   }
 

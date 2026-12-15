@@ -37,26 +37,12 @@
       "count": 4
     }
   },
-  "packages/channel-web/src/components/SignInAgainButton.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/UserMenu.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 3
-    },
     "ax-ui/no-classname": {
-      "count": 7
+      "count": 2
     },
     "ax-ui/no-raw-elements": {
-      "count": 6
+      "count": 2
     }
   },
   "packages/channel-web/src/components/admin/AgentToolPicker.tsx": {
@@ -257,11 +243,8 @@
     }
   },
   "packages/channel-web/src/components/settings/ConnectorsTab.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 1
     }
   },
   "packages/channel-web/src/components/settings/DirectoryListingRow.tsx": {
@@ -316,7 +299,7 @@
   },
   "packages/channel-web/src/components/workspace/AddConnector.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 7
+      "count": 3
     },
     "ax-ui/no-classname": {
       "count": 6
@@ -345,9 +328,6 @@
     }
   },
   "packages/channel-web/src/components/workspace/AgentArtifacts.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
     "ax-ui/no-classname": {
       "count": 2
     },
@@ -410,14 +390,11 @@
     }
   },
   "packages/channel-web/src/components/workspace/AgentSwitcher.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 2
-    },
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 1
     }
   },
   "packages/channel-web/src/components/workspace/AgentView.tsx": {
@@ -450,20 +427,9 @@
       "count": 9
     }
   },
-  "packages/channel-web/src/components/workspace/ChatPanelToggles.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/workspace/ConnectorDetails.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 8
+      "count": 7
     },
     "ax-ui/no-classname": {
       "count": 15
@@ -506,9 +472,6 @@
     }
   },
   "packages/channel-web/src/components/workspace/LearnedInChat.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 6
-    },
     "ax-ui/no-classname": {
       "count": 5
     },
@@ -593,7 +556,7 @@
   },
   "packages/channel-web/src/components/workspace/TaskPage.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 14
+      "count": 12
     },
     "ax-ui/no-classname": {
       "count": 25
@@ -631,7 +594,7 @@
   },
   "packages/channel-web/src/components/workspace/TasksPage.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 2
+      "count": 1
     },
     "ax-ui/no-classname": {
       "count": 1

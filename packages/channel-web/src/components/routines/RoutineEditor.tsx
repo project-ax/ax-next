@@ -291,7 +291,7 @@ function RoutineForm({
               />
               {form.activeHours && (
                 <>
-                {/* The Fieldset names the day buttons and carries their help and error. */}
+                {/* The Fieldset carries the days' help and error; their own group repeats its name. */}
                 <Fieldset
                   legend="Active days"
                   description="Selected days name when the window starts. Overnight hours continue into the next morning."
@@ -299,7 +299,6 @@ function RoutineForm({
                 >
                   <ActiveHoursDaySelector value={form.activeHours.days} disabled={disabled}
                     invalid={activeDaysInvalid}
-                    inFieldset
                     onChange={days => { if (form.activeHours) update('activeHours', { ...form.activeHours, days }); }} />
                 </Fieldset>
                 <Grid columns={{ base: 1, md: 3 }} gap="md">

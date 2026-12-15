@@ -41,8 +41,7 @@ import {
   FileText,
   Folder,
 } from 'lucide-react';
-import { AsyncState, Button as AxButton, CodeBlock, CustomSection, EmptyState, Inline, Markdown, NavItem, NavSection, Notice, Stack, Text, StatusBadge } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { AsyncState, Button, CodeBlock, CustomSection, EmptyState, Inline, Markdown, NavItem, NavSection, Notice, Stack, Text, StatusBadge } from '@project-ax/ui';
 import { FolderCrumb } from '@/composites/FolderCrumb';
 import { DOWNLOAD_STARTED_NOTE, useFileDownload } from '@/lib/file-download';
 import { useIsCompact } from '@/lib/use-compact';
@@ -406,14 +405,7 @@ export function AgentFiles({
             (the tab, the section, the breadcrumb root).
           */}
           {compact && (
-            <Button
-              ref={backRef}
-              variant="ghost"
-              size="sm"
-              className="-ml-2 mb-3"
-              onClick={backToList}
-            >
-              <ChevronLeft data-icon="inline-start" />
+            <Button ref={backRef} intent="quiet" size="sm" icon={ChevronLeft} onClick={backToList}>
               Back
             </Button>
           )}
@@ -517,7 +509,7 @@ function FileViewer({
           written by {agentName}
         </StatusBadge>
         <span className="ml-auto shrink-0">
-        <AxButton
+        <Button
           intent="secondary"
           size="sm"
           icon={Download}
@@ -526,7 +518,7 @@ function FileViewer({
           onClick={download.start}
         >
           Download
-        </AxButton>
+        </Button>
         </span>
       </div>
       <div className="mb-5 truncate text-[12.5px] text-muted-foreground" title={label}>

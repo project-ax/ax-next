@@ -338,6 +338,48 @@ describe('segments and the admin ceiling', () => {
     expect(tip.textContent).toContain('Your admin set this to Ask first.');
   });
 
+  it('describes a forbidden choice by its reason, keeps it focusable, and does nothing when it is pressed', async () => {
+    renderTab();
+    await openDetails();
+    await screen.findByText('Delete issue');
+    const allow = within(rowGroup('Delete issue')).getByRole('radio', { name: 'Allow' });
+    // Focusable (roving focus reaches it), not a disabled button.
+    expect(allow).not.toBeDisabled();
+    expect(allow).toHaveAccessibleDescription('Your admin set this to Ask first.');
+    fireEvent.click(allow);
+    expect(setMock).not.toHaveBeenCalled();
+    expect(allow.getAttribute('aria-checked')).toBe('false');
+    expect(
+      within(rowGroup('Delete issue')).getByRole('radio', { name: 'Ask first' }).getAttribute('aria-checked'),
+    ).toBe('true');
+  });
+
+  it('cannot be cleared: pressing the chosen verdict writes nothing and keeps it chosen', async () => {
+    renderTab();
+    await openDetails();
+    await screen.findByText('Search issues');
+    const allow = within(rowGroup('Search issues')).getByRole('radio', { name: 'Allow' });
+    fireEvent.click(allow);
+    expect(setMock).not.toHaveBeenCalled();
+    expect(allow.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('while a write is in flight the row is busy and ignores presses', async () => {
+    let finish: (v: Awaited<ReturnType<typeof workspaceApi.setToolVerdict>>) => void = () => {};
+    setMock.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    renderTab();
+    await openDetails();
+    await screen.findByText('Create issue');
+    fireEvent.click(within(rowGroup('Create issue')).getByRole('radio', { name: 'Deny' }));
+    await waitFor(() => expect(rowGroup('Create issue').getAttribute('aria-busy')).toBe('true'));
+    fireEvent.click(within(rowGroup('Create issue')).getByRole('radio', { name: 'Allow' }));
+    expect(setMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      finish({ tool: { toolKey: `mcp.${NS}.Create issue`, verdict: 'deny', ceiling: 'allow' } });
+    });
+    await waitFor(() => expect(rowGroup('Create issue').getAttribute('aria-busy')).toBeNull());
+  });
+
   it('a member sees the agent’s owner — not "your admin" — behind an Allow the owner set (TASK-819)', async () => {
     // TASK-809's member cap on a team agent: the store holds Allow (the owner,
     // or anyone else who manages its connectors, chose it), but this member's

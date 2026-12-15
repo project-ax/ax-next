@@ -1,8 +1,8 @@
 import { useId, useState } from 'react';
-import { Button } from '@/components/ui/button';
 import { putModelPrices, type ModelPrice } from '@/lib/usage-admin';
 import { failureMessage } from '@/lib/usage-copy';
 import {
+  Button,
   Card,
   DataTable,
   Form,
@@ -86,7 +86,7 @@ export function UsagePricesCard({
       cell: (p) => (
         <Inline gap="sm">
           <Button
-            variant="ghost"
+            intent="quiet"
             size="sm"
             disabled={busy}
             aria-label={`Edit price for ${p.model}`}
@@ -95,7 +95,7 @@ export function UsagePricesCard({
             Edit
           </Button>
           <Button
-            variant="ghost"
+            intent="quiet"
             size="sm"
             disabled={busy}
             aria-label={`Remove price for ${p.model}`}
@@ -131,19 +131,19 @@ export function UsagePricesCard({
             <Notice tone="danger">{error}</Notice>
           )}
           {draft === null ? (
-            <Button
-              className="self-start"
-              variant="outline"
-              disabled={busy || prices.length >= 100}
-              onClick={() => {
-                setError(null);
-                setEditingModel(null);
-                setTyped({});
-                setDraft({ ...blank });
-              }}
-            >
-              Add model price
-            </Button>
+            <Inline>
+              <Button
+                disabled={busy || prices.length >= 100}
+                onClick={() => {
+                  setError(null);
+                  setEditingModel(null);
+                  setTyped({});
+                  setDraft({ ...blank });
+                }}
+              >
+                Add model price
+              </Button>
+            </Inline>
           ) : (
             <Form
               noValidate

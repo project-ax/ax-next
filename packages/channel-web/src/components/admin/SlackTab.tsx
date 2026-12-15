@@ -44,10 +44,9 @@
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { MessageSquare } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import {
   AsyncState,
-  Button as AxButton,
+  Button,
   Card,
   ConfirmAction,
   EmptyState,
@@ -205,7 +204,7 @@ function LeftoverAppsNote({
                     {app.botName}
                   </a>
                   {/* Named for its app: two leftovers often share a name. */}
-                  <AxButton
+                  <Button
                     intent="quiet"
                     size="sm"
                     aria-label={`I deleted it: ${app.botName} (${app.appId})`}
@@ -214,7 +213,7 @@ function LeftoverAppsNote({
                     onClick={() => void forget(app.appId)}
                   >
                     I deleted it
-                  </AxButton>
+                  </Button>
                 </span>
               </li>
             ))}
@@ -582,12 +581,12 @@ function PendingCard({ status, ...actions }: { status: Extract<SlackStatus, { st
             )}
           </Stack>
           <Inline gap="xs">
-            <AxButton intent="primary" busy={busy} onClick={() => void resume()}>
+            <Button intent="primary" busy={busy} onClick={() => void resume()}>
               Continue in Slack
-            </AxButton>
-            <AxButton intent="secondary" onClick={() => setConfirming(true)} disabled={busy}>
+            </Button>
+            <Button intent="secondary" onClick={() => setConfirming(true)} disabled={busy}>
               Cancel
-            </AxButton>
+            </Button>
           </Inline>
           <DisconnectDialog open={confirming} onOpenChange={setConfirming} kind="pending" {...actions} />
         </Stack>
@@ -616,7 +615,7 @@ function ConnectedCard({ status, ...actions }: { status: Extract<SlackStatus, { 
                   value: (
                     <Inline gap="md" justify="end">
                       <Text role="meta" inline>{status.botName}</Text>
-                      <Button variant="outline" size="sm" onClick={() => setRenaming(true)}>
+                      <Button size="sm" onClick={() => setRenaming(true)}>
                         Rename
                       </Button>
                     </Inline>
@@ -629,7 +628,7 @@ function ConnectedCard({ status, ...actions }: { status: Extract<SlackStatus, { 
                       <Text role="meta" inline>
                         Added by {status.connectedBy} <Timestamp value={status.connectedAt} />
                       </Text>
-                      <Button variant="outline" size="sm" onClick={() => setReplacing(true)}>
+                      <Button size="sm" onClick={() => setReplacing(true)}>
                         Replace
                       </Button>
                     </Inline>
@@ -639,7 +638,7 @@ function ConnectedCard({ status, ...actions }: { status: Extract<SlackStatus, { 
             />
           </Stack>
           <Inline gap="sm">
-            <Button variant="outline" onClick={() => setConfirming(true)}>
+            <Button onClick={() => setConfirming(true)}>
               Disconnect
             </Button>
           </Inline>

@@ -646,6 +646,11 @@ describe('LearnedInChat — "from your message"', () => {
     expect(msg.getAttribute(HIGHLIGHT_ATTR)).toBe('preview');
     fireEvent.mouseLeave(links[0]!);
     expect(msg.hasAttribute(HIGHLIGHT_ATTR)).toBe(false);
+    // Keyboard focus previews it too.
+    act(() => links[0]!.focus());
+    expect(msg.getAttribute(HIGHLIGHT_ATTR)).toBe('preview');
+    act(() => links[0]!.blur());
+    expect(msg.hasAttribute(HIGHLIGHT_ATTR)).toBe(false);
 
     fireEvent.click(links[0]!);
     expect(onJump).toHaveBeenCalledWith('t-7');

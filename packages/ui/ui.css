@@ -182,6 +182,9 @@
 .ax-h-skeleton-block {
     height: 160px
 }
+.ax-h-sm {
+    height: var(--ax-space-sm)
+}
 .ax-h-xl {
     height: var(--ax-space-xl)
 }
@@ -275,6 +278,9 @@
 .ax-w-sidebar-collapsed {
     width: 56px
 }
+.ax-w-sm {
+    width: var(--ax-space-sm)
+}
 .ax-w-xl {
     width: var(--ax-space-xl)
 }
@@ -356,6 +362,9 @@
 }
 .ax-cursor-pointer {
     cursor: pointer
+}
+.ax-cursor-wait {
+    cursor: wait
 }
 .ax-select-none {
     user-select: none
@@ -570,6 +579,10 @@
 }
 .ax-border-transparent {
     border-color: transparent
+}
+.ax-bg-accent {
+    --tw-bg-opacity: 1;
+    background-color: hsl(var(--ax-accent) / var(--tw-bg-opacity, 1))
 }
 .ax-bg-accent-soft {
     --tw-bg-opacity: 1;
@@ -1202,8 +1215,19 @@
 .ax-peer:disabled ~ .peer-disabled\:ax-opacity-50 {
     opacity: 0.5
 }
+.aria-checked\:ax-bg-accent-soft[aria-checked="true"] {
+    --tw-bg-opacity: 1;
+    background-color: hsl(var(--ax-accent-soft) / var(--tw-bg-opacity, 1))
+}
+.aria-checked\:ax-text-accent[aria-checked="true"] {
+    --tw-text-opacity: 1;
+    color: hsl(var(--ax-accent) / var(--tw-text-opacity, 1))
+}
 .aria-disabled\:ax-pointer-events-none[aria-disabled="true"] {
     pointer-events: none
+}
+.aria-disabled\:ax-cursor-not-allowed[aria-disabled="true"] {
+    cursor: not-allowed
 }
 .aria-disabled\:ax-cursor-wait[aria-disabled="true"] {
     cursor: wait
@@ -1214,6 +1238,14 @@
 .aria-expanded\:ax-bg-accent-soft[aria-expanded="true"] {
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-accent-soft) / var(--tw-bg-opacity, 1))
+}
+.aria-pressed\:ax-bg-accent-soft[aria-pressed="true"] {
+    --tw-bg-opacity: 1;
+    background-color: hsl(var(--ax-accent-soft) / var(--tw-bg-opacity, 1))
+}
+.aria-pressed\:ax-text-accent[aria-pressed="true"] {
+    --tw-text-opacity: 1;
+    color: hsl(var(--ax-accent) / var(--tw-text-opacity, 1))
 }
 .aria-selected\:ax-border-action[aria-selected="true"] {
     --tw-border-opacity: 1;

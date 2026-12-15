@@ -31,6 +31,14 @@ describe.each(themes)('contrast (%s)', (t) => {
     check('accent.fg on accent.base', accent[t].fg, accent[t].base, 4.5);
   });
 
+  // Filled Button hover (ButtonBase: primary hovers to action.hover under fg.inverse, danger to danger.hover under
+  // danger.fg; both solid, so no surface bleeds through). S8-1 moved this measurement here from channel-web's
+  // theme-contrast test, which read it off the deleted shadcn button; TASK-511 is why a hover answers to AA.
+  it('filled Button hover', () => {
+    check('fg.inverse on action.hover (Button primary hover)', fg[t].inverse, action[t].hover, 4.5);
+    check('danger.fg on danger.hover (Button danger hover)', status.danger[t].fg, status.danger[t].hover, 4.5);
+  });
+
   // NavItem's one active style: accent text on the accent-soft fill. Checked as its own pair, so it doesn't rest on
   // status.info happening to alias accent. A current rail square can also carry the waiting diamond (3:1 non-text).
   it('NavItem current: accent and the warning mark on accent.soft', () => {

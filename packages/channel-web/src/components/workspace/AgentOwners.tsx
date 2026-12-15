@@ -19,9 +19,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { UserPlus, X } from 'lucide-react';
-import { Inline, List, ListRow, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
+import { Button, IconButton, Inline, List, ListRow, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
 import type { SharingView } from '@ax/agents';
-import { Button } from '@/components/ui/button';
 import { OWNERS_MAX } from '@/lib/agent-sharing';
 import { setOwners, sharingErrorMessage } from '@/lib/agent-sharing-api';
 import { logRequestFailure } from '@/lib/http';
@@ -89,17 +88,14 @@ export function AgentOwners({ agentId, agentName, owners, onSaved }: AgentOwners
               {...(removable
                 ? {
                     trailing: (
-                      <Button
+                      <IconButton
                         type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={SHARING_COPY.owners.remove(name)}
-                        title={SHARING_COPY.owners.remove(name)}
+                        icon={X}
+                        label={SHARING_COPY.owners.remove(name)}
+                        intent="quiet"
                         disabled={removing}
                         onClick={() => void remove(o.id)}
-                      >
-                        <X aria-hidden="true" />
-                      </Button>
+                      />
                     ),
                   }
                 : {})}
@@ -116,15 +112,15 @@ export function AgentOwners({ agentId, agentName, owners, onSaved }: AgentOwners
         <Inline>
           <Button
             type="button"
-            variant="outline"
+            intent="secondary"
             size="sm"
+            icon={UserPlus}
             disabled={removing}
             onClick={() => {
               setError(null);
               setAdding(true);
             }}
           >
-            <UserPlus data-icon="inline-start" aria-hidden="true" />
             {SHARING_COPY.owners.add}
           </Button>
         </Inline>

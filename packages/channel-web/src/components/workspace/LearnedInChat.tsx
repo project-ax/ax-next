@@ -1,4 +1,3 @@
-import { ChevronRight } from 'lucide-react';
 /**
  * "What I learned in this chat" — the rail block under "Right now" (TASK-627).
  *
@@ -15,9 +14,8 @@ import { ChevronRight } from 'lucide-react';
  * shared ones in `MemoryCorrection.tsx`. The state behind this block is
  * `useConversationMemory`, owned by `AgentView` (see that hook for why).
  */
-import { Fragment, useEffect, useRef, useState } from 'react';
-import { Disclosure, Inline, List, ListRow, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Button, Disclosure, Inline, List, ListRow, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
 import type { FactMemoryStatement } from '@/lib/workspace-api';
 import type { ConversationMemory, LearnedRow } from '@/lib/use-conversation-memory';
 import { previewSource, type TurnSource } from '@/lib/thread-jump';
@@ -209,8 +207,8 @@ export function LearnedInChat({
         <Text role="meta">{LEARNED_NOTHING_NEW}</Text>
         {onSeeAll && (
           <Inline gap="none" justify="end">
-            <Button type="button" variant="link" size="sm" className="h-auto p-0 text-[11.5px]" onClick={onSeeAll}>
-              {LEARNED_SEE_ALL}<ChevronRight data-icon="inline-end" aria-hidden="true" />
+            <Button type="button" intent="quiet" size="sm" onClick={onSeeAll}>
+              {LEARNED_SEE_ALL}
             </Button>
           </Inline>
         )}
@@ -305,14 +303,8 @@ export function LearnedInChat({
           />
           {onSeeAll && (
             <Inline gap="none" justify="end">
-              <Button
-                type="button"
-                variant="link"
-                size="sm"
-                className="h-auto p-0 text-[11.5px]"
-                onClick={onSeeAll}
-              >
-                {LEARNED_SEE_ALL}<ChevronRight data-icon="inline-end" aria-hidden="true" />
+              <Button type="button" intent="quiet" size="sm" onClick={onSeeAll}>
+                {LEARNED_SEE_ALL}
               </Button>
             </Inline>
           )}
@@ -371,7 +363,7 @@ function Body({
     return (
       <Stack gap="sm" align="start">
         <Text role="meta">{LEARNED_READ_FAILED}</Text>
-        <Button type="button" variant="secondary" size="sm" onClick={memory.retry}>
+        <Button type="button" intent="secondary" size="sm" onClick={memory.retry}>
           {LEARNED_READ_FAILED_ACTION}
         </Button>
       </Stack>
@@ -392,7 +384,7 @@ function Body({
         <Stack gap="sm" align="start">
           <Text role="meta">{LEARNED_PAUSED}</Text>
           {onOpenModelKeys !== undefined && (
-            <Button type="button" variant="secondary" size="sm" onClick={onOpenModelKeys}>
+            <Button type="button" intent="secondary" size="sm" onClick={onOpenModelKeys}>
               {LEARNED_PAUSED_ACTION}
             </Button>
           )}
@@ -429,15 +421,11 @@ function Body({
         </Stack>
       )}
       {hidden > 0 && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 self-start px-1.5 text-[12px]"
-          onClick={onExpand}
-        >
-          {learnedMore(hidden)}
-        </Button>
+        <Inline>
+          <Button type="button" intent="quiet" size="sm" onClick={onExpand}>
+            {learnedMore(hidden)}
+          </Button>
+        </Inline>
       )}
     </>
   );
@@ -501,6 +489,27 @@ function LearnedLine({
   const text = memoryStatementText(row);
   // A link only to a turn that is on screen (`source`): one that is not would jump nowhere.
   const turnId = row.sourceTurnId;
+  // Hovering or focusing the source link previews (highlights) the message it came from. The package Button takes
+  // no pointer or focus handlers, so they go on its element through a callback ref: attached when the element
+  // mounts, removed when it goes (React 19 runs the returned cleanup).
+  const sourceLink = useCallback(
+    (el: HTMLButtonElement | null) => {
+      if (el === null || turnId === undefined) return;
+      const on = () => previewSource(turnId, true);
+      const off = () => previewSource(turnId, false);
+      el.addEventListener('mouseenter', on);
+      el.addEventListener('mouseleave', off);
+      el.addEventListener('focus', on);
+      el.addEventListener('blur', off);
+      return () => {
+        el.removeEventListener('mouseenter', on);
+        el.removeEventListener('mouseleave', off);
+        el.removeEventListener('focus', on);
+        el.removeEventListener('blur', off);
+      };
+    },
+    [turnId],
+  );
   return (
     <ListRow
       title={text}
@@ -510,15 +519,11 @@ function LearnedLine({
         <span role="group" aria-label={text} {...memoryRowLanding(row.id)}>
           {turnId !== undefined && source !== undefined && (
             <Button
+              ref={sourceLink}
               type="button"
-              variant="link"
+              intent="quiet"
               size="sm"
-              className="h-auto p-0 text-[11.5px] font-normal text-muted-foreground underline"
               aria-label={learnedSourceLabel(source.speaker, source.excerpt)}
-              onMouseEnter={() => previewSource(turnId, true)}
-              onMouseLeave={() => previewSource(turnId, false)}
-              onFocus={() => previewSource(turnId, true)}
-              onBlur={() => previewSource(turnId, false)}
               onClick={() => {
                 previewSource(turnId, false);
                 onJump(turnId);
@@ -542,9 +547,8 @@ function LearnedLine({
           {/* Styled like GrantLine's Revoke, and never behind a ⋯ menu. */}
           <Button
             type="button"
-            variant="ghost"
+            intent="quiet"
             size="sm"
-            className="h-6 px-1.5 text-[11.5px]"
             aria-label={memoryFixLabel(text)}
             onClick={onFix}
           >
@@ -552,9 +556,8 @@ function LearnedLine({
           </Button>
           <Button
             type="button"
-            variant="ghost"
+            intent="quiet"
             size="sm"
-            className="h-6 px-1.5 text-[11.5px]"
             aria-label={memoryForgetLabel(text)}
             onClick={onForget}
           >

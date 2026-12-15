@@ -390,9 +390,9 @@ export function TaskForm({
               ].filter(Boolean).join(' ') || undefined}
               onChange={on => update('activeHours', on ? { start: '09:00', end: '17:00', tz: browserTimeZone() ?? 'UTC' } : null)} />
             {form.activeHours && <>
-              {/* The Fieldset names the day buttons and carries their help; their own group says what's wrong. */}
+              {/* The Fieldset carries the days' help; their own group repeats its name and says what's wrong. */}
               <Fieldset legend="Active days" description="Days name when the window starts. Overnight hours continue into the next morning.">
-                <ActiveHoursDaySelector value={form.activeHours.days} disabled={disabled} inFieldset
+                <ActiveHoursDaySelector value={form.activeHours.days} disabled={disabled}
                   invalid={invalid('hours') && form.activeHours.days?.length === 0}
                   {...(invalid('hours') && form.activeHours.days?.length === 0 ? { describedBy: popoverErrorId('hours') } : {})}
                   onChange={days => { if (form.activeHours) update('activeHours', { ...form.activeHours, days }); }} />

@@ -8,8 +8,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
-import { AsyncState, EmptyState, FileTile, List, Notice, Text } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { AsyncState, Button, EmptyState, FileTile, List, Notice, Text } from '@project-ax/ui';
 import { artifactTypeLine } from '@/lib/artifact-labels';
 import { DOWNLOAD_STARTED_MS, DOWNLOAD_STARTED_NOTE, saveFromUrl } from '@/lib/file-download';
 import { logRequestFailure } from '@/lib/http';
@@ -120,11 +119,8 @@ export function AgentArtifacts({
         <Text role="meta" inline>
           {artifacts.length} {artifacts.length === 1 ? 'artifact' : 'artifacts'}
         </Text>
-        <Button asChild variant="ghost" size="sm" className="-mr-2 gap-1.5 text-[12px] text-muted-foreground">
-          <a href={url} download="" aria-disabled={busy} onClick={downloadAll}>
-            <Download size={13} aria-hidden />
-            Download all
-          </a>
+        <Button intent="quiet" size="sm" icon={Download} href={url} download busy={busy} onNavigate={downloadAll}>
+          Download all
         </Button>
       </div>
       {note !== null && (

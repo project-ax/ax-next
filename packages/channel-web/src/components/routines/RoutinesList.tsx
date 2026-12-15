@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ACTIVE_HOURS_REPAIR_MESSAGE } from '@ax/routines-contract';
 import { Pencil, ChevronRight } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { AsyncState, ConfirmAction, EmptyState, Inline, List, ListRow, Notice, Switch, Text } from '@project-ax/ui';
+import { AsyncState, Button, ConfirmAction, EmptyState, IconButton, Inline, List, ListRow, Notice, Switch, Text } from '@project-ax/ui';
 import { currentPath, pushPath } from '@/lib/app-history';
 import { leaveThen } from '@/lib/leave-guard';
 import { settingsRoutePath } from '@/lib/settings-route';
@@ -62,6 +61,8 @@ export function RoutinesList({
   const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
   const [fireProtected, setFireProtected] = useState(false);
   const fireProtectedRef = useRef(false);
+  // The page's primary action: where focus parks after a delete takes its row away (the first agent's, with no agent).
+  const newButton = useRef<HTMLButtonElement>(null);
   function protectFire(pending: boolean) {
     fireProtectedRef.current = pending;
     setFireProtected(pending);
@@ -194,24 +195,31 @@ export function RoutinesList({
         </Text>
         {origin === 'authored' && (agentId ? (
           <Button
-            data-return-focus="routines-new"
+            ref={newButton}
+            intent="primary"
             disabled={busy !== null || uncertain || fireProtected}
             onClick={() => openEditor({ kind: 'routine-new', agentId })}
           >
             New routine
           </Button>
         ) : (
-          <Inline wrap>
-            {agents.map((a) => (
-              <Button
-                key={a.id}
-                variant="outline"
-                data-return-focus="routines-new"
-                disabled={busy !== null || uncertain || fireProtected}
-                onClick={() => openEditor({ kind: 'routine-new', agentId: a.id })}
-              >
-                New routine for {a.name}
-              </Button>
+          <Inline gap="lg" wrap>
+            {/* The agent's name is the person's words, so it sits beside the button as text that wraps: the button
+                never wraps, and a long name inside it would push the row wider than a phone. The button's name still
+                says whose routine it makes. */}
+            {agents.map((a, i) => (
+              <Inline key={a.id} gap="xs" wrap>
+                <Text role="meta" inline wrap="words">{a.name}</Text>
+                <Button
+                  {...(i === 0 ? { ref: newButton } : {})}
+                  size="sm"
+                  aria-label={`New routine for ${a.name}`}
+                  disabled={busy !== null || uncertain || fireProtected}
+                  onClick={() => openEditor({ kind: 'routine-new', agentId: a.id })}
+                >
+                  New routine
+                </Button>
+              </Inline>
             ))}
           </Inline>
         ))}
@@ -262,9 +270,9 @@ export function RoutinesList({
               </>}
               {...(row.lastWarning === ACTIVE_HOURS_REPAIR_MESSAGE ? { description: row.lastWarning } : {})}
               trailing={<>
-                <Button
-                  variant="ghost"
-                  aria-label={`Recent runs for ${row.name}`}
+                <IconButton
+                  icon={ChevronRight}
+                  label={`Recent runs for ${row.name}`}
                   aria-expanded={expanded === rowKey(row)}
                   disabled={fireProtected}
                   onClick={() => {
@@ -273,9 +281,7 @@ export function RoutinesList({
                         v === rowKey(row) ? null : rowKey(row),
                       );
                   }}
-                >
-                  <ChevronRight data-icon="inline-start" />
-                </Button>
+                />
                 {row.origin === 'authored' && <Inline gap="xs">
                   {/* The visible word for sighted users; the switch's own name says what it turns on. */}
                   <Text role="meta" inline>{row.enabled ? 'On' : 'Off'}</Text>
@@ -292,14 +298,12 @@ export function RoutinesList({
                   />
                 </Inline>}
                 {row.permissions.edit && (
-                  <Button
-                    variant="ghost"
-                    aria-label={`Edit ${row.name}`}
+                  <IconButton
+                    icon={Pencil}
+                    label={`Edit ${row.name}`}
                     disabled={busy !== null || uncertain || fireProtected}
                     onClick={() => openEditor({ kind: 'routine-edit', agentId: row.agentId, routineId: row.routineId })}
-                  >
-                    <Pencil data-icon="inline-start" />
-                  </Button>
+                  />
                 )}
               </>}
               {...(expanded === rowKey(row) ? { below: (
@@ -319,7 +323,6 @@ export function RoutinesList({
                     )}
                     {row.permissions.stop && (
                       <Button
-                        variant="outline"
                         size="sm"
                         disabled={busy !== null || uncertain || fireProtected}
                         onClick={() => setDeleting(row)}
@@ -369,7 +372,6 @@ export function RoutinesList({
             description={`${UNREADABLE_LINE}${row.canDelete ? ' Delete it and set it up again.' : ''}`}
             {...(row.canDelete ? { trailing: (
               <Button
-                variant="outline"
                 size="sm"
                 aria-label={`Delete routine ${unreadableName(row)}`}
                 disabled={busy !== null || uncertain || fireProtected}
@@ -397,7 +399,7 @@ export function RoutinesList({
           const failure = await mutate(deleting, 'delete', true);
           if (failure !== null) throw new Error(failure);
           // The routine's row is gone; park focus on the page's primary action.
-          focusAfterRemoval('[data-return-focus="routines-new"]', '[data-return-focus="routines-list"]');
+          focusAfterRemoval(() => newButton.current, '[data-return-focus="routines-list"]');
         }}
       />
     </div>

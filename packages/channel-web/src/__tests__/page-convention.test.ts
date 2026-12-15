@@ -9,7 +9,8 @@
  *   - a raw `<h1`
  *   - a raw `<header`
  *
- * Comments are stripped before scanning. `components/ui/` and tests are skipped.
+ * Comments are stripped before scanning. Tests are skipped (S8-1 deleted the
+ * shadcn `components/ui/` this sweep used to skip too).
  * The allow-list is by exact file and exact token, each with the reason it is
  * not a page frame (a dialog, a sheet, a popover, a row). A page-width token on
  * a page is removed from the page, not allow-listed.
@@ -26,7 +27,7 @@ function sources(): Array<{ file: string; src: string }> {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (entry.name !== '__tests__' && full !== join(SRC_DIR, 'components', 'ui')) walk(full);
+        if (entry.name !== '__tests__') walk(full);
         continue;
       }
       if (!/\.(ts|tsx)$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name)) continue;

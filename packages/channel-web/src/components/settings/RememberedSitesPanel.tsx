@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { AsyncState, Card, EmptyState, formatTimestamp, List, ListRow, Section, StatusBadge, Timestamp } from '@project-ax/ui';
+import { AsyncState, Button, Card, EmptyState, formatTimestamp, List, ListRow, Section, StatusBadge, Timestamp } from '@project-ax/ui';
 import { logRequestFailure } from '@/lib/http';
 import {
   listRememberedSites,
@@ -129,9 +128,10 @@ export function RememberedSitesPanel() {
         them, actually. `read-register.ts` already warns against handing every
         alert a heading — this section's own `h2` names the thing, and a second
         heading inside it says nothing the sentence does not. And mechanically,
-        `ui/alert.tsx` hardcodes `AlertTitle` to `<h5>`, so one here lands as an
-        h2 → h5 jump in the outline TASK-446 shipped; `ConnectorsTab.test.tsx`
-        catches it, which is how this comment came to exist.
+        the shadcn `ui/alert.tsx` this was written against (deleted in S8-1)
+        hardcoded `AlertTitle` to `<h5>`, so one here landed as an h2 → h5 jump
+        in the outline TASK-446 shipped; `ConnectorsTab.test.tsx` caught it,
+        which is how this comment came to exist.
       */}
       {list.status === 'unknown' ? (
         <AsyncState
@@ -180,7 +180,7 @@ export function RememberedSitesPanel() {
                       <StatusBadge tone="neutral">Set by your admin</StatusBadge>
                     ) : (
                       <Button
-                        variant="ghost"
+                        intent="quiet"
                         size="sm"
                         disabled={revoking.has(site.host)}
                         onClick={() => void askAgain(site.host)}

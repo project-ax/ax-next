@@ -4,11 +4,11 @@
  * not again from its open tooltip; a disabled icon action still says what it is
  * and why it's off.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Clock, RefreshCw } from 'lucide-react';
 import { IconButton } from '@project-ax/ui';
-import { IconLink, MetaChip } from '../task-bits';
+import { MetaChip } from '../task-bits';
 
 describe('IconButton (the Tasks icon action)', () => {
   it('an enabled action is named by its label, and its open tooltip adds no second description', async () => {
@@ -64,13 +64,17 @@ describe('MetaChip', () => {
   });
 });
 
-describe('IconLink', () => {
-  it('says its label once: its hidden text, not again as its open tooltip’s description', async () => {
-    render(<IconLink icon={RefreshCw} label="See what it did" href="#x" />);
+describe('IconButton link form (the Tasks icon link, "See what it did")', () => {
+  it('is a real link named by its label once, not again as its open tooltip’s description', async () => {
+    const onNavigate = vi.fn();
+    render(<IconButton icon={RefreshCw} label="See what it did" href="#x" onNavigate={onNavigate} />);
     const link = screen.getByRole('link', { name: 'See what it did' });
+    expect(link).toHaveAttribute('href', '#x');
     act(() => link.focus());
     expect(await screen.findByRole('tooltip')).toHaveTextContent('See what it did');
     expect(link).not.toHaveAttribute('aria-describedby');
     expect(link).toHaveAccessibleDescription('');
+    fireEvent.click(link);
+    expect(onNavigate).toHaveBeenCalledTimes(1);
   });
 });

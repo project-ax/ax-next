@@ -1,6 +1,6 @@
 ---
 name: AX
-description: Figma-derived workspace system implemented with shared shadcn primitives.
+description: Figma-derived workspace system implemented with @project-ax/ui components.
 colors:
   light-canvas: "hsl(216.00 17.24% 94.31%)"
   light-panel: "hsl(220.00 42.86% 98.63%)"
@@ -71,7 +71,7 @@ components:
 
 The visual reference is [AX — A different kind of workspace](https://www.figma.com/design/yDka46zOpwgipUxTBWiXuo/?node-id=24-20), page `24:20`: light frame `24:36`, dark frame `31:9`, and the accompanying material notes. Extracted on October 8, 2026. The study uses quiet floating panels, a cool neutral canvas, restrained violet emphasis, and subtly raised controls.
 
-The implementation lives in `packages/channel-web`. CSS custom properties in `src/index.css` are the runtime source of truth; `tailwind.config.ts` exposes them as semantic utilities. Frontmatter records the effective implementation values, including the accessibility adaptations below. All surfaces compose the existing shadcn primitives. The design reference supplies visual treatment; AX retains its current routes, permissions, conversation behavior, and operator branding.
+The implementation lives in `packages/channel-web`. CSS custom properties in `src/index.css` are the runtime source of truth; `tailwind.config.ts` exposes them as semantic utilities. Frontmatter records the effective implementation values, including the accessibility adaptations below. All surfaces compose `@project-ax/ui` components; channel-web has no shadcn primitives left (S8-1 deleted `src/components/ui/`). The design reference supplies visual treatment; AX retains its current routes, permissions, conversation behavior, and operator branding.
 
 Key characteristics:
 
@@ -138,7 +138,7 @@ Use 9px control corners and 16px panel/composer corners. The standard Tailwind `
 
 ## Components
 
-**Buttons.** The shared `Button` default variant uses monochrome action tokens. `secondary` and `outline` are subtly raised. Preserve visible focus rings and disabled behavior.
+**Buttons.** Every button is the package `Button` (or `IconButton`, which takes a required `label`, for an icon-only control). `intent="primary"` uses monochrome action tokens; `secondary` (the default) is subtly raised; `quiet` has no fill until hover. Sizes are `sm` and `md`. `busy` shows the spinner inside the button and ignores presses; the package `Spinner` is never used on its own. A button that goes somewhere is the link form, `href` with `onNavigate` (in-app routes pass the route's link props), so it stays a real `<a href>` and Cmd- or middle-click opens a new tab; `download` saves a file. The public `Button` has no danger tone: only `ConfirmAction` paints a destructive button. A compact row of pressable items (side-panel toggles, tool verdicts, days of the week) is `ToggleGroup`, single or multiple; a rule between blocks is `Divider` (an `<hr>`, or `role="separator"` when vertical, so screen readers announce it; there is no decorative-only form yet). Preserve visible focus rings and disabled behavior.
 
 **Cards and fields.** `Card` uses the raised surface with panel corners and shadow. Fields come from `@project-ax/ui` (`TextField`, `TextArea`, `Select`, `Combobox`, `Checkbox`, `Switch`, `RadioGroup`, `Fieldset`, `Form`, `FormActions`); each takes a required `label`. Settings pages save through `SaveBar`: it appears only while something is unsaved, sticks to the bottom of what it saves (the page keeps a focused control clear of it), and offers Discard and Save. A save that lands says so in a toast, never a "Saved." line.
 
@@ -160,7 +160,7 @@ Use 9px control corners and 16px panel/composer corners. The standard Tailwind `
 
 ## Do's and Don'ts
 
-- Do compose the shared shadcn components in `packages/channel-web`.
+- Do compose `@project-ax/ui` components; put markup nothing fits in a composite in `packages/channel-web/src/composites/`.
 - Do use semantic tokens for every surface, state, and foreground.
 - Do keep canvas, panel, and raised surfaces distinct.
 - Do preserve authentication, approval, error, focus-restoration, and streaming behavior when changing presentation.

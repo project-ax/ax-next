@@ -15,7 +15,8 @@
  * `data-[state=on]:bg-primary-soft` doesn't match: that is a pressed toggle
  * (ChatPanelToggles, ConnectorToolPermissions), not a row.
  *
- * Comments are stripped before scanning. `components/ui/` and tests are skipped.
+ * Comments are stripped before scanning. Tests are skipped (S8-1 deleted the
+ * shadcn `components/ui/` this sweep used to skip too).
  * Allow-lists are by exact file, each with the reason it is not a row. Add to
  * them only for a real exception. `aria-current` and `data-active` have none.
  */
@@ -31,7 +32,7 @@ function sources(): Array<{ file: string; src: string }> {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (entry.name !== '__tests__' && full !== join(SRC_DIR, 'components', 'ui')) walk(full);
+        if (entry.name !== '__tests__') walk(full);
         continue;
       }
       if (!/\.(ts|tsx)$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name)) continue;

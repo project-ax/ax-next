@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { Plus } from 'lucide-react';
+import { Download, Plus } from 'lucide-react';
 import { Inline } from '../layout/Inline.js';
 import { Stack } from '../layout/Stack.js';
 import { Button, type ButtonIntent, type ButtonSize } from './Button.js';
@@ -70,4 +70,24 @@ export const WithIcon: Story = { args: { icon: Plus, children: 'Add site', inten
 
 export const LongLabel: Story = {
   args: { children: 'Review every pending change across all connected workspaces before publishing' },
+};
+
+// The link form: an <a href> with the button look. In-app routes pass the caller's onNavigate; a download passes `download`.
+export const Link: Story = {
+  render: () => (
+    <Inline gap="md">
+      <Button intent="primary" href="#/tasks/42">
+        Open task
+      </Button>
+      <Button intent="secondary" href="#/files/report.csv" download="report.csv" icon={Download}>
+        Download report
+      </Button>
+      <Button intent="secondary" href="#/files/all.zip" download busy>
+        Download all
+      </Button>
+      <Button intent="quiet" size="sm" href="#/routines">
+        See routines
+      </Button>
+    </Inline>
+  ),
 };

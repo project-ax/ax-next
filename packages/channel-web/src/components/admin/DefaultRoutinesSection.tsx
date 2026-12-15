@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Trash2, Pencil, Plus } from 'lucide-react';
-import { Card, ConfirmAction, DataTable, Inline, Section, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
+import { Button, Card, ConfirmAction, IconButton, DataTable, Inline, Section, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
-import { Button } from '@/components/ui/button';
 import {
   listDefaultRoutines,
   deleteDefaultRoutine,
@@ -26,6 +25,8 @@ export function DefaultRoutinesSection() {
     null,
   );
   const [error, setError] = useState<string | null>(null);
+  // Where focus parks after a delete takes the row (and its trigger) with it.
+  const newButton = useRef<HTMLButtonElement>(null);
   // The editor is a page; Back and a landed save return here, to the page it was opened from.
   const openEditor = (to: Extract<SettingsRoute, { kind: 'default-routine-new' | 'default-routine-edit' }>) =>
     leaveThen(() => pushPath(settingsRoutePath(to), { returnTo: currentPath() }));
@@ -68,14 +69,12 @@ export function DefaultRoutinesSection() {
       align: 'end',
       cell: (d) => (
         <Inline gap="xs" justify="end">
-          <Button
-            variant="ghost"
+          <IconButton
+            icon={Pencil}
             size="sm"
+            label={`Edit ${d.name}`}
             onClick={() => openEditor({ kind: 'default-routine-edit', id: d.defaultRoutineId })}
-            aria-label={`Edit ${d.name}`}
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </Button>
+          />
           <ConfirmAction
             trigger={{ label: `Delete ${d.name}`, intent: 'quiet', size: 'sm', icon: Trash2, iconOnly: true }}
             title="Delete default routine?"
@@ -86,7 +85,7 @@ export function DefaultRoutinesSection() {
               await deleteDefaultRoutine(d.defaultRoutineId);
               await refresh();
               // The row that opened this is gone; park focus on the list's primary action.
-              focusAfterRemoval('[data-return-focus="default-routines"]');
+              focusAfterRemoval(() => newButton.current);
             }}
           />
         </Inline>
@@ -99,8 +98,7 @@ export function DefaultRoutinesSection() {
       title="Default routines"
       scope="workspace"
       action={
-        <Button size="sm" data-return-focus="default-routines" onClick={() => openEditor({ kind: 'default-routine-new' })}>
-          <Plus className="h-3.5 w-3.5 mr-1" />
+        <Button ref={newButton} size="sm" intent="primary" icon={Plus} onClick={() => openEditor({ kind: 'default-routine-new' })}>
           New default routine
         </Button>
       }

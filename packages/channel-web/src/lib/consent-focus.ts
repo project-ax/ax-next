@@ -47,8 +47,9 @@ import { useCallback, useLayoutEffect, useRef } from 'react';
 /**
  * The focus ring for a node that is focusable only by script.
  *
- * Same tokens `ui/button.tsx` uses, so a receipt that takes focus is outlined
- * the way every other focused control in the app is. `focus-visible` rather
+ * The same ring tokens the shadcn `ui/button.tsx` used (deleted in S8-1; the
+ * package `Button` now draws its own ring from `line-ring`), so a receipt that
+ * takes focus is outlined like a focused control. `focus-visible` rather
  * than `focus`: a mouse user who clicked Approve should not be handed a ring
  * they did not ask for, and a keyboard user should.
  */

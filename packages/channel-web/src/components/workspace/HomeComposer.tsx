@@ -22,8 +22,7 @@ import {
   ChevronDown,
   Zap,
 } from 'lucide-react';
-import { Avatar, Button as UiButton, Composer, Menu, MenuItem, Notice } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { Avatar, Button, Composer, Menu, MenuItem, Notice } from '@project-ax/ui';
 import { StorageFullError } from '@/lib/storage-full';
 import { workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
 import {
@@ -227,6 +226,7 @@ export function HomeComposer({
           <div className="ml-auto flex items-center gap-1.5">
             <Button
               size="sm"
+              intent="primary"
               disabled={blocked !== null}
               onClick={() => confirm(proposal.agentId)}
             >
@@ -240,9 +240,9 @@ export function HomeComposer({
             */}
             <Menu
               trigger={
-                <UiButton size="sm" intent="secondary">
+                <Button size="sm" intent="secondary">
                   Someone else
-                </UiButton>
+                </Button>
               }
             >
               {agents.map((a) => (
@@ -256,11 +256,7 @@ export function HomeComposer({
                 </MenuItem>
               ))}
             </Menu>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setProposal(null)}
-            >
+            <Button size="sm" intent="quiet" onClick={() => setProposal(null)}>
               Cancel
             </Button>
           </div>
@@ -326,11 +322,11 @@ export function HomeComposer({
           ) : (
             <Menu
               trigger={
-                <UiButton size="sm" intent="secondary">
+                <Button size="sm" intent="secondary">
                   {picked ? <Avatar name={picked.name} size="xs" /> : <Zap size={11} aria-hidden="true" />}
                   {picked ? picked.name : 'Auto'}
                   <ChevronDown size={11} aria-hidden="true" />
-                </UiButton>
+                </Button>
               }
             >
               <MenuItem icon={Zap} onSelect={() => setPick('auto')}>

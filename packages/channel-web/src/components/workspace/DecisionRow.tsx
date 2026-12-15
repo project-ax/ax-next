@@ -34,12 +34,10 @@
  * a blind crawl away. The row also declares no consent region of its own —
  * `TodayView` owns that, because the node has to outlive the row.
  */
-import { ArrowRight } from 'lucide-react';
-import { Button as AxButton, CustomSection, Inline, ListRow, Stack, StatusMark, Text, Timestamp } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { Button, CustomSection, Inline, ListRow, Stack, StatusMark, Text, Timestamp } from '@project-ax/ui';
 import { DecisionScope } from '@/composites/DecisionScope';
 import { useResolutionFocus } from '@/lib/consent-focus';
-import { routeLinkProps } from '@/lib/route-link';
+import { linkOf, routeLinkProps } from '@/lib/route-link';
 import type { Decision, WorkspaceAgent } from '@/lib/workspace-api';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
 import { STATE_TONE, stateWord } from './bits';
@@ -288,9 +286,9 @@ export function DecisionRow({
                   onDismiss={onDismiss}
                   armForResolution={armForResolution}
                   middle={
-                    <AxButton size="sm" disabled={busy} onClick={onOpenAgent}>
+                    <Button size="sm" disabled={busy} onClick={onOpenAgent}>
                       {d.secondaryLabel}
-                    </AxButton>
+                    </Button>
                   }
                   after={
                     /*
@@ -313,21 +311,19 @@ export function DecisionRow({
                     `<a href>`: a modified or middle click is the browser's.
                   */}
                   {checkIn !== null && onNavigate !== undefined && (
-                    <Button asChild size="sm" variant="ghost" className="gap-1.5 text-primary">
-                      <a
-                        {...routeLinkProps(
-                          { kind: 'task', agentId: d.agentId, routineId: checkIn.routineId },
-                          onNavigate,
-                        )}
-                      >
-                        Open task
-                        <ArrowRight size={11} />
-                      </a>
+                    <Button
+                      size="sm"
+                      intent="quiet"
+                      {...linkOf(
+                        routeLinkProps({ kind: 'task', agentId: d.agentId, routineId: checkIn.routineId }, onNavigate),
+                      )}
+                    >
+                      Open task
                     </Button>
                   )}
-                  <AxButton intent="quiet" size="sm" onClick={onOpenAgent}>
+                  <Button intent="quiet" size="sm" onClick={onOpenAgent}>
                     {`Open ${agent.name}`}
-                  </AxButton>
+                  </Button>
                 </Inline>
               </Inline>
             </Stack>

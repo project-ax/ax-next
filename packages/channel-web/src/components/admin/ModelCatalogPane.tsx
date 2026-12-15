@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Search } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Card, Checkbox, Disclosure, EmptyState, Notice, Section, Stack, TextField, Text } from '@project-ax/ui';
+import { Button, Card, Checkbox, Disclosure, EmptyState, Notice, Section, Stack, TextField, Text } from '@project-ax/ui';
 import type { CatalogProvider } from '@/lib/models-admin';
 import { countModels } from '@/lib/models-picker';
 import { cachedNote, countLine, providerNoKey, providerProblem } from '@/lib/models-copy';
@@ -56,7 +55,7 @@ export function ModelCatalogPane(props: ModelCatalogPaneProps) {
               {filtering && shownCount > 0 && (
                 <Button
                   type="button"
-                  variant="link"
+                  intent="quiet"
                   size="sm"
                   disabled={allShownSelected}
                   onClick={() => onSelectAllShown(shownRefs)}
@@ -110,7 +109,7 @@ export function ModelCatalogPane(props: ModelCatalogPaneProps) {
                       <Text role="meta">
                         {providerNoKey(p.name)}{' '}
                         {props.onOpenKeys !== undefined && (
-                          <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={props.onOpenKeys}>
+                          <Button type="button" intent="quiet" size="sm" onClick={props.onOpenKeys}>
                             Open AI model keys
                           </Button>
                         )}
