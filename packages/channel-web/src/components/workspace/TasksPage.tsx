@@ -28,9 +28,9 @@
  * needs-you row's Reply button sits beside that link, never inside it: a
  * button nested in a link is two controls in one.
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Bot, ListChecks, MessageSquare, Plus, Repeat2 } from 'lucide-react';
-import { AsyncState, Avatar, Button, Card, Disclosure, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuRadioGroup, Notice, Section, Stack, StatusBadge, StatusMark, Text, Tooltip } from '@project-ax/ui';
+import { AsyncState, Avatar, Button, Card, Disclosure, EmptyState, IconButton, Inline, List, ListPage, ListRow, Menu, MenuRadioGroup, Notice, Section, Stack, StatusMark, Text, Tooltip } from '@project-ax/ui';
 import { currentPath, pushPath } from '@/lib/app-history';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { leaveThen } from '@/lib/leave-guard';
@@ -226,16 +226,18 @@ function TaskBoard({
       */}
       {(refreshFailed || unavailableAgents.length > 0) && (
         <Notice tone="danger" action={{ label: 'Try again', onClick: onRetry, busy: refreshing }}>
-          {refreshFailed && (
-            <p>We couldn’t refresh your tasks just now, so this list may be out of date.</p>
-          )}
-          {unavailableAgents.length > 0 && (
-            <p>
-              We couldn’t load tasks from{' '}
-              {AGENT_LIST.format(unavailableAgents.map((a) => a.agentName))} just now, so
-              some may be missing.
-            </p>
-          )}
+          <Stack gap="xs">
+            {refreshFailed && (
+              <Text role="meta">We couldn’t refresh your tasks just now, so this list may be out of date.</Text>
+            )}
+            {unavailableAgents.length > 0 && (
+              <Text role="meta">
+                We couldn’t load tasks from{' '}
+                {AGENT_LIST.format(unavailableAgents.map((a) => a.agentName))} just now, so
+                some may be missing.
+              </Text>
+            )}
+          </Stack>
         </Notice>
       )}
       {/* Only when nothing is missing: zero rows plus an agent we couldn't read is not "no tasks". */}
@@ -259,8 +261,8 @@ function TaskBoard({
         />
       )}
       {calm && (
-        <p className="flex flex-wrap items-center gap-x-2 text-[13px] text-muted-foreground">
-          <span>Nothing is running right now.</span>
+        <Inline gap="sm" wrap>
+          <Text role="meta">Nothing is running right now.</Text>
           {paused.length > 0 && !pausedOpen && (
             <Button
               intent="quiet"
@@ -274,7 +276,7 @@ function TaskBoard({
               {`Show ${paused.length} paused`}
             </Button>
           )}
-        </p>
+        </Inline>
       )}
       {(paused.length > 0 || doneAll.length > 0) && (
         <Stack gap="xs">
@@ -346,9 +348,8 @@ function RowSection({
       title={
         <>
           {mark}
-          <span>
-            {title} <Text inline role="meta">{rows.length}</Text>
-          </span>
+          {title}{' '}
+          <Text inline role="meta">{rows.length}</Text>
         </>
       }
     >
@@ -457,7 +458,6 @@ function TaskItem({
   onNavigate: (route: WorkspaceRoute) => void;
   onReply?: ((route: TaskRoute) => void) | undefined;
 }) {
-  const nameId = useId();
   const route: TaskRoute = { kind: 'task', agentId: row.agentId, routineId: row.routineId };
   const needsYou = row.kind !== 'repeat' && taskGroup(row) === 'needs-you';
   const latest = rowLatest(row);
@@ -466,10 +466,9 @@ function TaskItem({
   // The visible words are hidden from screen readers so the sentence isn't read twice.
   const factWords =
     fact === null ? null : (
-      <span title={fact.full}>
-        <span aria-hidden="true">{fact.short}</span>
-        <Text inline visuallyHidden>{fact.full}</Text>
-      </span>
+      <Text role="meta" inline spoken={fact.full}>
+        {fact.short}
+      </Text>
     );
   return (
     <ListRow
@@ -488,9 +487,10 @@ function TaskItem({
             <>
               {' · '}
               {fact.late ? (
-                <StatusBadge tone="danger" size="sm">
+                <>
+                  <StatusMark tone="danger" />{' '}
                   {factWords}
-                </StatusBadge>
+                </>
               ) : (
                 factWords
               )}
@@ -503,14 +503,11 @@ function TaskItem({
         <>
           {needsYou && (
             <>
-              <span id={nameId} hidden>
-                {row.name}
-              </span>
               <IconButton
                 icon={MessageSquare}
                 label="Reply"
                 intent="secondary"
-                aria-describedby={nameId}
+                description={row.name}
                 onClick={() => (onReply ?? onNavigate)(route)}
               />
             </>

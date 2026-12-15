@@ -455,17 +455,6 @@
       "count": 9
     }
   },
-  "packages/channel-web/src/components/workspace/TasksPage.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 1
-    },
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 8
-    }
-  },
   "packages/channel-web/src/components/workspace/TodayTaskGroup.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 6
