@@ -346,14 +346,16 @@ export default tseslint.config(
     // regenerates eslint-suppressions.json. See
     // docs/superpowers/plans/2026-11-24-project-ax-ui-roadmap.md.
     files: ['packages/channel-web/src/**/*.tsx'],
+    // S8-1 deleted src/components/ui/; its ignore stays until S8-6 re-targets components.json (the shadcn CLI's
+    // destination) at packages/ui.
     ignores: ['packages/channel-web/src/components/ui/**', '**/__tests__/**', '**/*.test.tsx'],
     plugins: { 'ax-ui': axUi },
     rules: {
       'ax-ui/no-arbitrary-values': 'error',
       'ax-ui/no-style-prop': 'error',
       // Intrinsic elements only: a banned module's components can't be imported, so
-      // they carry no className. S8 adds `components` for the partly replaced
-      // modules (shadcn Button) and ends with the full list (roadmap).
+      // they carry no className. S8-1 banned and deleted the last shadcn modules
+      // (shadcn Button included); the rest of S8 is in the roadmap.
       'ax-ui/no-classname': ['error', { intrinsicOnly: true }],
       // Banned so far: div, span, p, h2–h6 (S2a); ul, ol, li, dl, dt, dd, time
       // (S4); aside, main, footer, nav (S5a); table, thead, tbody, tr, td, th
@@ -363,9 +365,11 @@ export default tseslint.config(
       // and h1 (S5b-2b, by the page types' PageHeader, none frozen). section
       // and article wait for S5b's Section; button comes later.
       'ax-ui/no-raw-elements': ['error', { elements: ['div', 'span', 'p', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'time', 'h2', 'h3', 'h4', 'h5', 'h6', 'aside', 'main', 'footer', 'nav', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'input', 'textarea', 'select', 'label', 'form', 'fieldset', 'legend', 'img', 'iframe', 'progress', 'pre', 'header', 'h1'] }],
-      // Radix, @project-ax/ui internals, and the shadcn modules S3, S4, S6a-1, S6a-2, S7-2, S5b-2b (breadcrumb) and S6b-4 (dialog, sheet, popover, collapsible) replaced.
-      // Widens per area in S5–S8 (spinner stays: whole-page boot + in-button).
-      'ax-ui/no-internal-imports': ['error', { uiModules: ['alert', 'skeleton', 'empty', 'badge', 'card', 'dropdown-menu', 'tooltip', 'tabs', 'table', 'input', 'textarea', 'label', 'select', 'checkbox', 'switch', 'radio-group', 'field', 'input-group', 'command', 'progress', 'breadcrumb', 'dialog', 'sheet', 'popover', 'collapsible'] }],
+      // Radix, @project-ax/ui internals, and the shadcn modules S3, S4, S6a-1, S6a-2, S7-2, S5b-2b (breadcrumb),
+      // S6b-4 (dialog, sheet, popover, collapsible) and S8-1 (button, separator, spinner, toggle, toggle-group;
+      // alert was already listed) replaced. S8-1 also deleted src/components/ui/, so channel-web has no shadcn
+      // module left; the list keeps every name so a re-added one stays banned.
+      'ax-ui/no-internal-imports': ['error', { uiModules: ['alert', 'skeleton', 'empty', 'badge', 'card', 'dropdown-menu', 'tooltip', 'tabs', 'table', 'input', 'textarea', 'label', 'select', 'checkbox', 'switch', 'radio-group', 'field', 'input-group', 'command', 'progress', 'breadcrumb', 'dialog', 'sheet', 'popover', 'collapsible', 'button', 'separator', 'spinner', 'toggle', 'toggle-group'] }],
       'ax-ui/custom-section': 'error',
       'ax-ui/composites-only-preset': 'error',
       'ax-ui/define-composite': 'error',

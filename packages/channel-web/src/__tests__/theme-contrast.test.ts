@@ -1406,54 +1406,20 @@ describe('bgFill', () => {
  * and nothing had measured it either. `Badge` carried the same treatment at
  * `/80` and was worse: 3.75 / 3.53 primary, 3.79 / 3.53 destructive.
  *
- * Nothing above could see it, because every row measures a TOKEN and a hover
- * class is not one — `bg-primary/90` is a composite of a token and whatever the
- * control happens to sit on. So, as in the `ApprovalCard` and state-dot
- * sections, THE CLASS IS READ OUT OF THE COMPONENT, alpha included, and
- * composited over every opaque surface a button can sit on. Reverting either
- * component to `/90` fails these rows with the true number rather than passing
- * because a constant here moved with it.
- *
- * `secondary` is deliberately NOT a row: its hover is `bg-secondary/80` with a
- * foreground at ~16:1, and a fractional variant of a near-surface fill only
- * moves further from its text. `outline` and `ghost` hover to `--accent` with
- * `--accent-foreground`, a solid pair the same value as `--muted` under the
- * body text, 16:1+. If either ever carries a mid-tone fill, it needs a row.
+ * S8-1 deleted the shadcn `components/ui/button.tsx`, the one site this
+ * section read its hover class from (`default` and `destructive`). Every
+ * channel-web button is now the `@project-ax/ui` `Button`, which paints its
+ * hover from the package's own tokens (`ax-bg-action-hover` under
+ * `ax-text-fg-inverse`, `ax-bg-status-danger-hover` under
+ * `ax-text-status-danger-fg`, both solid). That pair is measured where the
+ * paint lives: `packages/ui/src/foundation/__tests__/contrast.test.ts`
+ * ("filled Button hover"). So the per-site rows, the cva reader and the
+ * registered-case guard went with the file; a site list kept at `[]` would only
+ * have made them vacuous. What stays is the non-vacuity check below: the
+ * channel-web `--primary-hover` / `--destructive-hover` tokens still exist (the
+ * Tailwind config maps `bg-primary-hover` to them), and they must stay at
+ * least as legible as the stock `/90` blend they replaced.
  */
-const HOVER_SITES = [
-  ['components/ui/button.tsx', 'default'],
-  ['components/ui/button.tsx', 'destructive'],
-] as const;
-
-/**
- * Opaque surfaces a filled control can sit on. Only matters for a fractional
- * hover — a solid one paints the same pixel everywhere — but it is listed in
- * full so a future `/90` is measured on the worst of them, not the first.
- * `--popover` is where dialog buttons live; `--muted` carries tab strips and
- * filled chips.
- */
-const CONTROL_SURFACES = ['--background', '--card', '--popover', '--muted'] as const;
-
-/**
- * One cva variant's class string, read out of the component's source.
- *
- * Scoped to the `variant: { … }` block, because `size` has a `default:` arm of
- * its own and "the first `default:`" would be a size string.
- */
-function variantClasses(src: string, variant: string): string {
-  const code = stripComments(src);
-  const blocks = [...code.matchAll(/(?<![\w-])variant:\s*\{([^}]*)\}/g)];
-  if (blocks.length !== 1) {
-    throw new Error(`expected exactly one "variant: { … }" block, found ${blocks.length}`);
-  }
-  const hits = [
-    ...blocks[0]![1]!.matchAll(new RegExp(`(?<![\\w-])${variant}:\\s*"([^"]*)"`, 'g')),
-  ];
-  if (hits.length !== 1) {
-    throw new Error(`expected exactly one "${variant}:" variant string, found ${hits.length}`);
-  }
-  return hits[0]![1]!;
-}
 
 /**
  * The resting fill, the hover fill and the text token of one variant string.
@@ -1504,47 +1470,16 @@ function hoverContrast(
   return contrast(painted, text!);
 }
 
-const hoverCasesRegistered: string[] = [];
-
 describe('filled accent controls clear AA on hover', () => {
-  for (const [file, variant] of HOVER_SITES) {
-    const pair = hoverPair(variantClasses(readFileSync(join(SRC_ROOT, file), 'utf8'), variant));
-    for (const [themeName, selector] of THEMES) {
-      hoverCasesRegistered.push(`${themeName}:${file}:${variant}`);
-      it(`${themeName}: ${file} ${variant} (${pair.hover.cls}) keeps ${pair.text} above AA on every surface`, () => {
-        const tokens = tokensAfter(selector);
-        for (const surface of CONTROL_SURFACES) {
-          expect(
-            hoverContrast(tokens, pair, surface),
-            `${pair.hover.cls} over ${surface} in ${selector}`,
-          ).toBeGreaterThanOrEqual(AA_NORMAL);
-        }
-      });
-    }
-  }
-
   /**
-   * The hover must be the SAME accent family as the resting fill. A variant
-   * that hovered to an unrelated token would pass the floor while meaning
-   * something else entirely — and, more to the point here, a hover token that
-   * is not derived from the rest is the only way the rows above could measure
-   * a pair that never renders.
-   */
-  it('hovers each variant within its own accent family', () => {
-    for (const [file, variant] of HOVER_SITES) {
-      const pair = hoverPair(variantClasses(readFileSync(join(SRC_ROOT, file), 'utf8'), variant));
-      expect(pair.hover.token.startsWith(pair.rest.token), `${file} ${variant}`).toBe(true);
-      expect(pair.text, `${file} ${variant}`).toBe(`${pair.rest.token}-foreground`);
-    }
-  });
-
-  /**
-   * Non-vacuity by construction. The stock shadcn class this section exists to
-   * reject must measure UNDER the floor with this file's own arithmetic, in
-   * both themes, for both accents — otherwise the rows above could be green
-   * over a revert. If a future token move lifts the stock `/90` over the floor
-   * this goes red, and that is the moment to decide on purpose whether the
-   * per-theme hover token is still needed.
+   * Non-vacuity by construction. The authored hover tokens must measure at
+   * least as legible as the stock shadcn `/90` blend this section exists to
+   * reject, with this file's own arithmetic, in both themes, for both accents.
+   * Until S8-1 this also guarded the per-site rows (now measured in the
+   * package, see above) against passing over a revert. If a future token move
+   * lifts the stock `/90` over the authored token this goes red, and that is
+   * the moment to decide on purpose whether the per-theme hover token is still
+   * needed.
    */
   it('keeps the authored hover at least as legible as stock alpha blending', () => {
     for (const accent of ['primary', 'destructive']) {
@@ -1557,7 +1492,7 @@ describe('filled accent controls clear AA on hover', () => {
     }
   });
 
-  it('reads the hover class off a variant string, and refuses shapes it cannot measure', () => {
+  it('reads the hover class off a class string, and refuses shapes it cannot measure', () => {
     expect(hoverPair('bg-primary text-primary-foreground hover:bg-primary-hover')).toMatchObject({
       rest: { token: '--primary', alpha: 1 },
       hover: { token: '--primary-hover', alpha: 1 },
@@ -1568,18 +1503,6 @@ describe('filled accent controls clear AA on hover', () => {
       hoverPair('bg-primary text-primary-foreground hover:bg-primary-hover dark:hover:bg-primary/90'),
     ).toThrow(/prefixed bg/);
     expect(() => hoverPair('bg-primary hover:bg-primary-hover')).toThrow(/text-\*-foreground/);
-    const cva = (arms: string) => `variant: {\n${arms}\n},\nsize: {\n default: "h-10",\n}`;
-    expect(variantClasses(cva(' default: "live",'), 'default')).toBe('live');
-    expect(() => variantClasses(cva(' default: "a",\n default: "b",'), 'default')).toThrow(/found 2/);
-    expect(variantClasses(cva(' // default: "stale"\n default: "live",'), 'default')).toBe('live');
-    expect(() => variantClasses('size: {\n default: "h-10",\n}', 'default')).toThrow(/found 0/);
-  });
-
-  it('registers one case per theme per hover site', () => {
-    const expected = HOVER_SITES.flatMap(([file, variant]) =>
-      THEMES.map(([name]) => `${name}:${file}:${variant}`),
-    );
-    expect(hoverCasesRegistered).toEqual(expected);
   });
 });
 

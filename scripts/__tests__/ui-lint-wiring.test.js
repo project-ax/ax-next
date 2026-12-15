@@ -50,11 +50,12 @@ describe('ui lint wiring', () => {
   });
 
   // Ruling R15 (2026-11-24): className and raw elements are errors (S2a).
-  // Shadcn imports stay OFF until S3-S6 replace each primitive, per area.
-  it('new file with className and a raw element errors; shadcn imports are not enforced yet', async () => {
+  // Shadcn imports were banned per area as S3-S8 replaced each primitive; S8-1 banned the last six
+  // (button, separator, spinner, toggle, toggle-group; alert was already listed) and deleted
+  // src/components/ui/.
+  it('new file with className and a raw element errors', async () => {
     const messages = await lint(
-      "import { Button } from '@/components/ui/button';\n" +
-        'export const X = () => <div className="flex gap-2"><Button /></div>;',
+      'export const X = () => <div className="flex gap-2" />;',
       'packages/channel-web/src/components/NewThing.tsx',
     );
     for (const id of ['ax-ui/no-classname', 'ax-ui/no-raw-elements']) {
@@ -62,7 +63,19 @@ describe('ui lint wiring', () => {
       expect(hit, id).toBeDefined();
       expect(hit.severity).toBe(2);
     }
-    expect(messages.map((m) => m.ruleId)).not.toContain('ax-ui/no-internal-imports');
+  });
+
+  // S8-1: the package Button, IconButton, ToggleGroup, Divider and Notice replace the last shadcn modules.
+  it('a new channel-web file importing the shadcn button, separator, spinner, toggle, toggle-group or alert errors', async () => {
+    for (const mod of ['button', 'separator', 'spinner', 'toggle', 'toggle-group', 'alert']) {
+      const messages = await lint(
+        `import * as M from '@/components/ui/${mod}';\nexport const X = M;\n`,
+        'packages/channel-web/src/components/NewThing.tsx',
+      );
+      const hit = messages.find((m) => m.ruleId === 'ax-ui/no-internal-imports');
+      expect(hit, mod).toBeDefined();
+      expect(hit.severity).toBe(2);
+    }
   });
 
   // S5a: the frame and its rows. AppShell renders the page's one <main>, and Sidebar its <aside> and <nav>; a footer
@@ -185,6 +198,8 @@ describe('ui lint wiring', () => {
     expect(hit.severity).toBe(2);
   });
 
+  // S8-1 deleted src/components/ui/, but components.json still points the shadcn CLI there until S8-6
+  // re-targets it, so the exemption (and this pin) stays until then.
   it('shadcn internals are exempt', async () => {
     const messages = await lint(
       'export const X = () => <div className="p-[3px]"/>;',
@@ -224,8 +239,8 @@ describe('ui lint wiring', () => {
       [probe('<section className="flex" />'), 'ax-ui/composites-only-preset'],
       [probe('<section style={{}} />'), 'ax-ui/no-style-prop'],
       [probe('<section className="ax-p-[3px]" />'), 'ax-ui/no-arbitrary-values'],
-      // `button` is not in the page-side uiModules list: this proves the full ban.
-      [probe('<Button />', "import { Button } from '@/components/ui/button';\n"), 'ax-ui/no-internal-imports'],
+      // `accordion` is not in the page-side uiModules list (S8-1 put `button` on it): this proves the full ban.
+      [probe('<Accordion />', "import { Accordion } from '@/components/ui/accordion';\n"), 'ax-ui/no-internal-imports'],
     ];
     for (const [code, id] of cases) {
       const hit = (await lint(code, COMPOSITE)).find((m) => m.ruleId === id);
