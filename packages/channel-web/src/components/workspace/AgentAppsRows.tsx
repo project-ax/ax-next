@@ -5,9 +5,8 @@
  */
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
-import { Button as AxButton, ConfirmAction, InsetBlock, List, ListRow, StatusBadge, Text } from '@project-ax/ui';
+import { Button, ConfirmAction, InsetBlock, List, ListRow, StatusBadge, Text } from '@project-ax/ui';
 import type { AppGrant, AppLink, ViewerApproval } from '@ax/apps-bridge-contract';
-import { Button } from '@/components/ui/button';
 import { APP_MODE_COPY } from './AppGrantEditor';
 
 export function LinkRow({
@@ -41,17 +40,17 @@ export function LinkRow({
             trailing: (
               <>
                 <Button
-                  variant="ghost"
+                  intent="quiet"
                   size="sm"
+                  icon={Plus}
                   disabled={unlinking}
                   onClick={onAdd}
                   aria-label={`Add a connector to ${link.appName}`}
                 >
-                  <Plus data-icon="inline-start" aria-hidden="true" />
                   Add a connector
                 </Button>
                 <Button
-                  variant="ghost"
+                  intent="quiet"
                   size="sm"
                   disabled={unlinking}
                   onClick={onUnlink}
@@ -93,7 +92,7 @@ export function LinkRow({
                           trailing: (
                             <>
                               <Button
-                                variant="ghost"
+                                intent="quiet"
                                 size="sm"
                                 disabled={rowBusy}
                                 onClick={() => onEdit(grant)}
@@ -101,7 +100,7 @@ export function LinkRow({
                               >
                                 Edit
                               </Button>
-                              <AxButton
+                              <Button
                                 intent="quiet"
                                 size="sm"
                                 busy={rowBusy}
@@ -110,7 +109,7 @@ export function LinkRow({
                                 aria-label={`Remove ${grant.connectorName} from ${link.appName}`}
                               >
                                 Remove
-                              </AxButton>
+                              </Button>
                             </>
                           ),
                         }
@@ -152,7 +151,7 @@ export function ApprovalRow({
       title={approval.appName}
       description={`Uses ${approval.connectorName} as you`}
       trailing={
-        <AxButton
+        <Button
           intent="quiet"
           size="sm"
           disabled={busy}
@@ -160,7 +159,7 @@ export function ApprovalRow({
           aria-label={`Revoke ${approval.appName} using ${approval.connectorName}`}
         >
           Revoke
-        </AxButton>
+        </Button>
       }
       below={
         <ConfirmAction

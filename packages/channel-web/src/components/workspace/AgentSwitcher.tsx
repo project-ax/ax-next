@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { ChevronsUpDown, EllipsisVertical, Plus, Settings, Trash2 } from 'lucide-react';
-import { Avatar, ConfirmAction, IconButton, Menu, MenuGroup, MenuItem, StatusMark, Tooltip } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { EllipsisVertical, Plus, Settings, Trash2 } from 'lucide-react';
+import { Button, ConfirmAction, CustomSection, IconButton, Menu, MenuGroup, MenuItem, StatusMark } from '@project-ax/ui';
+import { AgentSwitcherMenu } from '@/composites/AgentSwitcherMenu';
 import { deleteAgent } from '@/lib/admin';
 import { canDeleteAgent, canManageAgent } from '@/lib/agent-sharing';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
@@ -65,13 +65,7 @@ export function AgentSwitcher({
         {...{ [NEW_AGENT_OPENER_ATTR]: '' }}
       />
     ) : (
-      <Button
-        variant="outline"
-        onClick={go(onCreateAgent)}
-        className="h-10 w-full justify-start gap-2.5 px-2.5 max-md:min-h-11"
-        {...{ [NEW_AGENT_OPENER_ATTR]: '' }}
-      >
-        <Plus data-icon="inline-start" aria-hidden="true" />
+      <Button intent="secondary" icon={Plus} onClick={go(onCreateAgent)} {...{ [NEW_AGENT_OPENER_ATTR]: '' }}>
         Create your first agent
       </Button>
     );
@@ -90,83 +84,42 @@ export function AgentSwitcher({
   const canDelete = onDeleted !== undefined && canDeleteAgent(selected);
   const switcherLabel = `${selected.name}, ${stateWord(selected.state).toLowerCase()}${othersWaiting ? `, another agent is ${stateWord('waiting').toLowerCase()}` : ''}. Switch agent`;
 
-  const trigger = collapsed ? (
-    <Button
-      variant="ghost"
-      size="icon"
-      aria-label={switcherLabel}
-      className="relative rounded-sm"
-      {...{ [NEW_AGENT_OPENER_ATTR]: '' }}
-    >
-      <Avatar name={selected.name} size="md" />
-      {othersWaiting && (
-        <span className="absolute right-1 top-1">
-          <StatusMark tone="warning" />
-        </span>
-      )}
-    </Button>
-  ) : (
-    <Button
-      variant="ghost"
-      aria-label={switcherLabel}
-      className="h-10 min-w-0 flex-1 justify-start gap-2.5 rounded-sm px-2 font-normal hover:bg-accent data-[state=open]:bg-accent max-md:min-h-11"
-      // The new-agent flow replaces the whole workspace, so its own row (in
-      // this menu) is gone on return; the switcher is the control on screen
-      // that leads back to it.
-      {...{ [NEW_AGENT_OPENER_ATTR]: '' }}
-    >
-      <Avatar name={selected.name} size="md" />
-      <span className="min-w-0 flex-1 truncate text-left text-[14px] font-medium" title={selected.name}>
-        {selected.name}
-      </span>
-      {othersWaiting && (
-        <StatusMark tone="warning" />
-      )}
-      <ChevronsUpDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-    </Button>
-  );
-
   return (
     <>
       <div className={cn('flex items-center gap-0.5', collapsed && 'justify-center')}>
-        <Menu
-          align="start"
-          width="trigger"
-          trigger={
-            collapsed ? (
-              <Tooltip label="Switch agent" side="right" repeatsName>
-                {trigger}
-              </Tooltip>
-            ) : (
-              trigger
-            )
-          }
-        >
-          <MenuGroup>
-            {agents.map((a) => (
-              <MenuItem
-                key={a.id}
-                leading={<StatusMark tone={STATE_TONE[a.state]} label={stateWord(a.state)} />}
-                // Who shared it, so two agents with one name aren't a guess.
-                // `null` reads as "Shared with you".
-                {...(a.sharedBy === undefined
-                  ? {}
-                  : { description: SHARING_COPY.sharedBy(a.sharedBy === null ? null : personLabel(a.sharedBy)) })}
-                current={a.id === selected.id}
-                onSelect={go(() => onSelect(a.id))}
-              >
-                {a.name}
-              </MenuItem>
-            ))}
-          </MenuGroup>
-          {onCreateAgent && (
+        <CustomSection reason="The trigger shows the selected agent: an avatar and a person-written name that must wrap in the sidebar, or the avatar alone with a corner mark in the 56px rail. A package Button never wraps, and IconButton takes only a glyph.">
+          <AgentSwitcherMenu
+            name={selected.name}
+            label={switcherLabel}
+            othersWaiting={othersWaiting}
+            collapsed={collapsed}
+          >
             <MenuGroup>
-              <MenuItem icon={Plus} onSelect={go(onCreateAgent)}>
-                New agent
-              </MenuItem>
+              {agents.map((a) => (
+                <MenuItem
+                  key={a.id}
+                  leading={<StatusMark tone={STATE_TONE[a.state]} label={stateWord(a.state)} />}
+                  // Who shared it, so two agents with one name aren't a guess.
+                  // `null` reads as "Shared with you".
+                  {...(a.sharedBy === undefined
+                    ? {}
+                    : { description: SHARING_COPY.sharedBy(a.sharedBy === null ? null : personLabel(a.sharedBy)) })}
+                  current={a.id === selected.id}
+                  onSelect={go(() => onSelect(a.id))}
+                >
+                  {a.name}
+                </MenuItem>
+              ))}
             </MenuGroup>
-          )}
-        </Menu>
+            {onCreateAgent && (
+              <MenuGroup>
+                <MenuItem icon={Plus} onSelect={go(onCreateAgent)}>
+                  New agent
+                </MenuItem>
+              </MenuGroup>
+            )}
+          </AgentSwitcherMenu>
+        </CustomSection>
         {!collapsed && (canSettings || canDelete) && (
           <Menu
             trigger={

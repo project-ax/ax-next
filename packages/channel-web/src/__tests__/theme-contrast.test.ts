@@ -862,9 +862,15 @@ describe('ACCENT_SOFT_PAIRS covers every soft tint the tree paints as text', () 
   /**
    * The scan anchor: every family's sites, pinned by name. A rename, a move or
    * a new site shows up here as a red test naming the file, which is the
-   * cheapest possible way to be told; and the one non-empty family proves the
-   * scan still sees the tree, so an empty scan can't forge the zero-sites
-   * exemption below.
+   * cheapest possible way to be told.
+   *
+   * Every family is empty since S8-1: moving ConnectorDetails' Remove onto the
+   * package Button took the last `bg-<family>-soft` paint out of the shipped
+   * tree. An empty map is exactly what a scan that stopped seeing the tree
+   * would return, so the positive control below now carries the "the scan
+   * still sees the tree" job a non-empty family used to. A new
+   * `bg-<family>-soft` paint turns this test red until its file is added here;
+   * the job of the anchor is to make that addition a deliberate change.
    *
    * TASK-445's warning pair was the selected "Ask first" toggle in the
    * connector editor (TASK-737). S8-1 moved the tool verdicts onto the package
@@ -874,12 +880,23 @@ describe('ACCENT_SOFT_PAIRS covers every soft tint the tree paints as text', () 
    */
   it('finds each soft tint exactly where the tree paints it as text', () => {
     expect(Object.fromEntries(SOFT_FAMILIES.map((f) => [f, softTextSites(f)]))).toEqual({
-      // The connector details view's destructive action hover.
-      destructive: ['components/workspace/ConnectorDetails.tsx'],
+      destructive: [],
       primary: [],
       rule: [],
       warning: [],
     });
+  });
+
+  /**
+   * The positive control for the anchor above. With every family empty, the
+   * anchor alone can't tell "nothing paints a soft tint" from "the scan read
+   * nothing". So prove the scan reads a known shipped file and `paints` finds a
+   * class that file is known to paint.
+   */
+  it('the scan still sees the tree (positive control)', () => {
+    const known = join(SRC_ROOT, 'components/workspace/ConnectorDetails.tsx');
+    expect(sourceFiles()).toContain(known);
+    expect(paints(readFileSync(known, 'utf8'), 'text-muted-foreground')).toBe(true);
   });
 
   /**

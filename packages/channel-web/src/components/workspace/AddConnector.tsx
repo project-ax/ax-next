@@ -36,8 +36,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, Search } from 'lucide-react';
-import { AsyncState, Button as AxButton, Card, EmptyState, List, ListRow, Inline, Notice, Text, TextField } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { AsyncState, Button, Card, EmptyState, List, ListRow, Inline, Notice, Text, TextField } from '@project-ax/ui';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import {
   addActionFor,
@@ -295,16 +294,11 @@ export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
 
   return (
     <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        onClick={onBack}
-        className="-ml-2 mb-2 h-7 gap-1 px-2 text-[13px] text-muted-foreground"
-      >
-        <ChevronLeft aria-hidden="true" />
-        Connectors
-      </Button>
+      <Inline>
+        <Button type="button" intent="quiet" size="sm" icon={ChevronLeft} onClick={onBack}>
+          Connectors
+        </Button>
+      </Inline>
       <h3 className="text-[15px] font-semibold">Add a connector</h3>
       <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">
         Pick one your workspace offers. If it needs a sign-in or a key, we add it to {name}{' '}
@@ -447,29 +441,29 @@ function AvailableRow({
   let control: React.ReactNode;
   if (pending) {
     control = (
-      <Button variant="ghost" size="sm" className="h-7 px-2.5 text-[12px]" onClick={signIn.cancel}>
+      <Button intent="quiet" size="sm" onClick={signIn.cancel}>
         Cancel
       </Button>
     );
   } else if (attaching) {
     control = (
-      <AxButton intent="secondary" size="sm" busy disabled aria-label={`Adding ${connector.name}`}>
+      <Button intent="secondary" size="sm" busy disabled aria-label={`Adding ${connector.name}`}>
         Add
-      </AxButton>
+      </Button>
     );
   } else if (problem !== null && problem.retry) {
     // A plain Retry of the same Add — only ever a no-keys Add (a key Add's
     // failure stays in its form).
     control = (
-      <Button variant="outline" size="sm" className="h-7 px-2.5 text-[12px]" onClick={onAdd}>
+      <Button intent="secondary" size="sm" onClick={onAdd}>
         Try again
       </Button>
     );
   } else if (action === 'checking') {
     control = (
-      <AxButton intent="secondary" size="sm" busy disabled aria-label={`Checking ${connector.name}`}>
+      <Button intent="secondary" size="sm" busy disabled aria-label={`Checking ${connector.name}`}>
         Add
-      </AxButton>
+      </Button>
     );
   } else if (action === 'unloaded') {
     control = (
@@ -486,9 +480,8 @@ function AvailableRow({
   } else {
     control = (
       <Button
-        variant="outline"
+        intent="secondary"
         size="sm"
-        className="h-7 px-2.5 text-[12px]"
         aria-label={`Add — ${connector.name}`}
         disabled={consenting}
         onClick={() => {
@@ -527,10 +520,11 @@ function AvailableRow({
                 {`Signing in here lets ${agentName} use your ${connector.name} account for everyone who uses this agent. Only people already on it are affected.`}
               </Notice>
               <Inline gap="sm" justify="end">
-                <Button variant="ghost" size="sm" onClick={() => setConsenting(false)}>
+                <Button intent="quiet" size="sm" onClick={() => setConsenting(false)}>
                   Cancel
                 </Button>
                 <Button
+                  intent="primary"
                   size="sm"
                   onClick={() => {
                     setConsenting(false);

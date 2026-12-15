@@ -1,5 +1,5 @@
 /** Agent connector management in Settings: list, details, sign-in, keys and removal. */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import {
   CircleAlert,
   KeyRound,
@@ -10,9 +10,8 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Card, ConfirmAction, EmptyState, FormDialog, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, Text, Tooltip } from '@project-ax/ui';
+import { AsyncState, Button, Card, ConfirmAction, EmptyState, FormDialog, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, Text, Tooltip } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
-import { Button } from '@/components/ui/button';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { ConnectorOAuthConnect } from '@/components/settings/ConnectorOAuthConnect';
 import { useAgentConnectors } from '@/lib/agent-connectors';
@@ -126,6 +125,8 @@ export function AgentConnectors({
   onRevoke,
   onListed,
 }: Props) {
+  // The header's Add connector: where focus parks after a removal while the list still has rows.
+  const addButton = useRef<HTMLButtonElement>(null);
   const {
     connectors,
     status,
@@ -182,7 +183,7 @@ export function AgentConnectors({
     onChanged?.();
     // The row's menu is gone with it; park focus on the tab's primary action.
     focusAfterRemoval(
-      '[data-return-focus="agent-connectors"]',
+      () => addButton.current,
       '[data-return-focus-empty="agent-connectors"] button',
     );
   }
@@ -251,7 +252,7 @@ export function AgentConnectors({
         />
       ) : (
       <>
-      <ConnectorsHeader name={name} count={count} onAdd={addable} />
+      <ConnectorsHeader name={name} count={count} onAdd={addable} addRef={addButton} />
       {/* The Stack spaces the unsupported notice from the list under it. */}
       <Stack gap="md">
       {status === 'ok' && !connectorsSupported && <ConnectorsUnsupported name={name} />}
@@ -306,7 +307,7 @@ export function AgentConnectors({
                         />
                       )}
                       {canSetAccount && needsSignIn(row) && (
-                        <Button variant="outline" size="sm" onClick={() => onSignInAgain(row)} className="min-h-11 shrink-0">
+                        <Button intent="secondary" size="sm" onClick={() => onSignInAgain(row)}>
                           {signInLabelFor(row)}
                         </Button>
                       )}
@@ -439,10 +440,12 @@ function ConnectorsHeader({
   name,
   count,
   onAdd,
+  addRef,
 }: {
   name: string;
   count: number | null;
   onAdd: (() => void) | undefined;
+  addRef: Ref<HTMLButtonElement>;
 }) {
   return (
     <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -450,8 +453,7 @@ function ConnectorsHeader({
         Tools {name} can work in for you. Open one to choose which actions it can take on its own.
       </p>
       {onAdd !== undefined && count !== null && count > 0 && (
-        <Button type="button" size="sm" data-return-focus="agent-connectors" onClick={onAdd} className="min-h-11 shrink-0">
-          <Plus data-icon="inline-start" aria-hidden="true" />
+        <Button ref={addRef} type="button" intent="primary" size="sm" icon={Plus} onClick={onAdd}>
           Add connector
         </Button>
       )}

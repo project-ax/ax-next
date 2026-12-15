@@ -386,17 +386,20 @@ describe('navigating', () => {
     return switcherTrigger();
   }
 
-  it('keeps a clamped agent name reachable in `title` (TASK-436)', async () => {
+  it('keeps the whole agent name on screen (TASK-436)', async () => {
     /*
-      The switcher clamps the agent's name to the sidebar's width. jsdom has
-      no CSS, so this does not assert the clamp — it asserts that the element
-      doing the clamping carries the whole name.
+      The switcher used to clamp the agent's name to the sidebar's width and
+      carry the whole name in `title`. Since S8-1 it wraps the name instead
+      (the AgentSwitcherMenu composite), so all of it is on screen and nothing
+      needs a hover. jsdom has no CSS, so this asserts that the element holding
+      the name has the whole name and is not the truncating kind.
     */
     renderAt('/workspace');
     const row = await rosterRow();
-    const label = row.querySelector('span[title]');
-    expect(label?.getAttribute('title')).toBe('Quill');
-    expect(label?.textContent).toBe('Quill');
+    const label = Array.from(row.querySelectorAll('span')).find((s) => s.textContent === 'Quill');
+    expect(label).toBeDefined();
+    expect(label!.className).toMatch(/ax-break-anywhere/);
+    expect(label!.className).not.toMatch(/truncate/);
   });
 
   it('gives an opened agent an address', async () => {

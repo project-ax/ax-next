@@ -316,7 +316,7 @@
   },
   "packages/channel-web/src/components/workspace/AddConnector.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 7
+      "count": 3
     },
     "ax-ui/no-classname": {
       "count": 6
@@ -407,14 +407,11 @@
     }
   },
   "packages/channel-web/src/components/workspace/AgentSwitcher.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 2
-    },
     "ax-ui/no-classname": {
-      "count": 3
+      "count": 1
     },
     "ax-ui/no-raw-elements": {
-      "count": 3
+      "count": 1
     }
   },
   "packages/channel-web/src/components/workspace/AgentView.tsx": {
@@ -449,7 +446,7 @@
   },
   "packages/channel-web/src/components/workspace/ConnectorDetails.tsx": {
     "ax-ui/no-arbitrary-values": {
-      "count": 8
+      "count": 7
     },
     "ax-ui/no-classname": {
       "count": 15

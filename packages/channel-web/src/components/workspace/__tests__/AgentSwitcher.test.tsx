@@ -100,6 +100,22 @@ describe('AgentSwitcher — picking an agent', () => {
     expect(dot()).toBeTruthy();
   });
 
+  it('flags another agent waiting on you on the collapsed rail too', () => {
+    renderSwitcher({ collapsed: true, agents: [ADA, agent('a2', 'Bo', 'waiting')] });
+    expect(trigger().querySelector('[data-shape="diamond"]')).toBeTruthy();
+  });
+
+  // An agent's name runs to 128 characters. The old trigger truncated it; this one wraps it, so all of it is on screen.
+  it('shows a long agent name in full on the trigger, wrapping rather than cut off', () => {
+    const long = `Quarterly regional revenue reconciliation assistant for ${'the north-east accounts team '.repeat(3)}`.trim();
+    const a = agent('a1', long);
+    renderSwitcher({ agents: [a, BO], selected: a });
+    const name = Array.from(trigger().querySelectorAll('span')).find((s) => s.textContent === long);
+    expect(name).toBeDefined();
+    expect(name!.className).toMatch(/ax-break-anywhere/);
+    expect(name!.className).not.toMatch(/truncate/);
+  });
+
   it('offers only "Create your first agent" when there are no agents', () => {
     const { props } = renderSwitcher({ agents: [], selected: null });
     expect(screen.queryByRole('button', { name: /Switch agent/ })).toBeNull();

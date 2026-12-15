@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 import {
   AsyncState,
-  Button as AxButton,
+  Button,
   Card,
   formatTimestamp,
   Heading,
@@ -51,7 +51,6 @@ import {
   Timestamp,
   ToggleGroup,
 } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
 import { TOOL_VERDICT_OPTIONS } from '@/components/settings/ConnectorToolPermissions';
 import {
   ceilingReason,
@@ -188,9 +187,9 @@ export function ConnectorDetails({
   return (
     <Stack gap="sm">
       <Inline>
-        <AxButton intent="quiet" size="sm" icon={ChevronLeft} onClick={onBack}>
+        <Button intent="quiet" size="sm" icon={ChevronLeft} onClick={onBack}>
           Connectors
-        </AxButton>
+        </Button>
       </Inline>
       <Section title={row.name} action={menu}>
       <Stack gap="none">
@@ -243,15 +242,7 @@ export function ConnectorDetails({
         className="mt-6 flex items-center justify-end gap-2 border-t border-border py-4"
       >
         {(
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="text-destructive hover:bg-destructive-soft hover:text-destructive"
-            onClick={onRemove}
-            disabled={busy}
-          >
-            <Trash2 data-icon="inline-start" aria-hidden="true" />
+          <Button type="button" intent="quiet" size="sm" icon={Trash2} onClick={onRemove} disabled={busy}>
             Remove
           </Button>
         )}
@@ -431,12 +422,7 @@ function SetupLine({
         <span>{setup !== undefined ? SETUP_REASON[setup] : SETUP_UNKNOWN_REASON}</span>
       </p>
       {action !== null && onSetUp !== undefined && (
-        <Button type="button" variant="outline" size="sm" className="h-7 text-[12px]" onClick={onSetUp}>
-          {setup === 'sign-in' ? (
-            <LogIn data-icon="inline-start" aria-hidden="true" />
-          ) : (
-            <KeyRound data-icon="inline-start" aria-hidden="true" />
-          )}
+        <Button type="button" intent="secondary" size="sm" icon={setup === 'sign-in' ? LogIn : KeyRound} onClick={onSetUp}>
           {action}
         </Button>
       )}

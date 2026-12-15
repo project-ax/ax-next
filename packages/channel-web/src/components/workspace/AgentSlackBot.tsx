@@ -72,9 +72,8 @@
  * is in `AgentSlack.test.tsx`).
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Button } from '@/components/ui/button';
 import {
-  Button as AxButton,
+  Button,
   Card,
   ConfirmAction,
   Form,
@@ -420,26 +419,27 @@ function RequestForm({
           <Notice tone="danger">{formError}</Notice>
         )}
         <Inline>
-          <AxButton type="submit" intent="primary" busy={busy}>
+          <Button type="submit" intent="primary" busy={busy}>
             Add to Slack
-          </AxButton>
+          </Button>
         </Inline>
         {way === 'admin' && <Text role="meta">{AGENT_SLACK_CARD_COPY.adminWillApprove}</Text>}
         {/* One link that flips the way, so focus stays on it when its words change. Not a submit: type="button". */}
-        <Button
-          type="button"
-          variant="link"
-          size="sm"
-          className="h-auto self-start p-0"
-          disabled={busy}
-          onClick={() => {
-            // The old way's refusal (form-level or under a field) is not this way's.
-            setError(null);
-            setWay(way === 'admin' ? 'self' : 'admin');
-          }}
-        >
-          {way === 'admin' ? AGENT_SLACK_CARD_COPY.selfPathLink : AGENT_SLACK_CARD_COPY.adminPathLink}
-        </Button>
+        <Inline>
+          <Button
+            type="button"
+            intent="quiet"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              // The old way's refusal (form-level or under a field) is not this way's.
+              setError(null);
+              setWay(way === 'admin' ? 'self' : 'admin');
+            }}
+          >
+            {way === 'admin' ? AGENT_SLACK_CARD_COPY.selfPathLink : AGENT_SLACK_CARD_COPY.adminPathLink}
+          </Button>
+        </Inline>
         <Text role="meta">{AGENT_SLACK_CARD_COPY.memoryShared(agentName)}</Text>
         <Text role="meta">{AGENT_SLACK_CARD_COPY.outsidersUseYourAccess}</Text>
         <Text role="meta">{AGENT_SLACK_CARD_COPY.helpLine(agentName)}</Text>
@@ -559,9 +559,9 @@ function Pending({
     >
       {bot.canContinue && (
         <Inline>
-          <AxButton intent="primary" busy={busy === 'continue'} disabled={busy === 'cancel'} onClick={() => void run('continue')}>
+          <Button intent="primary" busy={busy === 'continue'} disabled={busy === 'cancel'} onClick={() => void run('continue')}>
             Continue in Slack
-          </AxButton>
+          </Button>
         </Inline>
       )}
       {error !== null && (

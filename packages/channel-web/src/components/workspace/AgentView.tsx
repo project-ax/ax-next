@@ -17,8 +17,7 @@
  * turn ends we re-read the detail so the server's durable thread replaces it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AsyncState, Button as AxButton, Heading, Inline, Notice, Stack, Text, WorkspacePage, type WorkspaceAside } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { AsyncState, Button, Heading, Inline, Notice, Stack, Text, WorkspacePage, type WorkspaceAside } from '@project-ax/ui';
 import { usePanelPreference } from '@/lib/use-panel-preference';
 import { useIsCompact } from '@/lib/use-compact';
 import {
@@ -1731,9 +1730,9 @@ export function AgentView({
     return (
       <WorkspacePage title={LOAD_COPY[loadError]} titleRef={loadErrorTitleRef}>
         <Inline>
-          <AxButton intent="primary" onClick={loadError === 'failed' ? () => void load() : () => onBack()}>
+          <Button intent="primary" onClick={loadError === 'failed' ? () => void load() : () => onBack()}>
             {loadError === 'failed' ? 'Try again' : 'Back to agents'}
-          </AxButton>
+          </Button>
         </Inline>
       </WorkspacePage>
     );
@@ -2186,6 +2185,7 @@ export function AgentView({
                   turnError.source === 'turn' &&
                   turnError.readOnly !== true && (
                   <Button
+                    intent="primary"
                     size="sm"
                     /*
                       THE FILE GOES BACK WITH THE WORDS when
@@ -2216,7 +2216,7 @@ export function AgentView({
                   turnError.opensConnectors === true &&
                   turnError.source === 'turn' && (
                   <Button
-                    variant="outline"
+                    intent="secondary"
                     size="sm"
                     onClick={() => openSettings('connectors')}
                   >

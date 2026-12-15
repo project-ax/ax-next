@@ -496,6 +496,32 @@ describe('remove', () => {
     await waitFor(() => expect(railMock.mock.calls.length).toBeGreaterThan(railReads));
   });
 
+  // The row's ⋯ that opened the confirmation goes with the row, so focus parks on the tab's Add connector.
+  it('after a removal, focus lands on Add connector above the rows that are left', async () => {
+    removeMock.mockResolvedValue({ removed: true, cleanup: 'complete' });
+    renderTab();
+    const menu = await openMenu('Linear');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Remove from Quill' }));
+    const dialog = await screen.findByRole('dialog');
+    connectorsMock.mockResolvedValue({ connectors: [ROWS[1]!], shared: false, connectorsSupported: true, manageable: true, sharedCredentials: false });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(screen.queryByText('Linear')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add connector' })).toHaveFocus());
+  });
+
+  it('after removing the last one, focus lands on the empty state’s Add connector', async () => {
+    removeMock.mockResolvedValue({ removed: true, cleanup: 'complete' });
+    connectorsMock.mockResolvedValue({ connectors: [ROWS[0]!], shared: false, connectorsSupported: true, manageable: true, sharedCredentials: false });
+    renderTab();
+    const menu = await openMenu('Linear');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Remove from Quill' }));
+    const dialog = await screen.findByRole('dialog');
+    connectorsMock.mockResolvedValue({ connectors: [], shared: false, connectorsSupported: true, manageable: true, sharedCredentials: false });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByText('No connectors yet')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add connector' })).toHaveFocus());
+  });
+
   it('keeps the row and says nothing changed when the remove fails', async () => {
     removeMock.mockRejectedValue(new WorkspaceApiError('/agents/a-quill/connectors/linear', 500));
     renderTab();

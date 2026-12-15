@@ -14,10 +14,9 @@
  * read can fail to back, so with no rows there is no section at all.
  *
  * A package `Section` (its heading takes the page's next level) holding a
- * `Card` and a `List`; `Review` is still the shadcn `Button` (invariant 6).
+ * `Card` and a `List`, with a package `Button` for `Review`.
  */
-import { Card, List, ListRow, Section, Timestamp } from '@project-ax/ui';
-import { Button } from '@/components/ui/button';
+import { Button, Card, List, ListRow, Section, Timestamp } from '@project-ax/ui';
 import type { SelfChangeRow } from '@/lib/workspace-self-changes';
 
 export const SELF_CHANGES_HEADING = 'Changes your agents made to themselves';
@@ -48,11 +47,10 @@ export function AgentSelfChanges({ rows, onReview }: Props) {
                     trailing: (
                       <Button
                         type="button"
-                        variant="ghost"
+                        intent="quiet"
                         size="sm"
                         aria-label={`Review: ${row.agentName} ${row.words}`}
                         onClick={onReview}
-                        className="shrink-0"
                       >
                         Review
                       </Button>

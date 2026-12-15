@@ -11,9 +11,8 @@
  * one (the server refuses their writes either way).
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Notice, Section, Stack, Text } from '@project-ax/ui';
+import { Button, Notice, Section, Stack, Text } from '@project-ax/ui';
 import type { SharingView } from '@ax/agents';
-import { Button } from '@/components/ui/button';
 import { getAdminAgent } from '@/lib/admin';
 import { HttpError, logRequestFailure } from '@/lib/http';
 import { SHARING_COPY, personLabel } from '@/lib/sharing-copy';
@@ -108,7 +107,7 @@ export function AgentSharing({ agent, onSection }: AgentSharingProps) {
         title={SHARING_COPY.heading(agent.name)}
         description={audienceSummary(load.sharing)}
         action={
-          <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>
+          <Button type="button" intent="secondary" size="sm" onClick={() => setEditing(true)}>
             {SHARING_COPY.change}
           </Button>
         }
