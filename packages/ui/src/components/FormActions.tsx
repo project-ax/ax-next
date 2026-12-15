@@ -41,7 +41,7 @@ export function FormActions({
           {cancelLabel}
         </Button>
       ) : null}
-      {/* ButtonBase, not Button: the public Button has no danger intent; the danger look is ConfirmAction's. */}
+      {/* ButtonBase, not Button: the public Button's danger tone is for quiet and secondary buttons; a danger submit is the solid look ConfirmAction's confirm uses. */}
       <ButtonBase
         intent="primary"
         size="md"

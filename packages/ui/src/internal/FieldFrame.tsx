@@ -33,6 +33,8 @@ export interface FieldA11y {
 // FieldBaseProps, with `| undefined` on every optional prop: a field passes its own props straight through.
 export type FieldFrameProps = { [K in keyof FieldBaseProps]: FieldBaseProps[K] | undefined } & {
   label: string;
+  /** Frame-only (Switch): the description describes the control but is not drawn. */
+  hideDescription?: boolean | undefined;
   /** `stack` (default): label above the control. `inline`: the control first, its label beside it (Checkbox, Switch, a radio). */
   layout?: 'stack' | 'inline';
   children: (a11y: FieldA11y) => ReactNode;
@@ -80,6 +82,7 @@ export function FieldFrame({
   label,
   hideLabel,
   description,
+  hideDescription,
   error,
   invalid,
   id,
@@ -108,7 +111,11 @@ export function FieldFrame({
   );
   const notes = (
     <>
-      {description ? (
+      {description && hideDescription ? (
+        <span id={descriptionId} hidden>
+          <bdi className={TEXT}>{description}</bdi>
+        </span>
+      ) : description ? (
         <Text role="caption" id={descriptionId}>
           <bdi className={TEXT}>{description}</bdi>
         </Text>

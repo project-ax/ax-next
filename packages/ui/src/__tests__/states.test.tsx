@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Inbox } from 'lucide-react';
+import { createRef } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AsyncState, EmptyState, Notice, Stack } from '../index.js';
@@ -198,6 +199,12 @@ describe('EmptyState', () => {
     render(<EmptyState title="t" action={{ label: 'Create', onClick }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('action.ref reaches the button', () => {
+    const ref = createRef<HTMLButtonElement>();
+    render(<EmptyState title="t" action={{ label: 'Create', onClick: () => {}, ref }} />);
+    expect(ref.current).toBe(screen.getByRole('button', { name: 'Create' }));
   });
 });
 

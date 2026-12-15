@@ -59,6 +59,11 @@ describe.each(themes)('contrast (%s)', (t) => {
     check('fg.muted on accent.soft (segmented checked description)', fg[t].muted, accent[t].soft, 4.5);
   });
 
+  it('Button tone="danger" text', () => {
+    for (const s of surfaces) check(`status.danger.base on bg.${s}`, status.danger[t].base, bg[t][s], 4.5);
+    check('status.danger.base on status.danger.soft (hover)', status.danger[t].base, status.danger[t].soft, 4.5);
+  });
+
   it.each(Object.keys(status) as (keyof typeof status)[])('status %s', (tone) => {
     const s = status[tone][t];
     check(`${tone}.fg on ${tone}.base`, s.fg, s.base, 4.5);

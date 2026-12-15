@@ -1114,6 +1114,10 @@
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-status-danger-hover) / var(--tw-bg-opacity, 1))
 }
+.hover\:ax-bg-status-danger-soft:hover {
+    --tw-bg-opacity: 1;
+    background-color: hsl(var(--ax-status-danger-soft) / var(--tw-bg-opacity, 1))
+}
 .hover\:ax-text-fg:hover {
     --tw-text-opacity: 1;
     color: hsl(var(--ax-fg-default) / var(--tw-text-opacity, 1))

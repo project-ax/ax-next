@@ -12,8 +12,9 @@ export interface ButtonBaseProps
   extends Omit<ComponentProps<'button'>, 'className' | 'style' | 'children' | 'type' | 'ref'> {
   intent: ButtonBaseIntent;
   size: ButtonBaseSize;
-  // Internal destructive look (ConfirmAction); the public Button has no danger intent.
-  tone?: 'danger';
+  // `danger`: red. Primary is the solid look (ConfirmAction's confirm, FormActions' danger submit); quiet and secondary are
+  // the public Button's tone, red words with a soft red hover.
+  tone?: 'danger' | undefined;
   busy?: boolean;
   // IconButton: disabled with a reason. Stays focusable (aria-disabled, no native disabled) and swallows clicks like busy.
   softDisabled?: boolean;
@@ -42,7 +43,11 @@ const INTENT: Record<ButtonBaseIntent, string> = {
   quiet: 'ax-border-transparent ax-bg-transparent ax-text-fg hover:ax-bg-muted',
 };
 
-const DANGER = 'ax-border-transparent ax-bg-status-danger ax-text-status-danger-fg hover:ax-bg-status-danger-hover';
+const DANGER: Record<ButtonBaseIntent, string> = {
+  primary: 'ax-border-transparent ax-bg-status-danger ax-text-status-danger-fg hover:ax-bg-status-danger-hover',
+  secondary: 'ax-border-line-border ax-bg-surface-raised ax-text-status-danger hover:ax-bg-status-danger-soft',
+  quiet: 'ax-border-transparent ax-bg-transparent ax-text-status-danger hover:ax-bg-status-danger-soft',
+};
 
 const SIZE: Record<ButtonBaseSize, string> = {
   sm: 'ax-h-control-sm',
@@ -97,7 +102,7 @@ export function ButtonBase({
   const spinnerInIconSlot = Boolean(Icon) || Boolean(iconOnly);
   const className = cx(
     BASE,
-    tone === 'danger' ? DANGER : INTENT[intent],
+    tone === 'danger' ? DANGER[intent] : INTENT[intent],
     iconOnly ? ICON_ONLY_SIZE[size] : SIZE[size],
     iconOnly ? 'ax-gap-sm' : busy && !spinnerInIconSlot ? SPACING_BUSY_NO_ICON : SPACING_IDLE,
     (disabled || softDisabled) && 'ax-opacity-50',

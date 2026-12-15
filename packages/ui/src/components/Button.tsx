@@ -23,7 +23,7 @@ interface ButtonCommonProps {
 }
 
 // The button form: a <button>.
-export interface ButtonActionProps extends ButtonCommonProps {
+interface ButtonActionBase extends Omit<ButtonCommonProps, 'intent'> {
   type?: 'button' | 'submit' | 'reset';
   onClick?: (e: MouseEvent<HTMLButtonElement>) => void;
   form?: string;
@@ -32,6 +32,11 @@ export interface ButtonActionProps extends ButtonCommonProps {
   onNavigate?: never;
   download?: never;
 }
+
+/** `tone="danger"`: red words for a button that starts a removal. The removal still asks through ConfirmAction, whose
+ *  confirm is the one solid danger button, so a danger tone is quiet or secondary only. */
+export type ButtonActionProps = ButtonActionBase &
+  ({ intent?: ButtonIntent; tone?: undefined } | { intent?: 'secondary' | 'quiet'; tone: 'danger' });
 
 // The link form: an <a href> with the button look. `onNavigate` gets every click, the real event: the caller's handler
 // (routeLinkProps) routes a plain click in-app with preventDefault and lets modifier clicks reach the browser. `busy`
@@ -42,6 +47,7 @@ export interface ButtonLinkProps extends ButtonCommonProps {
   /** The file name to save as, or `true` for the URL's own name. */
   download?: string | true;
   ref?: Ref<HTMLAnchorElement>;
+  tone?: never;
   type?: never;
   form?: never;
   onClick?: never;
