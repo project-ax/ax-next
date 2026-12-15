@@ -384,7 +384,7 @@ describe('TodayTaskGroup (TASK-933)', () => {
     const line = screen.getByText(ask);
     expect(line.closest('[title]')).toHaveAttribute('title', ask);
     const heading = screen.getByText(name);
-    expect(heading).toHaveAttribute('title', name);
+    expect(heading.closest('[title]')).toHaveAttribute('title', name);
     expect(container.querySelector('img, strong, em')).toBeNull();
   });
 

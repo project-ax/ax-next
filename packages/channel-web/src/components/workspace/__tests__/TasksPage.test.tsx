@@ -906,7 +906,7 @@ describe('TasksPage: Done tasks (TASK-950)', () => {
     renderPage();
     await screen.findByRole('button', { name: '1 done task' });
     openDone(1);
-    expect(within(screen.getByRole('list', { name: 'Done tasks' })).getAllByText('Done').length).toBeGreaterThan(0);
+    expect(within(screen.getByRole('list', { name: 'Done tasks' })).getByTitle('Done')).toBeInTheDocument();
   });
 
   it('the done toggle shows only when a task is done, and counts them', async () => {

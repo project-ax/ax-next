@@ -94,7 +94,7 @@ describe('TodayTaskBlock', () => {
 
   it('keeps the name to one line, with the whole name in its title', () => {
     renderBlock();
-    expect(screen.getByText('Zero open support tickets')).toHaveClass('ax-truncate');
+    expect(screen.getByText('Zero open support tickets').closest('[title]')).toHaveClass('ax-truncate');
     const meta = screen.getByText('Task · Caveman');
     expect(meta).toHaveClass('ax-text-fg-muted');
     expect(meta.closest('[title]')).toHaveClass('ax-truncate');

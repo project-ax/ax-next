@@ -52,7 +52,7 @@ const ROW = 'ax-flex ax-min-w-none ax-items-start ax-gap-sm aria-busy:ax-opacity
 const BOX = 'ax-flex ax-h-xl ax-shrink-0 ax-items-center ax-box-content ax-py-xs ax-text-fg-muted';
 // The ring and rounding are Text's landing ones (a Tab stop here, not a landing).
 const WORDS =
-  'ax-break-words ax-rounded-sm focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
+  'ax-rounded-sm focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
 
 export const TaskStepItem = defineComposite({
   name: 'TaskStepItem',
@@ -85,7 +85,7 @@ export const TaskStepItem = defineComposite({
             {spokenBefore}
           </Text>
         )}
-        <Text inline role={missing ? 'meta' : 'body'}>
+        <Text inline wrap="words" role={missing ? 'meta' : 'body'}>
           {text}
         </Text>
       </span>

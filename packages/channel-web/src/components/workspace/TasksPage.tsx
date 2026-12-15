@@ -30,7 +30,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Bot, ListChecks, MessageSquare, Plus, Repeat2 } from 'lucide-react';
-import { AsyncState, Avatar, Button, Card, Disclosure, EmptyState, IconButton, Inline, List, ListPage, ListRow, Menu, MenuRadioGroup, Notice, Section, Stack, StatusMark, Text, Tooltip } from '@project-ax/ui';
+import { AsyncState, Avatar, Button, Card, CustomSection, Disclosure, EmptyState, IconButton, Inline, List, ListPage, ListRow, Menu, MenuRadioGroup, Notice, Section, Stack, StatusMark, Text, Tooltip } from '@project-ax/ui';
 import { currentPath, pushPath } from '@/lib/app-history';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { leaveThen } from '@/lib/leave-guard';
@@ -41,6 +41,7 @@ import { rowFact, rowLatest } from '@/lib/task-row-line';
 import { workspaceRoutePath, type WorkspaceRoute } from '@/lib/workspace-route';
 import type { TasksReadError, TasksState } from '@/lib/workspace-tasks';
 import type { TaskRow, UnavailableAgent } from '@/lib/workspace-types';
+import { HoverTitle } from '@/composites/HoverTitle';
 import { STATE_TONE } from './bits';
 import { TASK_KIND_LABELS } from '@/lib/task-kinds';
 
@@ -466,9 +467,13 @@ function TaskItem({
   // The visible words are hidden from screen readers so the sentence isn't read twice.
   const factWords =
     fact === null ? null : (
-      <Text role="meta" inline spoken={fact.full}>
-        {fact.short}
-      </Text>
+      <CustomSection reason="No package part puts a hover title on words that sit inside a link without making them a second Tab stop.">
+        <HoverTitle title={fact.full}>
+          <Text role="meta" inline spoken={fact.full}>
+            {fact.short}
+          </Text>
+        </HoverTitle>
+      </CustomSection>
     );
   return (
     <ListRow

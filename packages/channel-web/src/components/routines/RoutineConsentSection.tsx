@@ -68,40 +68,40 @@ export function RoutineConsentSection({
   return (
     <section aria-label="Task permissions" tabIndex={-1} data-return-focus="routine-consent">
       <Stack gap="sm">
-      {consent === null && error === null && (
-        <AsyncState status="loading" skeleton="lines" loadingLabel="Loading task permissions" />
-      )}
-      {consent !== null && (
-        <Inline justify="between" wrap gap="md">
-          <Stack gap="none">
-            <Text role="body-strong">
-              {consent.enabled
-                ? 'Always allow for this agent'
-                : 'Ask before creating or editing tasks'}
-            </Text>
-            <Text role="meta">
-              {consent.enabled
-                ? `${agentName} may create and edit tasks for you. ${ALWAYS_ALLOW_STILL_ASKS}`
-                : `Choose Always Allow on a request from ${agentName} to permit future creates and edits.`}
-            </Text>
-          </Stack>
-          {consent.enabled && (
-            <ConfirmAction
-              trigger={{ label: 'Revoke', intent: 'secondary', size: 'sm' }}
-              title="Revoke this permission?"
-              description={`${agentName} will ask before creating or editing tasks again. Anything already running may still have it until it finishes.`}
-              confirmLabel="Revoke"
-              errorMessage={() => 'We couldn’t revoke task permission. Try again.'}
-              onConfirm={revoke}
-            />
-          )}
-        </Inline>
-      )}
-      {error && (
-        <Notice tone="danger" action={{ label: 'Try again', onClick: () => reload.current() }}>
-          {error}
-        </Notice>
-      )}
+        {consent === null && error === null && (
+          <AsyncState status="loading" skeleton="lines" loadingLabel="Loading task permissions" />
+        )}
+        {consent !== null && (
+          <Inline justify="between" wrap gap="md">
+            <Stack gap="none">
+              <Text role="body-strong">
+                {consent.enabled
+                  ? 'Always allow for this agent'
+                  : 'Ask before creating or editing tasks'}
+              </Text>
+              <Text role="meta">
+                {consent.enabled
+                  ? `${agentName} may create and edit tasks for you. ${ALWAYS_ALLOW_STILL_ASKS}`
+                  : `Choose Always Allow on a request from ${agentName} to permit future creates and edits.`}
+              </Text>
+            </Stack>
+            {consent.enabled && (
+              <ConfirmAction
+                trigger={{ label: 'Revoke', intent: 'secondary', size: 'sm' }}
+                title="Revoke this permission?"
+                description={`${agentName} will ask before creating or editing tasks again. Anything already running may still have it until it finishes.`}
+                confirmLabel="Revoke"
+                errorMessage={() => 'We couldn’t revoke task permission. Try again.'}
+                onConfirm={revoke}
+              />
+            )}
+          </Inline>
+        )}
+        {error && (
+          <Notice tone="danger" action={{ label: 'Try again', onClick: () => reload.current() }}>
+            {error}
+          </Notice>
+        )}
       </Stack>
     </section>
   );

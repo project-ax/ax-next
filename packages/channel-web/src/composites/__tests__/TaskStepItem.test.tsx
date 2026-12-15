@@ -113,6 +113,6 @@ describe('TaskStepItem', () => {
     const li = screen.getByRole('listitem');
     expect(rowItemsThatWontShrink(screen.getByText(long), li)).toEqual([]);
     expect(rowItemsThatWontShrink(screen.getByText('y'.repeat(120)), li)).toEqual([]);
-    expect(document.getElementById('w1')).toHaveClass('ax-break-words');
+    expect(screen.getByText(long)).toHaveClass('ax-break-words');
   });
 });

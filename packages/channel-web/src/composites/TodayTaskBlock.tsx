@@ -63,8 +63,10 @@ export const TodayTaskBlock = defineComposite({
             <span className="ax-flex ax-h-xl ax-shrink-0 ax-items-center">{mark}</span>
             {/* At phone width the meta wraps under the name instead of squeezing it. */}
             <span className="ax-flex ax-min-w-none ax-flex-wrap ax-items-center ax-gap-x-sm">
-              <span className="ax-min-w-none ax-max-w-full ax-truncate ax-font-sans ax-text-body-strong ax-text-fg" title={name}>
-                {name}
+              <span className="ax-min-w-none ax-max-w-full ax-truncate" title={name}>
+                <Text role="body-strong" inline>
+                  {name}
+                </Text>
               </span>
               {/* The mark is `aria-hidden`, so the state is said here (`StatusMark`'s rule). */}
               {state !== undefined && (
