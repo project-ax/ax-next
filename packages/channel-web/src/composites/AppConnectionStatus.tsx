@@ -4,7 +4,7 @@
  * The reasons are our words, drawn as text.
  */
 import type { ReactNode } from 'react';
-import { defineComposite } from '@project-ax/ui';
+import { defineComposite, Text } from '@project-ax/ui';
 
 export interface AppConnectionStatusProps {
   /** The lines saying how the connection stands: package Text, with Timestamps inside. */
@@ -21,11 +21,18 @@ export const AppConnectionStatus = defineComposite({
     <div role="status" className="ax-flex ax-min-w-none ax-flex-col ax-gap-sm">
       {children}
       {refusals && (
-        <div className="ax-flex ax-flex-col ax-gap-xs ax-text-meta ax-text-fg-muted">
-          <p className="ax-m-none">{refusals.lead}</p>
-          <ul className="ax-m-none ax-ps-xl ax-list-outside ax-list-disc">
+        // The words are package Text (meta): the preset's meta size and margin resets can't be re-emitted here, since
+        // composites.css comes after ui.css and would override package elements' margins and font weight. The muted
+        // colour stays on the list, so its bullets are muted too.
+        <div className="ax-flex ax-flex-col ax-gap-xs ax-text-fg-muted">
+          <Text role="meta">{refusals.lead}</Text>
+          <ul className="ax-ps-xl ax-list-outside ax-list-disc">
             {refusals.items.map((i) => (
-              <li key={i.key}>{i.text}</li>
+              <li key={i.key}>
+                <Text role="meta" inline>
+                  {i.text}
+                </Text>
+              </li>
             ))}
           </ul>
         </div>
