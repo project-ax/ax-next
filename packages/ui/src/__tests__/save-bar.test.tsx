@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppShell, ConfirmAction, Form, SaveBar, SettingsPage, TextField } from '../index.js';
 
@@ -449,6 +449,78 @@ describe('SaveBar focus', () => {
     expect(bars()).toHaveLength(0);
     await act(() => new Promise((r) => setTimeout(r, 10)));
     expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe('SaveBar fallbackFocus', () => {
+  // The S6-walk case: Discard puts back a list whose rows held the control the person came from (a Detach button).
+  function Rows({ fallback = 'add' }: { fallback?: 'add' | 'none' | 'disabled' }) {
+    const [saved] = useState<string[]>([]);
+    const [rows, setRows] = useState<string[]>([]);
+    const addRef = useRef<HTMLButtonElement>(null);
+    const lockedRef = useRef<HTMLButtonElement>(null);
+    return (
+      <div>
+        <button type="button" ref={addRef} onClick={() => setRows((r) => [...r, `Row ${r.length + 1}`])}>
+          Add
+        </button>
+        <button type="button" ref={lockedRef} disabled>
+          Locked
+        </button>
+        {rows.map((row) => (
+          <button key={row} type="button">{`Remove ${row}`}</button>
+        ))}
+        <SaveBar
+          dirty={rows.length !== saved.length}
+          onDiscard={() => setRows(saved)}
+          onSave={noop}
+          {...(fallback === 'none' ? {} : { fallbackFocus: () => (fallback === 'add' ? addRef.current : lockedRef.current) })}
+        />
+      </div>
+    );
+  }
+
+  function discardFromRow() {
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    act(() => screen.getByRole('button', { name: 'Remove Row 1' }).focus());
+    fireEvent.click(tabInto('Discard'));
+    expect(screen.queryByRole('button', { name: 'Remove Row 1' })).toBeNull();
+  }
+
+  it('the control they came from is gone: focus goes to the fallback, never <body>', async () => {
+    render(<Rows />);
+    discardFromRow();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add' })));
+  });
+
+  it('without a fallback, or with a disabled one, focus is left alone', async () => {
+    for (const fallback of ['none', 'disabled'] as const) {
+      const { unmount } = render(<Rows fallback={fallback} />);
+      discardFromRow();
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+      expect(document.activeElement).toBe(document.body);
+      unmount();
+    }
+  });
+
+  it('the control they came from is still there: it wins over the fallback', async () => {
+    function Kept() {
+      const [draft, setDraft] = useState('Juniper');
+      const addRef = useRef<HTMLButtonElement>(null);
+      return (
+        <div>
+          <button type="button" ref={addRef}>
+            Add
+          </button>
+          <TextField label="Name" value={draft} onChange={setDraft} />
+          <SaveBar dirty={draft !== 'Juniper'} onDiscard={() => setDraft('Juniper')} onSave={noop} fallbackFocus={() => addRef.current} />
+        </div>
+      );
+    }
+    render(<Kept />);
+    edit('Quill');
+    fireEvent.click(tabInto('Discard'));
+    await waitFor(() => expect(document.activeElement).toBe(field()));
   });
 });
 
