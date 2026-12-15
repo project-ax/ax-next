@@ -59,6 +59,15 @@ describe('ExternalLink', () => {
     expect(container.innerHTML).not.toContain('href');
   });
 
+  it.each([
+    ['empty', ''],
+    ['whitespace-only', ' \n\t'],
+  ])('draws no nameless link when the words are %s', (_name, words) => {
+    const { container } = render(<ExternalLink href="https://example.com">{words}</ExternalLink>);
+    expect(container.querySelector('a')).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
   it('keeps markup in the words as text', () => {
     const words = '<img src=x onerror=alert(1)>';
     const { container } = render(<ExternalLink href="https://example.com">{words}</ExternalLink>);
@@ -70,6 +79,7 @@ describe('ExternalLink', () => {
     const { container, rerender } = render(<ExternalLink href="https://example.com">שלום</ExternalLink>);
     expect(container.querySelector('a > bdi')?.textContent).toBe('שלום');
     rerender(<ExternalLink href="javascript:alert(1)">שלום</ExternalLink>);
+    expect(container.querySelector('a')).toBeNull();
     expect(container.querySelector('bdi')?.textContent).toBe('שלום');
   });
 

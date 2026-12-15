@@ -5,7 +5,8 @@ export interface ExternalLinkProps {
   /** Another site. Only an absolute http: or https: URL with no username or password becomes a link; anything else
    *  shows the words without one. */
   href: string;
-  /** The words: one string, a text node in a <bdi> (a caller may pass a person-written name). */
+  /** The words: one string, a text node in a <bdi> (a caller may pass a person-written name). Empty or blank words
+   *  draw no link. */
   children: string;
 }
 
@@ -32,7 +33,8 @@ function toSite(href: string): URL | null {
 export function ExternalLink({ href, children }: ExternalLinkProps): JSX.Element {
   const site = toSite(href);
   const words = <bdi>{children}</bdi>;
-  if (site === null) return words;
+  // A link with no words would have no accessible name: a screen reader would announce only "link".
+  if (site === null || children.trim() === '') return words;
   return (
     <a href={site.href} target="_blank" rel="noopener noreferrer" className={TEXT_LINK}>
       {words}
