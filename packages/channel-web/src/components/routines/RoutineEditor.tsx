@@ -291,7 +291,7 @@ function RoutineForm({
               />
               {form.activeHours && (
                 <>
-                {/* The Fieldset names the day buttons and carries their help and error. */}
+                {/* The Fieldset carries the days' help and error; their own group repeats its name. */}
                 <Fieldset
                   legend="Active days"
                   description="Selected days name when the window starts. Overnight hours continue into the next morning."

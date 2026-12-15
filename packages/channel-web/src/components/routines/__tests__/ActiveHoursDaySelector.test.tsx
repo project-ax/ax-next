@@ -41,9 +41,9 @@ describe('ActiveHoursDaySelector', () => {
   it('reaches every day by arrow keys from one tab stop', async () => {
     render(<ActiveHoursDaySelector value={['mon']} onChange={vi.fn()} />);
     const days = within(group()).getAllByRole('button');
-    // Roving focus: the days are not seven separate tab stops (jsdom shows them all at -1 until one is focused).
-    expect(days.every((d) => d.getAttribute('tabindex') === '-1')).toBe(true);
     act(() => days[0]!.focus());
+    // Roving focus: one tab stop for the seven days, on the focused one.
+    await waitFor(() => expect(days.filter((d) => d.getAttribute('tabindex') === '0')).toEqual([days[0]]));
     for (let i = 1; i < days.length; i += 1) {
       fireEvent.keyDown(days[i - 1]!, { key: 'ArrowRight' });
       await waitFor(() => expect(document.activeElement).toBe(days[i]));
