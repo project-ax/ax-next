@@ -51,9 +51,9 @@ export function RememberedSitesPanel() {
   // ROW that triggered it (the panel re-reads and that host is gone), but the
   // PANEL itself survives its own revoke — so the notice has to be state this
   // component owns, rendered as the list's last child, or it would unmount
-  // along with the row that set it. This is the #611 lesson (AgentRailContent
-  // owned its revoke notice locally and the notice vanished when the row
-  // unmounted): don't repeat it here by hoisting this into a row subcomponent.
+  // along with the row that set it. This is the #611 lesson (a row that owned
+  // its revoke notice took the notice with it when it unmounted): don't repeat
+  // it here by hoisting this into a row subcomponent.
   const [notice, setNotice] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<ReadonlySet<string>>(new Set());
 
@@ -211,7 +211,8 @@ export function RememberedSitesPanel() {
         with no word on whether it worked. That is the #611 lesson one level up
         — the notice belongs to the PANEL, not to the row and not to the Card.
       */}
-      {notice && <Text role="caption">{notice}</Text>}
+      {/* Always mounted: a live line has to exist before its words arrive to be said. */}
+      <Text role="caption" live="polite">{notice ?? ''}</Text>
     </Section>
   );
 }

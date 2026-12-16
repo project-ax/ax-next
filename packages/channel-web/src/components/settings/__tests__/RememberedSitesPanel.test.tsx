@@ -184,6 +184,27 @@ describe('RememberedSitesPanel', () => {
     expect(screen.getByRole('heading', { name: 'Sites we read without asking' })).toBeInTheDocument();
   });
 
+  it('announces the revoke notice: it lands in a status region that was mounted before the words arrived', async () => {
+    render(<RememberedSitesPanel />);
+    const userRow = await findRow('user.example.com');
+    const before = screen.getAllByRole('status');
+    fireEvent.click(within(userRow).getByRole('button', { name: 'Ask again' }));
+
+    const notice = await screen.findByText('We’ll ask about that one next time.');
+    expect(before).toContain(notice.closest('[role="status"]'));
+  });
+
+  it('announces the failure notice the same way', async () => {
+    vi.spyOn(sitesLib, 'forgetRememberedSite').mockRejectedValue(new Error('boom'));
+    render(<RememberedSitesPanel />);
+    const userRow = await findRow('user.example.com');
+    const before = screen.getAllByRole('status');
+    fireEvent.click(within(userRow).getByRole('button', { name: 'Ask again' }));
+
+    const notice = await screen.findByText('We couldn’t take that back just now. Nothing changed.');
+    expect(before).toContain(notice.closest('[role="status"]'));
+  });
+
   it('keeps the revoke notice when the re-read afterwards fails', async () => {
     // The revoke succeeded; the list read after it did not. Those are two
     // facts, and losing the first one leaves somebody who just clicked "Ask
