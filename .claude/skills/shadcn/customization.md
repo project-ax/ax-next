@@ -1,5 +1,7 @@
 # Customization & Theming
 
+> **ax-next:** upstream reference, kept for reading. The `npx shadcn@latest` examples below are upstream illustrations: never run them here. `packages/ui` defines its tokens in its own `foundation/` and generates its CSS; it has no `globals.css` or `components.json`.
+
 Components reference semantic CSS variable tokens. Change the variables to change every component.
 
 ## Contents
@@ -63,6 +65,8 @@ import { ThemeProvider } from "next-themes"
 
 ## Changing the Theme
 
+*Upstream only: never run these commands here.*
+
 ```bash
 # Apply a preset code from ui.shadcn.com.
 npx shadcn@latest apply --preset a2r6bw
@@ -86,7 +90,7 @@ Or edit CSS variables directly in `globals.css`.
 
 ## Adding Custom Colors
 
-Add variables to the file at `tailwindCssFile` from `npx shadcn@latest info` (typically `globals.css`). Never create a new CSS file for this.
+Upstream adds variables to the file at `tailwindCssFile` from `info` output (typically `globals.css`; `info` isn't available here). Never create a new CSS file for this.
 
 ```css
 /* 1. Define in the global CSS file. */
@@ -108,7 +112,7 @@ Add variables to the file at `tailwindCssFile` from `npx shadcn@latest info` (ty
 }
 ```
 
-When `tailwindVersion` is `"v3"` (check via `npx shadcn@latest info`), register in `tailwind.config.js` instead:
+When `tailwindVersion` is `"v3"` (upstream reads it from `info` output, not available here), register in `tailwind.config.js` instead:
 
 ```js
 // 2b. Register with Tailwind v3 (tailwind.config.js).
@@ -194,6 +198,8 @@ export function ConfirmDialog({ title, description, onConfirm, children }) {
 ---
 
 ## Checking for Updates
+
+*Upstream only: never run these commands here.*
 
 ```bash
 npx shadcn@latest add button --diff

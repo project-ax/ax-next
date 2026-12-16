@@ -2,7 +2,7 @@
 
 Configuration is read from `components.json`.
 
-> **IMPORTANT:** Always run commands using the project's package runner: `npx shadcn@latest`, `pnpm dlx shadcn@latest`, or `bunx --bun shadcn@latest`. Check `packageManager` from project context to choose the right one. Examples below use `npx shadcn@latest` but substitute the correct runner for the project.
+> **ax-next:** this file is the upstream CLI reference, kept for reading. The `npx shadcn@latest` examples below are upstream illustrations: never run them here. The only commands allowed are `search`, `view` and `docs`, in exactly this form: `pnpm dlx --config.minimum-release-age=10080 --config.dlx-cache-max-age=0 shadcn@4.24.1 <search|view|docs> … -c packages/ui` (see [SKILL.md](./SKILL.md#in-ax-next)). There is no `components.json`, so the configuration notes below don't apply.
 
 > **IMPORTANT:** Only use the flags documented below. Do not invent or guess flags — if a flag isn't listed here, it doesn't exist. The CLI auto-detects the package manager from the project's lockfile; there is no `--package-manager` flag.
 
@@ -18,6 +18,8 @@ Configuration is read from `components.json`.
 ## Commands
 
 ### `init` — Initialize or create a project
+
+*Upstream only: never run these commands here.*
 
 ```bash
 npx shadcn@latest init [components...] [options]
@@ -44,6 +46,8 @@ Initializes shadcn/ui in an existing project or creates a new project (when `--n
 
 ### `apply` — Apply a preset to an existing project
 
+*Upstream only: never run these commands here.*
+
 ```bash
 npx shadcn@latest apply [preset] [options]
 ```
@@ -62,7 +66,9 @@ If no preset is provided, the CLI offers to open the custom preset builder on `u
 
 ### `add` — Add components
 
-> **IMPORTANT:** To compare local components against upstream or to preview changes, ALWAYS use `npx shadcn@latest add <component> --dry-run`, `--diff`, or `--view`. NEVER fetch raw files from GitHub or other sources manually. The CLI handles registry resolution, file paths, and CSS diffing automatically.
+*Upstream only: never run these commands here.*
+
+> **Upstream only (never here):** upstream compares local components with `npx shadcn@latest add <component> --dry-run`, `--diff`, or `--view`. In ax-next, read upstream source with `pnpm dlx --config.minimum-release-age=10080 --config.dlx-cache-max-age=0 shadcn@4.24.1 view <item> -c packages/ui` instead. NEVER fetch raw files from GitHub or other sources manually. The CLI handles registry resolution, file paths, and CSS diffing automatically.
 
 ```bash
 npx shadcn@latest add [components...] [options]
@@ -117,7 +123,7 @@ npx shadcn@latest add button --diff globals.css
 - When checking what CSS changes would be made to `globals.css` — use `--diff globals.css`.
 - When the user asks to review or audit third-party registry code before installing — use `--view` to inspect the source.
 
-> **`npx shadcn@latest add --dry-run` vs `npx shadcn@latest view`:** Prefer `npx shadcn@latest add --dry-run/--diff/--view` over `npx shadcn@latest view` when the user wants to preview changes to their project. `npx shadcn@latest view` only shows raw registry metadata. `npx shadcn@latest add --dry-run` shows exactly what would happen in the user's project: resolved file paths, diffs against existing files, and CSS updates. Use `npx shadcn@latest view` only when the user wants to browse registry info without a project context.
+> **`add --dry-run` vs `view`:** upstream prefers `add --dry-run/--diff/--view` to preview changes to a project. Here `add` is never run (nothing in `packages/ui` came from the CLI); use `pnpm dlx --config.minimum-release-age=10080 --config.dlx-cache-max-age=0 shadcn@4.24.1 view <item> -c packages/ui`, which prints the registry item and its upstream source.
 
 #### Smart Merge from Upstream
 
@@ -126,10 +132,10 @@ See [Updating Components in SKILL.md](./SKILL.md#updating-components) for the fu
 ### `search` — Search registries
 
 ```bash
-npx shadcn@latest search <registries...> [options]
+pnpm dlx --config.minimum-release-age=10080 --config.dlx-cache-max-age=0 shadcn@4.24.1 search <registries...> [options] -c packages/ui
 ```
 
-Fuzzy search across registries. Also aliased as `npx shadcn@latest list`. Without `-q`, lists all items.
+Fuzzy search across registries. Also aliased as `list`. Name a registry (for example `@shadcn`): with no `components.json`, none is configured. Without `-q`, lists all items.
 
 | Flag                | Short | Description            | Default |
 | ------------------- | ----- | ---------------------- | ------- |
@@ -141,20 +147,20 @@ Fuzzy search across registries. Also aliased as `npx shadcn@latest list`. Withou
 ### `view` — View item details
 
 ```bash
-npx shadcn@latest view <items...> [options]
+pnpm dlx --config.minimum-release-age=10080 --config.dlx-cache-max-age=0 shadcn@4.24.1 view <items...> [options] -c packages/ui
 ```
 
-Displays item info including file contents. Example: `npx shadcn@latest view @shadcn/button`.
+Displays item info including file contents. Example: `pnpm dlx --config.minimum-release-age=10080 --config.dlx-cache-max-age=0 shadcn@4.24.1 view @shadcn/button -c packages/ui`.
 
 ### `docs` — Get component documentation URLs
 
 ```bash
-npx shadcn@latest docs <components...> [options]
+pnpm dlx --config.minimum-release-age=10080 --config.dlx-cache-max-age=0 shadcn@4.24.1 docs <components...> -b radix -c packages/ui
 ```
 
 Outputs resolved URLs for component documentation, examples, and API references. Accepts one or more component names. Fetch the URLs to get the actual content.
 
-Example output for `npx shadcn@latest docs input button`:
+Example output (upstream, Base UI links; with `-b radix` the links are Radix's):
 
 ```
 base  radix
@@ -172,9 +178,13 @@ Some components include an `api` link to the underlying library (e.g. `cmdk` for
 
 ### `diff` — Check for updates
 
-Do not use this command. Use `npx shadcn@latest add --diff` instead.
+*Upstream only: never run these commands here.*
+
+Do not use this command. (Upstream points to `add --diff`, which isn't available here either.)
 
 ### `info` — Project information
+
+*Upstream only: never run these commands here.*
 
 ```bash
 npx shadcn@latest info [options]
@@ -222,9 +232,11 @@ Displays project info and `components.json` configuration. Run this first to dis
 
 **Links fields:**
 
-The `info` output includes a **Links** section with templated URLs for component docs, source, and examples. For resolved URLs, use `npx shadcn@latest docs <component>` instead.
+The `info` output includes a **Links** section with templated URLs for component docs, source, and examples. For resolved URLs, use `pnpm dlx --config.minimum-release-age=10080 --config.dlx-cache-max-age=0 shadcn@4.24.1 docs <component> -b radix -c packages/ui` instead.
 
 ### `build` — Build a custom registry
+
+*Upstream only: never run these commands here.*
 
 ```bash
 npx shadcn@latest build [registry] [options]
@@ -256,6 +268,8 @@ All templates support monorepo scaffolding via the `--monorepo` flag. When passe
 
 ## Presets
 
+*Upstream only: never run these commands here.*
+
 Three ways to specify a preset via `--preset`:
 
 1. **Named:** `--preset nova` or `--preset lyra`
@@ -266,6 +280,8 @@ Three ways to specify a preset via `--preset`:
 > Use `npx shadcn@latest apply --preset <code>` when overwriting an existing project's preset.
 
 ## Switching Presets
+
+*Upstream only: never run these commands here.*
 
 Ask the user first: **overwrite**, **merge**, or **skip** existing components?
 

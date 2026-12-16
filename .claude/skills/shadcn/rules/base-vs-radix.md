@@ -1,6 +1,6 @@
 # Base vs Radix
 
-API differences between `base` and `radix`. Check the `base` field from `npx shadcn@latest info`.
+API differences between `base` and `radix`. `packages/ui` uses `radix`. (Upstream reads the `base` field from `info`, which isn't available here.)
 
 ## Contents
 
