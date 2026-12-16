@@ -22,6 +22,7 @@ import {
   NEW_GENERAL_PATH,
   editPath,
   openSettingsPage,
+  requestRow,
 } from './connector-pages';
 
 const SUMMARY: ConnectorSummary = {
@@ -210,7 +211,7 @@ describe('the connector editor pages', () => {
   it('a request’s Set it up opens the prefilled general editor', async () => {
     vi.mocked(connectorsLib.listAuthoredProposals).mockResolvedValue([REQUEST_LINEAR]);
     openSettingsPage({ kind: 'settings', tab: 'connectors' });
-    const row = await screen.findByTestId('connector-request-linear');
+    const row = await requestRow('Linear');
     fireEvent.click(within(row).getByRole('button', { name: 'Set it up' }));
 
     // The page reads the request (a pasted link has nothing else), then opens the editor.
@@ -225,7 +226,7 @@ describe('the connector editor pages', () => {
   it('a request’s Set it up opens the remote form when it names a server', async () => {
     vi.mocked(connectorsLib.listAuthoredProposals).mockResolvedValue([REQUEST_NOTION]);
     openSettingsPage({ kind: 'settings', tab: 'connectors' });
-    const row = await screen.findByTestId('connector-request-notion');
+    const row = await requestRow('Notion');
     fireEvent.click(within(row).getByRole('button', { name: 'Set it up' }));
     expect(await screen.findByLabelText('Server URL')).toHaveValue('https://mcp.notion.com/mcp');
     expect(screen.getByLabelText('Name')).toHaveValue('Notion');

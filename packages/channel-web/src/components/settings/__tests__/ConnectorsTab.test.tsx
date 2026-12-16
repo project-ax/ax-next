@@ -18,7 +18,7 @@ import {
   headingOutlineProblems,
 } from '@/test-utils/heading-outline';
 import { forgetListing } from '@/lib/connector-setup-handoff';
-import { openSettingsPage } from './connector-pages';
+import { openSettingsPage, queryRequestRow, requestRow, REQUESTS_LIST } from './connector-pages';
 
 /** Connectors in Settings, as the app mounts it: the editors are pages of their own (S6b-3c). */
 const openConnectors = () => openSettingsPage({ kind: 'settings', tab: 'connectors' });
@@ -175,7 +175,7 @@ describe('ConnectorsTab', () => {
     ]);
     render(<ConnectorsTab view="list" />);
     expect(await screen.findByText('Awaiting approval (2)')).toBeInTheDocument();
-    const linear = await screen.findByTestId('connector-request-linear');
+    const linear = await requestRow('Linear');
     expect(within(linear).getByText('Linear')).toBeInTheDocument();
     expect(
       within(linear).getByText('Asked for by Ada Lovelace for one of their agents'),
@@ -183,7 +183,7 @@ describe('ConnectorsTab', () => {
     expect(within(linear).getByText('Would reach api.linear.app')).toBeInTheDocument();
     expect(within(linear).getByRole('button', { name: 'Set it up' })).toBeInTheDocument();
     expect(within(linear).getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
-    const notion = screen.getByTestId('connector-request-notion');
+    const notion = await requestRow('Notion');
     expect(
       within(notion).getByText('Asked for by grace@example.com for one of their agents'),
     ).toBeInTheDocument();
@@ -199,7 +199,7 @@ describe('ConnectorsTab', () => {
       },
     ]);
     render(<ConnectorsTab view="list" />);
-    const row = await screen.findByTestId('connector-request-linear');
+    const row = await requestRow('<img src=x onerror=alert(1)>');
     expect(within(row).getByText('<img src=x onerror=alert(1)>')).toBeInTheDocument();
     expect(within(row).getByText('Would reach <b>evil</b>')).toBeInTheDocument();
     expect(row.querySelector('img')).toBeNull();
@@ -221,7 +221,7 @@ describe('ConnectorsTab', () => {
       .mockResolvedValue(undefined);
     render(<ConnectorsTab view="list" />);
     expect(await screen.findByText('Awaiting approval (1)')).toBeInTheDocument();
-    const rows = screen.getAllByTestId('connector-request-linear');
+    const rows = within(screen.getByRole('list', { name: REQUESTS_LIST })).getAllByRole('listitem');
     expect(rows).toHaveLength(1);
     expect(
       within(rows[0]!).getByText('Showing Bob’s request. Ada Lovelace also asked for this.'),
@@ -252,7 +252,7 @@ describe('ConnectorsTab', () => {
       },
     ]);
     render(<ConnectorsTab view="list" />);
-    const row = await screen.findByTestId('connector-request-linear');
+    const row = await requestRow('Linear (Carol’s wording)');
     expect(within(row).getByText('Linear (Carol’s wording)')).toBeInTheDocument();
     expect(
       within(row).getByText('Showing Carol’s request. Ada Lovelace and Bob also asked for this.'),
@@ -268,10 +268,10 @@ describe('ConnectorsTab', () => {
         { ...REQUEST_NOTION, updatedAt: '2026-10-21T09:00:00' },
       ]);
       render(<ConnectorsTab view="list" />);
-      const linear = await screen.findByTestId('connector-request-linear');
+      const linear = await requestRow('Linear');
       expect(within(linear).getByText(byVisibleText('Requested Oct 7'))).toBeInTheDocument();
       expect(
-        within(screen.getByTestId('connector-request-notion')).getByText(byVisibleText('Requested 3 hr ago')),
+        within(await requestRow('Notion')).getByText(byVisibleText('Requested 3 hr ago')),
       ).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
@@ -296,7 +296,7 @@ describe('ConnectorsTab', () => {
       .spyOn(connectorsLib, 'createConnector')
       .mockResolvedValue({ ...fullOf(SHARED_CONN), id: 'linear' });
     openConnectors();
-    const row = await screen.findByTestId('connector-request-linear');
+    const row = await requestRow('Linear');
     fireEvent.click(within(row).getByRole('button', { name: 'Set it up' }));
     const page = await screen.findByRole('main');
     const note = (await within(page).findByText('This request also asked for:')).closest('[role]') as HTMLElement;
@@ -340,7 +340,7 @@ describe('ConnectorsTab', () => {
     // The raw error text is not shown.
     expect(screen.queryByText(/500/)).not.toBeInTheDocument();
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByTestId('connector-request-linear')).toBeInTheDocument();
+    expect(await requestRow('Linear')).toBeInTheDocument();
     expect(screen.queryByText('Couldn’t load requests waiting for approval.')).not.toBeInTheDocument();
     expect(list).toHaveBeenCalledTimes(2);
   });
@@ -372,7 +372,7 @@ describe('ConnectorsTab', () => {
       .mockResolvedValue({ ...fullOf(SHARED_CONN), id: 'linear' });
 
     openConnectors();
-    const row = await screen.findByTestId('connector-request-linear');
+    const row = await requestRow('Linear');
     fireEvent.click(within(row).getByRole('button', { name: 'Set it up' }));
 
     const page = await screen.findByRole('main');
@@ -400,7 +400,7 @@ describe('ConnectorsTab', () => {
     // Back on the list, which reads afresh: the request is gone.
     await waitFor(() => expect(currentPath()).toBe(LIST_PATH));
     expect(await screen.findByText('My Notion')).toBeInTheDocument();
-    expect(screen.queryByTestId('connector-request-linear')).not.toBeInTheDocument();
+    expect(queryRequestRow('Linear')).toBeNull();
   });
 
   it('Set it up says so plainly when a connector with that id already exists', async () => {
@@ -409,7 +409,7 @@ describe('ConnectorsTab', () => {
       new Error(connectorsLib.CONNECTOR_ID_TAKEN),
     );
     openConnectors();
-    const row = await screen.findByTestId('connector-request-linear');
+    const row = await requestRow('Linear');
     fireEvent.click(within(row).getByRole('button', { name: 'Set it up' }));
     const page = await screen.findByRole('main');
     await waitFor(() =>
@@ -426,7 +426,7 @@ describe('ConnectorsTab', () => {
   it('Set it up on an MCP request opens the remote-server form', async () => {
     vi.spyOn(connectorsLib, 'listAuthoredProposals').mockResolvedValue([REQUEST_NOTION]);
     openConnectors();
-    const row = await screen.findByTestId('connector-request-notion');
+    const row = await requestRow('Notion');
     fireEvent.click(within(row).getByRole('button', { name: 'Set it up' }));
     // The remote form's own page (S6b-3c).
     expect(await screen.findByRole('heading', { level: 1, name: 'Add connector' })).toBeInTheDocument();
@@ -445,7 +445,7 @@ describe('ConnectorsTab', () => {
       .mockResolvedValue(undefined);
 
     render(<ConnectorsTab view="list" />);
-    const row = await screen.findByTestId('connector-request-linear');
+    const row = await requestRow('Linear');
     fireEvent.click(within(row).getByRole('button', { name: 'Dismiss' }));
 
     const dialog = await screen.findByRole('dialog');
@@ -458,7 +458,7 @@ describe('ConnectorsTab', () => {
 
     await waitFor(() => expect(dismiss).toHaveBeenCalledWith('linear'));
     await waitFor(() =>
-      expect(screen.queryByTestId('connector-request-linear')).not.toBeInTheDocument(),
+      expect(queryRequestRow('Linear')).toBeNull(),
     );
   });
 
@@ -613,6 +613,21 @@ describe('ConnectorsTab', () => {
     await waitFor(() =>
       expect(del).toHaveBeenCalledWith('my-notion', '/admin/connectors'),
     );
+  });
+
+  // The dismissed request's row took its Dismiss button with it, so focus parks on the page's primary action.
+  it('after a request is dismissed, focus lands on New connector', async () => {
+    vi.spyOn(connectorsLib, 'listAuthoredProposals')
+      .mockResolvedValueOnce([REQUEST_LINEAR]) // initial load
+      .mockResolvedValue([]); // after dismiss → shelf empties
+    vi.spyOn(connectorsLib, 'dismissAuthoredProposal').mockResolvedValue(undefined);
+    render(<ConnectorsTab view="list" />);
+    const dismiss = within(await requestRow('Linear')).getByRole('button', { name: 'Dismiss' });
+    dismiss.focus(); // a real click focuses the button; fireEvent.click doesn't
+    fireEvent.click(dismiss);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^dismiss$/i }));
+    await waitFor(() => expect(queryRequestRow('Linear')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New connector' })));
   });
 
   // S5b Review Focus 3: the deleted row took its opener with it, so focus parks on the page's primary action.
