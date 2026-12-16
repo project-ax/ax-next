@@ -49,11 +49,8 @@ const RAW_H1 = /<h1[\s>]/g;
 const RAW_HEADER = /<header[\s>]/g;
 
 /** Exact file → [token, reason it is not a page frame]. Anything else fails. */
-const ALLOWED: Record<string, Array<[string, string]>> = {
-  'components/workspace/AgentView.tsx': [
-    ['max-w-sm', 'the loading pane\'s centred placeholder measure, not the page width'],
-  ],
-};
+// Empty since S8-3: AgentView's loading-pane measure moved into the `AgentLoadingPane` composite.
+const ALLOWED: Record<string, Array<[string, string]>> = {};
 
 const MUST_SWEEP = [
   'LoginPage', 'BootScreen', 'SetupShell', 'WorkspaceLoadError', 'AppsApprovePage', 'SharedArtifactPage',

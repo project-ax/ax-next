@@ -377,13 +377,21 @@ describe('AgentView page frame', () => {
     conversation column is not rebuilt, so a half-typed message survives.
   */
   it('opens the panel as the page aside on desktop, and the composer keeps its draft', async () => {
+    // One file at the root, so the panel has a count to show beside its title.
+    vi.mocked(workspaceApi.userFiles).mockResolvedValueOnce({
+      kind: 'dir', path: '', name: '', truncated: false,
+      entries: [{ path: 'notes.md', name: 'notes.md', kind: 'file' }],
+    });
     renderView();
     const box = await screen.findByPlaceholderText('Message Quill');
     fireEvent.change(box, { target: { value: 'half a thought' } });
 
     fireEvent.click(screen.getByRole('radio', { name: 'Files' }));
     const aside = await screen.findByRole('complementary', { name: 'Files' });
-    expect(within(aside).getByRole('heading', { level: 2, name: 'Files' })).toBeTruthy();
+    const heading = within(aside).getByRole('heading', { level: 2, name: 'Files' });
+    // The count sits beside the heading, in the heading row.
+    const count = await within(aside).findByText('1 file');
+    expect(count.parentElement).toBe(heading.parentElement);
     expect(screen.getByPlaceholderText('Message Quill')).toBe(box);
     expect(box).toHaveValue('half a thought');
 
@@ -405,7 +413,7 @@ describe('AgentView page frame', () => {
     const h1 = await screen.findByRole('heading', { level: 1, name: 'Quill' });
     const wrapper = [...container.children].find((el) => el.contains(h1)) as HTMLElement;
     const root = [...wrapper.children].find((el) => el.contains(h1)) as HTMLElement;
-    expect(wrapper.classList.contains('min-w-0')).toBe(true);
+    expect(wrapper.classList.contains('ax-min-w-none')).toBe(true);
     expect(root.classList.contains('ax-min-w-none')).toBe(true);
   });
 
