@@ -209,14 +209,6 @@
       "count": 2
     }
   },
-  "packages/channel-web/src/components/workspace/AgentArtifacts.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 3
-    }
-  },
   "packages/channel-web/src/components/workspace/AgentInstructions.tsx": {
     "ax-ui/no-classname": {
       "count": 2
@@ -231,25 +223,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 1
-    }
-  },
-  "packages/channel-web/src/components/workspace/ArtifactPreview.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
-  "packages/channel-web/src/components/workspace/ArtifactViewer.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 2
-    },
-    "ax-ui/no-classname": {
-      "count": 9
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 9
     }
   },
   "packages/channel-web/src/components/workspace/SidebarChats.tsx": {

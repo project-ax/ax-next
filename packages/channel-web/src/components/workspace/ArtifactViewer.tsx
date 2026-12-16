@@ -2,9 +2,12 @@
  * One artifact, open beside the chat: its preview, its versions, and the
  * owner's controls. `AgentView` owns which artifact is open (P7); this draws it.
  *
- * Header, one row: ‹ Back, the name and type, then Download, Copy link, the ⋯
- * menu and ✕. Versions live in the ⋯ menu; while an older one is on screen a
- * slim bar says so and offers "Back to latest" and "Restore this version".
+ * A toolbar row: ‹ Back, then Download, Copy link, the ⋯ menu and ✕. Under it
+ * the name (the agent wrote it, so it gets a line of its own, never a squeezed
+ * cell in a row) and its type. Versions live in the ⋯ menu; while an older one
+ * is on screen a slim bar says so and offers "Back to latest" and "Restore this
+ * version". The parts are a fragment: the panel's content box is the column
+ * they sit in, and the preview's frame grows to fill what is left of it.
  *
  * No `message` listener and no `postMessage` anywhere here (§6.5): the page in
  * the frame has nobody to talk to.
@@ -15,7 +18,7 @@ import { artifactTypeLine, versionLabel } from '@/lib/artifact-labels';
 import { copyShareLink } from '@/lib/copy-share-link';
 import { saveFromContentOrigin } from '@/lib/file-download';
 import { logRequestFailure } from '@/lib/http';
-import { AsyncState, Button, Heading, IconButton, Inline, InsetBlock, toast } from '@project-ax/ui';
+import { AsyncState, Button, Heading, IconButton, Inline, InsetBlock, Stack, Text, toast } from '@project-ax/ui';
 import { useResolvedTheme } from '@/lib/theme';
 import { useArtifact } from '@/lib/use-artifact';
 import { workspaceApi } from '@/lib/workspace-api';
@@ -124,11 +127,11 @@ export function ArtifactViewer({
 
   if (status !== 'ready' || artifact === null) {
     return (
-      <div className="flex flex-col gap-2 py-1">
-        <div className="flex items-center justify-between gap-2">
+      <Stack gap="sm">
+        <Inline justify="between" gap="sm">
           {back}
           {close}
-        </div>
+        </Inline>
         <AsyncState
           status={status === 'loading' ? 'loading' : 'error'}
           skeleton="block"
@@ -141,7 +144,7 @@ export function ArtifactViewer({
             ...(status === 'gone' ? {} : { onRetry: reload }),
           }}
         />
-      </div>
+      </Stack>
     );
   }
 
@@ -158,67 +161,69 @@ export function ArtifactViewer({
       : artifactPreviewKind(artifact.preview);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 py-1">
-      <Inline gap="xs">
+    <>
+      <Inline justify="between" gap="xs">
         {back}
-        <div className="flex min-w-0 flex-1 flex-col px-1">
-          <Heading>{artifact.title}</Heading>
-          <span className="truncate text-[12px] text-muted-foreground">{artifactTypeLine(artifact)}</span>
-        </div>
-        <IconButton
-          icon={Download}
-          label="Download"
-          intent="quiet"
-          disabled={downloading}
-          disabledReason="Getting your download ready…"
-          onClick={download}
-        />
-        <IconButton
-          icon={LinkIcon}
-          label="Copy link"
-          intent="quiet"
-          disabled={copying}
-          disabledReason="Copying the link…"
-          onClick={() => void copyLink()}
-        />
-        <ArtifactOwnerMenu
-          artifact={artifact}
-          version={version ?? artifact.currentVersion}
-          onPickVersion={(n) => setPicked(n === artifact.currentVersion ? null : n)}
-          onChanged={(next) => {
-            if (next === null) onBack();
-            else apply(next);
-          }}
-        />
-        {close}
+        <Inline gap="xs">
+          <IconButton
+            icon={Download}
+            label="Download"
+            intent="quiet"
+            disabled={downloading}
+            disabledReason="Getting your download ready…"
+            onClick={download}
+          />
+          <IconButton
+            icon={LinkIcon}
+            label="Copy link"
+            intent="quiet"
+            disabled={copying}
+            disabledReason="Copying the link…"
+            onClick={() => void copyLink()}
+          />
+          <ArtifactOwnerMenu
+            artifact={artifact}
+            version={version ?? artifact.currentVersion}
+            onPickVersion={(n) => setPicked(n === artifact.currentVersion ? null : n)}
+            onChanged={(next) => {
+              if (next === null) onBack();
+              else apply(next);
+            }}
+          />
+          {close}
+        </Inline>
       </Inline>
+      <Stack gap="none">
+        <Heading>{artifact.title}</Heading>
+        <Text role="meta" wrap="words">
+          {artifactTypeLine(artifact)}
+        </Text>
+      </Stack>
       {picked !== null && shownVersion !== undefined && (
         <InsetBlock>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
-            <span className="text-muted-foreground">Viewing {versionLabel(shownVersion)}</span>
-            <div className="ml-auto flex items-center gap-1">
+          <Inline justify="between" gap="sm" wrap>
+            <Text role="meta">Viewing {versionLabel(shownVersion)}</Text>
+            <Inline gap="xs">
               <Button type="button" size="sm" intent="quiet" onClick={() => setPicked(null)}>
                 Back to latest
               </Button>
               <Button intent="secondary" size="sm" busy={restoring} onClick={() => void restore()}>
                 Restore this version
               </Button>
-            </div>
-          </div>
+            </Inline>
+          </Inline>
         </InsetBlock>
       )}
-      <div className="flex min-h-0 flex-1 flex-col">
-        <ArtifactPreview
-          // A new version is a new preview: fresh token, fresh text.
-          key={version}
-          preview={preview}
-          title={artifact.title}
-          loadToken={loadToken}
-          loadText={loadText}
-          onDownload={download}
-        />
-      </div>
+      <ArtifactPreview
+        // A new version is a new preview: fresh token, fresh text.
+        key={version}
+        preview={preview}
+        title={artifact.title}
+        loadToken={loadToken}
+        loadText={loadText}
+        onDownload={download}
+      />
       <ShareLinkDialog url={manualUrl} onClose={() => setManualUrl(null)} />
-    </div>
+    </>
   );
 }
