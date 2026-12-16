@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, FormDialog, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, SaveBar, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure, Popover, TimelineFold, ExternalLink, BulletItem, BulletList } from '../index.js';
+import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, FormDialog, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, SaveBar, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure, Popover, TimelineFold, ExternalLink, BulletItem, BulletList, Icon } from '../index.js';
 
 import { BasePage, FocusPage, ToggleGroup, type ToggleGroupItem, type ToggleGroupProps } from '../index.js';
 describe('props', () => {
@@ -1571,5 +1571,22 @@ describe('S8-5 props', () => {
     // @ts-expect-error no className on an item either
     const bad3: P<typeof BulletItem> = { children: 'One', className: 'x' };
     void [ok, bad1, bad2, item, bad3];
+  });
+});
+
+describe('S8-6 props', () => {
+  type P<T extends (props: never) => unknown> = Parameters<T>[0];
+  it('Icon: a glyph, an optional label and tone; no className, style or size', () => {
+    const ok: P<typeof Icon> = { icon: Copy };
+    const ok2: P<typeof Icon> = { icon: Copy, label: undefined, tone: 'accent' };
+    const ok3: P<typeof Icon> = { icon: Copy, label: 'Allowed', tone: 'danger' };
+    expectTypeOf<P<typeof Icon>>().not.toHaveProperty('className');
+    expectTypeOf<P<typeof Icon>>().not.toHaveProperty('style');
+    expectTypeOf<P<typeof Icon>>().not.toHaveProperty('size');
+    // @ts-expect-error the glyph is required
+    const bad1: P<typeof Icon> = { label: 'x' };
+    // @ts-expect-error 'primary' is not an icon tone
+    const bad2: P<typeof Icon> = { icon: Copy, tone: 'primary' };
+    void [ok, ok2, ok3, bad1, bad2];
   });
 });

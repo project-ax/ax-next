@@ -29,6 +29,7 @@ export { FormDialog, type FormDialogProps, type FormDialogSize, type FormDialogT
 export { toast, ToastRegion, type ToastInput, type ToastTone } from './components/Toast.js';
 export { Announcer, type AnnouncerProps } from './components/Announcer.js';
 export { StatusMark, type StatusMarkProps, type StatusTone } from './components/StatusMark.js';
+export { Icon, type IconProps, type IconTone } from './components/Icon.js';
 export { StatusBadge, type StatusBadgeProps } from './components/StatusBadge.js';
 export { Timestamp, type TimestampProps, type TimestampFormat } from './components/Timestamp.js';
 export { formatTimestamp, formatFullTimestamp, type FormatTimestampOptions, type FormatFullTimestampOptions } from './internal/time.js';
