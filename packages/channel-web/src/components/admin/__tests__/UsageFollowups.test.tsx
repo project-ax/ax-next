@@ -146,4 +146,12 @@ describe('Usage follow-ups', () => {
     expect(screen.getByText('2 of 100 messages in the last hour')).toBeInTheDocument();
     expect(calls[0]!.url).toBe('/api/usage');
   });
+
+  it('the totals are a polite status, so a refresh is announced', async () => {
+    wire();
+    render(<PersonalUsageLine />);
+    const spend = await screen.findByText('$0.30 of $10.00 used in the last 24 hours');
+    expect(spend.closest('[role="status"]')).not.toBeNull();
+    expect(screen.getByText('2 of 100 messages in the last hour').closest('[role="status"]')).not.toBeNull();
+  });
 });

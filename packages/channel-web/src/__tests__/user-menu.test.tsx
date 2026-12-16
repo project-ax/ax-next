@@ -196,4 +196,17 @@ describe('UserMenu', () => {
       expect(within(group).getByText(label)).toBeTruthy();
     }
   });
+
+  it("the menu's header names the person: their name and email, then the version", () => {
+    render(
+      <UserProvider value={regularUser}>
+        <UserMenu />
+      </UserProvider>,
+    );
+    openMenu(/Alice/i);
+    const menu = screen.getByRole('menu');
+    expect(within(menu).getByText('alice@local')).toBeTruthy();
+    expect(within(menu).getAllByText('Alice').length).toBeGreaterThan(0);
+    expect(within(menu).getByText('ax v0.3')).toBeTruthy();
+  });
 });

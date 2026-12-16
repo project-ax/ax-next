@@ -1,28 +1,4 @@
 {
-  "packages/channel-web/src/components/ErrorBoundary.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
-  "packages/channel-web/src/components/PersonalUsageLine.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 4
-    }
-  },
-  "packages/channel-web/src/components/UserMenu.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
   "packages/channel-web/src/components/workspace/AgentActivity.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 6

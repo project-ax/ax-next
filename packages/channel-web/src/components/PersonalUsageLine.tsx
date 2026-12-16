@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AsyncState, Notice } from '@project-ax/ui';
+import { AsyncState, Notice, Stack, Text } from '@project-ax/ui';
 import { fetchOwnUsage, type PersonalUsage } from '@/lib/usage-admin';
 import { formatUsd } from '@/lib/usage-copy';
 
@@ -28,34 +28,25 @@ export function PersonalUsageLine() {
       clearInterval(timer);
     };
   }, [attempt]);
-  return (
-    <div className="px-2.5 py-2 text-xs text-muted-foreground">
-      {failed ? (
-        <Notice
-          tone="danger"
-          action={{
-            label: 'Try again',
-            onClick: () => {
-              setFailed(false);
-              setAttempt((n) => n + 1);
-            },
-          }}
-        >
-          Usage unavailable
-        </Notice>
-      ) : usage ? (
-        <div role="status">
-          <p>
-            {formatUsd(usage.spendUsd)} of {formatUsd(usage.limits.dailySpendUsd)} used in the last
-            24 hours
-          </p>
-          <p>
-            {usage.turnsLastHour} of {usage.limits.turnsPerHour} messages in the last hour
-          </p>
-        </div>
-      ) : (
-        <AsyncState status="loading" skeleton="lines" loadingLabel="Loading your usage" />
-      )}
-    </div>
+  return failed ? (
+    <Notice
+      tone="danger"
+      action={{
+        label: 'Try again',
+        onClick: () => {
+          setFailed(false);
+          setAttempt((n) => n + 1);
+        },
+      }}
+    >
+      Usage unavailable
+    </Notice>
+  ) : usage ? (
+    <Stack gap="none">
+      <Text role="caption" live="polite">{`${formatUsd(usage.spendUsd)} of ${formatUsd(usage.limits.dailySpendUsd)} used in the last 24 hours`}</Text>
+      <Text role="caption" live="polite">{`${usage.turnsLastHour} of ${usage.limits.turnsPerHour} messages in the last hour`}</Text>
+    </Stack>
+  ) : (
+    <AsyncState status="loading" skeleton="lines" loadingLabel="Loading your usage" />
   );
 }
