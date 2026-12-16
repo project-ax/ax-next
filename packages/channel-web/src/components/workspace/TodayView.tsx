@@ -33,7 +33,7 @@
  */
 import type { ReactNode } from 'react';
 import { CheckCircle2 } from 'lucide-react';
-import { Card, CustomSection, EmptyState, Inline, List, ListRow, Notice, Stack, StatusMark, Text, WorkspacePage } from '@project-ax/ui';
+import { Card, CustomSection, EmptyState, Icon, Inline, List, ListRow, Notice, Stack, StatusMark, Text, WorkspacePage } from '@project-ax/ui';
 import { ConsentRegion } from '@/composites/ConsentRegion';
 import { SignInAgainButton } from '@/components/SignInAgainButton';
 import type { Decision, WorkspaceAgent } from '@/lib/workspace-api';
@@ -393,7 +393,7 @@ export function TodayView({
     >
       {readable && summary.length > 0 && (
         <Inline gap="sm">
-          <CheckCircle2 size={14} className="shrink-0 text-primary" />
+          <Icon icon={CheckCircle2} tone="accent" />
           <Text role="meta">{summary.join(' · ')}</Text>
         </Inline>
       )}

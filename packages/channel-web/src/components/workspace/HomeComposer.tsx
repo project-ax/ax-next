@@ -22,7 +22,7 @@ import {
   ChevronDown,
   Zap,
 } from 'lucide-react';
-import { Avatar, Button, Card, Composer, Inline, Menu, MenuItem, Notice, Stack, Text } from '@project-ax/ui';
+import { Avatar, Button, Card, Composer, Icon, Inline, Menu, MenuItem, Notice, Stack, Text } from '@project-ax/ui';
 import { StorageFullError } from '@/lib/storage-full';
 import { workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
 import {
@@ -208,7 +208,7 @@ export function HomeComposer({
         <Card>
           <Stack gap="sm">
             <Text wrap="words">
-              <Zap size={13} aria-hidden="true" className="inline align-middle text-primary" />{' '}
+              <Icon icon={Zap} tone="accent" />{' '}
               {proposal.confident ? (
                 <>
                   Auto picked <Text inline role="body-strong">{proposal.agentName}</Text>{' '}

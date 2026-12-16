@@ -5,7 +5,7 @@
  * each icon next to its word, on one wrapping line. The icons are decoration; the words carry the meaning.
  */
 import type { LucideIcon } from 'lucide-react';
-import { defineComposite, Text } from '@project-ax/ui';
+import { defineComposite, Icon, Text } from '@project-ax/ui';
 
 export interface VerdictLegendProps {
   /** The list's name. */
@@ -18,9 +18,9 @@ export const VerdictLegend = defineComposite({
   purpose: 'The key to an icon-only choice control: a short named list of each icon and its word, on one wrapping line.',
   render: ({ label, items }: VerdictLegendProps) => (
     <ul role="list" aria-label={label} className="ax-p-none ax-list-none ax-flex ax-flex-wrap ax-gap-x-md ax-gap-y-xs">
-      {items.map(({ value, label: text, Icon }) => (
+      {items.map(({ value, label: text, Icon: glyph }) => (
         <li key={value} className="ax-inline-flex ax-items-center ax-gap-xs">
-          <Icon aria-hidden="true" className="ax-h-md ax-w-md ax-shrink-0" />
+          <Icon icon={glyph} />
           <Text inline role="meta">{text}</Text>
         </li>
       ))}

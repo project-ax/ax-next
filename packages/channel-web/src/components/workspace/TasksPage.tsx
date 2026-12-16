@@ -30,7 +30,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Bot, ListChecks, MessageSquare, Plus, Repeat2 } from 'lucide-react';
-import { AsyncState, Avatar, Button, Card, CustomSection, Disclosure, EmptyState, IconButton, Inline, List, ListPage, ListRow, Menu, MenuRadioGroup, Notice, Section, Stack, StatusMark, Text, Tooltip } from '@project-ax/ui';
+import { AsyncState, Avatar, Button, Card, CustomSection, Disclosure, EmptyState, Icon, IconButton, Inline, List, ListPage, ListRow, Menu, MenuRadioGroup, Notice, Section, Stack, StatusMark, Text, Tooltip } from '@project-ax/ui';
 import { currentPath, pushPath } from '@/lib/app-history';
 import { HTTP_SESSION_ENDED } from '@/lib/http';
 import { leaveThen } from '@/lib/leave-guard';
@@ -254,7 +254,7 @@ function TaskBoard({
       ))}
       {runningRepeats.length > 0 && (
         <RowSection
-          mark={<Repeat2 aria-hidden="true" className="size-3.5" />}
+          mark={<Icon icon={Repeat2} />}
           title="Repeat jobs"
           rows={runningRepeats}
           now={now}
