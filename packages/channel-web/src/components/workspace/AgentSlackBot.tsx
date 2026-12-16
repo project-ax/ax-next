@@ -73,7 +73,6 @@
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  Announcer,
   Button,
   Card,
   ConfirmAction,
@@ -206,21 +205,15 @@ function SlackCard({
 }
 
 /**
- * A cancel on its way: a quiet status line. The Announcer is mounted with the
- * card, empty, and gets its words when the cancel starts: a live region that
- * mounts holding words isn't reliably announced.
+ * A cancel on its way: a quiet status line, mounted with the card, empty, and given its words when the cancel
+ * starts (a live region that mounts holding words isn't reliably announced). One node: the line people see is the
+ * line a screen reader hears.
  */
 function Cancelling({ active }: { active: boolean }) {
-  const copy = AGENT_SLACK_CARD_COPY.cancelling;
   return (
-    <>
-      {active && (
-        <Text role="meta" working>
-          {copy}
-        </Text>
-      )}
-      <Announcer>{active ? copy : ''}</Announcer>
-    </>
+    <Text role="meta" live="polite" working={active}>
+      {active ? AGENT_SLACK_CARD_COPY.cancelling : ''}
+    </Text>
   );
 }
 

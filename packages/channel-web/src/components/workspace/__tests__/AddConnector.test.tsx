@@ -288,8 +288,9 @@ describe('OAuth: Add opens the sign-in, and the server adds it', () => {
     expect(before.every((el) => el.textContent === '')).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Add — Notion' }));
     await waitFor(() => expect(window.open).toHaveBeenCalled());
-    const spoken = screen.getByText('Waiting for sign-in to Notion', { selector: '[role="status"]' });
-    expect(before).toContain(spoken);
+    const region = within(row('Notion')).getByRole('status');
+    expect(before).toContain(region);
+    expect(region).toHaveTextContent('Waiting for sign-in to Notion');
   });
 
   it('Cancel closes the sign-in — and a success arriving later re-reads nothing', async () => {
