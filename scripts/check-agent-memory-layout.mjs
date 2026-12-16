@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Real-browser regression for responsive Memory settings.
-// jsdom cannot measure label bounds. Against a local web preview:
+// jsdom cannot measure layout. Against a local web preview:
 // AX_BROWSER_EXECUTABLE_PATH=/path/to/chrome node scripts/check-agent-memory-layout.mjs http://127.0.0.1:5173
 // Uses the Playwright dependency already installed in preset-k8s.
 import assert from 'node:assert/strict';

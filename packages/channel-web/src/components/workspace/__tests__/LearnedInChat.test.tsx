@@ -827,7 +827,7 @@ describe('LearnedInChat — where focus goes after Undo or when the receipt runs
     press(screen.getByRole('button', { name: memoryUndoLabel('Boston') }));
 
     const fix = await screen.findByRole('button', { name: memoryFixLabel(text) });
-    // The landing is the memory's own line, named by the statement.
+    // The landing is the memory's own words (the row's title).
     const row = screen.getByText(text);
     await waitFor(() => expect(document.activeElement).toBe(row));
     expect(row.compareDocumentPosition(fix) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

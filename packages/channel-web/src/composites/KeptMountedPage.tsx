@@ -3,7 +3,7 @@
  *
  * The conversation stays mounted under the settings page: the composer owns a half-typed message and pending uploads,
  * and a reply may still be streaming. While covered it takes the `hidden` attribute, so it leaves sight and the
- * accessibility tree together, which no package part does. Shown, it is a bounded column: a zero min-width, so a long
+ * accessibility tree together, which no package part does for a whole page kept under another page (Form and Tabs take `hidden`, but only for their own content). Shown, it is a bounded column: a zero min-width, so a long
  * code line or a wide table in the thread can't push the header's toggles and the composer off a phone screen, and
  * `overflow-hidden` for the height, so the thread's scroller is bounded (a flex item that clips may shrink below its
  * content). A zero min-height class would say the same, but re-emitted in composites.css it would beat the package's

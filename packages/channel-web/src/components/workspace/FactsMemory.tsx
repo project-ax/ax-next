@@ -206,7 +206,7 @@ function FactsMemory({ agentId, agentName, memory, onCount }: MemorySurfaceProps
         {...(onCount ? { onCount } : {})}
       />
       {receipt.element !== null && (
-        <CustomSection reason="The memory Undo receipt stays in view at the bottom of the scrolling list, and no package part is sticky.">
+        <CustomSection reason="The memory Undo receipt stays in view at the bottom of the scrolling list, and no package part pins arbitrary content in the scroll flow (SaveBar pins only its own save actions).">
           <PinnedReceipt>{receipt.element}</PinnedReceipt>
         </CustomSection>
       )}

@@ -222,7 +222,7 @@ describe('MemorySurface', () => {
     const { rerender } = render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
     expect(await screen.findByText('October 15')).toBeInTheDocument();
     expect(recallMock).toHaveBeenCalledWith('a1', { history: false });
-    expect(screen.getByText('Canopy project —', { exact: false })).toBeInTheDocument();
+    expect(screen.getByText('Canopy project — launch date:')).toBeInTheDocument();
     // Starting a new chat re-renders the same agent's memory surface.
     rerender(<MemorySurface agentId="a1" agentName="Quill" memory={{ ...read(true) }} />);
     expect(screen.getByText('October 15')).toBeInTheDocument();
@@ -261,7 +261,7 @@ describe('MemorySurface', () => {
     render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
     expect(await screen.findByText('Boston')).toBeInTheDocument();
     expect(screen.getByText('UTC-5')).toBeInTheDocument();
-    expect(screen.getByText('lives in:', { exact: false })).toBeInTheDocument();
+    expect(screen.getByText('You — lives in:')).toBeInTheDocument();
     expect(screen.getAllByText(new Date('2026-09-01T00:00:00.000Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })).length).toBeGreaterThan(0);
   });
 
@@ -1052,6 +1052,21 @@ describe('MemorySurface — where focus goes after Undo or when the receipt runs
     await screen.findByRole('button', { name: 'Memory actions: Boston' });
     await waitFor(() => expect(document.activeElement).toBe(rowLine('Fix: Boston')));
     expect(document.activeElement?.textContent).toBe('You — lives in: Boston');
+  });
+
+  it('Forget → Undo on the phone list lands on the memory row\'s own title', async () => {
+    render(<CompactSurfaceContext.Provider value={true}><MemorySurface agentId="a1" agentName="Quill" memory={read(true)} /></CompactSurfaceContext.Provider>);
+    await forgetBoston();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Memory actions: Boston' })).toBeNull());
+    unforgetMock.mockImplementation(() => {
+      current = [fact({ id: 'm1' })];
+      return Promise.resolve({ restored: ['m1'] });
+    });
+    press(screen.getByRole('button', { name: /^Undo/ }));
+    await screen.findByRole('button', { name: 'Memory actions: Boston' });
+    const title = screen.getByText('You — lives in: Boston');
+    expect(screen.queryByRole('table')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(title));
   });
 
   /** Forget Boston, then press Undo with the re-read held open: focus waits on the heading. Returns the release. */

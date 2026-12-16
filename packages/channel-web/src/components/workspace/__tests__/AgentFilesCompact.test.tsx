@@ -127,7 +127,7 @@ describe('the Files tab below md', () => {
 
     // The body is up…
     expect(await screen.findByText('the body of the file')).toBeTruthy();
-    // …and the 260px column is not beside it. This is the assertion the card
+    // …and the list is not on screen beside it. This is the assertion the card
     // is about: at 390px the two cannot both be on screen.
     expect(screen.queryByRole('button', { name: 'q3.csv' })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Files' })).toBeNull();
@@ -388,7 +388,7 @@ describe('the Files tab below md', () => {
 });
 
 describe('the Files tab above md', () => {
-  it('is still the two-column master-detail it always was', async () => {
+  it('shows both panes at once', async () => {
     setViewport(false);
     renderTab();
 

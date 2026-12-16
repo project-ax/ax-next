@@ -2242,7 +2242,7 @@ export function AgentView({
         table in the thread can't make it wider than main and push the
         header's toggles and the composer's right edge off a phone screen.
       */}
-      <CustomSection reason="The conversation stays mounted, hidden, under the settings page so a half-typed message, an upload and a streaming reply survive, and no package part takes the hidden attribute.">
+      <CustomSection reason="The conversation stays mounted, hidden, under the settings page so a half-typed message, an upload and a streaming reply survive, and no package part keeps a whole page mounted but hidden under another page.">
         <KeptMountedPage hidden={settingsPage !== null}>
           {/*
             The panel is the page's aside: on desktop a column beside the whole
