@@ -41,8 +41,9 @@ import type { ApprovalPrompt, ApprovePageIds } from '@ax/apps-bridge-contract';
 import { replaceSurfaceRewriters } from '@ax/core/surface-text';
 import {
   AsyncState,
+  BulletItem,
+  BulletList,
   Button,
-  EmptyState,
   FocusPage,
   Inline,
   Notice,
@@ -124,13 +125,9 @@ function consentTitle(prompt: ApprovalPrompt) {
   );
 }
 
-/** A finished or refused page: one line of what happened, no way forward from here. */
-function Outcome({ title, description }: { title: string; description?: string }) {
-  return (
-    <section role="status">
-      <EmptyState title={title} {...(description !== undefined ? { description } : {})} />
-    </section>
-  );
+/** A finished or refused page: one line of what happened, no way forward from here. A status Notice, so it is announced. */
+function Outcome({ tone, title, description }: { tone: 'success' | 'info'; title: string; description?: string }) {
+  return <Notice tone={tone} title={title}>{description}</Notice>;
 }
 
 /**
@@ -214,16 +211,16 @@ function Approve({
       ) : (
         <>
           <Stack gap="sm">
-            <Text id="apps-approve-tools" role="meta">
-              {TOOLS_ASKED}
-            </Text>
-            <ul aria-labelledby="apps-approve-tools" className="flex list-disc flex-col gap-1 pl-5 text-sm">
+            <Text role="meta">{TOOLS_ASKED}</Text>
+            <BulletList label={TOOLS_ASKED}>
               {prompt.tools.map((name) => (
-                <li key={name} className="break-all font-mono">
-                  <bdi>{name}</bdi>
-                </li>
+                <BulletItem key={name}>
+                  <Text role="code">
+                    <bdi>{name}</bdi>
+                  </Text>
+                </BulletItem>
               ))}
-            </ul>
+            </BulletList>
           </Stack>
           {/* The legend is one string, so the connector's name can't sit in a <bdi> of its own. The shared
               surface-text class (one owner, @ax/core/surface-text) turns its bidi overrides and isolates into
@@ -334,9 +331,9 @@ export function AppsApprovePage({ platformId, appId, connectorId }: ApprovePageI
           onStale={refresh}
         />
       )}
-      {state.status === 'done' && <Outcome title={APPROVE_DONE} />}
-      {state.status === 'framed' && <Outcome title={FRAMED} />}
-      {state.status === 'not-found' && <Outcome title={NOT_FOUND} description={NOTHING_SHARED} />}
+      {state.status === 'done' && <Outcome tone="success" title={APPROVE_DONE} />}
+      {state.status === 'framed' && <Outcome tone="info" title={FRAMED} />}
+      {state.status === 'not-found' && <Outcome tone="info" title={NOT_FOUND} description={NOTHING_SHARED} />}
       {state.status === 'failed' && (
         <Notice tone="danger" title={LOAD_FAILED} action={{ label: 'Try again', onClick: retry }}>
           {NOTHING_SHARED}

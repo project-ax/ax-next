@@ -6,18 +6,18 @@
  * Every item is agent-written: React text nodes only, never markup. A note,
  * not an alert — it is advice beside the form, not a failure.
  */
-import { Notice, Stack, Text } from '@project-ax/ui';
+import { BulletItem, BulletList, Notice, Stack, Text } from '@project-ax/ui';
 
 export function RequestLeftOutNotice({ items }: { items: readonly string[] }) {
   if (items.length === 0) return null;
   return (
     <Notice tone="info" title="This request also asked for:">
       <Stack gap="sm">
-        <ul className="list-disc pl-4">
+        <BulletList label="What this request also asked for">
           {items.map((item, i) => (
-            <li key={i}>{item}</li>
+            <BulletItem key={i}>{item}</BulletItem>
           ))}
-        </ul>
+        </BulletList>
         <Text role="meta">These aren’t added here — you can add them after it’s created.</Text>
       </Stack>
     </Notice>
