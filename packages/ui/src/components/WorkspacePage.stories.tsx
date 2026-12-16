@@ -207,7 +207,18 @@ export const AgentView: Story = {
           </>
         }
         top={<Notice tone="warning" title="Quill is read-only here">Ask the owner to change that.</Notice>}
-        aside={{ label: 'Files', content: <Panel title="Files">Nothing has been saved yet.</Panel> }}
+        aside={{
+          label: 'Files',
+          title: 'Files',
+          meta: '3 files',
+          content: (
+            <List label="Files">
+              <ListRow title="report.md" />
+              <ListRow title="notes.md" />
+              <ListRow title="plan.md" />
+            </List>
+          ),
+        }}
       >
         <Turns />
       </WorkspacePage>
@@ -247,7 +258,8 @@ export const AsideSheet: Story = {
           label: 'Memory',
           presentation: 'sheet',
           onClose: () => {},
-          content: <Panel title="Memory">Revenue is reported against the plan, not last year.</Panel>,
+          title: 'Memory',
+          content: <Text role="body">Revenue is reported against the plan, not last year.</Text>,
         }}
       >
         <Turns />

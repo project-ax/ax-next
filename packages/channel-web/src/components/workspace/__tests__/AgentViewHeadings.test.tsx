@@ -326,19 +326,20 @@ describe('AgentView loading pane name', () => {
 });
 
 /*
-  The loading pane is a blank pane, then a skeleton that fades in after a beat —
+  The loading pane is a blank pane, then a skeleton that shows after a beat —
   not bubbles and not a spinner (rule 7: spinners are for buttons and page
   boot). An agent switch remounts AgentView, so this pane flashes by on every
-  switch; jsdom has no CSS, so this pins the markup: one busy status naming
-  what is loading, and no spinner.
+  switch: the first beat is blank (a 300ms timer in `AgentLoadingPane`), then
+  one busy status naming what is loading, and no spinner.
 */
 describe('AgentView loading pane contents', () => {
-  it('shows a busy status rather than a spinner', () => {
+  it('is blank at first, then shows a busy status rather than a spinner', async () => {
     agentMock.mockReturnValue(new Promise<AgentDetail>(() => {}));
     renderView({ tab: 'chat' });
 
     const pane = screen.getByRole('region', { name: 'Loading agent' });
-    const status = within(pane).getByRole('status');
+    expect(within(pane).queryByRole('status')).toBeNull();
+    const status = await within(pane).findByRole('status');
     expect(status).toHaveAttribute('aria-busy', 'true');
     expect(status).toHaveTextContent('Loading agent');
     expect(pane.querySelectorAll('svg.animate-spin')).toHaveLength(0);

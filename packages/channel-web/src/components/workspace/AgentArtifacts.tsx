@@ -8,7 +8,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
-import { AsyncState, Button, EmptyState, FileTile, List, Notice, Text } from '@project-ax/ui';
+import { AsyncState, Button, EmptyState, FileTile, Inline, List, Notice, Stack, Text } from '@project-ax/ui';
 import { artifactTypeLine } from '@/lib/artifact-labels';
 import { DOWNLOAD_STARTED_MS, DOWNLOAD_STARTED_NOTE, saveFromUrl } from '@/lib/file-download';
 import { logRequestFailure } from '@/lib/http';
@@ -114,20 +114,16 @@ export function AgentArtifacts({
     return <EmptyState title="Ask your agent to make you a report, page or spreadsheet — it’ll show up here." />;
   }
   return (
-    <div>
-      <div className="flex items-center justify-between px-2 pb-1">
+    <Stack gap="sm">
+      <Inline justify="between" gap="sm">
         <Text role="meta" inline>
           {artifacts.length} {artifacts.length === 1 ? 'artifact' : 'artifacts'}
         </Text>
         <Button intent="quiet" size="sm" icon={Download} href={url} download busy={busy} onNavigate={downloadAll}>
           Download all
         </Button>
-      </div>
-      {note !== null && (
-        <div className="mb-2">
-          <Notice tone={note === DOWNLOAD_STARTED_NOTE ? 'success' : 'danger'}>{note}</Notice>
-        </div>
-      )}
+      </Inline>
+      {note !== null && <Notice tone={note === DOWNLOAD_STARTED_NOTE ? 'success' : 'danger'}>{note}</Notice>}
       <List label={`${agentName}’s artifacts`}>
         {artifacts.map((a) => (
           <FileTile
@@ -140,6 +136,6 @@ export function AgentArtifacts({
           />
         ))}
       </List>
-    </div>
+    </Stack>
   );
 }

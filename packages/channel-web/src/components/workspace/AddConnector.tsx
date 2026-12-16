@@ -523,11 +523,14 @@ function AvailableRow({
   return (
     <ListRow
       title={connector.name}
-      {...(pending ? { meta: 'Waiting for sign-in' } : {})}
+      meta={
+        <Text inline role="meta" live="polite" {...(pending ? { spoken: `Waiting for sign-in to ${connector.name}` } : {})}>
+          {pending ? 'Waiting for sign-in' : ''}
+        </Text>
+      }
       trailing={control}
       below={
         <Stack gap="sm">
-          <Announcer>{pending ? `Waiting for sign-in to ${connector.name}` : ''}</Announcer>
           {consenting && !pending && (
             <Notice
               tone="info"

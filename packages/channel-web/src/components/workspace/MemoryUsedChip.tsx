@@ -21,12 +21,7 @@ import { BookOpen } from 'lucide-react';
 import { MemoryUsedScope } from '@/composites/MemoryUsedScope';
 import { MemoryFixesContext, useFixLedger } from '@/lib/use-conversation-memory';
 import type { MemoryUsed, MemoryUsedStatement } from '@/lib/workspace-types';
-import {
-  MemoryFixDialog,
-  MemoryReceipt,
-  memoryRowLanding,
-  useMemoryReceipt,
-} from './MemoryCorrection';
+import { MemoryFixDialog, MemoryReceipt, useMemoryReceipt } from './MemoryCorrection';
 import {
   MEMORY_FIX,
   MEMORY_USED_SINCE,
@@ -63,25 +58,20 @@ export function MemoryUsedChip({ used, agentId }: { used: MemoryUsed; agentId: s
   const shared = useContext(MemoryFixesContext);
   const own = useFixLedger(agentId);
   const { fixes, recordFix, undoFix } = shared ?? own;
-  // A saved Fix takes the row's Fix button away, so focus lands on the receipt (TASK-644).
-  const rootRef = useRef<HTMLDivElement>(null);
+  // A saved Fix takes the row's Fix button away, so focus lands on the receipt's outcome line (TASK-644).
   const headingRef = useRef<HTMLButtonElement>(null);
   /*
     An undone fix hands the row its Fix button back — everywhere it is drawn.
     When the receipt goes away with focus in it (an Undo, or its time running
-    out), focus lands on the row's line (TASK-651); the chip keeps every row,
+    out), focus lands on the row's words (TASK-651); the chip keeps every row,
     so the summary — the list's heading, passed by ref — is only a backstop.
   */
-  const receipt = useMemoryReceipt(agentId, noop, {
-    onFixUndone: undoFix,
-    scope: rootRef,
-    heading: headingRef,
-  });
+  const receipt = useMemoryReceipt(agentId, noop, { onFixUndone: undoFix, heading: headingRef });
   const label = memoryUsedLabel(used.statements.length);
 
   return (
-    <CustomSection reason="No package pattern keeps a disclosure's receipt, Undo and dialog outcome landing inside one box.">
-      <MemoryUsedScope scopeRef={rootRef}>
+    <CustomSection reason="The memory chip's tests find its announcer, disclosure and receipt inside one box by a test id, and no package part carries a test id.">
+      <MemoryUsedScope>
         {receipt.announcer}
         <Disclosure
           summaryRef={headingRef}
@@ -102,16 +92,9 @@ export function MemoryUsedChip({ used, agentId }: { used: MemoryUsed; agentId: s
                 <ListRow
                   key={`${i}-${row.id}`}
                   title={memoryStatementText(row)}
-                  meta={
-                    // The landing for focus after an Undo (TASK-651): the row's own line, readable and script-focusable.
-                    <span
-                      role="group"
-                      aria-label={memoryStatementText(row)}
-                      {...memoryRowLanding(row.id)}
-                    >
-                      {memoryUsedDetail(row, formatTimestamp(row.when) ?? '')}
-                    </span>
-                  }
+                  // The landing for focus after an Undo (TASK-651): the row's own words, script-focusable.
+                  titleRef={receipt.rowRef(row.id)}
+                  meta={memoryUsedDetail(row, formatTimestamp(row.when) ?? '')}
                   trailing={
                     since !== undefined ? (
                       <StatusBadge tone="neutral">{MEMORY_USED_SINCE[since]}</StatusBadge>
@@ -134,6 +117,7 @@ export function MemoryUsedChip({ used, agentId }: { used: MemoryUsed; agentId: s
             <MemoryReceipt
               receipt={receipt.receipt}
               now={receipt.now}
+              landings={receipt.landings}
               onUndo={(row) => void receipt.undo(row)}
               onUndoFix={(fix) => void receipt.undoFix(fix)}
             />
@@ -143,7 +127,7 @@ export function MemoryUsedChip({ used, agentId }: { used: MemoryUsed; agentId: s
           target={fixTarget}
           agentId={agentId}
           visibility={used.visibility}
-          outcomeScope={rootRef}
+          outcomeLine={receipt.landings.outcomeLine}
           onClose={() => setFixTarget(null)}
           onSaved={(reason, saved) => {
             const target = fixTarget;

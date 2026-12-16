@@ -1,22 +1,16 @@
-import { useContext, useEffect, useRef, useState } from 'react';
-import { AsyncState, Card, DataTable, EmptyState, Form, formatTimestamp, IconButton, Inline, Menu, MenuGroup, MenuItem, Notice, Stack, StatusBadge, Switch, Text, TextField, Timestamp, type DataTableColumn } from '@project-ax/ui';
+import { useContext, useEffect, useRef, useState, type RefCallback, type RefObject } from 'react';
+import { AsyncState, Card, CustomSection, DataTable, EmptyState, Form, formatTimestamp, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Stack, StatusBadge, Switch, Text, TextField, Timestamp, type DataTableColumn } from '@project-ax/ui';
 import { MoreHorizontal, Search } from 'lucide-react';
 import { MemoryFixesContext } from '@/lib/use-conversation-memory';
 import { useIsCompact } from '@/lib/use-compact';
-import { cn } from '@/lib/utils';
+import { PinnedReceipt } from '@/composites/PinnedReceipt';
 import {
   workspaceApi,
   type AgentMemoryRead,
   type FactMemoryPage,
   type FactMemoryStatement,
 } from '@/lib/workspace-api';
-import {
-  MemoryFixDialog,
-  MemoryForgetDialog,
-  memoryHeadingLanding,
-  memoryRowLanding,
-  useMemoryReceipt,
-} from './MemoryCorrection';
+import { MemoryFixDialog, MemoryForgetDialog, useMemoryReceipt } from './MemoryCorrection';
 import {
   LEARNED_STATUS_PAUSED,
   MEMORY_CLOSURE_BADGE,
@@ -108,18 +102,6 @@ function isCurrent(row: FactMemoryStatement): boolean {
   return row.until === undefined && row.closure !== 'overridden';
 }
 
-/**
- * A memory someone fixed with "It was never right" reads struck through in
- * History: it was a mistake, not something that used to be true. The strike
- * is decoration only — the Retracted badge beside it is what a screen reader
- * hears.
- */
-function RowValue({ row, children }: { row: FactMemoryStatement; children: string }) {
-  return (
-    <span className={cn(row.closure === 'retracted' && 'line-through')}>{children}</span>
-  );
-}
-
 function DegradedNotice() {
   return <Notice tone="info">Some search features are unavailable. Results may be incomplete.</Notice>;
 }
@@ -187,8 +169,9 @@ function FactsMemory({ agentId, agentName, memory, onCount }: MemorySurfaceProps
   const [forgetTarget, setForgetTarget] = useState<FactMemoryStatement | null>(null);
   const extractionPaused = memory.factsExtraction === 'paused';
   // A save re-reads the list, so the button that opened the dialog is gone;
-  // focus lands on the receipt pinned at the bottom instead (TASK-644).
-  const rootRef = useRef<HTMLDivElement>(null);
+  // focus lands on the receipt pinned at the bottom instead (TASK-644): the
+  // dialogs' `outcomeLine`. The list's "Memories" heading:
+  const titleRef = useRef<HTMLHeadingElement>(null);
   /*
     When that receipt goes with focus in it (TASK-651): an Undo re-reads the
     list, so focus waits on the Memories heading and moves to the row once it
@@ -199,10 +182,10 @@ function FactsMemory({ agentId, agentName, memory, onCount }: MemorySurfaceProps
     if (forgottenRef.current !== null) shared?.undoForget?.(forgottenRef.current);
     forgottenRef.current = null;
     bump();
-  }, { ...(shared ? { onFixUndone: shared.undoFix } : {}), scope: rootRef });
+  }, { ...(shared ? { onFixUndone: shared.undoFix } : {}), heading: titleRef });
 
   return (
-    <div ref={rootRef} className="flex min-h-0 flex-1 flex-col gap-6">
+    <Stack gap="xl">
       {receipt.announcer}
       {extractionPaused && <ExtractionPausedNotice />}
       {visibility === 'team' && (
@@ -218,14 +201,20 @@ function FactsMemory({ agentId, agentName, memory, onCount }: MemorySurfaceProps
         extractionPaused={extractionPaused}
         onFix={setFixTarget}
         onForget={setForgetTarget}
+        titleRef={titleRef}
+        rowRef={receipt.rowRef}
         {...(onCount ? { onCount } : {})}
       />
-      {receipt.element !== null && <div className="sticky bottom-0">{receipt.element}</div>}
+      {receipt.element !== null && (
+        <CustomSection reason="The memory Undo receipt stays in view at the bottom of the scrolling list, and no package part pins arbitrary content in the scroll flow (SaveBar pins only its own save actions).">
+          <PinnedReceipt>{receipt.element}</PinnedReceipt>
+        </CustomSection>
+      )}
       <MemoryFixDialog
         target={fixTarget}
         agentId={agentId}
         visibility={visibility}
-        outcomeScope={rootRef}
+        outcomeLine={receipt.landings.outcomeLine}
         onClose={() => setFixTarget(null)}
         onSaved={(reason, saved) => {
           forgottenRef.current = null;
@@ -242,7 +231,7 @@ function FactsMemory({ agentId, agentName, memory, onCount }: MemorySurfaceProps
         target={forgetTarget}
         agentId={agentId}
         visibility={visibility}
-        outcomeScope={rootRef}
+        outcomeLine={receipt.landings.outcomeLine}
         onClose={() => setForgetTarget(null)}
         onForgotten={(row) => {
           setForgetTarget(null);
@@ -252,12 +241,12 @@ function FactsMemory({ agentId, agentName, memory, onCount }: MemorySurfaceProps
           bump();
         }}
       />
-    </div>
+    </Stack>
   );
 }
 
 function NotedDate({ when }: { when: string }) {
-  if (formatTimestamp(when) === null) return <span>Unknown date</span>;
+  if (formatTimestamp(when) === null) return 'Unknown date';
   return <Timestamp value={when} />;
 }
 
@@ -278,13 +267,17 @@ function MemoryActions({ row, onFix, onForget }: {
   );
 }
 
-function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false, onFix, onForget, onCount }: {
+function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false, onFix, onForget, titleRef, rowRef, onCount }: {
   agentId: string;
   refresh: number;
   agentName: string;
   extractionPaused?: boolean;
   onFix: (row: FactMemoryStatement) => void;
   onForget: (row: FactMemoryStatement) => void;
+  /** The "Memories" heading: where focus waits after an Undo while the list re-reads (TASK-651). */
+  titleRef: RefObject<HTMLHeadingElement | null>;
+  /** `useMemoryReceipt().rowRef`: a current row's words, where focus lands after an Undo. */
+  rowRef: (id: string) => RefCallback<HTMLElement>;
   onCount?: (count: number | null) => void;
 }) {
   const compact = useIsCompact();
@@ -319,14 +312,20 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
   useEffect(() => { if (query === '') onCount?.(count); }, [count, onCount, query]);
 
   function statement(row: FactMemoryStatement) {
+    const current = isCurrent(row);
     return (
-      <div className="flex min-w-0 flex-col gap-1">
-        <span {...(isCurrent(row) ? memoryRowLanding(row.id) : {})} className={cn('break-words [overflow-wrap:anywhere]', isCurrent(row) && memoryRowLanding(row.id).className)}>
-          <span className="text-muted-foreground"><span>{memorySubjectText(row)} — </span>{memorySlotText(row)}:</span>{' '}
-          <RowValue row={row}>{row.value}</RowValue>
-        </span>
-        {!isCurrent(row) && state.status === 'ready' && <ClosureNote row={row} page={state.data} />}
-      </div>
+      <Stack gap="xs">
+        {/* No `wrap`: the table's grow column wraps anywhere, inherited. */}
+        <Text {...(current ? { landing: true, ref: rowRef(row.id) } : {})}>
+          <Text role="meta" inline>{`${memorySubjectText(row)} — ${memorySlotText(row)}:`}</Text>{' '}
+          {/*
+            A memory fixed with "It was never right" reads struck through: it was a mistake, not something that used
+            to be true. The Retracted badge beside it is what a screen reader hears.
+          */}
+          {row.closure === 'retracted' ? <s>{row.value}</s> : <Text inline>{row.value}</Text>}
+        </Text>
+        {!current && state.status === 'ready' && <ClosureNote row={row} page={state.data} />}
+      </Stack>
     );
   }
 
@@ -343,7 +342,7 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
   ];
 
   return (
-    <section {...memoryHeadingLanding} role="region" aria-label="Memories" className={cn(memoryHeadingLanding.className, 'flex min-w-0 flex-col gap-4')}>
+    <Section title="Memories" titleRef={titleRef}>
       <Form onSubmit={() => {
         setQuery(draft.trim());
         setTick((t) => t + 1);
@@ -379,22 +378,24 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
             />
           )
         ) : compact ? (
-          <ul aria-label="Memories" className="flex flex-col gap-3">
-            {rows.map((row) => <li key={row.id}>
-              <Card>
-                <Stack gap="lg">
-                <Inline justify="between" align="start">
-                  <RowBadges row={row} />
-                  {isCurrent(row) && <MemoryActions row={row} onFix={onFix} onForget={onForget} />}
-                </Inline>
-                <Stack gap="xs">
-                  {statement(row)}
-                  <Text role="meta">Noted <NotedDate when={row.when} /></Text>
-                </Stack>
-              </Stack>
-              </Card>
-            </li>)}
-          </ul>
+          <List label="Memories">
+            {rows.map((row) => (
+              <ListRow
+                key={row.id}
+                title={`${memorySubjectText(row)} — ${memorySlotText(row)}: ${row.value}`}
+                {...(isCurrent(row)
+                  ? { titleRef: rowRef(row.id), trailing: <MemoryActions row={row} onFix={onFix} onForget={onForget} /> }
+                  : {})}
+                meta={<>Noted <NotedDate when={row.when} /></>}
+                below={
+                  <Stack gap="xs">
+                    <RowBadges row={row} />
+                    {!isCurrent(row) && state.status === 'ready' && <ClosureNote row={row} page={state.data} />}
+                  </Stack>
+                }
+              />
+            ))}
+          </List>
         ) : (
           <Card flush>
             <DataTable
@@ -414,6 +415,6 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
         {count !== null && <Text role="meta">{memoryListFooter(count)}</Text>}
         {rows.length === 40 && <Text role="meta">Showing 40 memories. Use search to find more.</Text>}
       </>}
-    </section>
+    </Section>
   );
 }

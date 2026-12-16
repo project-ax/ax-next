@@ -987,7 +987,7 @@ describe('clamped labels in the Files tab (TASK-436)', () => {
     expect(classes).not.toContain('ax-truncate');
   });
 
-  it('puts the viewer filename and its full path in `title`', async () => {
+  it('shows the viewer filename and its full path whole, as text, with no `title`', async () => {
     const path = 'reports/2026-Q3/regional-breakdown-emea-with-adjustments.md';
     durableTree({
       '': {
@@ -1003,11 +1003,36 @@ describe('clamped labels in the Files tab (TASK-436)', () => {
     fireEvent.click(await screen.findByText(path));
     expect(await screen.findByText('rows')).toBeTruthy();
 
-    // The heading shows the BASENAME and the line under it the whole path, so
-    // each carries what IT would hide — not the other one's string.
+    // The filename line shows the BASENAME and the line under it the whole
+    // path. Neither is truncated any more, so neither needs a `title` to
+    // reveal what it hid — and both are agent-written, so they stay text
+    // nodes and never become attribute values. jsdom can't measure, so this
+    // pins the classes that make them wrap instead of running off the panel.
     const basename = 'regional-breakdown-emea-with-adjustments.md';
-    expect(screen.getByText(basename).getAttribute('title')).toBe(basename);
-    const full = screen.getAllByText(path).find((n) => n.getAttribute('title') === path);
+    const name = screen.getByText(basename);
+    expect(name.textContent).toBe(basename);
+    expect(name.tagName).toBe('CODE');
+    expect(name.className.split(' ')).toContain('ax-break-anywhere');
+    expect(name.hasAttribute('title')).toBe(false);
+
+    // The path is also the list row's label; the viewer's copy is the `p`.
+    const full = screen.getAllByText(path).find((n) => n.tagName === 'P');
     expect(full).toBeTruthy();
+    expect(full!.textContent).toBe(path);
+    expect(full!.className.split(' ')).toContain('ax-break-words');
+    expect(full!.hasAttribute('title')).toBe(false);
+
+    // No `title` anywhere in the viewer, and neither line is clamped by itself
+    // or by anything around it. (The list row is the package's NavItem and the
+    // "written by" badge the package's StatusBadge; each clamps its own label,
+    // which is that part's contract, not this pane's.)
+    const viewer = name.parentElement as HTMLElement;
+    expect(viewer.contains(full!)).toBe(true);
+    expect(viewer.querySelector('[title]')).toBeNull();
+    for (const line of [name, full!]) {
+      for (let n: HTMLElement | null = line; n !== null && n !== viewer.parentElement; n = n.parentElement) {
+        expect(n.className.split(' ')).not.toContain('ax-truncate');
+      }
+    }
   });
 });

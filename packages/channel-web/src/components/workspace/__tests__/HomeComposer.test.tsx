@@ -179,15 +179,18 @@ function sendButton() {
 }
 
 /**
- * A held send says its reason twice on purpose: once as the line above the
- * field, and once in the sr-only live region. This asserts BOTH — that the
- * count is the two we meant, and that one of them is real, visible DOM text
- * rather than an announcement nobody looking at the screen would ever get.
+ * A held send says its reason ONCE: the line above the field is itself the
+ * polite live region, so the words people see are the words a screen reader
+ * hears — no visible line plus a hidden twin. This asserts there is exactly
+ * one such node, that it is the `status` region, and that it is real, visible
+ * DOM text rather than an announcement nobody looking at the screen would
+ * ever get.
  */
 function saysOnceVisibly(sentence: string) {
   const said = screen.getAllByText(sentence);
-  expect(said).toHaveLength(2);
-  expect(said.some((n) => !n.classList.contains('sr-only'))).toBe(true);
+  expect(said).toHaveLength(1);
+  expect(said[0]!.getAttribute('role')).toBe('status');
+  expect(said[0]!.classList.contains('ax-sr-only')).toBe(false);
 }
 
 beforeEach(() => {

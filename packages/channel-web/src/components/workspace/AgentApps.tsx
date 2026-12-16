@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppWindow, Plus } from 'lucide-react';
 import type { AgentAppsRead, AppLink, LinkCodeResponse } from '@ax/apps-bridge-contract';
-import { AsyncState, Button as AxButton, Card, EmptyState, List, Notice, Section } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, Card, EmptyState, List, Notice, Section, Stack } from '@project-ax/ui';
 import {
   agentAppsErrorCopy,
   agentAppsStale,
@@ -111,6 +111,7 @@ function AppsBody({
   const [notice, setNotice] = useState<string | null>(null);
   const [minting, setMinting] = useState(false);
   const linkedTitle = useRef<HTMLHeadingElement>(null);
+  const linkButton = useRef<HTMLButtonElement>(null);
   const [minted, setMinted] = useState<LinkCodeResponse | null>(null);
   const [editing, setEditing] = useState<AppGrantEditorTarget | null>(null);
   const [unlinking, setUnlinking] = useState<AppLink | null>(null);
@@ -140,7 +141,7 @@ function AppsBody({
       await write();
       onReread();
       // The row that opened the confirmation leaves with the write; park focus on the section's primary action.
-      focusAfterRemoval('[data-return-focus="agent-apps"] button', () => linkedTitle.current);
+      focusAfterRemoval(() => linkButton.current, () => linkedTitle.current);
     } catch (err) {
       refuse(err);
     } finally {
@@ -161,7 +162,7 @@ function AppsBody({
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <Stack gap="xl">
       {notice !== null && <Notice tone="danger">{notice}</Notice>}
 
       <Section
@@ -169,11 +170,9 @@ function AppsBody({
         titleRef={linkedTitle}
         action={
           canManage ? (
-            <span data-return-focus="agent-apps">
-              <AxButton intent="primary" size="sm" icon={Plus} busy={minting} onClick={() => void linkApp()}>
-                Link an app
-              </AxButton>
-            </span>
+            <AxButton ref={linkButton} intent="primary" size="sm" icon={Plus} busy={minting} onClick={() => void linkApp()}>
+              Link an app
+            </AxButton>
           ) : undefined
         }
       >
@@ -252,6 +251,6 @@ function AppsBody({
         // Closed either way: a refusal's sentence shows on the page, not behind the dialog.
         onConfirm={(link) => run(link.appId, () => unlinkApp(agentId, link.appId))}
       />
-    </div>
+    </Stack>
   );
 }

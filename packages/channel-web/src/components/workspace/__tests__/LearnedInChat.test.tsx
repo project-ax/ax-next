@@ -55,7 +55,7 @@ import {
  * Text a person can SEE: leaves out the receipt's screen-reader announcer
  * (TASK-651), which says "Remembered again." / "Fix undone." a second time.
  */
-const VISIBLE = { ignore: 'script, style, [data-memory-said] *' };
+const VISIBLE = { ignore: 'script, style, .ax-sr-only' };
 
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/workspace-api');
@@ -355,7 +355,7 @@ describe('LearnedInChat — the six states', () => {
     expect(screen.queryByRole('button', { name: LEARNED_SEE_ALL })).toBeNull();
   });
 
-  it('extracting: a pulse and a sentence, no progress bar', async () => {
+  it('extracting: a working sentence, no progress bar', async () => {
     renderExpanded(<Harness />);
     await waitFor(() => expect(events).toHaveBeenCalled());
     act(() => push({ kind: 'activity', state: 'extracting', statementIds: [] }));
@@ -469,7 +469,13 @@ describe('LearnedInChat — "N new"', () => {
   it('announces each batch once, politely', async () => {
     renderExpanded(<Harness />);
     await waitFor(() => expect(events).toHaveBeenCalled());
-    const region = document.querySelector('[data-learned-announcer]') as HTMLElement;
+    // The batch announcer: the screen-reader-only status region outside the block, taken before the batch.
+    const learned = screen.queryByRole('region', { name: LEARNED_TITLE });
+    const regions = screen
+      .getAllByRole('status')
+      .filter((el) => el.classList.contains('ax-sr-only') && !learned?.contains(el));
+    expect(regions).toHaveLength(1);
+    const region = regions[0]!;
     expect(region.getAttribute('role')).toBe('status');
     expect(region.getAttribute('aria-live')).toBe('polite');
     // Mounted before it has anything to say.
@@ -481,9 +487,11 @@ describe('LearnedInChat — "N new"', () => {
 
   it('keys each announcement by batch, so the same sentence twice is still said twice', () => {
     const { rerender } = render(<LearnedAnnouncer announcement={{ text: 'Learned 1.', seq: 1 }} />);
-    const first = screen.getByText('Learned 1.');
+    const region = screen.getByRole('status');
+    const first = region.firstChild;
     rerender(<LearnedAnnouncer announcement={{ text: 'Learned 1.', seq: 2 }} />);
-    expect(screen.getByText('Learned 1.')).not.toBe(first);
+    expect(region.firstChild).not.toBe(first);
+    expect(region).toHaveTextContent('Learned 1.');
   });
 });
 
@@ -819,8 +827,8 @@ describe('LearnedInChat — where focus goes after Undo or when the receipt runs
     press(screen.getByRole('button', { name: memoryUndoLabel('Boston') }));
 
     const fix = await screen.findByRole('button', { name: memoryFixLabel(text) });
-    // The landing is the memory's own line, named by the statement.
-    const row = screen.getByRole('group', { name: text });
+    // The landing is the memory's own words (the row's title).
+    const row = screen.getByText(text);
     await waitFor(() => expect(document.activeElement).toBe(row));
     expect(row.compareDocumentPosition(fix) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -834,7 +842,7 @@ describe('LearnedInChat — where focus goes after Undo or when the receipt runs
     press(screen.getByRole('button', { name: memoryUndoFixLabel('Denver') }));
 
     await screen.findByRole('button', { name: memoryFixLabel(text) });
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('group', { name: text })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText(text)));
   });
 
   it('an Undo that fails lands on "Try again"', async () => {
@@ -887,7 +895,7 @@ describe('LearnedInChat — where focus goes after Undo or when the receipt runs
       await vi.advanceTimersByTimeAsync(11_000);
     });
     await waitFor(() => expect(screen.queryByText(MEMORY_UPDATED)).toBeNull());
-    const fixed = screen.getByRole('group', { name: memoryStatementText(st('a2', { value: 'Denver' })) });
+    const fixed = screen.getByText(memoryStatementText(st('a2', { value: 'Denver' })));
     await waitFor(() => expect(document.activeElement).toBe(fixed));
   });
 
@@ -896,17 +904,22 @@ describe('LearnedInChat — where focus goes after Undo or when the receipt runs
     forget.mockResolvedValue({ forgotten: true });
     unforget.mockResolvedValue({ restored: ['a'] });
     renderExpanded(<Harness />);
+    // The receipt's announcer: the one screen-reader-only status region in the block, taken before the action.
+    const announcers = within(screen.getByRole('region', { name: LEARNED_TITLE }))
+      .getAllByRole('status')
+      .filter((el) => el.classList.contains('ax-sr-only'));
+    expect(announcers).toHaveLength(1);
+    const said = announcers[0]!;
+    expect(said.textContent).toBe('');
     const outcome = await forgetBoston();
     expect(outcome.closest('[role="status"],[role="alert"],[aria-live]')).toBeNull();
-    const said = document.querySelector('[data-memory-said]');
-    expect(said).not.toBeNull();
-    expect(said!.textContent).toBe('');
+    expect(said.textContent).toBe('');
 
     press(screen.getByRole('button', { name: memoryUndoLabel('Boston') }));
-    await waitFor(() => expect(said!.textContent).toBe(MEMORY_RESTORED));
+    await waitFor(() => expect(said.textContent).toBe(MEMORY_RESTORED));
     const visible = screen
       .getAllByText(MEMORY_RESTORED)
-      .filter((n) => n.closest('[data-memory-said]') === null);
+      .filter((n) => !said.contains(n));
     expect(visible.length).toBeGreaterThan(0);
     for (const n of visible) {
       expect(n.closest('[role="status"],[role="alert"],[aria-live]')).toBeNull();

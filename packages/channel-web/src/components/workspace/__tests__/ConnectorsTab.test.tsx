@@ -148,16 +148,44 @@ describe('Connectors tab shell', () => {
     await waitFor(() => expect(screen.queryByText('We couldn’t read this just now.')).toBeNull());
   });
 
-  it('a revoke has a place to land: the "Granted by you" lines sit in a focusable box', async () => {
+  it('a revoke lands on what happened', async () => {
     railMock.mockResolvedValue(
       rail({ grants: { status: 'ok', rows: [siteGrant()], incomplete: false, shared: false } }),
     );
+    vi.mocked(workspaceApi.revokeGrant).mockResolvedValue({ revoked: true } as Awaited<
+      ReturnType<typeof workspaceApi.revokeGrant>
+    >);
     renderTab();
     fireEvent.click(await screen.findByRole('button', { name: /Granted by you/ }));
     const revoke = await screen.findByRole('button', { name: /Revoke/ });
-    const landing = revoke.closest('[data-return-focus="grant-lines"]');
-    expect(landing).not.toBeNull();
-    expect(landing?.getAttribute('tabindex')).toBe('-1');
+    revoke.focus();
+    fireEvent.click(revoke);
+    // The re-read after the revoke finds the grant gone, so its line (and the Revoke that opened the dialog) leaves.
+    railMock.mockResolvedValue(rail());
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Revoke' }));
+    await waitFor(() => expect(screen.queryByText('api.linear.app')).toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^Revoked\./), { timeout: 3000 });
+  });
+
+  it('a revoke with no outcome sentence on screen lands on the "Granted by you" toggle', async () => {
+    railMock.mockResolvedValue(
+      rail({ grants: { status: 'ok', rows: [siteGrant()], incomplete: false, shared: false } }),
+    );
+    vi.mocked(workspaceApi.revokeGrant).mockResolvedValue({ revoked: true } as Awaited<
+      ReturnType<typeof workspaceApi.revokeGrant>
+    >);
+    renderTab();
+    const toggle = await screen.findByRole('button', { name: /Granted by you/ });
+    fireEvent.click(toggle);
+    const revoke = await screen.findByRole('button', { name: /Revoke/ });
+    revoke.focus();
+    fireEvent.click(revoke);
+    // The re-read after the revoke fails, so the group shows its read error and no "Revoked. …" line.
+    railMock.mockRejectedValue(new Error('down'));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Revoke' }));
+    await waitFor(() => expect(screen.queryByText('api.linear.app')).toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /Granted by you/ })), { timeout: 3000 });
+    expect(screen.queryByText(/^Revoked\./)).toBeNull();
   });
 
   it('says nothing about a failed read when the rail loaded', async () => {

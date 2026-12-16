@@ -185,6 +185,9 @@
 .ax-h-sm {
     height: var(--ax-space-sm)
 }
+.ax-h-touch {
+    height: 44px
+}
 .ax-h-xl {
     height: var(--ax-space-xl)
 }
@@ -280,6 +283,9 @@
 }
 .ax-w-sm {
     width: var(--ax-space-sm)
+}
+.ax-w-touch {
+    width: 44px
 }
 .ax-w-xl {
     width: var(--ax-space-xl)
@@ -725,6 +731,9 @@
 }
 .ax-pb-sm {
     padding-bottom: var(--ax-space-sm)
+}
+.ax-pb-xl {
+    padding-bottom: var(--ax-space-xl)
 }
 .ax-pb-xs {
     padding-bottom: var(--ax-space-xs)

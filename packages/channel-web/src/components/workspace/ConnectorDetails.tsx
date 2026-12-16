@@ -46,7 +46,6 @@ import {
   Timestamp,
   ToggleGroup,
 } from '@project-ax/ui';
-import { GrantLinesLanding } from '@/composites/GrantLinesLanding';
 import { VerdictLegend } from '@/composites/VerdictLegend';
 import { TOOL_VERDICT_OPTIONS } from '@/components/settings/ConnectorToolPermissions';
 import {
@@ -166,6 +165,11 @@ export function ConnectorDetails({
   // the very check that said "needs sign-in" a moment ago.
   const { reload } = state;
   const seenHealth = useRef(row.health);
+  // A revoke takes its line away, so focus lands on the "Access you approved" heading; when it took the last one and
+  // the section went with it, on the connector's own title.
+  const detailsTitle = useRef<HTMLHeadingElement>(null);
+  const grantsTitle = useRef<HTMLHeadingElement>(null);
+  const grantLanding = () => grantsTitle.current ?? detailsTitle.current;
   useEffect(() => {
     if (seenHealth.current === row.health) return;
     seenHealth.current = row.health;
@@ -187,7 +191,7 @@ export function ConnectorDetails({
           Connectors
         </Button>
       </Inline>
-      <Section title={row.name} action={menu}>
+      <Section title={row.name} action={menu} titleRef={detailsTitle}>
         {row.health === 'needs-sign-in' ? (
           <SetupLine setup={row.setup} onSetUp={onSetUp} />
         ) : (
@@ -199,32 +203,29 @@ export function ConnectorDetails({
         {unsupported && <ConnectorsUnsupported name={agentName} />}
         <ToolPermissions agentName={agentName} row={row} state={state} />
         {(grants.length > 0 || grantsFailed) && (
-          <Section title="Access you approved">
-            <CustomSection reason="GrantLine (workspace/bits.tsx) hands focus back after a revoke by its data-return-focus mark, and no package part carries a data attribute.">
-              <GrantLinesLanding>
-                <Stack gap="xs">
-                  {grantsFailed && (
-                    <AsyncState
-                      status="error"
-                      skeleton="lines"
-                      loadingLabel="Reading the access you approved…"
-                      error={{
-                        message: readFailureCopy('failed', `the access you approved for ${row.name}`),
-                        ...(onRetryGrants !== undefined ? { onRetry: onRetryGrants } : {}),
-                      }}
-                    />
-                  )}
-                  {grants.map((g, i) => (
-                    <GrantLine
-                      key={`${g.source}#${String(i)}`}
-                      row={g}
-                      busy={revoking.has(g.source)}
-                      onRevoke={onRevoke}
-                    />
-                  ))}
-                </Stack>
-              </GrantLinesLanding>
-            </CustomSection>
+          <Section title="Access you approved" titleRef={grantsTitle}>
+            <Stack gap="xs">
+              {grantsFailed && (
+                <AsyncState
+                  status="error"
+                  skeleton="lines"
+                  loadingLabel="Reading the access you approved…"
+                  error={{
+                    message: readFailureCopy('failed', `the access you approved for ${row.name}`),
+                    ...(onRetryGrants !== undefined ? { onRetry: onRetryGrants } : {}),
+                  }}
+                />
+              )}
+              {grants.map((g, i) => (
+                <GrantLine
+                  key={`${g.source}#${String(i)}`}
+                  row={g}
+                  busy={revoking.has(g.source)}
+                  onRevoke={onRevoke}
+                  landOn={grantLanding}
+                />
+              ))}
+            </Stack>
           </Section>
         )}
         {row.removable && (

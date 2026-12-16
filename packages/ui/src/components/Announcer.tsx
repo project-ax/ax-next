@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { Fragment, type ReactElement } from 'react';
 
 export interface AnnouncerProps {
   /**
@@ -9,6 +9,12 @@ export interface AnnouncerProps {
   interrupt?: boolean;
   /** The words, as one text node. Only a change is announced: mount it empty, keep it mounted, and change its words. */
   children?: string;
+  /**
+   * Say the same words again. A new value replaces the words' text node, so a screen reader hears them again even
+   * when they did not change ("Remembered again." after a second Undo). Pass the event's own counter or time, never
+   * something that changes on every render. Without it, new words replace the old ones in place.
+   */
+  sequence?: number | string | undefined;
 }
 
 /**
@@ -20,13 +26,14 @@ export interface AnnouncerProps {
  * - Silence on mount is the caller's call, so the package renders the words it is given from the first render. A
  *   receipt drawn on a page load is old news: its caller mounts the region empty and fills it only when the answer
  *   changes. A composer that says what it is waiting for speaks at mount on purpose.
+ * - `sequence` says the same words again: a new value replaces the text node, while the region itself stays mounted.
  * - The words are one string, so they are one text node: never markup, and never an attribute (no label, no title).
  *   Pass a template string, not `Waiting for {name}`, which JSX makes a list of parts.
  */
-export function Announcer({ interrupt, children }: AnnouncerProps): ReactElement {
+export function Announcer({ interrupt, sequence, children }: AnnouncerProps): ReactElement {
   return (
     <span role={interrupt ? 'alert' : 'status'} aria-live={interrupt ? 'assertive' : 'polite'} className="ax-sr-only">
-      {children}
+      <Fragment key={sequence}>{children}</Fragment>
     </span>
   );
 }
