@@ -5,39 +5,84 @@ import {
 
 type Theme = 'light' | 'dark';
 
-function colors(t: Theme): [string, string][] {
-  const out: [string, string][] = [];
-  for (const [k, v] of Object.entries(bg[t])) out.push([`bg-${k}`, v]);
-  for (const [k, v] of Object.entries(fg[t])) out.push([`fg-${k}`, v]);
-  for (const [k, v] of Object.entries(accent[t])) out.push([k === 'base' ? 'accent' : `accent-${k}`, v]);
-  for (const [k, v] of Object.entries(action[t])) out.push([k === 'base' ? 'action' : `action-${k}`, v]);
-  for (const [k, v] of Object.entries(line[t])) out.push([`line-${k}`, v]);
-  out.push(['brand', brand[t].base]);
+/**
+ * One `--ax-*` custom property theme.css declares: where it comes from in tokens.ts (`group` is the export, `key` the
+ * name a prop takes, `part` which of a token's several values), its name without `--ax-`, and its value (per theme
+ * for a colour or an elevation). The skill's tokens.md reads these, so its CSS names are the ones written here.
+ */
+export interface ThemeVariable {
+  group: string;
+  key: string;
+  part?: string;
+  name: string;
+  light: string;
+  dark?: string;
+}
+
+interface Entry {
+  group: string;
+  key: string;
+  part?: string;
+  name: string;
+  value: string;
+}
+
+const entry = (group: string, key: string, name: string, value: string, part?: string): Entry =>
+  part === undefined ? { group, key, name, value } : { group, key, part, name, value };
+
+function colors(t: Theme): Entry[] {
+  const out: Entry[] = [];
+  for (const [k, v] of Object.entries(bg[t])) out.push(entry('bg', k, `bg-${k}`, v));
+  for (const [k, v] of Object.entries(fg[t])) out.push(entry('fg', k, `fg-${k}`, v));
+  for (const [k, v] of Object.entries(accent[t])) out.push(entry('accent', k, k === 'base' ? 'accent' : `accent-${k}`, v));
+  for (const [k, v] of Object.entries(action[t])) out.push(entry('action', k, k === 'base' ? 'action' : `action-${k}`, v));
+  for (const [k, v] of Object.entries(line[t])) out.push(entry('line', k, `line-${k}`, v));
+  out.push(entry('brand', 'base', 'brand', brand[t].base));
   for (const [tone, themes] of Object.entries(status)) {
-    for (const [k, v] of Object.entries(themes[t])) out.push([k === 'base' ? `status-${tone}` : `status-${tone}-${k}`, v]);
+    for (const [k, v] of Object.entries(themes[t])) {
+      out.push(entry('status', tone, k === 'base' ? `status-${tone}` : `status-${tone}-${k}`, v, k));
+    }
   }
-  for (const [k, v] of Object.entries(elevation[t])) out.push([`elevation-${k}`, v]);
+  for (const [k, v] of Object.entries(elevation[t])) out.push(entry('elevation', k, `elevation-${k}`, v));
   return out;
 }
 
-function decls(entries: [string, string][], indent: string): string {
+function plain(): Entry[] {
+  const out: Entry[] = [];
+  for (const [k, v] of Object.entries(space)) out.push(entry('space', k, `space-${k}`, v));
+  for (const [k, v] of Object.entries(radius)) out.push(entry('radius', k, `radius-${k}`, v));
+  for (const [k, v] of Object.entries(motion)) out.push(entry('motion', k, `motion-${k}`, v));
+  out.push(entry('ease', 'ease', 'motion-ease', ease));
+  for (const [k, v] of Object.entries(width)) out.push(entry('width', k, `width-${k}`, v));
+  for (const [role, r] of Object.entries(text)) {
+    out.push(entry('text', role, `text-${role}-size`, r.size, 'size'), entry('text', role, `text-${role}-line`, r.line, 'line'));
+    out.push(entry('text', role, `text-${role}-weight`, String(r.weight), 'weight'));
+    out.push(entry('text', role, `text-${role}-font`, `var(--ax-font-${r.font})`, 'font'));
+  }
+  out.push(entry('fieldTextTouch', 'fieldTextTouch', 'text-body-touch-size', fieldTextTouch));
+  out.push(entry('font', 'sans', 'font-sans', font.sans), entry('font', 'mono', 'font-mono', font.mono));
+  return out;
+}
+
+export function themeVariables(): ThemeVariable[] {
+  const dark = new Map(colors('dark').map((e) => [e.name, e.value]));
+  const out: ThemeVariable[] = [];
+  for (const { value, ...e } of colors('light')) {
+    const darkValue = dark.get(e.name);
+    if (darkValue === undefined) throw new Error(`theme-css: --ax-${e.name} has no dark value`);
+    out.push({ ...e, light: value, dark: darkValue });
+  }
+  for (const { value, ...e } of plain()) out.push({ ...e, light: value });
+  return out;
+}
+
+function decls(entries: readonly (readonly [string, string])[], indent: string): string {
   return entries.map(([k, v]) => `${indent}--ax-${k}: ${v};`).join('\n');
 }
 
-export function renderThemeCss(): string {
-  const plain: [string, string][] = [];
-  for (const [k, v] of Object.entries(space)) plain.push([`space-${k}`, v]);
-  for (const [k, v] of Object.entries(radius)) plain.push([`radius-${k}`, v]);
-  for (const [k, v] of Object.entries(motion)) plain.push([`motion-${k}`, v]);
-  plain.push(['motion-ease', ease]);
-  for (const [k, v] of Object.entries(width)) plain.push([`width-${k}`, v]);
-  for (const [role, r] of Object.entries(text)) {
-    plain.push([`text-${role}-size`, r.size], [`text-${role}-line`, r.line], [`text-${role}-weight`, String(r.weight)]);
-    plain.push([`text-${role}-font`, `var(--ax-font-${r.font})`]);
-  }
-  plain.push(['text-body-touch-size', fieldTextTouch]);
-  plain.push(['font-sans', font.sans], ['font-mono', font.mono]);
+const pairs = (entries: Entry[]): [string, string][] => entries.map((e) => [e.name, e.value]);
 
+export function renderThemeCss(): string {
   // Every timed motion token drops to 0ms for people who ask for less motion.
   const reducedMotion: [string, string][] = Object.entries(motion)
     .filter(([, v]) => v !== '0ms')
@@ -47,20 +92,20 @@ export function renderThemeCss(): string {
     '/* Generated by scripts/gen-theme.ts from src/foundation/tokens.ts. Do not edit; run pnpm --filter @project-ax/ui gen. */',
     ':root {',
     '  color-scheme: light;',
-    decls(colors('light'), '  '),
-    decls(plain, '  '),
+    decls(pairs(colors('light')), '  '),
+    decls(pairs(plain()), '  '),
     '}',
     '',
     '@media (prefers-color-scheme: dark) {',
     "  :root:not([data-theme='light']) {",
     '    color-scheme: dark;',
-    decls(colors('dark'), '    '),
+    decls(pairs(colors('dark')), '    '),
     '  }',
     '}',
     '',
     ":root[data-theme='dark'] {",
     '  color-scheme: dark;',
-    decls(colors('dark'), '  '),
+    decls(pairs(colors('dark')), '  '),
     '}',
     '',
     // From md a text field's text is the body size (16px below md keeps iOS Safari from zooming on focus).

@@ -26,7 +26,7 @@
     "build": "tsc --build",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.test.json && tsc -p eval/tsconfig.json",
-    "gen": "tsx scripts/gen-theme.ts && tsx scripts/build-css.ts",
+    "gen": "tsx scripts/gen-theme.ts && tsx scripts/build-css.ts && tsx scripts/build-skill.ts",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build -o storybook-static",
     "stories:test": "pnpm build-storybook && playwright test",
