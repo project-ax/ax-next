@@ -1205,10 +1205,10 @@ describe('MemorySurface — settings manager (TASK-890)', () => {
     expect(screen.queryByRole('button', { name: 'Fix: Boston' })).toBeNull();
   });
 
-  it('renders mobile memories as cards with the same correction menu', async () => {
+  it('renders mobile memories as a list of rows with the same correction menu', async () => {
     recallMock.mockResolvedValue({ statements: [fact({ id: 'm1', kind: 'opinion' })], degraded: [] });
     render(<CompactSurfaceContext.Provider value={true}><MemorySurface agentId="a1" agentName="Quill" memory={read(true)} /></CompactSurfaceContext.Provider>);
-    expect(await screen.findByText('Boston')).toBeInTheDocument();
+    expect(await screen.findByText('You — lives in: Boston')).toBeInTheDocument();
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.getByRole('list', { name: 'Memories' })).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('button', { name: 'Memory actions: Boston' }), { key: 'ArrowDown' });

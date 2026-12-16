@@ -355,7 +355,7 @@ describe('LearnedInChat — the six states', () => {
     expect(screen.queryByRole('button', { name: LEARNED_SEE_ALL })).toBeNull();
   });
 
-  it('extracting: a pulse and a sentence, no progress bar', async () => {
+  it('extracting: a working sentence, no progress bar', async () => {
     renderExpanded(<Harness />);
     await waitFor(() => expect(events).toHaveBeenCalled());
     act(() => push({ kind: 'activity', state: 'extracting', statementIds: [] }));
@@ -469,7 +469,13 @@ describe('LearnedInChat — "N new"', () => {
   it('announces each batch once, politely', async () => {
     renderExpanded(<Harness />);
     await waitFor(() => expect(events).toHaveBeenCalled());
-    const region = document.querySelector('[data-learned-announcer]') as HTMLElement;
+    // The batch announcer: the screen-reader-only status region outside the block, taken before the batch.
+    const learned = screen.queryByRole('region', { name: LEARNED_TITLE });
+    const regions = screen
+      .getAllByRole('status')
+      .filter((el) => el.classList.contains('ax-sr-only') && !learned?.contains(el));
+    expect(regions).toHaveLength(1);
+    const region = regions[0]!;
     expect(region.getAttribute('role')).toBe('status');
     expect(region.getAttribute('aria-live')).toBe('polite');
     // Mounted before it has anything to say.
@@ -481,9 +487,11 @@ describe('LearnedInChat — "N new"', () => {
 
   it('keys each announcement by batch, so the same sentence twice is still said twice', () => {
     const { rerender } = render(<LearnedAnnouncer announcement={{ text: 'Learned 1.', seq: 1 }} />);
-    const first = screen.getByText('Learned 1.');
+    const region = screen.getByRole('status');
+    const first = region.firstChild;
     rerender(<LearnedAnnouncer announcement={{ text: 'Learned 1.', seq: 2 }} />);
-    expect(screen.getByText('Learned 1.')).not.toBe(first);
+    expect(region.firstChild).not.toBe(first);
+    expect(region).toHaveTextContent('Learned 1.');
   });
 });
 

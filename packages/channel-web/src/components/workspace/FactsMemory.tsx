@@ -1,8 +1,9 @@
 import { useContext, useEffect, useRef, useState, type RefCallback, type RefObject } from 'react';
-import { AsyncState, Card, DataTable, EmptyState, Form, formatTimestamp, IconButton, Inline, Menu, MenuGroup, MenuItem, Notice, Section, Stack, StatusBadge, Switch, Text, TextField, Timestamp, type DataTableColumn } from '@project-ax/ui';
+import { AsyncState, Card, CustomSection, DataTable, EmptyState, Form, formatTimestamp, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Stack, StatusBadge, Switch, Text, TextField, Timestamp, type DataTableColumn } from '@project-ax/ui';
 import { MoreHorizontal, Search } from 'lucide-react';
 import { MemoryFixesContext } from '@/lib/use-conversation-memory';
 import { useIsCompact } from '@/lib/use-compact';
+import { PinnedReceipt } from '@/composites/PinnedReceipt';
 import {
   workspaceApi,
   type AgentMemoryRead,
@@ -184,7 +185,7 @@ function FactsMemory({ agentId, agentName, memory, onCount }: MemorySurfaceProps
   }, { ...(shared ? { onFixUndone: shared.undoFix } : {}), heading: titleRef });
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-6">
+    <Stack gap="xl">
       {receipt.announcer}
       {extractionPaused && <ExtractionPausedNotice />}
       {visibility === 'team' && (
@@ -204,7 +205,11 @@ function FactsMemory({ agentId, agentName, memory, onCount }: MemorySurfaceProps
         rowRef={receipt.rowRef}
         {...(onCount ? { onCount } : {})}
       />
-      {receipt.element !== null && <div className="sticky bottom-0">{receipt.element}</div>}
+      {receipt.element !== null && (
+        <CustomSection reason="The memory Undo receipt stays in view at the bottom of the scrolling list, and no package part is sticky.">
+          <PinnedReceipt>{receipt.element}</PinnedReceipt>
+        </CustomSection>
+      )}
       <MemoryFixDialog
         target={fixTarget}
         agentId={agentId}
@@ -236,12 +241,12 @@ function FactsMemory({ agentId, agentName, memory, onCount }: MemorySurfaceProps
           bump();
         }}
       />
-    </div>
+    </Stack>
   );
 }
 
 function NotedDate({ when }: { when: string }) {
-  if (formatTimestamp(when) === null) return <span>Unknown date</span>;
+  if (formatTimestamp(when) === null) return 'Unknown date';
   return <Timestamp value={when} />;
 }
 
@@ -373,22 +378,24 @@ function MemoriesManager({ agentId, agentName, refresh, extractionPaused = false
             />
           )
         ) : compact ? (
-          <ul aria-label="Memories" className="flex flex-col gap-3">
-            {rows.map((row) => <li key={row.id}>
-              <Card>
-                <Stack gap="lg">
-                <Inline justify="between" align="start">
-                  <RowBadges row={row} />
-                  {isCurrent(row) && <MemoryActions row={row} onFix={onFix} onForget={onForget} />}
-                </Inline>
-                <Stack gap="xs">
-                  {statement(row)}
-                  <Text role="meta">Noted <NotedDate when={row.when} /></Text>
-                </Stack>
-              </Stack>
-              </Card>
-            </li>)}
-          </ul>
+          <List label="Memories">
+            {rows.map((row) => (
+              <ListRow
+                key={row.id}
+                title={`${memorySubjectText(row)} — ${memorySlotText(row)}: ${row.value}`}
+                {...(isCurrent(row)
+                  ? { titleRef: rowRef(row.id), trailing: <MemoryActions row={row} onFix={onFix} onForget={onForget} /> }
+                  : {})}
+                meta={<>Noted <NotedDate when={row.when} /></>}
+                below={
+                  <Stack gap="xs">
+                    <RowBadges row={row} />
+                    {!isCurrent(row) && state.status === 'ready' && <ClosureNote row={row} page={state.data} />}
+                  </Stack>
+                }
+              />
+            ))}
+          </List>
         ) : (
           <Card flush>
             <DataTable

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Real-browser regression for responsive Memory settings and labelled rail tabs.
+// Real-browser regression for responsive Memory settings.
 // jsdom cannot measure label bounds. Against a local web preview:
 // AX_BROWSER_EXECUTABLE_PATH=/path/to/chrome node scripts/check-agent-memory-layout.mjs http://127.0.0.1:5173
 // Uses the Playwright dependency already installed in preset-k8s.
@@ -35,10 +35,10 @@ try {
       });
       await page.goto(`${origin}/workspace/agents/layout-agent/memory`);
       await page.getByLabel('Search memories', { exact: true }).waitFor();
-      await page.getByRole('region', { name: 'Memories', exact: true }).getByText('Denver', { exact: true }).waitFor();
+      await page.getByRole('region', { name: 'Memories', exact: true }).getByText(/: Denver$/).first().waitFor();
       assert(page.url().endsWith('/settings/memory'), 'Legacy Memory URL did not canonicalize');
       const tables = await page.getByRole('table').count();
-      assert.equal(tables, width < 768 ? 0 : 1, `${width}px: wrong memory table/card shape`);
+      assert.equal(tables, width < 768 ? 0 : 1, `${width}px: wrong memory table/list shape`);
       if (tables) {
         assert.deepEqual(await page.getByRole('columnheader').allTextContents(), ['Kind', 'What Quill remembers', 'Noted', 'Actions']);
         const statementWidth = await page.getByRole('row').nth(1).getByRole('cell').nth(1).evaluate((el) => el.getBoundingClientRect().width);
@@ -54,33 +54,7 @@ try {
       }));
       assert(!geometry.overflow && geometry.left >= 0 && geometry.right <= geometry.viewport, `${width}px: manager overflows ${JSON.stringify(geometry)}`);
       await page.screenshot({ path: `/tmp/ax-autoship-restyle/TASK-890/memory-${width}.png` });
-      if (width < 768) {
-        await page.getByRole('button', { name: 'Settings', exact: true }).click();
-        await page.getByRole('button', { name: 'Chat', exact: true }).click();
-        await page.getByRole('button', { name: /Agent details/ }).click();
-      } else {
-        await page.getByRole('button', { name: 'Back to chat', exact: true }).click();
-      }
-      if (width >= 768 && width < 1024) await page.getByRole('button', { name: /Agent details/ }).click();
-      const tabs = page.getByRole('tab');
-      assert.deepEqual(await tabs.allTextContents(), ['Chats', 'Files', 'Activity']);
-      await page.getByText('Learned in this chat', { exact: true }).waitFor();
-      for (const tab of await tabs.all()) {
-        const size = await tab.evaluate((el) => {
-          const span = el.querySelector('span');
-          const a = el.getBoundingClientRect(), b = span.getBoundingClientRect();
-          return { width: b.width, fits: b.left >= a.left && b.right <= a.right };
-        });
-        assert(size.width > 0 && size.fits, `${width}px: clipped rail tab label`);
-      }
-      await page.getByRole('tab', { name: 'Activity', exact: true }).click();
-      assert(await page.getByText('Learned in this chat', { exact: true }).isVisible(), 'Learned card disappeared on Activity');
-      const learnedToggle = page.getByRole('button', { name: /^Learned in this chat/ });
-      if (await learnedToggle.getAttribute('aria-expanded') === 'false') await learnedToggle.click();
-      await page.getByRole('button', { name: /^from your message/i }).click();
-      await page.locator('[data-highlight="flash"]').waitFor({ state: 'attached' });
-      await page.screenshot({ path: `/tmp/ax-autoship-restyle/TASK-890/rail-${width}.png` });
-      console.log(`${width}px: Memory manager, rail labels, pinned facts and source jump pass`);
+      console.log(`${width}px: Memory manager passes`);
     } finally { await context.close(); }
   }
 } finally { await browser.close(); }

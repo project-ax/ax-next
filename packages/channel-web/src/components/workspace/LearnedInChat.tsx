@@ -15,7 +15,7 @@
  * `useConversationMemory`, owned by `AgentView` (see that hook for why).
  */
 import { Fragment, useCallback, useEffect, useRef, useState, type Ref } from 'react';
-import { Button, Disclosure, Inline, List, ListRow, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
+import { Announcer, Button, Disclosure, Inline, List, ListRow, Section, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
 import type { FactMemoryStatement } from '@/lib/workspace-api';
 import type { ConversationMemory, LearnedRow } from '@/lib/use-conversation-memory';
 import { previewSource, type TurnSource } from '@/lib/thread-jump';
@@ -194,8 +194,7 @@ export function LearnedInChat({
   if (memory.status === 'not-enabled' || (memory.rows.length === 0 && summary === null && !(open && receiptRowId !== null))) {
     if (!panel || memory.status === 'not-enabled') return null;
     return (
-      <section aria-labelledby="learned-in-chat-title" className="flex flex-col gap-2 px-2 py-2">
-        <h3 id="learned-in-chat-title" className="text-xs font-medium">{LEARNED_TITLE}</h3>
+      <Section title={LEARNED_TITLE}>
         <Text role="meta">{LEARNED_NOTHING_NEW}</Text>
         {onSeeAll && (
           <Inline gap="none" justify="end">
@@ -204,7 +203,7 @@ export function LearnedInChat({
             </Button>
           </Inline>
         )}
-      </section>
+      </Section>
     );
   }
 
@@ -227,7 +226,7 @@ export function LearnedInChat({
             {unseen > 0 && <StatusBadge tone="neutral">{learnedNewBadge(unseen)}</StatusBadge>}
           </>
         }
-        note={summary !== null ? <p role="status" className="text-xs text-muted-foreground">{summary}</p> : undefined}
+        note={<Text role="meta" live="polite">{summary ?? ''}</Text>}
       >
         <Stack gap="sm">
           <Text role="meta">{learnedHelper(agentName)}</Text>
@@ -386,14 +385,8 @@ function Body({
         </Stack>
       )}
       {extracting && (
-        <Inline gap="sm">
-          {/* No progress bar and no ETA — same rule as "Right now". */}
-          <span
-            aria-hidden="true"
-            className="size-1.5 shrink-0 rounded-full bg-primary motion-safe:animate-pulse"
-          />
-          <Text role="meta">{LEARNED_EXTRACTING}</Text>
-        </Inline>
+        // No progress bar and no ETA — same rule as "Right now".
+        <Text role="meta" working>{LEARNED_EXTRACTING}</Text>
       )}
       {failed && <Text role="meta">{LEARNED_SAVE_FAILED}</Text>}
       {rows.length === 0 && !paused && !extracting && !failed && (
@@ -573,8 +566,8 @@ function LearnedLine({
  * Mounted by `AgentView`, outside the rail, so it speaks while the mobile
  * rail sheet is shut. The region is mounted before it has anything to say (a
  * region inserted already holding its message is not reliably announced), and
- * the text node is keyed by batch so two batches with the same sentence are
- * still two announcements.
+ * the batch is its `sequence`, so two batches with the same sentence are still
+ * two announcements.
  */
 export function LearnedAnnouncer({
   announcement,
@@ -582,8 +575,6 @@ export function LearnedAnnouncer({
   announcement: { text: string; seq: number } | null;
 }) {
   return (
-    <span className="sr-only" role="status" aria-live="polite" data-learned-announcer="">
-      {announcement !== null && <span key={announcement.seq}>{announcement.text}</span>}
-    </span>
+    <Announcer sequence={announcement?.seq}>{announcement?.text ?? ''}</Announcer>
   );
 }

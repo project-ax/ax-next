@@ -287,8 +287,9 @@ describe('AgentView — the block below md', () => {
     const toggle = await memoryToggle(learnedToggleLabel(2));
     // The count is in the name; the eye gets a dot.
     expect(toggle.querySelector('[data-dot]')).not.toBeNull();
-    const region = document.querySelector('[data-learned-announcer]');
-    await waitFor(() => expect(region?.textContent).toBe(learnedAnnouncement(2)));
+    await waitFor(() =>
+      expect(screen.getByText(learnedAnnouncement(2), { selector: '.ax-sr-only[role="status"]' })).toBeTruthy(),
+    );
 
     // Opening the sheet is what counts as seeing it.
     fireEvent.click(toggle);
