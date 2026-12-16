@@ -111,7 +111,7 @@ describe('routine permissions', () => {
     await waitFor(() => expect(routineApi.revokeConsent).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
-  it('after Revoke is confirmed, focus lands on the Task permissions section', async () => {
+  it('after Revoke is confirmed, focus lands on the Task permissions heading', async () => {
     vi.mocked(routineApi.getConsent).mockResolvedValue({ enabled: true, revision: 'v1' });
     vi.mocked(routineApi.revokeConsent).mockResolvedValue({ enabled: false, revision: 'v2' });
     render(<RoutineConsentSection agentId="a" agentName="Caveman" />);
@@ -122,6 +122,8 @@ describe('routine permissions', () => {
     // The grant is gone on the next read, so the Revoke button leaves with it.
     vi.mocked(routineApi.getConsent).mockResolvedValue({ enabled: false, revision: 'v2' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }));
-    await waitFor(() => expect(screen.getByRole('region', { name: 'Task permissions' })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Task permissions' })).toHaveFocus());
+    // The region is still named by that heading.
+    expect(screen.getByRole('region', { name: 'Task permissions' })).toBeTruthy();
   });
 });

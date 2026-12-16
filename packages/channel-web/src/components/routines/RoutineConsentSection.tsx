@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AsyncState, ConfirmAction, Inline, Notice, Stack, Text } from '@project-ax/ui';
+import { AsyncState, ConfirmAction, Inline, Notice, Section, Stack, Text } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { ALWAYS_ALLOW_STILL_ASKS } from '@/components/workspace/decision-copy';
 import { routineApi, type RoutineConsent } from '@/lib/routines';
@@ -13,6 +13,7 @@ export function RoutineConsentSection({
 }) {
   const [consent, setConsent] = useState<RoutineConsent | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const readVersion = useRef(0);
   const reload = useRef<() => void>(() => {});
   useEffect(() => {
@@ -62,11 +63,11 @@ export function RoutineConsentSection({
         detail: { agentId },
       }),
     );
-    // The Revoke button leaves with the grant; park focus on this section.
-    focusAfterRemoval('[data-return-focus="routine-consent"]');
+    // The Revoke button leaves with the grant; park focus on this section's title.
+    focusAfterRemoval(() => titleRef.current);
   }
   return (
-    <section aria-label="Task permissions" tabIndex={-1} data-return-focus="routine-consent">
+    <Section title="Task permissions" titleRef={titleRef}>
       <Stack gap="sm">
         {consent === null && error === null && (
           <AsyncState status="loading" skeleton="lines" loadingLabel="Loading task permissions" />
@@ -103,6 +104,6 @@ export function RoutineConsentSection({
           </Notice>
         )}
       </Stack>
-    </section>
+    </Section>
   );
 }
