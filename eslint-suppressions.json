@@ -130,14 +130,6 @@
       "count": 3
     }
   },
-  "packages/channel-web/src/components/credentials/ConnectorAccessNotice.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
   "packages/channel-web/src/components/settings/AwaitingReviewSection.tsx": {
     "ax-ui/no-classname": {
       "count": 2
@@ -209,30 +201,6 @@
       "count": 2
     }
   },
-  "packages/channel-web/src/components/slack/BotTokenReplaceDialog.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 3
-    }
-  },
-  "packages/channel-web/src/components/slack/SlackConfigToken.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    }
-  },
-  "packages/channel-web/src/components/workspace/AddConnector.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 3
-    },
-    "ax-ui/no-classname": {
-      "count": 6
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 9
-    }
-  },
   "packages/channel-web/src/components/workspace/AgentActivity.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 6
@@ -260,17 +228,6 @@
       "count": 3
     }
   },
-  "packages/channel-web/src/components/workspace/AgentConnectors.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 2
-    },
-    "ax-ui/no-classname": {
-      "count": 5
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 5
-    }
-  },
   "packages/channel-web/src/components/workspace/AgentFiles.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 5
@@ -296,22 +253,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 3
-    }
-  },
-  "packages/channel-web/src/components/workspace/AgentSlackBot.tsx": {
-    "ax-ui/no-classname": {
-      "count": 3
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 5
-    }
-  },
-  "packages/channel-web/src/components/workspace/AgentSlackDms.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 1
     }
   },
   "packages/channel-web/src/components/workspace/AgentSwitcher.tsx": {
@@ -350,28 +291,6 @@
     },
     "ax-ui/no-raw-elements": {
       "count": 9
-    }
-  },
-  "packages/channel-web/src/components/workspace/ConnectorDetails.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 7
-    },
-    "ax-ui/no-classname": {
-      "count": 15
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 15
-    }
-  },
-  "packages/channel-web/src/components/workspace/ConnectorsTab.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 5
-    },
-    "ax-ui/no-classname": {
-      "count": 9
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 10
     }
   },
   "packages/channel-web/src/components/workspace/FactsMemory.tsx": {

@@ -1,9 +1,8 @@
 /**
  * A connector nobody has set up yet (TASK-795, slice 3).
  *
- * Pinned: a `needs-sign-in` row wears a NEUTRAL icon (not the red error one)
- * whose reason is its accessible name and a tooltip on hover AND keyboard
- * focus; the `⋯` menu leads with the row's fix — **Sign in** (OAuth; never
+ * Pinned: a `needs-sign-in` row wears a NEUTRAL mark (not the red error one)
+ * and its reason is the row's description, read with its title; the `⋯` menu leads with the row's fix — **Sign in** (OAuth; never
  * signed in, so not "again") or **Add key** (the agent's own key) — and
  * offers nothing for `ask-admin`; Sign in opens a dialog around the OAuth
  * widget on THIS agent, as a
@@ -27,6 +26,14 @@ function rowTitleBefore(icon: HTMLElement): string | null | undefined {
   const title = icon.closest('li')?.querySelector('button');
   if (title == null) return undefined;
   return title.compareDocumentPosition(icon) & Node.DOCUMENT_POSITION_FOLLOWING ? title.textContent : undefined;
+}
+
+/** The status mark in the row whose title button is `name`: a decorative svg carrying `data-tone`. */
+function rowMark(name: string): HTMLElement {
+  const title = screen.getByRole('button', { name });
+  const mark = title.closest('li')?.querySelector<HTMLElement>('[data-tone]');
+  if (mark == null) throw new Error(`no status mark in the ${name} row`);
+  return mark;
 }
 
 vi.mock('@/lib/workspace-api', async () => {
@@ -178,40 +185,29 @@ describe('the row icon', () => {
     ['Linear', 'Not signed in yet'],
     ['Brave', 'No key added yet'],
     ['Acme', 'Needs a key from a workspace admin'],
-  ])('%s wears a neutral icon named “%s”, right after its name', async (name, reason) => {
+  ])('%s wears a neutral mark, right after its name, and “%s” as its description', async (name, reason) => {
     renderTab();
-    const icon = await screen.findByRole('button', { name: reason });
-    expect(rowTitleBefore(icon)).toBe(name);
-    expect(icon.querySelector('svg.lucide-circle-alert')).not.toBeNull();
-    // Nothing is broken — it just isn't set up yet. Not the red error icon.
-    expect(icon.className).toContain('text-muted-foreground');
-    expect(icon.className).not.toContain('text-destructive');
-    expect(screen.getByText(reason)).toBeVisible();
+    expect(await screen.findByText(reason)).toBeVisible();
+    const mark = rowMark(name);
+    expect(rowTitleBefore(mark)).toBe(name);
+    // Nothing is broken — it just isn't set up yet. Not the red error mark.
+    expect(mark.getAttribute('data-tone')).toBe('neutral');
+    expect(screen.queryByRole('button', { name: reason })).toBeNull();
+    expect(screen.getByRole('button', { name })).toHaveAccessibleDescription(reason);
   });
 
-  it('keeps the red icon for a real error beside it', async () => {
+  it('keeps the red mark for a real error beside it', async () => {
     list([SIGN_IN, UNREACHABLE]);
     renderTab();
-    const icon = await screen.findByRole('button', { name: 'Can’t reach it' });
-    expect(icon.className).toContain('text-destructive');
-    const neutral = screen.getByRole('button', { name: 'Not signed in yet' });
-    expect(neutral.className).not.toContain('text-destructive');
+    await screen.findByText('Can’t reach it');
+    expect(rowMark(UNREACHABLE.name).getAttribute('data-tone')).toBe('danger');
+    expect(rowMark(SIGN_IN.name).getAttribute('data-tone')).toBe('neutral');
   });
 
-  it('shows the reason in a tooltip on keyboard focus', async () => {
+  it('the reason is the row title’s description', async () => {
     renderTab();
-    const icon = await screen.findByRole('button', { name: 'Not signed in yet' });
-    icon.focus();
-    expect((await screen.findByRole('tooltip')).textContent).toBe('Not signed in yet');
-  });
-
-  it('shows the reason in a tooltip on hover', async () => {
-    renderTab();
-    const icon = await screen.findByRole('button', { name: 'Needs a key from a workspace admin' });
-    fireEvent.pointerMove(icon, { pointerType: 'mouse' });
-    expect((await screen.findByRole('tooltip')).textContent).toBe(
-      'Needs a key from a workspace admin',
-    );
+    await screen.findByText('Not signed in yet');
+    expect(screen.getByRole('button', { name: 'Linear' })).toHaveAccessibleDescription('Not signed in yet');
   });
 });
 
@@ -228,11 +224,9 @@ describe('the row menu', () => {
     expect(await menuItems('Brave')).toEqual(['Add key', ...EDIT_REMOVE]);
   });
 
-  it('offers no setup for a row only an admin can set up — the icon says who can', async () => {
+  it('offers no setup for a row only an admin can set up — the row says who can', async () => {
     renderTab();
-    expect(
-      await screen.findByRole('button', { name: 'Needs a key from a workspace admin' }),
-    ).toBeTruthy();
+    expect(await screen.findByText('Needs a key from a workspace admin')).toBeVisible();
     expect(await menuItems('Acme')).toEqual(EDIT_REMOVE);
   });
 
@@ -306,8 +300,8 @@ describe('the details view', () => {
     renderTab();
     await openDetails('Linear');
     const word = await screen.findByText('Not signed in yet');
-    expect(word.closest('p')?.className).toContain('text-muted-foreground');
-    expect(word.closest('p')?.className).not.toContain('text-destructive');
+    expect(word.parentElement?.className).toContain('ax-text-fg-muted');
+    expect(word.parentElement?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('neutral');
     expect(screen.queryByText('Sign-in needed')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     const dialog = await screen.findByRole('dialog');

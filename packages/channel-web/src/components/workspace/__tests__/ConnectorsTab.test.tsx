@@ -9,7 +9,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { workspaceApi, WorkspaceApiError, type AgentDetail } from '@/lib/workspace-api';
 import { AgentSettings } from '../AgentSettings';
-import { rail } from './rail-fixture';
+import { rail, siteGrant } from './rail-fixture';
 
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/workspace-api');
@@ -148,6 +148,18 @@ describe('Connectors tab shell', () => {
     await waitFor(() => expect(screen.queryByText('We couldn’t read this just now.')).toBeNull());
   });
 
+  it('a revoke has a place to land: the "Granted by you" lines sit in a focusable box', async () => {
+    railMock.mockResolvedValue(
+      rail({ grants: { status: 'ok', rows: [siteGrant()], incomplete: false, shared: false } }),
+    );
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: /Granted by you/ }));
+    const revoke = await screen.findByRole('button', { name: /Revoke/ });
+    const landing = revoke.closest('[data-return-focus="grant-lines"]');
+    expect(landing).not.toBeNull();
+    expect(landing?.getAttribute('tabindex')).toBe('-1');
+  });
+
   it('says nothing about a failed read when the rail loaded', async () => {
     renderTab();
     await sw('Web search');
@@ -210,6 +222,8 @@ describe('Other abilities', () => {
     const read = await sw('Read web pages');
     // The built-in rule is Ask first; the switch can only turn it off.
     expectDescribedBy(read, 'Asks you before opening a new site');
+    // TASK-768, pinned at last: the sentence describes the switch but is not drawn.
+    expect(screen.getByText('Asks you before opening a new site')).not.toBeVisible();
     // The visible "· asks first" stays out of the name (the switch is named by its label alone).
     expect(read).toHaveAccessibleName('Read web pages');
     const hint = screen.getByText('· asks first');
@@ -237,7 +251,7 @@ describe('Other abilities', () => {
     expectNoDescription(read);
     expect(read).toHaveAccessibleName('Read web pages');
     expect(screen.queryByText(/asks first/)).toBeNull();
-    expect(document.getElementById('ability-readPages-description')).toBeNull();
+    expect(screen.queryByText(/Asks you before opening a new site/)).toBeNull();
   });
 
   it('brings "asks first" back when Read web pages is switched on', async () => {

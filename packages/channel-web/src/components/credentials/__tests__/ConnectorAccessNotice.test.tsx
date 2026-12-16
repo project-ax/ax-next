@@ -33,11 +33,9 @@ describe('ConnectorAccessNotice', () => {
     expect(icon?.getAttribute('aria-hidden')).toBe('true');
   });
 
-  it('forwards layout classes to its wrapper', () => {
-    render(<ConnectorAccessNotice kind="key" className="mt-3 max-w-[660px]" />);
-    const notice = screen.getByRole('status').parentElement as HTMLElement;
-    expect(notice.className).toMatch(/\bmt-3\b/);
-    expect(notice.className).toMatch(/max-w-\[660px\]/);
+  it('keeps its test id on the box around the Notice', () => {
+    render(<ConnectorAccessNotice kind="key" />);
+    expect(screen.getByTestId('connector-access-notice')).toContainElement(screen.getByRole('status'));
   });
 
   it('uses semantic tokens only (invariant #6): no raw colour anywhere in its source', () => {

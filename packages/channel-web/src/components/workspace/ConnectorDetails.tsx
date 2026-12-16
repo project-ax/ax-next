@@ -4,7 +4,7 @@
  * "‹ Connectors" back + `⋯`, the connector's name and whether it answered,
  * then "What <agent> may do · N tools": every tool with an Allow / Ask first /
  * Deny segmented control, grouped "Looks things up" / "Makes changes".
- * "Remove" stays pinned at the bottom while the list scrolls. There is no
+ * "Remove" sits at the end of the details, after a rule. There is no
  * "Edit connector" here: a connector's settings are a workspace admin's, in
  * Admin › Connectors. What a person may change is what this agent may do
  * with it — this view, which the row menu's "Edit" opens (a plain member's
@@ -27,30 +27,27 @@
  * fenced); the rail is too narrow to set it apart as "their words".
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import {
-  ChevronLeft,
-  CircleAlert,
-  CircleCheck,
-  KeyRound,
-  LogIn,
-  Trash2,
-} from 'lucide-react';
+import { ChevronLeft, KeyRound, LogIn, Trash2 } from 'lucide-react';
 import {
   AsyncState,
   Button,
   Card,
+  CustomSection,
+  Divider,
   formatTimestamp,
-  Heading,
   Inline,
   List,
   ListRow,
   Notice,
   Section,
   Stack,
+  StatusBadge,
   Text,
   Timestamp,
   ToggleGroup,
 } from '@project-ax/ui';
+import { GrantLinesLanding } from '@/composites/GrantLinesLanding';
+import { VerdictLegend } from '@/composites/VerdictLegend';
 import { TOOL_VERDICT_OPTIONS } from '@/components/settings/ConnectorToolPermissions';
 import {
   ceilingReason,
@@ -58,7 +55,6 @@ import {
   useConnectorTools,
   type ConnectorToolsState,
 } from '@/lib/agent-connector-tools';
-import { cn } from '@/lib/utils';
 import type { GrantRow } from '@/lib/workspace-api';
 import type {
   AgentConnectorHealth,
@@ -73,7 +69,7 @@ import { GrantLine, readFailureCopy } from './bits';
 
 /**
  * TASK-795 — the word for a `needs-sign-in` connector, by the setup it needs.
- * The list's neutral icon and this view's connection line say the same thing.
+ * The list row's neutral mark and this view's connection line say the same thing.
  */
 export const SETUP_REASON: Record<AgentConnectorSetup, string> = {
   'sign-in': 'Not signed in yet',
@@ -192,63 +188,55 @@ export function ConnectorDetails({
         </Button>
       </Inline>
       <Section title={row.name} action={menu}>
-      <Stack gap="none">
-      {row.health === 'needs-sign-in' ? (
-        <SetupLine setup={row.setup} onSetUp={onSetUp} />
-      ) : (
-        <>
-          <ConnectionLine data={data} health={row.health} />
-          <SignedInLine signedIn={row.signedIn} />
-        </>
-      )}
-      {unsupported && (
-        <div className="mt-4">
-          <ConnectorsUnsupported name={agentName} />
-        </div>
-      )}
-
-      <div className="mt-5 flex-1">
+        {row.health === 'needs-sign-in' ? (
+          <SetupLine setup={row.setup} onSetUp={onSetUp} />
+        ) : (
+          <Stack gap="xs">
+            <ConnectionLine data={data} health={row.health} />
+            <SignedInLine signedIn={row.signedIn} />
+          </Stack>
+        )}
+        {unsupported && <ConnectorsUnsupported name={agentName} />}
         <ToolPermissions agentName={agentName} row={row} state={state} />
         {(grants.length > 0 || grantsFailed) && (
-          <section aria-label="Access you approved" className="mt-6" tabIndex={-1} data-return-focus="grant-lines">
-            <Heading>Access you approved</Heading>
-            {grantsFailed && (
-              <AsyncState
-                status="error"
-                skeleton="lines"
-                loadingLabel="Reading the access you approved…"
-                error={{
-                  message: readFailureCopy('failed', `the access you approved for ${row.name}`),
-                  ...(onRetryGrants !== undefined ? { onRetry: onRetryGrants } : {}),
-                }}
-              />
-            )}
-            {grants.map((g, i) => (
-              <GrantLine
-                key={`${g.source}#${String(i)}`}
-                row={g}
-                busy={revoking.has(g.source)}
-                onRevoke={onRevoke}
-              />
-            ))}
-          </section>
+          <Section title="Access you approved">
+            <CustomSection reason="GrantLine (workspace/bits.tsx) hands focus back after a revoke by its data-return-focus mark, and no package part carries a data attribute.">
+              <GrantLinesLanding>
+                <Stack gap="xs">
+                  {grantsFailed && (
+                    <AsyncState
+                      status="error"
+                      skeleton="lines"
+                      loadingLabel="Reading the access you approved…"
+                      error={{
+                        message: readFailureCopy('failed', `the access you approved for ${row.name}`),
+                        ...(onRetryGrants !== undefined ? { onRetry: onRetryGrants } : {}),
+                      }}
+                    />
+                  )}
+                  {grants.map((g, i) => (
+                    <GrantLine
+                      key={`${g.source}#${String(i)}`}
+                      row={g}
+                      busy={revoking.has(g.source)}
+                      onRevoke={onRevoke}
+                    />
+                  ))}
+                </Stack>
+              </GrantLinesLanding>
+            </CustomSection>
+          </Section>
         )}
-      </div>
-
-      {/* The wider settings column keeps removal in the content flow. */}
-      {row.removable && (
-      <div
-        data-testid="connector-details-footer"
-        className="mt-6 flex items-center justify-end gap-2 border-t border-border py-4"
-      >
-        {(
-          <Button type="button" intent="quiet" size="sm" icon={Trash2} onClick={onRemove} disabled={busy}>
-            Remove
-          </Button>
+        {row.removable && (
+          <>
+            <Divider />
+            <Inline justify="end">
+              <Button intent="quiet" size="sm" icon={Trash2} tone="danger" onClick={onRemove} disabled={busy}>
+                Remove
+              </Button>
+            </Inline>
+          </>
         )}
-      </div>
-      )}
-      </Stack>
       </Section>
     </Stack>
   );
@@ -305,8 +293,7 @@ function ToolPermissions({
 }
 
 /**
- * "Connected". Only what we know: the row's stored health (the same word the
- * list's error icon uses), else the last time we asked the connector for its
+ * "Connected". Only what we know: the row's stored health, else the last time we asked the connector for its
  * tools. Who the agent signed in as is {@link SignedInLine}'s job — slice 4
  * retired the old guess "signed in as you", which an agent's own sign-in made
  * untrue. A workspace connector still says it uses the workspace's account.
@@ -340,22 +327,10 @@ function ConnectionLine({
           ? 'Can’t reach it'
           : 'We can’t check this one from here';
   const who = data.connector.access === 'workspace' ? 'uses your workspace’s account' : null;
-  const Icon = ok ? CircleCheck : CircleAlert;
   return (
-    <p
-      className={cn(
-        'mt-0.5 flex items-center gap-1 text-[12px]',
-        ok || (health === 'ok' && data.status === 'unknown')
-          ? 'text-muted-foreground'
-          : 'text-destructive',
-      )}
-    >
-      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-      <span>
-        {word}
-        {ok && who !== null && ` · ${who}`}
-      </span>
-    </p>
+    <StatusBadge tone={ok ? 'success' : health === 'ok' && data.status === 'unknown' ? 'neutral' : 'danger'} dot>
+      {`${word}${ok && who !== null ? ` · ${who}` : ''}`}
+    </StatusBadge>
   );
 }
 
@@ -363,17 +338,14 @@ function ConnectionLine({
  * Slice 4 — who the agent acts as. "Signed in as bob@x.com" when the provider
  * named the account; else "Signed in by you|Vinay|someone on 7 Oct"; nothing
  * for a sign-in from before slice 4 (no account, no date). The account is
- * UNTRUSTED provider text: a text node only, truncated, whole in `title`.
+ * UNTRUSTED provider text: a text node only; it wraps.
  */
 function SignedInLine({ signedIn }: { signedIn: AgentConnectorSignedIn | undefined }) {
   if (signedIn === undefined) return null;
-  // `title` is the whole sentence as plain text; the visible line isolates
-  // the provider's account (or the signer's name) in a `<bdi>`, so
-  // right-to-left text can't reorder the words around it.
-  let text: string | null = null;
+  // The line isolates the provider's account (or the signer's name) in a
+  // `<bdi>`, so right-to-left text can't reorder the words around it.
   let line: ReactNode = null;
   if (signedIn.account !== null) {
-    text = `Signed in as ${signedIn.account}`;
     line = (
       <>
         Signed in as <bdi>{signedIn.account}</bdi>
@@ -383,7 +355,6 @@ function SignedInLine({ signedIn }: { signedIn: AgentConnectorSignedIn | undefin
     const when = formatTimestamp(signedIn.at);
     const by = signedIn.byYou ? 'you' : (signedIn.byName ?? 'someone');
     if (when !== null) {
-      text = `Signed in by ${by} ${when}`;
       line = (
         <>
           Signed in by <bdi>{by}</bdi> <Timestamp value={signedIn.at} />
@@ -391,11 +362,11 @@ function SignedInLine({ signedIn }: { signedIn: AgentConnectorSignedIn | undefin
       );
     }
   }
-  if (text === null) return null;
+  if (line === null) return null;
   return (
-    <p className="mt-0.5 truncate text-[12px] text-muted-foreground" title={text}>
+    <Text role="meta" wrap="words">
       {line}
-    </p>
+    </Text>
   );
 }
 
@@ -416,17 +387,16 @@ function SetupLine({
   const action =
     setup === 'sign-in' ? 'Sign in' : setup === 'add-key' ? 'Add key' : null;
   return (
-    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-      <p className="flex items-center gap-1 text-[12px] text-muted-foreground">
-        <CircleAlert aria-hidden="true" className="size-3.5 shrink-0" />
-        <span>{setup !== undefined ? SETUP_REASON[setup] : SETUP_UNKNOWN_REASON}</span>
-      </p>
+    <Inline gap="sm" wrap>
+      <StatusBadge tone="neutral" dot>
+        {setup !== undefined ? SETUP_REASON[setup] : SETUP_UNKNOWN_REASON}
+      </StatusBadge>
       {action !== null && onSetUp !== undefined && (
         <Button type="button" intent="secondary" size="sm" icon={setup === 'sign-in' ? LogIn : KeyRound} onClick={onSetUp}>
           {action}
         </Button>
       )}
-    </div>
+    </Inline>
   );
 }
 
@@ -478,33 +448,14 @@ function ToolList({
   }
 
   return (
-    <>
-      <Inline gap="sm" align="baseline">
-        <Heading>What {agentName} may do</Heading>
-        <Text role="meta">{data.tools.length === 1 ? '1 tool' : `${String(data.tools.length)} tools`}</Text>
-      </Inline>
-      <ul
-        aria-label="What each choice means"
-        className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-muted-foreground"
-      >
-        {TOOL_VERDICT_OPTIONS.map(({ value, label, Icon }) => (
-          <li key={value} className="flex items-center gap-1">
-            <Icon aria-hidden="true" className="size-3.5" />
-            {label}
-          </li>
-        ))}
-      </ul>
-      {/* A Notice has no margin of its own: the line above takes the gap, a Stack spaces the notices. */}
-      <p
-        className={cn(
-          'mt-1 text-[11.5px] text-muted-foreground',
-          (missing !== null || notice !== null || unconfirmed) && 'mb-3',
-        )}
-      >
-        {ROUTINES_WAIT_NOTE}
-      </p>
-
-      <Stack gap="md">
+    <Section
+      title={`What ${agentName} may do`}
+      description={data.tools.length === 1 ? '1 tool' : `${String(data.tools.length)} tools`}
+    >
+      <CustomSection reason="No package part is a key to an icon-only control's icons: List draws rows, and this is one short wrapping line.">
+        <VerdictLegend label="What each choice means" items={TOOL_VERDICT_OPTIONS} />
+      </CustomSection>
+      <Text role="meta">{ROUTINES_WAIT_NOTE}</Text>
       {missing !== null && (
         <Notice
           tone={data.status === 'unreachable' ? 'danger' : 'info'}
@@ -516,38 +467,32 @@ function ToolList({
         </Notice>
       )}
       {data.status === 'ok' && data.possiblyIncomplete && (
-        <p className="mt-2 text-[11.5px] leading-relaxed text-muted-foreground">
+        <Text role="meta">
           Part of this connector can’t be listed from here, so some of its tools may be
           missing. Any it uses that aren’t listed ask you first unless your admin chose
           otherwise.
-        </p>
+        </Text>
       )}
-      {notice !== null && (
-        <Notice tone="danger">{notice}</Notice>
-      )}
+      {notice !== null && <Notice tone="danger">{notice}</Notice>}
       {unconfirmed && (
         <Notice tone="info">Saved. We couldn’t refresh this list just now, so reload to confirm.</Notice>
       )}
-      </Stack>
-
-        <ToolGroup
-          label="Looks things up"
-          tools={groups.looksUp}
-          pending={state.pending}
-          onChange={change}
-        />
-        <ToolGroup
-          label="Makes changes"
-          caption={
-            groups.makesChanges.some((t) => t.outward === true)
-              ? 'Others may see these'
-              : undefined
-          }
-          tools={groups.makesChanges}
-          pending={state.pending}
-          onChange={change}
-        />
-    </>
+      <ToolGroup
+        label="Looks things up"
+        tools={groups.looksUp}
+        pending={state.pending}
+        onChange={change}
+      />
+      <ToolGroup
+        label="Makes changes"
+        caption={
+          groups.makesChanges.some((t) => t.outward === true) ? 'Others may see these' : undefined
+        }
+        tools={groups.makesChanges}
+        pending={state.pending}
+        onChange={change}
+      />
+    </Section>
   );
 }
 
@@ -566,13 +511,7 @@ function ToolGroup({
 }) {
   if (tools.length === 0) return null;
   return (
-    <section aria-label={label} className="mt-4">
-      <div className="mb-1.5 flex items-baseline justify-between gap-2">
-        <h5 className="text-[12px] font-medium text-muted-foreground">{label}</h5>
-        {caption !== undefined && (
-          <Text role="caption" inline>{caption}</Text>
-        )}
-      </div>
+    <Section title={label} description={caption}>
       <Card flush>
         <List label={`Tools: ${label.toLowerCase()}`} density="compact">
           {tools.map((tool) => (
@@ -590,7 +529,7 @@ function ToolGroup({
           ))}
         </List>
       </Card>
-    </section>
+    </Section>
   );
 }
 

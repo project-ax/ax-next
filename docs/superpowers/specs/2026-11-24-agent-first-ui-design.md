@@ -191,7 +191,7 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 
 | Component | Notes |
 |---|---|
-| `Button` | `intent: primary \| secondary \| quiet`, `size: sm \| md`, `busy`. Drops today's `navigation`, `settings-nav`, `settings-row`, `send` variants (those were layout jobs). No `danger`. |
+| `Button` | `intent: primary \| secondary \| quiet`, `size: sm \| md`, `busy`. Drops today's `navigation`, `settings-nav`, `settings-row`, `send` variants (those were layout jobs). `tone="danger"` only on a quiet or secondary button that starts a removal (S8-4); the removal still asks through `ConfirmAction`, whose confirm is the one solid danger button. |
 | `IconButton` | `label` required; tooltip built in (merges `IconTooltip` and `Tip`). `description` is a hidden description (as `disabledReason`). |
 | `Text`, `Heading` | `role` from the text-role tokens. `Heading` level is derived from context (`PageHeader` = h1, `Section` = h2…), not chosen per call site. `visuallyHidden` keeps the words for screen readers only (a region's heading, what an icon means): same tag, level and `id`, and `ax-sr-only` as the only class. `spoken` says a sentence in place of a shown short form; `live` makes a visible status line (`'off'` silences it), which takes no room while empty; `landing` is a focus target. |
 | `TextField`, `TextArea`, `Select`, `Combobox`, `Checkbox`, `Switch`, `RadioGroup` | Field wrapper built in: label, description, error. Replaces bare `Label`+`Input`, hand-rolled `FieldHint`, ad hoc error text. |
@@ -224,7 +224,7 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 
 **Generic chat and media patterns** also live in the package: `Thread` (scroll + message layout), `Message`
 (bubble/turn anatomy), `Composer` (a growing field, attachments through `FilePicker`, Send/Stop), `Markdown` (the safe renderer: no raw HTML, a URL
-allowlist, images as alt text; callers hide links with a `hideLink` predicate), plus `Frame` (sandboxed iframe: an already-prepared `srcdoc` with
+allowlist, images as alt text; callers hide links with a `hideLink` predicate), `ExternalLink` (one inline link to another site, S8-4: absolute http(s) only, a new tab, Markdown's link look, the words as text), plus `Frame` (sandboxed iframe: an already-prepared `srcdoc` with
 auto-height, or an absolute content-origin `url`; it owns the sandbox, permissions and referrer policy and the message
 gate), `Chart` (deferred: no caller yet; chat visuals draw charts inside the sandboxed frame), `Image` (token-sized, for operator logos and
 art), `Progress`, `FilePicker` (not in the first list: three raw file inputs needed it), `CodeBlock` (untrusted code, file text and diffs as text nodes; a bounded block scrolls, never clips), `Disclosure` (a summary button that opens onto its content; nothing from the summary becomes an attribute), and `Popover` (a summary button that opens a small dialog of words, named by its trigger; nothing from the summary becomes an attribute). They are **not** built on assistant-ui — the team rejected it (2026-09-12, TASK-405); they
@@ -232,7 +232,7 @@ wrap channel-web's own frame parser and renderer. *(My call: these are generic, 
 charts or embedded frames should get them for free rather than each writing a composite.)*
 
 **AX-specific composites stay in channel-web**, in `packages/channel-web/src/composites/` — `TurnAnchor` (S7); `ActivitySteps`,
-`StillWorking` and `MemoryUsedScope`, the memory chip's focus box (S7b-2); `DecisionScope` (the decision parts' test handles) and `TaskProseBox` (S7b-3; `ApprovalCard`, `DecisionRow` and the decision blocks are package parts around those two); `ConsentRegion` (the region a resolved grant hands focus back to), `GrantScope`, `ThreadGrants` and `NoteBox` (S7b-4; `GrantRow` and the conversation footer are package parts around them). `ArtifactCard` is a
+`StillWorking` and `MemoryUsedScope`, the memory chip's focus box (S7b-2); `DecisionScope` (the decision parts' test handles) and `TaskProseBox` (S7b-3; `ApprovalCard`, `DecisionRow` and the decision blocks are package parts around those two); `ConsentRegion` (the region a resolved grant hands focus back to), `GrantScope`, `ThreadGrants` and `NoteBox` (S7b-4; `GrantRow` and the conversation footer are package parts around them), `VerdictLegend` (the tool-verdict key), `GrantLinesLanding` (where focus lands after a grant line is revoked) and `AccessNoticeScope` (the access disclosure's test handle) (S8-4). `ArtifactCard` is a
 `FileTile` wrapper and needs no composite. (The visual-frame wiring is not one: since S7-2
 VisualFrame renders the package `Frame` on a `Card`.) Same folder, same rules
 as any app's composites (below), and the first candidates for promotion if something turns out to be generic.

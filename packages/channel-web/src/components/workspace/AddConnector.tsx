@@ -32,11 +32,26 @@
  * sign-in row says "Ask the agent’s owner to sign in" and a key row "Ask the
  * agent’s owner to add its key" instead of a button. A plain Add is unchanged.
  *
- * shadcn primitives + semantic tokens only (invariant #6).
+ * `@project-ax/ui` parts only (invariant #6).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, Search } from 'lucide-react';
-import { AsyncState, Button, Card, EmptyState, List, ListRow, Inline, Notice, Text, TextField } from '@project-ax/ui';
+import {
+  Announcer,
+  AsyncState,
+  Button,
+  Card,
+  EmptyState,
+  Heading,
+  Inline,
+  List,
+  ListRow,
+  Notice,
+  Section,
+  Stack,
+  Text,
+  TextField,
+} from '@project-ax/ui';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import {
   addActionFor,
@@ -292,94 +307,98 @@ export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
     [available, query],
   );
 
+  const emptyTitle =
+    available.length === 0
+      ? `${name} already has every connector you can add.`
+      : 'Nothing matches that search.';
+  const empty = load === 'ok' && shown.length === 0;
+
   return (
-    <>
+    <Stack gap="sm">
       <Inline>
         <Button type="button" intent="quiet" size="sm" icon={ChevronLeft} onClick={onBack}>
           Connectors
         </Button>
       </Inline>
-      <h3 className="text-[15px] font-semibold">Add a connector</h3>
-      <p className="mt-1 text-[12.5px] leading-relaxed text-muted-foreground">
-        Pick one your workspace offers. If it needs a sign-in or a key, we add it to {name}{' '}
-        once that’s done.
-      </p>
-      <TextField
-        type="search"
-        icon={Search}
-        label="Search connectors"
-        hideLabel
-        placeholder="Search connectors"
-        value={query}
-        onChange={setQuery}
-      />
-      <h4 className="mb-2.5 mt-5 flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
-        Available
-        {load === 'ok' && <span className="tabular-nums">{shown.length}</span>}
-      </h4>
-      {load === 'loading' && (
-        <AsyncState status="loading" skeleton="rows" loadingLabel="Loading connectors to add" />
-      )}
-      {load === 'failed' && (
-        <AsyncState
-          status="error"
-          skeleton="rows"
-          loadingLabel="Loading connectors to add"
-          error={{
-            message: 'We couldn’t load what your workspace offers just now.',
-            onRetry: () => setAttempt((n) => n + 1),
-          }}
+      <Section
+        title="Add a connector"
+        description={`Pick one your workspace offers. If it needs a sign-in or a key, we add it to ${name} once that’s done.`}
+      >
+        <TextField
+          type="search"
+          icon={Search}
+          label="Search connectors"
+          hideLabel
+          placeholder="Search connectors"
+          value={query}
+          onChange={setQuery}
         />
-      )}
-      {/* One live region that stays mounted, so an empty result is announced as the search narrows. */}
-      <div role="status">
-        {load === 'ok' && shown.length === 0 && (
-          <EmptyState
-            title={
-              available.length === 0
-                ? `${name} already has every connector you can add.`
-                : 'Nothing matches that search.'
-            }
+        <Heading>
+          Available
+          {load === 'ok' && (
+            <>
+              {' '}
+              <Text role="meta" inline>
+                {String(shown.length)}
+              </Text>
+            </>
+          )}
+        </Heading>
+        {load === 'loading' && (
+          <AsyncState status="loading" skeleton="rows" loadingLabel="Loading connectors to add" />
+        )}
+        {load === 'failed' && (
+          <AsyncState
+            status="error"
+            skeleton="rows"
+            loadingLabel="Loading connectors to add"
+            error={{
+              message: 'We couldn’t load what your workspace offers just now.',
+              onRetry: () => setAttempt((n) => n + 1),
+            }}
           />
         )}
-      </div>
-      {/* Every available row stays MOUNTED and a search only hides it: a row
-          owns its in-flight sign-in, and unmounting it would quietly cancel
-          one the person is still finishing in the popup. */}
-      {load === 'ok' && available.length > 0 && (
-        <div hidden={shown.length === 0}>
+        {/* One live region that stays mounted, so an empty result is announced as the search narrows. */}
+        <Announcer>{empty ? emptyTitle : ''}</Announcer>
+        {/* Every available row stays MOUNTED and a search only hides it: a row
+            owns its in-flight sign-in, and unmounting it would quietly cancel
+            one the person is still finishing in the popup. */}
+        {load === 'ok' && (
           <Card flush>
-            <List label={`Connectors ${name} can add`}>
-            {available.map((c) => (
-              <AvailableRow
-                key={c.id}
-                hidden={!matchesQuery(c, query)}
-                connector={c}
-                agentId={agentId}
-                agentName={name}
-                action={actions[c.id] ?? 'checking'}
-                attaching={attaching.has(c.id)}
-                problem={problems[c.id] ?? null}
-                teamAgent={teamAgent}
-                canSetCredential={!teamAgent || sharedCredentials}
-                // The callback already added it: re-read, never attach here.
-                onSignedIn={onAttached}
-                onSignInSettled={() => void recheckAdded(c.id)}
-                onAddKey={() => {
-                  const full = details[c.id];
-                  if (full === undefined) return;
-                  setProblem(c.id, null);
-                  setKeying(full);
-                }}
-                onAdd={() => void attach(c)}
-              />
-            ))}
-            </List>
+            {available.length > 0 && (
+              <List label={`Connectors ${name} can add`}>
+                {available.map((c) => (
+                  <AvailableRow
+                    key={c.id}
+                    hidden={!matchesQuery(c, query)}
+                    connector={c}
+                    agentId={agentId}
+                    agentName={name}
+                    action={actions[c.id] ?? 'checking'}
+                    attaching={attaching.has(c.id)}
+                    problem={problems[c.id] ?? null}
+                    teamAgent={teamAgent}
+                    canSetCredential={!teamAgent || sharedCredentials}
+                    // The callback already added it: re-read, never attach here.
+                    onSignedIn={onAttached}
+                    onSignInSettled={() => void recheckAdded(c.id)}
+                    onAddKey={() => {
+                      const full = details[c.id];
+                      if (full === undefined) return;
+                      setProblem(c.id, null);
+                      setKeying(full);
+                    }}
+                    onAdd={() => void attach(c)}
+                  />
+                ))}
+              </List>
+            )}
+            {shown.length === 0 && <EmptyState title={emptyTitle} />}
           </Card>
-        </div>
-      )}
-      <ConnectorAccessNotice kind="attach" className="mt-4" />
-      <Text role="caption">Don’t see the one you need? Ask a workspace admin to set it up.</Text>
+        )}
+        <ConnectorAccessNotice kind="attach" />
+        <Text role="caption">Don’t see the one you need? Ask a workspace admin to set it up.</Text>
+      </Section>
       {keying !== null && (
         <AddKeyDialog
           connector={keying}
@@ -392,7 +411,7 @@ export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
           onSave={(keys) => attachWithKeys(keying, keys)}
         />
       )}
-    </>
+    </Stack>
   );
 }
 
@@ -504,44 +523,28 @@ function AvailableRow({
   return (
     <ListRow
       title={connector.name}
-      {...(pending
-        ? {
-            meta: (
-              <span role="status">Waiting for sign-in</span>
-            ),
-          }
-        : {})}
+      {...(pending ? { meta: 'Waiting for sign-in' } : {})}
       trailing={control}
       below={
-        <>
+        <Stack gap="sm">
+          <Announcer>{pending ? `Waiting for sign-in to ${connector.name}` : ''}</Announcer>
           {consenting && !pending && (
-            <div className="flex flex-col gap-2 px-3 pb-3">
-              <Notice tone="info">
-                {`Signing in here lets ${agentName} use your ${connector.name} account for everyone who uses this agent. Only people already on it are affected.`}
-              </Notice>
-              <Inline gap="sm" justify="end">
-                <Button intent="quiet" size="sm" onClick={() => setConsenting(false)}>
-                  Cancel
-                </Button>
-                <Button
-                  intent="primary"
-                  size="sm"
-                  onClick={() => {
-                    setConsenting(false);
-                    void signIn.start();
-                  }}
-                >
-                  Continue
-                </Button>
-              </Inline>
-            </div>
+            <Notice
+              tone="info"
+              action={{
+                label: 'Continue',
+                onClick: () => {
+                  setConsenting(false);
+                  void signIn.start();
+                },
+              }}
+              onDismiss={() => setConsenting(false)}
+            >
+              {`Signing in here lets ${agentName} use your ${connector.name} account for everyone who uses this agent. Only people already on it are affected.`}
+            </Notice>
           )}
-          {message !== null && (
-            <div className="mx-3 mb-3">
-              <Notice tone="danger">{message}</Notice>
-            </div>
-          )}
-        </>
+          {message !== null && <Notice tone="danger">{message}</Notice>}
+        </Stack>
       }
     />
   );

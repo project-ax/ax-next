@@ -3,6 +3,7 @@ import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm';
 import { cx } from '../internal/cx.js';
 import { HeadingLevelContext } from '../internal/heading-level.js';
+import { FOCUS, TEXT_LINK } from '../internal/link.js';
 import { safeUrl } from '../internal/markdown-url.js';
 import { remarkHideLinks } from '../internal/remark-hide-links.js';
 import { useTabStopWhileScrolling } from '../internal/scroll-stop.js';
@@ -47,8 +48,6 @@ const H3_PLUS = 'ax-text-body-strong';
 const HEADING_SPACE = 'ax-m-none ax-mt-lg ax-mb-sm first:ax-mt-none last:ax-mb-none';
 const TAGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
 
-const FOCUS = 'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
-const LINK = `ax-text-fg-link ax-underline ax-underline-offset-2 ${FOCUS}`;
 const ALT_TEXT = 'ax-italic ax-text-fg-muted';
 const LIST = 'ax-ps-xl ax-list-outside';
 const ITEM = 'ax-mb-xs last:ax-mb-none';
@@ -111,13 +110,13 @@ function Anchor({ node: _node, className: _className, href, children, ...rest }:
   const safe = href === undefined ? undefined : safeUrl(href);
   if (safe !== undefined && FOOTNOTE_LINK.test(safe)) {
     return (
-      <a {...rest} href={safe} className={LINK}>
+      <a {...rest} href={safe} className={TEXT_LINK}>
         {children}
       </a>
     );
   }
   return (
-    <a {...rest} href={safe} target="_blank" rel="noopener noreferrer" className={LINK}>
+    <a {...rest} href={safe} target="_blank" rel="noopener noreferrer" className={TEXT_LINK}>
       {children}
     </a>
   );

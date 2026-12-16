@@ -3,24 +3,16 @@
  * surface shows (TASK-1167): the link to Slack's app settings, where the token
  * is generated, and the write-only field the token is pasted into. Admin ›
  * Slack and an agent's Slack card both use them, so the two
- * can't drift on how a token is asked for.
+ * can't drift on how a token is asked for. The URL is shared too (`SLACK_APPS_URL`),
+ * for the Markdown steps that name the same page.
  */
 import type { RefObject } from 'react';
-import { TextField } from '@project-ax/ui';
+import { ExternalLink, TextField } from '@project-ax/ui';
 
-const SLACK_APPS_URL = 'https://api.slack.com/apps';
+export const SLACK_APPS_URL = 'https://api.slack.com/apps';
 
 export function SlackAppsLink() {
-  return (
-    <a
-      href={SLACK_APPS_URL}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="font-medium text-primary underline underline-offset-4"
-    >
-      Slack&apos;s app settings
-    </a>
-  );
+  return <ExternalLink href={SLACK_APPS_URL}>Slack&apos;s app settings</ExternalLink>;
 }
 
 /**

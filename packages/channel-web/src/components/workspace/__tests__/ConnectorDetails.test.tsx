@@ -147,8 +147,10 @@ describe('opening and closing', () => {
     // and never the old guess "signed in as you".
     expect(await screen.findByText('Connected')).toBeTruthy();
     expect(screen.queryByText(/signed in/i)).toBeNull();
-    const heading = screen.getByRole('heading', { level: 4, name: 'What Quill may do' });
-    expect(heading.nextElementSibling?.textContent).toBe('3 tools');
+    expect(screen.getByRole('heading', { level: 4, name: 'What Quill may do' })).toBeTruthy();
+    expect(
+      within(screen.getByRole('region', { name: 'What Quill may do' })).getByText('3 tools'),
+    ).toBeTruthy();
     // The subview IS the tab: Other abilities is not drawn under it.
     expect(screen.queryByText('What Quill can do')).toBeNull();
     expect(toolsMock).toHaveBeenCalledWith('a-quill', 'linear', false);
@@ -176,7 +178,7 @@ describe('opening and closing', () => {
     expect(screen.queryByText(/signed in as you/)).toBeNull();
   });
 
-  it('draws the legend, the routines note, and the pinned footer’s Remove', async () => {
+  it('draws the legend, the routines note, and the footer’s Remove', async () => {
     renderTab();
     await openDetails();
     const legend = await screen.findByRole('list', { name: 'What each choice means' });
@@ -191,8 +193,9 @@ describe('opening and closing', () => {
     expect(ROWS[0]).toMatchObject({ editable: true, removable: true });
     renderTab();
     await openDetails();
-    const footer = await screen.findByTestId('connector-details-footer');
-    expect(within(footer).getAllByRole('button').map((b) => b.textContent)).toEqual(['Remove']);
+    const region = await screen.findByRole('region', { name: 'Linear' });
+    await within(region).findByText('Search issues');
+    expect(within(region).getAllByRole('button').at(-1)?.textContent).toBe('Remove');
     expect(screen.queryByRole('button', { name: 'Edit connector' })).toBeNull();
   });
 
@@ -236,7 +239,7 @@ describe('a member on a team agent (TASK-798)', () => {
     await screen.findByText('Search issues');
     expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Edit connector' })).toBeNull();
-    expect(screen.queryByTestId('connector-details-footer')).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'Linear' })).queryByRole('separator')).toBeNull();
   });
 
   it('has no details menu at all — nothing in it is theirs', async () => {
@@ -722,6 +725,49 @@ describe('who the agent signed in as (slice 4)', () => {
     expect(screen.queryByText(/Signed in/)).toBeNull();
   });
 
+  it('a revoke has a place to land', async () => {
+    toolsMock.mockResolvedValue(read());
+    vi.mocked(workspaceApi.rail).mockResolvedValue(
+      rail({ grants: { status: 'ok', rows: [LINEAR_GRANT], incomplete: false, shared: false } }),
+    );
+    renderTab();
+    await openDetails();
+    const region = await screen.findByRole('region', { name: 'Access you approved' });
+    expect(screen.getByRole('heading', { level: 4, name: 'Access you approved' })).toBeTruthy();
+    const landing = region.querySelector('[data-return-focus="grant-lines"]');
+    expect(landing?.getAttribute('tabindex')).toBe('-1');
+    expect(within(landing as HTMLElement).getByRole('button', { name: /Revoke/ })).toBeTruthy();
+  });
+
+  it("the status badge's tone follows the health word", async () => {
+    toolsMock.mockResolvedValue(read());
+    renderTab();
+    await openDetails();
+    const word = await screen.findByText('Connected');
+    expect(word.parentElement?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('success');
+  });
+
+  it('a needs-reconnect row’s badge is the danger tone', async () => {
+    vi.mocked(workspaceApi.connectors).mockResolvedValue({
+      shared: false, connectorsSupported: true, manageable: true, sharedCredentials: false,
+      connectors: [{ ...ROWS[0]!, health: 'needs-reconnect' }],
+    });
+    renderTab();
+    await openDetails();
+    const word = await screen.findByText('Sign-in expired');
+    expect(word.parentElement?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('danger');
+  });
+
+  it('a hostile account is never copied into an attribute', async () => {
+    const evil = 'x" onmouseover="alert(1)';
+    withSignIn({ account: evil, byName: null, byYou: true, at: AT });
+    renderTab();
+    await openDetails();
+    const line = await findLine(`Signed in as ${evil}`);
+    expect(line.getAttribute('title')).toBeNull();
+    expect(line.querySelector('[title]')).toBeNull();
+  });
+
   it('renders a hostile account as literal text', async () => {
     const evil = '<img src=x onerror=alert(1)>\u202Egro.live';
     withSignIn({ account: evil, byName: null, byYou: true, at: AT });
@@ -815,14 +861,18 @@ describe('access you approved', () => {
 });
 
 describe('settings details footer', () => {
-  it('keeps removal in the content flow without rail offsets', async () => {
+  it('Remove sits at the end of the details', async () => {
     toolsMock.mockResolvedValue(read());
     renderTab();
     await openDetails();
-    const footer = await screen.findByTestId('connector-details-footer');
-    expect(footer.className.split(/\s+/)).not.toEqual(expect.arrayContaining(['sticky', '-bottom-5']));
-    expect(footer.className).not.toMatch(/-m[bxy]-|z-10/);
-    expect(within(footer).getByRole('button', { name: 'Remove' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Remove' })).toBeEnabled();
+  });
+
+  it('Remove wears the danger tone', async () => {
+    toolsMock.mockResolvedValue(read());
+    renderTab();
+    await openDetails();
+    expect(await screen.findByRole('button', { name: 'Remove' })).toHaveClass('ax-text-status-danger');
   });
 });
 

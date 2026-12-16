@@ -145,7 +145,7 @@ describe('what it shows', () => {
     expect(
       screen.getByText(/Pick one your workspace offers\. If it needs a sign-in or a key, we add it to Quill once that’s done\./),
     ).toBeTruthy();
-    expect(screen.getByRole('heading', { name: /^Available/ }).textContent).toBe('Available4');
+    expect(screen.getByRole('heading', { name: /^Available/ }).textContent).toBe('Available 4');
     expect(screen.queryByText('Linear')).toBeNull();
     // Name only: no subtitles like "Needs a sign-in".
     expect(screen.queryByText(/Needs a/)).toBeNull();
@@ -190,15 +190,31 @@ describe('what it shows', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search connectors' }), {
       target: { value: 'zen' },
     });
-    expect(screen.getByRole('heading', { name: /^Available/ }).textContent).toBe('Available1');
+    expect(screen.getByRole('heading', { name: /^Available/ }).textContent).toBe('Available 1');
     expect(screen.getByRole('button', { name: 'Add — Zendesk' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Add — Notion' })).toBeNull();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search connectors' }), {
       target: { value: 'nothing-like-this' },
     });
-    expect(screen.getByText('Nothing matches that search.')).toBeTruthy();
+    expect(screen.getByText('Nothing matches that search.', { selector: 'p' })).toBeVisible();
     // Announced from a live region that was already mounted.
-    expect(screen.getByText('Nothing matches that search.').closest('[role=status]')).not.toBeNull();
+    expect(screen.getByText('Nothing matches that search.', { selector: '[role="status"]' })).toBeTruthy();
+  });
+
+  // F4: an Announcer only speaks a CHANGE, so each live site must mount empty and then receive its words.
+  it('the empty-search line is spoken by a region that mounted empty', async () => {
+    renderAdd();
+    await ready();
+    const before = Array.from(document.querySelectorAll('[role="status"]'));
+    expect(before.every((el) => !/Nothing matches/.test(el.textContent ?? ''))).toBe(true);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search connectors' }), {
+      target: { value: 'nothing-like-this' },
+    });
+    const spoken = screen.getByText('Nothing matches that search.', { selector: '[role="status"]' });
+    expect(before).toContain(spoken);
+    expect(before.find((el) => el === spoken)?.textContent).toBe('Nothing matches that search.');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search connectors' }), { target: { value: '' } });
+    expect(spoken.textContent).toBe('');
   });
 
   it('says so when it cannot load the list, and Try again re-reads', async () => {
@@ -262,6 +278,18 @@ describe('OAuth: Add opens the sign-in, and the server adds it', () => {
     // The callback already attached it: re-read, never attach from here.
     await waitFor(() => expect(onAttached).toHaveBeenCalled());
     expect(attachMock).not.toHaveBeenCalled();
+  });
+
+  // F4: the row's live region mounts empty and receives its words when the sign-in starts.
+  it('says Waiting for sign-in to a screen reader, from a region that mounted empty', async () => {
+    renderAdd();
+    await ready();
+    const before = Array.from(within(row('Notion')).getAllByRole('status'));
+    expect(before.every((el) => el.textContent === '')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Add — Notion' }));
+    await waitFor(() => expect(window.open).toHaveBeenCalled());
+    const spoken = screen.getByText('Waiting for sign-in to Notion', { selector: '[role="status"]' });
+    expect(before).toContain(spoken);
   });
 
   it('Cancel closes the sign-in — and a success arriving later re-reads nothing', async () => {
@@ -459,6 +487,20 @@ describe('OAuth: Add opens the sign-in, and the server adds it', () => {
     await waitFor(() =>
       expect(beginOAuth).toHaveBeenCalledWith({ connectorId: 'notion', agentId: 'a-quill', mode: 'add' }),
     );
+  });
+
+  it("the team consent's Dismiss backs out: no sign-in, and Add is available again", async () => {
+    vi.mocked(workspaceApi.connectors).mockResolvedValue({ connectors: [], shared: true, connectorsSupported: true, manageable: true, sharedCredentials: true });
+    renderAdd();
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Add — Notion' }));
+    const sentence = /lets Quill use your Notion account for everyone who uses this agent/;
+    expect(await screen.findByText(sentence)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add — Notion' })).toBeDisabled();
+    fireEvent.click(within(row('Notion')).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText(sentence)).toBeNull();
+    expect(beginOAuth).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Add — Notion' })).toBeEnabled();
   });
 
   // TASK-813 — only the team's admins may put a sign-in or key ON a team

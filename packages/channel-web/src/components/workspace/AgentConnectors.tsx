@@ -1,7 +1,6 @@
 /** Agent connector management in Settings: list, details, sign-in, keys and removal. */
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import {
-  CircleAlert,
   KeyRound,
   LogIn,
   MoreHorizontal,
@@ -10,14 +9,13 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Button, Card, ConfirmAction, EmptyState, FormDialog, IconButton, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, Text, Tooltip } from '@project-ax/ui';
+import { AsyncState, Button, Card, ConfirmAction, EmptyState, FormDialog, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Stack, StatusMark, Text } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { ConnectorOAuthConnect } from '@/components/settings/ConnectorOAuthConnect';
 import { useAgentConnectors } from '@/lib/agent-connectors';
 import { useUser } from '@/lib/user-context';
 import type { GrantRow } from '@/lib/workspace-api';
-import { cn } from '@/lib/utils';
 import type {
   AgentConnectorHealth,
   AgentConnectorRow,
@@ -30,7 +28,7 @@ import {
   SETUP_UNKNOWN_REASON,
 } from './ConnectorDetails';
 
-/** Why a row wears the error icon — its accessible name and its tooltip. */
+/** Why a row wears the error mark — the words of its description. */
 const HEALTH_REASON: Record<
   Exclude<AgentConnectorHealth, 'ok' | 'not-loaded' | 'needs-sign-in'>,
   string
@@ -127,6 +125,8 @@ export function AgentConnectors({
 }: Props) {
   // The header's Add connector: where focus parks after a removal while the list still has rows.
   const addButton = useRef<HTMLButtonElement>(null);
+  // The empty state's Add connector: where focus parks after removing the last row.
+  const emptyAddButton = useRef<HTMLButtonElement>(null);
   const {
     connectors,
     status,
@@ -182,10 +182,7 @@ export function AgentConnectors({
     }
     onChanged?.();
     // The row's menu is gone with it; park focus on the tab's primary action.
-    focusAfterRemoval(
-      () => addButton.current,
-      '[data-return-focus-empty="agent-connectors"] button',
-    );
+    focusAfterRemoval(() => addButton.current, () => emptyAddButton.current);
   }
 
   const count = status === 'ok' && connectors !== null ? connectors.length : null;
@@ -281,7 +278,7 @@ export function AgentConnectors({
         />
       )}
       {status === 'ok' && connectorsSupported && connectors !== null && connectors.length === 0 && (
-        <NoConnectors name={name} onAdd={addable} manageable={manageable} />
+        <NoConnectors name={name} onAdd={addable} manageable={manageable} addRef={emptyAddButton} />
       )}
       {status === 'ok' && connectors !== null && connectors.length > 0 && (
         <Card flush>
@@ -300,11 +297,9 @@ export function AgentConnectors({
                   {...(onView !== undefined ? { onOpen: () => onView(row.id) } : {})}
                   trailing={
                     <>
+                      {/* The reason is the row's description, read with its title; the mark tells an error from "not set up yet" (TASK-795). */}
                       {row.health !== 'ok' && (
-                        <HealthIcon
-                          reason={healthReason(row, canSetAccount, isAdmin)}
-                          tone={row.health === 'needs-sign-in' ? 'neutral' : 'error'}
-                        />
+                        <StatusMark tone={row.health === 'needs-sign-in' ? 'neutral' : 'danger'} />
                       )}
                       {canSetAccount && needsSignIn(row) && (
                         <Button intent="secondary" size="sm" onClick={() => onSignInAgain(row)}>
@@ -325,13 +320,9 @@ export function AgentConnectors({
       )}
       {notice !== null && (
         notice.tone === 'error' ? (
-          <div className="mt-3">
-            <Notice tone="danger">{notice.text}</Notice>
-          </div>
+          <Notice tone="danger">{notice.text}</Notice>
         ) : (
-          <p className="mt-2 text-[11.5px] leading-relaxed text-muted-foreground">
-            {notice.text}
-          </p>
+          <Text role="meta">{notice.text}</Text>
         )
       )}
       <ConfirmAction
@@ -448,16 +439,16 @@ function ConnectorsHeader({
   addRef: Ref<HTMLButtonElement>;
 }) {
   return (
-    <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-      <p className="max-w-[65ch] flex-1 text-[13px] leading-relaxed text-muted-foreground">
+    <Inline justify="between" align="start" gap="md" wrap>
+      <Text role="meta">
         Tools {name} can work in for you. Open one to choose which actions it can take on its own.
-      </p>
+      </Text>
       {onAdd !== undefined && count !== null && count > 0 && (
         <Button ref={addRef} type="button" intent="primary" size="sm" icon={Plus} onClick={onAdd}>
           Add connector
         </Button>
       )}
-    </div>
+    </Inline>
   );
 }
 
@@ -465,26 +456,26 @@ function NoConnectors({
   name,
   onAdd,
   manageable,
+  addRef,
 }: {
   name: string;
   onAdd: (() => void) | undefined;
   /** TASK-798 — false: this person can't add one, so don't tell them to. */
   manageable: boolean;
+  /** The empty state's Add connector, so a removal can park focus on it. */
+  addRef: Ref<HTMLButtonElement>;
 }) {
   return (
-    // The wrapper lets focusAfterRemoval park on the Add button inside the empty state.
-    <div data-return-focus-empty="agent-connectors">
-      <EmptyState
-        icon={Plug}
-        title="No connectors yet"
-        description={
-          manageable
-            ? `Connect a tool like Linear or Gmail and ${name} can work in it for you.`
-            : `Ask the agent’s owner to connect a tool like Linear or Gmail, and ${name} can work in it for you.`
-        }
-        {...(onAdd !== undefined ? { action: { label: 'Add connector', onClick: onAdd } } : {})}
-      />
-    </div>
+    <EmptyState
+      icon={Plug}
+      title="No connectors yet"
+      description={
+        manageable
+          ? `Connect a tool like Linear or Gmail and ${name} can work in it for you.`
+          : `Ask the agent’s owner to connect a tool like Linear or Gmail, and ${name} can work in it for you.`
+      }
+      {...(onAdd !== undefined ? { action: { label: 'Add connector', onClick: onAdd, ref: addRef } } : {})}
+    />
   );
 }
 
@@ -498,33 +489,6 @@ function AccountLabel({ account }: { account: string }) {
     <Text role="caption" truncate>
       <bdi>{account}</bdi>
     </Text>
-  );
-}
-
-/**
- * The icon after a row's name when its health is not ok. A real `<button>` so
- * keyboard users reach it and the tooltip opens on focus as well as hover; its
- * accessible name IS the reason, so a screen reader hears it without the
- * tooltip. Clicking it does nothing on its own — the fix lives in the `⋯`
- * menu. Standard tooltip colours (product owner's call); only the icon is
- * coloured: red for an error, muted for `neutral` (TASK-795 — not set up yet,
- * which is nothing broken).
- */
-function HealthIcon({ reason, tone }: { reason: string; tone: 'error' | 'neutral' }) {
-  return (
-    // The button's name is the reason, so the open tooltip adds no second description.
-    <Tooltip label={reason} repeatsName>
-      <button
-        type="button"
-        aria-label={reason}
-        className={cn(
-          'inline-flex shrink-0 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          tone === 'error' ? 'text-destructive' : 'text-muted-foreground',
-        )}
-      >
-        <CircleAlert aria-hidden="true" className="size-3.5" />
-      </button>
-    </Tooltip>
   );
 }
 

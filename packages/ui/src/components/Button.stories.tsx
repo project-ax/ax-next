@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { Download, Plus } from 'lucide-react';
+import { Download, Plus, Trash2 } from 'lucide-react';
 import { Inline } from '../layout/Inline.js';
 import { Stack } from '../layout/Stack.js';
 import { Button, type ButtonIntent, type ButtonSize } from './Button.js';
@@ -87,6 +87,22 @@ export const Link: Story = {
       </Button>
       <Button intent="quiet" size="sm" href="#/routines">
         See routines
+      </Button>
+    </Inline>
+  ),
+};
+
+export const DangerTone: Story = {
+  render: () => (
+    <Inline gap="md">
+      <Button intent="quiet" size="sm" tone="danger" icon={Trash2}>
+        Remove
+      </Button>
+      <Button intent="secondary" size="sm" tone="danger" icon={Trash2}>
+        Remove
+      </Button>
+      <Button intent="quiet" tone="danger" icon={Trash2} disabled>
+        Remove
       </Button>
     </Inline>
   ),

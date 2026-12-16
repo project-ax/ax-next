@@ -73,18 +73,21 @@
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
+  Announcer,
   Button,
   Card,
   ConfirmAction,
   Form,
   formatTimestamp,
   Inline,
+  Markdown,
   Notice,
+  Section,
   Stack,
   Text,
   TextField,
 } from '@project-ax/ui';
-import { SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
+import { SLACK_APPS_URL, SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
 import { AgentSlackMenu } from './AgentSlackMenu';
 import { AgentSlackBotChannels } from './AgentSlackBotChannels';
 import { PictureDialog, ReconnectDialog, RenameDialog } from './AgentSlackBotChanges';
@@ -165,6 +168,15 @@ export interface AgentSlackBotProps {
   onChanged: () => void;
 }
 
+/**
+ * The install-it-myself steps, as Markdown. Our own words only: this must never take server, agent or user text
+ * (a bot name, a handle, an error), and any URL in it is one of our own constants.
+ */
+const SELF_TOKEN_STEPS = [
+  `1. Open [Slack's app settings](${SLACK_APPS_URL}). Under **Your App Configuration Tokens**, click **Generate Token** for your workspace.`,
+  '2. Paste the refresh token below. We keep it for every Slack app you set up here, so you only do this once.',
+].join('\n');
+
 /** Who adds the bot in Slack: an admin, asked for the person, or the person themselves (the install-it-myself path). */
 type Way = 'admin' | 'self';
 
@@ -185,27 +197,30 @@ function SlackCard({
   children?: ReactNode;
 }) {
   return (
-    <Card label={title}>
-      <Stack gap="lg">
-      <Inline justify="between" align="start">
-        <Stack gap="sm">
-          <h3><Text role="body-strong" inline>{title}</Text></h3>
-          {description !== undefined && <Text role="meta">{description}</Text>}
-        </Stack>
-        {menu}
-      </Inline>
-      {children !== undefined && <Stack gap="md">{children}</Stack>}
-    </Stack>
+    <Card>
+      <Section title={title} description={description} action={menu}>
+        {children}
+      </Section>
     </Card>
   );
 }
 
-/** A cancel on its way: a quiet status line. */
-function Cancelling() {
+/**
+ * A cancel on its way: a quiet status line. The Announcer is mounted with the
+ * card, empty, and gets its words when the cancel starts: a live region that
+ * mounts holding words isn't reliably announced.
+ */
+function Cancelling({ active }: { active: boolean }) {
+  const copy = AGENT_SLACK_CARD_COPY.cancelling;
   return (
-    <p role="status" className="text-sm text-muted-foreground">
-      {AGENT_SLACK_CARD_COPY.cancelling}
-    </p>
+    <>
+      {active && (
+        <Text role="meta" working>
+          {copy}
+        </Text>
+      )}
+      <Announcer>{active ? copy : ''}</Announcer>
+    </>
   );
 }
 
@@ -388,16 +403,7 @@ function RequestForm({
           {way === 'self' &&
             (showToken ? (
               <>
-                <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
-                  <li>
-                    Open <SlackAppsLink />. Under <strong>Your App Configuration Tokens</strong>, click{' '}
-                    <strong>Generate Token</strong> for your workspace.
-                  </li>
-                  <li>
-                    Paste the refresh token below. We keep it for every Slack app you set up here, so you only do
-                    this once.
-                  </li>
-                </ol>
+                <Markdown text={SELF_TOKEN_STEPS} />
                 <TokenField
                   id="slack-bot-refresh-token"
                   label="Refresh token"
@@ -494,7 +500,7 @@ function Requested({
       {error !== null && (
         <Notice tone="danger">{error}</Notice>
       )}
-      {busy && <Cancelling />}
+      <Cancelling active={busy} />
     </SlackCard>
   );
 }
@@ -567,7 +573,7 @@ function Pending({
       {error !== null && (
         <Notice tone="danger">{error}</Notice>
       )}
-      {busy === 'cancel' && <Cancelling />}
+      <Cancelling active={busy === 'cancel'} />
     </SlackCard>
   );
 }
@@ -664,7 +670,7 @@ function Live({
     setDialog(d);
   };
   // A reconnect unmounts the token row that held the Reconnect button the dialog would return focus to, so the notice takes it.
-  const savedNotice = useRef<HTMLElement>(null);
+  const savedNotice = useRef<HTMLDivElement>(null);
   const focusSavedNotice = () => savedNotice.current?.focus();
   const closeDialog = (next: boolean) => {
     if (!next) setDialog(null);
@@ -680,7 +686,9 @@ function Live({
         bot.handle !== null ? (
           <>
             {C.inviteLead}
-            <code className="font-mono">/invite @{bot.handle}</code>
+            <Text role="code" inline>
+              /invite @{bot.handle}
+            </Text>
           </>
         ) : (
           C.inviteNoHandle
@@ -715,11 +723,9 @@ function Live({
       })}
       {saved !== null && (
         // Where focus lands after a Reconnect: a visible ring for a keyboard user (the TASK-427 landing rule).
-        <section ref={savedNotice} tabIndex={-1}>
-          <Notice tone="success">
-            {saved === 'picture' ? AGENT_SLACK_BOT_CHANGE_COPY.pictureChanged : BOT_TOKEN_COPY.replaced(bot.botName)}
-          </Notice>
-        </section>
+        <Notice tone="success" tabIndex={-1} ref={savedNotice}>
+          {saved === 'picture' ? AGENT_SLACK_BOT_CHANGE_COPY.pictureChanged : BOT_TOKEN_COPY.replaced(bot.botName)}
+        </Notice>
       )}
       {channels.length > 0 && (
         <AgentSlackBotChannels invite={bot} channels={channels} />

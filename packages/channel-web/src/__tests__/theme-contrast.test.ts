@@ -890,13 +890,21 @@ describe('ACCENT_SOFT_PAIRS covers every soft tint the tree paints as text', () 
   /**
    * The positive control for the anchor above. With every family empty, the
    * anchor alone can't tell "nothing paints a soft tint" from "the scan read
-   * nothing". So prove the scan reads a known shipped file and `paints` finds a
-   * class that file is known to paint.
+   * nothing". So prove the scan walks the tree and reads real file CONTENTS.
+   *
+   * It leans on nothing a component migration removes: the proof file is
+   * `index.css` (the stylesheet Tailwind compiles from) and what is found in it
+   * is its `@tailwind` directive, not a utility class some file might drop. A
+   * scan that walked the wrong directory, or read empty files, finds neither.
    */
   it('the scan still sees the tree (positive control)', () => {
-    const known = join(SRC_ROOT, 'components/workspace/ConnectorDetails.tsx');
-    expect(sourceFiles()).toContain(known);
-    expect(paints(readFileSync(known, 'utf8'), 'text-muted-foreground')).toBe(true);
+    const files = sourceFiles();
+    expect(files.length).toBeGreaterThan(50);
+    const known = files.find((f) => f.endsWith('index.css'));
+    expect(known).toBeDefined();
+    expect(readFileSync(known as string, 'utf8')).toMatch(/@tailwind\s+base/);
+    // `paints` itself still finds a class in live code (a fixture, not a shipped file).
+    expect(paints('<i className="bg-primary-soft text-primary" />', 'bg-primary-soft')).toBe(true);
   });
 
   /**
