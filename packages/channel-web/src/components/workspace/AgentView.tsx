@@ -17,9 +17,9 @@
  * turn ends we re-read the detail so the server's durable thread replaces it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AsyncState, Button, Heading, Inline, Notice, Stack, Text, WorkspacePage, type WorkspaceAside } from '@project-ax/ui';
+import { Button, CustomSection, Heading, Inline, Notice, Stack, Text, WorkspacePage, type WorkspaceAside } from '@project-ax/ui';
 import { usePanelPreference } from '@/lib/use-panel-preference';
-import { useIsCompact } from '@/lib/use-compact';
+import { CompactSurfaceContext, useIsCompact } from '@/lib/use-compact';
 import {
   MemoryFixesContext,
   useConversationMemory,
@@ -33,10 +33,7 @@ import {
   focusFirstWhenReady,
   keyboardIsClaimed,
 } from '@/lib/focus-when-ready';
-import {
-  AGENT_LOADING_ATTR,
-  agentConversationTarget,
-} from '@/lib/new-agent-return-focus';
+import { agentConversationTarget } from '@/lib/new-agent-return-focus';
 import { HTTP_SESSION_ENDED, logRequestFailure } from '@/lib/http';
 import { StorageFullError } from '@/lib/storage-full';
 import {
@@ -84,8 +81,9 @@ import { SkippedConnectorsNotice, useSkippedConnectors } from './SkippedConnecto
 import { MemorySurface } from './FactsMemory';
 import { AgentInstructions } from './AgentInstructions';
 import { AgentSettings } from './AgentSettings';
-import { cn } from '@/lib/utils';
-import { AgentRailContent, isRailPanel, RAIL_PANEL_IDS, RAIL_PANELS, type RailPanel } from './AgentRail';
+import { AgentLoadingPane } from '@/composites/AgentLoadingPane';
+import { KeptMountedPage } from '@/composites/KeptMountedPage';
+import { isRailPanel, RAIL_PANEL_IDS, RAIL_PANELS, type RailPanel } from './AgentRail';
 import { AgentActivity } from './AgentActivity';
 import { ChatPanelToggles } from './ChatPanelToggles';
 import { LearnedAnnouncer, LearnedInChat } from './LearnedInChat';
@@ -1762,30 +1760,22 @@ export function AgentView({
       is what EVERY tab shows until the agent read lands — Activity, Files and
       Memory included — so a conversation-specific name was wrong on three of
       the four.
+
+      A blank pane, then a skeleton — not bubbles. An agent switch remounts
+      this view, so the pane is on screen for a few milliseconds on every
+      switch, and a placeholder that flashes past reads as a broken chat. The
+      composite's timer holds the skeleton back 300ms, so a fast read shows
+      nothing at all.
     */
     return (
-      <div
-        tabIndex={-1}
-        role="region"
-        aria-label="Loading agent"
-        {...{ [AGENT_LOADING_ATTR]: agentId }}
-        onFocus={() => {
-          loadingPaneHeldFocus.current = true;
-        }}
-        className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        {/*
-          A blank pane, then a skeleton — not bubbles. An agent switch remounts
-          this view, so the pane is on screen for a few milliseconds on every
-          switch, and a placeholder that flashes past reads as a broken chat.
-          The skeleton waits 300ms before fading in, so a fast read shows
-          nothing at all. The fade sits on the wrapper because `animate-in`
-          and the skeleton's own pulse both set `animation`.
-        */}
-        <div className="w-full max-w-sm animate-in fade-in-0 fill-mode-both delay-300 duration-200 motion-reduce:animate-none">
-          <AsyncState status="loading" skeleton="lines" loadingLabel="Loading agent" />
-        </div>
-      </div>
+      <CustomSection reason="The new-agent focus restore finds this pane by the agent's id (TASK-539), and no package part is a focusable region that carries a data attribute.">
+        <AgentLoadingPane
+          agentId={agentId}
+          onFocus={() => {
+            loadingPaneHeldFocus.current = true;
+          }}
+        />
+      </CustomSection>
     );
   }
 
@@ -2047,7 +2037,9 @@ export function AgentView({
       : {
           label: RAIL_PANELS[shownPanel].label,
           size: wide ? 'wide' : 'default',
-          content: <AgentRailContent panel={shownPanel} meta={panelMeta} bare={wide}>{panelBody}</AgentRailContent>,
+          // An open artifact draws its own title and close, as `bare` did.
+          ...(wide ? {} : { title: RAIL_PANELS[shownPanel].label, ...(panelMeta !== null ? { meta: panelMeta } : {}) }),
+          content: <CompactSurfaceContext.Provider value={true}>{panelBody}</CompactSurfaceContext.Provider>,
         };
   const panelAside: WorkspaceAside | undefined =
     panelColumn !== undefined && compactRail
@@ -2139,7 +2131,7 @@ export function AgentView({
           */
           <Notice tone={readNoticeTone(turnError.kind)} onDismiss={() => setTurnError(null)}>
             <Stack gap="sm" align="start">
-              <span>
+              <Text wrap="words">
                 {/*
                   WHICH SENTENCE, in order of how specific it is:
                   a refusal the server worded itself; then a failed
@@ -2154,7 +2146,7 @@ export function AgentView({
                     : sent?.hidden === true && turnError.kind === 'failed'
                       ? KICKOFF_FAILED_COPY
                       : TURN_COPY[turnError.kind])}
-              </span>
+              </Text>
               {/*
                 UNTRUSTED PLAIN TEXT, deliberately rendered as a text
                 node and never as markup — the contract in
@@ -2246,83 +2238,85 @@ export function AgentView({
       {settingsPage}
       {/*
         Keep the composer mounted: it owns draft files and pending uploads.
-        A bounded column: `min-w-0` so a long code line or a wide table in the
-        thread can't make it wider than main and push the header's toggles and
-        the composer's right edge off a phone screen.
+        `KeptMountedPage` is a bounded column, so a long code line or a wide
+        table in the thread can't make it wider than main and push the
+        header's toggles and the composer's right edge off a phone screen.
       */}
-      <div hidden={settingsPage !== null} className={cn('flex min-h-0 min-w-0 flex-1 flex-col', settingsPage !== null && 'hidden')}>
-        {/*
-          The panel is the page's aside: on desktop a column beside the whole
-          frame, below `lg` a sheet aside over it (named "<label> panel", no
-          landmark). An open artifact draws its own close control, so the
-          sheet's Close is left out then.
-        */}
-        <WorkspacePage
-          title={agent.name}
-          titleRef={chatTitleRef}
-          density="compact"
-          body="fill"
-          actions={panelToggles}
-          top={top}
-          aside={panelAside}
-        >
-          <Heading visuallyHidden>Conversation</Heading>
-          <AgentConversation
-            onOpenArtifact={(id) => { setOpenArtifactId(id); setArtifactOpens((n) => n + 1); setOpenPanel('artifacts'); }}
-            agent={agent}
-            thread={liveThread}
-            /*
-              TASK-1017 — chips recheck their files once per successful
-              DURABLE read (`threadReads`), and once per turn that failed
-              (`failedTurns`, TASK-1019), not as `liveThread`'s live
-              frames come and go while a turn streams.
-            */
-            fileRecheckKey={threadReads + failedTurns}
-            /*
-              Whose conversation the thread on screen belongs to, so a
-              person's own attachments can be downloaded from it
-              (TASK-424). Read from the SAME detail the thread came from,
-              because a file path scoped to one conversation
-              answers 404 under another, and handing the wrong id here
-              would turn a working thumbnail into a broken image.
-            */
-            conversationId={detail.conversationId ?? liveVisuals?.conversationId ?? null}
-            decisions={decisions}
-            readOnly={inSlack}
-            {...(inSlack ? { readOnlyNote: CONVERSATION_IN_SLACK, onNewChat: startNewChat } : {})}
-            {...(detail.memory?.factsVisibility === 'team'
-              ? { composerNote: memorySharedWith(agent.name) }
-              : {})}
-            busy={streaming || sending}
-            {...(streaming ? { onStop: () => void stop() } : {})}
-            stopping={stopping}
-            settling={rereading}
-            /* The failure strip above renders on exactly this (TASK-695). */
-            failureStripShown={turnError !== null}
-            onSend={(text, attachments) => void send(text, attachments)}
-            onApprove={onApprove}
-            onDismiss={onDismiss}
-            onUndo={onUndo}
-            {...(busyIds !== undefined ? { busyIds } : {})}
-            {...(notices !== undefined ? { notices } : {})}
-            approvalRead={approvalRead}
-            onRetryApprovals={retryApprovals}
-            grants={threadGrants}
-            onGrantResolved={onGrantResolved}
-            onGranted={onGranted}
-            /*
-              WHICH conversation that `thread` is (TASK-418). This panel
-              swaps it under a component that is mounted once and un-keyed,
-              so without this the scroller keeps the previous conversation's
-              pixel offset and a chat opens at an arbitrary point. An agent
-              switch remounts the panel anyway; the agent id in the key is
-              a second guard.
-            */
-            conversationKey={`${agent.id}:${detail.conversationId ?? ''}`}
-          />
-        </WorkspacePage>
-        <LearnedAnnouncer announcement={learned.announcement} />
-      </div>
+      <CustomSection reason="The conversation stays mounted, hidden, under the settings page so a half-typed message, an upload and a streaming reply survive, and no package part keeps a whole page mounted but hidden under another page.">
+        <KeptMountedPage hidden={settingsPage !== null}>
+          {/*
+            The panel is the page's aside: on desktop a column beside the whole
+            frame, below `lg` a sheet aside over it (named "<label> panel", no
+            landmark). An open artifact draws its own close control, so the
+            sheet's Close is left out then.
+          */}
+          <WorkspacePage
+            title={agent.name}
+            titleRef={chatTitleRef}
+            density="compact"
+            body="fill"
+            actions={panelToggles}
+            top={top}
+            aside={panelAside}
+          >
+            <Heading visuallyHidden>Conversation</Heading>
+            <AgentConversation
+              onOpenArtifact={(id) => { setOpenArtifactId(id); setArtifactOpens((n) => n + 1); setOpenPanel('artifacts'); }}
+              agent={agent}
+              thread={liveThread}
+              /*
+                TASK-1017 — chips recheck their files once per successful
+                DURABLE read (`threadReads`), and once per turn that failed
+                (`failedTurns`, TASK-1019), not as `liveThread`'s live
+                frames come and go while a turn streams.
+              */
+              fileRecheckKey={threadReads + failedTurns}
+              /*
+                Whose conversation the thread on screen belongs to, so a
+                person's own attachments can be downloaded from it
+                (TASK-424). Read from the SAME detail the thread came from,
+                because a file path scoped to one conversation
+                answers 404 under another, and handing the wrong id here
+                would turn a working thumbnail into a broken image.
+              */
+              conversationId={detail.conversationId ?? liveVisuals?.conversationId ?? null}
+              decisions={decisions}
+              readOnly={inSlack}
+              {...(inSlack ? { readOnlyNote: CONVERSATION_IN_SLACK, onNewChat: startNewChat } : {})}
+              {...(detail.memory?.factsVisibility === 'team'
+                ? { composerNote: memorySharedWith(agent.name) }
+                : {})}
+              busy={streaming || sending}
+              {...(streaming ? { onStop: () => void stop() } : {})}
+              stopping={stopping}
+              settling={rereading}
+              /* The failure strip above renders on exactly this (TASK-695). */
+              failureStripShown={turnError !== null}
+              onSend={(text, attachments) => void send(text, attachments)}
+              onApprove={onApprove}
+              onDismiss={onDismiss}
+              onUndo={onUndo}
+              {...(busyIds !== undefined ? { busyIds } : {})}
+              {...(notices !== undefined ? { notices } : {})}
+              approvalRead={approvalRead}
+              onRetryApprovals={retryApprovals}
+              grants={threadGrants}
+              onGrantResolved={onGrantResolved}
+              onGranted={onGranted}
+              /*
+                WHICH conversation that `thread` is (TASK-418). This panel
+                swaps it under a component that is mounted once and un-keyed,
+                so without this the scroller keeps the previous conversation's
+                pixel offset and a chat opens at an arbitrary point. An agent
+                switch remounts the panel anyway; the agent id in the key is
+                a second guard.
+              */
+              conversationKey={`${agent.id}:${detail.conversationId ?? ''}`}
+            />
+          </WorkspacePage>
+          <LearnedAnnouncer announcement={learned.announcement} />
+        </KeptMountedPage>
+      </CustomSection>
     </MemoryFixesContext.Provider>
   );
 }

@@ -28,7 +28,7 @@
  * the person needs and one we already have words for; and Undo is rendered as
  * the very next tabbable element, so it is exactly ONE Tab away. One Tab inside
  * ten seconds is operable. Ten blind Tabs is not. That is the whole argument,
- * and `RESOLUTION_FOCUS_RING` below is what makes the landing visible to
+ * and the package's landing ring (`Text landing`) is what makes the landing visible to
  * someone who can see the screen.
  *
  * WHEN THERE IS NO RECEIPT. A host grant turned down with "Not now" leaves
@@ -43,19 +43,6 @@
  * or two away rather than a blind crawl.
  */
 import { useCallback, useLayoutEffect, useRef } from 'react';
-
-/**
- * The focus ring for a node that is focusable only by script.
- *
- * The same ring tokens the shadcn `ui/button.tsx` used (deleted in S8-1; the
- * package `Button` now draws its own ring from `line-ring`), so a receipt that
- * takes focus is outlined like a focused control. `focus-visible` rather
- * than `focus`: a mouse user who clicked Approve should not be handed a ring
- * they did not ask for, and a keyboard user should.
- */
-export const RESOLUTION_FOCUS_RING =
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ' +
-  'focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 
 /**
  * Marks a node as the place focus returns to when a consent card inside it is

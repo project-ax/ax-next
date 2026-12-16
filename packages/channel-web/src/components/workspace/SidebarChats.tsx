@@ -11,6 +11,7 @@ import {
   NavItem,
   NavSection,
   Notice,
+  Text,
   TextField,
 } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
@@ -185,28 +186,26 @@ export function SidebarChats({
           error={{ message: 'We couldn’t load these chats just now.', onRetry: onChanged }}
         />
       )}
-      {chats !== null &&
-        (filtering && shown.length === 0 ? (
-          // In the list's place: an empty `fill` section would push this line to the bottom.
-          <p role="status" className="px-2 py-1.5 text-[12.5px] text-muted-foreground">
-            No chat titles match “{query.trim()}”.
-          </p>
-        ) : (
-          <NavSection label="Chats" density="compact" fill>
-            {shown.map((c) => (
-              <NavItem
-                key={c.id}
-                label={c.title}
-                current={openId === c.id}
-                trailing={menu(c.id, c.title)}
-                onSelect={() => {
-                  onOpen(c.id);
-                  onNavigate?.();
-                }}
-              />
-            ))}
-          </NavSection>
-        ))}
+      {/* In the list's place: an empty `fill` section would push this line to the bottom. Always mounted, so it is said when it fills. */}
+      <Text role="meta" live="polite">
+        {chats !== null && filtering && shown.length === 0 ? `No chat titles match “${query.trim()}”.` : ''}
+      </Text>
+      {chats !== null && !(filtering && shown.length === 0) && (
+        <NavSection label="Chats" density="compact" fill>
+          {shown.map((c) => (
+            <NavItem
+              key={c.id}
+              label={c.title}
+              current={openId === c.id}
+              trailing={menu(c.id, c.title)}
+              onSelect={() => {
+                onOpen(c.id);
+                onNavigate?.();
+              }}
+            />
+          ))}
+        </NavSection>
+      )}
 
       <FormDialog
         open={editing?.kind === 'rename'}

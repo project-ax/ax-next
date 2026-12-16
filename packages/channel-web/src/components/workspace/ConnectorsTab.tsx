@@ -1,15 +1,14 @@
 /** The agent settings Connectors section, including its built-in ability controls. */
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import {
   Globe,
   Link as LinkIcon,
   Terminal,
 } from 'lucide-react';
-import { AsyncState, Card, ConfirmAction, CustomSection, Disclosure, Divider, Fieldset, FormDialog, Inline, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
+import { AsyncState, Card, ConfirmAction, Disclosure, Divider, Fieldset, FormDialog, Inline, List, ListRow, Notice, Section, Stack, Switch, Text } from '@project-ax/ui';
 import { useAgentAbilities } from '@/lib/agent-abilities';
 import type { AgentRailData, GrantRow } from '@/lib/workspace-api';
 import type { AgentAbility } from '@/lib/workspace-types';
-import { GrantLinesLanding } from '@/composites/GrantLinesLanding';
 import { AddConnector } from './AddConnector';
 import { AgentConnectors } from './AgentConnectors';
 import { GrantLine, PermissionLine, readFailureCopy } from './bits';
@@ -99,6 +98,7 @@ export function ConnectorsTab({
   const [viewing, setViewing] = useState<string | null>(null);
   const [listed, setListed] = useState<ReadonlySet<string> | null>(null);
   const onListed = useCallback((ids: ReadonlySet<string> | null) => setListed(ids), []);
+  const grantsToggle = useRef<HTMLButtonElement>(null);
   // Another agent's rail never opens on this one's connector.
   useEffect(() => setViewing(null), [agentId]);
   if (addingFor === agentId) {
@@ -189,6 +189,7 @@ export function ConnectorsTab({
       */}
       <Disclosure
         heading
+        summaryRef={grantsToggle}
         summary={
           <>
             {rail?.grants.shared === true ? 'Granted by you and your team' : 'Granted by you'}
@@ -205,6 +206,7 @@ export function ConnectorsTab({
           notice={notice}
           onRevoke={onRevoke}
           onRetry={onConnectorsChanged}
+          fallback={grantsToggle}
         />
       </Disclosure>
     </>
@@ -402,6 +404,7 @@ function Grants({
   notice,
   onRevoke,
   onRetry,
+  fallback,
 }: {
   rail: AgentRailData | null;
   name: string;
@@ -413,7 +416,12 @@ function Grants({
   onRevoke: (row: GrantRow) => void | Promise<void>;
   /** Re-reads the rail: offered as Try again when the grants read failed. */
   onRetry?: (() => void) | undefined;
+  /** Where a revoke lands when there is no outcome sentence to read: the "Granted by you" toggle. */
+  fallback: RefObject<HTMLElement | null>;
 }) {
+  // A revoke takes its line away, so focus lands on what happened ("Revoked. …"), else on the toggle above.
+  const noticeLine = useRef<HTMLElement>(null);
+  const landOn = () => noticeLine.current ?? fallback.current;
   if (rail === null) {
     if (loading) return <Text role="meta">Reading what you&apos;ve granted…</Text>;
     // The raw detail is logged by `workspace-rail.ts` (TASK-288), never put in the sentence.
@@ -454,46 +462,47 @@ function Grants({
     (r) => r.ref.grant === 'site' && !r.revocable,
   );
   return (
-    <CustomSection reason="GrantLine (workspace/bits.tsx) hands focus back after a revoke by its data-return-focus mark, and no package part carries a data attribute.">
-      <GrantLinesLanding>
-        <Stack gap="xs">
-          {rows.length === 0 && moved === 0 && (
-            <Text role="meta">
-              {shared
-                ? 'Nothing yet — nobody has granted anything beyond the rules above.'
-                : "Nothing yet — you haven't granted anything beyond the rules above."}
-            </Text>
-          )}
-          {rows.map((row, i) => (
-            <GrantLine
-              key={`${row.source}#${String(i)}`}
-              row={row}
-              busy={revoking.has(row.source)}
-              onRevoke={onRevoke}
-            />
-          ))}
-          {shared && siteYouCannotRemove && (
-            <Text role="meta">
-              Sites allowed here reach everyone who uses {name}. A team admin can
-              remove them.
-            </Text>
-          )}
-          {moved > 0 && (
-            <Text role="meta">
-              Access you approved for a connector is in that connector&apos;s
-              details.
-            </Text>
-          )}
-          {incomplete && (
-            <Text role="meta">
-              One of the places we look didn&apos;t answer, so there may be more
-              than this.
-            </Text>
-          )}
-          {notice !== null && <Text role="meta">{notice}</Text>}
-        </Stack>
-      </GrantLinesLanding>
-    </CustomSection>
+    <Stack gap="xs">
+      {rows.length === 0 && moved === 0 && (
+        <Text role="meta">
+          {shared
+            ? 'Nothing yet — nobody has granted anything beyond the rules above.'
+            : "Nothing yet — you haven't granted anything beyond the rules above."}
+        </Text>
+      )}
+      {rows.map((row, i) => (
+        <GrantLine
+          key={`${row.source}#${String(i)}`}
+          row={row}
+          busy={revoking.has(row.source)}
+          onRevoke={onRevoke}
+          landOn={landOn}
+        />
+      ))}
+      {shared && siteYouCannotRemove && (
+        <Text role="meta">
+          Sites allowed here reach everyone who uses {name}. A team admin can
+          remove them.
+        </Text>
+      )}
+      {moved > 0 && (
+        <Text role="meta">
+          Access you approved for a connector is in that connector&apos;s
+          details.
+        </Text>
+      )}
+      {incomplete && (
+        <Text role="meta">
+          One of the places we look didn&apos;t answer, so there may be more
+          than this.
+        </Text>
+      )}
+      {notice !== null && (
+        <Text role="meta" landing ref={noticeLine}>
+          {notice}
+        </Text>
+      )}
+    </Stack>
   );
 }
 

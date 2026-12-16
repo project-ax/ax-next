@@ -49,7 +49,7 @@ import {
  * Text a person can SEE: leaves out the receipt's screen-reader announcer
  * (TASK-651), which says "Remembered again." / "Fix undone." a second time.
  */
-const VISIBLE = { ignore: 'script, style, [data-memory-said] *' };
+const VISIBLE = { ignore: 'script, style, .ax-sr-only' };
 
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/workspace-api');

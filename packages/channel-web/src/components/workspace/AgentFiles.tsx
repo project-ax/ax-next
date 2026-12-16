@@ -41,13 +41,11 @@ import {
   FileText,
   Folder,
 } from 'lucide-react';
-import { AsyncState, Button, CodeBlock, CustomSection, EmptyState, Inline, Markdown, NavItem, NavSection, Notice, Stack, Text, StatusBadge } from '@project-ax/ui';
+import { AsyncState, Button, Card, CodeBlock, CustomSection, EmptyState, Inline, Markdown, NavItem, NavSection, Notice, Section, Stack, Text, StatusBadge } from '@project-ax/ui';
 import { FolderCrumb } from '@/composites/FolderCrumb';
 import { DOWNLOAD_STARTED_NOTE, useFileDownload } from '@/lib/file-download';
 import { useIsCompact } from '@/lib/use-compact';
 import { parentDirOf, useAgentUserFiles, type UserFileBody } from '@/lib/user-files';
-import { cn } from '@/lib/utils';
-import { SectionLabel } from './bits';
 
 /**
  * Which bodies get rendered as a document rather than as source.
@@ -122,11 +120,13 @@ export function AgentFiles({
   /**
    * Below `md` this tab shows ONE pane at a time (TASK-455).
    *
-   * THE ARITHMETIC. The list is `w-[260px] shrink-0`; on a 390px phone that
-   * leaves the viewer 130px, and a 130px column cannot hold a file. It is the
-   * fourth fixed-width column in this shell and the one TASK-404 deliberately
-   * skipped, because the other three collapse by hiding and this one cannot:
-   * both halves are content somebody came here for.
+   * THE ARITHMETIC, as it was when this was written. The list was a fixed
+   * 260px column beside the viewer; on a 390px phone that left the viewer
+   * 130px, and a 130px column cannot hold a file. It was the fourth fixed-width
+   * column in this shell and the one TASK-404 deliberately skipped, because the
+   * other three collapse by hiding and this one cannot: both halves are content
+   * somebody came here for. The panes are stacked now, but one at a time is
+   * still the right answer on a phone: the list is the whole screen there.
    *
    * WHY DRILL-IN AND NOT A SHEET, which is what TASK-404 did for the rail. The
    * rail is *supplementary* — the conversation is the thing, the rail is beside
@@ -161,8 +161,8 @@ export function AgentFiles({
 
   const hasSelection = durableSelected !== null;
   /*
-    Above `md` BOTH are true and this whole branch is inert — the two-column
-    layout is exactly what it always was. Below it they are complements, which
+    Above `md` BOTH are true and this whole branch is inert — both panes show,
+    the list above the viewer. Below it they are complements, which
     is what makes "one pane at a time" a property of the expression rather than
     of two `useState`s that have to be kept agreeing.
   */
@@ -245,156 +245,138 @@ export function AgentFiles({
   }
 
   return (
-    <div className="flex min-h-0 flex-1">
+    <Stack gap="xl">
+      {/*
+        No width of its own: the panel this tab sits in decides it, and pads and
+        scrolls it too.
+      */}
       {showList && (
-        <div
-          className={cn(
-            'flex flex-col gap-4 overflow-y-auto px-3 pb-6',
-            /*
-              The 260px is the desktop column. On a phone the list is the whole
-              screen instead, and the divider goes with the column it divided.
-            */
-            compact ? 'w-full' : 'w-[260px] shrink-0 border-r border-border',
-          )}
-        >
-          {/* ---- the agent's own working files ---- */}
-          <Stack gap="none">
-            <SectionLabel>Files</SectionLabel>
-
-            {/*
-              Hidden when the root read came back missing. `dirPath` is the last
-              SUCCESSFUL listing, so a root read that 404s from inside a folder
-              would leave a trail reading "Files / reports" over a note saying
-              this agent has put nothing anywhere — two true sentences that
-              cannot both be describing the same screen.
-            */}
-            {durable.dirPath !== '' && !durableRootEmpty && (
-              <Inline gap="xs" wrap>
-                {crumbs.map((c, i) =>
-                  i === crumbs.length - 1 ? (
-                    <Text key={c.path} role="meta" wrap="words">
-                      {c.label}
-                    </Text>
-                  ) : (
-                    <Inline key={c.path} gap="xs">
-                      <CustomSection reason="An ancestor folder name is agent-written and unbounded; the package Button never wraps or shrinks, so a long one ran off the panel.">
-                        <FolderCrumb label={c.label} onOpen={() => durable.openDir(c.path)} />
-                      </CustomSection>
-                      <ChevronRight size={13} aria-hidden="true" />
-                    </Inline>
-                  ),
-                )}
-              </Inline>
-            )}
-
-            {durableError !== null ? (
-              <div className="px-1.5">
-                {/*
-                  The two actions do DIFFERENT things, which is why they are not one
-                  handler with two labels.
-
-                  "Try again" re-reads where we are, because the read is what failed.
-                  "Go back" leaves — and it has to leave to the missing path's PARENT,
-                  not to `dirPath`. `dirPath` is the last successful listing, so when a
-                  folder we were already standing in vanishes and we re-request it, they
-                  are the same path: a reload would re-fetch the folder that just 404'd
-                  and land on its own error, a button that loops on the thing it offers
-                  to escape.
-
-                  `unavailable` gets no button: the file area did not resolve at all in
-                  this deployment, so there is nothing to come back for, and an offer to
-                  retry would send somebody hunting for something that was never there.
-                */}
-                <Notice
-                  tone="danger"
-                  {...(durableError.kind === 'unavailable'
-                    ? {}
-                    : durableError.kind === 'missing'
-                      ? {
-                          action: {
-                            label: 'Go back',
-                            onClick: () => durable.openDir(parentDirOf(durableError.path) ?? ''),
-                            busy: durable.loading,
-                          },
-                        }
-                      : { action: { label: 'Try again', onClick: durable.reload, busy: durable.loading } })}
-                >
-                  {durableError.kind === 'unavailable'
-                    ? `This server isn’t set up to keep ${agentName}’s files, so there’s nothing for us to open.`
-                    : durableError.kind === 'missing'
-                      ? // A `missing` that got this far is about a folder we walked into, not about the
-                        // file area. The root's version is the empty state and never reaches here.
-                        `That folder isn’t here any more. It may have been renamed or deleted since we drew this list.`
-                      : `We could not read ${agentName}’s files. Nothing was lost; we just could not look right now.`}
-                </Notice>
-              </div>
-            ) : durableRootEmpty ? (
-              /*
-                A 404 on the root. Same sentence as a root listing that came
-                back empty, because it is the same fact — and `entries` is NOT
-                consulted here, since a failed listing leaves the previous
-                folder's rows in it.
-              */
-              <EmptyState title={`${agentName} hasn’t put any files here yet.`} />
-            ) : durable.loading && durable.entries.length === 0 ? (
-              <AsyncState status="loading" skeleton="rows" loadingLabel="Loading files" />
-            ) : durable.entries.length === 0 ? (
-              /*
-                Reachable only after a listing that actually succeeded, which is
-                what makes it safe to say something about the agent here.
-              */
-              <EmptyState
-                title={durable.dirPath === ''
-                  ? `${agentName} hasn’t put any files here yet.`
-                  : 'This folder is empty.'}
-              />
-            ) : (
-              <Stack gap="xs">
-                <NavSection label="Files and folders" hideLabel>
-                  {durable.entries.map((e) => (
-                    <NavItem
-                      key={e.path}
-                      icon={e.kind === 'dir' ? Folder : FileText}
-                      label={e.name}
-                      current={e.path === durableSelected}
-                      {...(e.path === durableSelected ? { ref: selectedRowRef } : {})}
-                      onSelect={() =>
-                        e.kind === 'dir' ? durable.openDir(e.path) : selectDurable(e.path)
-                      }
-                    />
-                  ))}
-                </NavSection>
-                {durable.truncated && (
-                  <Text role="meta">
-                    Showing the first {durable.entries.length}. There are more
-                    files in this folder than we list here.
+        /* ---- the agent's own working files ---- */
+        <Section title="Files">
+          {/*
+            Hidden when the root read came back missing. `dirPath` is the last
+            SUCCESSFUL listing, so a root read that 404s from inside a folder
+            would leave a trail reading "Files / reports" over a note saying
+            this agent has put nothing anywhere — two true sentences that
+            cannot both be describing the same screen.
+          */}
+          {durable.dirPath !== '' && !durableRootEmpty && (
+            <Inline gap="xs" wrap>
+              {crumbs.map((c, i) =>
+                i === crumbs.length - 1 ? (
+                  <Text key={c.path} role="meta" wrap="words">
+                    {c.label}
                   </Text>
-                )}
-              </Stack>
-            )}
-          </Stack>
-        </div>
+                ) : (
+                  <Inline key={c.path} gap="xs">
+                    <CustomSection reason="An ancestor folder name is agent-written and unbounded; the package Button never wraps or shrinks, so a long one ran off the panel.">
+                      <FolderCrumb label={c.label} onOpen={() => durable.openDir(c.path)} />
+                    </CustomSection>
+                    <ChevronRight size={13} aria-hidden="true" />
+                  </Inline>
+                ),
+              )}
+            </Inline>
+          )}
+
+          {durableError !== null ? (
+            /*
+              The two actions do DIFFERENT things, which is why they are not one
+              handler with two labels.
+
+              "Try again" re-reads where we are, because the read is what failed.
+              "Go back" leaves — and it has to leave to the missing path's PARENT,
+              not to `dirPath`. `dirPath` is the last successful listing, so when a
+              folder we were already standing in vanishes and we re-request it, they
+              are the same path: a reload would re-fetch the folder that just 404'd
+              and land on its own error, a button that loops on the thing it offers
+              to escape.
+
+              `unavailable` gets no button: the file area did not resolve at all in
+              this deployment, so there is nothing to come back for, and an offer to
+              retry would send somebody hunting for something that was never there.
+            */
+            <Notice
+              tone="danger"
+              {...(durableError.kind === 'unavailable'
+                ? {}
+                : durableError.kind === 'missing'
+                  ? {
+                      action: {
+                        label: 'Go back',
+                        onClick: () => durable.openDir(parentDirOf(durableError.path) ?? ''),
+                        busy: durable.loading,
+                      },
+                    }
+                  : { action: { label: 'Try again', onClick: durable.reload, busy: durable.loading } })}
+            >
+              {durableError.kind === 'unavailable'
+                ? `This server isn’t set up to keep ${agentName}’s files, so there’s nothing for us to open.`
+                : durableError.kind === 'missing'
+                  ? // A `missing` that got this far is about a folder we walked into, not about the
+                    // file area. The root's version is the empty state and never reaches here.
+                    `That folder isn’t here any more. It may have been renamed or deleted since we drew this list.`
+                  : `We could not read ${agentName}’s files. Nothing was lost; we just could not look right now.`}
+            </Notice>
+          ) : durableRootEmpty ? (
+            /*
+              A 404 on the root. Same sentence as a root listing that came
+              back empty, because it is the same fact — and `entries` is NOT
+              consulted here, since a failed listing leaves the previous
+              folder's rows in it.
+            */
+            <EmptyState title={`${agentName} hasn’t put any files here yet.`} />
+          ) : durable.loading && durable.entries.length === 0 ? (
+            <AsyncState status="loading" skeleton="rows" loadingLabel="Loading files" />
+          ) : durable.entries.length === 0 ? (
+            /*
+              Reachable only after a listing that actually succeeded, which is
+              what makes it safe to say something about the agent here.
+            */
+            <EmptyState
+              title={durable.dirPath === ''
+                ? `${agentName} hasn’t put any files here yet.`
+                : 'This folder is empty.'}
+            />
+          ) : (
+            <Stack gap="xs">
+              <NavSection label="Files and folders" hideLabel>
+                {durable.entries.map((e) => (
+                  <NavItem
+                    key={e.path}
+                    icon={e.kind === 'dir' ? Folder : FileText}
+                    label={e.name}
+                    current={e.path === durableSelected}
+                    {...(e.path === durableSelected ? { ref: selectedRowRef } : {})}
+                    onSelect={() =>
+                      e.kind === 'dir' ? durable.openDir(e.path) : selectDurable(e.path)
+                    }
+                  />
+                ))}
+              </NavSection>
+              {durable.truncated && (
+                <Text role="meta">
+                  Showing the first {durable.entries.length}. There are more
+                  files in this folder than we list here.
+                </Text>
+              )}
+            </Stack>
+          )}
+        </Section>
       )}
 
       {showViewer && (
-        <div
-          className={cn(
-            'flex-1 overflow-y-auto pb-8 pt-5',
-            // 48px of side padding out of 390px is a tenth of the screen.
-            compact ? 'px-4' : 'px-6',
-          )}
-        >
+        <Stack gap="md">
           {/*
             THE ONLY WAY OUT, so it is not inside `FileViewer`'s branches.
 
             On a phone the list is unmounted while this pane is up, which makes
             this control the entire exit. Put it below with the body and a
             failed open — or one stuck on "Opening…" — would be a screen with an
-            error on it and nothing to press. It sits ABOVE the filename row
-            rather than in it for a second reason: that row already truncates the
-            filename at 390px and the Download button owns its right end, so a
-            third control there would be taking width from a name that has none
-            to give.
+            error on it and nothing to press. It sits ABOVE the filename, on a
+            row of its own: the filename wraps on its own line now and Download
+            sits under it, so nothing up here needs this button's width, and the
+            way out is the first thing on the pane.
 
             "Back", not "All files". Back can legitimately land you inside
             `reports/` — you can open a file from any folder, and the list
@@ -405,9 +387,11 @@ export function AgentFiles({
             (the tab, the section, the breadcrumb root).
           */}
           {compact && (
-            <Button ref={backRef} intent="quiet" size="sm" icon={ChevronLeft} onClick={backToList}>
-              Back
-            </Button>
+            <Inline>
+              <Button ref={backRef} intent="quiet" size="sm" icon={ChevronLeft} onClick={backToList}>
+                Back
+              </Button>
+            </Inline>
           )}
           {/*
             THE KEY IS ON THE COMPONENT, and it has to be. `FileViewer` owns the
@@ -451,9 +435,9 @@ export function AgentFiles({
               Pick a file to read it.
             </Text>
           )}
-        </div>
+        </Stack>
       )}
-    </div>
+    </Stack>
   );
 }
 
@@ -499,16 +483,18 @@ function FileViewer({
       DOM, while the hook above it keeps running with the previous file's
       download in it. The key that matters is on `<FileViewer>` at its call
       site — one mechanism, at the level that actually resets.
+
+      No `title` attribute anywhere on this pane: nothing here is truncated, so
+      there is nothing for one to reveal, and the filename and path are
+      agent-written — they stay text nodes, never attribute values.
     */
-    <div>
-      <div className="mb-1 flex items-center gap-2.5">
-        <span className="truncate font-mono text-[13px]" title={basename(label)}>
-          {basename(label)}
-        </span>
+    <Stack gap="md">
+      {/* Block code wraps anywhere: a long filename is often one unbroken run. */}
+      <Text role="code">{basename(label)}</Text>
+      <Inline justify="between" gap="sm" wrap>
         <StatusBadge tone="neutral">
           written by {agentName}
         </StatusBadge>
-        <span className="ml-auto shrink-0">
         <Button
           intent="secondary"
           size="sm"
@@ -519,12 +505,18 @@ function FileViewer({
         >
           Download
         </Button>
-        </span>
-      </div>
-      <div className="mb-5 truncate text-[12.5px] text-muted-foreground" title={label}>
-        {label}
-      </div>
+      </Inline>
+      <Text role="meta" wrap="words">{label}</Text>
 
+      {/*
+        The good news, kept apart from the Notice below: `role="alert"` is for
+        problems. Always in the tree, so a screen reader announces the text
+        arriving rather than a node appearing; empty the rest of the time, and
+        an empty live line takes no room.
+      */}
+      <Text role="meta" live="polite">
+        {download.started ? DOWNLOAD_STARTED_NOTE : ''}
+      </Text>
       {/*
         A FIFTH THING, kept apart from the other four. This tab already tells
         "the listing failed", "no file area", "loading" and "the
@@ -534,23 +526,7 @@ function FileViewer({
         on screen, and what failed is the handing-over. So it says so here, next
         to the button that did not work, and leaves the rest of the pane alone.
       */}
-      {/*
-        The good news, kept apart from the Alert above: `role="alert"` is for
-        problems. Always in the tree, so a screen reader announces the text
-        arriving rather than a node appearing; empty and `sr-only` the rest of
-        the time, so it takes no room.
-      */}
-      <p
-        role="status"
-        className={download.started ? 'mb-5 text-[13px] text-muted-foreground' : 'sr-only'}
-      >
-        {download.started ? DOWNLOAD_STARTED_NOTE : ''}
-      </p>
-      {download.error !== null && (
-        <div className="mb-5">
-          <Notice tone="danger">{download.error}</Notice>
-        </div>
-      )}
+      {download.error !== null && <Notice tone="danger">{download.error}</Notice>}
 
       {failed ? (
         <AsyncState
@@ -565,10 +541,10 @@ function FileViewer({
       ) : loading || file === null ? (
         <AsyncState status="loading" skeleton="lines" loadingLabel="Opening file" />
       ) : (
-        <div className="max-w-[680px] rounded-lg border border-border bg-card p-6 shadow-sm">
+        <Card>
           <FileBodyView file={file} />
-        </div>
+        </Card>
       )}
-    </div>
+    </Stack>
   );
 }

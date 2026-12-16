@@ -14,18 +14,12 @@
  * shared ones in `MemoryCorrection.tsx`. The state behind this block is
  * `useConversationMemory`, owned by `AgentView` (see that hook for why).
  */
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Disclosure, Inline, List, ListRow, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
+import { Fragment, useCallback, useEffect, useRef, useState, type Ref } from 'react';
+import { Announcer, Button, Disclosure, Inline, List, ListRow, Section, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
 import type { FactMemoryStatement } from '@/lib/workspace-api';
 import type { ConversationMemory, LearnedRow } from '@/lib/use-conversation-memory';
 import { previewSource, type TurnSource } from '@/lib/thread-jump';
-import {
-  MemoryFixDialog,
-  MemoryForgetDialog,
-  MemoryReceipt,
-  memoryRowLanding,
-  useMemoryReceipt,
-} from './MemoryCorrection';
+import { MemoryFixDialog, MemoryForgetDialog, MemoryReceipt, useMemoryReceipt } from './MemoryCorrection';
 import {
   LEARNED_EARLIER,
   LEARNED_EXTRACTING,
@@ -126,10 +120,8 @@ export function LearnedInChat({
       setReceiptRowId(fix.row.id);
     },
     // Undo, or a receipt running out with focus in it, lands on the row's
-    // line — or on this block's heading once a forgotten row has left (TASK-651).
-    // The heading is the toggle, a package Disclosure's summary, so it is passed
-    // by ref: the summary can't carry `data-memory-heading`.
-    scope: rootRef,
+    // words — or on this block's heading once a forgotten row has left (TASK-651).
+    // The heading is the toggle, a package Disclosure's summary.
     heading: titleRef,
   });
 
@@ -181,10 +173,10 @@ export function LearnedInChat({
 
   /*
     Where focus goes once a Fix or a Forget saves is the dialogs' job
-    (`outcomeScope`, TASK-644): the button it was on is gone — re-keyed to the
+    (`outcomeLine`, TASK-644): the button it was on is gone — re-keyed to the
     fixed row's new id, or replaced by the receipt — so it lands on the
     receipt's outcome line, with Undo the next Tab stop. There is only ever one
-    receipt in this block, so the block itself is the scope.
+    receipt in this block, so the hook's one outcome line is the one.
   */
 
   const summary = memory.status === 'loading'
@@ -202,8 +194,7 @@ export function LearnedInChat({
   if (memory.status === 'not-enabled' || (memory.rows.length === 0 && summary === null && !(open && receiptRowId !== null))) {
     if (!panel || memory.status === 'not-enabled') return null;
     return (
-      <section aria-labelledby="learned-in-chat-title" className="flex flex-col gap-2 px-2 py-2">
-        <h3 id="learned-in-chat-title" className="text-xs font-medium">{LEARNED_TITLE}</h3>
+      <Section title={LEARNED_TITLE}>
         <Text role="meta">{LEARNED_NOTHING_NEW}</Text>
         {onSeeAll && (
           <Inline gap="none" justify="end">
@@ -212,7 +203,7 @@ export function LearnedInChat({
             </Button>
           </Inline>
         )}
-      </section>
+      </Section>
     );
   }
 
@@ -235,7 +226,7 @@ export function LearnedInChat({
             {unseen > 0 && <StatusBadge tone="neutral">{learnedNewBadge(unseen)}</StatusBadge>}
           </>
         }
-        note={summary !== null ? <p role="status" className="text-xs text-muted-foreground">{summary}</p> : undefined}
+        note={<Text role="meta" live="polite">{summary ?? ''}</Text>}
       >
         <Stack gap="sm">
           <Text role="meta">{learnedHelper(agentName)}</Text>
@@ -257,6 +248,7 @@ export function LearnedInChat({
                     <MemoryReceipt
                       receipt={current}
                       now={receipt.now}
+                      landings={receipt.landings}
                       onUndo={(row) => void receipt.undo(row)}
                       onUndoFix={(fix) => void receipt.undoFix(fix)}
                     />
@@ -276,6 +268,7 @@ export function LearnedInChat({
                   <MemoryReceipt
                     receipt={current}
                     now={receipt.now}
+                    landings={receipt.landings}
                     onUndo={(row) => void receipt.undo(row)}
                     onUndoFix={(fix) => void receipt.undoFix(fix)}
                   />
@@ -285,6 +278,7 @@ export function LearnedInChat({
                   <LearnedLine
                     key={statement.id}
                     learned={r}
+                    titleRef={receipt.rowRef(statement.id)}
                     now={now}
                     note={note}
                     below={below}
@@ -314,7 +308,7 @@ export function LearnedInChat({
         target={fixTarget}
         agentId={agentId}
         visibility={visibility}
-        outcomeScope={rootRef}
+        outcomeLine={receipt.landings.outcomeLine}
         onClose={() => setFixTarget(null)}
         onSaved={(reason, { id, value }) => {
           if (fixTarget !== null) {
@@ -330,7 +324,7 @@ export function LearnedInChat({
         target={forgetTarget}
         agentId={agentId}
         visibility={visibility}
-        outcomeScope={rootRef}
+        outcomeLine={receipt.landings.outcomeLine}
         onClose={() => setForgetTarget(null)}
         onForgotten={(row) => {
           // Kept listed so its receipt can stand in its place.
@@ -391,14 +385,8 @@ function Body({
         </Stack>
       )}
       {extracting && (
-        <Inline gap="sm">
-          {/* No progress bar and no ETA — same rule as "Right now". */}
-          <span
-            aria-hidden="true"
-            className="size-1.5 shrink-0 rounded-full bg-primary motion-safe:animate-pulse"
-          />
-          <Text role="meta">{LEARNED_EXTRACTING}</Text>
-        </Inline>
+        // No progress bar and no ETA — same rule as "Right now".
+        <Text role="meta" working>{LEARNED_EXTRACTING}</Text>
       )}
       {failed && <Text role="meta">{LEARNED_SAVE_FAILED}</Text>}
       {rows.length === 0 && !paused && !extracting && !failed && (
@@ -466,6 +454,7 @@ function segments(
 
 function LearnedLine({
   learned,
+  titleRef,
   now,
   note,
   source,
@@ -475,6 +464,8 @@ function LearnedLine({
   onForget,
 }: {
   learned: LearnedRow;
+  /** The row's words: where focus lands after an Undo (`useMemoryReceipt().rowRef`). */
+  titleRef?: Ref<HTMLElement>;
   now: number;
   note: string | null;
   /** A receipt that belongs under the row (a fix's Undo). */
@@ -513,10 +504,11 @@ function LearnedLine({
   return (
     <ListRow
       title={text}
-      // The memory's own line is where focus lands after an Undo (TASK-651): script-focusable and named by the
-      // statement, so landing on it reads the memory back.
+      // The memory's own words are where focus lands after an Undo (TASK-651): script-focusable, so landing on them
+      // reads the memory back.
+      {...(titleRef !== undefined ? { titleRef } : {})}
       meta={
-        <span role="group" aria-label={text} {...memoryRowLanding(row.id)}>
+        <>
           {turnId !== undefined && source !== undefined && (
             <Button
               ref={sourceLink}
@@ -532,15 +524,13 @@ function LearnedLine({
               {learnedSourceText(source.speaker)}
             </Button>
           )}
-          {turnId !== undefined && source !== undefined && arrivedAt !== null && <span aria-hidden="true"> · </span>}
-          {arrivedAt !== null && (
-            <span>
-              <Timestamp value={arrivedAt} now={new Date(now)} />
-            </span>
+          {turnId !== undefined && source !== undefined && arrivedAt !== null && (
+            <Text inline role="meta" spoken="">{' · '}</Text>
           )}
+          {arrivedAt !== null && <Timestamp value={arrivedAt} now={new Date(now)} />}
           {/* Said out loud by the receipt's announcer, not here (TASK-651). */}
-          {note !== null && <span> {note}</span>}
-        </span>
+          {note !== null && <>{' '}{note}</>}
+        </>
       }
       trailing={
         <>
@@ -576,8 +566,8 @@ function LearnedLine({
  * Mounted by `AgentView`, outside the rail, so it speaks while the mobile
  * rail sheet is shut. The region is mounted before it has anything to say (a
  * region inserted already holding its message is not reliably announced), and
- * the text node is keyed by batch so two batches with the same sentence are
- * still two announcements.
+ * the batch is its `sequence`, so two batches with the same sentence are still
+ * two announcements.
  */
 export function LearnedAnnouncer({
   announcement,
@@ -585,8 +575,6 @@ export function LearnedAnnouncer({
   announcement: { text: string; seq: number } | null;
 }) {
   return (
-    <span className="sr-only" role="status" aria-live="polite" data-learned-announcer="">
-      {announcement !== null && <span key={announcement.seq}>{announcement.text}</span>}
-    </span>
+    <Announcer sequence={announcement?.seq}>{announcement?.text ?? ''}</Announcer>
   );
 }

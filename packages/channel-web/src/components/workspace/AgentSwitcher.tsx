@@ -1,13 +1,23 @@
 import { useState } from 'react';
 import { EllipsisVertical, Plus, Settings, Trash2 } from 'lucide-react';
-import { Button, ConfirmAction, CustomSection, IconButton, Menu, MenuGroup, MenuItem, StatusMark } from '@project-ax/ui';
+import {
+  Button,
+  ConfirmAction,
+  CustomSection,
+  IconButton,
+  Inline,
+  Menu,
+  MenuGroup,
+  MenuItem,
+  Stack,
+  StatusMark,
+} from '@project-ax/ui';
 import { SidebarMenu } from '@/composites/SidebarMenu';
 import { deleteAgent } from '@/lib/admin';
 import { canDeleteAgent, canManageAgent } from '@/lib/agent-sharing';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { personLabel, SHARING_COPY } from '@/lib/sharing-copy';
 import { NEW_AGENT_OPENER_ATTR } from '@/lib/new-agent-return-focus';
-import { cn } from '@/lib/utils';
 import type { WorkspaceAgent } from '@/lib/workspace-api';
 import { STATE_TONE, stateWord } from './bits';
 
@@ -86,71 +96,73 @@ export function AgentSwitcher({
 
   return (
     <>
-      <div className={cn('flex items-center gap-0.5', collapsed && 'justify-center')}>
-        <CustomSection reason="The package Menu has no avatar-led trigger that wraps: this one shows the selected agent (avatar, name, waiting mark), with a person-written name that must wrap in the sidebar, or the avatar alone in the 56px rail, and carries a return-focus data attribute.">
-          <SidebarMenu
-            name={selected.name}
-            label={switcherLabel}
-            mark={othersWaiting ? <StatusMark tone="warning" /> : undefined}
-            {...(collapsed ? { tooltip: { label: 'Switch agent', repeatsName: true } } : {})}
-            openerAttr={NEW_AGENT_OPENER_ATTR}
-            collapsed={collapsed}
-          >
-            <MenuGroup>
-              {agents.map((a) => (
-                <MenuItem
-                  key={a.id}
-                  leading={<StatusMark tone={STATE_TONE[a.state]} label={stateWord(a.state)} />}
-                  // Who shared it, so two agents with one name aren't a guess.
-                  // `null` reads as "Shared with you".
-                  {...(a.sharedBy === undefined
-                    ? {}
-                    : { description: SHARING_COPY.sharedBy(a.sharedBy === null ? null : personLabel(a.sharedBy)) })}
-                  current={a.id === selected.id}
-                  onSelect={go(() => onSelect(a.id))}
-                >
-                  {a.name}
-                </MenuItem>
-              ))}
-            </MenuGroup>
-            {onCreateAgent && (
+      <Stack gap="none" align={collapsed ? 'center' : 'stretch'}>
+        <Inline gap="xs">
+          <CustomSection reason="The package Menu has no avatar-led trigger that wraps: this one shows the selected agent (avatar, name, waiting mark), with a person-written name that must wrap in the sidebar, or the avatar alone in the 56px rail, and carries a return-focus data attribute.">
+            <SidebarMenu
+              name={selected.name}
+              label={switcherLabel}
+              mark={othersWaiting ? <StatusMark tone="warning" /> : undefined}
+              {...(collapsed ? { tooltip: { label: 'Switch agent', repeatsName: true } } : {})}
+              openerAttr={NEW_AGENT_OPENER_ATTR}
+              collapsed={collapsed}
+            >
               <MenuGroup>
-                <MenuItem icon={Plus} onSelect={go(onCreateAgent)}>
-                  New agent
-                </MenuItem>
+                {agents.map((a) => (
+                  <MenuItem
+                    key={a.id}
+                    leading={<StatusMark tone={STATE_TONE[a.state]} label={stateWord(a.state)} />}
+                    // Who shared it, so two agents with one name aren't a guess.
+                    // `null` reads as "Shared with you".
+                    {...(a.sharedBy === undefined
+                      ? {}
+                      : { description: SHARING_COPY.sharedBy(a.sharedBy === null ? null : personLabel(a.sharedBy)) })}
+                    current={a.id === selected.id}
+                    onSelect={go(() => onSelect(a.id))}
+                  >
+                    {a.name}
+                  </MenuItem>
+                ))}
               </MenuGroup>
-            )}
-          </SidebarMenu>
-        </CustomSection>
-        {!collapsed && (canSettings || canDelete) && (
-          <Menu
-            trigger={
-              <IconButton
-                icon={EllipsisVertical}
-                label={`Options for ${selected.name}`}
-                intent="quiet"
-                size="sm"
-                tooltipSide="bottom"
-              />
-            }
-          >
-            {canSettings && (
-              <MenuGroup>
-                <MenuItem icon={Settings} onSelect={go(() => onOpenSettings(selected.id))}>
-                  Agent settings
-                </MenuItem>
-              </MenuGroup>
-            )}
-            {canDelete && (
-              <MenuGroup>
-                <MenuItem icon={Trash2} tone="danger" onSelect={() => setPendingDelete(selected)}>
-                  Delete agent…
-                </MenuItem>
-              </MenuGroup>
-            )}
-          </Menu>
-        )}
-      </div>
+              {onCreateAgent && (
+                <MenuGroup>
+                  <MenuItem icon={Plus} onSelect={go(onCreateAgent)}>
+                    New agent
+                  </MenuItem>
+                </MenuGroup>
+              )}
+            </SidebarMenu>
+          </CustomSection>
+          {!collapsed && (canSettings || canDelete) && (
+            <Menu
+              trigger={
+                <IconButton
+                  icon={EllipsisVertical}
+                  label={`Options for ${selected.name}`}
+                  intent="quiet"
+                  size="sm"
+                  tooltipSide="bottom"
+                />
+              }
+            >
+              {canSettings && (
+                <MenuGroup>
+                  <MenuItem icon={Settings} onSelect={go(() => onOpenSettings(selected.id))}>
+                    Agent settings
+                  </MenuItem>
+                </MenuGroup>
+              )}
+              {canDelete && (
+                <MenuGroup>
+                  <MenuItem icon={Trash2} tone="danger" onSelect={() => setPendingDelete(selected)}>
+                    Delete agent…
+                  </MenuItem>
+                </MenuGroup>
+              )}
+            </Menu>
+          )}
+        </Inline>
+      </Stack>
       {/* Same claim as the admin list's dialog (TASK-718): every item
           named here really is deleted. Data loss — plain, no jokes. */}
       <ConfirmAction

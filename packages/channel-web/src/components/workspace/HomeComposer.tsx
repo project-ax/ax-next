@@ -22,7 +22,7 @@ import {
   ChevronDown,
   Zap,
 } from 'lucide-react';
-import { Avatar, Button, Composer, Menu, MenuItem, Notice } from '@project-ax/ui';
+import { Avatar, Button, Card, Composer, Inline, Menu, MenuItem, Notice, Stack, Text } from '@project-ax/ui';
 import { StorageFullError } from '@/lib/storage-full';
 import { workspaceApi, type WorkspaceAgent } from '@/lib/workspace-api';
 import {
@@ -200,71 +200,70 @@ export function HomeComposer({
 
   // No width or padding of its own: Today's page footer is the padded `wide` column, as wide as the chat's Thread.
   return (
-    <>
+    <Stack gap="sm">
       {error !== null && (
-        <div className="mb-2">
-          <Notice tone="danger" onDismiss={() => setError(null)}>{error}</Notice>
-        </div>
+        <Notice tone="danger" onDismiss={() => setError(null)}>{error}</Notice>
       )}
       {proposal && (
-        <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 shadow-sm">
-          <Zap size={13} className="shrink-0 text-primary" />
-          <span className="text-[13px]">
-            {proposal.confident ? (
-              <>
-                Auto picked <strong className="font-medium">{proposal.agentName}</strong>{' '}
-                <span className="text-muted-foreground">— {proposal.why}.</span>
-              </>
-            ) : (
-              <>
-                Auto is not sure — <span className="text-muted-foreground">{proposal.why}.</span>{' '}
-                Best guess is{' '}
-                <strong className="font-medium">{proposal.agentName}</strong>.
-              </>
-            )}
-          </span>
-          <div className="ml-auto flex items-center gap-1.5">
-            <Button
-              size="sm"
-              intent="primary"
-              disabled={blocked !== null}
-              onClick={() => confirm(proposal.agentId)}
-            >
-              Send to {proposal.agentName}
-            </Button>
-            {/*
-              Held for the same reason "Send to X" beside it is: `dispatch`
-              already refuses while `blocked` stands, so an enabled item
-              here would be a live-looking control whose only answer is
-              nothing happening. The sentence above the field says why.
-            */}
-            <Menu
-              trigger={
-                <Button size="sm" intent="secondary">
-                  Someone else
-                </Button>
-              }
-            >
-              {agents.map((a) => (
-                <MenuItem
-                  key={a.id}
-                  leading={<Avatar name={a.name} size="xs" />}
-                  disabled={blocked !== null}
-                  onSelect={() => confirm(a.id)}
-                >
-                  {a.name}
-                </MenuItem>
-              ))}
-            </Menu>
-            <Button size="sm" intent="quiet" onClick={() => setProposal(null)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
+        <Card>
+          <Stack gap="sm">
+            <Text wrap="words">
+              <Zap size={13} aria-hidden="true" className="inline align-middle text-primary" />{' '}
+              {proposal.confident ? (
+                <>
+                  Auto picked <Text inline role="body-strong">{proposal.agentName}</Text>{' '}
+                  <Text inline role="meta">— {proposal.why}.</Text>
+                </>
+              ) : (
+                <>
+                  Auto is not sure — <Text inline role="meta">{proposal.why}.</Text>{' '}
+                  Best guess is <Text inline role="body-strong">{proposal.agentName}</Text>.
+                </>
+              )}
+            </Text>
+            <Inline gap="xs" wrap>
+              <Button
+                size="sm"
+                intent="primary"
+                disabled={blocked !== null}
+                onClick={() => confirm(proposal.agentId)}
+              >
+                Send to {proposal.agentName}
+              </Button>
+              {/*
+                Held for the same reason "Send to X" beside it is: `dispatch`
+                already refuses while `blocked` stands, so an enabled item
+                here would be a live-looking control whose only answer is
+                nothing happening. The sentence above the field says why.
+              */}
+              <Menu
+                trigger={
+                  <Button size="sm" intent="secondary">
+                    Someone else
+                  </Button>
+                }
+              >
+                {agents.map((a) => (
+                  <MenuItem
+                    key={a.id}
+                    leading={<Avatar name={a.name} size="xs" />}
+                    disabled={blocked !== null}
+                    onSelect={() => confirm(a.id)}
+                  >
+                    {a.name}
+                  </MenuItem>
+                ))}
+              </Menu>
+              <Button size="sm" intent="quiet" onClick={() => setProposal(null)}>
+                Cancel
+              </Button>
+            </Inline>
+          </Stack>
+        </Card>
       )}
 
       {attachments.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-2">
+        <Inline gap="sm" wrap>
           {attachments.map((a) => (
             <WorkspaceAttachmentChip
               key={a.id}
@@ -273,7 +272,7 @@ export function HomeComposer({
               onRetry={() => retry(a.id)}
             />
           ))}
-        </div>
+        </Inline>
       )}
       {/*
         The reason, as REAL DOM TEXT above the field — the same shape
@@ -281,13 +280,9 @@ export function HomeComposer({
         `title=`: both are invisible on touch and invisible to anyone who does
         not hover, and this sentence is the only thing standing between a
         disabled Send and a person wondering what they did wrong.
+        One node: the line people see is the region a screen reader hears.
       */}
-      {blocked !== null && (
-        <div className="mb-2 text-[12.5px] text-muted-foreground">{blocked}</div>
-      )}
-      <span className="sr-only" role="status" aria-live="polite">
-        {blocked ?? ''}
-      </span>
+      <Text role="meta" live="polite">{blocked ?? ''}</Text>
 
       <Composer
         label={picked ? `Message ${picked.name}` : 'Message an agent'}
@@ -312,13 +307,13 @@ export function HomeComposer({
               With one agent there is nothing to pick, so this is a label rather
               than a menu — it still says who you are talking to, which is worth
               having on day one, without dressing a foregone conclusion up as a
-              decision. A `<span>`, not a disabled `<button>`: a control that
+              decision. A label, not a disabled `<button>`: a control that
               cannot be used is still a control the eye has to rule out.
             */
-            <span className="flex h-8 shrink-0 max-md:h-11 items-center gap-1.5 rounded-md bg-muted px-2.5 text-[12.5px] font-medium">
+            <Inline gap="xs">
               <Avatar name={sole.name} size="xs" />
-              {sole.name}
-            </span>
+              <Text inline role="body-strong">{sole.name}</Text>
+            </Inline>
           ) : (
             <Menu
               trigger={
@@ -341,6 +336,6 @@ export function HomeComposer({
           )
         }
       />
-    </>
+    </Stack>
   );
 }

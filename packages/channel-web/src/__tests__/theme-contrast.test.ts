@@ -313,9 +313,8 @@ const QUIET_TEXT = '--muted-foreground';
  * `TabsTrigger` (`TabsList` sets the pair and only `data-[state=active]`
  * overrides it, so this is every tab strip in the product), the Routines
  * `TriggerChip`, the Thread search-results banner, and the admin `RoleCard`
- * pill (deleted in S8-5). (The run-status chip, since replaced by
- * `StatusBadge`, and the attachment/artifact icon tiles also carry the pair,
- * but they render a glyph — an em dash, an icon — and answer to the 3:1
+ * pill (deleted in S8-5). (the run-status chip, since replaced by `StatusBadge`, and the attachment/artifact icon tiles also carry the
+ * pair, but they render a glyph — an em dash, an icon — and answer to the 3:1
  * non-text floor instead.)
  *
  * `--popover` is `PopoverContent`'s `bg-popover` surface, and the popovers in
@@ -861,8 +860,8 @@ describe('ACCENT_SOFT_PAIRS covers every soft tint the tree paints as text', () 
    *
    * `rule` is here and is not an accent — `rule-soft` was the hairline border
    * ModelConfigTab and RoleCard drew (nothing draws it since S8-5 deleted
-   * RoleCard), and there is no `--rule` token for anything to paint as text.
-   * It stays in the list anyway. Trimming it would mean filtering families by whether a matching accent token exists,
+   * RoleCard), and there is no `--rule` token for anything to paint as text. It stays in the list anyway. Trimming
+   * it would mean filtering families by whether a matching accent token exists,
    * and that filter is a shape a genuinely unmeasured family could wear. A
    * family nothing paints as text costs nothing here; it simply finds no sites.
    */

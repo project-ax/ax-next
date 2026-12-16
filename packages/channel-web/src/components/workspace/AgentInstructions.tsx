@@ -64,31 +64,27 @@ export function AgentInstructions({
 }) {
   const { rules } = memory;
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-6">
-      {rules.status === 'ok' && rules.doc !== null ? (
-        <RulesEditor
-          agentName={agentName}
-          initial={rules.doc.body}
-          {...(onSaveRules ? { onSave: onSaveRules } : {})}
-        />
-      ) : (
-        <RulesWithoutEditor
-          agentName={agentName}
-          /*
-            `ok` with no doc is a server-contract violation, not a state the
-            route can produce (`readMemory` sets the doc on every `ok`). If it
-            ever does happen, `failed` is the only safe reading of the three:
-            `ok` would draw an editor over storage we cannot vouch for — the
-            destructive case this whole section exists to prevent — and
-            `unavailable` would tell the reader their rules are gone when we
-            simply do not know.
-          */
-          status={rules.status === 'ok' ? 'failed' : rules.status}
-          {...(onRetry ? { onRetry } : {})}
-        />
-      )}
-    </div>
+  return rules.status === 'ok' && rules.doc !== null ? (
+    <RulesEditor
+      agentName={agentName}
+      initial={rules.doc.body}
+      {...(onSaveRules ? { onSave: onSaveRules } : {})}
+    />
+  ) : (
+    <RulesWithoutEditor
+      agentName={agentName}
+      /*
+        `ok` with no doc is a server-contract violation, not a state the
+        route can produce (`readMemory` sets the doc on every `ok`). If it
+        ever does happen, `failed` is the only safe reading of the three:
+        `ok` would draw an editor over storage we cannot vouch for — the
+        destructive case this whole section exists to prevent — and
+        `unavailable` would tell the reader their rules are gone when we
+        simply do not know.
+      */
+      status={rules.status === 'ok' ? 'failed' : rules.status}
+      {...(onRetry ? { onRetry } : {})}
+    />
   );
 }
 
@@ -134,16 +130,14 @@ export function RulesWithoutEditor({
   onRetry?: () => void;
 }) {
   return (
-    <section className="flex flex-col gap-2.5">
-      <Notice
-        tone="info"
-        {...(status === 'failed' && onRetry !== undefined ? { action: { label: 'Try again', onClick: onRetry } } : {})}
-      >
-        {status === 'unavailable'
-          ? `Instructions for ${agentName} aren’t available because this server isn’t set up to keep them.`
-          : 'We could not read your rules just now. Rather than show you an empty box you might save over the top of, we are leaving the editor out. Your rules are still where you left them.'}
-      </Notice>
-    </section>
+    <Notice
+      tone="info"
+      {...(status === 'failed' && onRetry !== undefined ? { action: { label: 'Try again', onClick: onRetry } } : {})}
+    >
+      {status === 'unavailable'
+        ? `Instructions for ${agentName} aren’t available because this server isn’t set up to keep them.`
+        : 'We could not read your rules just now. Rather than show you an empty box you might save over the top of, we are leaving the editor out. Your rules are still where you left them.'}
+    </Notice>
   );
 }
 

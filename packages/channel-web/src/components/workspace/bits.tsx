@@ -1,10 +1,11 @@
 /**
  * Agent-workspace — small shared pieces.
  *
- * Everything here composes shadcn primitives and semantic tokens. No raw
- * colours: "held for you" uses the project's existing `warning` token
- * (`tailwind.config.ts` / `index.css`, both themes), because waiting-on-a-human
- * is a real third state that is neither an error nor business as usual.
+ * Everything here composes `@project-ax/ui` parts. The verdict glyphs keep the
+ * legacy tone classes (`text-primary`, `text-warning`, `text-destructive`)
+ * until the package has an icon tone: "held for you" is the `warning` tone,
+ * because waiting on a human is a real third state, neither an error nor
+ * business as usual.
  */
 import { useState, type ReactElement } from 'react';
 import { AlertTriangle, Ban, Check, Hand, Info, type LucideIcon } from 'lucide-react';
@@ -12,6 +13,7 @@ import {
   Button as AxButton,
   ConfirmAction,
   formatTimestamp,
+  Inline,
   InsetBlock,
   Popover,
   Stack,
@@ -95,9 +97,9 @@ export const STATE_TONE: Record<DotState, StatusTone> = {
 export function Elapsed({ since }: { since: string | null }) {
   if (!since || formatTimestamp(since) === null) return null;
   return (
-    <span>
+    <>
       started <Timestamp value={since} />
-    </span>
+    </>
   );
 }
 
@@ -112,7 +114,7 @@ const VERDICT: Record<CapabilityVerdict, { Icon: LucideIcon; tone: string; label
 function VerdictMark({ verdict }: { verdict: CapabilityVerdict }) {
   const v = VERDICT[verdict];
   return (
-    <v.Icon size={13} aria-label={v.label} className={cn('mt-[3px] shrink-0', v.tone)} />
+    <v.Icon size={13} aria-label={v.label} className={cn('inline align-middle', v.tone)} />
   );
 }
 
@@ -215,8 +217,7 @@ export function TheirDescription({
  *
  * The trigger is the package `Popover`'s own button around a neutral
  * `StatusBadge` (D6): the badge is phrasing content, so it is valid inside the
- * `<span>` that `PermissionLine`'s content sits in, and the button is the
- * keyboard-reachable control.
+ * sentence's `<p>`, and the button is the keyboard-reachable control.
  *
  * Neutral, explicitly NOT danger. A red badge would out-shout the verdict glyph
  * to its left, which is the more important claim on this row ("can it run at
@@ -268,14 +269,14 @@ export function PermissionLine({ row }: { row: PermissionRow }) {
       })
     : { ...verdictFrame(row.verdict, row.conditional), clause: null };
   return (
-    <div className="flex items-start gap-2.5 py-1 text-[13px]">
-      <VerdictMark verdict={row.verdict} />
-      <span className="min-w-0 text-muted-foreground">
-        <span className="text-foreground">{frame.prefix}</span>{' '}
-        {row.described && <span>{frame.clause}</span>}
+    <Stack gap="xs">
+      <Text wrap="words">
+        <VerdictMark verdict={row.verdict} />{' '}
+        <Text inline>{frame.prefix}</Text>{' '}
+        {row.described && <Text inline>{frame.clause}</Text>}
         {!row.described && row.mechanicalLabel !== null && (
           <>
-            <span>use </span>
+            <Text inline>use </Text>
             <Text role="code" inline>{row.mechanicalLabel}</Text>
           </>
         )}
@@ -287,9 +288,9 @@ export function PermissionLine({ row }: { row: PermissionRow }) {
           than either: it reads as a rendering bug rather than as reach.
         */}
         {!row.described && row.mechanicalLabel === null && (
-          <span>do something we can&apos;t put a name to</span>
+          <Text inline>do something we can&apos;t put a name to</Text>
         )}
-        {frame.suffix !== null && <span> — {frame.suffix}</span>}
+        {frame.suffix !== null && <Text inline> — {frame.suffix}</Text>}
         {/*
           EVERY declared effect, one badge each, in the rule's order — a row
           that draws only the first of two understates its own reach, which is
@@ -311,38 +312,36 @@ export function PermissionLine({ row }: { row: PermissionRow }) {
         {disclosedEffects(row.verdict, row.effect).map((effect) => (
           <EffectMark key={effect} effect={effect} />
         ))}
-        {/*
-          THE TRUST LINE, and it is its own line on purpose.
+      </Text>
+      {/*
+        THE TRUST LINE, and it is its own line on purpose.
 
-          Inline and muted, "not verified" read as a footnote about the TEXT —
-          a documentation quibble — when the thing we cannot vouch for is the
-          TOOL. So the sentence is now about the tool, in our voice, on its own
-          row, with the warning glyph design §4.3.5 asks for. The verdict mark
-          on the left still tells the truth about what happens (this really can
-          run on its own); this tells the truth about what we know.
-        */}
-        {!row.described && (
-          <span className="mt-0.5 flex items-start gap-1 text-[11.5px] text-muted-foreground">
-            <AlertTriangle size={10} aria-hidden="true" className="mt-[3px] shrink-0" />
-            <span>
-              {row.theirName === null
-                ? "We haven't described this one."
-                : `We can't tell you what this does — it comes from ${row.theirName}.`}{' '}
-              {row.theirDescription !== null && (
-                <TheirDescription
-                  who={row.theirName ?? 'somewhere else'}
-                  description={row.theirDescription}
-                  hold={row.verdict === 'hold'}
-                />
-              )}
-            </span>
-          </span>
-        )}
-        <span className="ml-1.5 break-all font-mono text-[10.5px] text-muted-foreground">
-          {row.source}
-        </span>
-      </span>
-    </div>
+        Inline and muted, "not verified" read as a footnote about the TEXT —
+        a documentation quibble — when the thing we cannot vouch for is the
+        TOOL. So the sentence is now about the tool, in our voice, on its own
+        row, with the warning glyph design §4.3.5 asks for. The verdict mark
+        on the left still tells the truth about what happens (this really can
+        run on its own); this tells the truth about what we know.
+      */}
+      {!row.described && (
+        <Text role="caption" wrap="words">
+          <AlertTriangle size={10} aria-hidden="true" className="inline align-middle" />{' '}
+          <Text inline>
+            {row.theirName === null
+              ? "We haven't described this one."
+              : `We can't tell you what this does — it comes from ${row.theirName}.`}{' '}
+            {row.theirDescription !== null && (
+              <TheirDescription
+                who={row.theirName ?? 'somewhere else'}
+                description={row.theirDescription}
+                hold={row.verdict === 'hold'}
+              />
+            )}
+          </Text>
+        </Text>
+      )}
+      <Text role="caption" wrap="words">{row.source}</Text>
+    </Stack>
   );
 }
 
@@ -360,39 +359,47 @@ export function GrantLine({
   row,
   busy,
   onRevoke,
+  landOn,
 }: {
   row: GrantRow;
   busy: boolean;
   /** Resolves once the revoke has been tried; the caller owns the one-line outcome (see `useGrantRevoke`). */
   onRevoke: (row: GrantRow) => void | Promise<void>;
-}) {
+  /**
+   * Where focus goes once a revoke has taken this line away. Read after the line is gone, so return what is on
+   * screen then: the caller's outcome sentence, its heading.
+   */
+  landOn: () => HTMLElement | null;
+}): ReactElement {
   // Never conditional: a grant is a thing a person did, not a rule with a
   // predicate over a call's arguments. It applies to every call or it does not
   // exist.
   const frame = verdictFrame(row.verdict, false);
   const [asking, setAsking] = useState(false);
   return (
-    <div className="flex items-start gap-2.5 py-1 text-[13px]">
-      <VerdictMark verdict={row.verdict} />
-      <span className="min-w-0 flex-1 text-muted-foreground">
-        <span className="text-foreground">{frame.prefix}</span> {row.action}{' '}
+    <Stack gap="xs">
+      <Text wrap="words">
+        <VerdictMark verdict={row.verdict} />{' '}
+        <Text inline>{frame.prefix}</Text> {row.action}{' '}
         <Text role="code" inline>{row.label}</Text>
-        {frame.suffix !== null && <span> — {frame.suffix}</span>}
+        {frame.suffix !== null && <Text inline> — {frame.suffix}</Text>}
         {row.grantedFor !== null && (
-          <span className="text-[11.5px]">
-            {' '}
-            · for the {row.grantedFor.id}{' '}
+          <Text role="caption" inline>
+            {' '}· for the {row.grantedFor.id}{' '}
             {row.grantedFor.kind === 'skill' ? 'skill' : 'connection'}
-          </span>
+          </Text>
         )}
         {row.grantedAt !== null && (
-          <span className="ml-1.5 text-[11px] text-muted-foreground">
-            <Timestamp value={row.grantedAt} />
-          </span>
+          <>
+            {' '}
+            <Text role="caption" inline>
+              <Timestamp value={row.grantedAt} />
+            </Text>
+          </>
         )}
-      </span>
+      </Text>
       {row.revocable && (
-        <>
+        <Inline justify="end">
           <AxButton intent="quiet" size="sm" disabled={busy} onClick={() => setAsking(true)}>
             Revoke
           </AxButton>
@@ -404,37 +411,13 @@ export function GrantLine({
             confirmLabel="Revoke"
             onConfirm={async () => {
               await onRevoke(row);
-              // A revoked grant's row leaves the list; if focus fell to the page, park it on the list.
-              focusAfterRemoval('[data-return-focus="grant-lines"]');
+              // A revoked grant's line leaves; if focus fell to the page, land it where the caller says.
+              focusAfterRemoval(landOn);
             }}
           />
-        </>
+        </Inline>
       )}
-    </div>
-  );
-}
-
-/**
- * The workspace surface's one section heading — "Right now", "Granted by you",
- * "Previous conversations", the Memory tiers, the Files shelves.
- *
- * AN `h3`, NOT A `div` (TASK-446). Every use of this sits one level inside a
- * region that `AgentView` heads with an `h2` — a tab panel or the rail — so the
- * level is fixed by where the component is allowed to appear, not guessed per
- * call site. That is also why there is no `level` prop: a caller free to pick
- * its own number is how a tree acquires an `h2` that skips to an `h4`, and the
- * one honest alternative (a context-derived level) would be machinery for a
- * surface that has exactly one depth.
- *
- * The typography is unchanged — Tailwind's preflight strips the browser's
- * heading font-size, weight and margin, so this renders byte-for-byte as it
- * did as a `div`.
- */
-export function SectionLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <h3 className="mb-2.5 mt-6 text-[11.5px] font-medium text-muted-foreground first:mt-0">
-      {children}
-    </h3>
+    </Stack>
   );
 }
 

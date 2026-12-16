@@ -64,11 +64,7 @@ function useLoad<T>(load: () => Promise<T>, context: string): [Load<T>, () => vo
 }
 
 function DownloadOnly({ title, description, onDownload }: { title: string; description: string; onDownload(): void }) {
-  return (
-    <div className="flex flex-1 items-center justify-center">
-      <EmptyState title={title} description={description} action={{ label: 'Download', onClick: onDownload }} />
-    </div>
-  );
+  return <EmptyState title={title} description={description} action={{ label: 'Download', onClick: onDownload }} />;
 }
 
 function FromContentOrigin({
