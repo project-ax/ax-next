@@ -5,7 +5,7 @@
  * what the page sends.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ApprovalPrompt } from '@ax/apps-bridge-contract';
@@ -247,8 +247,14 @@ describe('AppsApprovePage', () => {
 
   it('Allow ignores a press until the card has been in view a moment, and again after focus returns', async () => {
     fetchMock.mockResolvedValueOnce(json(200, prompt())).mockResolvedValueOnce(json(200, {}));
+    const listen = vi.spyOn(window, 'addEventListener');
     render(<AppsApprovePage {...IDS} />);
     await screen.findByRole('radio', { name: 'Scout' });
+    // `findBy` waits with React's act() switched off, so the card's mount effect (the one that
+    // listens for focus and visibility) runs as its own task and can land after `findBy`
+    // resolves. Fire the events before then and nobody hears them. Wait for the listener.
+    await waitFor(() => expect(listen).toHaveBeenCalledWith('focus', expect.any(Function)));
+    listen.mockRestore();
     // One agent is picked already, so Allow looks live on first paint...
     expect(allow().hasAttribute('disabled')).toBe(false);
     // ...but a press inside the delay (a double-click timed to land here) does nothing.
