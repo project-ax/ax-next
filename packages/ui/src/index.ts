@@ -45,6 +45,7 @@ export { FocusPage, type FocusPageProps } from './components/FocusPage.js';
 export { BasePage, type BasePageProps } from './components/BasePage.js';
 export { InsetBlock, type InsetBlockProps } from './components/InsetBlock.js';
 export { List, ListRow, type ListProps, type ListRowProps, type ListDensity } from './components/List.js';
+export { BulletList, BulletItem, type BulletListProps, type BulletItemProps } from './components/BulletList.js';
 export { Disclosure, type DisclosureProps } from './components/Disclosure.js';
 export { Popover, type PopoverCloseReason, type PopoverProps } from './components/Popover.js';
 export { Timeline, TimelineEntry, TimelineFold, type TimelineFoldProps, type TimelineProps, type TimelineEntryProps, type TimelineEntryAction } from './components/Timeline.js';
