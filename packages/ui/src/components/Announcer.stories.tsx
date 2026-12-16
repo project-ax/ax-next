@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Stack } from '../layout/Stack.js';
 import { Announcer } from './Announcer.js';
+import { Button } from './Button.js';
 import { Text } from './Text.js';
 
 const meta = {
@@ -20,3 +22,18 @@ export const Default: Story = {
     </Stack>
   ),
 };
+
+function SaidAgainDemo() {
+  const [count, setCount] = useState(0);
+  return (
+    <Stack gap="sm">
+      <Text role="meta">The region below says the same words each time the button is pressed.</Text>
+      <Button intent="secondary" onClick={() => setCount((n) => n + 1)}>
+        Say it again
+      </Button>
+      <Announcer sequence={count}>{count > 0 ? 'Remembered again.' : ''}</Announcer>
+    </Stack>
+  );
+}
+
+export const SaidAgain: Story = { render: () => <SaidAgainDemo /> };
