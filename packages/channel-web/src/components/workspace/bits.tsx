@@ -95,9 +95,9 @@ export const STATE_TONE: Record<DotState, StatusTone> = {
 export function Elapsed({ since }: { since: string | null }) {
   if (!since || formatTimestamp(since) === null) return null;
   return (
-    <span>
+    <>
       started <Timestamp value={since} />
-    </span>
+    </>
   );
 }
 

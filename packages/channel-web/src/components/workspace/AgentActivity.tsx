@@ -1,7 +1,7 @@
-import { Card, InsetBlock, Stack, StatusMark, Text } from '@project-ax/ui';
+import { Card, InsetBlock, Inline, Section, Stack, StatusMark, Text } from '@project-ax/ui';
 import { useAgentRail } from '@/lib/workspace-rail';
 import type { AgentDetail, AgentRailData } from '@/lib/workspace-api';
-import { Elapsed, SectionLabel, STATE_TONE, stateWord } from './bits';
+import { Elapsed, STATE_TONE, stateWord } from './bits';
 
 /**
  * The side panel's Activity view: what the agent is doing right now, and the
@@ -17,9 +17,10 @@ export function AgentActivity({
 }) {
   const { rail, loading, error } = useAgentRail(agent.id, agent.state, busy);
   return (
-    <Stack gap="xs">
-      <SectionLabel>Right now</SectionLabel>
-      <RightNow agent={agent} rail={rail} loading={loading} error={error} />
+    <Stack gap="xl">
+      <Section title="Right now">
+        <RightNow agent={agent} rail={rail} loading={loading} error={error} />
+      </Section>
       <ThisWeek rail={rail} loading={loading} error={error} />
     </Stack>
   );
@@ -62,39 +63,41 @@ function RightNow({
   const word =
     agent.state === 'resting' && line !== null ? 'working' : agent.state;
   return (
-    <>
-      <InsetBlock>
-        <Stack gap="xs">
-          <div className="flex items-center gap-2 text-[12.5px] font-medium">
-            <StatusMark tone={STATE_TONE[word]} />
+    <InsetBlock>
+      <Stack gap="xs">
+        <Inline gap="sm">
+          <StatusMark tone={STATE_TONE[word]} />
+          <Text inline role="body-strong">
             {stateWord(word)}
-          </div>
-          <div className="text-[13px]">{line?.phrase ?? ''}</div>
-          {line !== null && (
-            <div className="flex justify-between text-[12px] text-muted-foreground">
-              <span>
-                {line.counter
-                  ? `${line.counter.done} of ${line.counter.total} ${line.counter.unit}`
-                  : ''}
-              </span>
+          </Text>
+        </Inline>
+        {line?.phrase ? <Text wrap="words">{line.phrase}</Text> : null}
+        {line !== null && (
+          <Inline justify="between" gap="sm">
+            <Text role="meta" inline>
+              {line.counter
+                ? `${line.counter.done} of ${line.counter.total} ${line.counter.unit}`
+                : ''}
+            </Text>
+            <Text role="meta" inline>
               <Elapsed since={line.startedAt} />
-            </div>
+            </Text>
+          </Inline>
+        )}
+        {/*
+          A failed read is worth one line here, because the state word above
+          it would otherwise pass for an answer. A deployment with no activity
+          producer says nothing extra: the state word IS the honest answer
+          there, and a notice would be noise on every render forever.
+        */}
+        {!loading &&
+          (error !== null || rail?.activity.status === 'failed') && (
+            <Text role="caption">
+              We couldn&apos;t read what it&apos;s doing just now.
+            </Text>
           )}
-          {/*
-            A failed read is worth one line here, because the state word above
-            it would otherwise pass for an answer. A deployment with no activity
-            producer says nothing extra: the state word IS the honest answer
-            there, and a notice would be noise on every render forever.
-          */}
-          {!loading &&
-            (error !== null || rail?.activity.status === 'failed') && (
-              <Text role="caption">
-                We couldn&apos;t read what it&apos;s doing just now.
-              </Text>
-            )}
-        </Stack>
-      </InsetBlock>
-    </>
+      </Stack>
+    </InsetBlock>
   );
 }
 
@@ -149,28 +152,25 @@ function ThisWeek({
   const { status, rows } = rail.counters;
   if (error !== null || status !== 'ok' || rows.length === 0) return null;
   return (
-    <>
-      <SectionLabel>This week</SectionLabel>
+    <Section title="This week">
       <Card>
         <Stack gap="sm">
           {rows.map((row) => (
             <Stack key={row.id} gap="xs">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[13px]">{row.label}</span>
-                <span className="text-[13px] tabular-nums">{row.value}</span>
-              </div>
+              <Inline justify="between" align="baseline" gap="sm">
+                <Text inline>{row.label}</Text>
+                <Text inline>{row.value}</Text>
+              </Inline>
               {/*
                 The definition is rendered, not tucked into a tooltip. This is
                 the number a person will quote at somebody, and a number whose
                 meaning is one hover away is a number whose meaning drifts.
               */}
-              <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-                {row.definition}
-              </p>
+              <Text role="caption">{row.definition}</Text>
             </Stack>
           ))}
         </Stack>
       </Card>
-    </>
+    </Section>
   );
 }

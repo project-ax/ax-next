@@ -201,17 +201,6 @@
       "count": 2
     }
   },
-  "packages/channel-web/src/components/workspace/AgentActivity.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 6
-    },
-    "ax-ui/no-classname": {
-      "count": 7
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 8
-    }
-  },
   "packages/channel-web/src/components/workspace/AgentApps.tsx": {
     "ax-ui/no-classname": {
       "count": 1
@@ -336,7 +325,7 @@
       "count": 11
     },
     "ax-ui/no-raw-elements": {
-      "count": 18
+      "count": 17
     }
   }
 }
