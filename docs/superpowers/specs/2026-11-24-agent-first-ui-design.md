@@ -201,7 +201,7 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 | `Timestamp` | One formatter, relative recent / absolute on hover. Replaces 7 helpers (`ago`, `timeAgo`, `RowTime`, `shortDay`, `checkInWhen`, `updateStamp`, `Elapsed`). |
 | `Tabs`, `Menu`, `Tooltip` | One selected style each (today tabs come in three). |
 
-**Patterns (16)**
+**Patterns (17)**
 
 | Pattern | Replaces (examples) |
 |---|---|
@@ -210,6 +210,7 @@ components and 30 primitives.** Anything not on this list needs a design-system 
 | `Section` | `title`, `description?`, `action?`, `collapsible?` (not built: a disclosure that heads its part of the page is `Disclosure heading`, S7b-5), `scope?` (§6.3 rule 9). Replaces hand-rolled h2 blocks, settings CardHeaders, SettingsDisclosure, SectionLabel/SectionHeader variants. |
 | `List` + `ListRow` | `leading`, `title`, `meta`, `trailing`, `description`, `onOpen`, `menu`, `expandable`, `density`. List owns dividers. Replaces ~20 row implementations (DecisionRow header, TaskItem, LinkRow, ApprovalRow, ToolRow, SettingsRow, SettingsDetailRow, SkillRow, Sites rows, AuthProviders li, AgentToggleRow, RoleCard, AwaitingReview…) and three divider methods. |
 | `KeyValueList` | StorageTab/SlackTab `dl`s, DetailItem. |
+| `BulletList` + `BulletItem` | `label` (required) names it; items are text or inline parts (a link, a button). Markdown's bulleted list for a short list built from data (S8-5). Replaces the hand-made `ul`s of SlackTab's leftover apps, AppsApprovePage's requested tools and RequestLeftOutNotice. Rows are `List`; prose is `Markdown`. |
 | `DataTable` | `columns`, `rows`, `loading`, `error`, `empty` required. FactsMemory, UsagePrices, SlackBots, Storage and DefaultRoutines tables. |
 | `Timeline` + `TimelineEntry` | UpdateEntry, RunRow, ReplyEntry (near byte-identical today). `TimelineFold` folds a run of entries into one item. |
 | `AsyncState` | `status`, `skeleton: rows \| lines \| block`, `empty`, `error {onRetry}`. Replaces PaneStatus, ReadFailure, ReadError×2, LoadingRows/Loading×2, Note×2, SectionNote, three identical LoadFailures, ~15 loose "Loading…" `<p>`s. |
@@ -232,7 +233,7 @@ wrap channel-web's own frame parser and renderer. *(My call: these are generic, 
 charts or embedded frames should get them for free rather than each writing a composite.)*
 
 **AX-specific composites stay in channel-web**, in `packages/channel-web/src/composites/` — `TurnAnchor` (S7); `ActivitySteps`,
-`StillWorking` and `MemoryUsedScope`, the memory chip's test handle (S7b-2; its focus box moved to refs in S8-3); `DecisionScope` (the decision parts' test handles) and `TaskProseBox` (S7b-3; `ApprovalCard`, `DecisionRow` and the decision blocks are package parts around those two); `ConsentRegion` (the region a resolved grant hands focus back to), `GrantScope`, `ThreadGrants` and `NoteBox` (S7b-4; `GrantRow` and the conversation footer are package parts around them), `VerdictLegend` (the tool-verdict key) and `AccessNoticeScope` (the access disclosure's test handle) (S8-4; `GrantLinesLanding` retired in S8-3); `AgentLoadingPane` (the agent view's loading region, found by agent id), `KeptMountedPage` (the conversation kept mounted under settings) and `PinnedReceipt` (the memory Undo receipt pinned in view) (S8-3). `ArtifactCard` is a
+`StillWorking` and `MemoryUsedScope`, the memory chip's test handle (S7b-2; its focus box moved to refs in S8-3); `DecisionScope` (the decision parts' test handles) and `TaskProseBox` (S7b-3; `ApprovalCard`, `DecisionRow` and the decision blocks are package parts around those two); `ConsentRegion` (the region a resolved grant hands focus back to), `GrantScope`, `ThreadGrants` and `NoteBox` (S7b-4; `GrantRow` and the conversation footer are package parts around them), `VerdictLegend` (the tool-verdict key) and `AccessNoticeScope` (the access disclosure's test handle) (S8-4; `GrantLinesLanding` retired in S8-3); `AgentLoadingPane` (the agent view's loading region, found by agent id), `KeptMountedPage` (the conversation kept mounted under settings) and `PinnedReceipt` (the memory Undo receipt pinned in view) (S8-3). `BrandWordmark` (the product's name drawn as its mark), its two small parts `WordmarkDot` and `WordmarkName`, and `LogoPreviewTile` (Admin › Branding's light and dark preview tiles) (S8-5). `ArtifactCard` is a
 `FileTile` wrapper and needs no composite. (The visual-frame wiring is not one: since S7-2
 VisualFrame renders the package `Frame` on a `Card`.) Same folder, same rules
 as any app's composites (below), and the first candidates for promotion if something turns out to be generic.

@@ -1,24 +1,26 @@
 /**
- * BrandMark — the product mark in the chat sidebar, admin sidebar, sign-in
- * card, and setup wizard. One source of truth, now driven by the operator's
- * branding config (`useBranding()`):
+ * BrandMark — the product mark at the top of the workspace sidebar, the sign-in
+ * page, the boot screen and the setup wizard. One source of truth, driven by
+ * the operator's branding config (`useBranding()`):
  *
- *   - No logo            → the Figma AX mark + name, or a dot + custom name.
+ *   - No logo            → the AX design mark + name, or a dot + custom name.
  *   - Logo, type "full"  → the logo alone (it carries its own wordmark).
  *   - Logo, type "icon"  → a small square logo + the name beside it.
  *
  * Light/dark: render the variant matching the resolved theme; if only a light
- * logo is set, CSS-invert it in dark mode (ideal for monochrome marks).
+ * logo is set, invert it in dark mode (ideal for monochrome marks).
  *
  * The default AX mark + name is also the loading state — BrandMark mounts after
  * App's own loading gate, so a branded deploy lands straight on its logo
  * without flashing "ax", while an unbranded deploy shows "ax" immediately.
  *
- * `size` tracks the call-sites: `md` (19px wordmark) for sidebar headers, `xl`
- * (28px) for the login + setup cards. The logo height tracks the wordmark.
+ * `size` tracks the call-sites: `md` for the sidebar header, `xl` for the
+ * sign-in, boot and setup pages. It sizes the logo. The name is the
+ * `BrandWordmark` composite (display size), except beside an icon logo in the
+ * sidebar, where it is body text. The operator's name is always a text node.
  */
-import { Image } from '@project-ax/ui';
-import { cn } from '@/lib/utils';
+import { CustomSection, Image, Inline, Text } from '@project-ax/ui';
+import { BrandWordmark } from '@/composites/BrandWordmark';
 import { useBranding } from '@/lib/branding-context';
 import { logoUrl } from '@/lib/branding';
 import { useResolvedTheme } from '@/lib/theme';
@@ -28,38 +30,24 @@ export type BrandMarkSize = 'md' | 'xl';
 
 export interface BrandMarkProps {
   size?: BrandMarkSize;
-  className?: string;
+  /** Ignored since S8-5. WorkspaceSidebar (S8-3's file) still passes it; drop both at S8-6. */
+  workspace?: boolean;
 }
 
-const SIZE: Record<
-  BrandMarkSize,
-  { dot: string; word: string; logo: 'sm' | 'md' }
-> = {
-  md: {
-    dot: 'size-1.5',
-    word: 'text-[19px] font-medium tracking-[-0.015em] leading-none',
-    logo: 'sm',
-  },
-  xl: {
-    dot: 'size-2',
-    word: 'text-[28px] font-medium tracking-[-0.015em] leading-none',
-    logo: 'md',
-  },
-};
-
-export function BrandMark({ size = 'md', className, workspace = false }: BrandMarkProps & { workspace?: boolean }) {
-  const cfg = SIZE[size];
+export function BrandMark({ size = 'md' }: BrandMarkProps) {
   const { branding, loaded } = useBranding();
   const resolved = useResolvedTheme();
   const name = branding.name.length > 0 ? branding.name : 'ax';
+  const logo = size === 'xl' ? 'md' : 'sm';
 
-  const showLogo = loaded && branding.light;
-  if (!showLogo) {
+  if (!(loaded && branding.light)) {
     return (
-      <span className={cn('flex items-center gap-2.5', className)}>
-        {name === 'ax' ? <AxDesignMark /> : <span aria-hidden="true" className={cn('inline-block rounded-full bg-primary', cfg.dot)} />}
-        <span className={cn(cfg.word, 'ax-brand font-brand', workspace && 'text-[29px] font-semibold tracking-[-0.02em]')}>{name}</span>
-      </span>
+      <Inline gap="sm">
+        {name === 'ax' ? <AxDesignMark /> : null}
+        <CustomSection reason="No package part draws a product's name as its mark: Text stops at body size, and a Heading would put the name in the page outline.">
+          <BrandWordmark name={name} tone="brand" dot={name !== 'ax'} />
+        </CustomSection>
+      </Inline>
     );
   }
 
@@ -72,17 +60,19 @@ export function BrandMark({ size = 'md', className, workspace = false }: BrandMa
   // logo should supply an explicit dark variant instead.
   if (branding.logoType === 'icon') {
     return (
-      <span className={cn('flex items-center gap-2.5', className)}>
-        <Image src={src} alt="" size={cfg.logo} invert={invert} />
-        <span className={cn(cfg.word, 'text-foreground', workspace && 'font-brand text-[15px] font-semibold tracking-normal')}>{name}</span>
-      </span>
+      <Inline gap="sm">
+        <Image src={src} alt="" size={logo} invert={invert} />
+        {size === 'xl' ? (
+          <CustomSection reason="No package part draws a product's name as its mark: Text stops at body size, and a Heading would put the name in the page outline.">
+            <BrandWordmark name={name} tone="plain" />
+          </CustomSection>
+        ) : (
+          <Text role="body-strong">{name}</Text>
+        )}
+      </Inline>
     );
   }
 
   // logoType === 'full' — the logo carries its own wordmark, so render it alone.
-  return (
-    <span className={cn('flex items-center gap-2.5', className)}>
-      <Image src={src} alt={name} size={cfg.logo} shape="wide" invert={invert} />
-    </span>
-  );
+  return <Image src={src} alt={name} size={logo} shape="wide" invert={invert} />;
 }

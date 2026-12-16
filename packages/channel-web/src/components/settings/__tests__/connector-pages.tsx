@@ -11,7 +11,7 @@
  *   the prefill the router gives it (cut to what the form shows), so a suite can hand it any prefill.
  * - `stubConnectorsList()` answers the reads the Connectors list makes when a page leaves for it.
  */
-import { render, type RenderResult } from '@testing-library/react';
+import { render, screen, within, type RenderResult } from '@testing-library/react';
 import { vi } from 'vitest';
 import { RoutedAdminShell } from '@/components/admin/__tests__/routed-admin-shell';
 import { UserProvider } from '@/lib/user-context';
@@ -78,4 +78,19 @@ export function stubConnectorsList(connectors: connectorsLib.ConnectorSummary[] 
   vi.spyOn(connectorsLib, 'listConnectors').mockResolvedValue(connectors);
   vi.spyOn(connectorsLib, 'listAuthoredProposals').mockResolvedValue([]);
   vi.spyOn(directoryLib, 'searchDirectory').mockResolvedValue(directoryPage());
+}
+
+/** The Connectors tab's Awaiting approval shelf: a package List with this name. */
+export const REQUESTS_LIST = 'Requests awaiting approval';
+
+/** A request's row on the Awaiting approval shelf, found by the name it shows (the row had a test id before S8-5). */
+export async function requestRow(name: string): Promise<HTMLElement> {
+  const shelf = await screen.findByRole('list', { name: REQUESTS_LIST });
+  return within(shelf).getByText(name).closest('li') as HTMLElement;
+}
+
+/** That row, or null when the shelf or the row is gone. */
+export function queryRequestRow(name: string): HTMLElement | null {
+  const shelf = screen.queryByRole('list', { name: REQUESTS_LIST });
+  return shelf === null ? null : (within(shelf).queryByText(name)?.closest('li') ?? null);
 }

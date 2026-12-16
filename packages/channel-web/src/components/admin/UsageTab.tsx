@@ -338,7 +338,7 @@ function UsageRow({ user, limits, busy, onPause, onResume, onEditLimits }: Usage
   return (
     <ListRow
       title={label}
-      meta={<><span>{formatUsd(user.spendUsd)}</span> · <span>{formatCount(user.turnsLast24h)} messages</span>{subline && <> · <span>{subline}</span></>}</>}
+      meta={<><Text inline role="meta">{formatUsd(user.spendUsd)}</Text> · <Text inline role="meta">{`${formatCount(user.turnsLast24h)} messages`}</Text>{subline && <> · <Text inline role="meta">{subline}</Text></>}</>}
       expandable={{
         content: (
           <Stack gap="xs">

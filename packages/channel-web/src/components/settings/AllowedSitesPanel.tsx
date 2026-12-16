@@ -23,8 +23,8 @@ import { SiteAgentsDialog } from './SiteAgentsDialog';
  * the panel says so instead of guessing.
  *
  * NOT connectors: these are individual hosts, not credentialed services. Hosts
- * render through React text nodes (auto-escaped); never raw inner HTML. shadcn
- * primitives + semantic tokens only (invariant #6).
+ * render through React text nodes (auto-escaped); never raw inner HTML. `@project-ax/ui`
+ * parts only (invariant #6).
  */
 export function AllowedSitesPanel() {
   const [agents, setAgents] = useState<ChatAgentSummary[]>([]);

@@ -33,7 +33,7 @@
  * attach route. Untrusted skill text (id / description / connector ids) renders
  * through React text nodes (auto-escaped) — never raw HTML.
  *
- * shadcn primitives + semantic tokens only (invariant #6).
+ * `@project-ax/ui` parts only (invariant #6).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AsyncState, Button as AxButton, ConfirmAction, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Select, Stack, StatusBadge, Tabs, Text, TextField } from '@project-ax/ui';
@@ -693,13 +693,13 @@ export function SkillsAppStore({ isAdmin, agentId: fixedAgentId, agentName }: { 
           <Notice tone="info">
             {shareResult.kind === 'submitted' ? (
               <>
-                <code className="font-mono">{shareResult.skillId}</code> was
+                <Text role="code" inline>{shareResult.skillId}</Text> was
                 submitted for admin review. Once admitted, it ships to everyone
                 and your editable copy is retired.
               </>
             ) : (
               <>
-                <code className="font-mono">{shareResult.skillId}</code> is
+                <Text role="code" inline>{shareResult.skillId}</Text> is
                 already submitted and pending admin review.
               </>
             )}

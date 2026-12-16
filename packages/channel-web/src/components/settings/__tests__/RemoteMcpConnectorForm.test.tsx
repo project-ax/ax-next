@@ -1675,7 +1675,7 @@ describe('tool permissions (TASK-737)', () => {
       serve(inventory());
       await openEditor();
       await screen.findByRole('group', { name: 'Permission for Search issues' });
-      expect(screen.getByTestId('tool-permission-suggestions')).toHaveTextContent(NOTE);
+      expect(screen.getByText(NOTE)).toBeInTheDocument();
       expect(isSuggested('Search issues')).toBe(true);
       expect(isSuggested('Create issue')).toBe(true);
       expect(isSuggested('Update issue')).toBe(true);
@@ -1694,10 +1694,10 @@ describe('tool permissions (TASK-737)', () => {
       fireEvent.click(within(group('Update issue')).getByRole('radio', { name: 'Deny' }));
       fireEvent.click(within(group('Update issue')).getByRole('radio', { name: 'Ask first' }));
       expect(isSuggested('Update issue')).toBe(false);
-      expect(screen.getByTestId('tool-permission-suggestions')).toBeVisible();
+      expect(screen.getByText(NOTE)).toBeVisible();
       fireEvent.click(within(group('Search issues')).getByRole('radio', { name: 'Deny' }));
       expect(screen.queryByText('Suggested')).toBeNull();
-      expect(screen.queryByTestId('tool-permission-suggestions')).toBeNull();
+      expect(screen.queryByText(NOTE)).toBeNull();
     });
 
     it('Save writes the untouched suggestions, and once saved they are no longer marked', async () => {
@@ -1724,7 +1724,7 @@ describe('tool permissions (TASK-737)', () => {
       await screen.findByRole('group', { name: 'Permission for Search issues' });
       expect(pressed('Search issues')).toEqual(['Allow']);
       expect(screen.queryByText('Suggested')).toBeNull();
-      expect(screen.queryByTestId('tool-permission-suggestions')).toBeNull();
+      expect(screen.queryByText(NOTE)).toBeNull();
     });
 
     it('keeps the badges when the connector saves but its tool permissions do not', async () => {
@@ -1747,7 +1747,7 @@ describe('tool permissions (TASK-737)', () => {
       );
       await openEditor();
       await screen.findByRole('group', { name: 'Permission for Search issues' });
-      expect(screen.queryByTestId('tool-permission-suggestions')).toBeNull();
+      expect(screen.queryByText(NOTE)).toBeNull();
       expect(screen.queryByText('Suggested')).toBeNull();
     });
 
@@ -1756,7 +1756,7 @@ describe('tool permissions (TASK-737)', () => {
       await openEditor();
       await screen.findByRole('group', { name: 'Permission for get_issue' });
       expect(screen.queryByText('Suggested')).toBeNull();
-      expect(screen.queryByTestId('tool-permission-suggestions')).toBeNull();
+      expect(screen.queryByText(NOTE)).toBeNull();
     });
   });
 

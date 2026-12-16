@@ -15,7 +15,7 @@
  * UNTRUSTED. Every field of every listing is third-party registry text. The
  * host cleans it at sync and shapes it at the route, and this module still
  * reads it defensively, because a host bug must not be able to put a
- * verified shield on a listing. `normalizeDirectoryPage` NEVER UPGRADES
+ * verified mark on a listing. `normalizeDirectoryPage` NEVER UPGRADES
  * TRUST: only an exact `'domain'` with a publisher named is a proven
  * publisher, only an exact `'key'` or `'signin'` claims a way to connect, a
  * listing without an id or an address the editor can save (`serverHost`) is
@@ -126,7 +126,7 @@ function normalizeEntry(raw: unknown): DirectoryEntry | null {
     title: title.trim() ? title : id,
     description: text(raw.description),
     publisher,
-    // A verified shield must name who it verifies.
+    // A verified mark must name who it verifies.
     publisherProof: raw.publisherProof === 'domain' && publisher.trim() !== '' ? 'domain' : 'account',
     url,
     auth,

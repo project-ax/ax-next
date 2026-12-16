@@ -26,7 +26,8 @@ import {
 } from '@/lib/connector-tool-permissions';
 import type { Ref } from 'react';
 import type { ToolPermissionsState } from '@/lib/use-tool-permissions';
-import { AsyncState, Fieldset, List, ListRow, Notice, StatusBadge, Text, ToggleGroup } from '@project-ax/ui';
+import { AsyncState, CustomSection, Fieldset, List, ListRow, Notice, Section, StatusBadge, Text, ToggleGroup } from '@project-ax/ui';
+import { VerdictLegend } from '@/composites/VerdictLegend';
 import { TheirDescription } from '@/components/workspace/bits';
 
 /** Shared with the rail's connector details view (TASK-742): one look for the three choices. */
@@ -104,11 +105,7 @@ function ToolGroup({
 }) {
   if (!tools.length) return null;
   return (
-    <section aria-label={label} className="flex flex-col gap-1">
-      <div className="flex items-baseline justify-between gap-2">
-        <h4 className="text-sm font-medium">{label}</h4>
-        {caption && <Text role="meta" inline>{caption}</Text>}
-      </div>
+    <Section title={label} description={caption}>
       <List label={`${label} tool permissions`} density="compact">
         {tools.map((tool) => (
           <ToolRow
@@ -121,7 +118,7 @@ function ToolGroup({
           />
         ))}
       </List>
-    </section>
+    </Section>
   );
 }
 
@@ -182,10 +179,7 @@ export function ConnectorToolPermissions({
           // A suggestion comes from how each tool describes ITSELF, which we
           // can't check. Save writes every choice on screen, suggestions
           // included (TASK-764), so say so before the person presses Save.
-          <p data-testid="tool-permission-suggestions" className="text-sm text-muted-foreground">
-            Suggestions come from how the connector describes its tools — check them
-            before saving.
-          </p>
+          <Text role="meta">Suggestions come from how the connector describes its tools — check them before saving.</Text>
         )}
         {unavailable && (
           // Couldn't reach it (or couldn't list) is a failed read, so it offers
@@ -227,17 +221,9 @@ export function ConnectorToolPermissions({
         Choose what agents may do with each tool. People can make these stricter
         for their own agent, never looser.
       </Text>
-      <ul
-        aria-label="What each choice means"
-        className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"
-      >
-        {TOOL_VERDICT_OPTIONS.map(({ value, label, Icon }) => (
-          <li key={value} className="flex items-center gap-1">
-            <Icon aria-hidden="true" className="size-3.5" />
-            {label}
-          </li>
-        ))}
-      </ul>
+      <CustomSection reason="No package part is a key to an icon-only control's icons: List draws rows, and this is one short wrapping line.">
+        <VerdictLegend label="What each choice means" items={TOOL_VERDICT_OPTIONS} />
+      </CustomSection>
       {body}
     </Fieldset>
   );

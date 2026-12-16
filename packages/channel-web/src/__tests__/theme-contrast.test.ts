@@ -308,7 +308,7 @@ const QUIET_TEXT = '--muted-foreground';
  * `--muted` is what TASK-380 was: `text-muted-foreground` on `bg-muted`
  * measured 4.40:1 in light mode in a real browser — under the floor, and
  * unmeasured here because `--muted` was in neither list. It is not a rare
- * pairing, and it is not decorative: five sites render it as text a person
+ * pairing, and it is not decorative: four sites render it as text a person
  * has to read — the Steps trigger in `AgentConversation`, every INACTIVE
  * `TabsTrigger` (`TabsList` sets the pair and only `data-[state=active]`
  * overrides it, so this is every tab strip in the product), the Routines

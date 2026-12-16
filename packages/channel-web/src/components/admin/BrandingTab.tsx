@@ -11,8 +11,7 @@
  * while something differs from the last saved state). A save toasts; a failed
  * one keeps the bar and shows the error above it. "Clear branding" asks first.
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { cn } from '@/lib/utils';
+import { useEffect, useRef, useState } from 'react';
 import { useBranding } from '@/lib/branding-context';
 import {
   putBranding,
@@ -20,7 +19,8 @@ import {
   ALLOWED_LOGO_TYPES,
   type PutBrandingInput,
 } from '@/lib/branding';
-import { Button as AxButton, ConfirmAction, FilePicker, Image, Inline, List, ListRow, Notice, SaveBar, Section, Select, SettingsPage, Stack, Text, TextField, toast } from '@project-ax/ui';
+import { Button as AxButton, ConfirmAction, CustomSection, FilePicker, Grid, Inline, List, ListRow, Notice, SaveBar, Section, Select, SettingsPage, Stack, Text, TextField, toast } from '@project-ax/ui';
+import { LogoPreviewTile } from '@/composites/LogoPreviewTile';
 import { useAdminPage } from './admin-page';
 
 interface PendingLogo {
@@ -95,69 +95,6 @@ function LogoField({
         </Text>
       </Inline>
     </Stack>
-  );
-}
-
-// Fixed light/dark swatches for the preview — these are the *content* (we're
-// showing how the logo reads on a light vs dark surface), not theme colors,
-// so they intentionally don't track the active theme.
-function PreviewTile({
-  surface,
-  src,
-  invert,
-  name,
-  logoType,
-}: {
-  surface: 'light' | 'dark';
-  src: string | null;
-  invert: boolean;
-  name: string;
-  logoType: 'full' | 'icon';
-}) {
-  const display = name.length > 0 ? name : 'ax';
-  const textClass = surface === 'light' ? 'text-zinc-900' : 'text-white';
-  const word = (
-    <span
-      className={cn(
-        'text-[19px] font-medium tracking-[-0.015em] leading-none',
-        textClass,
-      )}
-    >
-      {display}
-    </span>
-  );
-  let mark: ReactNode;
-  if (src === null) {
-    mark = (
-      <span className="flex items-center">
-        <span
-          aria-hidden="true"
-          className="inline-block size-[5px] rounded-full bg-primary mr-2 -translate-y-[3px]"
-        />
-        {word}
-      </span>
-    );
-  } else if (logoType === 'icon') {
-    mark = (
-      <span className="flex items-center gap-2">
-        <Image src={src} alt="" size="sm" invert={invert} />
-        {word}
-      </span>
-    );
-  } else {
-    mark = (
-      <Image src={src} alt={display} size="md" shape="wide" invert={invert} />
-    );
-  }
-  return (
-    <div
-      className={cn(
-        'flex items-center justify-center h-20 rounded-lg border border-border',
-        surface === 'light' ? 'bg-white' : 'bg-zinc-900',
-      )}
-    >
-      {mark}
-    </div>
   );
 }
 
@@ -287,6 +224,7 @@ export function BrandingTab() {
           : null;
   const darkSrc = darkChosen ?? lightSrc;
   const darkInvert = darkChosen === null && lightSrc !== null;
+  const display = name.length > 0 ? name : 'ax';
 
   return (
     <SettingsPage {...page}>
@@ -348,22 +286,14 @@ export function BrandingTab() {
                 expandable={{
                   content: (
                     <>
-                      <div className="grid grid-cols-2 gap-3">
-                        <PreviewTile
-                          surface="light"
-                          src={lightSrc}
-                          invert={false}
-                          name={name}
-                          logoType={logoType}
-                        />
-                        <PreviewTile
-                          surface="dark"
-                          src={darkSrc}
-                          invert={darkInvert}
-                          name={name}
-                          logoType={logoType}
-                        />
-                      </div>
+                      <Grid columns={2} gap="md">
+                        <CustomSection reason="No package surface stays light or dark whatever the app's theme: the preview shows the logo on both.">
+                          <LogoPreviewTile surface="light" src={lightSrc} invert={false} name={display} logoType={logoType} />
+                        </CustomSection>
+                        <CustomSection reason="No package surface stays light or dark whatever the app's theme: the preview shows the logo on both.">
+                          <LogoPreviewTile surface="dark" src={darkSrc} invert={darkInvert} name={display} logoType={logoType} />
+                        </CustomSection>
+                      </Grid>
                       <AxButton intent="quiet" disabled={saving} onClick={() => setClearOpen(true)}>
                         Clear branding
                       </AxButton>

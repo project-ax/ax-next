@@ -17,7 +17,7 @@ import { PersonalUsageLine } from './PersonalUsageLine';
 import { useUser } from '../lib/user-context';
 import { signOut } from '../lib/auth';
 import { useTheme, setTheme, type Theme } from '../lib/theme';
-import { Avatar, CustomSection, MenuItem, MenuRadioGroup, MenuSub, Text } from '@project-ax/ui';
+import { Avatar, CustomSection, MenuItem, MenuRadioGroup, MenuSub, Stack, Text } from '@project-ax/ui';
 import { SidebarMenu } from '@/composites/SidebarMenu';
 import { SETTINGS_OPENER_ATTR } from '../lib/settings-return-focus';
 
@@ -69,17 +69,17 @@ export function UserMenu({
         // that goes nowhere.
         openerAttr={onOpenAdminSettings !== undefined ? SETTINGS_OPENER_ATTR : undefined}
         header={
-          <>
-            <div className="flex items-center gap-2.5">
-              <Avatar name={user.name} size="lg" shape="round" tone="neutral" />
-              <div className="min-w-0">
-                <Text role="body-strong" truncate>{user.name}</Text>
-                <Text role="caption" truncate>{user.email}</Text>
-              </div>
-            </div>
+          // The avatar sits above the name, so the name and the email can truncate in the menu's width (an Inline's
+          // children don't shrink; S8-2's ask banner made the same call).
+          <Stack gap="sm">
+            <Avatar name={user.name} size="lg" shape="round" tone="neutral" />
+            <Stack gap="none">
+              <Text role="body-strong" truncate>{user.name}</Text>
+              <Text role="caption" truncate>{user.email}</Text>
+            </Stack>
             <PersonalUsageLine />
             <Text role="caption">ax v0.3</Text>
-          </>
+          </Stack>
         }
       >
         <MenuItem onSelect={() => onOpenAdminSettings?.()}>Settings</MenuItem>

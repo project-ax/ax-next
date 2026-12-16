@@ -47,6 +47,18 @@ describe('ErrorBoundary', () => {
     expect(screen.queryByText(/shape drift/)).toBeNull();
   });
 
+  it('the fallback is an alert, and offers both ways out: Try again and Reload page', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(
+      <ErrorBoundary surface="test">
+        <Boom />
+      </ErrorBoundary>,
+    );
+    expect(screen.getByRole('alert').textContent).toMatch(/this part hit a snag/i);
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reload page' })).toBeTruthy();
+  });
+
   it('try-again resets the boundary so the subtree can recover', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     let shouldThrow = true;

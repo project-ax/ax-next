@@ -40,6 +40,12 @@ describe('AgentToolPicker', () => {
     expect(screen.getByText('Pick what this agent can use.')).toBeTruthy();
   });
 
+  it("each area's tools are a group named for the area", () => {
+    setup();
+    const group = screen.getByRole('group', { name: 'Routines tools' });
+    expect(within(group).getAllByRole('checkbox').length).toBeGreaterThan(0);
+  });
+
   it('ticking Routines picks its six tools', () => {
     const onChange = setup();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Routines' }));

@@ -54,12 +54,11 @@
  *
  * Untrusted text (connector name / description, and everything in a request,
  * which an agent wrote) renders through React text nodes (auto-escaped) —
- * never raw HTML. shadcn primitives + semantic tokens
- * only (invariant #6).
+ * never raw HTML. `@project-ax/ui` parts only (invariant #6).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
-import { AsyncState, Button, ConfirmAction, EmptyState, IconButton, Inline, List, ListPage, ListRow, Menu, MenuItem, Notice, Section, Stack, Text, Timestamp } from '@project-ax/ui';
+import { AsyncState, Button, ConfirmAction, EmptyState, IconButton, List, ListPage, ListRow, Menu, MenuItem, Notice, Section, Stack, Text, Timestamp } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import {
   listConnectors,
@@ -81,7 +80,6 @@ import { currentPath, pushPath } from '@/lib/app-history';
 import { settingsRoutePath, type SettingsRoute } from '@/lib/settings-route';
 import { NewConnectorChooser } from './NewConnectorChooser';
 import { ConnectorDirectory } from './ConnectorDirectory';
-import { RoleCard } from '@/components/admin/RoleCard';
 import { useAdminPage } from '@/components/admin/admin-page';
 
 /**
@@ -329,51 +327,34 @@ export function ConnectorsTab({ view }: { view: 'list' | 'directory' }) {
               when there is at least one. */}
           {groups.length > 0 && (
             <Section title={`Awaiting approval (${groups.length})`}>
-              {groups.map((g) => {
-                const r = g.newest;
-                const reach = proposalReach(r.proposal);
-                return (
-                  <div
-                    key={g.connectorId}
-                    data-testid={`connector-request-${g.connectorId}`}
-                  >
-                    <RoleCard
-                      pill="request"
+              <List label="Requests awaiting approval">
+                {groups.map((g) => {
+                  const r = g.newest;
+                  const reach = proposalReach(r.proposal);
+                  return (
+                    <ListRow
+                      key={g.connectorId}
                       title={r.name}
-                      caption={askedByCaption(g)}
-                    >
-                      <Stack gap="md">
-                        {/* Requests from before an upgrade surface too, so the
-                            age helps an admin spot (and Dismiss) a stale one. */}
-                        <Text role="meta">
-                          Requested <Timestamp value={r.updatedAt} />
-                        </Text>
-                        {reach.length > 0 && (
-                          <Text role="meta" wrap="words">
-                            {`Would reach ${reach.join(', ')}`}
-                          </Text>
-                        )}
-                        <Inline wrap justify="end">
-                          <Button
-                            intent="quiet"
-                            size="sm"
-                            onClick={() => setDismissing(g)}
-                          >
-                            Dismiss
-                          </Button>
-                          <Button
-                            intent="primary"
-                            size="sm"
-                            onClick={() => open({ kind: 'connector-request', connectorId: g.connectorId })}
-                          >
+                      // Requests from before an upgrade surface too, so the age helps an admin spot (and Dismiss) a stale one.
+                      meta={<>Requested <Timestamp value={r.updatedAt} /></>}
+                      below={
+                        <Stack gap="xs">
+                          <Text role="meta" wrap="words">{askedByCaption(g)}</Text>
+                          {reach.length > 0 && <Text role="meta" wrap="words">{`Would reach ${reach.join(', ')}`}</Text>}
+                        </Stack>
+                      }
+                      trailing={
+                        <>
+                          <Button intent="quiet" size="sm" onClick={() => setDismissing(g)}>Dismiss</Button>
+                          <Button intent="primary" size="sm" onClick={() => open({ kind: 'connector-request', connectorId: g.connectorId })}>
                             Set it up
                           </Button>
-                        </Inline>
-                      </Stack>
-                    </RoleCard>
-                  </div>
-                );
-              })}
+                        </>
+                      }
+                    />
+                  );
+                })}
+              </List>
             </Section>
           )}
 

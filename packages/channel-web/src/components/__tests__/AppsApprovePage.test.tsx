@@ -318,7 +318,8 @@ describe('AppsApprovePage', () => {
   it('a 404 shows a plain not-found state', async () => {
     fetchMock.mockResolvedValueOnce(json(404, { error: 'not-found' }));
     render(<AppsApprovePage {...IDS} />);
-    expect(await screen.findByText("This link doesn't work any more")).toBeTruthy();
+    const notFound = await screen.findByText("This link doesn't work any more");
+    expect(notFound.closest('[role="status"]')).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
     expect(screen.queryByRole('button', { name: /try again/i })).toBeNull();
   });
@@ -339,7 +340,8 @@ describe('AppsApprovePage', () => {
   it('inside a frame it asks for its own tab and offers no Allow', async () => {
     vi.spyOn(window, 'top', 'get').mockReturnValue({} as Window);
     render(<AppsApprovePage {...IDS} />);
-    expect(await screen.findByText('Open this link in its own tab to continue.')).toBeTruthy();
+    const framed = await screen.findByText('Open this link in its own tab to continue.');
+    expect(framed.closest('[role="status"]')).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });

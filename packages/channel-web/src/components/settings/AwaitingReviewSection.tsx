@@ -16,7 +16,7 @@
  * text nodes (auto-escaped) — never raw HTML.
  */
 import { useEffect, useState } from 'react';
-import { AsyncState, Button, List, ListRow, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
+import { AsyncState, Button, Disclosure, List, ListRow, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
 import { listCatalogRequests } from '@/lib/catalog';
 import type { CatalogRequest } from '@ax/skills';
 import { BundleReviewDialog } from '@/components/admin/BundleReviewDialog';
@@ -24,7 +24,6 @@ import { BundleReviewDialog } from '@/components/admin/BundleReviewDialog';
 export function AwaitingReviewSection({ onReviewed }: { onReviewed: () => void }) {
   const [requests, setRequests] = useState<CatalogRequest[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState(false);
   const [reviewing, setReviewing] = useState<CatalogRequest | null>(null);
 
   async function refresh(): Promise<void> {
@@ -44,16 +43,8 @@ export function AwaitingReviewSection({ onReviewed }: { onReviewed: () => void }
   const count = requests?.length ?? 0;
 
   return (
-    <div className="flex flex-col gap-2 pt-1">
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        className="self-start text-sm text-muted-foreground hover:text-foreground"
-      >
-        {expanded ? '▾' : '▸'} Awaiting review ({count})
-      </button>
-
-      {expanded && (
+    <>
+      <Disclosure summary={`Awaiting review (${count})`}>
         <Stack gap="sm">
           {error ? (
             <AsyncState
@@ -94,7 +85,7 @@ export function AwaitingReviewSection({ onReviewed }: { onReviewed: () => void }
             </List>
           )}
         </Stack>
-      )}
+      </Disclosure>
 
       {reviewing !== null && (
         <BundleReviewDialog
@@ -107,6 +98,6 @@ export function AwaitingReviewSection({ onReviewed }: { onReviewed: () => void }
           }}
         />
       )}
-    </div>
+    </>
   );
 }

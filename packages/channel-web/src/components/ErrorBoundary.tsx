@@ -22,7 +22,7 @@
  * useful and harmless.
  */
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { Button, Card, Inline, Stack, Text } from '@project-ax/ui';
+import { Button, Inline, Notice, Stack } from '@project-ax/ui';
 
 interface ErrorBoundaryProps {
   /** Which surface this boundary guards — shown in the console log line. */
@@ -86,28 +86,16 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       return this.props.fallback;
     }
     return (
-      <div
-        role="alert"
-        className="flex flex-1 items-center justify-center bg-background p-6"
-      >
-        
-        <Card>
-          <Stack gap="md">
-            <Text role="body-strong">This part hit a snag</Text>
-            <Text role="meta">
-              Something went wrong showing this panel. Your chats and work are
-              safe — give it another try, or reload the page for a fresh start.
-            </Text>
-            <Inline>
-              <Button intent="primary" onClick={this.handleRetry}>Try again</Button>
-              <Button onClick={this.handleReload}>
-                Reload page
-              </Button>
-            </Inline>
-          </Stack>
-        </Card>
-        
-      </div>
+      <Stack gap="sm">
+        {/* A danger Notice is the alert: it says what happened and offers Try again. */}
+        <Notice tone="danger" title="This part hit a snag" action={{ label: 'Try again', onClick: this.handleRetry }}>
+          Something went wrong showing this panel. Your chats and work are safe — give it another try, or reload the
+          page for a fresh start.
+        </Notice>
+        <Inline>
+          <Button onClick={this.handleReload}>Reload page</Button>
+        </Inline>
+      </Stack>
     );
   }
 }

@@ -5,7 +5,7 @@
  * Remove button; a plain save keeps it, because a successful read only proves
  * it is missing from this boot. Names are the host's own words; rendered as text.
  */
-import { AsyncState, Checkbox, Fieldset, Notice, Stack, Text } from '@project-ax/ui';
+import { AsyncState, Checkbox, Fieldset, Grid, Notice, Stack, Text } from '@project-ax/ui';
 import {
   AUTOMATIC_TOOLS,
   groupAgentTools,
@@ -111,20 +111,18 @@ function PickerBody({
             {picked > 0 && !allOn && (
               <Text role="caption">{`${picked} of ${area.tools.length} picked`}</Text>
             )}
-            <ul
-              aria-label={`${area.label} tools`}
-              className="m-0 grid list-none grid-cols-2 gap-2 p-0 pl-6 sm:grid-cols-3"
-            >
-              {area.tools.map((name) => (
-                <li key={name}>
+            <Fieldset legend={`${area.label} tools`} hideLegend>
+              <Grid columns={{ base: 2, md: 3 }} gap="sm">
+                {area.tools.map((name) => (
                   <Checkbox
+                    key={name}
                     label={name}
                     checked={selected.includes(name)}
                     onChange={(on) => onChange(setTools(selected, [name], on))}
                   />
-                </li>
-              ))}
-            </ul>
+                ))}
+              </Grid>
+            </Fieldset>
           </Stack>
         );
       })}

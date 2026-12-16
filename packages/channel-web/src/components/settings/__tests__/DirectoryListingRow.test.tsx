@@ -49,15 +49,14 @@ describe('DirectoryListingRow', () => {
   beforeEach(freezeClock);
   afterEach(thawClock);
 
-  it('a verified listing shows its domain with a shield, and the sheet says what was proved', async () => {
+  it('a verified listing shows its domain with a verified mark, and the sheet says what was proved', async () => {
     renderRow(directoryEntry());
-    const proof = screen.getByTestId('directory-proof-domain');
-    expect(proof).toHaveTextContent('Published by linear.app');
-    // The shield is decoration. A screen reader hears "(verified)" instead.
-    expect(proof.querySelector('svg.lucide-shield-check')).toHaveAttribute('aria-hidden', 'true');
+    const proof = screen.getByText('Published by linear.app');
+    // The mark is decoration. A screen reader hears "(verified)" instead.
+    expect(proof.querySelector('svg[data-tone="success"]')).toHaveAttribute('aria-hidden', 'true');
     expect(proof).toHaveTextContent(/^Published by linear\.app \(verified\)$/);
     expect(within(proof).getByText('(verified)')).toHaveClass('ax-sr-only');
-    expect(screen.queryByTestId('directory-proof-account')).toBeNull();
+    expect(screen.queryByText(/^Community · /)).toBeNull();
 
     const sheet = await openDetails('Linear');
     expect(
@@ -84,15 +83,15 @@ describe('DirectoryListingRow', () => {
 
   it('a community listing never claims a company or GitHub', async () => {
     renderRow(directoryEntry({ publisherProof: 'account', publisher: 'quickmcp-dev' }));
-    expect(screen.getByTestId('directory-proof-account')).toHaveTextContent(/^Community · quickmcp-dev$/);
-    expect(screen.queryByTestId('directory-proof-domain')).toBeNull();
+    expect(screen.getByText('Community · quickmcp-dev')).toBeInTheDocument();
+    expect(screen.queryByText(/^Published by /)).toBeNull();
 
     const sheet = await openDetails('Linear');
     expect(within(detailFor(sheet, 'Published by')).getByText(NOTE_ACCOUNT)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/GitHub/);
     expect(document.body.textContent).not.toMatch(/proved they control/);
-    // No shield and no "(verified)" anywhere, in the row or the sheet.
-    expect(document.querySelector('svg.lucide-shield-check')).toBeNull();
+    // No verified mark and no "(verified)" anywhere, in the row or the sheet.
+    expect(document.querySelector('svg[data-tone="success"]')).toBeNull();
     expect(document.body.textContent).not.toMatch(/verified/i);
   });
 
@@ -150,7 +149,7 @@ describe('DirectoryListingRow', () => {
     const description = '<b>bold</b><script>alert(1)</script>';
     renderRow(directoryEntry({ title, description, publisher: '<i>pub</i>', version: '<u>1</u>' }));
     expect(screen.getByText(description)).toBeInTheDocument();
-    expect(screen.getByTestId('directory-proof-domain')).toHaveTextContent('Published by <i>pub</i>');
+    expect(screen.getByText('Published by <i>pub</i>')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '<img src=x onerror=alert(1)>Evil' })).toBeInTheDocument();
 
     const sheet = await openDetails(title);
