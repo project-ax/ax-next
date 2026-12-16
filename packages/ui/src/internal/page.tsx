@@ -1,7 +1,10 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { Heading } from '../components/Heading.js';
 import { IconButton } from '../components/IconButton.js';
+import { Text } from '../components/Text.js';
+import { Inline } from '../layout/Inline.js';
 import type { WidthToken } from '../foundation/tokens.js';
 import { cx } from './cx.js';
 import { FOCUSABLE } from './focusable.js';
@@ -164,6 +167,11 @@ function ScrollFrame({ width, nav, children, ...header }: Omit<PageFrameProps, '
 interface AsideBase {
   /** Names the panel: the complementary landmark ("Memory", "Files"), or the sheet ("Memory panel"). */
   label: string;
+  /** A heading row at the panel's top: this title as the page's level-2 heading, `meta` beside it. The content then
+   *  opens at level 3. Without it the panel draws its content only, which opens at level 2. */
+  title?: string | undefined;
+  /** A short fact beside `title` ("3 files"). Ignored without `title`. */
+  meta?: string | undefined;
   /** Column: `default` is the `narrow` token, `wide` half the page, never narrower than `form` (something to read).
    *  Sheet: `default` is the `narrow` token, `wide` the viewport less xl. A sheet is never wider than the viewport. */
   size?: 'default' | 'wide' | undefined;
@@ -215,8 +223,49 @@ const SHEET =
   'ax-border-0 ax-border-l ax-border-solid ax-border-line-border ax-bg-surface ax-shadow-overlay focus:ax-outline-none';
 const SHEET_WIDTH = { default: 'ax-w-narrow', wide: 'ax-w-sheet-wide' } as const;
 // Close sits over the content's top-right corner, after it in the DOM: focus on open lands in the content, not on
-// Close (whose tooltip would pop and take the first Escape). The content leaves that corner free.
+// Close (whose tooltip would pop and take the first Escape). A titled aside's heading row leaves that corner free; an
+// untitled one's content must.
 const SHEET_CLOSE = 'ax-absolute ax-right-sm ax-top-sm';
+// The panel's content box, in both presentations: padded, and the panel's one scroller (the aside only clips).
+const ASIDE_CONTENT =
+  'ax-flex ax-min-h-none ax-flex-1 ax-flex-col ax-gap-sm ax-overflow-y-auto ax-box-border ax-px-md ax-pb-xl';
+// A titled panel's heading row: never shrinks or scrolls, at least a touch target tall, so the sheet's Close
+// (over its right end) sits inside it.
+const ASIDE_BAND =
+  'ax-flex ax-shrink-0 ax-items-center ax-justify-between ax-gap-sm ax-box-border ax-min-h-touch ax-px-lg ax-py-sm';
+// The room the sheet's Close takes at the end of a titled panel's heading row.
+const CLOSE_ROOM = 'ax-h-touch ax-w-touch ax-shrink-0';
+
+/** The panel's inside: an optional heading row, then the padded content box that scrolls. */
+function AsideBody({ aside, clearClose }: { aside: WorkspaceAside; clearClose: boolean }) {
+  if (!aside.title) {
+    return (
+      <div className={cx(ASIDE_CONTENT, 'ax-pt-sm')}>
+        <PageBody>{aside.content}</PageBody>
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className={ASIDE_BAND}>
+        <PageBody>
+          <Inline gap="sm" align="baseline">
+            <Heading>{aside.title}</Heading>
+            {aside.meta ? (
+              <Text role="meta" inline>
+                {aside.meta}
+              </Text>
+            ) : null}
+          </Inline>
+        </PageBody>
+        {clearClose ? <span aria-hidden="true" className={CLOSE_ROOM} /> : null}
+      </div>
+      <div className={ASIDE_CONTENT}>
+        <HeadingLevelContext.Provider value={3}>{aside.content}</HeadingLevelContext.Provider>
+      </div>
+    </>
+  );
+}
 // The padded `wide` column. Padded inside the column, as Thread's column is, so on desktop the header lines up with a
 // `fill` body's thread; Thread takes the same gutter from ShellContext, so they line up compact too.
 const PADDED_WIDE = cx('ax-box-border', COLUMN, WIDTH.wide);
@@ -270,7 +319,7 @@ export function WorkspaceFrame({ body, top, footer, aside, children, ...header }
           <AsideSheet aside={aside} />
         ) : aside ? (
           <aside aria-label={aside.label} className={cx(ASIDE, ASIDE_WIDTH[aside.size ?? 'default'])}>
-            <PageBody>{aside.content}</PageBody>
+            <AsideBody aside={aside} clearClose={false} />
           </aside>
         ) : null}
       </div>
@@ -328,7 +377,7 @@ function AsideSheet({ aside }: { aside: SheetAside }) {
           onCloseAutoFocus={onCloseAutoFocus}
         >
           <Dialog.Title className="ax-sr-only">{`${aside.label} panel`}</Dialog.Title>
-          <PageBody>{aside.content}</PageBody>
+          <AsideBody aside={aside} clearClose={!aside.ownClose} />
           {aside.ownClose ? null : (
             <div ref={close} className={SHEET_CLOSE}>
               <Dialog.Close asChild>
