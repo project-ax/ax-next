@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { SkillForm } from '../SkillForm';
 import type { SkillDetail } from '@ax/skills';
 
@@ -191,6 +191,20 @@ describe('SkillForm (form-first)', () => {
     fireEvent.click(addCustom);
 
     expect(await screen.findByLabelText('Remove connector my-custom-connector')).toBeTruthy();
+  });
+
+  it('the raw editor previews what it parsed: the name, the description and the connectors', async () => {
+    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
+    await fillValidForm('greeter', 'A friendly skill.');
+    await openOptions();
+    fireEvent.click(screen.getByLabelText(/Advanced — edit raw/i));
+    const preview = (await screen.findByText('Parsed preview')).parentElement as HTMLElement;
+    expect(within(preview).getByText('Name')).toBeInTheDocument();
+    expect(within(preview).getByText('greeter')).toBeInTheDocument();
+    expect(within(preview).getByText('Description')).toBeInTheDocument();
+    expect(within(preview).getByText('A friendly skill.')).toBeInTheDocument();
+    expect(within(preview).getByText('Connectors')).toBeInTheDocument();
+    expect(within(preview).getByText('none')).toBeInTheDocument();
   });
 
   it('removes a connector chip', async () => {

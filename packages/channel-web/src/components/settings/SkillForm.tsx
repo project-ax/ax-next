@@ -25,8 +25,10 @@ import {
   Form,
   FormActions,
   Grid,
+  IconButton,
   Inline,
   InsetBlock,
+  KeyValueList,
   Notice,
   SaveBar,
   Stack,
@@ -642,14 +644,13 @@ function FormFields({
             {form.connectors.map((c) => (
               <Inline key={c} gap="xs">
                 <StatusBadge tone="neutral">{c}</StatusBadge>
-                <button
-                  type="button"
-                  aria-label={`Remove connector ${c}`}
-                  className="shrink-0 rounded-sm opacity-70 hover:opacity-100"
+                <IconButton
+                  label={`Remove connector ${c}`}
+                  icon={X}
+                  intent="quiet"
+                  size="sm"
                   onClick={() => removeConnector(c)}
-                >
-                  <X className="h-3 w-3" />
-                </button>
+                />
               </Inline>
             ))}
           </Inline>
@@ -702,29 +703,27 @@ function RawEditor({ value, onChange, parsed }: RawEditorProps) {
         <Text role="caption">Parsed preview</Text>
         {parsed.ok ? (
           <InsetBlock>
-<Stack gap="md">
-            <div>
-              <Text role="meta">Name</Text>
-              <div className="text-sm font-mono">{parsed.value.id}</div>
-            </div>
-            <div>
-              <Text role="meta">Description</Text>
-              <div className="text-sm">{parsed.value.description}</div>
-            </div>
-            <div>
-              <div className="text-xs text-muted-foreground mb-1">Connectors</div>
-              {parsed.value.connectors.length === 0 ? (
-                <Text role="meta" inline>none</Text>
-              ) : (
-                parsed.value.connectors.map((c) => (
-                  <StatusBadge key={c} tone="neutral">
-                    {c}
-                  </StatusBadge>
-                ))
-              )}
-            </div>
-          </Stack>
-</InsetBlock>
+            <KeyValueList
+              layout="stacked"
+              items={[
+                { label: 'Name', value: <Text role="code" inline>{parsed.value.id}</Text> },
+                { label: 'Description', value: parsed.value.description },
+                {
+                  label: 'Connectors',
+                  value:
+                    parsed.value.connectors.length === 0 ? (
+                      <Text role="meta" inline>none</Text>
+                    ) : (
+                      <Inline gap="xs" wrap>
+                        {parsed.value.connectors.map((c) => (
+                          <StatusBadge key={c} tone="neutral">{c}</StatusBadge>
+                        ))}
+                      </Inline>
+                    ),
+                },
+              ]}
+            />
+          </InsetBlock>
         ) : (
           <Notice tone="danger">{liveError}</Notice>
         )}

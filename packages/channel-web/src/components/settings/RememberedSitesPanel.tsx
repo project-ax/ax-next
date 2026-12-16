@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AsyncState, Button, Card, EmptyState, formatTimestamp, List, ListRow, Section, StatusBadge, Timestamp } from '@project-ax/ui';
+import { AsyncState, Button, Card, EmptyState, formatTimestamp, List, ListRow, Section, StatusBadge, Text, Timestamp } from '@project-ax/ui';
 import { logRequestFailure } from '@/lib/http';
 import {
   listRememberedSites,
@@ -42,7 +42,7 @@ type ListState =
  * it". The third is not a decoration on the second — see `ListState`, and see
  * the render branch, which draws no list at all when it does not have one.
  *
- * shadcn primitives + semantic tokens only (invariant #6). Hosts render
+ * `@project-ax/ui` parts only (invariant #6). Hosts render
  * through React text nodes (auto-escaped); never raw inner HTML.
  */
 export function RememberedSitesPanel() {
@@ -211,7 +211,7 @@ export function RememberedSitesPanel() {
         with no word on whether it worked. That is the #611 lesson one level up
         — the notice belongs to the PANEL, not to the row and not to the Card.
       */}
-      {notice && <p className="px-1 text-xs text-muted-foreground">{notice}</p>}
+      {notice && <Text role="caption">{notice}</Text>}
     </Section>
   );
 }
