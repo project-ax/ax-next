@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Search } from 'lucide-react';
-import { Button, Card, Checkbox, Disclosure, EmptyState, Notice, Section, Stack, TextField, Text } from '@project-ax/ui';
+import { Button, Card, Checkbox, Disclosure, EmptyState, Fieldset, Inline, Notice, Section, Stack, TextField, Text } from '@project-ax/ui';
 import type { CatalogProvider } from '@/lib/models-admin';
 import { countModels } from '@/lib/models-picker';
 import { cachedNote, countLine, providerNoKey, providerProblem } from '@/lib/models-copy';
@@ -48,10 +48,10 @@ export function ModelCatalogPane(props: ModelCatalogPaneProps) {
               onChange={onQueryChange}
               placeholder="Search by name or provider"
             />
-            <div className="flex items-center justify-between text-sm text-muted-foreground">
-              <p role="status" aria-live="polite">
+            <Inline justify="between" wrap>
+              <Text role="meta" live="polite">
                 {countLine(shownCount, total, filtering)}
-              </p>
+              </Text>
               {filtering && shownCount > 0 && (
                 <Button
                   type="button"
@@ -63,7 +63,7 @@ export function ModelCatalogPane(props: ModelCatalogPaneProps) {
                   Select all {shownCount} shown
                 </Button>
               )}
-            </div>
+            </Inline>
           </Stack>
           <Stack gap="md">
             {filtering && shownCount === 0 && (
@@ -115,19 +115,18 @@ export function ModelCatalogPane(props: ModelCatalogPaneProps) {
                         )}
                       </Text>
                     )}
-                    <ul className="flex flex-col gap-1">
+                    <Fieldset legend={`${p.name} models`} hideLegend>
                       {p.models.map((m) => (
-                        <li key={m.ref}>
-                          {/* The raw ref describes the box (it was a hover title): two providers' same-named models stay apart. */}
-                          <Checkbox
-                            label={m.label}
-                            description={m.ref}
-                            checked={selected.has(m.ref)}
-                            onChange={() => onToggle(m.ref)}
-                          />
-                        </li>
+                        // The raw ref describes the box (it was a hover title): two providers' same-named models stay apart.
+                        <Checkbox
+                          key={m.ref}
+                          label={m.label}
+                          description={m.ref}
+                          checked={selected.has(m.ref)}
+                          onChange={() => onToggle(m.ref)}
+                        />
                       ))}
-                    </ul>
+                    </Fieldset>
                   </Stack>
                 </Disclosure>
               );

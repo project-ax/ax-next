@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { CatalogProvider } from '@/lib/models-admin';
 import { filterProviders, removeModel, setDefault, toggleModel, addModels, type Draft } from '@/lib/models-picker';
 import { ModelCatalogPane } from '../ModelCatalogPane';
@@ -66,6 +66,13 @@ describe('ModelCatalogPane', () => {
     expect(screen.getByRole('checkbox', { name: /Claude Opus 4\.7/ })).toHaveAccessibleDescription(OPUS);
     expect(screen.getByRole('button', { name: /Anthropic/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /OpenRouter/ })).toBeInTheDocument();
+  });
+
+  it("each provider's models are a group named for the provider", () => {
+    render(<Harness />);
+    const group = screen.getByRole('group', { name: 'Anthropic models' });
+    expect(within(group).getByRole('checkbox', { name: /Claude Opus 4\.7/ })).toBeInTheDocument();
+    expect(within(group).queryByRole('checkbox', { name: /Kimi K3/ })).toBeNull();
   });
 
   it('a provider group starts open, its models unmount when it is collapsed, and they come back when it opens again', () => {
@@ -232,5 +239,7 @@ describe('SelectedModelsPane', () => {
     await pickModelAction('Kimi K3', 'Remove model');
     expect(screen.getByText('No models yet')).toBeInTheDocument();
     await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    // With no row left, focus parks on the pane's title (read by screen readers only).
+    expect(screen.getByRole('heading', { name: 'Available to users (0)' })).toHaveFocus();
   });
 });

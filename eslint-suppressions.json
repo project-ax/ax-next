@@ -23,36 +23,12 @@
       "count": 2
     }
   },
-  "packages/channel-web/src/components/admin/AgentToolPicker.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 2
-    }
-  },
   "packages/channel-web/src/components/admin/AuthProvidersTab.tsx": {
     "ax-ui/no-raw-elements": {
       "count": 1
     }
   },
   "packages/channel-web/src/components/admin/AuthoredSkillsSection.tsx": {
-    "ax-ui/no-raw-elements": {
-      "count": 1
-    }
-  },
-  "packages/channel-web/src/components/admin/ModelCatalogPane.tsx": {
-    "ax-ui/no-classname": {
-      "count": 2
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 4
-    }
-  },
-  "packages/channel-web/src/components/admin/SelectedModelsPane.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
     "ax-ui/no-raw-elements": {
       "count": 1
     }
