@@ -14,18 +14,12 @@
  * shared ones in `MemoryCorrection.tsx`. The state behind this block is
  * `useConversationMemory`, owned by `AgentView` (see that hook for why).
  */
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type Ref } from 'react';
 import { Button, Disclosure, Inline, List, ListRow, Stack, StatusBadge, Text, Timestamp } from '@project-ax/ui';
 import type { FactMemoryStatement } from '@/lib/workspace-api';
 import type { ConversationMemory, LearnedRow } from '@/lib/use-conversation-memory';
 import { previewSource, type TurnSource } from '@/lib/thread-jump';
-import {
-  MemoryFixDialog,
-  MemoryForgetDialog,
-  MemoryReceipt,
-  memoryRowLanding,
-  useMemoryReceipt,
-} from './MemoryCorrection';
+import { MemoryFixDialog, MemoryForgetDialog, MemoryReceipt, useMemoryReceipt } from './MemoryCorrection';
 import {
   LEARNED_EARLIER,
   LEARNED_EXTRACTING,
@@ -126,10 +120,8 @@ export function LearnedInChat({
       setReceiptRowId(fix.row.id);
     },
     // Undo, or a receipt running out with focus in it, lands on the row's
-    // line — or on this block's heading once a forgotten row has left (TASK-651).
-    // The heading is the toggle, a package Disclosure's summary, so it is passed
-    // by ref: the summary can't carry `data-memory-heading`.
-    scope: rootRef,
+    // words — or on this block's heading once a forgotten row has left (TASK-651).
+    // The heading is the toggle, a package Disclosure's summary.
     heading: titleRef,
   });
 
@@ -181,10 +173,10 @@ export function LearnedInChat({
 
   /*
     Where focus goes once a Fix or a Forget saves is the dialogs' job
-    (`outcomeScope`, TASK-644): the button it was on is gone — re-keyed to the
+    (`outcomeLine`, TASK-644): the button it was on is gone — re-keyed to the
     fixed row's new id, or replaced by the receipt — so it lands on the
     receipt's outcome line, with Undo the next Tab stop. There is only ever one
-    receipt in this block, so the block itself is the scope.
+    receipt in this block, so the hook's one outcome line is the one.
   */
 
   const summary = memory.status === 'loading'
@@ -257,6 +249,7 @@ export function LearnedInChat({
                     <MemoryReceipt
                       receipt={current}
                       now={receipt.now}
+                      landings={receipt.landings}
                       onUndo={(row) => void receipt.undo(row)}
                       onUndoFix={(fix) => void receipt.undoFix(fix)}
                     />
@@ -276,6 +269,7 @@ export function LearnedInChat({
                   <MemoryReceipt
                     receipt={current}
                     now={receipt.now}
+                    landings={receipt.landings}
                     onUndo={(row) => void receipt.undo(row)}
                     onUndoFix={(fix) => void receipt.undoFix(fix)}
                   />
@@ -285,6 +279,7 @@ export function LearnedInChat({
                   <LearnedLine
                     key={statement.id}
                     learned={r}
+                    titleRef={receipt.rowRef(statement.id)}
                     now={now}
                     note={note}
                     below={below}
@@ -314,7 +309,7 @@ export function LearnedInChat({
         target={fixTarget}
         agentId={agentId}
         visibility={visibility}
-        outcomeScope={rootRef}
+        outcomeLine={receipt.landings.outcomeLine}
         onClose={() => setFixTarget(null)}
         onSaved={(reason, { id, value }) => {
           if (fixTarget !== null) {
@@ -330,7 +325,7 @@ export function LearnedInChat({
         target={forgetTarget}
         agentId={agentId}
         visibility={visibility}
-        outcomeScope={rootRef}
+        outcomeLine={receipt.landings.outcomeLine}
         onClose={() => setForgetTarget(null)}
         onForgotten={(row) => {
           // Kept listed so its receipt can stand in its place.
@@ -466,6 +461,7 @@ function segments(
 
 function LearnedLine({
   learned,
+  titleRef,
   now,
   note,
   source,
@@ -475,6 +471,8 @@ function LearnedLine({
   onForget,
 }: {
   learned: LearnedRow;
+  /** The row's words: where focus lands after an Undo (`useMemoryReceipt().rowRef`). */
+  titleRef?: Ref<HTMLElement>;
   now: number;
   note: string | null;
   /** A receipt that belongs under the row (a fix's Undo). */
@@ -513,10 +511,11 @@ function LearnedLine({
   return (
     <ListRow
       title={text}
-      // The memory's own line is where focus lands after an Undo (TASK-651): script-focusable and named by the
-      // statement, so landing on it reads the memory back.
+      // The memory's own words are where focus lands after an Undo (TASK-651): script-focusable, so landing on them
+      // reads the memory back.
+      {...(titleRef !== undefined ? { titleRef } : {})}
       meta={
-        <span role="group" aria-label={text} {...memoryRowLanding(row.id)}>
+        <>
           {turnId !== undefined && source !== undefined && (
             <Button
               ref={sourceLink}
@@ -532,15 +531,13 @@ function LearnedLine({
               {learnedSourceText(source.speaker)}
             </Button>
           )}
-          {turnId !== undefined && source !== undefined && arrivedAt !== null && <span aria-hidden="true"> · </span>}
-          {arrivedAt !== null && (
-            <span>
-              <Timestamp value={arrivedAt} now={new Date(now)} />
-            </span>
+          {turnId !== undefined && source !== undefined && arrivedAt !== null && (
+            <Text inline role="meta" spoken="">{' · '}</Text>
           )}
+          {arrivedAt !== null && <Timestamp value={arrivedAt} now={new Date(now)} />}
           {/* Said out loud by the receipt's announcer, not here (TASK-651). */}
-          {note !== null && <span> {note}</span>}
-        </span>
+          {note !== null && <>{' '}{note}</>}
+        </>
       }
       trailing={
         <>

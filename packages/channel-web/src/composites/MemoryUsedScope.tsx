@@ -1,30 +1,24 @@
 /**
- * A composite: the box one answer's "Used N memories" disclosure sits in (TASK-628).
+ * A composite: the memory chip's test handle (TASK-628).
  *
- * The chip's focus chain needs one box around three siblings: the receipt's screen-reader announcer, the disclosure
- * (its summary, its rows and the receipt), and the Fix dialog. A saved Fix lands focus on the receipt's outcome line
- * (TASK-644). When the receipt goes, focus lands on the row it was about, or on the summary when that row is gone
- * (TASK-651). The receipt hook and the dialog find those places by looking inside this box, so it has to hold all
- * three, which a ref on the disclosure alone can't. Tests find the chip by its test id.
+ * The chip's focus chain used to look for its landing places inside this box. It now runs on refs: the receipt, its
+ * outcome line, each row's words and the summary are held by `useMemoryReceipt`'s landings, its `rowRef` and the
+ * summary ref, so nothing looks inside the box any more. It stays only so tests can find the chip: one box around its
+ * announcer, its disclosure and the receipt inside it, which no single package part holds, and no package part passes
+ * a test id through.
  *
  * It draws nothing of its own: no frame, no spacing.
  */
-import type { ReactNode, Ref } from 'react';
+import type { ReactNode } from 'react';
 import { defineComposite } from '@project-ax/ui';
 
 export interface MemoryUsedScopeProps {
-  /** The box, for the receipt hook and the Fix dialog to look inside. */
-  scopeRef: Ref<HTMLDivElement>;
   children: ReactNode;
 }
 
 export const MemoryUsedScope = defineComposite({
   name: 'MemoryUsedScope',
   purpose:
-    "The box one answer's used-memories disclosure sits in: a Fix's receipt, its Undo and the dialog's outcome land on focus targets inside it, and tests find the chip by it.",
-  render: ({ scopeRef, children }: MemoryUsedScopeProps) => (
-    <div ref={scopeRef} data-testid="workspace-memory-used">
-      {children}
-    </div>
-  ),
+    "The memory chip's test handle: one box around its announcer, disclosure and receipt that tests find by a test id. It draws nothing.",
+  render: ({ children }: MemoryUsedScopeProps) => <div data-testid="workspace-memory-used">{children}</div>,
 });

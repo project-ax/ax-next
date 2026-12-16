@@ -222,7 +222,7 @@ describe('MemorySurface', () => {
     const { rerender } = render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
     expect(await screen.findByText('October 15')).toBeInTheDocument();
     expect(recallMock).toHaveBeenCalledWith('a1', { history: false });
-    expect(screen.getByText('Canopy project —')).toBeInTheDocument();
+    expect(screen.getByText('Canopy project —', { exact: false })).toBeInTheDocument();
     // Starting a new chat re-renders the same agent's memory surface.
     rerender(<MemorySurface agentId="a1" agentName="Quill" memory={{ ...read(true) }} />);
     expect(screen.getByText('October 15')).toBeInTheDocument();
@@ -261,7 +261,7 @@ describe('MemorySurface', () => {
     render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
     expect(await screen.findByText('Boston')).toBeInTheDocument();
     expect(screen.getByText('UTC-5')).toBeInTheDocument();
-    expect(screen.getByText('lives in:')).toBeInTheDocument();
+    expect(screen.getByText('lives in:', { exact: false })).toBeInTheDocument();
     expect(screen.getAllByText(new Date('2026-09-01T00:00:00.000Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })).length).toBeGreaterThan(0);
   });
 
@@ -538,7 +538,7 @@ describe('MemorySurface', () => {
     fireEvent.click(screen.getAllByRole('switch', { name: 'Show replaced memories' })[0]!);
 
     const seattle = await screen.findByText('Seattle');
-    expect(seattle).toHaveClass('line-through');
+    expect(seattle.tagName).toBe('S');
     const seattleRow = seattle.closest('tr, li')!;
     expect(seattleRow.textContent).toContain('Retracted');
     expect(seattleRow.textContent).toContain('2026-09-27');
@@ -546,9 +546,9 @@ describe('MemorySurface', () => {
     expect(screen.queryByRole('button', { name: 'Memory actions: Seattle' })).toBeNull();
 
     const boston = screen.getByText('Boston');
-    expect(boston).not.toHaveClass('line-through');
+    expect(boston.closest('s')).toBeNull();
     expect(boston.closest('tr, li')!.textContent).toContain('Replaced by: Denver');
-    expect(screen.getByText('Denver')).not.toHaveClass('line-through');
+    expect(screen.getByText('Denver').closest('s')).toBeNull();
   });
 
   it('shows an overridden row as closed history with a badge, even though it has no until', async () => {
@@ -701,7 +701,7 @@ describe('MemorySurface', () => {
     fireEvent.change(screen.getByLabelText('Search memories'), { target: { value: 'x' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByText('Boston')).toBeInTheDocument();
-    expect(screen.getByText('Boston').closest('[data-memory-row]')?.textContent).toBe('You — lives in: Boston');
+    expect(screen.getByText('Boston').closest('[tabindex="-1"]')?.textContent).toBe('You — lives in: Boston');
     expect(screen.queryByText(/user:alice|alice lives/)).toBeNull();
   });
 
@@ -714,7 +714,7 @@ describe('MemorySurface', () => {
     fireEvent.change(screen.getByLabelText('Search memories'), { target: { value: 'x' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByText('tea')).toBeInTheDocument();
-    expect(screen.getByText('tea').closest('[data-memory-row]')?.textContent).toBe('Priya — likes: tea');
+    expect(screen.getByText('tea').closest('[tabindex="-1"]')?.textContent).toBe('Priya — likes: tea');
     expect(screen.queryByText(/You — likes/)).toBeNull();
   });
 
@@ -999,7 +999,7 @@ describe('MemorySurface — where focus goes after Undo or when the receipt runs
   /** The row's own line — what focus should land on — inside the row that has `fixLabel`. */
   function rowLine(fixLabel: string): Element {
     const value = fixLabel.slice('Fix: '.length);
-    const line = screen.getByText(value).closest('[data-memory-row]');
+    const line = screen.getByText(value).closest('[tabindex="-1"]');
     expect(line).not.toBeNull();
     return line!;
   }
@@ -1041,7 +1041,7 @@ describe('MemorySurface — where focus goes after Undo or when the receipt runs
     const readsBeforeUndo = recallMock.mock.calls.length;
     press(screen.getByRole('button', { name: /^Undo/ }));
 
-    const heading = screen.getByRole('region', { name: 'Memories' });
+    const heading = screen.getByRole('heading', { name: 'Memories' });
     await waitFor(() => expect(document.activeElement).toBe(heading));
     await waitFor(() => expect(recallMock).toHaveBeenCalledTimes(readsBeforeUndo + 1));
     expect(screen.getByText('Loading memories').closest('[role="status"]')).not.toBeNull();
@@ -1052,6 +1052,55 @@ describe('MemorySurface — where focus goes after Undo or when the receipt runs
     await screen.findByRole('button', { name: 'Memory actions: Boston' });
     await waitFor(() => expect(document.activeElement).toBe(rowLine('Fix: Boston')));
     expect(document.activeElement?.textContent).toBe('You — lives in: Boston');
+  });
+
+  /** Forget Boston, then press Undo with the re-read held open: focus waits on the heading. Returns the release. */
+  async function undoWhileReReadIsHeld(): Promise<{ heading: HTMLElement; finish: () => void }> {
+    await forgetBoston();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Memory actions: Boston' })).toBeNull());
+    let finish: () => void = () => {
+      throw new Error('the deferred re-read was never built');
+    };
+    const reRead = new Promise<FactMemoryPage>((resolve) => {
+      finish = () => resolve({ statements: [fact({ id: 'm1' })], degraded: [] });
+    });
+    recallMock.mockImplementationOnce(() => reRead);
+    unforgetMock.mockImplementation(() => {
+      current = [fact({ id: 'm1' })];
+      return Promise.resolve({ restored: ['m1'] });
+    });
+    const readsBeforeUndo = recallMock.mock.calls.length;
+    press(screen.getByRole('button', { name: /^Undo/ }));
+    const heading = screen.getByRole('heading', { name: 'Memories' });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    await waitFor(() => expect(recallMock).toHaveBeenCalledTimes(readsBeforeUndo + 1));
+    return { heading, finish: () => finish() };
+  }
+
+  it('Forget → Undo: a person who leaves the heading while the list re-reads keeps their place when the row arrives', async () => {
+    render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
+    const { finish } = await undoWhileReReadIsHeld();
+    const search = screen.getByLabelText('Search memories');
+    search.focus();
+    await act(async () => {
+      finish();
+    });
+    await screen.findByRole('button', { name: 'Memory actions: Boston' });
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('Forget → Undo: a row drawn after the five-second wait leaves focus on the heading', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<MemorySurface agentId="a1" agentName="Quill" memory={read(true)} />);
+    const { heading, finish } = await undoWhileReReadIsHeld();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_000);
+    });
+    await act(async () => {
+      finish();
+    });
+    await screen.findByRole('button', { name: 'Memory actions: Boston' });
+    expect(document.activeElement).toBe(heading);
   });
 
   it('Fix → Undo lands on the row the Undo put back', async () => {
@@ -1093,7 +1142,7 @@ describe('MemorySurface — where focus goes after Undo or when the receipt runs
       await vi.advanceTimersByTimeAsync(11_000);
     });
     await waitFor(() => expect(screen.queryByText('Forgotten')).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Memories' })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Memories' })));
   });
 
   it('a Forgotten receipt that runs out while it has focus hands focus to the Memories heading', async () => {
@@ -1104,7 +1153,7 @@ describe('MemorySurface — where focus goes after Undo or when the receipt runs
       await vi.advanceTimersByTimeAsync(11_000);
     });
     await waitFor(() => expect(screen.queryByText('Forgotten')).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Memories' })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Memories' })));
   });
 
   it('an Updated receipt that runs out while it has focus hands focus to the fixed row', async () => {

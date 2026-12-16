@@ -29,7 +29,7 @@ import {
  * Text a person can SEE: leaves out the receipt's screen-reader announcer
  * (TASK-651), which says "Remembered again." / "Fix undone." a second time.
  */
-const VISIBLE = { ignore: 'script, style, [data-memory-said] *' };
+const VISIBLE = { ignore: 'script, style, .ax-sr-only' };
 
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/workspace-api');
@@ -116,7 +116,7 @@ describe('MemoryUsedChip', () => {
     const list = screen.getByRole('list', { name: memoryUsedLabel(2) });
     const rows = within(list).getAllByRole('listitem');
     expect(rows).toHaveLength(2);
-    expect(within(rows[0]!).getByRole('group', { name: memoryStatementText(boston) })).toBeTruthy();
+    expect(within(rows[0]!).getByText(memoryStatementText(boston))).toBeTruthy();
     expect(within(rows[0]!).getByRole('button', { name: memoryFixLabel('Boston') })).toBeTruthy();
     expect(within(rows[1]!).getByRole('button', { name: memoryFixLabel('tea') })).toBeTruthy();
   });
@@ -338,9 +338,30 @@ describe('MemoryUsedChip — where focus goes after Undo or when the receipt run
     press(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
 
     const fix = await screen.findByRole('button', { name: memoryFixLabel('Boston') });
-    const row = screen.getByRole('group', { name: memoryStatementText(boston) });
+    const row = screen.getByText(memoryStatementText(boston));
     await waitFor(() => expect(document.activeElement).toBe(row));
     expect(row.compareDocumentPosition(fix) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('a memory the answer used twice: Undo lands on its first line', async () => {
+    render(<MemoryUsedChip used={used([boston, boston])} agentId="a1" />);
+    open();
+    press(screen.getAllByRole('button', { name: memoryFixLabel('Boston') })[0]!);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(MEMORY_FIX_FIELD_LABEL), {
+      target: { value: 'Cambridge' },
+    });
+    press(within(dialog).getByRole('button', { name: 'Save' }));
+    const outcome = await screen.findByText(MEMORY_UPDATED);
+    await waitFor(() => expect(document.activeElement).toBe(outcome));
+
+    press(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: memoryFixLabel('Boston') })).toHaveLength(2),
+    );
+    const lines = screen.getAllByText(memoryStatementText(boston));
+    expect(lines).toHaveLength(2);
+    await waitFor(() => expect(document.activeElement).toBe(lines[0]));
   });
 
   it('a receipt that runs out while it has focus hands focus to the fixed row', async () => {
@@ -352,7 +373,7 @@ describe('MemoryUsedChip — where focus goes after Undo or when the receipt run
       await vi.advanceTimersByTimeAsync(11_000);
     });
     await waitFor(() => expect(screen.queryByText(MEMORY_UPDATED)).toBeNull());
-    expect(document.activeElement).toBe(screen.getByRole('group', { name: memoryStatementText(boston) }));
+    expect(document.activeElement).toBe(screen.getByText(memoryStatementText(boston)));
   });
 
   it("a receipt that runs out after its row is gone hands focus to the chip's summary", async () => {
@@ -387,20 +408,25 @@ describe('MemoryUsedChip — where focus goes after Undo or when the receipt run
   it('says each outcome once: "Updated." by focus alone, "Fix undone." by the live region', async () => {
     render(<MemoryUsedChip used={used([boston])} agentId="a1" />);
     open();
+    // The receipt's announcer: the one screen-reader-only status region in the chip, taken before the action.
+    const announcers = within(screen.getByTestId('workspace-memory-used'))
+      .getAllByRole('status')
+      .filter((el) => el.classList.contains('ax-sr-only'));
+    expect(announcers).toHaveLength(1);
+    const said = announcers[0]!;
+    expect(said.textContent).toBe('');
     const outcome = await fixBoston();
     // The node focus lands on is not itself a live region, so it is not read twice.
     expect(outcome.closest('[role="status"],[role="alert"],[aria-live]')).toBeNull();
-    const said = document.querySelector('[data-memory-said]');
-    expect(said).not.toBeNull();
-    expect(said!.textContent).toBe('');
+    expect(said.textContent).toBe('');
 
     press(screen.getByRole('button', { name: memoryUndoFixLabel('Cambridge') }));
-    await waitFor(() => expect(said!.textContent).toBe(MEMORY_FIX_UNDONE));
-    expect(said!.getAttribute('role')).toBe('status');
+    await waitFor(() => expect(said.textContent).toBe(MEMORY_FIX_UNDONE));
+    expect(said.getAttribute('role')).toBe('status');
     // Focus went to the row, so the visible words are not a second live region.
     const visible = screen
       .getAllByText(MEMORY_FIX_UNDONE)
-      .filter((n) => n.closest('[data-memory-said]') === null);
+      .filter((n) => !said.contains(n));
     expect(visible.length).toBeGreaterThan(0);
     for (const n of visible) {
       expect(n.closest('[role="status"],[role="alert"],[aria-live]')).toBeNull();

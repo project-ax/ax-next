@@ -55,7 +55,7 @@ import {
  * Text a person can SEE: leaves out the receipt's screen-reader announcer
  * (TASK-651), which says "Remembered again." / "Fix undone." a second time.
  */
-const VISIBLE = { ignore: 'script, style, [data-memory-said] *' };
+const VISIBLE = { ignore: 'script, style, .ax-sr-only' };
 
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/workspace-api');
@@ -820,7 +820,7 @@ describe('LearnedInChat — where focus goes after Undo or when the receipt runs
 
     const fix = await screen.findByRole('button', { name: memoryFixLabel(text) });
     // The landing is the memory's own line, named by the statement.
-    const row = screen.getByRole('group', { name: text });
+    const row = screen.getByText(text);
     await waitFor(() => expect(document.activeElement).toBe(row));
     expect(row.compareDocumentPosition(fix) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -834,7 +834,7 @@ describe('LearnedInChat — where focus goes after Undo or when the receipt runs
     press(screen.getByRole('button', { name: memoryUndoFixLabel('Denver') }));
 
     await screen.findByRole('button', { name: memoryFixLabel(text) });
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('group', { name: text })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText(text)));
   });
 
   it('an Undo that fails lands on "Try again"', async () => {
@@ -887,7 +887,7 @@ describe('LearnedInChat — where focus goes after Undo or when the receipt runs
       await vi.advanceTimersByTimeAsync(11_000);
     });
     await waitFor(() => expect(screen.queryByText(MEMORY_UPDATED)).toBeNull());
-    const fixed = screen.getByRole('group', { name: memoryStatementText(st('a2', { value: 'Denver' })) });
+    const fixed = screen.getByText(memoryStatementText(st('a2', { value: 'Denver' })));
     await waitFor(() => expect(document.activeElement).toBe(fixed));
   });
 
@@ -896,17 +896,22 @@ describe('LearnedInChat — where focus goes after Undo or when the receipt runs
     forget.mockResolvedValue({ forgotten: true });
     unforget.mockResolvedValue({ restored: ['a'] });
     renderExpanded(<Harness />);
+    // The receipt's announcer: the one screen-reader-only status region in the block, taken before the action.
+    const announcers = within(screen.getByRole('region', { name: LEARNED_TITLE }))
+      .getAllByRole('status')
+      .filter((el) => el.classList.contains('ax-sr-only'));
+    expect(announcers).toHaveLength(1);
+    const said = announcers[0]!;
+    expect(said.textContent).toBe('');
     const outcome = await forgetBoston();
     expect(outcome.closest('[role="status"],[role="alert"],[aria-live]')).toBeNull();
-    const said = document.querySelector('[data-memory-said]');
-    expect(said).not.toBeNull();
-    expect(said!.textContent).toBe('');
+    expect(said.textContent).toBe('');
 
     press(screen.getByRole('button', { name: memoryUndoLabel('Boston') }));
-    await waitFor(() => expect(said!.textContent).toBe(MEMORY_RESTORED));
+    await waitFor(() => expect(said.textContent).toBe(MEMORY_RESTORED));
     const visible = screen
       .getAllByText(MEMORY_RESTORED)
-      .filter((n) => n.closest('[data-memory-said]') === null);
+      .filter((n) => !said.contains(n));
     expect(visible.length).toBeGreaterThan(0);
     for (const n of visible) {
       expect(n.closest('[role="status"],[role="alert"],[aria-live]')).toBeNull();

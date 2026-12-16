@@ -19,14 +19,15 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
+  type RefCallback,
   type RefObject,
 } from 'react';
-import { Button, ConfirmAction, FormDialog, Inline, Notice, RadioGroup, Stack, TextField } from '@project-ax/ui';
+import { Announcer, Button, ConfirmAction, FormDialog, Inline, Notice, RadioGroup, Stack, Text, TextField } from '@project-ax/ui';
 import { afterDialogCloses } from '@/lib/focus-after-removal';
-import { RESOLUTION_FOCUS_RING, takeResolutionFocus } from '@/lib/consent-focus';
-import { cn } from '@/lib/utils';
+import { takeResolutionFocus } from '@/lib/consent-focus';
 import { workspaceApi, type FactMemoryStatement } from '@/lib/workspace-api';
 import { UNDO_WINDOW_MS } from '@/lib/workspace-types';
 import {
@@ -61,58 +62,15 @@ import {
 } from './memory-copy';
 
 /**
- * Marks a receipt's outcome line ("Updated.", "Forgotten") — the place focus
- * lands once a Fix or a Forget has saved (TASK-644).
+ * The receipt's two landing places, owned by `useMemoryReceipt` and handed to
+ * the `MemoryReceipt` it draws (and to the dialogs, for `outcomeLine`).
  */
-const OUTCOME_ATTR = 'data-memory-outcome';
-
-/** Marks a drawn receipt, so the hook can tell whether it holds focus (TASK-651). */
-const RECEIPT_ATTR = 'data-memory-receipt';
-
-/** Marks a failed Undo's "Try again", where focus lands when an Undo fails. */
-const RETRY_ATTR = 'data-memory-retry';
-
-/**
- * Marks a memory row's own line — the place focus lands when an Undo gives
- * the row back, or a receipt runs out while it has focus (TASK-651). The value
- * is the row's id.
- */
-export const MEMORY_ROW_ATTR = 'data-memory-row';
-
-/**
- * Marks the heading of a surface's list: where focus waits when the row it
- * should land on is gone (a Forget whose Undo ran out) or not drawn yet (the
- * Memory tab re-reading after an Undo).
- */
-export const MEMORY_HEADING_ATTR = 'data-memory-heading';
-
-/**
- * The props that make a row's line a landing place: focusable only by script
- * (`tabIndex={-1}`), with the TASK-427 focus ring. It is the line and not the
- * row's Fix or Forget, for the same reason the receipt lands on its outcome
- * line and not on Undo: the key that just pressed Undo must not be one repeat
- * away from Forget. Fix is the next Tab stop.
- */
-export function memoryRowLanding(id: string, className?: string) {
-  return {
-    tabIndex: -1,
-    [MEMORY_ROW_ATTR]: id,
-    className: cn(className, 'rounded-sm', RESOLUTION_FOCUS_RING),
-  } as const;
+export interface MemoryLandings {
+  /** The receipt's Notice: whether the receipt holds focus, and where the retry button is. */
+  receipt: RefObject<HTMLDivElement | null>;
+  /** The "Forgotten" / "Updated." line a save lands on (TASK-644). */
+  outcomeLine: RefObject<HTMLElement | null>;
 }
-
-/** As `memoryRowLanding`, for the list's heading. */
-export const memoryHeadingLanding = {
-  tabIndex: -1,
-  [MEMORY_HEADING_ATTR]: '',
-  className: cn('rounded-sm', RESOLUTION_FOCUS_RING),
-} as const;
-
-/**
- * How long a landing waits for its row to be drawn (the Memory tab re-reads
- * its list after an Undo). Past this, focus stays on the heading.
- */
-const LAND_WAIT_MS = 5_000;
 
 /**
  * Where keyboard focus goes when a Fix or Forget dialog closes (TASK-644).
@@ -135,12 +93,12 @@ const LAND_WAIT_MS = 5_000;
  * Only a close that FOLLOWS a save lands there — `arm()` is called just
  * before `onSaved` / `onForgotten`. Any other close (Cancel, Escape, a click
  * outside) is left to the opener restore. And if the surface drew no outcome
- * line (nothing matched in `scope`), this steps aside rather than guess.
+ * line (the ref is empty), this steps aside rather than guess.
  *
- * `scope` is the surface the receipt is drawn in. Each surface draws at most
- * one receipt at a time, so the first outcome line inside it is the one.
+ * `outcomeLine` is the receipt's outcome line; a surface draws at most one
+ * receipt at a time.
  */
-function useLandOnOutcome(scope: RefObject<HTMLElement | null> | undefined) {
+function useLandOnOutcome(outcomeLine: RefObject<HTMLElement | null> | undefined) {
   const armed = useRef(false);
   const arm = useCallback(() => {
     armed.current = true;
@@ -153,9 +111,9 @@ function useLandOnOutcome(scope: RefObject<HTMLElement | null> | undefined) {
   const landNow = useCallback(() => {
     if (!armed.current) return;
     armed.current = false;
-    const outcome = scope?.current?.querySelector<HTMLElement>(`[${OUTCOME_ATTR}]`);
-    if (outcome !== null && outcome !== undefined) takeResolutionFocus(outcome);
-  }, [scope]);
+    const line = outcomeLine?.current;
+    if (line != null && line.isConnected) takeResolutionFocus(line);
+  }, [outcomeLine]);
   return { arm, disarm, landNow };
 }
 
@@ -165,17 +123,17 @@ export function MemoryFixDialog({
   visibility,
   onClose,
   onSaved,
-  outcomeScope,
+  outcomeLine,
 }: {
   target: FactMemoryStatement | null;
   agentId: string;
   visibility: MemoryVisibility;
   onClose: () => void;
   /**
-   * The surface the receipt is drawn in: once the fix saves, focus lands on
-   * the receipt's outcome line inside it (TASK-644, `useLandOnOutcome`).
+   * The receipt's outcome line, `useMemoryReceipt().landings.outcomeLine`:
+   * focus lands there once a save closes the dialog (TASK-644).
    */
-  outcomeScope?: RefObject<HTMLElement | null>;
+  outcomeLine?: RefObject<HTMLElement | null>;
   /**
    * Called once the fix is saved, with the answer to "What happened?" and
    * the fixed memory's new id and value. A fix writes a NEW row and closes
@@ -186,7 +144,7 @@ export function MemoryFixDialog({
 }) {
   const [value, setValue] = useState('');
   const [reason, setReason] = useState<MemoryFixReason>('changed');
-  const land = useLandOnOutcome(outcomeScope);
+  const land = useLandOnOutcome(outcomeLine);
   const { disarm } = land;
 
   useEffect(() => {
@@ -249,7 +207,7 @@ export function MemoryForgetDialog({
   visibility,
   onClose,
   onForgotten,
-  outcomeScope,
+  outcomeLine,
 }: {
   target: FactMemoryStatement | null;
   agentId: string;
@@ -257,10 +215,13 @@ export function MemoryForgetDialog({
   onClose: () => void;
   /** Called with the row that is now forgotten, so the caller can offer Undo. */
   onForgotten: (row: FactMemoryStatement) => void;
-  /** As on `MemoryFixDialog`: where the receipt that follows is drawn. */
-  outcomeScope?: RefObject<HTMLElement | null>;
+  /**
+   * The receipt's outcome line, `useMemoryReceipt().landings.outcomeLine`:
+   * focus lands there once a save closes the dialog (TASK-644).
+   */
+  outcomeLine?: RefObject<HTMLElement | null>;
 }) {
-  const land = useLandOnOutcome(outcomeScope);
+  const land = useLandOnOutcome(outcomeLine);
   const { disarm, landNow } = land;
 
   useEffect(() => {
@@ -327,11 +288,22 @@ interface Landing {
   wait: boolean;
 }
 
-function findRow(root: HTMLElement, ids: readonly string[]): HTMLElement | null {
-  const drawn = Array.from(root.querySelectorAll<HTMLElement>(`[${MEMORY_ROW_ATTR}]`));
+/**
+ * How long a landing waits for its row to be drawn (the Memory tab re-reads
+ * its list after an Undo). Past this, focus stays on the heading.
+ */
+const LAND_WAIT_MS = 5_000;
+
+/**
+ * The first of `ids` that is drawn, and of its drawn copies the first in
+ * document order (one id can be drawn twice: the memory chip lists what an
+ * answer used, repeats and all).
+ */
+function firstDrawn(drawn: ReadonlyMap<string, ReadonlySet<HTMLElement>>, ids: readonly string[]): HTMLElement | null {
   for (const id of ids) {
-    const hit = drawn.find((el) => el.getAttribute(MEMORY_ROW_ATTR) === id);
-    if (hit !== undefined) return hit;
+    const live = [...(drawn.get(id) ?? [])].filter((el) => el.isConnected);
+    if (live.length > 0)
+      return live.reduce((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING ? b : a));
   }
   return null;
 }
@@ -369,8 +341,8 @@ function isUndoFailed(
  * chip) and has to put the old row back by hand. `element` is the receipt
  * drawn for the Memory tab (pinned to the bottom of the scroll area); a
  * surface with other room — the rail, an inline chip — renders
- * `MemoryReceipt` itself from `receipt`, `now`, `undo` and `undoFix`, with
- * its own `className`.
+ * `MemoryReceipt` itself from `receipt`, `now`, `undo`, `undoFix` and
+ * `landings`. Every surface registers each row's words with `rowRef(id)`.
  *
  * WHY A FIX'S UNDO UN-CORRECTS (TASK-634). A Fix wrote a new row and closed
  * the old one. Undo calls `memory:uncorrect`, which retracts the new row and
@@ -383,18 +355,11 @@ export function useMemoryReceipt(
   options?: {
     onFixUndone?: (fix: MemoryFix) => void;
     /**
-     * The surface the receipt and its rows are drawn in (TASK-651). When the
-     * receipt holds focus and goes away under it — an Undo, or its ten
-     * seconds running out — focus lands on the affected row's line
-     * (`memoryRowLanding`) or, when that row is gone, on the list heading
-     * (`memoryHeadingLanding`, or the `heading` ref) inside it, instead of
-     * falling to `<body>`.
-     */
-    scope?: RefObject<HTMLElement | null>;
-    /**
-     * The surface's heading, for a surface that can't carry
-     * `data-memory-heading` (a package `Disclosure`'s summary). Used before
-     * the attribute. Pass a stable ref (`useRef`): it is a layout-effect
+     * The surface's list heading (TASK-651): where focus lands when the
+     * receipt holds focus and goes away under it — an Undo, or its ten seconds
+     * running out — and the row it was about is gone or not drawn yet. The row
+     * itself, when drawn, comes first: each row's words register through
+     * `rowRef(id)`. Pass a stable ref (`useRef`): it is a layout-effect
      * dependency, so a new object each render would re-run the landing early.
      */
     heading?: RefObject<HTMLElement | null>;
@@ -403,7 +368,6 @@ export function useMemoryReceipt(
   const [receipt, setReceipt] = useState<MemoryReceiptState | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const onFixUndone = options?.onFixUndone;
-  const scope = options?.scope;
   const headingRef = options?.heading;
 
   /*
@@ -415,65 +379,87 @@ export function useMemoryReceipt(
     on the tick that ends it), and the landing runs in the commit that draws
     what replaced it.
 
+    Every place it can land is held by ref, not looked up in the page: the
+    receipt's Notice (`landings.receipt`, which also holds the failed Undo's
+    "Try again"), its outcome line (`landings.outcomeLine`), each row's words
+    (`rowRef(id)`) and the list heading (`heading`). The order is the row, then
+    "Try again", then the heading; a surface that re-reads its list after an
+    Undo has focus wait on the heading, and the row takes it as it attaches.
+
     Only a receipt that HOLDS focus moves it. One that runs out while the
     person is somewhere else leaves them there: moving focus nobody asked to
     move is the focus theft `useResolutionFocus`'s arming avoids.
   */
   const landing = useRef<Landing | null>(null);
-  const stopWaiting = useRef<(() => void) | null>(null);
+  const receiptBox = useRef<HTMLDivElement | null>(null);
+  const outcomeLine = useRef<HTMLElement | null>(null);
+  const landings = useMemo<MemoryLandings>(() => ({ receipt: receiptBox, outcomeLine }), []);
+
+  // The rows drawn now, by id: each row's words register through `rowRef(id)`. One id can be drawn twice (the
+  // memory chip keys its rows by index for that), so each id holds a set. A re-read row that arrives while focus
+  // waits on the heading takes focus as it attaches.
+  const rows = useRef(new Map<string, Set<HTMLElement>>());
+  const rowRefs = useRef(new Map<string, RefCallback<HTMLElement>>());
+  const waiting = useRef<{ ids: readonly string[]; heading: HTMLElement; until: number } | null>(null);
+  const rowRef = useCallback((id: string): RefCallback<HTMLElement> => {
+    let ref = rowRefs.current.get(id);
+    if (ref === undefined) {
+      ref = (el: HTMLElement | null) => {
+        // React 19 calls the returned cleanup on detach, not the ref with null; `undefined` keeps noImplicitReturns happy.
+        if (el === null) return undefined;
+        let drawn = rows.current.get(id);
+        if (drawn === undefined) rows.current.set(id, (drawn = new Set()));
+        drawn.add(el);
+        const w = waiting.current;
+        if (w !== null && w.ids.includes(id)) {
+          waiting.current = null;
+          // Only if the person is still waiting on the heading, never from wherever they have gone since.
+          if (Date.now() <= w.until && document.activeElement === w.heading) takeResolutionFocus(el);
+        }
+        return () => {
+          drawn.delete(el);
+          if (drawn.size === 0 && rows.current.get(id) === drawn) rows.current.delete(id);
+        };
+      };
+      rowRefs.current.set(id, ref);
+    }
+    return ref;
+  }, []);
   const holdsFocus = useCallback((): boolean => {
-    const root = scope?.current;
     const active = document.activeElement;
-    if (root == null || !(active instanceof HTMLElement) || !root.contains(active)) return false;
-    return active.closest(`[${RECEIPT_ATTR}]`) !== null;
-  }, [scope]);
+    return active instanceof HTMLElement && (receiptBox.current?.contains(active) ?? false);
+  }, []);
 
   useLayoutEffect(() => {
     const plan = landing.current;
     landing.current = null;
-    const root = scope?.current;
-    if (plan === null || root == null) return;
-    stopWaiting.current?.();
-    const row = findRow(root, plan.rows);
+    if (plan === null) return;
+    waiting.current = null;
+    const row = firstDrawn(rows.current, plan.rows);
     if (row !== null) {
       takeResolutionFocus(row);
       return;
     }
     if (plan.retry) {
-      const retry = root.querySelector<HTMLElement>(`[${RETRY_ATTR}] button`);
+      // The failure Notice's one button: its action, "Try again".
+      const retry = receiptBox.current?.querySelector<HTMLElement>('button') ?? null;
       if (retry !== null) {
         takeResolutionFocus(retry);
         return;
       }
     }
-    const heading =
-      headingRef?.current ?? root.querySelector<HTMLElement>(`[${MEMORY_HEADING_ATTR}]`);
+    const heading = headingRef?.current ?? null;
     takeResolutionFocus(heading);
     if (!plan.wait || heading === null || plan.rows.length === 0) return;
-    // The row is on its way (a re-read): move on to it when it is drawn — but
-    // only if the person is still waiting on the heading, never from wherever
-    // they have gone since.
-    const observer = new MutationObserver(() => {
-      if (document.activeElement !== heading) {
-        stop();
-        return;
-      }
-      const drawn = findRow(root, plan.rows);
-      if (drawn !== null) {
-        takeResolutionFocus(drawn);
-        stop();
-      }
-    });
-    const timer = setTimeout(() => stop(), LAND_WAIT_MS);
-    function stop() {
-      observer.disconnect();
-      clearTimeout(timer);
-      if (stopWaiting.current === stop) stopWaiting.current = null;
-    }
-    stopWaiting.current = stop;
-    observer.observe(root, { childList: true, subtree: true });
-  }, [receipt, scope, headingRef]);
-  useEffect(() => () => stopWaiting.current?.(), []);
+    // The row is on its way (a re-read): it takes focus as it attaches (`rowRef`), for the next five seconds.
+    waiting.current = { ids: plan.rows, heading, until: Date.now() + LAND_WAIT_MS };
+  }, [receipt, headingRef]);
+  useEffect(
+    () => () => {
+      waiting.current = null;
+    },
+    [],
+  );
 
   const timed = receipt !== null && !isUndoFailed(receipt);
   useEffect(() => {
@@ -586,6 +572,7 @@ export function useMemoryReceipt(
       <MemoryReceipt
         receipt={receipt}
         now={now}
+        landings={landings}
         onUndo={(row) => void undo(row)}
         onUndoFix={(fix) => void undoFix(fix)}
       />
@@ -599,7 +586,7 @@ export function useMemoryReceipt(
     undone." are said HERE: after an Undo focus goes to the row, which does
     not carry those words. It is a region the surface keeps mounted (one
     inserted already holding its message is not reliably announced — see
-    `LearnedAnnouncer`), and the sentence is keyed by the receipt's clock so
+    `LearnedAnnouncer`), and `sequence` is the receipt's clock, so
     two Undos in a row are two announcements. It is empty on mount and once
     the receipt is gone, so a reader walking the page finds no stale news.
   */
@@ -610,14 +597,12 @@ export function useMemoryReceipt(
         ? MEMORY_FIX_UNDONE
         : null;
   const announcer = (
-    <span className="sr-only" role="status" aria-live="polite" data-memory-said="">
-      {said !== null && receipt !== null && 'since' in receipt && (
-        <span key={receipt.since}>{said}</span>
-      )}
-    </span>
+    <Announcer sequence={said !== null && receipt !== null && 'since' in receipt ? receipt.since : undefined}>
+      {said ?? ''}
+    </Announcer>
   );
 
-  return { receipt, now, forgotten, updated, undo, undoFix, element, announcer };
+  return { receipt, now, forgotten, updated, undo, undoFix, element, announcer, landings, rowRef };
 }
 
 /**
@@ -631,39 +616,38 @@ export function useMemoryReceipt(
 export function MemoryReceipt({
   receipt,
   now,
+  landings,
   onUndo,
   onUndoFix,
 }: {
   receipt: MemoryReceiptState;
   now: number;
+  /** `useMemoryReceipt().landings`: the hook reads focus and lands through these. */
+  landings: MemoryLandings;
   onUndo: (row: FactMemoryStatement) => void;
   onUndoFix: (fix: MemoryFix) => void;
 }) {
-  const drawn = { [RECEIPT_ATTR]: '' };
   if (receipt.kind === 'restored' || receipt.kind === 'fix-undone') {
     // Said by the hook's `announcer`, not here (TASK-651): see `useMemoryReceipt`.
     return (
-      <section {...drawn}>
-        <Notice tone="success" announce={false}>
-          <span>{receipt.kind === 'restored' ? MEMORY_RESTORED : MEMORY_FIX_UNDONE}</span>
-        </Notice>
-      </section>
+      <Notice ref={landings.receipt} tone="success" announce={false}>
+        {receipt.kind === 'restored' ? MEMORY_RESTORED : MEMORY_FIX_UNDONE}
+      </Notice>
     );
   }
   if (isUndoFailed(receipt)) {
     const retry =
       receipt.kind === 'undo-failed' ? () => onUndo(receipt.row) : () => onUndoFix(receipt.fix);
     return (
-      // Where focus lands when an Undo fails (TASK-651): the retry button inside this frame, the
+      // Where focus lands when an Undo fails (TASK-651): this Notice's one button, the retry, the
       // one thing to do next. The alert says what went wrong; the button is its own words.
-      <section {...drawn} {...{ [RETRY_ATTR]: '' }}>
-        <Notice
-          tone="danger"
-          action={{ label: MEMORY_UNDO_RETRY, onClick: retry, busy: receipt.status === 'undoing' }}
-        >
-          {receipt.kind === 'undo-failed' ? MEMORY_UNDO_FAILED : MEMORY_FIX_UNDO_FAILED}
-        </Notice>
-      </section>
+      <Notice
+        ref={landings.receipt}
+        tone="danger"
+        action={{ label: MEMORY_UNDO_RETRY, onClick: retry, busy: receipt.status === 'undoing' }}
+      >
+        {receipt.kind === 'undo-failed' ? MEMORY_UNDO_FAILED : MEMORY_FIX_UNDO_FAILED}
+      </Notice>
     );
   }
   const left = memoryUndoSecondsLeft(receipt.since, now);
@@ -675,26 +659,17 @@ export function MemoryReceipt({
   const undo =
     receipt.kind === 'forgotten' ? () => onUndo(receipt.row) : () => onUndoFix(receipt.fix);
   return (
-    <section {...drawn}>
-      <Notice tone="info" announce={false}>
-        <Inline gap="sm" align="center" wrap>
+    <Notice ref={landings.receipt} tone="info" announce={false}>
+      <Inline gap="sm" align="center" wrap>
         {/*
           Where focus lands once the dialog that produced this closes
           (TASK-644). Not a live region (TASK-651): focus already reads it, and
           a line that is both was one way to hear "Updated." twice.
         */}
-        <span
-          tabIndex={-1}
-          {...{ [OUTCOME_ATTR]: '' }}
-          className={cn('rounded-sm', RESOLUTION_FOCUS_RING)}
-        >
+        <Text inline landing ref={landings.outcomeLine}>
           {receipt.kind === 'forgotten' ? MEMORY_FORGOTTEN : MEMORY_UPDATED}
-        </span>
-        {offer && (
-          <span aria-hidden="true" className="text-muted-foreground">
-            ·
-          </span>
-        )}
+        </Text>
+        {offer && <Text inline role="meta" spoken="">·</Text>}
         {offer && (
           <Button
             type="button"
@@ -707,8 +682,7 @@ export function MemoryReceipt({
             {memoryUndoText(Math.max(left, 1))}
           </Button>
         )}
-        </Inline>
-      </Notice>
-    </section>
+      </Inline>
+    </Notice>
   );
 }
