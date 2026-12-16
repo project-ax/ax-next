@@ -14,7 +14,7 @@
  * security control — any message not from `window.location.origin` is silently
  * dropped (in `useOAuthPopup`). This is tested explicitly (ConnectorOAuthConnect.test.tsx test (f)).
  *
- * shadcn primitives + semantic tokens only (invariant #6). No raw colors.
+ * `@project-ax/ui` parts only (invariant #6). No raw colors.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Inline, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
@@ -136,9 +136,9 @@ export function ConnectorOAuthConnect({
   return (
     <Stack gap="lg">
       {/* Status indicator */}
-      <div>
+      <Inline gap="sm" wrap>
         <ConnectionStatus />
-      </div>
+      </Inline>
 
       {/* Error from beginOAuth */}
       {error !== null && (

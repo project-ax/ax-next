@@ -34,7 +34,7 @@
  * only through `DirectoryListingRow`: text nodes, the address as its host,
  * never a link. The query is the admin's own text, rendered as text too.
  *
- * shadcn primitives and semantic tokens only (invariant 6).
+ * `@project-ax/ui` parts only (invariant 6).
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, Search } from 'lucide-react';
@@ -382,15 +382,13 @@ export function ConnectorDirectory({
     const resultsArea: ReactNode =
       q !== '' || shown !== null ? (
         <Stack gap="md" align="start">
-          <div role="status">
-            <Text role="meta">{statusText}</Text>
-          </div>
+          <Text role="meta" live="polite">{statusText}</Text>
           {content}
         </Stack>
       ) : null;
 
     body = (
-      <div className="flex flex-col gap-6">
+      <Stack gap="xl">
         <Stack gap="md">
           <TextField
             label="Search the directory"
@@ -407,7 +405,7 @@ export function ConnectorDirectory({
         </Stack>
         {resultsArea}
         <Text role="meta">{LOCAL_ONLY}</Text>
-      </div>
+      </Stack>
     );
   }
 

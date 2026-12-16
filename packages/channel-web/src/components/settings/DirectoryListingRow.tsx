@@ -10,8 +10,8 @@
  * and no listing value goes in an `href` or `src`. The address appears only
  * as `directoryHost(url)`.
  *
- * The publisher line is the defense against lookalike listings. The shield
- * appears only for an exact `'domain'` proof, which the client normalizer
+ * The publisher line is the defense against lookalike listings. The verified
+ * mark appears only for an exact `'domain'` proof, which the client normalizer
  * never upgrades. An `'account'` publisher reads "Community · X", never
  * "GitHub user X", because `'account'` doesn't promise a GitHub account. The
  * auth copy says only what the listing says. `'none'` means the listing
@@ -27,8 +27,7 @@
  * view-only, with "Done".
  */
 import { useRef, useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
-import { FormDialog, formatTimestamp, KeyValueList, ListRow, Notice, Stack, StatusBadge, Text } from '@project-ax/ui';
+import { FormDialog, formatTimestamp, KeyValueList, ListRow, Notice, Stack, StatusBadge, StatusMark, Text } from '@project-ax/ui';
 import { keyboardIsClaimed } from '@/lib/focus-when-ready';
 import { directoryHost, type DirectoryAuth, type DirectoryEntry } from '@/lib/connector-directory';
 
@@ -67,22 +66,17 @@ function listingLine(entry: DirectoryEntry): string {
   return updated ? `Version ${entry.version} · updated ${updated}` : `Version ${entry.version}`;
 }
 
-/** The row's publisher line. The shield is only for an exact `'domain'` proof. */
+/** The row's publisher line. The verified mark is only for an exact `'domain'` proof; a screen reader hears "(verified)". */
 function ProofLine({ entry }: { entry: DirectoryEntry }) {
   if (entry.publisherProof === 'domain') {
     return (
-      <span data-testid="directory-proof-domain" className="flex items-center gap-1">
-        <ShieldCheck aria-hidden="true" className="text-primary" />
-        <span className="min-w-0">{`Published by ${entry.publisher}`}</span>
+      <>
+        <StatusMark tone="success" /> {`Published by ${entry.publisher}`}
         <Text inline visuallyHidden>{' (verified)'}</Text>
-      </span>
+      </>
     );
   }
-  return (
-    <span data-testid="directory-proof-account" className="block">
-      {`Community · ${entry.publisher}`}
-    </span>
-  );
+  return <>{`Community · ${entry.publisher}`}</>;
 }
 
 export function DirectoryListingRow({
@@ -115,15 +109,15 @@ export function DirectoryListingRow({
             label: 'Published by',
             value: (
               <Stack gap="xs">
-                <span className="flex items-center gap-1.5">
-                  {domain && <ShieldCheck aria-hidden="true" className="size-4 shrink-0 text-primary" />}
-                  <span className="min-w-0">{entry.publisher}</span>
-                </span>
-                <span className="text-muted-foreground">
+                <Text wrap="words">
+                  {domain ? <><StatusMark tone="success" />{' '}</> : null}
+                  {entry.publisher}
+                </Text>
+                <Text role="meta">
                   {domain
                     ? `The publisher proved they control ${entry.publisher}.`
                     : 'A community listing. It isn’t checked against any company.'}
-                </span>
+                </Text>
               </Stack>
             ),
           },

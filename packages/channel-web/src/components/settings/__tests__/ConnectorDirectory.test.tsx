@@ -307,10 +307,8 @@ describe('ConnectorDirectory', () => {
       const communityRow = row('Quick Notes');
       expect(rowNames()).toEqual(['Linear', 'Quick Notes']);
       expect(screen.getByRole('status')).toHaveTextContent(/^2 servers match$/);
-      expect(within(linearRow).getByTestId('directory-proof-domain')).toHaveTextContent('Published by linear.app');
-      expect(within(communityRow).getByTestId('directory-proof-account')).toHaveTextContent(
-        /^Community · quickmcp$/,
-      );
+      expect(within(linearRow).getByText('Published by linear.app')).toBeInTheDocument();
+      expect(within(communityRow).getByText('Community · quickmcp')).toBeInTheDocument();
       expect(within(linearRow).getByText(linear.description)).toBeInTheDocument();
       expect(within(communityRow).getByText(community.description)).toBeInTheDocument();
       expect(within(linearRow).getByText('API key')).toBeInTheDocument();
