@@ -1,46 +1,34 @@
 /**
- * Every accent pair in both themes, measured against the WCAG AA floor.
+ * Contrast, in both themes, measured against the WCAG AA floor, for two things:
  *
- * A browser walk found two buttons below it: "Just this once" on the permission
- * card at 3.75:1 and "Turn it off anyway" on the sign-in lockout dialog at
- * 3.40:1 — the two most consequential buttons in the product. Both were white
- * text on an accent that dark mode deliberately LIGHTENS (primary 42% -> 56%,
- * destructive 50% -> 62%), which moves the accent toward white and squeezes
- * the text on top of it. (Those are today's values. When the bug was found
- * they read 44% -> 52% and 55% -> 62%; #537 darkened light-mode destructive
- * and TASK-425 moved primary. The direction of travel is what matters here,
- * and it has not changed.)
+ *   - The chat-visuals token contract in `index.css` (`VISUAL_TOKEN_NAMES`).
+ *     Agents paint `show_visual` visuals with these names, so the pairs they
+ *     will reach for are measured here: `--primary-foreground` on `--primary`,
+ *     the accents as text on the page and the card, the quiet text on every
+ *     contract surface, and the chart colours at the non-text floor.
+ *   - Two pairs that only exist once channel-web composes package parts:
+ *     ApprovalCard's words on the package Card's surface, and a `Text` inside a
+ *     `Notice`.
  *
- * A screenshot will not tell you that, and neither will a reviewer — 3.4:1 red
- * with white text looks fine until you measure it. So this measures, the same
- * way the walk did.
+ * Every other pair is the package's own, and the package measures it where the
+ * paint lives: `packages/ui/src/foundation/__tests__/contrast.test.ts`.
  *
- * Two directions matter and they pull against each other, which is the whole
- * reason the bug was subtle:
- *
- *   - `bg-primary` / `bg-destructive` with their `*-foreground` on top. Wants a
- *     DARK accent (or a dark foreground).
- *   - `text-primary` / `text-destructive` on the page background, which is how
- *     `--destructive` is used 37 times. Wants a BRIGHT accent in dark mode.
- *
- * Satisfying one by moving the accent breaks the other. Hence the split fix:
- * dark mode pairs its bright accents with a near-black foreground (which
- * `--warning-foreground` had been doing all along), and light mode darkens
- * `--destructive` because there that single move lifts both roles at once.
- *
- * This test reads the real stylesheet rather than a copy of the numbers, so it
+ * Why measure at all: a browser walk once found "Just this once" and "Turn it
+ * off anyway" at 3.75:1 and 3.40:1, white text on an accent that dark mode
+ * lightens. A screenshot will not tell you that, and neither will a reviewer.
+ * This test reads the real stylesheets rather than a copy of the numbers, so it
  * fails on any future token edit that drops a pair below the floor.
  */
 import { describe, expect, it } from 'vitest';
-import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createElement } from 'react';
 import { render } from '@testing-library/react';
 import { Notice, Text, type NoticeTone, type TextRoleName } from '@project-ax/ui';
 
 const CSS = readFileSync(join(__dirname, '..', 'index.css'), 'utf8');
-// The legacy names in index.css are `var(--ax-*)` aliases onto this theme, so
-// contrast is measured on the values they resolve to.
+// The contract's names in index.css are `var(--ax-*)` aliases onto this theme
+// (all but the chart colours), so contrast is measured on the values they resolve to.
 const THEME_CSS = readFileSync(join(__dirname, '..', '..', '..', 'ui', 'theme.css'), 'utf8');
 
 /** WCAG 2.1 AA for normal-sized text. Every string measured here is body copy or a button label. */
@@ -121,38 +109,17 @@ function rgbOf(c: Colour): Rgb {
 }
 
 /**
- * `fg` painted at `alpha` over the opaque `under` — what the browser actually
- * puts on screen for a Tailwind `bg-<token>/<pct>` class.
+ * `fg` painted at `alpha` over the opaque `under`: what the browser actually
+ * puts on screen for a fill with an alpha.
  *
  * Rounded to whole channels for the same reason `hslTripleToRgb` is: these
  * measurements are meant to agree with a browser probe, and a browser hands
  * `getComputedStyle` 8-bit channels. The rounding is worth at most 0.02 on a
- * ratio, which is why the numbers written down here read 5.03 where an
- * unrounded pass reads 5.05.
+ * ratio.
  *
- * `under` must be OPAQUE — one fractional layer over a solid one. That is a
- * limit of this helper, NOT a claim about the tree, and the difference matters
- * because the tree does stack: `ApprovalCard`'s action preview is
- * `bg-background/70` painted directly on the card's own `bg-warning-soft/40`,
- * with `text-muted-foreground` on top of it.
- *
- * That stack gets no row, and the reason is a margin rather than an absence —
- * but NOT because the layers agree. They pull opposite ways, and getting that
- * backwards is how someone talks themselves into trusting the wrong one.
- * Measured for `--muted-foreground` at each layer, bare -> tinted -> preview:
- *
- *   light                5.20 -> 5.03 -> 5.15
- *   dark on --background 6.14 -> 5.51 -> 5.95
- *   dark on --card       5.03 -> 4.66 -> 5.78
- *
- * The TINT LOWERS contrast every time — it drags the surface toward mid-grey,
- * which is the entire reason this section exists. What rescues the preview is
- * the layer on top of it: `bg-background/70` pulls 70% of the way back to the
- * page, an extreme, and overshoots past where the tint alone sat. So the
- * single-layer rows below are the tighter bound and the stack rides on their
- * margin. A stacked surface whose top layer is NOT an extreme could land the
- * other way and would need its own row — `composite()` already accepts a
- * resolved `Rgb` as `under`, so measuring one is a call, not a rewrite.
+ * `under` must be OPAQUE: one fractional layer over a solid one. A stacked
+ * surface needs its own row; `composite()` already accepts a resolved `Rgb` as
+ * `under`, so measuring one is a call, not a rewrite.
  */
 function composite(fg: Colour, alpha: number, under: Colour): Rgb {
   const f = rgbOf(fg);
@@ -184,186 +151,54 @@ const THEMES: ReadonlyArray<readonly [string, string]> = [
   ['dark (explicit toggle)', ":root[data-theme='dark'] {"],
 ];
 
-/** Accent backgrounds and the foreground each one is always paired with. */
-const ACCENT_PAIRS = [
-  ['--primary', '--primary-foreground'],
-  ['--action', '--action-foreground'],
-  ['--destructive', '--destructive-foreground'],
-  ['--warning', '--warning-foreground'],
-  // The Download button on the Files tab is `variant="secondary"` (TASK-355),
-  // which puts `--secondary-foreground` on `--secondary` as a real text pair.
-  ['--secondary', '--secondary-foreground'],
-] as const;
+/**
+ * The contract's accent fill and the foreground it is always paired with: an
+ * agent that fills a shape with `--primary` writes on it in `--primary-foreground`.
+ *
+ * The app's own filled controls are the package's now, and their pairs are
+ * measured there (`packages/ui/src/foundation/__tests__/contrast.test.ts`): the
+ * action fill as "fg.inverse on action.base", danger and warning as `status %s`
+ * ("danger.fg on danger.base", "warning.fg on warning.base"), the raised surface
+ * as "text on surfaces", and each soft tint as "accent.base on accent.soft" and
+ * `status %s` ("<tone>.base on <tone>.soft").
+ */
+const ACCENT_PAIRS = [['--primary', '--primary-foreground']] as const;
 
 /** Accents that are ALSO used as text directly on a plain surface. */
 const ACCENTS_USED_AS_TEXT = ['--primary', '--destructive', '--warning'] as const;
 
 /**
- * An accent painted as text on its OWN tinted surface — `text-primary` on
- * `bg-primary-soft`, `text-destructive` on `bg-destructive-soft`.
- *
- * This is a THIRD direction, and nothing above measured it. `ACCENT_PAIRS`
- * measures the accent as a background under its `*-foreground`;
- * `ACCENTS_USED_AS_TEXT` measures it as text on a plain page or card. Neither
- * covers the accent as text on the *tint derived from itself*, which is the
- * lowest-contrast combination of the three by construction — both sides are the
- * same hue, so only the lightness gap does any work.
- *
- * TASK-425 is what surfaced it: `text-primary` on `bg-primary-soft` measured
- * **4.35:1 light / 4.28:1 dark**, under the floor, at four render sites — the
- * selected row in `WorkspaceSidebar`, `AgentFiles` and `AgentRail`, plus the
- * added-line row in `BundleDiffView`.
- *
- * Those two are this file's own formula. A browser probe read the light one as
- * 4.36; the gap is rounding, not disagreement, and it is worth keeping straight
- * about which number came from where.
- *
- * The fix was to move `--primary` (see the note in `index.css`), NOT
- * `--primary-soft`. That asymmetry is the part worth writing down, because the
- * soft token looks like the tempting thing to move and is the one that breaks:
- *
- *   - `--primary-soft`'s job is to be a VISIBLE selection tint, distinguishable
- *     from `--card` (the resting row) and `--muted` (the hover row). To fix the
- *     contrast from that side, light mode would need it at ~96.5% — LIGHTER
- *     than `--muted` at 96%, so the selected row would read as less emphasised
- *     than the merely-hovered one. Dark mode would need ~12%, within a point of
- *     `--card` at 11%, so the selected row would all but vanish on a card.
- *   - `--primary` has the opposite property: every one of its roles sits on the
- *     far side of it, so moving it AWAY from the surfaces lifts them all at
- *     once. Measured, 44% -> 42% light and 52% -> 56% dark: the defect pair
- *     4.35 -> 4.65 and 4.28 -> 4.73, and the three pairs that already passed
- *     improved too (`--primary-foreground` on `bg-primary` 4.97 -> 5.31 light
- *     and 4.72 -> 5.23 dark; `text-primary` on `--card` 4.97 -> 5.31 and
- *     4.58 -> 5.07). No role was traded away, so no role had to be split off.
- *
- * That is the opposite outcome to `--state-quiet` below, split off a
- * now-deleted fill token (`--ink-ghost`) when the roles genuinely pulled
- * against each other and the resolution WAS to split them. Which way a token
- * goes is a question to be measured, not assumed.
- *
- * `--warning` was withheld from this list by TASK-425 with its measurement
- * recorded here, and TASK-445 is the card that paid it off. It measured
- * **4.45:1 light** — this file's formula and the browser walk's probe agreeing
- * to three digits for once — on the `WorkspaceSidebar` count badge and the
- * `bits.tsx` "Waiting on you" badge.
- *
- * Both of those paint the tint SOLID, with no alpha, and that is the whole
- * reason this card survived contact and TASK-428's did not. TASK-428 reported
- * the same kind of number for the same token family, but the class it described
- * was `bg-warning-soft/40`; composited against what is behind it, that one was
- * already clear. A token reading is only the pixel when the paint is opaque.
- * Check which you have before believing the number.
- *
- * The fix was again to move the ACCENT, and the tint side was even less
- * available here than for `--primary`: darkening `--warning-soft` moves it
- * toward the accent and makes the text ratio WORSE (4.45 -> 4.08 at 85%), so
- * the only helpful direction is lighter, and by the time it clears with any
- * headroom (~97%) the held tint measures 1.04:1 against the white page — an
- * invisible badge in exchange for a readable one. `--warning` 36% -> 35% takes
- * the defect pair to **4.66:1 light**, and white on `bg-warning` and
- * `text-warning` on the page both go 4.84 -> 5.07 along with it. Dark measured
- * 8.47 throughout and did not move.
- */
-const ACCENT_SOFT_PAIRS = [
-  ['--primary', '--primary-soft'],
-  ['--destructive', '--destructive-soft'],
-  ['--warning', '--warning-soft'],
-] as const;
-
-/**
  * The plain surfaces those accents land on. `--card` is a SECOND surface, not
  * a synonym for `--background`: in light mode they happen to be the same white,
- * but dark mode lifts the card to `240 3% 11%` off a pure-black page. Anything
- * measured only against `--background` is therefore unmeasured on every card,
- * panel and chip in dark mode — which is most of the product.
- *
- * TASK-353 is what surfaced the gap: the workspace composer's attachment chip
- * puts `text-destructive` and `text-muted-foreground` on `bg-card`, and neither
- * pair was covered here. Currently: destructive 5.14 light / 5.06 dark,
- * muted-foreground 5.20 / 5.03, primary 4.97 / 4.58, warning 4.84 / 10.38. All
- * clear, and now they stay that way by test rather than by luck. (Light
- * muted-foreground read 4.83 when this note was written; TASK-380 darkened the
- * token to 44% and lifted it, which is the whole point of measuring here.)
+ * but dark mode lifts the card off the page. Anything measured only against
+ * `--background` is therefore unmeasured on every card in dark mode (TASK-353).
  */
-const PLAIN_SURFACES = ['--background', '--card', '--canvas'] as const;
+const PLAIN_SURFACES = ['--background', '--card'] as const;
 
 /**
  * Body copy that is deliberately quiet. It is still text a person has to read
- * — "Ready to send" on an upload chip, every timestamp, every hint line — so
- * it answers to the same AA floor as anything else, and it is the token most
- * likely to be nudged lighter by someone chasing a calmer look.
+ * (every timestamp, every hint line), so it answers to the same AA floor as
+ * anything else, and it is the token most likely to be nudged lighter by
+ * someone chasing a calmer look.
  */
 const QUIET_TEXT = '--muted-foreground';
 
 /**
- * The opaque surfaces the quiet text is painted on — a SUPERSET of
- * `PLAIN_SURFACES`, and the two lists must NOT be collapsed into one.
- * `PLAIN_SURFACES` is the list the ACCENTS land on, and it stops at the page
- * and the card because that is where `text-primary` / `text-destructive` /
- * `text-warning` are actually used. `--muted-foreground` goes further: it is
- * also the text on a FILLED chip. Merging the lists would start asserting
- * `--warning` on `--muted` — a pairing that exists nowhere in the tree and
- * that measures 4.40:1, so the merge fails the suite on a fiction.
+ * Every surface of the contract the quiet text can be painted on: a SUPERSET of
+ * `PLAIN_SURFACES`, and the two lists are kept apart on purpose. The accents are
+ * measured where they are meant to be used as words (the page and the card);
+ * the quiet text on every fill that can sit behind it, a muted panel included.
  *
- * `--muted` is what TASK-380 was: `text-muted-foreground` on `bg-muted`
- * measured 4.40:1 in light mode in a real browser — under the floor, and
- * unmeasured here because `--muted` was in neither list. It is not a rare
- * pairing, and it is not decorative: four sites render it as text a person
- * has to read — the Steps trigger in `AgentConversation`, every INACTIVE
- * `TabsTrigger` (`TabsList` sets the pair and only `data-[state=active]`
- * overrides it, so this is every tab strip in the product), the Routines
- * `TriggerChip`, the Thread search-results banner, and the admin `RoleCard`
- * pill (deleted in S8-5). (the run-status chip, since replaced by `StatusBadge`, and the attachment/artifact icon tiles also carry the
- * pair, but they render a glyph — an em dash, an icon — and answer to the 3:1
- * non-text floor instead.)
- *
- * `--popover` is `PopoverContent`'s `bg-popover` surface, and the popovers in
- * `bits` and `ConnectorToolPermissions` put quiet text on
- * it. (It first came here for the shadcn `Command`, removed in
- * S6a-2; the package Combobox draws its own surface.) It holds the
- * same value as `--card` in both themes today; it is a separate token that can
- * drift, which is the same argument that put `--card` here.
- *
- * Deliberately NOT here, so the next person does not have to re-grep:
- *
- *   - `--secondary` — no `text-muted-foreground` pairing exists in the tree.
- *   - `--accent` — the one that does is `DialogClose`, whose only visible child
- *     is an `X` glyph (the label beside it is `sr-only`), so it answers to the
- *     3:1 non-text floor.
- *
- * Both currently hold the SAME value as `--muted` in either theme, so the
- * `--muted` row is already measuring their numbers. If either is ever given a
- * value of its own AND picks up readable quiet text, it needs its own row —
- * that divergence is exactly what caught `--card` out in TASK-353.
- *
- * Fractional variants (`bg-muted/60`, `bg-muted/30`, …) get no row of their
- * own: alpha-blending puts the effective surface strictly between `--muted`
- * and whatever is behind it, so the solid row bounds one end of every one of
- * them. If a fractional muted is ever layered over a surface that is NOT in
- * this list, that surface needs its own row.
- *
- * That argument covers fractional MUTED only, so one case sits outside every
- * list here: `ApprovalCard`'s `bg-warning-soft/40` holds `text-muted-foreground`.
- * It passes — and it now has rows of its own at the foot of this file rather
- * than a paragraph saying so, because "measured once, written down, enforced by
- * nobody" is how the number goes stale. See `ApprovalCard's surface`.
- *
- * It passes only BECAUSE it is fractional, which is the part worth writing
- * down: quiet text on a SOLID `bg-warning-soft` measures **4.10:1** in dark
- * mode, under the floor. Nothing renders that today — the solid `-soft`
- * surfaces carry their own accent text, not the quiet token. But a `-soft`
- * surface is the likeliest next place this defect appears, which is why the
- * section below reads the alpha out of the component instead of trusting it.
- * (For the record, solid light: warning-soft 4.78, destructive-soft 4.63,
- * primary-soft 4.54. Dark: 4.10 / 4.61 / 4.69. Those are this file's own
- * formula; the slightly higher figures this note used to carry came from an
- * unrounded pass.)
+ * `--muted` is what TASK-380 was: quiet text on a muted fill measured 4.40:1 in
+ * light mode in a real browser (since fixed), unmeasured because `--muted` was
+ * in neither list. `--popover` holds the same value as `--card` in both themes today; it is
+ * a separate name that can drift, which is the argument that put `--card` here.
  */
-const QUIET_TEXT_SURFACES = ['--background', '--card', '--popover', '--muted', '--canvas'] as const;
+const QUIET_TEXT_SURFACES = ['--background', '--card', '--popover', '--muted'] as const;
 
 /**
  * One entry per `it` the quiet-text loop registers, appended at COLLECTION
- * time. Read by the dropped-loop guard at the bottom of the file — see the
+ * time. Read by the dropped-loop guard at the end of this describe — see the
  * comment there for why a constant-only check is not enough.
  */
 const quietTextCasesRegistered: string[] = [];
@@ -380,16 +215,6 @@ describe('theme contrast', () => {
           expect(bgv, `${bg} missing from ${selector}`).toBeDefined();
           expect(fgv, `${fg} missing from ${selector}`).toBeDefined();
           expect(contrast(bgv!, fgv!)).toBeGreaterThanOrEqual(AA_NORMAL);
-        });
-      }
-
-      for (const [accent, soft] of ACCENT_SOFT_PAIRS) {
-        it(`${accent} as text on ${soft} clears AA`, () => {
-          const accentV = tokens.get(accent);
-          const softV = tokens.get(soft);
-          expect(accentV, `${accent} missing from ${selector}`).toBeDefined();
-          expect(softV, `${soft} missing from ${selector}`).toBeDefined();
-          expect(contrast(accentV!, softV!)).toBeGreaterThanOrEqual(AA_NORMAL);
         });
       }
 
@@ -466,14 +291,11 @@ describe('theme contrast', () => {
   });
 });
 
-
 const SRC_ROOT = join(__dirname, '..');
 
 /**
- * Comments are not rendered classes. `AgentMenu.tsx` (deleted with the chat UI
- * in TASK-360) named `text-ink-ghost` in prose precisely to explain why it did
- * not use it, and that sentence was worth more than the false positive it
- * would otherwise have cost.
+ * Source with its comments removed, so prose about a class is not read as paint
+ * (`approvalCardTint` below reads ApprovalCard's and the package Card's code).
  *
  * A block comment is recognised ONLY where one opens a line (after optional
  * whitespace and a JSX `{`). That restriction is the entire point of this
@@ -484,21 +306,16 @@ const SRC_ROOT = join(__dirname, '..');
  * paths like `'/api/workspace/agents/:agentId/files/*'` contain one, and
  * `routines/*.md` is rendered as JSX text. A file-wide strip pairs that
  * accidental opener with the next real `*​/` anywhere below it and deletes
- * everything in between — including a real `text-ink-ghost` — leaving the guard
- * silently green. That is not hypothetical: it was caught in review, with a
- * working repro, on the first version of this file.
+ * everything in between, code included. That is not hypothetical: it was caught
+ * in review, with a working repro, on the first version of this file.
  *
  * Anchoring to the line start cannot see those, so the only way this errs now
- * is by KEEPING comment text, which trips the guard loudly instead of
- * silencing it. Wrong in the safe direction, on purpose.
+ * is by KEEPING comment text. Wrong in the safe direction, on purpose.
  *
- * Residual gap, stated rather than hidden, and wider than the obvious one.
- * This is line-oriented, so it cannot tell that a line is inside a multi-line
- * STRING. Any line whose first non-whitespace is `/`+`*`, `*`, or `//` is
- * treated as comment syntax even when it is string content — all three were
- * demonstrated in review, and all three hide a usage rather than surfacing it.
- * Nothing in the tree has that shape, and `mentions every file that names the
- * class` below is the backstop that would catch it anyway.
+ * Residual gap, stated rather than hidden. This is line-oriented, so it cannot
+ * tell that a line is inside a multi-line STRING. Any line whose first
+ * non-whitespace is `/`+`*`, `*`, or `//` is treated as comment syntax even when
+ * it is string content. Nothing in the tree has that shape.
  */
 function stripComments(src: string): string {
   const kept: string[] = [];
@@ -528,458 +345,65 @@ function stripComments(src: string): string {
   return kept.join('\n');
 }
 
-/** Does this source file paint `cls`, ignoring anything said about it in prose? */
-function paints(src: string, cls: string): boolean {
-  return new RegExp(`(?<![\\w-])${cls}(?![\\w-])`).test(stripComments(src));
-}
-
-/**
- * Every file Tailwind compiles classes out of. `tailwind.config.ts` globs
- * `['./index.html', './src/**\/*.{ts,tsx}']`, so `index.html` is a real usage
- * site and is scanned too — a class parked there would be live and invisible to
- * a scan that stopped at `src/`. CSS is included as well, since a token can be
- * applied through an `@apply` rule rather than a className.
- *
- * Tests are excluded on purpose: `AgentMenu.test.tsx` asserts the class is
- * ABSENT, so scanning it would make the guard trip on its own enforcement.
- * Nothing under `__tests__` renders production UI.
- */
-function walk(dir: string): string[] {
-  const out: string[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === '__tests__' || entry.name === 'node_modules') continue;
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walk(path));
-    else if (/\.(tsx?|css)$/.test(entry.name)) out.push(path);
-  }
-  return out;
-}
-
-function sourceFiles(): string[] {
-  return [...walk(SRC_ROOT), join(SRC_ROOT, '..', 'index.html')];
-}
-
-/** Relative paths of every shipped file painting `cls`, sorted. */
-function filesPainting(cls: string): string[] {
-  return sourceFiles()
-    .filter((path) => paints(readFileSync(path, 'utf8'), cls))
-    .map((path) => relative(SRC_ROOT, path))
-    .sort();
-}
-
-/** Same walk, but on the RAW text — comments included. See the backstop below. */
-function filesMentioning(cls: string): string[] {
-  const re = new RegExp(`(?<![\\w-])${cls}(?![\\w-])`);
-  return sourceFiles()
-    .filter((path) => re.test(readFileSync(path, 'utf8')))
-    .map((path) => relative(SRC_ROOT, path))
-    .sort();
-}
-
-/* ------------------------------------------------------------------------- *
- * `--state-quiet` — also a fill, never ink (TASK-484).
- * ------------------------------------------------------------------------- */
-
-/**
- * The same ban `--ink-ghost` used to carry, for the token TASK-450 split off
- * it. `--ink-ghost` itself was deleted in TASK-360 along with the composer's
- * send circle, the one thing it still filled — so this section now also
- * carries the shared scanner's own anti-vacuity coverage (below), which used
- * to live under that token instead.
- *
- * `--state-quiet` was tuned to clear the 3:1 NON-text floor for the state dots
- * (see the non-text section at the foot of this file), and it does — but 3:1 is
- * not the text floor. As text it measures 3.66:1 on the light page and 3.33:1 on
- * light `--muted`, 3.41:1 on a dark card: every surface, both themes, under 4.5.
- * And Tailwind publishes `text-state-quiet` from the same colour entry as
- * `bg-state-quiet`, exactly as it used to for the deleted `text-ink-ghost`.
- * Symmetric risk; so, symmetric guard.
- *
- * There was no violation when this was written. It is here so the first one
- * fails a test instead of shipping — a dot token looks like a reasonable colour
- * for a quiet label, which is precisely the mistake this ban exists to stop.
- *
- * It reuses the shared scanner (`filesPainting`, `filesMentioning`,
- * `stripComments`), so the anti-vacuity work below — the stray-slash-star
- * fixtures, the tree-visibility check — covers those functions for every
- * token that uses them, this one included. What is specific to THIS class:
- * the premise pin, the usage ban, the matcher pinned on this class's own
- * spelling, and the raw-mention backstop.
- */
-const STATE_QUIET = '--state-quiet';
-
-/** The Tailwind class the token publishes as text. */
-const STATE_QUIET_TEXT_CLASS = 'text-state-quiet';
-
-const STATE_QUIET_TEXT_SITES = filesPainting(STATE_QUIET_TEXT_CLASS);
-
-describe('--state-quiet is a fill, never ink', () => {
-  for (const [name, selector] of THEMES) {
-    it(`${name}: keeps the state token legible and reserved for marks`, () => {
-      const tokens = tokensAfter(selector);
-      const quiet = tokens.get(STATE_QUIET);
-      expect(quiet, `${STATE_QUIET} missing from ${selector}`).toBeDefined();
-
-      const measured = QUIET_TEXT_SURFACES.map((surface) => {
-        const bg = tokens.get(surface);
-        expect(bg, `${surface} missing from ${selector}`).toBeDefined();
-        return [surface, contrast(quiet!, bg!)] as const;
-      });
-      const readout = measured.map(([s, c]) => `${s} ${c.toFixed(2)}:1`).join(', ');
-      const worst = Math.min(...measured.map(([, c]) => c));
-
-      expect(worst, `${STATE_QUIET} is illegible in ${name} (${readout})`).toBeGreaterThanOrEqual(3);
-
-      expect(
-        STATE_QUIET_TEXT_SITES,
-        `${STATE_QUIET} is ${readout} in ${name} — AA needs ${AA_NORMAL}:1, and 3:1 is the ` +
-          `floor for dots, not words. Use \`text-muted-foreground\` for quiet copy. ` +
-          `These files paint it as text:\n  ` +
-          STATE_QUIET_TEXT_SITES.join('\n  '),
-      ).toEqual([]);
-    });
-  }
-
+describe('stripComments', () => {
   /**
-   * Anti-vacuity for this class's spelling: the matcher sees `text-state-quiet`
-   * in the shapes it would really arrive in — a variant prefix, an opacity
-   * suffix — and does not confuse it with the fill.
-   */
-  it('reads this class in code, and not the fill or a longer name', () => {
-    expect(paints('<span className="text-state-quiet" />', STATE_QUIET_TEXT_CLASS)).toBe(true);
-    expect(paints("  'text-xs hover:text-state-quiet',", STATE_QUIET_TEXT_CLASS)).toBe(true);
-    expect(paints('<i className="text-state-quiet/80" />', STATE_QUIET_TEXT_CLASS)).toBe(true);
-    expect(paints('<span className="bg-state-quiet" />', STATE_QUIET_TEXT_CLASS)).toBe(false);
-    expect(paints('<span className="text-state-quieter" />', STATE_QUIET_TEXT_CLASS)).toBe(false);
-    expect(paints('// never text-state-quiet', STATE_QUIET_TEXT_CLASS)).toBe(false);
-
-    // And the scan reads live files, so the empty result above is a scan
-    // that read the tree and found no text painted with this token, not a scan
-    // that read nothing. The proof leans on nothing a component migration removes
-    // (it was BrandMark's `bg-primary` dot until S8-5): the `@tailwind`
-    // directive of the stylesheet Tailwind compiles from.
-    expect(filesPainting('@tailwind')).toEqual(expect.arrayContaining(['index.css']));
-  });
-
-  /**
-   * Anti-vacuity for the shared scanner itself (`filesPainting`, `sourceFiles`,
-   * `walk`). This coverage used to live under the `--ink-ghost` ban before
-   * TASK-360 deleted that token along with the composer; it moved here rather
-   * than disappearing with it, because the functions it proves are still load-
-   * bearing for the empty-result assertions above and for `ACCENT_SOFT_PAIRS`'
-   * completeness check below.
-   *
-   * An empty scan result is the SAME shape as a broken scanner that walked the
-   * wrong directory or stripped the whole file, so prove it can see real
-   * classes in the real tree before believing it about an absent one.
-   */
-  it('the source scan can see the tree it is asserting about', () => {
-    const files = sourceFiles();
-    expect(files.length).toBeGreaterThan(50);
-    expect(files.some((f) => f.endsWith('index.css'))).toBe(true);
-    // Real contents, not just names, and nothing a component migration removes
-    // (this counted `text-muted-foreground` files until S8-5 left ten): the
-    // `@tailwind` directives of the two stylesheets Tailwind compiles from.
-    expect(filesPainting('@tailwind')).toEqual(
-      expect.arrayContaining(['composites/composites.css', 'index.css']),
-    );
-    // And a `.tsx` file, so the scan is proven to read components and not only
-    // stylesheets. `MetaChip` is a composite, which is the package-free layer
-    // no component migration (S8-3, S8-5) rewrites, and `ax-text-fg-muted` is
-    // its link colour.
-    expect(filesPainting('ax-text-fg-muted')).toEqual(
-      expect.arrayContaining(['composites/MetaChip.tsx']),
-    );
-  });
-
-  /**
-   * Pins `paints` on a fixture, both directions. The comment-stripping is the
-   * part that can only ever HIDE a real usage, so assert it keeps code AND
-   * drops prose — and that it does not match a longer class that merely starts
-   * the same way.
+   * Pinned on a fixture, both directions. The comment-stripping is the part
+   * that can only ever HIDE real code, so assert it keeps code AND drops prose.
    */
   it('reads code and ignores comments', () => {
-    expect(paints('<span className="text-state-quiet" />', STATE_QUIET_TEXT_CLASS)).toBe(true);
-    expect(paints("  'uppercase text-state-quiet mt-1.5';", STATE_QUIET_TEXT_CLASS)).toBe(true);
-    expect(
-      paints('{/* not `text-state-quiet`, which is too faint */}', STATE_QUIET_TEXT_CLASS),
-    ).toBe(false);
-    expect(paints('// avoid text-state-quiet here', STATE_QUIET_TEXT_CLASS)).toBe(false);
-    expect(paints(' * uses text-state-quiet for the label', STATE_QUIET_TEXT_CLASS)).toBe(false);
-    expect(paints('<span className="bg-state-quiet" />', STATE_QUIET_TEXT_CLASS)).toBe(false);
-    expect(paints('<span className="text-state-quietly" />', STATE_QUIET_TEXT_CLASS)).toBe(false);
+    const keeps = (src: string) => stripComments(src).includes('sample-class');
+    expect(keeps('<span className="sample-class" />')).toBe(true);
+    expect(keeps("  'uppercase sample-class mt-1.5';")).toBe(true);
+    expect(keeps('{/* not `sample-class`, which is too faint */}')).toBe(false);
+    expect(keeps('// avoid sample-class here')).toBe(false);
+    expect(keeps(' * uses sample-class for the label')).toBe(false);
 
     // A multi-line block comment is still stripped, and real code on the
     // closing line survives it.
-    const block = [
-      '  /**',
-      '   * `text-state-quiet` is too faint to read.',
-      '   */',
-      '  const x = 1;',
-    ].join('\n');
-    expect(paints(block, STATE_QUIET_TEXT_CLASS)).toBe(false);
-    expect(
-      paints(['  /* note */ <b className="text-state-quiet" />'].join('\n'), STATE_QUIET_TEXT_CLASS),
-    ).toBe(true);
+    const block = ['  /**', '   * `sample-class` is too faint to read.', '   */', '  const x = 1;'].join('\n');
+    expect(keeps(block)).toBe(false);
+    expect(stripComments(block)).toContain('const x = 1;');
+    expect(keeps('  /* note */ <b className="sample-class" />')).toBe(true);
   });
 
   /**
-   * The regression that review caught on the deleted `--ink-ghost` ban, kept
-   * as a fixture here because the bug is invisible: it made the guard PASS.
-   *
-   * The first version of `stripComments` did a file-wide
-   * `replace(/\/\*[\s\S]*?\*\//g, '')`. A bare `/` + `*` in ordinary code —
-   * a route path like `'…/files/*'`, or `documents/*.md` rendered as JSX text,
-   * both represented by the fixtures below — was read as an opening delimiter and
-   * paired with the next real close far below, deleting a real class in
-   * between. Green suite, unguarded token.
-   *
-   * These are the reviewer's exact repro shapes. Case C is the control: if it
-   * ever goes false, the scanner is broken in the loud direction instead.
+   * The regression review caught on the first version, kept as a fixture
+   * because the bug is invisible: a file-wide strip read a bare `/` + `*` in
+   * ordinary code (a route path like `'…/files/*'`, or `documents/*.md` rendered
+   * as JSX text) as an opening delimiter, paired it with the next real close far
+   * below, and deleted the code in between. Case C is the control.
    */
-  it('does not let a stray slash-star in code swallow a real usage', () => {
+  it('does not let a stray slash-star in code swallow the code after it', () => {
+    const keeps = (src: string) => stripComments(src).includes('sample-class');
     const caseA = [
       '      <code>documents/*.md</code>',
-      '      <span className="text-state-quiet">{row.source}</span>',
+      '      <span className="sample-class">{row.source}</span>',
       '      {/* a later block comment, whose close pairs with the text above */}',
     ].join('\n');
-    expect(paints(caseA, STATE_QUIET_TEXT_CLASS)).toBe(true);
+    expect(keeps(caseA)).toBe(true);
 
     const caseB = [
       "      const rx = /\\/api\\/workspace\\/agents\\/:id\\/files\\/*/;",
-      '      <span className="text-state-quiet" />',
+      '      <span className="sample-class" />',
       '      {/* trailing comment */}',
     ].join('\n');
-    expect(paints(caseB, STATE_QUIET_TEXT_CLASS)).toBe(true);
+    expect(keeps(caseB)).toBe(true);
 
-    const caseC = '<span className="text-state-quiet" />';
-    expect(paints(caseC, STATE_QUIET_TEXT_CLASS)).toBe(true);
-  });
-
-  /**
-   * The raw-text backstop, for the same reason the deleted `--ink-ghost` ban
-   * had one: comment stripping can only ever LOSE a usage, so pin every file
-   * that so much as names the class. The one entry is the token's own note in
-   * the stylesheet saying not to use it.
-   */
-  it('mentions every file that names the class, prose included', () => {
-    expect(filesMentioning(STATE_QUIET_TEXT_CLASS)).toEqual(['index.css']);
+    const caseC = '<span className="sample-class" />';
+    expect(keeps(caseC)).toBe(true);
   });
 });
 
 /* ------------------------------------------------------------------------- *
- * Is `ACCENT_SOFT_PAIRS` complete? — the question that cost TASK-445.
+ * `ApprovalCard`'s surface: a pair that only exists once the app composes it.
  * ------------------------------------------------------------------------- */
 
 /**
- * `ACCENT_SOFT_PAIRS` is a hand-maintained list, and a hand-maintained list of
- * things-to-check fails in one direction: silently, by omission. That is not a
- * hypothetical here. `--warning` was missing from it for the entire life of the
- * list, the pairing it describes rendered at two sites the whole time, and it
- * measured 4.45:1. The list did not go wrong — it was never asked whether it
- * was finished.
- *
- * So ask. Derive the accent families from `tailwind.config.ts` (whatever
- * publishes a `hsl(var(--<family>-soft))`), scan the shipped tree for files
- * that paint `bg-<family>-soft` alongside `text-<family>`, and require the pair
- * to be measured above.
- *
- * **Which direction does this fail in?** Closed, deliberately, at three points:
- *
- *   - It is FILE-level, not element-level. A file painting the tint on one
- *     element and the accent text on another is flagged even if the two never
- *     meet. Within a file that is a superset of the real pairings, so it cannot
- *     miss one, and the cost of a false flag is a measurement someone takes
- *     once and a row that then passes forever. An element-level parse would be
- *     the tighter answer and the one that can be wrong quietly; this is the
- *     other trade.
- *
- *     State the residual gap rather than hide it, the way the rest of this file
- *     does: the guarantee is co-location, NOT existence. A pairing assembled
- *     across two files — a parent painting `bg-<f>-soft` and a child painting
- *     `text-<f>`, meeting only in the DOM — co-locates nowhere and is exempted
- *     by the zero-sites case below. Tailwind forces each class to appear
- *     literally somewhere, which is what makes the scan possible at all, but it
- *     does not force them to appear TOGETHER. Every pairing in the tree today
- *     co-locates, and the two anchors pin the one this card is about; a split
- *     pairing is the shape to watch for, and the honest answer if one appears
- *     is to widen the scan, not to trust this sentence.
- *
- *     The same coarseness bites the other way: a file using the tint and the
- *     accent text on unrelated elements is forced to add a row for a pairing
- *     that never renders. Adding a PASSING row costs nothing. If such a
- *     fictional row ever FAILS, the fix is to confirm it is fiction and narrow
- *     the scan — not to bolt on an exemption, which is how the list got a hole
- *     in the first place.
- *   - There is NO alpha exemption. `paints` matches `bg-warning-soft/40` as
- *     readily as the solid class, so a fractional tint still demands its row.
- *     The temptation is to skip fractional paints on the grounds that the solid
- *     number does not describe them — true, and exactly backwards as a rule:
- *     the exemption would be keyed on a SHAPE, and every future unmeasured
- *     pairing could wear that shape. `ApprovalCard` is the precedent for what
- *     to do instead — measure the composited pixel, in its own block below.
- *   - The one exemption that does exist — a family no file paints as text —
- *     is the case where there is genuinely nothing to measure, and it is the
- *     one an empty scan would forge. So the scan is anchored: the family this
- *     card is about has its sites pinned by name, and a scan that stopped
- *     seeing the tree fails there instead of quietly exempting everything.
- */
-const TAILWIND_CONFIG = readFileSync(join(SRC_ROOT, '..', 'tailwind.config.ts'), 'utf8');
-
-/** Accent families tailwind publishes a `-soft` tint for, e.g. `warning`. */
-const SOFT_FAMILIES = [
-  ...new Set(
-    [...TAILWIND_CONFIG.matchAll(/hsl\(var\(--([\w-]+)-soft\)\)/g)].map((m) => m[1]!),
-  ),
-].sort();
-
-/** Shipped files painting both `bg-<family>-soft` and `text-<family>`. */
-function softTextSites(family: string): string[] {
-  return sourceFiles()
-    .filter((path) => {
-      const src = readFileSync(path, 'utf8');
-      return paints(src, `bg-${family}-soft`) && paints(src, `text-${family}`);
-    })
-    .map((path) => relative(SRC_ROOT, path))
-    .sort();
-}
-
-/** One entry per family the per-family loop below actually registers a case for. */
-const softPairCasesRegistered: string[] = [];
-
-describe('ACCENT_SOFT_PAIRS covers every soft tint the tree paints as text', () => {
-  /**
-   * The parse anchor. If this regex ever stopped matching, `SOFT_FAMILIES`
-   * would be empty, every case below would loop zero times, and the whole
-   * describe would go green on nothing — the precise failure it exists to
-   * prevent.
-   *
-   * Pinned exactly rather than loosely, so a FIFTH soft tint lands here as a
-   * red test rather than as silence. Satisfying it is one line plus a
-   * measurement, which is the point: a new tinted accent should cost a thought.
-   *
-   * `rule` is here and is not an accent — `rule-soft` was the hairline border
-   * ModelConfigTab and RoleCard drew (nothing draws it since S8-5 deleted
-   * RoleCard), and there is no `--rule` token for anything to paint as text. It stays in the list anyway. Trimming
-   * it would mean filtering families by whether a matching accent token exists,
-   * and that filter is a shape a genuinely unmeasured family could wear. A
-   * family nothing paints as text costs nothing here; it simply finds no sites.
-   */
-  it('reads the soft tints tailwind publishes', () => {
-    expect(SOFT_FAMILIES).toEqual(['destructive', 'primary', 'rule', 'warning']);
-  });
-
-  /**
-   * The scan anchor: every family's sites, pinned by name. A rename, a move or
-   * a new site shows up here as a red test naming the file, which is the
-   * cheapest possible way to be told.
-   *
-   * Every family is empty since S8-1: moving ConnectorDetails' Remove onto the
-   * package Button took the last `bg-<family>-soft` paint out of the shipped
-   * tree. An empty map is exactly what a scan that stopped seeing the tree
-   * would return, so the positive control below now carries the "the scan
-   * still sees the tree" job a non-empty family used to. A new
-   * `bg-<family>-soft` paint turns this test red until its file is added here;
-   * the job of the anchor is to make that addition a deliberate change.
-   *
-   * TASK-445's warning pair was the selected "Ask first" toggle in the
-   * connector editor (TASK-737). S8-1 moved the tool verdicts onto the package
-   * ToggleGroup and dropped their per-verdict colours (the icon and the label
-   * carry the meaning), so nothing paints that pair any more; its
-   * ACCENT_SOFT_PAIRS row stays measured all the same.
-   */
-  it('finds each soft tint exactly where the tree paints it as text', () => {
-    expect(Object.fromEntries(SOFT_FAMILIES.map((f) => [f, softTextSites(f)]))).toEqual({
-      destructive: [],
-      primary: [],
-      rule: [],
-      warning: [],
-    });
-  });
-
-  /**
-   * The positive control for the anchor above. With every family empty, the
-   * anchor alone can't tell "nothing paints a soft tint" from "the scan read
-   * nothing". So prove the scan walks the tree and reads real file CONTENTS.
-   *
-   * It leans on nothing a component migration removes: the proof file is
-   * `index.css` (the stylesheet Tailwind compiles from) and what is found in it
-   * is its `@tailwind` directive, not a utility class some file might drop. A
-   * scan that walked the wrong directory, or read empty files, finds neither.
-   */
-  it('the scan still sees the tree (positive control)', () => {
-    const files = sourceFiles();
-    expect(files.length).toBeGreaterThan(50);
-    const known = files.find((f) => f.endsWith('index.css'));
-    expect(known).toBeDefined();
-    expect(readFileSync(known as string, 'utf8')).toMatch(/@tailwind\s+base/);
-    // `paints` itself still finds a class in live code (a fixture, not a shipped file).
-    expect(paints('<i className="bg-primary-soft text-primary" />', 'bg-primary-soft')).toBe(true);
-  });
-
-  /**
-   * The dropped-loop guard, the third in this file after
-   * `quietTextCasesRegistered` and `tintCasesRegistered`. The loop below is the
-   * newest auto-merge collision surface here, and it fails the same way they
-   * did: a clean merge that keeps `SOFT_FAMILIES` and the two anchors but drops
-   * the `for` stays entirely GREEN, because neither anchor depends on the loop
-   * running. The per-family enforcement would just quietly stop existing — this
-   * block's own hazard, one level up.
-   *
-   * So count the registrations at collection time and compare them to the
-   * families. Note this reads what was REGISTERED, not what passed: a dropped
-   * loop registers nothing and fails here loudly.
-   */
-  it('registers one measured-pair case per soft family', () => {
-    expect(softPairCasesRegistered).toEqual([...SOFT_FAMILIES]);
-  });
-
-  for (const family of SOFT_FAMILIES) {
-    softPairCasesRegistered.push(family);
-    it(`--${family}-soft painted with text-${family} is a measured pair`, () => {
-      const sites = softTextSites(family);
-      if (sites.length === 0) return; // nothing paints it; nothing to measure
-      const measured = ACCENT_SOFT_PAIRS.some(
-        ([accent, soft]) => accent === `--${family}` && soft === `--${family}-soft`,
-      );
-      expect(
-        measured,
-        `${sites.join(', ')} paint bg-${family}-soft with text-${family}, but ` +
-          `['--${family}', '--${family}-soft'] is not in ACCENT_SOFT_PAIRS, so ` +
-          `no theme measures it. Add the row.`,
-      ).toBe(true);
-    });
-  }
-});
-
-/* ------------------------------------------------------------------------- *
- * `ApprovalCard`'s tinted surface — the one the token pairs above cannot see.
- * ------------------------------------------------------------------------- */
-
-/**
- * A FRACTIONAL surface, which is a shape every list above is blind to.
- *
- * Everything before this measures one token against another. `ApprovalCard`
- * paints `bg-warning-soft/40`, and 40%-of-a-token-over-something-else is not a
- * token, so no pair in this file describes the pixels a reader is actually
- * looking at. That gap is not academic — it is how TASK-428 was written.
- *
- * TASK-428 REPORTED 4.10:1 FOR THIS CARD'S BODY COPY IN DARK MODE, AND IT DOES
- * NOT REPRODUCE. 4.10:1 is this file's own figure for quiet text on a SOLID
- * `bg-warning-soft` — the number the note on `QUIET_TEXT_SURFACES` records
- * precisely because nothing renders it. The probe read the declared token and
- * not the composited pixel. A re-walk of the same surface got 5.03 light /
- * 5.50 dark against this section's 5.03 / 5.51 — inside the ±0.02
- * browser-versus-formula gap this file budgets elsewhere, so the instrument
- * agrees once it composites.
- *
- * What ships here is therefore not a fix. It is the measurement, enforced:
- *
- *   `--muted-foreground`  5.03 light, 5.51 dark on `--background`, 4.66 dark on `--card`
- *   `--destructive`       4.97 light, 5.55 dark on `--background`, 4.69 dark on `--card`
- *
- * Both clear AA on every backdrop. Light mode shows one number because
- * `--card` and `--background` are the same white there.
+ * The card is the package `Card`, and its words are the package's text
+ * colours, but the card can sit on either of two app surfaces, so the pixel a
+ * reader sees is the card's surface composited over what is behind it. The
+ * surface (and its alpha) is read out of the components, not written down here,
+ * so the rows re-measure whatever ships.
  *
  * TWO BACKDROPS, because the card does not carry one. The approval stack in
  * `Composer.tsx` and the thread row in `AgentConversation.tsx` both paint no
@@ -987,86 +411,17 @@ describe('ACCENT_SOFT_PAIRS covers every soft tint the tree paints as text', () 
  * `--card` is measured as well: it is the darker of the two in dark mode and
  * therefore the tighter bound, and re-parenting this card onto a panel is a
  * layout change nobody would think to re-measure.
- *
- * `--destructive` is here because it is the same surface, not a second topic:
- * the stale-guard line and the failed-resolve notice are `text-destructive` on
- * this exact tint, and they are the two sentences a reader most needs when
- * something has gone wrong.
- *
- * NO TOKEN VALUE MOVES. `--warning` and `--warning-soft` are left exactly as
- * they are, deliberately — `text-warning` on solid `bg-warning-soft` IS under
- * the floor at 4.45:1 light, and that pair is TASK-445's card. Fixing it from
- * here would move a token under two cards at once.
- *
- * THE ALPHA IS READ OUT OF THE COMPONENT, NOT WRITTEN DOWN HERE. That is the
- * load-bearing choice. Every number above depends on the `/40`: the same quiet
- * text on the solid tint is the 4.10:1 the card reported, so a future edit that
- * drops the alpha reintroduces a real defect that a hard-coded `0.4` here would
- * cheerfully keep measuring as fine. Reading it back means the rows re-measure
- * whatever ships — a change to `/60` simply gets checked, and a change to solid
- * fails with the true ratio rather than tripping a "do not touch this class"
- * guard nobody can act on.
  */
 const APPROVAL_CARD = 'components/workspace/ApprovalCard.tsx';
 
-/** The tint `ApprovalCard` actually paints, parsed from its source. */
+/** The surface `ApprovalCard` actually paints, read from the components. */
 interface Tint {
-  /** The custom property behind the Tailwind class, e.g. `--warning-soft`. */
+  /** The custom property behind the class, e.g. `--ax-bg-surface-raised`. */
   token: string;
-  /** `0`-`1`. A bare class with no `/pct` suffix is fully opaque. */
+  /** `0`-`1`. */
   alpha: number;
   /** The class as written, for failure messages. */
   cls: string;
-}
-
-/**
- * Comments are stripped first (`stripComments`, with its own fixtures above),
- * because this file's block comments discuss `bg-warning-soft` in prose and a
- * raw scan would count those as paint.
- *
- * A VARIANT PREFIX IS MATCHED AND THEN REJECTED, rather than not matched. That
- * looks like a long way round to the same place and it is not: a regex that
- * simply could not see `dark:bg-warning-soft/60` would keep measuring the
- * unprefixed class and apply its alpha to the dark rows, which is a silent
- * wrong answer in exactly the theme this whole section is about. Matching the
- * prefix and throwing turns a conditional surface into a loud "give this its
- * own rows" instead. Every other mutation already fails loud: two classes hit
- * the count check, an interpolated class or an arbitrary `/[0.4]` opacity
- * yields no percentage and trips the fractional assertion.
- *
- * The prefix class is deliberately wider than `dark:`/`light:`. A first pass
- * matched `[a-z-]+`, which reads as "a variant" and is not — `2xl:` and
- * `data-[state=open]:` both start with something else, so they slipped through
- * as UNCONDITIONAL tints, which is the silent case again one character over.
- * Residual gap, named rather than implied: a prefix built by interpolation
- * (`` `${v}:bg-warning-soft` ``) still reads as unprefixed. Nothing in this
- * tree builds a class that way, and the count check catches it the moment it
- * appears beside the plain one.
- */
-function parseTint(source: string): Tint {
-  const src = stripComments(source);
-  const hits = [
-    ...src.matchAll(
-      /(?<![\w-])(?:([\w.:[\]=&>~*-]+):)?bg-(warning-soft|card)(?:\/(\d{1,3}))?(?![\w-])/g,
-    ),
-  ];
-  if (hits.length !== 1) {
-    const found = hits.length === 0 ? 'none' : hits.map((h) => h[0]).join(', ');
-    throw new Error(
-      `${APPROVAL_CARD} paints ${hits.length} surface classes (${found}); ` +
-        `this section measures exactly one. If the card's surface changed, re-read ` +
-        `the note above and give the new surface its own rows — do not delete these.`,
-    );
-  }
-  const [cls, variant, name, pct] = hits[0]!;
-  if (variant !== undefined) {
-    throw new Error(
-      `${APPROVAL_CARD} paints \`${cls}\` — a variant-prefixed surface, so the card ` +
-        `no longer has one tint for every theme. Measure each branch on its own rows ` +
-        `rather than letting this one stand in for both.`,
-    );
-  }
-  return { token: `--${name!}`, alpha: pct === undefined ? 1 : Number(pct) / 100, cls: cls! };
 }
 
 /**
@@ -1164,60 +519,9 @@ describe("ApprovalCard's surface", () => {
     // And a fully opaque composite is the solid pairing the rest of the file
     // already measures, so the two halves cannot drift apart.
     const dark = tokensAfter(":root[data-theme='dark'] {");
-    const ws = dark.get('--warning-soft')!;
+    const muted = dark.get('--muted')!;
     const mf = dark.get('--muted-foreground')!;
-    expect(contrast(mf, composite(ws, 1, '0 0% 100%'))).toBeCloseTo(contrast(mf, ws), 10);
-  });
-
-  /**
-   * Anti-vacuity for the parser, which is the one piece here that can be wrong
-   * QUIETLY. Everything else fails with a ratio; a parser that reads the wrong
-   * alpha just measures a different surface and reports it as fine.
-   *
-   * The `dark:` case is the one review found. A regex that could not see a
-   * variant prefix would keep reading the unprefixed class and apply its alpha
-   * to the dark rows — a wrong answer in exactly the theme this section is
-   * about, and a silent one. So it is matched and rejected, and that is pinned
-   * here rather than left to the comment above.
-   */
-  it('reads the alpha off a class, and refuses the shapes it cannot stand in for', () => {
-    expect(parseTint('<Card className="bg-warning-soft/40" />')).toMatchObject({
-      token: '--warning-soft',
-      alpha: 0.4,
-      cls: 'bg-warning-soft/40',
-    });
-    // No percentage suffix is opaque, not "unknown".
-    expect(parseTint('<Card className="bg-warning-soft" />').alpha).toBe(1);
-
-    // A theme-conditional surface cannot be measured by one row per theme.
-    expect(() => parseTint('<Card className="dark:bg-warning-soft/60" />')).toThrow(
-      /variant-prefixed/,
-    );
-    // Not every variant starts with a letter, and one that slips through reads
-    // as an UNCONDITIONAL tint — the silent case the prefix check exists for.
-    expect(() => parseTint('<Card className="2xl:bg-warning-soft/40" />')).toThrow(
-      /variant-prefixed/,
-    );
-    expect(() => parseTint('<Card className="data-[state=open]:bg-warning-soft/40" />')).toThrow(
-      /variant-prefixed/,
-    );
-    expect(() => parseTint('<Card className="md:hover:bg-warning-soft/40" />')).toThrow(
-      /variant-prefixed/,
-    );
-
-    // The lookbehind still protects both ends: neither of these is the class.
-    expect(() => parseTint('<Card className="flex-bg-warning-soft" />')).toThrow(/paints 0/);
-    expect(() => parseTint('<Card className="bg-warning-softer" />')).toThrow(/paints 0/);
-    expect(() =>
-      parseTint('<Card className="bg-warning-soft/40 dark:bg-warning-soft/60" />'),
-    ).toThrow(/paints 2 surface classes/);
-
-    // Gone entirely, or hidden behind interpolation: loud, not green.
-    expect(parseTint('<Card className="bg-card" />')).toMatchObject({ token: '--card', alpha: 1 });
-
-    // Prose about the class is not paint — this file's own comments say
-    // `bg-warning-soft` repeatedly, and so does the component's.
-    expect(() => parseTint('  /* bg-warning-soft is the tint */')).toThrow(/paints 0/);
+    expect(contrast(mf, composite(muted, 1, '0 0% 100%'))).toBeCloseTo(contrast(mf, muted), 10);
   });
 
   it('registers one case per theme per backdrop per text token', () => {
@@ -1348,286 +652,8 @@ describe('words inside a Notice', () => {
   });
 });
 
-/* ------------------------------------------------------------------------- *
- * Shared non-text measuring helpers.
- *
- * The state-dot floor (WCAG 1.4.11, 3:1) used to be measured here by reading
- * the old state dots' fills out of source. Every mark now comes from
- * `@project-ax/ui`'s `StatusMark`/`StatusBadge`, whose tone fills are measured
- * in that package (`foundation/__tests__/contrast.test.ts`: each status base on
- * every surface at 3:1, and on its own soft fill at 4.5:1). What stays is the
- * 3:1 constant and the one-background-class reader, which other rows use.
- * ------------------------------------------------------------------------- */
-
+/** WCAG 2.1 1.4.11: a chart mark is a graphical object, so its floor is 3:1, not 4.5:1. */
 const AA_NON_TEXT = 3;
-
-/**
- * The one `bg-*` class in a className string, as a token plus alpha.
- *
- * Throws on zero and on two rather than picking one: a class string that grew a
- * second background would otherwise silently measure the wrong one.
- */
-function bgFill(cls: string): { token: string; alpha: number; cls: string } {
-  const hits = [...cls.matchAll(/(?<![\w-])bg-([a-z][\w-]*?)(?:\/(\d{1,3}))?(?![\w/-])/g)];
-  if (hits.length !== 1) {
-    throw new Error(
-      `expected exactly one bg-* class, found ${hits.length} in "${cls}"` +
-        (hits.length > 1 ? ` (${hits.map((h) => h[0]).join(', ')})` : ''),
-    );
-  }
-  const [whole, name, pct] = hits[0]!;
-  return { token: `--${name!}`, alpha: pct === undefined ? 1 : Number(pct) / 100, cls: whole! };
-}
-
-describe('bgFill', () => {
-  /**
-   * `bgFill` is what turns a class into a measured token, so pin it on the
-   * shapes this tree actually contains, including a `shadow-[…color-mix(…)]`,
-   * the one kind of string that looks like it might carry a second background
-   * and does not.
-   */
-  it('extracts exactly one background token per class', () => {
-    expect(bgFill('bg-state-quiet')).toMatchObject({ token: '--state-quiet', alpha: 1 });
-    expect(bgFill('bg-state-quiet animate-pulse')).toMatchObject({ token: '--state-quiet' });
-    expect(
-      bgFill(
-        'bg-primary shadow-[0_0_0_3px_color-mix(in_srgb,hsl(var(--primary))_18%,transparent)]',
-      ),
-    ).toMatchObject({ token: '--primary' });
-    expect(bgFill('bg-warning-soft/40')).toMatchObject({ token: '--warning-soft', alpha: 0.4 });
-
-    // Zero and two are both loud. A mark with no fill is a mark that vanished;
-    // two fills means this helper would otherwise be picking one at random.
-    expect(() => bgFill('animate-pulse')).toThrow(/found 0/);
-    expect(() => bgFill('bg-primary bg-destructive')).toThrow(/found 2/);
-    // The lookbehind protects both ends, exactly as it does for the tint parser.
-    expect(() => bgFill('hover-bg-primary')).toThrow(/found 0/);
-  });
-});
-
-/* ------------------------------------------------------------------------- *
- * Hover fills on filled accent controls.
- * ------------------------------------------------------------------------- */
-
-/**
- * A hover is a state a person sits in while they read the label and decide
- * whether to press — it answers to the same AA floor as the resting fill.
- *
- * TASK-511 is what surfaced the gap: a browser walk (TASK-358) measured the
- * primary consent button at 4.47:1 on hover in BOTH themes, while every resting
- * pair above passed. The cause was shadcn's stock `hover:bg-primary/90`: 10% of
- * the surface behind the button bleeds through, and in both themes that surface
- * sits on the same side of the accent as the foreground (white page under white
- * text in light, black page under near-black text in dark). So the hover drifts
- * TOWARD the text. This file's formula: primary 4.48 light / 4.32 dark on the
- * page, destructive 4.46 / 4.30 — the destructive variant had the same defect
- * and nothing had measured it either. `Badge` carried the same treatment at
- * `/80` and was worse: 3.75 / 3.53 primary, 3.79 / 3.53 destructive.
- *
- * S8-1 deleted the shadcn `components/ui/button.tsx`, the one site this
- * section read its hover class from (`default` and `destructive`). Every
- * channel-web button is now the `@project-ax/ui` `Button`, which paints its
- * hover from the package's own tokens (`ax-bg-action-hover` under
- * `ax-text-fg-inverse`, `ax-bg-status-danger-hover` under
- * `ax-text-status-danger-fg`, both solid). That pair is measured where the
- * paint lives: `packages/ui/src/foundation/__tests__/contrast.test.ts`
- * ("filled Button hover"). So the per-site rows, the cva reader and the
- * registered-case guard went with the file; a site list kept at `[]` would only
- * have made them vacuous. What stays is the non-vacuity check below: the
- * channel-web `--primary-hover` / `--destructive-hover` tokens still exist (the
- * Tailwind config maps `bg-primary-hover` to them), and they must stay at
- * least as legible as the stock `/90` blend they replaced.
- */
-
-/**
- * The resting fill, the hover fill and the text token of one variant string.
- *
- * Each must appear exactly once. A second `hover:bg-*` (say a `dark:hover:`
- * override added later) would mean the dark rows measure the wrong class, so
- * any variant-prefixed hover other than the bare `hover:` is refused rather
- * than silently skipped.
- */
-function hoverPair(cls: string): {
-  rest: { token: string; alpha: number };
-  hover: { token: string; alpha: number; cls: string };
-  text: string;
-} {
-  const tokens = cls.split(/\s+/).filter(Boolean);
-  const unprefixed = tokens.filter((t) => !t.includes(':')).join(' ');
-  const prefixedBg = tokens.filter((t) => /:bg-/.test(t));
-  const hovers = prefixedBg.filter((t) => /^hover:bg-/.test(t));
-  if (hovers.length !== 1 || prefixedBg.length !== 1) {
-    throw new Error(
-      `expected exactly one prefixed bg-* class and it bare "hover:", found ${prefixedBg.join(', ') || 'none'}`,
-    );
-  }
-  const texts = tokens.filter((t) => /^text-[a-z][\w-]*-foreground$/.test(t));
-  if (texts.length !== 1) {
-    throw new Error(`expected exactly one text-*-foreground class, found ${texts.length} in "${cls}"`);
-  }
-  return {
-    rest: bgFill(unprefixed),
-    hover: bgFill(hovers[0]!.slice('hover:'.length)),
-    text: `--${texts[0]!.slice('text-'.length)}`,
-  };
-}
-
-/** Contrast of one hover fill with its text, over one surface, in one theme. */
-function hoverContrast(
-  tokens: Map<string, string>,
-  pair: ReturnType<typeof hoverPair>,
-  surface: string,
-): number {
-  const fill = tokens.get(pair.hover.token);
-  const text = tokens.get(pair.text);
-  const under = tokens.get(surface);
-  expect(fill, `${pair.hover.token} missing`).toBeDefined();
-  expect(text, `${pair.text} missing`).toBeDefined();
-  expect(under, `${surface} missing`).toBeDefined();
-  const painted: Colour = pair.hover.alpha === 1 ? fill! : composite(fill!, pair.hover.alpha, under!);
-  return contrast(painted, text!);
-}
-
-describe('filled accent controls clear AA on hover', () => {
-  /**
-   * Non-vacuity by construction. The authored hover tokens must measure at
-   * least as legible as the stock shadcn `/90` blend this section exists to
-   * reject, with this file's own arithmetic, in both themes, for both accents.
-   * Until S8-1 this also guarded the per-site rows (now measured in the
-   * package, see above) against passing over a revert. If a future token move
-   * lifts the stock `/90` over the authored token this goes red, and that is
-   * the moment to decide on purpose whether the per-theme hover token is still
-   * needed.
-   */
-  it('keeps the authored hover at least as legible as stock alpha blending', () => {
-    for (const accent of ['primary', 'destructive']) {
-      const stock = hoverPair(`bg-${accent} text-${accent}-foreground hover:bg-${accent}/90`);
-      expect(stock.hover).toMatchObject({ token: `--${accent}`, alpha: 0.9 });
-      for (const [, selector] of THEMES) {
-        const tokens = tokensAfter(selector);
-        expect(hoverContrast(tokens, hoverPair(`bg-${accent} text-${accent}-foreground hover:bg-${accent}-hover`), '--background'), `${accent} in ${selector}`).toBeGreaterThanOrEqual(hoverContrast(tokens, stock, '--background'));
-      }
-    }
-  });
-
-  it('reads the hover class off a class string, and refuses shapes it cannot measure', () => {
-    expect(hoverPair('bg-primary text-primary-foreground hover:bg-primary-hover')).toMatchObject({
-      rest: { token: '--primary', alpha: 1 },
-      hover: { token: '--primary-hover', alpha: 1 },
-      text: '--primary-foreground',
-    });
-    expect(() => hoverPair('bg-primary text-primary-foreground')).toThrow(/prefixed bg/);
-    expect(() =>
-      hoverPair('bg-primary text-primary-foreground hover:bg-primary-hover dark:hover:bg-primary/90'),
-    ).toThrow(/prefixed bg/);
-    expect(() => hoverPair('bg-primary hover:bg-primary-hover')).toThrow(/text-\*-foreground/);
-  });
-});
-
-/**
- * Class-string readers shared by the component-sourced contrast rows below.
- *
- * They were first written for the chat sidebar's SessionRow (TASK-531 /
- * TASK-538), which TASK-360 deleted along with the rest of the chat screen.
- * The readers outlived it: the Routines rows further down use them, and their
- * own self-tests stay here so a reader that quietly drifts is caught before it
- * makes a contrast row vacuous.
- */
-
-/** The `className="…"` of the one JSX element carrying `marker`, comments stripped. */
-function classNameOf(src: string, marker: string): string {
-  const code = stripComments(src);
-  const hits = [...code.matchAll(/className="([^"]*)"([^>]*)/g)].filter(
-    (m) => m[1]!.includes(marker) || m[2]!.includes(marker),
-  );
-  if (hits.length !== 1) {
-    throw new Error(`expected exactly one className carrying "${marker}", found ${hits.length}`);
-  }
-  return hits[0]![1]!.replace(/\s+/g, ' ').trim();
-}
-
-/** State prefixes a menu item may paint a fill under. Any other prefix is refused. */
-const ITEM_STATES = ['hover', 'focus', 'focus-visible', 'active'] as const;
-
-/**
- * Every fill a menu item can show — its resting one (if any) and one per
- * state-prefixed `bg-*` — plus its ink: the one bare `text-<token>` that names
- * a colour (arbitrary sizes like `text-[12.5px]` never match the pattern).
- */
-function menuItemPaint(cls: string): {
-  text: string;
-  fills: Array<{ state: string; token: string; alpha: number; cls: string }>;
-} {
-  const tokens = cls.split(/\s+/).filter(Boolean);
-  const texts = tokens.filter(
-    (t) => /^text-[a-z][\w-]*$/.test(t) && !/^text-(xs|sm|base|lg|\d?xl|left|right|center|justify|start|end|ellipsis|clip|wrap|nowrap|balance|pretty)$/.test(t),
-  );
-  if (texts.length !== 1) {
-    throw new Error(`expected exactly one bare text colour class, found ${texts.join(', ') || 'none'}`);
-  }
-  const fills: Array<{ state: string; token: string; alpha: number; cls: string }> = [];
-  const unprefixed = tokens.filter((t) => !t.includes(':'));
-  if (unprefixed.some((t) => /^bg-/.test(t))) {
-    fills.push({ state: 'rest', ...bgFill(unprefixed.join(' ')) });
-  }
-  for (const t of tokens.filter((x) => /:bg-/.test(x))) {
-    const [prefix, ...rest] = t.split(':');
-    if (rest.length !== 1 || !(ITEM_STATES as readonly string[]).includes(prefix!)) {
-      throw new Error(`unmeasured fill prefix "${t}" — give it a row before painting it`);
-    }
-    fills.push({ state: prefix!, ...bgFill(rest[0]!) });
-  }
-  return { text: `--${texts[0]!.slice('text-'.length)}`, fills };
-}
-
-describe('menuItemPaint / classNameOf', () => {
-  it('reads the item paint off a class string, and refuses shapes it cannot measure', () => {
-    expect(menuItemPaint('text-[12.5px] text-destructive hover:bg-destructive-soft')).toEqual({
-      text: '--destructive',
-      fills: [{ state: 'hover', token: '--destructive-soft', alpha: 1, cls: 'bg-destructive-soft' }],
-    });
-    expect(menuItemPaint('text-destructive focus-visible:bg-muted/50').fills[0]).toMatchObject({
-      state: 'focus-visible',
-      alpha: 0.5,
-    });
-    expect(() => menuItemPaint('text-destructive dark:hover:bg-destructive/15')).toThrow(/unmeasured/);
-    expect(() => menuItemPaint('text-destructive group-hover:bg-destructive/15')).toThrow(/unmeasured/);
-    expect(() => menuItemPaint('hover:bg-destructive-soft')).toThrow(/text colour/);
-    expect(menuItemPaint('text-ellipsis text-nowrap text-destructive text-2xl').text).toBe('--destructive');
-    expect(() =>
-      classNameOf('<a className="x" data-k="1" /><b className="y" data-k="1" />', 'data-k'),
-    ).toThrow(/found 2/);
-    expect(classNameOf('{/* className="old" data-k="1" */}\n<a className="new" data-k="1" />', 'data-k')).toBe(
-      'new',
-    );
-  });
-});
-
-/** `menuItemPaint`, plus the one `hover:text-*` ink a control may swap to. Other prefixed inks are refused. */
-function controlPaint(cls: string): ReturnType<typeof menuItemPaint> & { hoverText?: string } {
-  const paint = menuItemPaint(cls);
-  const prefixedInks = cls
-    .split(/\s+/)
-    .filter((t) => /^[\w-]+:text-[a-z][\w-]*$/.test(t) && !/:text-(xs|sm|base|lg|\d?xl|left|right|center|justify|start|end|ellipsis|clip|wrap|nowrap|balance|pretty)$/.test(t));
-  const hover = prefixedInks.filter((t) => t.startsWith('hover:'));
-  const other = prefixedInks.filter((t) => !t.startsWith('hover:'));
-  if (other.length > 0) throw new Error(`unmeasured ink prefix "${other.join(', ')}" — give it a row first`);
-  if (hover.length > 1) throw new Error(`expected at most one hover ink, found ${hover.join(', ')}`);
-  return hover.length === 1
-    ? { ...paint, hoverText: `--${hover[0]!.slice('hover:text-'.length)}` }
-    : paint;
-}
-
-describe('controlPaint', () => {
-  it('reads a hover ink off a class string, and refuses inks it cannot measure', () => {
-    expect(controlPaint('text-muted-foreground hover:text-foreground').hoverText).toBe('--foreground');
-    expect(controlPaint('text-destructive').hoverText).toBeUndefined();
-    expect(() => controlPaint('text-destructive focus:text-foreground')).toThrow(/unmeasured ink/);
-    expect(() => controlPaint('text-destructive dark:text-foreground')).toThrow(/unmeasured ink/);
-    expect(() => controlPaint('text-x hover:text-y hover:text-z')).toThrow(/at most one/);
-    expect(controlPaint('text-destructive hover:text-nowrap').hoverText).toBeUndefined();
-  });
-});
 
 describe('chart palette (VISUALS-1)', () => {
   for (const [name, selector] of THEMES) {

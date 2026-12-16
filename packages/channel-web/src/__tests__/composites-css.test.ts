@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +7,7 @@ import postcss from 'postcss';
 import tailwindcss from 'tailwindcss';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import compositesConfig from '../../tailwind.composites.config';
+import compositesConfig from '../../tailwind.config';
 import { HIGHLIGHT_ATTR } from '../lib/thread-jump';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -575,7 +575,13 @@ describe('composites.css', () => {
     for (const sel of selectors) expect(sel.endsWith(`[${HIGHLIGHT_ATTR}]`), sel).toBe(true);
   });
 
-  it("the legacy build doesn't scan composites", () => {
-    expect(readFileSync(join(root, 'tailwind.config.ts'), 'utf8')).toContain("'!./src/composites/**'");
+  it("the app's one Tailwind config scans src/composites and nothing else, with Preflight on", () => {
+    expect(compositesConfig.content.files).toEqual([
+      './src/composites/**/*.tsx',
+      '!./src/composites/**/__tests__/**',
+      '!./src/composites/**/*.test.tsx',
+    ]);
+    expect(compositesConfig.corePlugins.preflight).toBe(true);
+    expect(existsSync(join(root, 'tailwind.composites.config.ts'))).toBe(false);
   });
 });
