@@ -252,17 +252,6 @@
       "count": 9
     }
   },
-  "packages/channel-web/src/components/workspace/HomeComposer.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 3
-    },
-    "ax-ui/no-classname": {
-      "count": 12
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 10
-    }
-  },
   "packages/channel-web/src/components/workspace/SidebarChats.tsx": {
     "ax-ui/no-arbitrary-values": {
       "count": 1
