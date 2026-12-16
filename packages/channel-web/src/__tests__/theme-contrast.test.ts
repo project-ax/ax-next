@@ -313,7 +313,7 @@ const QUIET_TEXT = '--muted-foreground';
  * `TabsTrigger` (`TabsList` sets the pair and only `data-[state=active]`
  * overrides it, so this is every tab strip in the product), the Routines
  * `TriggerChip`, the Thread search-results banner, and the admin `RoleCard`
- * pill. (the run-status chip, since replaced by `StatusBadge`, and the attachment/artifact icon tiles also carry the
+ * pill (deleted in S8-5). (the run-status chip, since replaced by `StatusBadge`, and the attachment/artifact icon tiles also carry the
  * pair, but they render a glyph — an em dash, an icon — and answer to the 3:1
  * non-text floor instead.)
  *
@@ -653,14 +653,12 @@ describe('--state-quiet is a fill, never ink', () => {
     expect(paints('<span className="text-state-quieter" />', STATE_QUIET_TEXT_CLASS)).toBe(false);
     expect(paints('// never text-state-quiet', STATE_QUIET_TEXT_CLASS)).toBe(false);
 
-    // And the fill is really in the tree, so the empty result above is a scan
-    // that looked at live users of this token and found no text among them —
-    // not a scan of a token nobody uses.
-    // (`bg-state-quiet` itself has no live user since the status marks moved
-    // to `@project-ax/ui`, so the proof uses a fill the tree still paints.)
-    expect(filesPainting('bg-primary')).toEqual(
-      expect.arrayContaining(['components/BrandMark.tsx']),
-    );
+    // And the scan reads live files, so the empty result above is a scan
+    // that read the tree and found no text painted with this token, not a scan
+    // that read nothing. The proof leans on nothing a component migration removes
+    // (it was BrandMark's `bg-primary` dot until S8-5): the `@tailwind`
+    // directive of the stylesheet Tailwind compiles from.
+    expect(filesPainting('@tailwind')).toEqual(expect.arrayContaining(['index.css']));
   });
 
   /**
@@ -679,7 +677,19 @@ describe('--state-quiet is a fill, never ink', () => {
     const files = sourceFiles();
     expect(files.length).toBeGreaterThan(50);
     expect(files.some((f) => f.endsWith('index.css'))).toBe(true);
-    expect(filesPainting('text-muted-foreground').length).toBeGreaterThan(10);
+    // Real contents, not just names, and nothing a component migration removes
+    // (this counted `text-muted-foreground` files until S8-5 left ten): the
+    // `@tailwind` directives of the two stylesheets Tailwind compiles from.
+    expect(filesPainting('@tailwind')).toEqual(
+      expect.arrayContaining(['composites/composites.css', 'index.css']),
+    );
+    // And a `.tsx` file, so the scan is proven to read components and not only
+    // stylesheets. `MetaChip` is a composite, which is the package-free layer
+    // no component migration (S8-3, S8-5) rewrites, and `ax-text-fg-muted` is
+    // its link colour.
+    expect(filesPainting('ax-text-fg-muted')).toEqual(
+      expect.arrayContaining(['composites/MetaChip.tsx']),
+    );
   });
 
   /**
@@ -848,9 +858,9 @@ describe('ACCENT_SOFT_PAIRS covers every soft tint the tree paints as text', () 
    * red test rather than as silence. Satisfying it is one line plus a
    * measurement, which is the point: a new tinted accent should cost a thought.
    *
-   * `rule` is here and is not an accent — `rule-soft` is the hairline border
-   * ModelConfigTab and RoleCard draw, and there is no `--rule` token for
-   * anything to paint as text. It stays in the list anyway. Trimming
+   * `rule` is here and is not an accent — `rule-soft` was the hairline border
+   * ModelConfigTab and RoleCard drew (nothing draws it since S8-5 deleted
+   * RoleCard), and there is no `--rule` token for anything to paint as text. It stays in the list anyway. Trimming
    * it would mean filtering families by whether a matching accent token exists,
    * and that filter is a shape a genuinely unmeasured family could wear. A
    * family nothing paints as text costs nothing here; it simply finds no sites.
