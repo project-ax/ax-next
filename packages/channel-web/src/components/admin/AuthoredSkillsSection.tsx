@@ -8,7 +8,7 @@
  * the agent removes the capabilities block from SKILL.md. The admin always
  * chooses the grants; the file cannot grant itself reach.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import {
   AsyncState,
@@ -19,9 +19,9 @@ import {
   List,
   ListRow,
   Notice,
+  Section,
   Stack,
   StatusBadge,
-  Text,
 } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { currentPath, pushPath } from '@/lib/app-history';
@@ -43,6 +43,7 @@ export function AuthoredSkillsSection({ agentId }: AuthoredSkillsSectionProps) {
   const [skills, setSkills] = useState<AuthoredSkill[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -68,15 +69,12 @@ export function AuthoredSkillsSection({ agentId }: AuthoredSkillsSectionProps) {
   }, [load]);
 
   return (
-    <Card>
-        <Stack gap="lg">
-        <Stack gap="xs">
-          <span tabIndex={-1} data-return-focus="authored-skills">
-            <Text role="body-strong" inline>Authored Skills</Text>
-          </span>
-          <Text role="meta">Skills this agent wrote in its workspace. Promote one to an installed
-            skill, choosing the capabilities to grant.</Text>
-        </Stack>
+    <Section
+      title="Authored Skills"
+      description="Skills this agent wrote in its workspace. Promote one to an installed skill, choosing the capabilities to grant."
+      titleRef={titleRef}
+    >
+      <Card>
         <Stack gap="md">
           {loading && (
             <AsyncState status="loading" skeleton="rows" loadingLabel="Loading authored skills" />
@@ -124,7 +122,7 @@ export function AuthoredSkillsSection({ agentId }: AuthoredSkillsSectionProps) {
                         await deleteAuthoredSkill(agentId, skill.id);
                         await load();
                         // The draft's row is gone; park focus on the section heading.
-                        focusAfterRemoval('[data-return-focus="authored-skills"]');
+                        focusAfterRemoval(() => titleRef.current);
                       }}
                     />
                   </>}
@@ -133,7 +131,7 @@ export function AuthoredSkillsSection({ agentId }: AuthoredSkillsSectionProps) {
             </List>
           )}
         </Stack>
-      </Stack>
-    </Card>
+      </Card>
+    </Section>
   );
 }

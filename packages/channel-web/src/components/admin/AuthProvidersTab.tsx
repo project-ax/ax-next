@@ -219,7 +219,7 @@ export function AuthProvidersTab() {
             <ListRow
               key={p.kind}
               title={labelFor(p.kind)}
-              {...(wired ? {} : { meta: <span id={hintId}>No longer supported, so it does nothing. You can remove it.</span> })}
+              {...(wired ? {} : { meta: <Text role="meta" inline id={hintId}>No longer supported, so it does nothing. You can remove it.</Text> })}
               // Under the row, not its description: a description is clamped to two lines, and a Client ID is one
               // long run an admin must be able to read whole, on a phone too (S6-walk). It wraps anywhere instead.
               below={<Text role="meta" wrap="words">{`Client ID: ${p.clientId}`}</Text>}

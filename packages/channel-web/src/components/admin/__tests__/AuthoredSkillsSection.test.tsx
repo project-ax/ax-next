@@ -179,6 +179,19 @@ describe('AuthoredSkillsSection', () => {
     });
   });
 
+  it('after a delete, focus lands on the section title, not on <body>', async () => {
+    mockList.mockResolvedValueOnce([SKILL_CLEAN]); // initial load
+    mockDelete.mockResolvedValue(undefined);
+    mockList.mockResolvedValue([]); // post-delete refresh
+    render(<AuthoredSkillsSection agentId={AGENT_ID} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Delete weather-api/i }));
+    const confirm = screen.getAllByRole('button', { name: /^Delete$/ });
+    fireEvent.click(confirm[confirm.length - 1]!);
+    await waitFor(() => expect(screen.getByText('No authored skills.')).toBeInTheDocument());
+    // The draft's row (and its Delete button) is gone: focus parks on the section's title.
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Authored Skills'));
+  });
+
   it('surfaces a delete error and keeps the skill listed', async () => {
     mockList.mockResolvedValue([SKILL_CLEAN]);
     mockDelete.mockRejectedValue(new Error('authored-skill-not-found'));

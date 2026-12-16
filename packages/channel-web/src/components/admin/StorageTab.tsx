@@ -151,7 +151,7 @@ function MyStorageBody({ storage }: { storage: MyStorage }) {
   return (
     <Stack gap="lg">
       <Stack gap="sm">
-        <p className="text-base font-medium">{line}</p>
+        <Text role="body-strong">{line}</Text>
         <Progress
           label="Storage used"
           valueText={line}
