@@ -1,7 +1,7 @@
 import { createElement, createRef, type ComponentProps, type MemoExoticComponent, type ReactElement } from 'react';
 import { describe, expectTypeOf, it } from 'vitest';
 import { Copy, Plus } from 'lucide-react';
-import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, FormDialog, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, SaveBar, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure, Popover, TimelineFold } from '../index.js';
+import { Announcer, AsyncState, Avatar, Card, FileTile, InsetBlock, KeyValueList, List, ListRow, Button, ConfirmAction, FormDialog, Divider, EmptyState, Notice, StatusBadge, StatusMark, Grid, Heading, IconButton, Inline, Stack, Text, Timestamp, Tooltip, CustomSection, defineComposite, Sidebar, AppShell, ListPage, SettingsPage, DetailPage, WorkspacePage, NavTrigger, NavSection, NavItem, Menu, MenuItem, MenuGroup, MenuRadioGroup, MenuSub, Tabs, DataTable, TextField, TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset, Form, FormActions, SaveBar, Combobox, Markdown, type MarkdownProps, Frame, type FrameHandle, Image, Progress, FilePicker, Composer, Thread, Message, CodeBlock, type CodeLine, Disclosure, Popover, TimelineFold, ExternalLink, BulletItem, BulletList } from '../index.js';
 
 import { BasePage, FocusPage, ToggleGroup, type ToggleGroupItem, type ToggleGroupProps } from '../index.js';
 describe('props', () => {
@@ -1504,5 +1504,72 @@ describe('S8-2 props', () => {
     const d2: ComponentProps<typeof IconButton> = { label: 'x', icon: Plus, description: createElement('b') };
     const dOk: ComponentProps<typeof IconButton> = { label: 'x', icon: Plus, description: 'x' };
     void [a, b, ok, f1, f2, f3, fOk, d1, d2, dOk];
+  });
+});
+
+describe('S8-3 props', () => {
+  type P<T extends (props: never) => unknown> = Parameters<T>[0];
+  it('WorkspacePage aside title and meta are strings', () => {
+    const ok: P<typeof WorkspacePage> = {
+      title: 'Quill',
+      children: null,
+      aside: { label: 'Files', title: 'Files', meta: '3 files', content: null },
+    };
+    // @ts-expect-error the title is one string, not an element
+    const bad1: P<typeof WorkspacePage> = { title: 'Quill', children: null, aside: { label: 'Files', title: {} as ReactElement, content: null } };
+    // @ts-expect-error the meta is a string, not a number
+    const bad2: P<typeof WorkspacePage> = { title: 'Quill', children: null, aside: { label: 'Files', title: 'Files', meta: 3, content: null } };
+    void [ok, bad1, bad2];
+  });
+
+  it('Announcer sequence is a number or a string', () => {
+    const a: P<typeof Announcer> = { sequence: 1 };
+    const b: P<typeof Announcer> = { sequence: 'a' };
+    // @ts-expect-error a sequence is a number or a string
+    const bad: P<typeof Announcer> = { sequence: {} };
+    void [a, b, bad];
+  });
+});
+
+describe('S8-4 props', () => {
+  type P<T extends (props: never) => unknown> = Parameters<T>[0];
+  it('Button tone, EmptyState action.ref, Switch hideDescription', () => {
+    const ok1: P<typeof Button> = { children: 'Remove', tone: 'danger' };
+    const ok2: P<typeof Button> = { children: 'Remove', tone: 'danger', intent: 'quiet' };
+    // @ts-expect-error a danger tone is quiet or secondary only
+    const bad1: P<typeof Button> = { children: 'Remove', tone: 'danger', intent: 'primary' };
+    // @ts-expect-error the link form has no tone
+    const bad2: P<typeof Button> = { children: 'Remove', href: '/x', tone: 'danger' };
+    // @ts-expect-error only danger exists
+    const bad3: P<typeof Button> = { children: 'Remove', tone: 'warning' };
+    const e: P<typeof EmptyState> = { title: 't', action: { label: 'Go', onClick: () => {}, ref: createRef<HTMLButtonElement>() } };
+    const s: P<typeof Switch> = { label: 'l', checked: true, onChange: () => {}, hideDescription: true };
+    void [ok1, ok2, bad1, bad2, bad3, e, s];
+  });
+
+  it('ExternalLink: a URL and one string of words', () => {
+    const ok: P<typeof ExternalLink> = { href: 'https://example.com', children: 'Example' };
+    // @ts-expect-error the words are one string, not an element
+    const bad1: P<typeof ExternalLink> = { href: 'https://example.com', children: createElement('b', null, 'x') };
+    // @ts-expect-error no className: the look is the package's
+    const bad2: P<typeof ExternalLink> = { href: 'https://example.com', children: 'x', className: 'x' };
+    // @ts-expect-error href is required
+    const bad3: P<typeof ExternalLink> = { children: 'x' };
+    void [ok, bad1, bad2, bad3];
+  });
+});
+
+describe('S8-5 props', () => {
+  type P<T extends (props: never) => unknown> = Parameters<T>[0];
+  it('BulletList: a label that names it, and items; no className', () => {
+    const ok: P<typeof BulletList> = { label: 'Items', children: null };
+    // @ts-expect-error the label is required: it names the list
+    const bad1: P<typeof BulletList> = { children: null };
+    // @ts-expect-error no className: the look is the package's
+    const bad2: P<typeof BulletList> = { label: 'Items', children: null, className: 'x' };
+    const item: P<typeof BulletItem> = { children: 'One' };
+    // @ts-expect-error no className on an item either
+    const bad3: P<typeof BulletItem> = { children: 'One', className: 'x' };
+    void [ok, bad1, bad2, item, bad3];
   });
 });
