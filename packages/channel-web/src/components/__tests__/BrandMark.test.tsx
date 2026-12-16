@@ -126,3 +126,35 @@ describe('BrandMark — icon logo', () => {
     expect(img.hasAttribute('style')).toBe(false);
   });
 });
+
+describe('BrandMark — the name is words, never markup (S8-5)', () => {
+  const hostile = '<img src=x onerror=alert(1)>';
+
+  it('draws a hostile custom name as text, with no logo', () => {
+    mockBranding({ ...base, name: hostile });
+    mockTheme('light');
+    const { container } = render(<BrandMark size="xl" />);
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.textContent).toBe(hostile);
+  });
+
+  it('draws a hostile name as text beside an icon logo, in both sizes', () => {
+    mockBranding({ ...base, name: hostile, logoType: 'icon', light: true, version: 'V4' });
+    mockTheme('light');
+    for (const size of ['md', 'xl'] as const) {
+      const { container, unmount } = render(<BrandMark size={size} />);
+      expect(container.querySelectorAll('img')).toHaveLength(1);
+      expect(container.textContent).toBe(hostile);
+      unmount();
+    }
+  });
+
+  it("a custom name's dot is decorative", () => {
+    mockBranding({ ...base, name: 'Canopy AI' });
+    mockTheme('light');
+    const { container } = render(<BrandMark />);
+    const dot = container.querySelector('[aria-hidden="true"]');
+    expect(dot).not.toBeNull();
+    expect(dot!.textContent).toBe('');
+  });
+});

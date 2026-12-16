@@ -7,20 +7,6 @@
       "count": 2
     }
   },
-  "packages/channel-web/src/components/BrandMark.tsx": {
-    "ax-ui/composites-only-preset": {
-      "count": 1
-    },
-    "ax-ui/no-arbitrary-values": {
-      "count": 2
-    },
-    "ax-ui/no-classname": {
-      "count": 6
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 6
-    }
-  },
   "packages/channel-web/src/components/ErrorBoundary.tsx": {
     "ax-ui/no-classname": {
       "count": 1
@@ -61,17 +47,6 @@
   "packages/channel-web/src/components/admin/AuthoredSkillsSection.tsx": {
     "ax-ui/no-raw-elements": {
       "count": 1
-    }
-  },
-  "packages/channel-web/src/components/admin/BrandingTab.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 2
-    },
-    "ax-ui/no-classname": {
-      "count": 6
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 6
     }
   },
   "packages/channel-web/src/components/admin/ModelCatalogPane.tsx": {

@@ -9,7 +9,6 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        brand: ['Inter', 'sans-serif'],
         sans: [
           '"Inter"',
           'ui-sans-serif',

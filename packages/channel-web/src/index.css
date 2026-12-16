@@ -128,7 +128,6 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-.ax-brand { color: hsl(var(--brand)); }
 ::selection { background: hsl(var(--primary-soft)); color: hsl(var(--foreground)); }
 input, textarea { caret-color: hsl(var(--primary)); }
 * { scrollbar-width: thin; scrollbar-color: hsl(var(--border)) transparent; }
