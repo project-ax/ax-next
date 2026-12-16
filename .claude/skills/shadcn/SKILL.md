@@ -1,25 +1,24 @@
 ---
 name: shadcn
-description: Manages shadcn components and projects — adding, searching, fixing, debugging, styling, and composing UI. Provides project context, component docs, and usage examples. Applies when working with shadcn/ui, component registries, presets, --preset codes, or any project with a components.json file. Also triggers for "shadcn init", "create an app with --preset", or "switch to --preset". **Monorepo:** ax-next is a pnpm monorepo and the shadcn workspace lives in `packages/channel-web` — every shadcn CLI call must include `-c packages/channel-web` or the CLI errors with `monorepo_root`.
+description: Design-system tasks only (a (ds) card, with the .ax-ds-task marker). A read-only reference for porting a shadcn/ui or Radix pattern into @project-ax/ui (packages/ui/src/internal): upstream source, docs and examples via shadcn view, docs and search with -c packages/ui. Never add, init or apply. App UI uses the ax-ui skill instead.
 user-invocable: false
-allowed-tools: Bash(npx shadcn@latest *), Bash(pnpm dlx shadcn@latest *), Bash(bunx --bun shadcn@latest *)
+allowed-tools: Bash(pnpm dlx shadcn@4.24.1 view *), Bash(pnpm dlx shadcn@4.24.1 docs *), Bash(pnpm dlx shadcn@4.24.1 search *)
 ---
 
 # shadcn/ui
 
 A framework for building ui, components and design systems. Components are added as source code to the user's project via the CLI.
 
-> **IMPORTANT:** Run all CLI commands using the project's package runner: `npx shadcn@latest`, `pnpm dlx shadcn@latest`, or `bunx --bun shadcn@latest` — based on the project's `packageManager`. Examples below use `npx shadcn@latest` but substitute the correct runner for the project.
->
-> **Monorepo workspace flag (ax-next):** This is a pnpm monorepo. The shadcn workspace is `packages/channel-web`. **Append `-c packages/channel-web` to every shadcn CLI invocation** in this repo. Without it, the CLI errors with `{"error":"monorepo_root", ...}`. The examples throughout this file omit the flag for readability — add it whenever you actually run a command. e.g. `npx shadcn@latest add button` becomes `npx shadcn@latest add button -c packages/channel-web`.
+## In ax-next
 
-## Current Project Context
-
-```json
-!`npx shadcn@latest info --json -c packages/channel-web`
-```
-
-The JSON above contains the project config and installed components. Use `npx shadcn@latest docs <component> -c packages/channel-web` to get documentation and example URLs for any component.
+- **App UI is not this skill's.** Pages in `packages/channel-web` are built from `@project-ax/ui` with the `ax-ui` skill; channel-web has no shadcn install and no `components.json`.
+- **Here, shadcn is a reference, not an install.** On a design-system task, read how shadcn builds a part, then write it by hand in `packages/ui/src/internal/` (or `components/`) with the package's own rules: `ax-` preset classes only, `cx` (never `cn`), no arbitrary values, no `className` or `style` in public props, a story per state.
+- **Read-only commands**, always with `-c packages/ui` (without it the CLI stops with `monorepo_root`):
+  - `pnpm dlx shadcn@4.24.1 view <item> -c packages/ui`: the upstream source;
+  - `pnpm dlx shadcn@4.24.1 docs <item> -b radix -c packages/ui`: docs and examples (the package uses Radix; without `-b radix` the links are Base UI's);
+  - `pnpm dlx shadcn@4.24.1 search <registry> -q <words> -c packages/ui`.
+- **Never** `add`, `init`, `apply` or `migrate`: `packages/ui` has no `components.json` and builds with `tsc` and relative imports, and generated files would be shadcn-styled and unprefixed. The version is pinned on purpose: bump it deliberately.
+- Everything below is upstream shadcn guidance, kept as background on how shadcn composes a part. Where it disagrees with the package's rules (`cn()`, `bg-primary`, `className` overrides), the package wins.
 
 ## Principles
 
