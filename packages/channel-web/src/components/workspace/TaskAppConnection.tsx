@@ -38,7 +38,7 @@ export function TaskAppConnection({ agentId, routineId }: { agentId: string; rou
     <Text>Send a test from the other app’s webhook settings, then check the connection here. An accepted test follows the task’s usual update rules and may start paid work.</Text>
     {failed ? <AsyncState status="error" skeleton="lines" loadingLabel="Checking app connection"
       error={{ message: 'We couldn’t check the connection.', onRetry: refresh }} />
-      : status ? <CustomSection reason="No package part is a live region over several lines, and the package has no bulleted list.">
+      : status ? <CustomSection reason="No package part is a live region over several lines.">
         <AppConnectionStatus refusals={status.refusals.length > 0 ? {
           lead: <>Updates turned away since <Timestamp value={status.windowStart} />:</>,
           items: status.refusals.map(item => ({ key: item.reason, text: `${item.count} because ${reasons[item.reason]}.` })),
