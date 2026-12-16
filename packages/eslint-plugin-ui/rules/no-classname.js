@@ -5,8 +5,8 @@ export default {
     docs: { description: 'Disallow className/class on JSX elements in app UI code.' },
     // `intrinsicOnly: true` reports className/class on lowercase intrinsic
     // elements (<div>, <button>) only, not on components (<Button>) or member
-    // expressions (<Foo.Bar>). Component className is allowed until that
-    // area's replacements ship (S3–S6; see the roadmap).
+    // expressions (<Foo.Bar>). That was the migration's narrowing; channel-web
+    // runs without it since S8-6, so className is reported on every element.
     schema: [
       {
         type: 'object',

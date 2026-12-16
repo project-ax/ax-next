@@ -25,15 +25,22 @@ add('img', 'Image');
 add('iframe', 'Frame');
 add('progress', 'Progress');
 add('pre', 'CodeBlock');
+add('a', 'ExternalLink, or Button / IconButton with `href`, or NavItem');
+add('hr', 'Divider');
+add('code', 'Text role="code" / CodeBlock');
+add('details|summary', 'Disclosure');
+add('dialog', 'FormDialog / ConfirmAction');
+add('svg', 'Icon / StatusMark');
 
 /** @type {import('eslint').Rule.RuleModule} */
 export default {
   meta: {
     type: 'problem',
     docs: { description: 'Disallow raw layout/text/form/media elements in app UI code.' },
-    // `elements` narrows the check to the tags whose replacements have
-    // shipped (the list widens per area in S3–S8; see the roadmap). Omitted =
-    // every tag below.
+    // `elements` narrows the check to a subset of the table. Omitted = every
+    // tag in the table, which is channel-web's setting since S8-6. Phrasing
+    // tags that carry meaning rather than layout (strong, em, s, q, bdi, br)
+    // are deliberately absent; no-classname keeps them unstyled.
     schema: [
       {
         type: 'object',

@@ -26,7 +26,6 @@ const { root, resolved, rel } = located;
 
 if (
   !/^packages\/channel-web\/src\/.+\.tsx$/.test(rel) ||
-  rel.startsWith('packages/channel-web/src/components/ui/') ||
   /\.(test|spec)\.tsx$/.test(rel) ||
   !fs.existsSync(resolved) ||
   !fs.existsSync(path.join(root, 'node_modules', '.bin', 'eslint'))
