@@ -725,18 +725,62 @@ describe('who the agent signed in as (slice 4)', () => {
     expect(screen.queryByText(/Signed in/)).toBeNull();
   });
 
-  it('a revoke has a place to land', async () => {
+  it('a revoke lands on the "Access you approved" heading while other access is left', async () => {
+    const other = {
+      ...LINEAR_GRANT,
+      ref: { ...LINEAR_GRANT.ref, value: 'files.linear.app' } as typeof LINEAR_GRANT.ref,
+      label: 'files.linear.app',
+      source: 'approved:linear:files.linear.app',
+    };
     toolsMock.mockResolvedValue(read());
     vi.mocked(workspaceApi.rail).mockResolvedValue(
-      rail({ grants: { status: 'ok', rows: [LINEAR_GRANT], incomplete: false, shared: false } }),
+      rail({ grants: { status: 'ok', rows: [LINEAR_GRANT, other], incomplete: false, shared: false } }),
     );
+    vi.mocked(workspaceApi.revokeGrant).mockResolvedValue({ revoked: true } as Awaited<
+      ReturnType<typeof workspaceApi.revokeGrant>
+    >);
     renderTab();
     await openDetails();
     const region = await screen.findByRole('region', { name: 'Access you approved' });
     expect(screen.getByRole('heading', { level: 4, name: 'Access you approved' })).toBeTruthy();
-    const landing = region.querySelector('[data-return-focus="grant-lines"]');
-    expect(landing?.getAttribute('tabindex')).toBe('-1');
-    expect(within(landing as HTMLElement).getByRole('button', { name: /Revoke/ })).toBeTruthy();
+    const revokes = within(region).getAllByRole('button', { name: /Revoke/ });
+    expect(revokes).toHaveLength(2);
+    revokes[0]!.focus();
+    fireEvent.click(revokes[0]!);
+    vi.mocked(workspaceApi.rail).mockResolvedValue(
+      rail({ grants: { status: 'ok', rows: [other], incomplete: false, shared: false } }),
+    );
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Revoke' }));
+    await waitFor(() => expect(screen.queryByText('uploads.linear.app')).toBeNull(), { timeout: 3000 });
+    await waitFor(
+      () => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 4, name: 'Access you approved' })),
+      { timeout: 3000 },
+    );
+  });
+
+  it("revoking the last approved access lands on the connector's title, not <body>", async () => {
+    toolsMock.mockResolvedValue(read());
+    vi.mocked(workspaceApi.rail).mockResolvedValue(
+      rail({ grants: { status: 'ok', rows: [LINEAR_GRANT], incomplete: false, shared: false } }),
+    );
+    vi.mocked(workspaceApi.revokeGrant).mockResolvedValue({ revoked: true } as Awaited<
+      ReturnType<typeof workspaceApi.revokeGrant>
+    >);
+    renderTab();
+    await openDetails();
+    const region = await screen.findByRole('region', { name: 'Access you approved' });
+    const revoke = within(region).getByRole('button', { name: /Revoke/ });
+    revoke.focus();
+    fireEvent.click(revoke);
+    // The re-read after the revoke finds nothing left: the whole "Access you approved" section goes.
+    vi.mocked(workspaceApi.rail).mockResolvedValue(rail());
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Revoke' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Access you approved' })).toBeNull(), {
+      timeout: 3000,
+    });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Linear' })), {
+      timeout: 3000,
+    });
   });
 
   it("the status badge's tone follows the health word", async () => {
