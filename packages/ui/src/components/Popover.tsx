@@ -1,6 +1,7 @@
 import * as RadixPopover from '@radix-ui/react-popover';
 import { useId, useRef, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { cx } from '../internal/cx.js';
+import { FOCUS_RING } from '../internal/focus.js';
 
 export type PopoverProps = SummaryPopoverProps | AnchoredPopoverProps;
 
@@ -62,7 +63,7 @@ const TRIGGER = cx(
   'ax-items-center ax-justify-center',
   'ax-m-none ax-border-0 ax-rounded-sm ax-bg-transparent ax-p-xs ax-text-left ax-cursor-pointer',
   'ax-font-sans ax-text-meta ax-text-fg-muted ax-break-anywhere',
-  'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring',
+  FOCUS_RING,
 );
 
 // The summary's one box: its content laid out as lines of text, under a dotted underline that says the words are a

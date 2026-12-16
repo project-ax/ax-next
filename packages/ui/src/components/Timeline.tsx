@@ -4,6 +4,7 @@ import type { MouseEvent, ReactNode } from 'react';
 import { TOOLTIP_CLASS } from '../internal/tooltip.js';
 import { Disclosure } from './Disclosure.js';
 import { Timestamp } from './Timestamp.js';
+import { FOCUS_RING } from '../internal/focus.js';
 
 export interface TimelineProps {
   // Names the list for screen readers: usually the section's heading text.
@@ -51,7 +52,7 @@ const ACTION_BOX = 'ax-box-border ax-flex ax-h-control-sm ax-w-control-sm ax-shr
 const LINK =
   ACTION_BOX +
   ' ax-rounded-md ax-text-fg-muted ax-no-underline hover:ax-bg-muted hover:ax-text-fg ' +
-  'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
+  FOCUS_RING;
 
 const TEXT: Record<'clamped' | 'full', string> = {
   clamped: 'ax-m-none ax-line-clamp-2 ax-break-words ax-whitespace-pre-wrap ax-text-body ax-text-fg',

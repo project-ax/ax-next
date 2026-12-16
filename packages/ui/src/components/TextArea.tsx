@@ -2,6 +2,7 @@ import type { ChangeEvent, FocusEventHandler, KeyboardEventHandler, Ref } from '
 import { cx } from '../internal/cx.js';
 import { controlBorder, controlFont, FieldFrame } from '../internal/FieldFrame.js';
 import type { FieldBaseProps } from '../internal/FieldFrame.js';
+import { FOCUS_RING } from '../internal/focus.js';
 
 export interface TextAreaProps extends FieldBaseProps {
   value?: string;
@@ -29,7 +30,7 @@ export interface TextAreaProps extends FieldBaseProps {
 const AREA =
   'ax-box-border ax-m-none ax-block ax-w-full ax-min-w-none ax-resize-y ax-rounded-sm ax-border ax-border-solid ' +
   'ax-bg-surface-raised ax-px-md ax-py-sm ax-text-body ax-text-fg placeholder:ax-text-fg-muted ' +
-  'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring ' +
+  `${FOCUS_RING} ` +
   'disabled:ax-cursor-not-allowed disabled:ax-opacity-50';
 
 /** A multi-line text input with its label, description and error. */

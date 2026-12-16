@@ -3,7 +3,8 @@ import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm';
 import { cx } from '../internal/cx.js';
 import { HeadingLevelContext } from '../internal/heading-level.js';
-import { FOCUS, TEXT_LINK } from '../internal/link.js';
+import { FOCUS_RING } from '../internal/focus.js';
+import { TEXT_LINK } from '../internal/link.js';
 import { safeUrl } from '../internal/markdown-url.js';
 import { remarkHideLinks } from '../internal/remark-hide-links.js';
 import { useTabStopWhileScrolling } from '../internal/scroll-stop.js';
@@ -60,7 +61,7 @@ const INLINE_CODE = `${CODE_TYPE} ax-rounded-sm ax-bg-muted ax-px-xs`;
 // it is a Tab stop (useTabStopWhileScrolling), so a keyboard can scroll it too: not every browser makes a scroller
 // focusable on its own, and axe (scrollable-region-focusable, serious) flags one that isn't. While it fits it isn't, so a
 // long transcript doesn't gain a Tab stop per code block.
-const SCROLLS = `ax-overflow-x-auto ${FOCUS}`;
+const SCROLLS = `ax-overflow-x-auto ${FOCUS_RING}`;
 const PRE = `${SCROLLS} ax-box-border ax-rounded-md ax-border ax-border-solid ax-border-line-border ax-bg-muted ax-p-md ${CODE_TYPE}`;
 const TABLE = 'ax-border-collapse';
 // A cell keeps its words whole (break-words, overriding the root's break-anywhere), so a wide table scrolls instead of

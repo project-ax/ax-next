@@ -5,6 +5,7 @@ import type { MouseEvent } from 'react';
 import { BUTTON_GLYPH } from '../internal/ButtonBase.js';
 import { cx } from '../internal/cx.js';
 import { TooltipWithReason } from './Tooltip.js';
+import { FOCUS_RING } from '../internal/focus.js';
 
 export interface ToggleGroupItem<V extends string> {
   value: V;
@@ -73,7 +74,7 @@ const ITEM =
   'ax-cursor-pointer ax-transition-colors ax-duration-fast ax-min-h-touch md:ax-min-h-none aria-disabled:ax-cursor-not-allowed ' +
   'aria-pressed:ax-bg-accent-soft aria-pressed:ax-text-accent aria-checked:ax-bg-accent-soft aria-checked:ax-text-accent ' +
   'disabled:ax-pointer-events-none disabled:ax-opacity-50 aria-disabled:ax-opacity-50 ' +
-  'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
+  FOCUS_RING;
 // Only an item a press would change gets the hover fill. A blocked item (disabledReason) shows not-allowed; every item
 // of a busy group shows the wait cursor (a blocked item keeps not-allowed: its aria-disabled rule is more specific).
 const PRESSABLE = 'hover:ax-bg-muted';

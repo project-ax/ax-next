@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import { cx } from '../internal/cx.js';
+import { FOCUS_RING } from '../internal/focus.js';
 import { useTabStopWhileScrolling } from '../internal/scroll-stop.js';
 
 export interface CodeLine {
@@ -52,10 +53,9 @@ export type CodeBlockProps =
 // Bidi controls and invisible characters are drawn the way the browser draws them: nothing here reveals them.
 
 const BASE = 'ax-m-none ax-min-w-none ax-font-mono ax-text-code ax-text-fg ax-whitespace-pre-wrap ax-break-anywhere';
-const FOCUS = 'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
 // While a bounded block overflows it is one Tab stop (useTabStopWhileScrolling), so a keyboard can scroll it, with the
 // ring on the box. One that fits adds no Tab stop, so a long queue of requests doesn't gain one per block.
-const BOUNDED = `ax-max-h-code ax-overflow-y-auto ${FOCUS}`;
+const BOUNDED = `ax-max-h-code ax-overflow-y-auto ${FOCUS_RING}`;
 // Every row hangs: its start padding holds the marker and its first line is pulled back over it (the preset's diff-row
 // tokens), so a row too long for one line draws its later lines under its text.
 const LINE = 'ax-block ax-pe-xs ax-indent-diff-row';

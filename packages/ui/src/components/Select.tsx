@@ -3,6 +3,7 @@ import type { Ref } from 'react';
 import { cx } from '../internal/cx.js';
 import { controlBorder, FieldFrame } from '../internal/FieldFrame.js';
 import type { FieldBaseProps } from '../internal/FieldFrame.js';
+import { FOCUS_RING } from '../internal/focus.js';
 
 export interface SelectOption {
   value: string;
@@ -28,7 +29,7 @@ export interface SelectProps extends FieldBaseProps {
 const SELECT =
   'ax-box-border ax-m-none ax-block ax-w-full ax-min-w-none ax-appearance-none ax-rounded-sm ax-border ax-border-solid ' +
   'ax-bg-surface-raised ax-pl-md ax-pr-section ax-min-h-touch md:ax-min-h-control-md ax-text-body ax-text-fg ax-font-sans ' +
-  'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring ' +
+  `${FOCUS_RING} ` +
   'disabled:ax-cursor-not-allowed disabled:ax-opacity-50';
 // A positioned child of a flex row sits where align-items puts it: centred, with no offsets of its own.
 const WRAP = 'ax-relative ax-flex ax-min-w-none ax-items-center';

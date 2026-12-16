@@ -2,6 +2,7 @@ import type { ComponentProps, MouseEvent, ReactNode, Ref } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { cx } from './cx.js';
 import { Spinner } from './Spinner.js';
+import { FOCUS_RING } from './focus.js';
 
 export type ButtonBaseIntent = 'primary' | 'secondary' | 'quiet';
 export type ButtonBaseSize = 'sm' | 'md';
@@ -34,7 +35,7 @@ export interface ButtonBaseProps
 const BASE =
   'ax-relative ax-inline-flex ax-items-center ax-justify-center ax-shrink-0 ax-whitespace-nowrap ax-rounded-md ax-border ax-border-solid ax-text-subheading ax-font-sans ' +
   'ax-min-h-touch ax-min-w-touch md:ax-min-h-none md:ax-min-w-none ax-transition-colors ax-duration-fast ' +
-  'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring ' +
+  `${FOCUS_RING} ` +
   'disabled:ax-pointer-events-none';
 
 const INTENT: Record<ButtonBaseIntent, string> = {
