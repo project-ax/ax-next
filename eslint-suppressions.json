@@ -217,17 +217,6 @@
       "count": 3
     }
   },
-  "packages/channel-web/src/components/workspace/AgentFiles.tsx": {
-    "ax-ui/no-arbitrary-values": {
-      "count": 5
-    },
-    "ax-ui/no-classname": {
-      "count": 11
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 12
-    }
-  },
   "packages/channel-web/src/components/workspace/AgentInstructions.tsx": {
     "ax-ui/no-classname": {
       "count": 2

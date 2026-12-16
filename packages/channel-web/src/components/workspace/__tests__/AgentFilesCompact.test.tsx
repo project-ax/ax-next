@@ -1,16 +1,19 @@
 /**
  * The Files tab below 768px (TASK-455).
  *
- * The tab is a master-detail: a `w-[260px] shrink-0` list column and a `flex-1`
- * viewer. On a 390px phone the column leaves the viewer 130px, which is not a
- * pane, it is a gutter. It is the fourth fixed-width column in this shell and
- * the one TASK-404 deliberately left alone, because the other three collapse by
- * hiding and both halves of this one are content somebody came here for.
+ * The tab is a master-detail: a list and a viewer. When this file was written
+ * the list was a fixed 260px column beside the viewer, and on a 390px phone
+ * that left the viewer 130px, which is not a pane, it is a gutter. It was the
+ * fourth fixed-width column in this shell and the one TASK-404 deliberately
+ * left alone, because the other three collapse by hiding and both halves of
+ * this one are content somebody came here for. The panel now decides the
+ * width and the two panes stack, but on a phone one at a time is still the
+ * answer: the list is the whole screen there.
  *
  * WHAT THIS FILE CAN AND CANNOT PIN — the same split `responsive-shell.test.tsx`
  * makes, and for the same measured reason. jsdom applies no CSS and does no
  * layout: `getBoundingClientRect()` is zeroes, media queries never evaluate,
- * and `w-[260px]` is a string nothing reads. So an assertion here about a
+ * and a Tailwind class is a string nothing reads. So an assertion here about a
  * width, a position, or the spelling of a Tailwind class would pass identically
  * against the unfixed code — a check that cannot fail, wearing the costume of a
  * guard.
@@ -25,7 +28,7 @@
  *     including a failed open;
  *   - focus follows the pane, because each crossing unmounts the control that
  *     was pressed;
- *   - above `md` nothing about the two-column layout changed.
+ *   - above `md` both panes are on screen at once (stacked now, list first).
  *
  * The geometry is measured in a real browser instead; the before/after numbers
  * are in the PR body.
