@@ -19,8 +19,8 @@
  * try again: from the other two, nothing will. (A Replace also tries, once
  * Slack is connected, but the note doesn't promise it.)
  *
- * THE PASTED TOKENS (Connect's two, Replace's one) NEVER LIVE IN REACT STATE. They are uncontrolled
- * password inputs (so React never writes them into a `value` attribute),
+ * THE PASTED TOKENS (Connect's two, Replace's one) NEVER LIVE IN REACT STATE.
+ * They are uncontrolled password inputs (so React never writes them into a `value` attribute),
  * read once on submit and cleared as the request goes out, whatever Slack
  * says. Nothing on the page holds them afterwards, and nothing ever shows the
  * stored one. Connect hands the page to Slack's Allow page; Slack sends the

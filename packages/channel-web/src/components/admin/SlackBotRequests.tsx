@@ -16,8 +16,8 @@
  * goes out, whatever Slack says. The dialog mounts on every opening, so every
  * opening starts empty.
  *
- * Every sentence comes from `lib/slack-bot-requests.ts` or the three
- * templated lines below; nothing from a response is shown but names and dates.
+ * Every sentence comes from `lib/slack-bot-requests.ts`, the
+ * `APPROVE_TOKEN_STEPS` constant, or the templated lines below; nothing from a response is shown but names and dates.
  * The list is a `Section`, so its title takes its heading level from where it
  * sits (h2 under the Slack page's h1) and the outline never skips one.
  */
