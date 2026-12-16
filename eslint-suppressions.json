@@ -76,22 +76,6 @@
       "count": 1
     }
   },
-  "packages/channel-web/src/components/admin/SlackBotRequests.tsx": {
-    "ax-ui/no-classname": {
-      "count": 1
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 3
-    }
-  },
-  "packages/channel-web/src/components/admin/SlackTab.tsx": {
-    "ax-ui/no-classname": {
-      "count": 6
-    },
-    "ax-ui/no-raw-elements": {
-      "count": 14
-    }
-  },
   "packages/channel-web/src/components/admin/StorageTab.tsx": {
     "ax-ui/no-classname": {
       "count": 1

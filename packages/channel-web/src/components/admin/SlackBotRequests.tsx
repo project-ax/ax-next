@@ -22,8 +22,20 @@
  * sits (h2 under the Slack page's h1) and the outline never skips one.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Card, FormDialog, formatTimestamp, List, ListRow, Notice, Section, Stack, Text } from '@project-ax/ui';
-import { SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
+import {
+  Button,
+  Card,
+  FormDialog,
+  formatTimestamp,
+  List,
+  ListRow,
+  Markdown,
+  Notice,
+  Section,
+  Stack,
+  Text,
+} from '@project-ax/ui';
+import { SLACK_APPS_URL, TokenField } from '@/components/slack/SlackConfigToken';
 import { logRequestFailure } from '@/lib/http';
 import { goToSlack } from '@/lib/slack-admin';
 import { renderSlackAvatar } from '@/lib/slack-avatar';
@@ -39,6 +51,13 @@ import {
 } from '@/lib/slack-bot-requests';
 
 type Load = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; list: SlackBotRequestList };
+
+// The token steps (AgentSlackBot's SELF_TOKEN_STEPS, word for word). Our own words only: never interpolate a name or a
+// server value into Markdown text.
+const APPROVE_TOKEN_STEPS = [
+  `1. Open [Slack's app settings](${SLACK_APPS_URL}). Under **Your App Configuration Tokens**, click **Generate Token** for your workspace.`,
+  '2. Paste the refresh token below. We keep it for every Slack app you set up here, so you only do this once.',
+].join('\n');
 
 export function SlackBotRequests() {
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
@@ -259,15 +278,7 @@ function ApproveForm({
       errorMessage={(err) => slackBotRequestErrorCopy(err).message}
     >
       {showToken ? (
-        <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
-          <li>
-            Open <SlackAppsLink />. Under <strong>Your App Configuration Tokens</strong>, click{' '}
-            <strong>Generate Token</strong> for your workspace.
-          </li>
-          <li>
-            Paste the refresh token below. We keep it for every Slack app you set up here, so you only do this once.
-          </li>
-        </ol>
+        <Markdown text={APPROVE_TOKEN_STEPS} />
       ) : (
         <Text role="meta">{COPY['storedToken']}</Text>
       )}

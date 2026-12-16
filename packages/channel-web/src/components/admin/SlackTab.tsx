@@ -46,15 +46,19 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { MessageSquare } from 'lucide-react';
 import {
   AsyncState,
+  BulletItem,
+  BulletList,
   Button,
   Card,
   ConfirmAction,
   EmptyState,
+  ExternalLink,
   Form,
   FormActions,
   FormDialog,
   Inline,
   KeyValueList,
+  Markdown,
   Notice,
   Section,
   SettingsPage,
@@ -64,7 +68,7 @@ import {
   TextField,
   Timestamp,
 } from '@project-ax/ui';
-import { SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
+import { SLACK_APPS_URL, SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
 import { SlackBotRequests } from '@/components/admin/SlackBotRequests';
 import { SlackBotsCard } from './SlackBotsCard';
 import { useAdminPage } from './admin-page';
@@ -113,20 +117,31 @@ interface Actions {
 
 // ── Around the states ──────────────────────────────────────────────────────
 
+// The token steps. Our own words only: never interpolate a name or a server value into Markdown text.
+const CONNECT_TOKEN_STEPS = [
+  `1. Open [Slack's app settings](${SLACK_APPS_URL}). Under **Your App Configuration Tokens**, click **Generate Token** for your workspace.`,
+  '2. Paste both values below. We keep only the refresh token, encrypted, and nobody can read it back.',
+  "3. Pick the bot's name and click **Connect**. Slack will ask you to **Allow** it.",
+].join('\n');
+const ADMIN_REPLACE_TOKEN_STEPS = [
+  `1. Open [Slack's app settings](${SLACK_APPS_URL}). Under **Your App Configuration Tokens**, click **Generate Token** for this workspace. The token has to come from someone who can manage this Slack app.`,
+  '2. Paste its refresh token below. We keep it encrypted, and nobody can read it back.',
+].join('\n');
+
 /** `tokenKept`: a team agent's own bot still needs the configuration token, so the admin must not revoke it. */
 function DisconnectedNotice({ tokenKept }: { tokenKept: boolean }) {
   return (
     <Notice tone="info">
       {tokenKept ? (
-        <p>
+        <>
           Slack is disconnected. Don&apos;t revoke the configuration token on <SlackAppsLink /> yet: other Slack apps
           made with it still use it, like a team agent&apos;s own bot.
-        </p>
+        </>
       ) : (
-        <p>
+        <>
           Slack is disconnected. One more step that Slack doesn&apos;t let us do: on <SlackAppsLink />, under{' '}
           <strong>Your App Configuration Tokens</strong>, whoever generated the token clicks <strong>Revoke</strong>.
-        </p>
+        </>
       )}
     </Notice>
   );
@@ -186,23 +201,16 @@ function LeftoverAppsNote({
     <Stack gap="md">
       <Notice tone="info">
         <Stack gap="sm">
-          <p>
+          <Text role="meta">
             {one
               ? "We couldn't confirm this Slack app was deleted, so it may still be on Slack:"
               : "We couldn't confirm these Slack apps were deleted, so they may still be on Slack:"}
-          </p>
-          <ul className="flex list-disc flex-col gap-1 pl-5">
+          </Text>
+          <BulletList label="Slack apps we couldn't delete">
             {apps.map((app) => (
-              <li key={app.appId}>
-                <span className="inline-flex flex-wrap items-center gap-2">
-                  <a
-                    href={slackAppSettingsUrl(app.appId)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-medium text-primary underline underline-offset-4"
-                  >
-                    {app.botName}
-                  </a>
+              <BulletItem key={app.appId}>
+                <Inline gap="sm" wrap>
+                  <ExternalLink href={slackAppSettingsUrl(app.appId)}>{app.botName}</ExternalLink>
                   {/* Named for its app: two leftovers often share a name. */}
                   <Button
                     intent="quiet"
@@ -214,11 +222,11 @@ function LeftoverAppsNote({
                   >
                     I deleted it
                   </Button>
-                </span>
-              </li>
+                </Inline>
+              </BulletItem>
             ))}
-          </ul>
-          <p>{LEFTOVER_LAST_SENTENCE[willRetry ? 'retry' : 'byHand'][one ? 'one' : 'several']}</p>
+          </BulletList>
+          <Text role="meta">{LEFTOVER_LAST_SENTENCE[willRetry ? 'retry' : 'byHand'][one ? 'one' : 'several']}</Text>
         </Stack>
       </Notice>
       {error !== null && (
@@ -241,7 +249,7 @@ function NeedsHttps() {
     <Notice tone="info">
       Slack needs a public https address to reach this server, and the server doesn&apos;t have one yet.
       Whoever runs it can add one with{' '}
-      <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-xs">onboarding.publicBaseUrl</code> in
+      <Text role="code" inline>onboarding.publicBaseUrl</Text> in
       the Helm values.
     </Notice>
   );
@@ -301,17 +309,7 @@ function ConnectForm({ defaultBotName, onChanged }: { defaultBotName: string; on
         <Card>
           <Stack gap="lg">
             <Stack gap="lg">
-              <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
-                <li>
-                  Open <SlackAppsLink />. Under <strong>Your App Configuration Tokens</strong>, click{' '}
-                  <strong>Generate Token</strong> for your workspace.
-                </li>
-                <li>Paste both values below. We keep only the refresh token, encrypted, and nobody can read it back.</li>
-                <li>
-                  Pick the bot&apos;s name and click <strong>Connect</strong>. Slack will ask you to{' '}
-                  <strong>Allow</strong> it.
-                </li>
-              </ol>
+              <Markdown text={CONNECT_TOKEN_STEPS} />
               <Stack gap="md">
                 <TokenField
                   id="slack-access-token"
@@ -522,14 +520,7 @@ function ReplaceTokenForm({ onOpenChange, onReplaced, onChanged }: DialogProps<'
       // The token left with the failed attempt, so the next step is pasting one again.
       failureFocus={inputRef}
     >
-      <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
-        <li>
-          Open <SlackAppsLink />. Under <strong>Your App Configuration Tokens</strong>, click{' '}
-          <strong>Generate Token</strong> for this workspace. The token has to come from someone who can manage this
-          Slack app.
-        </li>
-        <li>Paste its refresh token below. We keep it encrypted, and nobody can read it back.</li>
-      </ol>
+      <Markdown text={ADMIN_REPLACE_TOKEN_STEPS} />
       <TokenField
         id="slack-replace-refresh-token"
         label="Refresh token"

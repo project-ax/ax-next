@@ -211,6 +211,15 @@ describe('SlackTab states', () => {
     expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument();
   });
 
+  it("a leftover app's bot name is words, never markup, in a list named for what it holds", async () => {
+    const hostile = '<img src=x onerror=alert(1)>';
+    renderTab({ ...NOT_CONNECTED, leftoverApps: [{ ...LEFT, botName: hostile }] });
+    const alert = await leftoverNote();
+    const list = within(alert).getByRole('list', { name: "Slack apps we couldn't delete" });
+    expect(within(list).getByRole('link', { name: hostile })).toHaveAttribute('href', 'https://api.slack.com/apps/A0CHZPVDJHX');
+    expect(alert.querySelector('img')).toBeNull();
+  });
+
   it('several apps: each listed and linked to its own page, even with the same name', async () => {
     renderTab({ ...NOT_CONNECTED, leftoverApps: [LEFT, LEFT_2] });
     const first = await screen.findByText("We couldn't confirm these Slack apps were deleted, so they may still be on Slack:");
