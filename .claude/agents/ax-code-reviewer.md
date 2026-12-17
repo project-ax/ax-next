@@ -40,7 +40,7 @@ uncommitted edits, and the builder then debugged the reviewer's mutant as its ow
 3. **No half-wired plugins/infra.** Either fully wired + tested + reachable this PR, or it doesn't merge.
 4. **One source of truth per concept.** No two plugins storing the same state.
 5. **Capabilities explicit & minimized.** Smallest filesystem/network/process/env reach. Untrusted content (model/tool output, user input, third-party code) treated as untrusted at every hop.
-6. **One UI design language.** `@project-ax/ui` parts and tokens only (the `ax-ui` skill): no className, style, arbitrary values, raw elements or hand-rolled forms in pages; markup no part fits goes in a `src/composites/` composite behind `CustomSection`.
+6. **One UI design language.** `@project-ax/ui` parts and tokens only (the `ax-ui` skill): no className, style, arbitrary values, raw colours (a raw value in a composite string too), raw elements or hand-rolled forms in pages; markup no part fits goes in a `src/composites/` composite behind `CustomSection`.
 
 ## Boundary review (new/changed hooks)
 Name an alternate impl; flag payload field names that leak a backend; flag subscribers keying off backend-specific fields. If no alternate impl exists, it should be a plain function, not a hook.

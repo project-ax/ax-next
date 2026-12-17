@@ -149,7 +149,7 @@ silent hang or white-screen. The surfaces, in `packages/channel-web/src` (assert
 DOM signal in parens — `browser_snapshot` gives an accessibility tree, not React source
 names):
 
-**Stale since the UI migration (S8, 2026-12):** the files and DOM classes below predate `@project-ax/ui`, and several are gone. Re-derive the surfaces from the running app before trusting this list (Backlog card).
+**Stale since the UI migration (S8, 2026-12):** the files and DOM classes below predate `@project-ax/ui`, and several are gone. Re-derive the surfaces from the running app before trusting this list (a recommended Backlog card, not yet filed).
 
 - `components/AgentStatus.tsx` — the status row that sits outside the timeline. In `error`
   mode it's the persistent "this turn failed" surface, with **stop / retry / dismiss**
