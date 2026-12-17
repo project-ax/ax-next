@@ -12,7 +12,7 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["src", "mock", "tailwind.composites.config.ts"],
+  "include": ["src", "mock", "tailwind.config.ts"],
   "exclude": ["dist", "node_modules"],
   "references": [
     { "path": "../core" },

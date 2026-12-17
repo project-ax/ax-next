@@ -95,8 +95,8 @@ describe('ui lint wiring', () => {
     }
   });
 
-  // S8-1 final review: the page side bans every shadcn module, not a name list, so one the shadcn CLI re-adds
-  // (components.json still writes into src/components/ui/ until S8-6) can't be imported on a page either.
+  // S8-1 final review: the page side bans every shadcn module, not a name list, so one re-added under
+  // src/components/ui/ (components.json is deleted) can't be imported on a page either.
   it('a new channel-web page importing any shadcn module, listed or not, errors', async () => {
     const cases = [
       ['@/components/ui/accordion', 'packages/channel-web/src/components/NewThing.tsx'],
@@ -115,7 +115,7 @@ describe('ui lint wiring', () => {
   it('a new channel-web page importing the package or its own modules passes the import ban', async () => {
     const cases = [
       ["import { Button } from '@project-ax/ui';\nexport const X = Button;\n", 'packages/channel-web/src/components/NewThing.tsx'],
-      ["import * as M from '@/lib/utils';\nexport const X = M;\n", 'packages/channel-web/src/components/NewThing.tsx'],
+      ["import * as M from '@/lib/focus-after-removal';\nexport const X = M;\n", 'packages/channel-web/src/components/NewThing.tsx'],
       ["import * as M from './ui-helpers';\nexport const X = M;\n", 'packages/channel-web/src/components/NewThing.tsx'],
     ];
     for (const [code, file] of cases) {
@@ -244,14 +244,51 @@ describe('ui lint wiring', () => {
     expect(hit.severity).toBe(2);
   });
 
-  // S8-1 deleted src/components/ui/, but components.json still points the shadcn CLI there until S8-6
-  // re-targets it, so the exemption (and this pin) stays until then.
-  it('shadcn internals are exempt', async () => {
+  // S8-6: src/components/ui/ no longer exists and nothing can recreate it, so a file there is linted like any page.
+  it('a file under src/components/ui is linted like any page', async () => {
     const messages = await lint(
       'export const X = () => <div className="p-[3px]"/>;',
       'packages/channel-web/src/components/ui/button.tsx',
     );
-    expect(messages.filter((m) => m.ruleId?.startsWith('ax-ui/'))).toEqual([]);
+    const ids = messages.map((m) => m.ruleId);
+    for (const id of ['ax-ui/no-arbitrary-values', 'ax-ui/no-classname', 'ax-ui/no-raw-elements']) {
+      expect(ids, id).toContain(id);
+    }
+  });
+
+  it('S8-6: the page rules run at full scope', async () => {
+    const config = await eslint.calculateConfigForFile(join(REPO_ROOT, 'packages/channel-web/src/components/NewThing.tsx'));
+    for (const id of ['ax-ui/no-classname', 'ax-ui/no-raw-elements']) {
+      const v = config.rules[id];
+      expect(v === 'error' || v === 2 || (Array.isArray(v) && v.length === 1 && (v[0] === 'error' || v[0] === 2)), id).toBe(true);
+    }
+    const probe = async (code) => (await lint(code, 'packages/channel-web/src/components/NewThing.tsx')).map((m) => m.ruleId);
+    const bad = await probe(
+      "import { Check } from 'lucide-react';\nexport const X = () => <><section /><button /><a href=\"x\" /><Check className=\"x\" /></>;\n",
+    );
+    expect(bad.filter((r) => r === 'ax-ui/no-raw-elements')).toHaveLength(3);
+    expect(bad.filter((r) => r === 'ax-ui/no-classname')).toHaveLength(1);
+    const p = await probe("import { Text } from '@project-ax/ui';\nexport const X = () => <><p /></>;\n");
+    expect(p).toContain('ax-ui/no-raw-elements');
+    const ok = await probe(
+      "import { Text } from '@project-ax/ui';\nexport const X = () => <Text><strong>a</strong><bdi>b</bdi><s>c</s><q>d</q></Text>;\n",
+    );
+    expect(ok.filter((r) => r?.startsWith('ax-ui/'))).toEqual([]);
+  });
+
+  // S8-6 final review F1: with no options the rule is default-deny, so a tag outside its table
+  // (an unsandboxed <object>, a page-wide <style>) errors too, with the generic message.
+  it('S8-6: a page can\'t use a raw <object> or <style>', async () => {
+    const messages = await lint(
+      'export const X = () => <><object data="x" /><style>{"p{}"}</style></>;',
+      'packages/channel-web/src/components/NewThing.tsx',
+    );
+    for (const tag of ['object', 'style']) {
+      const hit = messages.find((m) => m.ruleId === 'ax-ui/no-raw-elements' && m.message.startsWith(`<${tag}> is not a page element`));
+      expect(hit, tag).toBeDefined();
+      expect(hit.severity).toBe(2);
+      expect(hit.message).toContain('ax-ui skill');
+    }
   });
 
   it('cross-plugin import still errors in channel-web', async () => {

@@ -1,9 +1,7 @@
 /**
  * Agent-workspace — small shared pieces.
  *
- * Everything here composes `@project-ax/ui` parts. The verdict glyphs keep the
- * legacy tone classes (`text-primary`, `text-warning`, `text-destructive`)
- * until the package has an icon tone: "held for you" is the `warning` tone,
+ * Everything here composes `@project-ax/ui` parts. "Held for you" is the `warning` tone,
  * because waiting on a human is a real third state, neither an error nor
  * business as usual.
  */
@@ -13,6 +11,8 @@ import {
   Button as AxButton,
   ConfirmAction,
   formatTimestamp,
+  Icon,
+  type IconTone,
   Inline,
   InsetBlock,
   Popover,
@@ -28,7 +28,6 @@ import {
   frameCapability,
   verdictFrame,
 } from '@/lib/permission-frames';
-import { cn } from '@/lib/utils';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import type { TaskGroup } from '@/lib/task-groups';
 import type {
@@ -103,18 +102,18 @@ export function Elapsed({ since }: { since: string | null }) {
   );
 }
 
-const VERDICT: Record<CapabilityVerdict, { Icon: LucideIcon; tone: string; label: string }> =
+const VERDICT: Record<CapabilityVerdict, { icon: LucideIcon; tone: IconTone; label: string }> =
   {
-    allow: { Icon: Check, tone: 'text-primary', label: 'Allowed' },
-    hold: { Icon: Hand, tone: 'text-warning', label: 'Asks you first' },
-    deny: { Icon: Ban, tone: 'text-destructive', label: 'Never' },
+    allow: { icon: Check, tone: 'accent', label: 'Allowed' },
+    hold: { icon: Hand, tone: 'warning', label: 'Asks you first' },
+    deny: { icon: Ban, tone: 'danger', label: 'Never' },
   };
 
 /** The verdict mark. Colour and glyph are the renderer's; the verdict is not. */
 function VerdictMark({ verdict }: { verdict: CapabilityVerdict }) {
   const v = VERDICT[verdict];
   return (
-    <v.Icon size={13} aria-label={v.label} className={cn('inline align-middle', v.tone)} />
+    <Icon icon={v.icon} tone={v.tone} label={v.label} />
   );
 }
 
@@ -325,7 +324,7 @@ export function PermissionLine({ row }: { row: PermissionRow }) {
       */}
       {!row.described && (
         <Text role="caption" wrap="words">
-          <AlertTriangle size={10} aria-hidden="true" className="inline align-middle" />{' '}
+          <Icon icon={AlertTriangle} />{' '}
           <Text inline>
             {row.theirName === null
               ? "We haven't described this one."

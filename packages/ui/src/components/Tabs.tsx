@@ -1,6 +1,7 @@
 import * as RadixTabs from '@radix-ui/react-tabs';
 import { useId } from 'react';
 import type { ReactNode } from 'react';
+import { FOCUS_RING } from '../internal/focus.js';
 
 export interface TabsProps<V extends string> {
   /** Names the tab list. */
@@ -28,14 +29,14 @@ const TAB =
   'ax-cursor-pointer ax-rounded-none ax-border-0 ax-border-b-2 ax-border-solid ax-border-transparent ax-bg-transparent ax-px-sm ax-py-xs ' +
   'ax-text-left ax-font-sans ax-text-body ax-text-fg-muted ax-transition-colors ax-duration-fast hover:ax-text-fg ' +
   'aria-selected:ax-border-action aria-selected:ax-text-fg ' +
-  'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
+  FOCUS_RING;
 // Every package-rendered string: isolated (bdi) and allowed to wrap.
 const TEXT = 'ax-block ax-min-w-none ax-break-words';
 const ACTION = 'ax-flex ax-shrink-0 ax-items-center ax-pb-xs';
 // No display class: one would override the `hidden` attribute.
 const PANEL =
   'ax-min-w-none ax-rounded-sm ' +
-  'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
+  FOCUS_RING;
 
 // Radix's List (its roving focus group) always writes style="outline:none". An explicit undefined outline overrides
 // it, so neither the server HTML nor the DOM carries a style attribute; LIST's focus:ax-outline-none does the job.

@@ -103,7 +103,7 @@ export function WorkspaceSidebarNav({
   return (
     <Sidebar
       label="Workspace"
-      header={<BrandMark size="md" workspace />}
+      header={<BrandMark size="md" />}
       footer={<UserMenu onOpenAdminSettings={onOpenAdminSettings} collapsed={collapsed} />}
       collapsed={collapsed}
       onCollapsedChange={onCollapse}

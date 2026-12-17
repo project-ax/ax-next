@@ -182,7 +182,7 @@ import {
   Target,
   Trash2,
 } from 'lucide-react';
-import { AsyncState, Avatar, Button, Card, CustomSection, DetailPage, formatTimestamp, Grid, Heading, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Stack, StatusBadge, StatusMark, Text, Timestamp } from '@project-ax/ui';
+import { AsyncState, Avatar, Button, Card, CustomSection, DetailPage, formatTimestamp, Grid, IconButton, Inline, List, ListRow, Menu, MenuGroup, MenuItem, Notice, Section, Stack, StatusBadge, StatusMark, Text, Timestamp } from '@project-ax/ui';
 import { TaskReadingBlock } from '@/composites/TaskReadingBlock';
 import { takeResolutionFocus } from '@/lib/consent-focus';
 import { HTTP_SESSION_ENDED, isConfirmedRefusal, logRequestFailure } from '@/lib/http';
@@ -1238,7 +1238,7 @@ function TaskBody({
         </Notice>
       )}
       {banner === 'ask' && (
-        <section aria-label={`${agentName} asks`}>
+        <Section title={`${agentName} asks`} titleHidden>
           <Notice tone="warning" announce={false}>
             <Stack gap="sm">
               {/* In its own row so the column never stretches it. */}
@@ -1249,7 +1249,7 @@ function TaskBody({
             </Stack>
             {replyBox}
           </Notice>
-        </section>
+        </Section>
       )}
       {/*
         Not yet and Reopen open this. It is mounted from its first opening and
@@ -1525,7 +1525,6 @@ function MissLine({
   onPress: (kind: ActionKind, from?: FocusSlot) => void;
   onEdit: () => void;
 }) {
-  const headingId = useId();
   const fixId = useId();
   const miss = detail.noRecentUpdate;
   if (miss === null) return null;
@@ -1552,13 +1551,10 @@ function MissLine({
           ? { label: 'Check now', run: () => onPress('check') }
           : null;
   return (
-    <section aria-labelledby={headingId}>
+    <Section title={TASK_GROUP_LABELS[group]} titleHidden>
       <Stack gap="xs">
         <Inline gap="sm" align="start">
         <StatusMark tone={STATE_TONE[group]} />
-        <Heading id={headingId} visuallyHidden>
-          {TASK_GROUP_LABELS[group]}
-        </Heading>
         <Text wrap="words">{missSummary(miss)}</Text>
         <WhenLine at={miss.at} now={now} full={checkedSentence('Last check-in', miss.at, enabled, next, now)} />
         {missed !== null && (
@@ -1588,7 +1584,7 @@ function MissLine({
           )}
         </Stack>
       </Stack>
-    </section>
+    </Section>
   );
 }
 
@@ -1604,30 +1600,31 @@ function DoneBanner({
 }) {
   const doneWhen = momentWords(detail.doneAt as string, now);
   return (
-    <section aria-label="Done">
+    <Section title="Done" titleHidden>
       <Notice tone="success" announce={false}>
         <Text role="meta" landing ref={doneLineRef}>
           {doneWhen === null ? 'You marked this done.' : `You marked this done ${doneWhen}.`}
         </Text>
       </Notice>
-    </section>
+    </Section>
   );
 }
 
 /** The agent thinks the task is finished (TASK-950): the page's one question, Not yet or Mark done. */
 function ClaimBanner({ detail, finish, unticked }: { detail: TaskDetail; finish: Finish; unticked: number }) {
-  const headingId = useId();
   const { agentName } = detail;
+  const sentence =
+    detail.noRecentUpdate !== null
+      ? `${agentName} said it thinks this is done.`
+      : `${agentName} thinks this is done.`;
   return (
-    <section aria-labelledby={headingId}>
+    <Section title={sentence} titleHidden>
       <Notice tone="info" announce={false}>
         <Inline gap="sm">
           <Avatar name={agentName} size="sm" />
-          <Heading id={headingId} role="subheading">
-            {detail.noRecentUpdate !== null
-              ? `${agentName} said it thinks this is done.`
-              : `${agentName} thinks this is done.`}
-          </Heading>
+          <Text role="body-strong" spoken="">
+            {sentence}
+          </Text>
         </Inline>
         <MarkDoneControls
           variant="claim"
@@ -1638,7 +1635,7 @@ function ClaimBanner({ detail, finish, unticked }: { detail: TaskDetail; finish:
           running={detail.enabled}
         />
       </Notice>
-    </section>
+    </Section>
   );
 }
 

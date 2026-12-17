@@ -1,10 +1,10 @@
 /**
  * A composite: how a task's app connection stands, as one live region. Its lines come first (package Text, with
- * Timestamps inside). Then, if updates were turned away, a lead-in and one sentence per reason as a bulleted list.
- * The reasons are our words, drawn as text.
+ * Timestamps inside). Then, if updates were turned away, a lead-in and one sentence per reason in a package BulletList
+ * (named "Why updates were turned away"). The reasons are our words, drawn as text.
  */
 import type { ReactNode } from 'react';
-import { defineComposite, Text } from '@project-ax/ui';
+import { BulletItem, BulletList, defineComposite, Text } from '@project-ax/ui';
 
 export interface AppConnectionStatusProps {
   /** The lines saying how the connection stands: package Text, with Timestamps inside. */
@@ -23,18 +23,18 @@ export const AppConnectionStatus = defineComposite({
       {refusals && (
         // The words are package Text (meta): the preset's meta size and margin resets can't be re-emitted here, since
         // composites.css comes after ui.css and would override package elements' margins and font weight. The muted
-        // colour stays on the list, so its bullets are muted too.
+        // colour stays on this wrapper, so the BulletList's bullets are muted too.
         <div className="ax-flex ax-flex-col ax-gap-xs ax-text-fg-muted">
           <Text role="meta">{refusals.lead}</Text>
-          <ul className="ax-ps-xl ax-list-outside ax-list-disc">
+          <BulletList label="Why updates were turned away">
             {refusals.items.map((i) => (
-              <li key={i.key}>
+              <BulletItem key={i.key}>
                 <Text role="meta" inline>
                   {i.text}
                 </Text>
-              </li>
+              </BulletItem>
             ))}
-          </ul>
+          </BulletList>
         </div>
       )}
     </div>

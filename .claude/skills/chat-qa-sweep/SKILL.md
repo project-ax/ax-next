@@ -149,6 +149,8 @@ silent hang or white-screen. The surfaces, in `packages/channel-web/src` (assert
 DOM signal in parens — `browser_snapshot` gives an accessibility tree, not React source
 names):
 
+**Stale since the UI migration (S8, 2026-12):** the files and DOM classes below predate `@project-ax/ui`, and several are gone. Re-derive the surfaces from the running app before trusting this list (a recommended Backlog card, not yet filed).
+
 - `components/AgentStatus.tsx` — the status row that sits outside the timeline. In `error`
   mode it's the persistent "this turn failed" surface, with **stop / retry / dismiss**
   actions (DOM: `.agent-status` in error state, `role=alert`-ish, a retry button).
@@ -157,7 +159,6 @@ names):
 - `components/Toast.tsx` — transient error toast (DOM: the toast region).
 - `components/PaneStatus.tsx` — pane-level `error` variant (`bg-destructive-soft`), for a
   whole pane that failed to load.
-- `components/ui/alert.tsx` — the shadcn `Alert` primitive for inline error blocks.
 
 **Know what "surfaced correctly" looks like before you inject anything.** The chat has
 client-side dev triggers (intercepted in `Composer.tsx`) that fire these surfaces on

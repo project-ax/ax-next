@@ -8,4 +8,4 @@ Exported from the supplied [AX Figma file](https://www.figma.com/design/yDka46zO
 
 `AxDesignMark` selects the resolved theme variant. All artwork is decorative; accessible names belong to the surrounding product controls and text. Operator branding continues to override the default brand mark.
 
-Inter is self-hosted under `public/fonts`, with its OFL license. Theme tokens and component usage are documented in the root `DESIGN.md`.
+Inter is self-hosted under `public/fonts`, with its OFL license. Theme tokens and component usage are documented in `packages/ui/DESIGN.md`.

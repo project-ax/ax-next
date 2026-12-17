@@ -97,7 +97,6 @@ export function LearnedInChat({
   onSeeAll,
   panel = false,
 }: Props) {
-  const rootRef = useRef<HTMLElement>(null);
   /** The toggle: this block's heading, where focus waits once a forgotten row has left (TASK-651). */
   const titleRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(panel);
@@ -132,7 +131,7 @@ export function LearnedInChat({
     sheet opening is what clears it (see `AgentView`).
   */
   useEffect(() => {
-    const el = rootRef.current;
+    const el = titleRef.current;
     if (el === null || unseen === 0 || typeof IntersectionObserver === 'undefined') return;
     const io = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting)) markSeen();
@@ -208,10 +207,10 @@ export function LearnedInChat({
   }
 
   return (
-    <section ref={rootRef} aria-labelledby="learned-in-chat-title">
+    <Section title={LEARNED_TITLE} titleHidden>
       {receipt.announcer}
       {/*
-        The title's words name the section (`learned-in-chat-title`), not the whole toggle with its count. The status
+        The section's hidden title names the region, not the whole toggle with its count. The status
         line is the `note`: under the toggle, open or closed, and outside it, so it stays out of the toggle's name
         and is its own live region.
       */}
@@ -221,7 +220,7 @@ export function LearnedInChat({
         summaryRef={titleRef}
         summary={
           <>
-            <Text inline id="learned-in-chat-title">{LEARNED_TITLE}</Text>
+            <Text inline>{LEARNED_TITLE}</Text>
             {memory.status === 'ready' && <Text inline role="meta">{`· ${memory.rows.length}`}</Text>}
             {unseen > 0 && <StatusBadge tone="neutral">{learnedNewBadge(unseen)}</StatusBadge>}
           </>
@@ -334,7 +333,7 @@ export function LearnedInChat({
           receipt.forgotten(row);
         }}
       />
-    </section>
+    </Section>
   );
 }
 

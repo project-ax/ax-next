@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState, type ReactElement, type ReactNode, type Ref } from 'react';
 import { cx } from '../internal/cx.js';
 import { Heading } from './Heading.js';
+import { FOCUS_RING } from '../internal/focus.js';
 
 interface DisclosureBaseProps {
   /** What it holds, in words: phrasing content only (Text inline, StatusMark, an icon). It names the button. */
@@ -31,7 +32,7 @@ const SUMMARY = cx(
   'ax-box-border ax-inline-flex ax-max-w-full ax-min-h-touch md:ax-min-h-none ax-items-center ax-gap-xs',
   'ax-m-none ax-border-0 ax-rounded-sm ax-bg-transparent ax-p-none ax-text-left ax-cursor-pointer',
   'ax-font-sans ax-text-meta ax-text-fg-muted ax-break-anywhere',
-  'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring',
+  FOCUS_RING,
 );
 
 const CHEVRON = 'ax-h-md ax-w-md ax-shrink-0';

@@ -1,7 +1,8 @@
 import type { ChangeEvent, KeyboardEvent } from 'react';
+import { FOCUS_RING } from './focus.js';
 
 const RING =
-  'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
+  FOCUS_RING;
 
 // A native checkbox or radio, 16px, in the action color (theme.css's color-scheme draws it for dark mode). Busy keeps
 // it focusable and says so with the cursor; disabled dims it.

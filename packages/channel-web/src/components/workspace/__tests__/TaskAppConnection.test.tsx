@@ -80,7 +80,7 @@ describe('app connection truth and recovery', () => {
   it('the refusal reasons are a list inside the status region', async () => {
     vi.mocked(routineApi.getWebhookStatus).mockResolvedValue({ ...waiting, refusals: [{ reason: 'signature', count: 4 }, { reason: 'capacity', count: 2 }] });
     show(); const status = await loaded();
-    const items = within(within(status).getByRole('list')).getAllByRole('listitem');
+    const items = within(within(status).getByRole('list', { name: 'Why updates were turned away' })).getAllByRole('listitem');
     expect(items).toHaveLength(2);
     expect(items[0]).toHaveTextContent('4 because the signature didn’t match');
   });

@@ -301,74 +301,24 @@ export default tseslint.config(
     },
   },
   {
-    // Project AX UI rules: channel-web app code composes @project-ax/ui rather
-    // than styling raw elements. Existing violations are frozen in
-    // eslint-suppressions.json (ESLint bulk suppressions) and can only go down
-    // (CI: scripts/ui-suppressions-ratchet.mjs); run `pnpm lint:ui:prune` after
-    // fixing some. shadcn internals and tests are exempt. The import ban lives
-    // in the plugin (not core no-restricted-imports) so it can't replace the
-    // invariant-2 entry above.
-    //
-    // Rules switch on as their replacements ship (ruling R15, 2026-11-24).
-    // no-arbitrary-values and no-style-prop are on in full. no-classname and
-    // no-raw-elements are on only as far as replacements have shipped
-    // (ruling R12): className on intrinsic (lowercase) elements, and the raw
-    // tags a shipped component replaces: Stack / Inline / Text / Heading
-    // (S2a), List / ListRow / KeyValueList / Timestamp (S4), Sidebar /
-    // AppShell / NavSection for aside, main, footer and nav (S5a),
-    // DataTable for table, thead, tbody, tr, td and th (S6a-1), the
-    // field components, Form and Fieldset for input, textarea, select, label,
-    // form, fieldset and legend (S6a-2), and Image, Frame and Progress for
-    // img, iframe and progress (S7-2; a raw iframe would skip Frame's
-    // sandbox, permissions and referrer policy and its message gate), and
-    // CodeBlock for pre (S7b-1; a raw pre would draw tool input,
-    // file text or a bundle diff without CodeBlock's text-node, ltr and
-    // translate="no" handling). The element list and component className
-    // widen as replacements ship, per area in S5b–S8; S8 ends with the full
-    // lists. Existing violations are frozen either way; neither S7-2's nor
-    // S7b-1's widening froze any.
-    // no-internal-imports is on for Radix, @project-ax/ui internals and the
-    // shadcn modules replaced so far (alert, skeleton, empty — S3; badge,
-    // card — S4; dropdown-menu, tooltip, tabs, table — S6a-1, by Menu,
-    // Tooltip, Tabs and DataTable; input, textarea, label, select, checkbox,
-    // switch, radio-group, field, input-group, command — S6a-2, by TextField,
-    // TextArea, Select, Checkbox, Switch, RadioGroup, Fieldset and Combobox;
-    // progress — S7-2, by Progress; the modules themselves are deleted as of
-    // S7-3, when the chat and task-reply composers moved to Composer); its
-    // `uiModules` list widened per area until S8-1, which bans every module.
-    // custom-section, composites-only-preset and define-composite are on in
-    // full (S2c, the composites escape hatch): CustomSection takes a static
-    // reason and exactly one composite, ax- preset classes appear only inside
-    // src/composites/, and every composite is a defineComposite. Only
-    // composites-only-preset has violations to freeze (hand-written ax-*
-    // classes in src/index.css). src/composites/ has its own block below.
-    // Each switch-on adds its rule to the root `lint:ui:suppress` script and
-    // regenerates eslint-suppressions.json. See
-    // docs/superpowers/plans/2026-11-24-project-ax-ui-roadmap.md.
+    // Project AX UI rules: channel-web pages compose @project-ax/ui and never style anything. Every rule is on at full
+    // scope since S8-6: className on any element, every raw element except the phrasing tags strong/em/s/q/bdi/br
+    // (default-deny; the message names the part to use, or points to the ax-ui skill), style, arbitrary values,
+    // Radix / package-internal / shadcn imports, and the composites escape hatch (custom-section,
+    // composites-only-preset, define-composite). eslint-suppressions.json is empty and CI's
+    // scripts/ui-suppressions-ratchet.mjs keeps it that way. Tests are exempt. The import ban lives in the plugin (not
+    // core no-restricted-imports) so it can't replace the invariant-2 entry above. History: the roadmap
+    // (docs/superpowers/plans/2026-11-24-project-ax-ui-roadmap.md) and rulings R12/R15 (2026-11-24).
     files: ['packages/channel-web/src/**/*.tsx'],
-    // S8-1 deleted src/components/ui/; its ignore stays until S8-6 re-targets components.json (the shadcn CLI's
-    // destination) at packages/ui.
-    ignores: ['packages/channel-web/src/components/ui/**', '**/__tests__/**', '**/*.test.tsx'],
+    ignores: ['**/__tests__/**', '**/*.test.tsx'],
     plugins: { 'ax-ui': axUi },
     rules: {
       'ax-ui/no-arbitrary-values': 'error',
       'ax-ui/no-style-prop': 'error',
-      // Intrinsic elements only: a banned module's components can't be imported, so
-      // they carry no className. S8-1 banned and deleted the last shadcn modules
-      // (shadcn Button included); the rest of S8 is in the roadmap.
-      'ax-ui/no-classname': ['error', { intrinsicOnly: true }],
-      // Banned so far: div, span, p, h2–h6 (S2a); ul, ol, li, dl, dt, dd, time
-      // (S4); aside, main, footer, nav (S5a); table, thead, tbody, tr, td, th
-      // (S6a-1); input, textarea, select, label, form, fieldset, legend
-      // (S6a-2; file inputs stay raw and frozen); img, iframe, progress
-      // (S7-2, none frozen); pre (S7b-1, by CodeBlock, none frozen); header
-      // and h1 (S5b-2b, by the page types' PageHeader, none frozen). section
-      // and article wait for S5b's Section; button comes later.
-      'ax-ui/no-raw-elements': ['error', { elements: ['div', 'span', 'p', 'ul', 'ol', 'li', 'dl', 'dt', 'dd', 'time', 'h2', 'h3', 'h4', 'h5', 'h6', 'aside', 'main', 'footer', 'nav', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'input', 'textarea', 'select', 'label', 'form', 'fieldset', 'legend', 'img', 'iframe', 'progress', 'pre', 'header', 'h1'] }],
+      'ax-ui/no-classname': 'error',
+      'ax-ui/no-raw-elements': 'error',
       // Radix, @project-ax/ui internals, and every shadcn module (`{}`: no `uiModules` list = every
-      // components/ui module). The list widened per area from S3 to S8-1, which replaced the last six and deleted
-      // src/components/ui/; the final review made it the full ban, so a module re-added by the shadcn CLI
-      // (components.json still points there until S8-6) can't be imported on a page either.
+      // components/ui module). Zero cost, defense in depth: src/components/ui/ is gone.
       'ax-ui/no-internal-imports': ['error', {}],
       'ax-ui/custom-section': 'error',
       'ax-ui/composites-only-preset': 'error',

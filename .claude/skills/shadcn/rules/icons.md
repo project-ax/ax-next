@@ -1,6 +1,6 @@
 # Icons
 
-**Always use the project's configured `iconLibrary` for imports.** Check the `iconLibrary` field from project context: `lucide` → `lucide-react`, `tabler` → `@tabler/icons-react`, etc. Never assume `lucide-react`.
+**Always use the project's configured `iconLibrary` for imports.** Upstream reads the `iconLibrary` field from `info` output (`lucide` → `lucide-react`, `tabler` → `@tabler/icons-react`, etc.), which isn't available here. In `packages/ui` the library is `lucide-react` (pinned in its `package.json`), drawn through the package's `Icon`.
 
 ---
 

@@ -30,8 +30,6 @@ export type BrandMarkSize = 'md' | 'xl';
 
 export interface BrandMarkProps {
   size?: BrandMarkSize;
-  /** Ignored since S8-5. WorkspaceSidebar (S8-3's file) still passes it; drop both at S8-6. */
-  workspace?: boolean;
 }
 
 export function BrandMark({ size = 'md' }: BrandMarkProps) {

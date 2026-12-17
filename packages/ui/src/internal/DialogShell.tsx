@@ -11,6 +11,7 @@ import { FIELDSET } from './FieldsetFrame.js';
 import { FOCUSABLE } from './focusable.js';
 import { captureOpener, restoreOpener } from './opener.js';
 import { useTabStopWhileScrolling } from './scroll-stop.js';
+import { FOCUS_RING } from './focus.js';
 
 /** What a failed request shows: a string is a danger Notice (role alert); `{ tone: 'info' }` is a quiet one (role status). */
 export type DialogFailure = string | { message: string; tone: 'info' };
@@ -225,7 +226,7 @@ const FORM = 'ax-m-none ax-flex ax-min-h-none ax-flex-col ax-gap-md';
 // min-h-none lets the region shrink below its content in the column, so it scrolls instead of pushing the footer off.
 const REGION =
   'ax-flex ax-min-h-none ax-min-w-none ax-flex-col ax-gap-md ax-overflow-y-auto ax-break-words ax-p-xs ' +
-  'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring';
+  FOCUS_RING;
 const BODY = 'ax-flex ax-min-w-none ax-flex-col ax-gap-md';
 
 // While it overflows it is a Tab stop (useTabStopWhileScrolling), so a keyboard can scroll it. Its own component, so

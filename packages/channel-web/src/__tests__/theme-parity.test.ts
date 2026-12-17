@@ -2,9 +2,11 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// The legacy shadcn variable names (--background, --primary, ...) are now
-// aliases onto the @project-ax/ui --ax-* variables. This test proves every
-// alias still resolves to exactly the value channel-web shipped before.
+// The chat-visuals token contract's aliases (--background, --primary, ...,
+// --radius; VISUAL_TOKEN_NAMES minus the --chart-* literals) point at the
+// @project-ax/ui --ax-* variables. A visual reads them in its sandboxed frame,
+// so this test proves every alias still resolves to exactly the value agents
+// were given before.
 
 const here = import.meta.dirname;
 const indexCss = readFileSync(resolve(here, '../index.css'), 'utf8');

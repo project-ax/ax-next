@@ -36,7 +36,7 @@ describe('PermissionLine', () => {
     const label = 'mcp.' + 'x'.repeat(120);
     const source = 'mcp:' + 'y'.repeat(120);
     const theirName = 'z'.repeat(60);
-    const { container, getByLabelText } = render(
+    const { container, getByLabelText, getByRole } = render(
       <PermissionLine
         row={mcpRow({ mechanicalLabel: label, source, theirName, theirDescription: 'Does a thing' })}
       />,
@@ -44,6 +44,7 @@ describe('PermissionLine', () => {
     const root = container.firstElementChild as HTMLElement;
     for (const s of [label, source, theirName]) expectWraps(root, s);
     expect(getByLabelText('Asks you first')).toBeTruthy();
+    expect(getByRole('img', { name: 'Asks you first' })).toBeTruthy();
   });
 });
 
@@ -51,7 +52,7 @@ describe('GrantLine', () => {
   it('a long hostname and the id it was granted for wrap in their own words, never in a flex row', () => {
     const label = 'a'.repeat(40) + '.' + 'b'.repeat(80) + '.example';
     const id = 'skill-' + 'c'.repeat(100);
-    const { container, getByLabelText } = render(
+    const { container, getByLabelText, getByRole } = render(
       <GrantLine
         row={siteGrant({ label, grantedFor: { kind: 'skill', id } })}
         busy={false}
@@ -62,5 +63,13 @@ describe('GrantLine', () => {
     const root = container.firstElementChild as HTMLElement;
     for (const s of [label, id]) expectWraps(root, s);
     expect(getByLabelText('Allowed')).toBeTruthy();
+    expect(getByRole('img', { name: 'Allowed' })).toBeTruthy();
+  });
+});
+
+describe('the verdict marks', () => {
+  it('are images named for what the verdict does, "Never" included', () => {
+    const { getByRole } = render(<PermissionLine row={mcpRow({ verdict: 'deny' } as never)} />);
+    expect(getByRole('img', { name: 'Never' })).toBeTruthy();
   });
 });

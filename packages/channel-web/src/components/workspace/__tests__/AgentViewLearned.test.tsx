@@ -189,7 +189,7 @@ describe('AgentView — "What I learned in this chat"', () => {
     expect(screen.queryByText(LEARNED_TITLE)).toBeNull();
     await openMemory();
     const panel = await screen.findByRole('complementary', { name: 'Memory' });
-    expect(await within(panel).findByText(LEARNED_TITLE)).toBeTruthy();
+    expect(await within(panel).findByRole('region', { name: LEARNED_TITLE })).toBeTruthy();
     await streamOpen();
     expect(recall).toHaveBeenCalledWith('a-quill', { conversationId: 'c-now' });
     expect(events.mock.calls[0]?.[0]).toBe('c-now');
@@ -385,10 +385,7 @@ describe('AgentView — the chip and the rail share one set of fixes', () => {
 
   async function rail(): Promise<HTMLElement> {
     await expandLearned();
-    const title = await screen.findByText(LEARNED_TITLE);
-    const section = title.closest('section');
-    expect(section).not.toBeNull();
-    return section as HTMLElement;
+    return await screen.findByRole('region', { name: LEARNED_TITLE });
   }
 
   async function chip(): Promise<HTMLElement> {

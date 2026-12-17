@@ -868,7 +868,7 @@ describe('LearnedInChat — where focus goes after Undo or when the receipt runs
     await waitFor(() => expect(screen.queryByText(MEMORY_FORGOTTEN)).toBeNull());
     // The row is gone for good, so the block's own heading is where focus waits.
     expect(screen.queryByText(text)).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByText(LEARNED_TITLE).closest('button')));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Learned in this chat/ })));
   });
 
   it('keeps the disclosure as a focus landing after the final Forget, then hides on close', async () => {

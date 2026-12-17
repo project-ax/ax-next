@@ -1,5 +1,7 @@
 # shadcn MCP Server
 
+> **ax-next:** upstream reference only. The shadcn MCP server is not set up here and must not be: `mcp init` writes editor config, and the server can install components. Never run the commands below.
+
 The CLI includes an MCP server that lets AI assistants search, browse, view, and install components from registries.
 
 ---
@@ -25,7 +27,7 @@ Editor config files:
 
 ## Tools
 
-> **Tip:** MCP tools handle registry operations (search, view, install). For project configuration (aliases, framework, Tailwind version), use `npx shadcn@latest info` — there is no MCP equivalent.
+> **Tip:** MCP tools handle registry operations (search, view, install). For project configuration (aliases, framework, Tailwind version), upstream uses `info` (not available here) — there is no MCP equivalent.
 
 ### `shadcn:get_project_registries`
 

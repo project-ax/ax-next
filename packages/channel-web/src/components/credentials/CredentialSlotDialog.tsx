@@ -11,7 +11,7 @@
  */
 import { useState } from 'react';
 import { Check } from 'lucide-react';
-import { ConfirmAction, FormDialog, Inline, Text } from '@project-ax/ui';
+import { ConfirmAction, FormDialog, Icon, Inline, Text } from '@project-ax/ui';
 import { ApiKeyField } from '@/components/credentials/ApiKeyField';
 import type { Destination } from '@ax/credentials';
 import { removeDestinationCredential, setDestinationCredential } from '@/lib/credentials';
@@ -82,7 +82,7 @@ export function CredentialSlotDialog({
         make the saved state unmistakable. Replacing it is then a deliberate act. */}
       {current.set && (
         <Inline gap="xs">
-          <Check aria-hidden="true" className="size-3.5 shrink-0 text-foreground" />
+          <Icon icon={Check} />
           <Text role="meta">A key is saved — enter a new one to replace it.</Text>
         </Inline>
       )}

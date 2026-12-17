@@ -7,6 +7,7 @@ import { cx } from '../internal/cx.js';
 import { controlBorder, FieldFrame } from '../internal/FieldFrame.js';
 import type { FieldBaseProps } from '../internal/FieldFrame.js';
 import { ScrollLock } from '../internal/scroll-lock.js';
+import { FOCUS_RING } from '../internal/focus.js';
 
 export interface ComboboxOption {
   value: string;
@@ -56,7 +57,7 @@ const TRIGGER =
   'ax-box-border ax-m-none ax-flex ax-w-full ax-min-w-none ax-cursor-pointer ax-items-center ax-justify-between ax-gap-sm ' +
   'ax-rounded-sm ax-border ax-border-solid ax-bg-surface-raised ax-px-md ax-py-xs ax-min-h-touch md:ax-min-h-control-md ' +
   'ax-text-left ax-text-body ax-font-sans ' +
-  'focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring ' +
+  `${FOCUS_RING} ` +
   'disabled:ax-cursor-not-allowed disabled:ax-opacity-50';
 const CHEVRON = 'ax-h-lg ax-w-lg ax-shrink-0 ax-text-fg-muted';
 // At least the trigger's width, never wider than a phone allows; capped in height, with the list scrolling under the

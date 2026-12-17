@@ -276,7 +276,7 @@ Not a separate drive — a lens applied after every scenario above. Scan for:
   render without raw markup, broken images, or empty shells.
 - **Message integrity:** no duplicated, orphaned, out-of-order, or missing-author messages.
 - **Layout/scroll:** transcript scrolls to the latest turn; composer stays reachable. A
-  quick `browser_resize` to a narrow width (invariant #6 is the shared shadcn layout) — no
+  quick `browser_resize` to a narrow width (invariant #6: every surface is the shared `@project-ax/ui` layout) — no
   overlap/overflow.
 
 Record every glitch with a screenshot reference. A scenario can be functionally PASS and

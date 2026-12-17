@@ -1,9 +1,10 @@
 /*
  * composites.css: the utilities the app's composites use, compiled through
  * the restricted ax- preset only (token scales, no default scales).
- * Its config is tailwind.composites.config.ts, which scans src/composites
- * and nothing else. main.tsx imports this file after index.css; never
- * @import it from index.css, or one build would carry both configs.
+ * Its config is tailwind.config.ts, the app's one Tailwind config, which
+ * scans src/composites and nothing else. It stays a file of its own, loaded
+ * after index.css: main.tsx's order puts it after ui.css, and the cascade
+ * tests compile it on its own. Never @import it from index.css.
  */
-@config "../../tailwind.composites.config.ts";
+@config "../../tailwind.config.ts";
 @tailwind utilities;

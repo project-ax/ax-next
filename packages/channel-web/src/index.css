@@ -1,9 +1,9 @@
 @import '@project-ax/ui/theme.css';
 @import '@project-ax/ui/ui.css';
 
+/* Preflight and the `--tw-*` defaults the ring and shadow utilities read;
+   utilities come only from composites.css. */
 @tailwind base;
-@tailwind components;
-@tailwind utilities;
 
 @font-face {
   font-family: 'Inter';
@@ -29,83 +29,52 @@
   src: url('/fonts/inter-semibold.ttf') format('truetype');
 }
 
-/* State marks use --state-quiet. Copy never uses text-state-quiet. */
-/* Figma: BeeBot-only AX study, 24:36 (light) / 31:9 (dark).
-   --canvas is the outer ground; --background is the floating panel.
-   Violet emphasis and monochrome primary actions have separate roles. */
-@layer base {
-  /* Legacy shadcn names are aliases onto the @project-ax/ui theme (--ax-*),
-     which owns light/dark. Aliases stay bare triplets (never hsl(var(...)))
-     so Tailwind opacity modifiers like bg-primary/10 keep working. */
-  :root {
-    --canvas: var(--ax-bg-canvas);
-    --background: var(--ax-bg-surface);
-    --panel: var(--ax-bg-surface);
-    --sidebar-background: var(--ax-bg-surface);
-    --card: var(--ax-bg-surface-raised);
-    --secondary: var(--ax-bg-surface-raised);
-    --popover: var(--ax-bg-overlay);
-    --muted: var(--ax-bg-muted);
-    --foreground: var(--ax-fg-default);
-    --card-foreground: var(--ax-fg-default);
-    --popover-foreground: var(--ax-fg-default);
-    --secondary-foreground: var(--ax-fg-default);
-    --accent-foreground: var(--ax-fg-default);
-    --muted-foreground: var(--ax-fg-muted);
-    --state-quiet: var(--ax-fg-subtle);
-    --primary: var(--ax-accent);
-    --primary-soft: var(--ax-accent-soft);
-    --accent: var(--ax-accent-soft);
-    --primary-hover: var(--ax-accent-hover);
-    --primary-foreground: var(--ax-accent-fg);
-    --action: var(--ax-action);
-    --action-hover: var(--ax-action-hover);
-    --action-foreground: var(--ax-fg-inverse);
-    --brand: var(--ax-brand);
-    --border: var(--ax-line-border);
-    --rule-soft: var(--ax-line-soft);
-    --input: var(--ax-line-input);
-    --ring: var(--ax-line-ring);
-    --destructive: var(--ax-status-danger);
-    --destructive-soft: var(--ax-status-danger-soft);
-    --destructive-hover: var(--ax-status-danger-hover);
-    --destructive-foreground: var(--ax-status-danger-fg);
-    --warning: var(--ax-status-warning);
-    --warning-soft: var(--ax-status-warning-soft);
-    --warning-foreground: var(--ax-status-warning-fg);
-    --radius: var(--ax-radius-md);
-    --radius-panel: var(--ax-radius-lg);
-    --shadow-panel: var(--ax-elevation-raised);
-    --shadow-popover: var(--ax-elevation-overlay);
-    /* Not in the shared theme yet: they move into components later. */
-    --chart-1: 242.71 63.03% 58.63%;
-    --chart-2: 173 80% 29%;
-    --chart-3: 28 90% 42%;
-    --chart-4: 340 70% 47%;
-    --chart-5: 201 90% 37%;
-    --shadow-key: 0 -1px 2px hsl(0 0% 100% / 0.85), 0 3px 7px hsl(220 18% 59% / 0.14);
-    --shadow-action: inset 0 1px 2px hsl(0 0% 100% / 0.23), 0 3px 7px hsl(200 12% 10% / 0.18);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme='light']) {
-      --chart-1: 245.33 100% 82.35%;
-      --chart-2: 168 60% 50%;
-      --chart-3: 38 92% 60%;
-      --chart-4: 340 85% 72%;
-      --chart-5: 199 88% 62%;
-      --shadow-key: 0 -1px 1px hsl(0 0% 100% / 0.06), 0 3px 8px hsl(0 0% 0% / 0.42);
-      --shadow-action: inset 0 1px 2px hsl(0 0% 100% / 0.23), 0 3px 7px hsl(0 0% 0% / 0.18);
-    }
-  }
-  :root[data-theme='dark'] {
+/* The chat-visuals token contract. A visual (`show_visual`) runs in a
+   sandboxed frame and reads exactly these names from this document
+   (`VISUAL_TOKEN_NAMES`, components/workspace/visual/visual-doc.ts);
+   show_visual tells agents to use them. Nothing else reads them: the app's
+   own rules use `--ax-*`. Bare triplets, like the `--ax-*` values, because
+   agents write `hsl(var(--name))`. theme.test.ts keeps this list equal to
+   VISUAL_TOKEN_NAMES. */
+:root {
+  --background: var(--ax-bg-surface);
+  --card: var(--ax-bg-surface-raised);
+  --popover: var(--ax-bg-overlay);
+  --muted: var(--ax-bg-muted);
+  --foreground: var(--ax-fg-default);
+  --card-foreground: var(--ax-fg-default);
+  --popover-foreground: var(--ax-fg-default);
+  --accent-foreground: var(--ax-fg-default);
+  --muted-foreground: var(--ax-fg-muted);
+  --primary: var(--ax-accent);
+  --accent: var(--ax-accent-soft);
+  --primary-foreground: var(--ax-accent-fg);
+  --border: var(--ax-line-border);
+  --ring: var(--ax-line-ring);
+  --destructive: var(--ax-status-danger);
+  --warning: var(--ax-status-warning);
+  --radius: var(--ax-radius-md);
+  --chart-1: 242.71 63.03% 58.63%;
+  --chart-2: 173 80% 29%;
+  --chart-3: 28 90% 42%;
+  --chart-4: 340 70% 47%;
+  --chart-5: 201 90% 37%;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
     --chart-1: 245.33 100% 82.35%;
     --chart-2: 168 60% 50%;
     --chart-3: 38 92% 60%;
     --chart-4: 340 85% 72%;
     --chart-5: 199 88% 62%;
-    --shadow-key: 0 -1px 1px hsl(0 0% 100% / 0.06), 0 3px 8px hsl(0 0% 0% / 0.42);
-    --shadow-action: inset 0 1px 2px hsl(0 0% 100% / 0.23), 0 3px 7px hsl(0 0% 0% / 0.18);
   }
+}
+:root[data-theme='dark'] {
+  --chart-1: 245.33 100% 82.35%;
+  --chart-2: 168 60% 50%;
+  --chart-3: 38 92% 60%;
+  --chart-4: 340 85% 72%;
+  --chart-5: 199 88% 62%;
 }
 
 * {
@@ -117,8 +86,8 @@
 html { font-size: 16px; }
 
 body {
-  background: hsl(var(--background));
-  color: hsl(var(--foreground));
+  background: hsl(var(--ax-bg-surface));
+  color: hsl(var(--ax-fg-default));
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   font-size: 15px;
   line-height: 1.5;
@@ -128,12 +97,9 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-::selection { background: hsl(var(--primary-soft)); color: hsl(var(--foreground)); }
-input, textarea { caret-color: hsl(var(--primary)); }
-* { scrollbar-width: thin; scrollbar-color: hsl(var(--border)) transparent; }
+::selection { background: hsl(var(--ax-accent-soft)); color: hsl(var(--ax-fg-default)); }
+input, textarea { caret-color: hsl(var(--ax-accent)); }
+* { scrollbar-width: thin; scrollbar-color: hsl(var(--ax-line-border)) transparent; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
-
-/* Agent settings forms share the workspace typography and semantic surfaces. */
-.settings-dialog { width: calc(100vw - 2rem); max-height: calc(100dvh - 2rem); overflow-y: auto; border-radius: 1rem; }
