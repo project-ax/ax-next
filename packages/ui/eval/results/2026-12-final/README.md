@@ -90,12 +90,58 @@ packages/channel-web/src/composites`. They are the places no package component f
 - Screenshot baselines are in `packages/ui/stories-test/__screenshots__/`. This run added only the six new
   `Components/Icon` images; no existing baseline moved.
 
-## Live surfaces (not in this commit)
+## Live surfaces
 
-The baseline's 28 routes x light/dark x 1440/390 and its per-route axe table (24 serious, 1 critical:
-`label-content-name-mismatch` on most routes, a `label` on the Branding tab) have no "after" here. They are the
-S8-walk's, captured on the kind cluster with `capture-baseline.ts --kind`. Its navigation predates S5b and needs
-updating first. The reason it is not in S8-6: the capture needs `kubectl port-forward` and a session row read
-through kubectl, and S8-6 runs no kubectl. The PNGs and raw `axe.json` will stay in `~/ax-ui-eval/2026-12-final/`
-(they show real dev data and this repo is public); only `axe-summary.json` (rule id, impact and node count per
-route) and counts get committed, as the baseline did.
+Captured at main `4067956fe` on the local kind cluster, through `capture-baseline.ts --kind` (the baseline's own
+script, its navigation updated in the commit before this one): 28 routes x light/dark x 1440/390 = 112 screenshots,
+0 failed. Signed in as an admin; the script only navigates and GETs. The PNGs and the raw `axe.json` stay in
+`~/ax-ui-eval/2026-12-final/` (they show dev data; this repo is public). Only `axe-summary.json` (rule id, impact,
+node count per route) is committed here, next to `../2026-11-baseline/axe-summary.json`.
+
+Axe serious + critical nodes per route (light theme, 1440 wide), baseline 2026-11 to now:
+
+| Route | 2026-11 | 2026-12 | Rules left |
+|---|---|---|---|
+| `sign-in` | 0 | 0 | none |
+| `today` | 1 | 1 | `label-content-name-mismatch` |
+| `agent-conversation` | 1 | 1 | `label-content-name-mismatch` |
+| `agent-files` | 1 | 1 | `label-content-name-mismatch` |
+| `tasks` | 1 | 1 | `label-content-name-mismatch` |
+| `task` | 1 | 1 | `label-content-name-mismatch` |
+| `agent-settings-instructions` | 1 | 1 | `label-content-name-mismatch` |
+| `agent-settings-model` | 1 | 1 | `label-content-name-mismatch` |
+| `agent-settings-connectors` | 1 | 1 | `label-content-name-mismatch` |
+| `agent-settings-slack` | 1 | 1 | `label-content-name-mismatch` |
+| `agent-settings-apps` | 1 | 1 | `label-content-name-mismatch` |
+| `agent-settings-memory` | 1 | 1 | `label-content-name-mismatch` |
+| `agent-settings-skills` | 1 | 1 | `label-content-name-mismatch` |
+| `agent-settings-routines` | 1 | 1 | `label-content-name-mismatch` |
+| `settings-skills` | 0 | 0 | none |
+| `settings-sites` | 0 | 0 | none |
+| `settings-agents` | 1 | 0 | none |
+| `settings-routines` | 0 | 0 | none |
+| `settings-storage` | 0 | 0 | none |
+| `admin-connectors` | 0 | 0 | none |
+| `admin-ai-model-keys` | 0 | 0 | none |
+| `admin-models` | 5 | 0 | none |
+| `admin-helper-model` | 0 | 0 | none |
+| `admin-sign-in-methods` | 0 | 0 | none |
+| `admin-teams` | 0 | 0 | none |
+| `admin-slack` | 0 | 0 | none |
+| `admin-branding` | 1 | 0 | none |
+| `admin-usage` | 5 | 0 | none |
+| **Total** | **25** | **13** | |
+
+Four routes fell to 0 (Agents, Models, Branding, Usage: 12 nodes in all, the baseline's 5-node counts on Models and
+Usage and one node each on Agents and Branding). The 13 routes still at 1 are one `label-content-name-mismatch` node
+per page, on the shell routes (Today, Tasks, the agent pages and the agent settings tabs); the standalone Settings
+and Admin pages have none. That node is the sidebar's agent switcher: its accessible name leaves out text it shows. It was in the baseline
+too, and is carded as TASK-1360. Models' 0 holds with its list loaded, not only on the skeleton.
+
+Changes to how the routes are reached (the states themselves are the same ones the baseline meant):
+- Every Settings and Admin route also waits for its own pane heading (the tab label alone matches the sidebar).
+- Every route waits for all `AsyncState` loading skeletons (`role=status`, `aria-busy`) to go. Without this, Models
+  was shot as a grey skeleton and its axe count read 0 for the wrong reason.
+- The theme is persisted in `localStorage` (`ax-theme`) before load, not set on `<html>` afterwards. The workspace
+  shell re-reads the persisted theme when it mounts, which turned the `task` route light in its dark shots.
+- No route was retired or merged; all 28 names and their states still exist.
