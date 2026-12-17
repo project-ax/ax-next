@@ -33,11 +33,7 @@ Notes on comparability:
 - "Tokenized sizes" is not a like-for-like row. The baseline counted uses of Tailwind's named sizes (51); the final
   command counts the distinct role sizes in `packages/ui/src/foundation/tokens.ts`. Both are shown, but they
   measure different things.
-- The test-coupling rows went up, not down. The test file count grew (399 to 469; `git ls-files` over
-  `*.test.ts` and `*.test.tsx` now also picks up the package-composite and S8 test files), and the 111 files include
-  DOM-structure queries that were never class-coupled. The old `toHaveClass` count is not split by which
-  assertions still name a Tailwind class, so this README does not claim the coupling shrank. It is a known gap
-  for a later pass.
+- The test-coupling rows went up, not down (test files 399 to 469; files using `querySelector`/`toHaveClass` 84 to 111). This README does not claim the coupling shrank. The count does not separate class assertions from plain DOM queries, and this pass did not find why the number grew. It is a known gap for a later pass.
 - The six dead-code names have no remaining reference under `packages/channel-web/src`.
 
 Commands (from the repo root; the same ones the baseline method uses):
@@ -65,10 +61,10 @@ Call counts are `<Name` JSX uses in `packages/channel-web/src` `.tsx`, tests exc
 | Spec row | Baseline | Now carried by | Calls | Composites left for it |
 |---|---|---|---|---|
 | list rows | about 20 implementations | `ListRow` | 65 in 40 files | none |
-| navigation "active" style | 4 styles | `NavItem` | 10 in 5 files | none (the sidebar's own menu is the `SidebarMenu` composite, a layout, not a style) |
+| navigation "active" style | 4 styles | `NavItem` | 10 in 5 files | none identified (`SidebarMenu` is a composite, not audited here) |
 | confirm dialogs | about 22 hand-rolled | `ConfirmAction` | 37 in 30 files | none |
 | other small dialogs | (part of the dialog count) | `FormDialog` | 26 in 23 files | none |
-| loading | 5 languages | `AsyncState` | 110 in 59 files | `AgentLoadingPane`, `StillWorking` (agent-specific loading copy) |
+| loading | 5 languages | `AsyncState` | 110 in 59 files | `AgentLoadingPane`, `StillWorking` (composites that name loading; not audited for what they wrap) |
 | error surfaces | 4 | `AsyncState` error state, and `Notice` | `Notice` 197 in 87 files | none |
 | Save placement | 7 | `FormActions` and `SaveBar` | 16 in 15 files, and 14 in 14 files | none |
 | time formatting | 7 formatters | `Timestamp` (and `formatTimestamp` for text) | `<Timestamp` 21 in 17 files; `formatTimestamp` 38 references | none |
