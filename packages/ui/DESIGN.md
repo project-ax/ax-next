@@ -71,7 +71,7 @@ components:
 
 The visual reference is [AX — A different kind of workspace](https://www.figma.com/design/yDka46zOpwgipUxTBWiXuo/?node-id=24-20), page `24:20`: light frame `24:36`, dark frame `31:9`, and the accompanying material notes. Extracted on October 8, 2026. The study uses quiet floating panels, a cool neutral canvas, restrained violet emphasis, and subtly raised controls.
 
-The implementation lives in `packages/channel-web`. CSS custom properties in `src/index.css` are the runtime source of truth; `tailwind.config.ts` exposes them as semantic utilities. Frontmatter records the effective implementation values, including the accessibility adaptations below. All surfaces compose `@project-ax/ui` components; channel-web has no shadcn primitives left (S8-1 deleted `src/components/ui/`). The design reference supplies visual treatment; AX retains its current routes, permissions, conversation behavior, and operator branding.
+The implementation is `@project-ax/ui` (`packages/ui`): token values live in `src/foundation/tokens.ts`, generated into `theme.css` as `--ax-*` custom properties; parts compile to `ui.css`. channel-web keeps only the chat-visuals aliases in its `index.css`. Frontmatter records the effective values, including the accessibility adaptations below. All surfaces compose `@project-ax/ui` components; channel-web has no shadcn primitives left (S8-1 deleted `src/components/ui/`). The design reference supplies visual treatment; AX retains its current routes, permissions, conversation behavior, and operator branding.
 
 Key characteristics:
 
@@ -86,21 +86,21 @@ These are the reference values, mapped to AX's semantic roles:
 
 | Role / CSS token | Figma light | Figma dark |
 |---|---|---|
-| Outer canvas / `--canvas` | `#EEF0F3` | `#111217` |
-| Floating panel / `--background`, `--panel` | `#FAFBFD` | `#191B22` |
-| Raised surface / `--card`, `--popover` | `#FFFFFF` | `#252832` |
-| Main text / `--foreground` | `#3D4448` | `#E5E7EB` |
-| Secondary text / `--muted-foreground` | `#657076` | `#A1A8B5` |
-| Violet emphasis / `--primary` | `#5953D8` | `#ADA5FF` |
-| Selected wash / `--primary-soft` | `#F0EFFF` | `#292640` |
-| Primary action / `--action` | `#171B1D` | `#EEEFF3` |
-| Action text / `--action-foreground` | `#FFFFFF` | `#171B1D` |
-| Wordmark / `--brand` | `#272179` | `#DFDAFF` |
-| Composer edge / `--input` | `#DFDCFF` | `#45405E` |
+| Outer canvas / `--ax-bg-canvas` | `#EEF0F3` | `#111217` |
+| Floating panel / `--ax-bg-surface` | `#FAFBFD` | `#191B22` |
+| Raised surface / `--ax-bg-surface-raised`, `--ax-bg-overlay` | `#FFFFFF` | `#252832` |
+| Main text / `--ax-fg-default` | `#3D4448` | `#E5E7EB` |
+| Secondary text / `--ax-fg-muted` | `#657076` | `#A1A8B5` |
+| Violet emphasis / `--ax-accent` | `#5953D8` | `#ADA5FF` |
+| Selected wash / `--ax-accent-soft` | `#F0EFFF` | `#292640` |
+| Primary action / `--ax-action` | `#171B1D` | `#EEEFF3` |
+| Action text / `--ax-fg-inverse` | `#FFFFFF` | `#171B1D` |
+| Wordmark / `--ax-brand` | `#272179` | `#DFDAFF` |
+| Composer edge / `--ax-line-input` | `#DFDCFF` | `#45405E` |
 
 The implementation darkens light secondary text to `hsl(201.18 8% 41%)` so small text clears 4.5:1 on muted and canvas surfaces. Error and warning colors are AX extensions because the reference does not specify operational states. Error red is `hsl(0 60% 49%)` in light and `hsl(4 86% 66%)` in dark; both normal and hover treatments are covered by the contrast tests.
 
-Primary-action buttons use `--action`, not the selection color. Hover, border, rule, and popover tokens are implementation extensions in `index.css`. Automatic theme and explicit light/dark overrides share the same values.
+Primary-action buttons use `--ax-action`, not the selection color. Hover, border, rule, and popover tokens are implementation extensions in `src/foundation/tokens.ts`. Automatic theme and explicit light/dark overrides share the same values.
 
 ## Typography
 
@@ -126,19 +126,18 @@ On tablets below 1024px, agent details use the existing sheet while the navigati
 
 ## Elevation & Depth
 
-Depth combines tonal layering and diffuse shadows. Panels float slightly above the canvas; small action controls have a raised upper edge and short lower shadow. Shadows are semantic tokens, with separate light/dark values.
+Depth combines tonal layering and diffuse shadows. Panels float slightly above the canvas. Shadows are the `elevation` tokens in `tokens.ts`, with separate light and dark values: `flat` (none), `raised` and `overlay`. Cards and panels take `raised`; popovers, menus and dialogs take `overlay`. Buttons draw no shadow: a secondary button is a raised surface with a border, and a primary one is the solid action fill.
 
-- Panel: light `0 7px 18px hsl(222 18% 72% / 0.08)`; dark `0 7px 18px hsl(0 0% 0% / 0.22)`.
-- Raised key: light `0 -1px 2px hsl(0 0% 100% / 0.85), 0 3px 7px hsl(220 18% 59% / 0.14)`; dark `0 -1px 1px hsl(0 0% 100% / 0.06), 0 3px 8px hsl(0 0% 0% / 0.42)`.
-- Primary action and popover shadows extend this vocabulary through `--shadow-action` and `--shadow-popover`.
+- `raised`: light `0 7px 18px hsl(222 18% 72% / 0.08)`; dark `0 7px 18px hsl(0 0% 0% / 0.22)`.
+- `overlay`: light `0 12px 40px -8px hsl(220 18% 40% / 0.18), 0 2px 6px hsl(220 18% 40% / 0.04)`; dark `0 12px 40px -8px hsl(0 0% 0% / 0.5), 0 2px 6px hsl(0 0% 0% / 0.22)`.
 
 ## Shapes
 
-Use 9px control corners and 16px panel/composer corners. The standard Tailwind `rounded-sm` and `rounded-lg` remain derived variants for existing compact and large controls. Borders use semantic `border-border` or `border-input`; the main floating panels rely on tone and shadow.
+Use 9px control corners and 16px panel/composer corners. Corners are the `radius` tokens: `sm` 7px, `md` 9px, `lg` 16px. Borders are the `line` tokens; the main floating panels rely on tone and shadow.
 
 ## Components
 
-**Buttons.** Every button is the package `Button` (or `IconButton`, which takes a required `label`, for an icon-only control). `intent="primary"` uses monochrome action tokens; `secondary` (the default) is subtly raised; `quiet` has no fill until hover. Sizes are `sm` and `md`. `busy` shows the spinner inside the button and ignores presses; the package `Spinner` is never used on its own. A button that goes somewhere is the link form, `href` with `onNavigate` (in-app routes pass the route's link props), so it stays a real `<a href>` and Cmd- or middle-click opens a new tab; `download` saves a file. A link to another site inside a sentence is `ExternalLink` (a new tab; only an absolute http(s) URL becomes a link). A button that starts a removal takes `tone="danger"`: red words on a quiet or secondary button. The removal itself still asks through `ConfirmAction`, whose confirm is the only solid red button. A compact row of pressable items (side-panel toggles, tool verdicts, days of the week) is `ToggleGroup`, single or multiple; a rule between blocks is `Divider` (an `<hr>`, or `role="separator"` when vertical, so screen readers announce it; there is no decorative-only form yet). Preserve visible focus rings and disabled behavior.
+**Buttons.** Every button is the package `Button` (or `IconButton`, which takes a required `label`, for an icon-only control). `intent="primary"` uses monochrome action tokens; `secondary` (the default) is subtly raised; `quiet` has no fill until hover. Sizes are `sm` and `md`. `busy` shows the spinner inside the button and ignores presses; the package `Spinner` is never used on its own. A button that goes somewhere is the link form, `href` with `onNavigate` (in-app routes pass the route's link props), so it stays a real `<a href>` and Cmd- or middle-click opens a new tab; `download` saves a file. A link to another site inside a sentence is `ExternalLink` (a new tab; only an absolute http(s) URL becomes a link). A button that starts a removal takes `tone="danger"`: red words on a quiet or secondary button. The removal itself still asks through `ConfirmAction`, whose confirm is the only solid red button. A compact row of pressable items (side-panel toggles, tool verdicts, days of the week) is `ToggleGroup`, single or multiple; a rule between blocks is `Divider` (an `<hr>`, or `role="separator"` when vertical, so screen readers announce it; there is no decorative-only form yet). Preserve visible focus rings and disabled behavior. An icon inside words is `Icon` (12px, decorative unless labelled; a tone for meaning).
 
 **Cards and fields.** `Card` uses the raised surface with panel corners and shadow. Fields come from `@project-ax/ui` (`TextField`, `TextArea`, `Select`, `Combobox`, `Checkbox`, `Switch`, `RadioGroup`, `Fieldset`, `Form`, `FormActions`); each takes a required `label`. Settings pages save through `SaveBar`: it appears only while something is unsaved, sticks to the bottom of what it saves (the page keeps a focused control clear of it), and offers Discard and Save. A save that lands says so in a toast, never a "Saved." line.
 
