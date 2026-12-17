@@ -279,7 +279,7 @@ export const CoverageGrid = defineComposite({
 | `DetailPage` | Task, Connector details, Agent settings, Task check-in |
 | `SettingsPage` | Models, Branding, Storage, Usage, Slack, Helper model (sections of forms/values) |
 | `FocusPage` | Login, setup wizard (`step`), onboarding, Apps approve, Boot, error pages (today five framings: 360/448/460px, canvas vs background, brand vs none) |
-| `WorkspacePage` | Agent conversation + rail, Today |
+| `WorkspacePage` | Agent conversation with its details aside (a pinned edge; a sheet below lg), Today |
 
 Plus `BasePage` (shell + title + one primary action) for pages no archetype fits, filled with `Section`s and
 `CustomSection`s. Catalog/browse (Skills store, Connector directory) is a second-pass candidate: build
@@ -301,7 +301,7 @@ it as `ListPage` first and promote only if it doesn't fit.
 | New `CustomSection`s and composites | lint report posted on the PR (name, purpose, reason) | no (human review) |
 
 **Agent hooks** (`.claude/settings.json`): PreToolUse blocks writes to `packages/ui/**` unless the worktree has a `.ax-ds-task` marker file;
-PostToolUse runs the UI eslint rules on an edited `*.tsx`; Stop runs `tsc --noEmit` + lint on touched packages.
+PostToolUse runs the UI eslint rules on an edited `*.tsx`. (A Stop hook running `tsc` and lint was planned and dropped in S1: yolo-ship runs the gate before every PR, and a Stop hook would run in every session in this repo.)
 Board cards that are design-system work carry a `(ds)` tag in the title, and `yolo-ship` creates the `.ax-ds-task`
 marker in the worktree for them. Workstreams 1 and 2 are mostly `(ds)` work.
 
@@ -309,7 +309,7 @@ marker in the worktree for them. Workstreams 1 and 2 are mostly `(ds)` work.
 
 **Repo docs that change:** CLAUDE.md invariant #6 points at `@project-ax/ui` instead of channel-web's shadcn
 install, and gains the one-line "UI work uses the `ax-ui` skill". The `shadcn` project skill re-targets
-`packages/ui` (`-c packages/ui`) and is scoped to design-system tasks. DESIGN.md moves to `packages/ui`.
+`packages/ui` (`-c packages/ui`) and is scoped to design-system tasks. DESIGN.md moves to `packages/ui`. *(Done in S8-6: `components.json` was deleted rather than moved, since `shadcn view`/`docs`/`search` work with `-c packages/ui` and no components.json, and `add` has no place in a package built with tsc and relative imports.)*
 
 ### 5.6 The `ax-ui` skill
 
@@ -317,7 +317,7 @@ Per the source spec's "Feature-agent skill", renamed: `packages/ui/skill/ax-ui/`
 `references/archetypes.md`, `patterns.md`, `tokens.md`; `scripts/render.ts`, `scripts/check.sh`), symlinked into
 `.claude/skills/ax-ui/`. `scripts/build-skill.ts` generates the references from types and stories; CI fails on
 drift. SKILL.md states it overrides general design skills (including `impeccable` and `frontend-design`) for app
-UI work. The `ux-design` advisory skill stays and should reference the §6.3 rules.
+UI work. The `ux-design` advisory skill stays and should reference the §6.3 rules. *(S8-6: `build-skill.ts` lives in `packages/ui/scripts/`; the drift check is the package's "committed references are current" test. `scripts/render.ts` and `scripts/check.sh` were not built: Storybook, the PostToolUse lint hook and the gate do their jobs.)*
 
 ## 6. Workstream 2 — channel-web consolidation
 
@@ -449,7 +449,7 @@ auto-ship; the component lands with whichever surface PR gets there first, and t
 - After steps 5, 6 and 7: a `(walk)` card that drives the migrated surfaces on kind with Playwright
   (`k8s-acceptance-loop`), light + dark, 1440 + 390, including approval, streaming, error and focus-restore flows
   (DESIGN.md's "preserve behavior" list).
-- Final: re-run the §6.1 counts and the baseline axe/screenshot set; record results next to the baseline.
+- Final: re-run the §6.1 counts and the baseline axe/screenshot set; record results next to the baseline. S8-6 recorded the counts and the story results in `packages/ui/eval/results/2026-12-final/`; the live-surface set is the S8-walk's.
 
 ## 7. Workstream 3 — `@canopy/ui` and canopy-apps *(designed, not built now)*
 
