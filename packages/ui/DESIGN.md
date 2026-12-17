@@ -71,7 +71,7 @@ components:
 
 The visual reference is [AX — A different kind of workspace](https://www.figma.com/design/yDka46zOpwgipUxTBWiXuo/?node-id=24-20), page `24:20`: light frame `24:36`, dark frame `31:9`, and the accompanying material notes. Extracted on October 8, 2026. The study uses quiet floating panels, a cool neutral canvas, restrained violet emphasis, and subtly raised controls.
 
-The implementation is `@project-ax/ui` (`packages/ui`): token values live in `src/foundation/tokens.ts`, generated into `theme.css` as `--ax-*` custom properties; parts compile to `ui.css`. channel-web keeps only the chat-visuals aliases in its `index.css`. Frontmatter records the effective values, including the accessibility adaptations below. All surfaces compose `@project-ax/ui` components; channel-web has no shadcn primitives left (S8-1 deleted `src/components/ui/`). The design reference supplies visual treatment; AX retains its current routes, permissions, conversation behavior, and operator branding.
+The implementation is `@project-ax/ui` (`packages/ui`): token values live in `src/foundation/tokens.ts`, generated into `theme.css` as `--ax-*` custom properties; parts compile to `ui.css`. channel-web's `index.css` keeps only the chat-visuals token contract (the `var(--ax-*)` aliases, `--radius` and the chart colours `--chart-1` … `--chart-5`), the Inter `@font-face` rules, `@tailwind base` (Preflight), and the page-level rules (`body`, `::selection`, the caret colour and the scrollbar). Frontmatter records the effective values, including the accessibility adaptations below. All surfaces compose `@project-ax/ui` components; channel-web has no shadcn primitives left (S8-1 deleted `src/components/ui/`). The design reference supplies visual treatment; AX retains its current routes, permissions, conversation behavior, and operator branding.
 
 Key characteristics:
 
@@ -104,7 +104,7 @@ Primary-action buttons use `--ax-action`, not the selection color. Hover, border
 
 ## Typography
 
-Inter is the display, navigation, and body family, self-hosted in regular, medium, and semibold weights under `public/fonts`. The font license is included. IBM Plex Mono remains the existing code/technical-data font.
+Inter is the display, navigation, and body family, self-hosted in regular, medium, and semibold weights under `packages/channel-web/public/fonts`. The font license is included. IBM Plex Mono remains the existing code/technical-data font.
 
 - Welcome title: 30px / 41px, semibold.
 - Workspace wordmark: 29px, semibold; compact settings and authentication marks retain their existing size variants.

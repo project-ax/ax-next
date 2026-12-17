@@ -765,6 +765,9 @@ After Tasks 4–12 and 16. Counts and story results only; nothing from a live su
 - **B12** copy: one Slack token-steps constant shared by SlackBotRequests and AgentSlackBot (S8-5).
 - **B13** `(ds)` package: `ListRow` titles that isolate untrusted text in `<bdi>`, so the Apps approve tool list can move onto `List` (S5b-3).
 - **B14** skills: `chat-qa-sweep`'s error surfaces and DOM signals predate the UI migration (five named files are gone, its class selectors no longer exist); re-derive them against the running app (S8-6).
+- **B15** `(ds)` docs: 25 package exports have no doc comment, so the `ax-ui` references print "No doc comment" for them; write one for each (S8-6).
+- **B16** cleanup: 18 page sites still size lucide icons by hand (mostly `TaskPage.tsx`); move them to `Icon` (S8-6).
+- **B17** tests: test coupling rose 84 → 111 files using `querySelector`/`toHaveClass`; move those tests to role and label queries (S8-6).
 
 Not a card: a package `Brand` (one caller family; wait until a second appears). Conditional: an inherit-size emphasis (`Text inline emphasis`) only if `strong` should be banned after all (call 4).
 
