@@ -54,7 +54,7 @@ interface Route {
   /** Visible text that proves the state is ready. */
   expect: string | RegExp;
   /** A heading of the page itself (not the sidebar), checked by role. Stricter than `expect`. */
-  heading?: string | RegExp;
+  heading?: string | RegExp | undefined;
   signedIn: boolean;
 }
 
@@ -146,7 +146,7 @@ function kindRoutes(): Route[] {
   ];
   for (const s of AGENT_SETTINGS) {
     r.push({
-      name: `agent-settings-${s}`, signedIn: true, expect: /./, heading: 'Default Agent settings',
+      name: `agent-settings-${s}`, signedIn: true, expect: /./, heading: / settings$/, // "<agent name> settings": any first agent
       go: async (p, c) => {
         const a = await firstAgent(c);
         await nav(p, `/workspace/agents/${encodeURIComponent(a.agentId)}/settings/${s}`);
