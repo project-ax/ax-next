@@ -37,7 +37,7 @@ Every screen in ax-next is built from `@project-ax/ui` (`packages/ui`). The pack
 
 ## What lint rejects in a page, and what to use
 - `className`, `style`, arbitrary Tailwind values: a page doesn't style.
-- Raw elements (`div`, `section`, `span`, `p`, headings, lists, tables, form controls, `img`, `iframe`, `pre`, `a`, `button`, `svg`, …): the lint message names the part. Phrasing tags that carry meaning rather than layout (`strong`, `em`, `s`, `q`, `bdi`, `br`) are allowed; they can't take a class.
+- Every raw HTML element (`div`, `section`, `span`, `p`, headings, lists, tables, form controls, `img`, `iframe`, `pre`, `a`, `button`, `svg`, and also `style`, `link`, `object`, `embed`, `video`, `b`, `small`, `blockquote`, …): the lint message names the part, or sends you here. The only exceptions are phrasing tags that carry meaning rather than layout (`strong`, `em`, `s`, `q`, `bdi`, `br`); they can't take a class.
 - Imports of `@radix-ui/*`, package internals or shadcn modules.
 The PostToolUse hook lints each channel-web `.tsx` you edit; `pnpm lint` runs everything.
 

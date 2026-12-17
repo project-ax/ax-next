@@ -276,6 +276,21 @@ describe('ui lint wiring', () => {
     expect(ok.filter((r) => r?.startsWith('ax-ui/'))).toEqual([]);
   });
 
+  // S8-6 final review F1: with no options the rule is default-deny, so a tag outside its table
+  // (an unsandboxed <object>, a page-wide <style>) errors too, with the generic message.
+  it('S8-6: a page can\'t use a raw <object> or <style>', async () => {
+    const messages = await lint(
+      'export const X = () => <><object data="x" /><style>{"p{}"}</style></>;',
+      'packages/channel-web/src/components/NewThing.tsx',
+    );
+    for (const tag of ['object', 'style']) {
+      const hit = messages.find((m) => m.ruleId === 'ax-ui/no-raw-elements' && m.message.startsWith(`<${tag}> is not a page element`));
+      expect(hit, tag).toBeDefined();
+      expect(hit.severity).toBe(2);
+      expect(hit.message).toContain('ax-ui skill');
+    }
+  });
+
   it('cross-plugin import still errors in channel-web', async () => {
     const messages = await lint(
       "import x from '@ax/agents/src/x';\nexport const y = x;\n",

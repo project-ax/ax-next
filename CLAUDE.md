@@ -153,7 +153,7 @@ reading more memory before editing.
 
 6. **One UI design language: `@project-ax/ui`.** Every user-facing surface (chat, admin, settings, onboarding wizard, error pages) is built from `@project-ax/ui` (`packages/ui`; its public API is `packages/ui/src/index.ts`) and its tokens. That's the source of truth. **UI work uses the `ax-ui` skill**: it lists the page types and parts, the layout rules, and what to do when nothing fits.
 
-   A page composes package parts and never styles anything. `pnpm lint` rejects `className`, the `style` prop, arbitrary Tailwind values, raw layout, text, form, media and link elements (each message names the part to use), and imports of `@radix-ui/*`, package internals or shadcn modules.
+   A page composes package parts and never styles anything. `pnpm lint` rejects `className`, the `style` prop, arbitrary Tailwind values, every raw HTML element except the phrasing tags `strong`, `em`, `s`, `q`, `bdi` and `br` (the message names the part to use, or points to the `ax-ui` skill), and imports of `@radix-ui/*`, package internals or shadcn modules.
 
    Colour comes from tokens only. Pages carry no classes at all. Composites style only through the restricted `ax-` preset's token classes (`ax-bg-surface`, `ax-text-fg-muted`, `ax-border-line-border`, …). No raw colour values (`#000`, `rgb()`, a default Tailwind palette like `bg-blue-500`), in a class or in a string.
 

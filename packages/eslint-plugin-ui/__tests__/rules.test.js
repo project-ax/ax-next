@@ -93,10 +93,32 @@ tester.run('no-raw-elements', plugin.rules['no-raw-elements'], {
     { code: 'const a = <q>x</q>;' },
     { code: 'const a = <bdi>x</bdi>;' },
     { code: 'const a = <br />;' },
-    { code: 'const a = <video src="x" />;' },
+    { code: 'const a = <Text>a <strong>b</strong> <em>c</em> <s>d</s> <q>e</q> <bdi>f</bdi><br /></Text>;' },
     { code: 'const a = <Foo.div />;' },
+    { code: 'const a = <Foo />;' },
   ],
   invalid: [
+    // F1 (S8-6 final review): default-deny. A tag outside the table gets the generic message;
+    // object/embed are unsandboxed embeds (why iframe is banned), style/link/base restyle or
+    // re-point the page, b/small/blockquote are styling a part should own.
+    ...['video', 'object', 'embed', 'style', 'link', 'base', 'area', 'b', 'small', 'blockquote', 'audio', 'canvas', 'my-widget'].map(
+      (tag) => ({
+        code: `const a = <${tag} />;`,
+        errors: [
+          {
+            message: `<${tag}> is not a page element: use a @project-ax/ui part (see the ax-ui skill), or a composite in src/composites/.`,
+          },
+        ],
+      }),
+    ),
+    {
+      code: 'const a = <object data="x"><embed src="x" /></object>;',
+      languageOptions: tsLanguageOptions,
+      filename: 'a.tsx',
+      errors: [{ messageId: 'notPageElement' }, { messageId: 'notPageElement' }],
+    },
+    // A tag in the table keeps its own message, not the generic one.
+    { code: 'const a = <span />;', errors: [{ messageId: 'noRawElement' }] },
     { code: 'const a = <div />;', errors: [{ message: /Stack/ }] },
     // S8-6: the table's last tags, each naming the package part that replaces it.
     { code: 'const a = <a href="x" />;', errors: [{ message: /Raw <a> .*Use ExternalLink, or Button \/ IconButton with `href`, or NavItem from/ }] },
@@ -161,6 +183,9 @@ tester.run('no-raw-elements (elements option)', plugin.rules['no-raw-elements'],
     { code: 'const a = <section />;', options: NARROW },
     { code: 'const a = <h1>t</h1>;', options: NARROW },
     { code: 'const a = <table />;', options: NARROW, languageOptions: tsLanguageOptions, filename: 'a.tsx' },
+    // `elements` checks only the listed tags: the default-deny applies only with no options.
+    { code: 'const a = <video />;', options: NARROW },
+    { code: 'const a = <style />;', options: NARROW },
   ],
   invalid: [
     { code: 'const a = <div />;', options: NARROW, errors: [{ message: /Stack/ }] },

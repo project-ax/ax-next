@@ -302,9 +302,10 @@ export default tseslint.config(
   },
   {
     // Project AX UI rules: channel-web pages compose @project-ax/ui and never style anything. Every rule is on at full
-    // scope since S8-6: className on any element, every raw element the rule knows (its message names the part to use),
-    // style, arbitrary values, Radix / package-internal / shadcn imports, and the composites escape hatch
-    // (custom-section, composites-only-preset, define-composite). eslint-suppressions.json is empty and CI's
+    // scope since S8-6: className on any element, every raw element except the phrasing tags strong/em/s/q/bdi/br
+    // (default-deny; the message names the part to use, or points to the ax-ui skill), style, arbitrary values,
+    // Radix / package-internal / shadcn imports, and the composites escape hatch (custom-section,
+    // composites-only-preset, define-composite). eslint-suppressions.json is empty and CI's
     // scripts/ui-suppressions-ratchet.mjs keeps it that way. Tests are exempt. The import ban lives in the plugin (not
     // core no-restricted-imports) so it can't replace the invariant-2 entry above. History: the roadmap
     // (docs/superpowers/plans/2026-11-24-project-ax-ui-roadmap.md) and rulings R12/R15 (2026-11-24).
