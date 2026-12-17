@@ -584,4 +584,15 @@ describe('composites.css', () => {
     expect(compositesConfig.corePlugins.preflight).toBe(true);
     expect(existsSync(join(root, 'tailwind.composites.config.ts'))).toBe(false);
   });
+
+  // composites.css emits utilities only. TurnAnchor's `highlight:ax-ring-1` reads the `--tw-ring-*` defaults that the
+  // app's `@tailwind base` layer emits, so deleting that line would silently kill the highlight ring.
+  it('index.css keeps @tailwind base (Preflight and the --tw-* defaults the ring utilities read)', () => {
+    const css = postcss.parse(readFileSync(join(root, 'src/index.css'), 'utf8'));
+    const base: string[] = [];
+    css.walkAtRules('tailwind', (rule) => {
+      base.push(rule.params.trim());
+    });
+    expect(base).toEqual(['base']);
+  });
 });
