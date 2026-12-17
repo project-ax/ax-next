@@ -53,8 +53,15 @@ function code(s: string): string {
   return longest === 0 ? `${fence}${s}${fence}` : `${fence} ${s} ${fence}`;
 }
 
-// One table cell: one line, and a `|` that doesn't end the cell.
-const cell = (s: string): string => s.replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|').trim();
+// One table cell: one line, and a `|` that doesn't end the cell. Backslashes are
+// escaped first, so a `\|` already in the text can't become `\\|` (a literal
+// backslash, then a cell break).
+export const cell = (s: string): string =>
+  s
+    .replace(/\s*\n\s*/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/\|/g, '\\|')
+    .trim();
 
 function table(head: string[], rows: string[][]): string {
   return [

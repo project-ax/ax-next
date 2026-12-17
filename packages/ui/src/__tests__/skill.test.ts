@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { renderSkillReferences } from '../../scripts/build-skill.js';
+import { cell, renderSkillReferences } from '../../scripts/build-skill.js';
 import * as ui from '../index.js';
 
 const skill = fileURLToPath(new URL('../../skill/ax-ui/', import.meta.url));
@@ -43,5 +43,21 @@ describe('the ax-ui skill', { timeout: 60_000 }, () => {
     const override = text.split('\n\n').find((p) => p.includes('overrides general design skills') && !p.startsWith('---'));
     expect(override).toBeDefined();
     for (const name of ['impeccable', 'frontend-design', 'shadcn']) expect(override).toContain(`\`${name}\``);
+  });
+});
+
+describe('build-skill table cells', () => {
+  it('escapes a pipe so it does not end the cell', () => {
+    expect(cell('"a" | "b"')).toBe('"a" \\| "b"');
+  });
+
+  it('escapes a backslash first, so an escaped pipe in the text stays one cell', () => {
+    // Without this, `a \| b` would become `a \\| b`: a literal backslash, then a cell break.
+    expect(cell('a \\| b')).toBe('a \\\\\\| b');
+    expect(cell('C:\\dir')).toBe('C:\\\\dir');
+  });
+
+  it('folds a multi-line doc comment onto one line', () => {
+    expect(cell('one\n   two\n')).toBe('one two');
   });
 });
