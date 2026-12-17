@@ -135,7 +135,8 @@ Axe serious + critical nodes per route (light theme, 1440 wide), baseline 2026-1
 Four routes fell to 0 (Agents, Models, Branding, Usage: 12 nodes in all, the baseline's 5-node counts on Models and
 Usage and one node each on Agents and Branding). The 13 routes still at 1 are one `label-content-name-mismatch` node
 per page, on the shell routes (Today, Tasks, the agent pages and the agent settings tabs); the standalone Settings
-and Admin pages have none. Models' 0 holds with its list loaded, not only on the skeleton.
+and Admin pages have none. That node is the sidebar's agent switcher: its accessible name leaves out text it shows. It was in the baseline
+too, and is carded as TASK-1360. Models' 0 holds with its list loaded, not only on the skeleton.
 
 Changes to how the routes are reached (the states themselves are the same ones the baseline meant):
 - Every Settings and Admin route also waits for its own pane heading (the tab label alone matches the sidebar).
