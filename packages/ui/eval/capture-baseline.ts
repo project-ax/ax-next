@@ -53,6 +53,8 @@ interface Route {
   go: (page: Page, ctx: BrowserContext) => Promise<unknown>;
   /** Visible text that proves the state is ready. */
   expect: string | RegExp;
+  /** A heading of the page itself (not the sidebar), checked by role. Stricter than `expect`. */
+  heading?: string | RegExp;
   signedIn: boolean;
 }
 
@@ -87,6 +89,14 @@ const settingsTab = (label: string, admin: boolean): Route['go'] => async (page)
     if (!(await nav_.getByRole('button', { name: label, exact: true }).isVisible())) await trigger.click();
   }
   await nav_.getByRole('button', { name: label, exact: true }).click();
+};
+
+/** The heading each Settings tab renders in its own pane (the tab label alone also matches the sidebar). */
+const TAB_HEADING: Record<string, string | RegExp> = {
+  Skills: 'Skills', Sites: 'Sites', Agents: 'Agents', Routines: 'Routines', Storage: 'Storage',
+  Connectors: 'Connectors', 'AI model keys': 'AI model keys', Models: 'Available models',
+  'Helper model': 'Helper model', 'Sign-in methods': 'Sign-in methods', Teams: 'Teams', Slack: 'Slack',
+  Branding: 'Branding', Usage: 'Usage and limits',
 };
 
 const SETTINGS_USER_TABS = ['Skills', 'Sites', 'Agents', 'Routines', 'Storage'];
@@ -125,7 +135,7 @@ function kindRoutes(): Route[] {
     },
     { name: 'tasks', signedIn: true, expect: 'Tasks', go: (p) => nav(p, '/workspace/tasks') },
     {
-      name: 'task', signedIn: true, expect: /./,
+      name: 'task', signedIn: true, expect: /./, heading: /./,
       go: async (p, c) => {
         const { tasks } = await getJson<{ tasks: { agentId: string; routineId: string }[] }>(c, '/api/workspace/tasks');
         const t = tasks[0];
@@ -136,15 +146,15 @@ function kindRoutes(): Route[] {
   ];
   for (const s of AGENT_SETTINGS) {
     r.push({
-      name: `agent-settings-${s}`, signedIn: true, expect: /./,
+      name: `agent-settings-${s}`, signedIn: true, expect: /./, heading: 'Default Agent settings',
       go: async (p, c) => {
         const a = await firstAgent(c);
         await nav(p, `/workspace/agents/${encodeURIComponent(a.agentId)}/settings/${s}`);
       },
     });
   }
-  for (const t of SETTINGS_USER_TABS) r.push({ name: `settings-${slug(t)}`, signedIn: true, expect: t, go: settingsTab(t, false) });
-  for (const t of SETTINGS_ADMIN_TABS) r.push({ name: `admin-${slug(t)}`, signedIn: true, expect: t, go: settingsTab(t, true) });
+  for (const t of SETTINGS_USER_TABS) r.push({ name: `settings-${slug(t)}`, signedIn: true, expect: t, heading: TAB_HEADING[t], go: settingsTab(t, false) });
+  for (const t of SETTINGS_ADMIN_TABS) r.push({ name: `admin-${slug(t)}`, signedIn: true, expect: t, heading: TAB_HEADING[t], go: settingsTab(t, true) });
   return r;
 }
 
@@ -203,9 +213,15 @@ for (const route of ROUTES) {
       const ctx = await browser.newContext({ viewport: { width: vp.w, height: vp.h } });
       try {
         if (kind && route.signedIn) await addSession(ctx);
+        // The app re-reads its persisted theme when the workspace shell mounts (hydrateTheme), which wipes a
+        // data-theme set from outside before then. Persist it the way the app does, so it survives the mount.
+        await ctx.addInitScript((t) => localStorage.setItem('ax-theme', t), theme);
         const page = await ctx.newPage();
         await route.go(page, ctx);
         await page.getByText(route.expect).first().waitFor({ timeout: 20_000 });
+        if (route.heading) await page.getByRole('heading', { name: route.heading, exact: typeof route.heading === 'string' }).first().waitFor({ timeout: 20_000 });
+        // AsyncState renders its loading skeleton as role=status aria-busy=true: shoot only after every one is gone.
+        await page.locator('[role="status"][aria-busy="true"]').first().waitFor({ state: 'detached', timeout: 20_000 });
         await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
         await page.waitForTimeout(SETTLE_MS);
         await page.screenshot({ path: `${outDir}/${route.name}-${vp.w}-${theme}.png`, fullPage: true });
