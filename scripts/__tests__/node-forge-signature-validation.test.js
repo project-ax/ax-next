@@ -4,8 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 // Keep the CVE-2026-85393 regression after replacing our local backport with
-// node-forge 1.4.1 (now 1.4.3, which also fixes GHSA-w4xr-hqv8-ch44,
-// GHSA-6cv4-p8m7-4r25 and GHSA-j8rw-jp99-435v). Test both consumers,
+// node-forge 1.4.1 (now 1.4.4: 1.4.3 also fixed GHSA-w4xr-hqv8-ch44,
+// GHSA-6cv4-p8m7-4r25 and GHSA-j8rw-jp99-435v, and 1.4.4 fixes
+// GHSA-w73w-hhm4-q25p, multi-prime keys read as two-prime). Test both consumers,
 // including the preset's test tools, in the unconditional scripts suite so a
 // dependency regression fails CI.
 for (const consumer of ['packages/credential-proxy', 'presets/k8s']) {
@@ -47,6 +48,23 @@ for (const consumer of ['packages/credential-proxy', 'presets/k8s']) {
       expect(() => keys.publicKey.verify(digest, signature({ parameters, extraChildren: 1 })))
         .toThrow('DigestInfo');
     });
+
+    // GHSA-w73w-hhm4-q25p: <= 1.4.3 read a multi-prime RSAPrivateKey (RFC 8017 A.1.2:
+    // version 1 plus otherPrimeInfos) as a two-prime key, so its signatures were wrong
+    // in a way that reveals factors of the modulus. 1.4.4 refuses such a key.
+    it('reads a two-prime RSAPrivateKey and refuses a multi-prime one', () => {
+      const { asn1, pki } = forge;
+      const twoPrime = pki.privateKeyToAsn1(keys.privateKey);
+      expect(pki.privateKeyFromAsn1(twoPrime).n.equals(keys.privateKey.n)).toBe(true);
+
+      const multiPrime = pki.privateKeyToAsn1(keys.privateKey);
+      const int = (hex) => asn1.create(asn1.Class.UNIVERSAL, asn1.Type.INTEGER, false, forge.util.hexToBytes(hex));
+      multiPrime.value[0] = int('01');
+      multiPrime.value.push(asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SEQUENCE, true, [
+        asn1.create(asn1.Class.UNIVERSAL, asn1.Type.SEQUENCE, true, [int('07'), int('03'), int('05')]),
+      ]));
+      expect(() => pki.privateKeyFromAsn1(multiPrime)).toThrow('Only two-prime RSAPrivateKey version 0 is supported.');
+    });
   });
 }
 
@@ -55,8 +73,8 @@ it('uses the pinned upstream node-forge fix without a local patch or audit excep
   const manifest = JSON.parse(readFileSync(`${root}/package.json`, 'utf8'));
   const proxy = JSON.parse(readFileSync(`${root}/packages/credential-proxy/package.json`, 'utf8'));
   const preset = JSON.parse(readFileSync(`${root}/presets/k8s/package.json`, 'utf8'));
-  expect(proxy.dependencies['node-forge']).toBe('1.4.3');
-  expect(preset.devDependencies['node-forge']).toBe('1.4.3');
+  expect(proxy.dependencies['node-forge']).toBe('1.4.4');
+  expect(preset.devDependencies['node-forge']).toBe('1.4.4');
   expect(manifest.pnpm.patchedDependencies).not.toHaveProperty('node-forge@1.4.0');
   // The braces exception (GHSA-vfj7-8cjw-p6xm, TASK-750) has its own guard in
   // braces-dev-only-audit-exception.test.js. The zod one (GHSA-mrhx-c7xc-m3w5) is

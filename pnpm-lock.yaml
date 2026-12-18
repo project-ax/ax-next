@@ -833,7 +833,7 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
       vite:
-        specifier: '>=6.4.6 <7.0.0'
+        specifier: ^6.4.6
         version: 6.4.6(@types/node@25.6.0)(jiti@1.21.7)(lightningcss@1.33.0)(tsx@4.21.0)(yaml@2.8.3)
       vitest:
         specifier: 5.0.3
@@ -1173,8 +1173,8 @@ importers:
         specifier: workspace:*
         version: link:../core
       node-forge:
-        specifier: 1.4.3
-        version: 1.4.3
+        specifier: 1.4.4
+        version: 1.4.4
     devDependencies:
       '@ax/credential-proxy-bridge':
         specifier: workspace:*
@@ -2748,7 +2748,7 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
       vite:
-        specifier: '>=6.4.6 <7.0.0'
+        specifier: 6.4.6
         version: 6.4.6(@types/node@25.6.0)(jiti@1.21.7)(lightningcss@1.33.0)(tsx@4.21.0)(yaml@2.8.3)
       vitest:
         specifier: 5.0.3
@@ -3162,8 +3162,8 @@ importers:
         specifier: 0.28.17
         version: 0.28.17
       node-forge:
-        specifier: 1.4.3
-        version: 1.4.3
+        specifier: 1.4.4
+        version: 1.4.4
       pg:
         specifier: 8.20.0
         version: 8.20.0
@@ -7264,8 +7264,8 @@ packages:
       encoding:
         optional: true
 
-  node-forge@1.4.3:
-    resolution: {integrity: sha512-P6wzfh6t70avmV8FrVEAd/36sOPJQ+hkaJVX1Laap9J/77m7M0eyozDvc8SwnDf4P7MP94gwbAAo0rg3YVXT+g==}
+  node-forge@1.4.4:
+    resolution: {integrity: sha512-T6VRRpF3+czIGcXW/LOeoD7Ej28d8CF1UMEAbJyJRUtYMvyXAgxUPW2kbUibumvV9LiUQAznJOFyeYclzSJMMg==}
     engines: {node: '>= 6.13.0'}
 
   node-releases@2.0.54:
@@ -12689,7 +12689,7 @@ snapshots:
     dependencies:
       whatwg-url: 5.0.0
 
-  node-forge@1.4.3: {}
+  node-forge@1.4.4: {}
 
   node-releases@2.0.54: {}
 
