@@ -745,7 +745,9 @@ describe('ConnectorDirectory', () => {
     it('reads each connector once, and again only when one changes', async () => {
       const { setConnectors } = renderDirectory([SUMMARY]);
       await searchBox();
-      expect(getConnector).toHaveBeenCalledTimes(1);
+      // The read runs in an effect after the box mounts, and findBy can resolve
+      // before React flushes it on a busy machine (CI flake, #1338): wait for it.
+      await waitFor(() => expect(getConnector).toHaveBeenCalledTimes(1));
       // An equal list in a new array (the tab re-rendering) reads nothing.
       setConnectors([{ ...SUMMARY }]);
       expect(getConnector).toHaveBeenCalledTimes(1);
