@@ -3025,8 +3025,12 @@ export function createOrchestrator(
   // turn re-resolves the same set (the row's attachments / exclusions plus the
   // skill-referenced ids it folded) and compares — one `connectors:list-
   // effective` read per warm turn, asked only when nothing cheaper already
-  // retires the session. A resolve fault yields fewer connectors, so it reads
-  // as "changed" and costs one extra re-spawn, never a stale connector.
+  // retires the session. A failed skill `connectors:resolve` yields fewer
+  // connectors, so it reads as "changed" and costs one extra re-spawn.
+  // TASK-1266 — a `connectors:list-effective` read that throws is "unknown",
+  // not "changed": the session keeps its connectors for that one turn,
+  // unverified, and is retired if the next routed read throws too (see
+  // `foldedConnectorsChanged`).
   // Only sessions this process spawned have an entry; one it did not spawn is
   // already retired as `host-session-lost` in keepalive mode. Same lifetime as
   // `augmentGenBySession`.
@@ -4643,6 +4647,9 @@ export function createOrchestrator(
               // Its proxy session is closed below (TASK-871: directly, not only
               // via terminate), so a deleted connector's key stops being
               // substituted no later than this turn.
+              //
+              // TASK-1266: and when its connectors couldn't be read at two
+              // routed turns in a row. One failed read alone keeps it.
               //
               // §6.4(5): and when it is idle and too near its lifetime ceiling
               // for this turn's limit (see lifetimeShort above).
