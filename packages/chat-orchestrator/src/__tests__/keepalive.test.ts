@@ -607,7 +607,7 @@ describe('TASK-833: connector delete / edit mid-chat reaches the warm session', 
     // req-2's until this settles.
     holdRoutingRefresh?: Promise<void>;
   } = {}) {
-    const state = { effective: [linear()] as Effective[] };
+    const state = { effective: [linear()] as Effective[], readFails: false };
     const agentRow = { ...TEST_AGENT, connectorAttachments: ['linear'], connectorExclusions: [] as string[] };
     // TASK-1150 — `activeReqId` is the row's bound request. A test sets it to
     // stand for a continuation a channel bound at approve time; bind-session
@@ -642,9 +642,11 @@ describe('TASK-833: connector delete / edit mid-chat reaches the warm session', 
 
     const services: Record<string, ServiceHandler> = {
       'agents:resolve': async () => ({ agent: { ...agentRow } }),
-      'connectors:list-effective': async () => ({
-        connectors: state.effective.map((c) => structuredClone(c)),
-      }),
+      'connectors:list-effective': async () => {
+        // TASK-1266 — a connector-store hiccup while `state.readFails` is set.
+        if (state.readFails) throw new Error('connector store unavailable');
+        return { connectors: state.effective.map((c) => structuredClone(c)) };
+      },
       'session:queue-work': async (_c, input: unknown) => {
         const i = input as { sessionId: string; entry: { type: string } };
         queued.push({ sessionId: i.sessionId, type: i.entry.type });
@@ -936,6 +938,155 @@ describe('TASK-833: connector delete / edit mid-chat reaches the warm session', 
     expect(t.queued.filter((q) => q.sessionId === 's-1' && q.type === 'user-message')).toHaveLength(1);
     expect(t.proxyOpens.at(-1)!.credentialKeys.some((k) => k.includes('linear'))).toBe(false);
     for (const hk of t.handles) hk.forceExit();
+  });
+
+  // TASK-1266 — a `connectors:list-effective` read that THROWS at routing used
+  // to come back as [] and read as "every connector is gone", so one store
+  // hiccup retired the warm session (and cut a reply still running in it). A
+  // thrown read is now "unknown": the session keeps its spawn-time connectors
+  // for that one turn, and a second failed read in a row retires it as before.
+  describe('TASK-1266: a connector read that fails at routing is unknown, not changed', () => {
+    const readFailedLines = (t: Awaited<ReturnType<typeof setup>>) =>
+      t.logs.filter((l) => l.msg === 'connectors_routing_read_failed');
+    const messagesTo = (t: Awaited<ReturnType<typeof setup>>, sessionId: string) =>
+      t.queued.filter((q) => q.sessionId === sessionId && q.type === 'user-message').length;
+    const respawn = (t: Awaited<ReturnType<typeof setup>>) =>
+      t.logs.find((l) => l.msg === 'stale_session_respawn');
+
+    it('T1: a failed read at routing keeps the warm session and its grants', async () => {
+      const t = await setup();
+      await t.turn('s-1', 'req-1');
+      t.state.readFails = true;
+      expect(await t.turn('s-2', 'req-2')).toEqual({ kind: 'complete', messages: [] });
+      expect(t.logs.some((l) => l.msg === 'connectors_list_effective_failed')).toBe(true); // the read really threw
+      expect(t.opens).toBe(1);
+      expect(t.terminated).toEqual([]);
+      expect(t.proxyCloses).not.toContain('s-1');
+      expect(messagesTo(t, 's-1')).toBe(2);
+      expect(t.injectedAtQueue.at(-1)!.injected.some((k) => k.includes('linear'))).toBe(true);
+      expect(respawn(t)).toBeUndefined();
+      expect(readFailedLines(t)).toMatchObject([{ sessionId: 's-1', retired: false }]);
+      for (const hk of t.handles) hk.forceExit();
+    });
+
+    it('T2: a second failed read in a row retires it, and the fresh sandbox folds none (fails closed)', async () => {
+      const t = await setup();
+      await t.turn('s-1', 'req-1');
+      t.state.readFails = true;
+      await t.turn('s-2', 'req-2');
+      expect(t.opens).toBe(1);
+      expect(await t.turn('s-3', 'req-3')).toEqual({ kind: 'complete', messages: [] });
+      expect(t.opens).toBe(2);
+      expect(t.terminated).toEqual(['s-1']);
+      expect(t.proxyCloses).toContain('s-1');
+      expect(respawn(t)).toMatchObject({ sessionId: 's-1', reason: 'connectors-changed' });
+      expect(readFailedLines(t)).toMatchObject([
+        { sessionId: 's-1', retired: false },
+        { sessionId: 's-1', retired: true },
+      ]);
+      // The fresh sandbox (s-3) opened its own proxy session, without the connector.
+      expect(t.proxyOpens.map((p) => p.sessionId)).toEqual(['s-1', 's-3']);
+      expect(t.proxyOpens.at(-1)!.credentialKeys.some((k) => k.includes('linear'))).toBe(false);
+      for (const hk of t.handles) hk.forceExit();
+    });
+
+    it('T3: a read that works in between starts the count over (fail, work, fail keeps the session)', async () => {
+      const t = await setup();
+      await t.turn('s-1', 'req-1');
+      t.state.readFails = true;
+      await t.turn('s-2', 'req-2');
+      expect(t.opens).toBe(1);
+      t.state.readFails = false;
+      await t.turn('s-3', 'req-3');
+      t.state.readFails = true;
+      await t.turn('s-4', 'req-4');
+      expect(t.opens).toBe(1);
+      expect(t.terminated).toEqual([]);
+      expect(messagesTo(t, 's-1')).toBe(4);
+      expect(readFailedLines(t).map((l) => l.retired)).toEqual([false, false]);
+      for (const hk of t.handles) hk.forceExit();
+    });
+
+    it('T4: an edit made while the read was failing is caught by the next read that works', async () => {
+      const t = await setup();
+      await t.turn('s-1', 'req-1');
+      t.state.readFails = true;
+      t.state.effective = [linear('https://mcp.linear.app/v2/mcp')];
+      await t.turn('s-2', 'req-2');
+      expect(t.opens).toBe(1);
+      t.state.readFails = false;
+      await t.turn('s-3', 'req-3');
+      expect(t.opens).toBe(2);
+      expect(t.terminated).toEqual(['s-1']);
+      expect(respawn(t)).toMatchObject({ sessionId: 's-1', reason: 'connectors-changed' });
+      // Retired by the compare the working read ran, not by a second failed read.
+      expect(readFailedLines(t).map((l) => l.retired)).toEqual([false]);
+      for (const hk of t.handles) hk.forceExit();
+    });
+
+    it('T5: a read that fails every time costs one cold start, not one per turn', async () => {
+      const t = await setup();
+      await t.turn('s-1', 'req-1');
+      t.state.readFails = true; // and it stays failing
+      await t.turn('s-2', 'req-2');
+      expect(t.opens).toBe(1);
+      await t.turn('s-3', 'req-3');
+      expect(t.opens).toBe(2);
+      await t.turn('s-4', 'req-4');
+      await t.turn('s-5', 'req-5');
+      expect(t.opens).toBe(2);
+      expect(t.terminated).toEqual(['s-1']);
+      expect(messagesTo(t, 's-3')).toBe(3);
+      expect(readFailedLines(t).map((l) => l.retired)).toEqual([false, true]);
+      for (const hk of t.handles) hk.forceExit();
+    });
+
+    it('T6 (pin): a sandbox opened while the read failed is retired once the read works, so its connectors come back', async () => {
+      const t = await setup();
+      t.state.readFails = true;
+      await t.turn('s-1', 'req-1');
+      expect(t.proxyOpens[0]!.credentialKeys.some((k) => k.includes('linear'))).toBe(false);
+      t.state.readFails = false;
+      await t.turn('s-2', 'req-2');
+      expect(t.opens).toBe(2);
+      expect(t.terminated).toEqual(['s-1']);
+      expect(t.proxyOpens.at(-1)!.credentialKeys.some((k) => k.includes('linear'))).toBe(true);
+      expect(respawn(t)).toMatchObject({ sessionId: 's-1', reason: 'connectors-changed' });
+      expect(readFailedLines(t)).toEqual([]);
+      for (const hk of t.handles) hk.forceExit();
+    });
+
+    it('T7 (pin): a session whose agent listed no connectors compares as before when the read fails, so no cold start', async () => {
+      const t = await setup();
+      t.state.effective = [];
+      await t.turn('s-1', 'req-1');
+      t.state.readFails = true;
+      await t.turn('s-2', 'req-2');
+      await t.turn('s-3', 'req-3');
+      expect(t.logs.filter((l) => l.msg === 'connectors_list_effective_failed')).toHaveLength(2);
+      expect(t.opens).toBe(1);
+      expect(t.terminated).toEqual([]);
+      expect(readFailedLines(t)).toEqual([]);
+      for (const hk of t.handles) hk.forceExit();
+    });
+
+    it('T8: a failed read while the session is still running a turn queues the message, and that turn is not cut', async () => {
+      const t = await setup();
+      await t.turn('s-1', 'req-1');
+      let out3: AgentOutcome | undefined;
+      const out2 = await t.turn('s-2', 'req-2', async () => {
+        await vi.waitFor(() => expect(messagesTo(t, 's-1')).toBe(2)); // req-2 is running in s-1
+        t.state.readFails = true;
+        out3 = await t.turn('s-3', 'req-3');
+      });
+      expect(out2).toEqual({ kind: 'complete', messages: [] });
+      expect(out3).toEqual({ kind: 'complete', messages: [] });
+      expect(t.opens).toBe(1);
+      expect(t.terminated).toEqual([]);
+      expect(messagesTo(t, 's-1')).toBe(3);
+      expect(readFailedLines(t)).toMatchObject([{ sessionId: 's-1', retired: false }]); // the read really failed
+      for (const hk of t.handles) hk.forceExit();
+    });
   });
 
   // TASK-1150 — a decision continuation (an approval woke the agent) runs with

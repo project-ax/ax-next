@@ -3039,6 +3039,10 @@ export function createOrchestrator(
     skillConnectorIds: string[];
     /** Connector id → its tool namespaces, for matching `connectors:deleted`. */
     connectors: Map<string, Set<string>>;
+    /** TASK-1266 — the spawn's `connectors:list-effective` listed at least one connector (false: none, or the read threw). */
+    listedAtSpawn: boolean;
+    /** TASK-1266 — the last routed read threw and the session was kept, unverified. */
+    keptOverFailedRead: boolean;
   }
   const connectorStateBySession = new Map<string, SessionConnectorState>();
 
@@ -3067,6 +3071,7 @@ export function createOrchestrator(
     agent: AgentRecord,
     connectors: readonly ResolvedConnectorForOrch[],
     skillConnectorIds: Iterable<string>,
+    listedAtSpawn: boolean,
   ): void {
     const byId = new Map<string, Set<string>>();
     for (const c of connectors) {
@@ -3081,6 +3086,8 @@ export function createOrchestrator(
       fingerprint: connectorSetFingerprint(connectors),
       skillConnectorIds: [...new Set(skillConnectorIds)],
       connectors: byId,
+      listedAtSpawn,
+      keptOverFailedRead: false,
     });
   }
 
@@ -3094,7 +3101,29 @@ export function createOrchestrator(
     return atSpawn !== undefined && atSpawn.selectionKey !== connectorSelectionKey(agent);
   }
 
-  /** TASK-833 — true when the agent's connectors no longer resolve to what this session folded. */
+  /**
+   * TASK-833 — true when the agent's connectors no longer resolve to what this session folded.
+   *
+   * TASK-1266 — a `connectors:list-effective` read that throws comes back as
+   * [], and that [] is "unknown", not "every connector is gone". When the
+   * spawn listed connectors, the first such read keeps the session for this
+   * one turn, on its spawn-time connectors, unverified, and marks it. A second
+   * failed read in a row retires it (fails closed: the fresh spawn folds only
+   * what its own read returns, so nothing listed while the read still fails).
+   * A read that works clears the mark and compares as usual, so a change made
+   * while the read was failing is caught then.
+   *
+   * When the spawn listed nothing (its read threw, or the agent had none), a
+   * failed read resolves exactly what the spawn resolved: the skill-referenced
+   * connectors, deduped against nothing. So it is compared as before. That
+   * still checks everything the sandbox holds, and costs no cold start.
+   *
+   * Only a thrown list read is "unknown": a failed skill `connectors:resolve`
+   * still yields fewer connectors and reads as changed (TASK-1234). Whatever
+   * the read does, a kept turn still gets the other checks: `connectors:deleted`,
+   * the agent row's selection (`connectorSelectionChanged`) and the TASK-860
+   * credential re-resolve.
+   */
   async function foldedConnectorsChanged(
     ctx: AgentContext,
     sessionId: string,
@@ -3102,12 +3131,24 @@ export function createOrchestrator(
   ): Promise<boolean> {
     const atSpawn = connectorStateBySession.get(sessionId);
     if (atSpawn === undefined) return false;
+    // A holder object, not a `let`, so the closure's write isn't narrowed away (TASK-1234).
+    const read = { failed: false };
     const effective = await resolveEffectiveConnectors(
       bus,
       ctx,
       agent.connectorAttachments ?? [],
       agent.connectorExclusions ?? [],
+      () => { read.failed = true; },
     );
+    if (read.failed && atSpawn.listedAtSpawn) {
+      // Unknown. No skill-referenced resolve: against a spawn that deduped the
+      // listed ids, its result can't be compared. Marked before the log line.
+      const retired = atSpawn.keptOverFailedRead;
+      atSpawn.keptOverFailedRead = true;
+      ctx.logger.warn('connectors_routing_read_failed', { sessionId, retired });
+      return retired;
+    }
+    if (!read.failed) atSpawn.keptOverFailedRead = false;
     const skillReferenced = await resolveSkillReferencedConnectors(
       bus,
       ctx,
@@ -6303,7 +6344,7 @@ export function createOrchestrator(
       if (serviceSet !== null) serviceRestarts.transfer(ctx.reqId, sessionId);
       // TASK-811/833 — every connector resolved for this spawn, skipped ones
       // included (a skipped connector's edit or delete matters as much).
-      recordSessionConnectors(sessionId, agent, allConnectors, skillConnectorIds);
+      recordSessionConnectors(sessionId, agent, allConnectors, skillConnectorIds, effectiveConnectors.length > 0);
       // Only not-signed-in skips carry refs: a needs-reconnect skip (unattended
       // turns, slice 6) has a row, so re-asking presence would answer yes and
       // retire the session on every turn. Harmless: only an unattended turn
