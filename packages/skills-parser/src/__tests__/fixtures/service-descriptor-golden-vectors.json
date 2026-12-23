@@ -381,6 +381,118 @@
       "expect": "reject"
     },
     {
+      "desc": "line break before the repository (the check reads only the end)",
+      "value": {
+        "name": "db",
+        "image": "x\ndocker.io/library/postgres@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "ports": [
+          5432
+        ],
+        "env": {
+          "A": "b"
+        }
+      },
+      "expect": "accept"
+    },
+    {
+      "desc": "nothing before the @ (bare digest)",
+      "value": {
+        "name": "db",
+        "image": "@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "ports": [
+          5432
+        ],
+        "env": {
+          "A": "b"
+        }
+      },
+      "expect": "reject"
+    },
+    {
+      "desc": "line break after the digest",
+      "value": {
+        "name": "db",
+        "image": "postgres@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "ports": [
+          5432
+        ],
+        "env": {
+          "A": "b"
+        }
+      },
+      "expect": "reject"
+    },
+    {
+      "desc": "uppercase hex digest",
+      "value": {
+        "name": "db",
+        "image": "postgres@sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "ports": [
+          5432
+        ],
+        "env": {
+          "A": "b"
+        }
+      },
+      "expect": "reject"
+    },
+    {
+      "desc": "line break right before the @",
+      "value": {
+        "name": "db",
+        "image": "x\n@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "ports": [
+          5432
+        ],
+        "env": {
+          "A": "b"
+        }
+      },
+      "expect": "reject"
+    },
+    {
+      "desc": "line separator (U+2028) right before the @",
+      "value": {
+        "name": "db",
+        "image": "x\u2028@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "ports": [
+          5432
+        ],
+        "env": {
+          "A": "b"
+        }
+      },
+      "expect": "reject"
+    },
+    {
+      "desc": "65 hex digest",
+      "value": {
+        "name": "db",
+        "image": "postgres@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "ports": [
+          5432
+        ],
+        "env": {
+          "A": "b"
+        }
+      },
+      "expect": "reject"
+    },
+    {
+      "desc": "space before the @ (the check reads only the end)",
+      "value": {
+        "name": "db",
+        "image": "postgres @sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "ports": [
+          5432
+        ],
+        "env": {
+          "A": "b"
+        }
+      },
+      "expect": "accept"
+    },
+    {
       "desc": "missing image",
       "value": {
         "name": "db",

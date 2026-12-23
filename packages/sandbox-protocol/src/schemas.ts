@@ -268,8 +268,10 @@ export const RunnerEnvSchema = z
 /**
  * A digest-pinned image reference: anything ending in `@sha256:<64 hex>` (I8).
  * The service descriptor's `image` and the `sandbox:image-volumes` input share it.
+ * Same pattern as @ax/skills-parser's DIGEST_PINNED_IMAGE_RE (see why there):
+ * one `.` before the `@` accepts exactly what `.+` did, in linear time.
  */
-export const PINNED_IMAGE_RE = /.+@sha256:[0-9a-f]{64}$/;
+export const PINNED_IMAGE_RE = /.@sha256:[0-9a-f]{64}$/;
 
 export const ServiceDescriptorSchema = z
   .object({

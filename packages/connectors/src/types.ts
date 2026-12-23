@@ -283,7 +283,8 @@ const ServiceSizeRangeSchema = z
 const ServiceDescriptorSchema = z
   .object({
     name: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
-    image: z.string().regex(/.+@sha256:[0-9a-f]{64}$/),
+    // Same pattern as @ax/skills-parser's DIGEST_PINNED_IMAGE_RE (see why there): accepts what `.+` did, in linear time.
+    image: z.string().regex(/.@sha256:[0-9a-f]{64}$/),
     ports: z.array(ServicePortSchema).max(16),
     env: z.record(z.string().max(256), z.string().max(2048)).superRefine((rec, ctx) => {
       if (Object.keys(rec).length > 32) {

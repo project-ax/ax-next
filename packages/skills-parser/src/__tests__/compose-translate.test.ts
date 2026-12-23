@@ -7,6 +7,7 @@ import { WritablePathSchema } from '../service-descriptor.js';
 // A digest-pinned image we reuse — postgres pinned to an (illustrative) sha256.
 const PINNED = 'docker.io/library/postgres@sha256:' + 'a'.repeat(64);
 const PINNED_REDIS = 'docker.io/library/redis@sha256:' + 'b'.repeat(64);
+const TOO_BIG = 'Refused: it is too big for us to read, counting each YAML alias as a full copy';
 
 describe('translateComposeToServices', () => {
   it('maps a clean digest-pinned service to a descriptor', () => {
@@ -198,9 +199,10 @@ services:
     expect(r.error.toLowerCase()).toContain('services');
   });
 
-  it('terminates on a cyclic anchor graph instead of overflowing', () => {
-    // YAML alias/anchor cycle. js-yaml can build a cyclic object; the walk must
-    // not recurse forever.
+  it('refuses a cyclic anchor graph as too big, instead of overflowing', () => {
+    // YAML alias/anchor cycle: js-yaml builds a cyclic object. Counted with each
+    // alias as a full copy it never ends, so the size walk runs out and refuses
+    // it. `docker compose config` refuses this file too ("cycle detected").
     const yaml = `
 services:
   a: &a
@@ -208,9 +210,7 @@ services:
     self: *a
 `;
     const r = translateComposeToServices(yaml);
-    // Either way it must RETURN (not hang / overflow). The self-ref is an unknown
-    // key → dropped; the service still maps.
-    expect(r.ok).toBe(true);
+    expect(r).toEqual({ ok: false, error: TOO_BIG });
   });
 });
 
@@ -447,7 +447,7 @@ services:
     expect(r.drops).toContainEqual({ service: 'db', field: 'depends_on', value: 'worker' });
   });
 
-  it('returns (never throws) on nested-alias bombs in command, entrypoint, env and volumes', () => {
+  it('refuses nested-alias bombs as too big, wherever they sit', () => {
     const anchors = ['a'];
     let y = 'x-a: &a [x, x, x, x, x, x, x, x, x, x]\n';
     for (let i = 1; i < 10; i++) {
@@ -464,12 +464,12 @@ services:
       '    volumes: [*j]',
       '    privileged: *j',
     ]) {
-      const r = translateComposeToServices(svc(extra));
-      expect(typeof r.ok).toBe('boolean');
+      expect(translateComposeToServices(svc(extra))).toEqual({ ok: false, error: TOO_BIG });
     }
-    const r = translateComposeToServices(svc('    command: [*j]'));
-    if (!r.ok) throw new Error(r.error);
-    expect(r.invalid[0]!.name).toBe('s');
+    // A nested element small enough to read is still never stringified: the service is refused.
+    const nested = translateComposeToServices(`services:\n  s:\n    image: x@sha256:${'a'.repeat(64)}\n    command: [[x, y]]\n`);
+    if (!nested.ok) throw new Error(nested.error);
+    expect(nested.invalid).toEqual([{ name: 's', image: `x@sha256:${'a'.repeat(64)}`, reason: 'command/entrypoint entries must be plain strings' }]);
   });
 
   it('drops and reports each unsafe writable path, and the service still imports', () => {
@@ -726,17 +726,26 @@ services:
   });
 
   it('reads a service mapping once, however many names alias it', () => {
-    // Measured 2026-11-29 on this exact shape: tens of ms when the mapping is
-    // read once, 40+ s when every alias re-reads it.
-    const n = 5000;
-    let yaml = `services:\n  s0: &x\n    image: ${PINNED}\n    volumes: [${Array(n).fill('a:/b').join(', ')}]\n`;
+    const n = 127;
+    let yaml = `services:\n  s0: &x\n    image: ${PINNED}\n    privileged: true\n    volumes: [${Array(500).fill('a:/b').join(', ')}]\n`;
     for (let i = 1; i <= n; i++) yaml += `  s${i}: *x\n`;
-    const t0 = performance.now();
     const r = translateComposeToServices(yaml);
-    expect(performance.now() - t0).toBeLessThan(3000);
     if (!r.ok) throw new Error(r.error);
     expect(r.services.map((s) => s.name)).toEqual(['s0']);
     expect(r.invalid).toHaveLength(n);
+    // Read once, under s0: a second name adds no drop of its own.
+    expect(r.drops.filter((d) => d.field === 'privileged')).toEqual([{ service: 's0', field: 'privileged', value: 'true' }]);
+  });
+
+  it('checks a long image shared by several services in linear time', () => {
+    // main: ~1.2 s per service on this 40 KB image (one quadratic digest check each).
+    let yaml = `x-i: &i "${'@sha256:'.repeat(5000)}"\nservices:\n`;
+    for (let i = 0; i < 4; i++) yaml += `  s${i}: {image: *i}\n`;
+    const t0 = performance.now();
+    const r = translateComposeToServices(yaml);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.invalid.map((x) => [x.name, x.draft !== undefined])).toEqual([['s0', true], ['s1', true], ['s2', true], ['s3', true]]);
+    expect(performance.now() - t0).toBeLessThan(1000);
   });
 });
 
@@ -961,5 +970,95 @@ services:
     expect(r.services[0]!.writablePaths).toEqual([...full, '/tmp']);
     expect(r.services[0]!.env).toStrictEqual({});
     expect(r.added).toEqual([]);
+  });
+});
+
+describe('translateComposeToServices: bounded work on a hostile file (TASK-1270)', () => {
+  // Each case asserts its outcome exactly first; the time bound comes second.
+  const timed = (yaml: string) => {
+    const t0 = performance.now();
+    const r = translateComposeToServices(yaml);
+    return { r, ms: performance.now() - t0 };
+  };
+
+  it('reads 128 services, and refuses 129 names, counting names in other profiles', () => {
+    let yaml = 'services:\n';
+    for (let i = 0; i < 128; i++) yaml += `  s${i}: {image: "${PINNED}"}\n`;
+    const read = timed(yaml);
+    if (!read.r.ok) throw new Error(read.r.error);
+    expect(read.r.services).toHaveLength(128);
+    expect(read.ms).toBeLessThan(1000);
+
+    // Only s0 is in the default profile; the other 128 names still count.
+    let many = `services:\n  s0: {image: "${PINNED}"}\n`;
+    for (let i = 1; i < 129; i++) many += `  s${i}: {image: "${PINNED}", profiles: [other]}\n`;
+    const refused = timed(many);
+    expect(refused.r).toEqual({ ok: false, error: 'Refused: it has 129 services, and we can read up to 128' });
+    expect(refused.ms).toBeLessThan(1000);
+  });
+
+  it('refuses shared values that expand past the budget: merge keys, and a wide mapping in a dropped field', () => {
+    let merged = `x-b: &b\n  image: "${PINNED}"\n  volumes: [${Array(10_000).fill('a:/b').join(', ')}]\nservices:\n`;
+    for (let i = 0; i < 128; i++) merged += `  s${i}: {<<: *b}\n`;
+    const m = timed(merged);
+    expect(m.r).toEqual({ ok: false, error: TOO_BIG });
+    expect(m.ms).toBeLessThan(1000);
+
+    let wide = `x-m: &m {${Array.from({ length: 20_000 }, (_, k) => `k${k}: 1`).join(', ')}}\nservices:\n`;
+    for (let i = 0; i < 10; i++) wide += `  s${i}: {image: "${PINNED}", privileged: *m}\n`;
+    const w = timed(wide);
+    expect(w.r).toEqual({ ok: false, error: TOO_BIG });
+    expect(w.ms).toBeLessThan(1000);
+  });
+
+  it('reads shared values that stay under the budget', () => {
+    let yaml = `x-v: &v [${Array(1000).fill('a:/b').join(', ')}]\nservices:\n`;
+    for (let i = 0; i < 100; i++) yaml += `  s${i}: {image: "${PINNED}", volumes: *v}\n`;
+    const { r, ms } = timed(yaml);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.services).toHaveLength(100);
+    expect(ms).toBeLessThan(1000);
+  });
+
+  it('a big honest file still imports', () => {
+    // 128 services sharing 32 long settings through a merge key: ~513K units, under the budget.
+    let yaml = 'x-defaults: &defaults\n  restart: unless-stopped\n  environment:\n';
+    for (let k = 0; k < 32; k++) yaml += `    SOME_SETTING_NAME_${String(k).padStart(2, '0')}: "${'v'.repeat(100)}"\n`;
+    yaml += 'services:\n';
+    for (let i = 0; i < 128; i++) {
+      yaml += `  s${i}:\n    <<: *defaults\n    image: "docker.io/library/app${i}@sha256:${'a'.repeat(64)}"\n`;
+    }
+    const { r, ms } = timed(yaml);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.services).toHaveLength(128);
+    // The shared settings crossed into every service, not just the names.
+    expect(r.services.every((s) => Object.keys(s.env).length === 32)).toBe(true);
+    expect(ms).toBeLessThan(1000);
+  });
+
+  it('reads 64 profiles and refuses 65', () => {
+    const file = (count: number) =>
+      `services:\n  s0: {image: "${PINNED}", profiles: [${Array.from({ length: count }, (_, i) => `p${i}`).join(', ')}]}\n`;
+    const read = timed(file(64));
+    if (!read.r.ok) throw new Error(read.r.error);
+    expect(read.r.profiles).toHaveLength(64);
+    expect(read.ms).toBeLessThan(1000);
+
+    const refused = timed(file(65));
+    expect(refused.r).toEqual({ ok: false, error: 'Refused: it names more than 64 profiles' });
+    expect(refused.ms).toBeLessThan(1000);
+  });
+
+  it('reports a dependency on the app once, however often it is listed', () => {
+    let yaml = `x-d: &d [${Array(1000).fill('app').join(', ')}]\nservices:\n  app: {volumes: ["./src:/app"]}\n`;
+    for (let i = 0; i < 50; i++) yaml += `  s${i}: {image: "${PINNED}", depends_on: *d}\n`;
+    const { r, ms } = timed(yaml);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.drops.filter((d) => d.field === 'depends_on')).toEqual(
+      Array.from({ length: 50 }, (_, i) => ({ service: `s${i}`, field: 'depends_on', value: 'app' })),
+    );
+    // The start order is unchanged: declaration order, the app left out.
+    expect(r.order).toEqual(Array.from({ length: 50 }, (_, i) => `s${i}`));
+    expect(ms).toBeLessThan(1000);
   });
 });
