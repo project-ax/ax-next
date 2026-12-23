@@ -83,10 +83,12 @@ it('uses the pinned upstream node-forge fix without a local patch or audit excep
   // (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) and glob (GHSA-3g3m-2fjr-6pw4,
   // GHSA-c6wh-w8c3-cv3g) exceptions are guarded by minimatch-glob-dev-only-audit-exception.test.js,
   // and the picomatch one (GHSA-fc5q-39xc-vjpf) by
-  // picomatch-audit-exception.test.js, and the parse5 one (GHSA-wp8c-jm64-5g84) by
-  // parse5-audit-exception.test.js. Any further entry needs a guard too.
+  // picomatch-audit-exception.test.js, the parse5 one (GHSA-wp8c-jm64-5g84) by
+  // parse5-audit-exception.test.js, and the better-auth one (GHSA-q747-mqgr-4gh7) by
+  // better-auth-phone-audit-exception.test.js. Any further entry needs a guard too.
   expect(manifest.pnpm.auditConfig).toEqual({
     ignoreGhsas: ['GHSA-vfj7-8cjw-p6xm', 'GHSA-mrhx-c7xc-m3w5', 'GHSA-g3hv-75wg-m249', 'GHSA-3g3m-2fjr-6pw4', 'GHSA-fc5q-39xc-vjpf',
-      'GHSA-c859-jr93-m5j4', 'GHSA-c6wh-w8c3-cv3g', 'GHSA-wp8c-jm64-5g84'],
+      'GHSA-c859-jr93-m5j4', 'GHSA-c6wh-w8c3-cv3g', 'GHSA-wp8c-jm64-5g84',
+      'GHSA-q747-mqgr-4gh7'],
   });
 });
