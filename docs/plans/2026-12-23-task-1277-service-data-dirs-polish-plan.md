@@ -474,7 +474,7 @@ Load the `ax-ui` skill first.
   - **GeneralConnectorForm.tsx.**
     - Add `const [notAdded, setNotAdded] = useState<ComposeNotAdded[]>([])`.
     - Clear it beside `setAdded([])` on a failed translate, and set it from `result.notAdded` beside `setAdded`.
-    - Change the info notice's title to C8 and its intro to C9.
+    - Change the info notice's title to C8 (its intro stays as C9).
     - Add the new notice right after the info notice, built the same way as the invalid notice:
 
 ```tsx

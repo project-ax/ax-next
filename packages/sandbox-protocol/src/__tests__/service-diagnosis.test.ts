@@ -103,11 +103,11 @@ describe('extractWritablePathFromLog', () => {
     expect(SERVICE_DIAGNOSIS_REASONS.notPermitted).toBe('operation not permitted');
   });
 
-  it('a harmless "Operation not permitted" line is not a diagnosis', () => {
+  it('an "Operation not permitted" line that is harmless or names no folder is not a diagnosis', () => {
     for (const tail of [
       NO_PASSWORD,
       BUSYBOX_CHMOD,
-      // No owner or mode change.
+      // No owner/mode word, and no absolute path.
       'error: failed switching to "postgres": operation not permitted',
       // No absolute path.
       PATHLESS_INITDB,
