@@ -3918,9 +3918,8 @@ export function createOrchestrator(
   // failed before writing (then the caller tries R19 again over the cleared
   // row, TASK-1258; if that fails too, N2 binds a moved request, or, with
   // none moved, R19 gets a second chance after the note, TASK-1272). Not
-  // covered (a known gap,
-  // carded): a waiter registered there with no movable wait yet, a routed
-  // message still being queued at that instant.
+  // covered (a known gap, carded): a waiter registered there with no movable
+  // wait yet, a routed message still being queued at that instant.
   // It can be ended by the close (`sandbox-terminated`) and then get a second
   // turn-error from its own failed queue, or, if its queue landed first, wait
   // on a dead session until its turn timer.
@@ -4159,10 +4158,12 @@ export function createOrchestrator(
           },
         );
       } else if (rebound === 'failed') {
-        // TASK-1272 — nothing moved (none waited, or each one's queueing
-        // failed), so N2 doesn't run, and R19 and its retry both failed: a
-        // database outage that outlasted the old sandbox's close. The row
-        // still names the old session (its terminate failed) or nothing, and
+        // TASK-1272 — nothing moved (none waited, each one settled while
+        // detached, or each one's queueing failed), so N2 doesn't run, and R19
+        // and its retry both failed: a database outage that outlasted the old
+        // sandbox's close. The row still names the old session (its terminate
+        // failed, or the terminate's row clear needed the same database) or
+        // nothing, and
         // this request's continuation would run in the new sandbox off it:
         // the idle reaper could reap it mid-turn, and Stop and a stream
         // reconnect couldn't find it. So R19 gets a second chance, now that

@@ -1409,7 +1409,9 @@ describe('restart_with_services (dev services on demand)', () => {
      * The rebind (R19) fails for a reason other than a newer binding: a DB
      * blip. `times` (default 1) is how many of the restarting request's binds
      * fail, so 2 fails R19 and its retry after the old session's terminate
-     * (TASK-1258), and N2 alone is left to bind. `landed`: each failed write
+     * (TASK-1258), and N2 is left to bind a moved request, or, with none
+     * moved, R19's second chance after the note (TASK-1272); 3 fails that
+     * second chance too. `landed`: each failed write
      * lands all the same, and only the call fails (the bus timed it out and
      * the UPDATE committed later, or the connection reset after the commit).
      */
