@@ -144,8 +144,8 @@ describe('formatServiceDiagnosis', () => {
   it("says a service's image settings couldn't be read from its registry (TASK-1275)", () => {
     const copy =
       "Dev service 'postgres' couldn't start: we couldn't read its image's settings from its registry, " +
-      "and we check those before we run it. Private images and self-hosted registries aren't supported yet. " +
-      'If the image is public, try again in a few minutes.';
+      "and we check those before we run it. Private images, and registries on internal names or addresses, aren't supported yet. " +
+      'If the image is public, its registry may be busy or down: try again in a few minutes.';
     expect(
       formatServiceDiagnosis({
         service: 'postgres',

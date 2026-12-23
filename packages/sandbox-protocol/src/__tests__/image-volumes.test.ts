@@ -83,9 +83,9 @@ describe('ImageVolumesInputSchema', () => {
     expect(accepts({ image: 'postgres' + DIGEST, platform: 'linux/amd64' })).toBe(false);
   });
 
-  it('takes an image of at most 512 characters', () => {
+  it('takes an image of at most 255 characters (the registry reader\'s own cap)', () => {
     const ofLength = (n: number) => 'r'.repeat(n - DIGEST.length) + DIGEST;
-    expect(accepts({ image: ofLength(512) })).toBe(true);
-    expect(accepts({ image: ofLength(513) })).toBe(false);
+    expect(accepts({ image: ofLength(255) })).toBe(true);
+    expect(accepts({ image: ofLength(256) })).toBe(false);
   });
 });

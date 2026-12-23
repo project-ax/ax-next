@@ -69,7 +69,9 @@ export const ImageVolumesInputSchema = z
   .object({
     image: z
       .string()
-      .max(512)
+      // image-pin's reference parser refuses anything longer, so a longer
+      // reference could only ever be refused later, at every open.
+      .max(255)
       .regex(PINNED_IMAGE_RE, 'image must be digest-pinned (…@sha256:<64 hex>)'),
   })
   .strict();

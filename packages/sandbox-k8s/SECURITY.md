@@ -126,19 +126,23 @@ We measured this on a kind cluster (containerd 2.2.0, runc), with a sidecar in t
 
 So when a session with dev services opens, the host reads each service image's settings from its registry, by digest, before any pod exists. It does this through the `sandbox:image-volumes` service hook, which `@ax/connectors` answers with the same guarded registry client the pin button uses. The read is anonymous and checked against the digest, and this plugin gains no network reach.
 
-The pod then mounts an `emptyDir` over every volume folder the service did not declare in `writablePaths`. There are two kinds of cover:
+The pod then mounts an `emptyDir` over every volume folder the service did not declare in `writablePaths`. There are three kinds of cover:
 
 - **Read-only (1 MiB).** The default. A write there fails with `EROFS`, and the fix is to add the path to `writablePaths`.
-- **Writable, sized like a declared path.** Used when the folder sits inside a declared path, or when another mount of the service sits inside it. Postgres 18 is the example: it marks `/var/lib/postgresql` as a volume, and a service that declares `/var/lib/postgresql/data/pgdata` needs a writable parent for that mount point.
+- **Writable, sized like a declared path.** Used when the folder sits inside a declared path, or a declared path sits inside it. Postgres 18 is the example: it marks `/var/lib/postgresql` as a volume, and a service that declares `/var/lib/postgresql/data/pgdata` needs a writable parent for that mount point.
+- **Writable, 1 MiB.** Used when the only mounts inside the folder are other covers. The runtime needs to create their mount points, and that's all. An image can't earn storage by nesting volume folders.
 
 **If we can't read an image's settings, the session does not start.** The refusal says `image settings unreadable` and names the service. That includes an image whose index doesn't tell us which build the node would run, and settings we can't read the way containerd would.
 
 What follows from this:
 
 - Service images must be public, on a public registry (a public DNS name, https on port 443). Private images and self-hosted registries on internal names or addresses are refused.
-- The first open of an image after a host restart needs its registry to answer. Failures are not remembered, so the next open tries again.
+- The first open of an image after a host restart needs its registry to answer, even when the node already has the image (the kubelet wouldn't ask the registry; the host now must). The cache of answers lives in each host process, so every host replica and every restart starts cold. Opens that race on the same cold image share one read.
+- Failures are not remembered, so the next open tries again. During a registry outage that means: a service that runs on every turn fails every turn of that agent, and an on-demand service set is turned off and has to be started again.
+- Each read counts against the registry's anonymous pull limit for the host's address (about one Docker Hub pull per image per cold cache).
 - A cover starts empty. Anything the image ships inside a volume folder is hidden from the service.
-- We read the build for the host's CPU. This assumes the sandbox nodes run the same CPU as the host.
+- We read the build for the host's CPU. This assumes the sandbox nodes run the same CPU as the host. Nothing enforces it: sandbox pods carry no CPU node selector. It holds today because the runner image is amd64-only and GKE keeps Arm nodes tainted by default.
+- The runtime mounts its own files (`/etc/hosts`, `/etc/hostname`, `/etc/resolv.conf`) and the "holds another mount" rule doesn't know about them. An image that marks `/etc` as a volume gets a read-only cover and can't start. It fails closed, but it fails.
 
 ### The usual suspects (gotchas)
 

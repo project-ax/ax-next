@@ -160,7 +160,7 @@ export function formatServiceDiagnosis(d: ServiceStartupDiagnosis): string {
     return `Dev service ${svc} couldn't start: its image couldn't be pulled. Check that the image exists and the cluster can pull it.`;
   }
   if (reason === SERVICE_DIAGNOSIS_REASONS.imageUnreadable) {
-    return `Dev service ${svc} couldn't start: we couldn't read its image's settings from its registry, and we check those before we run it. Private images and self-hosted registries aren't supported yet. If the image is public, try again in a few minutes.`;
+    return `Dev service ${svc} couldn't start: we couldn't read its image's settings from its registry, and we check those before we run it. Private images, and registries on internal names or addresses, aren't supported yet. If the image is public, its registry may be busy or down: try again in a few minutes.`;
   }
   return `Dev service ${svc} failed to start (${reason}). If it needs to write to a directory, add that path to the service's writablePaths.`;
 }
