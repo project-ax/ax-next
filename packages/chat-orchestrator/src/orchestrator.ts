@@ -3916,9 +3916,10 @@ export function createOrchestrator(
   // R19 has rebound the conversation already (to the new session, or left it
   // to a newer request), so the terminate unbinds nothing unless that bind
   // failed before writing (then the caller tries R19 again over the cleared
-  // row, TASK-1258, and N2 binds a moved request). Not covered (a known gap,
-  // carded): a waiter registered there with no movable wait yet, a routed
-  // message still being queued at that instant.
+  // row, TASK-1258; if that fails too, N2 binds a moved request, or, with
+  // none moved, R19 gets a second chance after the note, TASK-1272). Not
+  // covered (a known gap, carded): a waiter registered there with no movable
+  // wait yet, a routed message still being queued at that instant.
   // It can be ended by the close (`sandbox-terminated`) and then get a second
   // turn-error from its own failed queue, or, if its queue landed first, wait
   // on a dead session until its turn timer.
@@ -4088,9 +4089,9 @@ export function createOrchestrator(
     // The moved waits re-attached to the new sandbox. The finally ends every
     // other one, however the swap exits.
     const attachedReqIds = new Set<string>();
-    // What R19 (below) did, for N2: its retry's outcome when it failed
-    // (TASK-1258). Undefined when R19 didn't run (no conversation, or no
-    // bind-session), and then N2 doesn't either.
+    // What R19 (below) did, for N2 and R19's second chance (TASK-1272): its
+    // retry's outcome when it failed (TASK-1258). Undefined when R19 didn't
+    // run (no conversation, or no bind-session), and then neither runs.
     let rebound: CompareAndBindOutcome | undefined;
     const moveWaits = async (sessionId: string): Promise<void> => {
       let lastMoved: string | undefined;
@@ -4129,8 +4130,13 @@ export function createOrchestrator(
       // binds as R19 would have, over the old session or an unbound row: if
       // R19's write never landed, the row kept the old session until that
       // session's terminate cleared it. Its write may have landed all the
-      // same (CompareAndBindOutcome), so N2 also accepts the new session: that
-      // row is R19's own write, not a newer binding. The new session goes
+      // same (CompareAndBindOutcome), so N2 also accepts the new session.
+      // That row may be R19's own write, or a newer request: a POST that read
+      // the new session during the close binds its own request there
+      // (channel-web binds at POST), and the compare-and-set can't tell the
+      // two apart by session. N2 takes it either way. Harmless for the newer
+      // request: it routes in behind the note (C1, after this bind) and its
+      // routed bind takes the row back. The new session goes
       // last, so a write of R19's that commits late (while N2 runs) is still
       // caught by the final try. Left alone, the row names
       // the restarting request or nothing, so once that turn ends the moved
@@ -4139,7 +4145,8 @@ export function createOrchestrator(
       // failed R19, a stale writer's bind of the old session looks the same,
       // whether the terminate has cleared it or not, and N2 takes the row from
       // it (accepted: the TASK-1224 decisions shard).
-      if (lastMoved !== undefined && conversationId !== undefined && bus.hasService('conversations:bind-session')) {
+      if (conversationId === undefined || !bus.hasService('conversations:bind-session')) return;
+      if (lastMoved !== undefined) {
         await compareAndBind(
           restartCtx,
           { conversationId, sessionId, reqId: lastMoved },
@@ -4148,6 +4155,32 @@ export function createOrchestrator(
             site: 'restart-moved',
             failLog: 'conversation_bind_failed_restart',
             failFields: { movedReqId: lastMoved },
+          },
+        );
+      } else if (rebound === 'failed') {
+        // TASK-1272 — nothing moved (none waited, each one settled while
+        // detached, or each one's queueing failed), so N2 doesn't run, and R19
+        // and its retry both failed: a database outage that outlasted the old
+        // sandbox's close. The row still names the old session (its terminate
+        // failed, or the terminate's row clear needed the same database) or
+        // nothing, and
+        // this request's continuation would run in the new sandbox off it:
+        // the idle reaper could reap it mid-turn, and Stop and a stream
+        // reconnect couldn't find it. So R19 gets a second chance, now that
+        // the open has given the outage time to pass, over the same rows as
+        // its retry and for the same reasons: the old session or an unbound
+        // row, never the new session (R19's own late write, or a newer POST
+        // that read it). A newer request that bound its own sandbox keeps the
+        // row; one that bound the old session after the terminate (a stale
+        // writer) loses it, the residual the retry and N2's fallback accept.
+        await compareAndBind(
+          ctx,
+          { conversationId, sessionId, reqId: ctx.reqId },
+          {
+            expected: [pending.sessionId, null],
+            site: 'restart-rebind',
+            failLog: 'conversation_bind_failed_restart',
+            failFields: { retry: true, afterNote: true },
           },
         );
       }
@@ -4181,7 +4214,8 @@ export function createOrchestrator(
       // finishes in the new sandbox. If this bind fails outright (its write may
       // still land), it is tried once more after the old session's terminate
       // (TASK-1258, below), and if that fails too N2 binds in its place when a
-      // request moves (moveWaits).
+      // request moves, or R19 gets a second chance after the note when none
+      // does (moveWaits, TASK-1272).
       if (conversationId !== undefined && bus.hasService('conversations:bind-session')) {
         rebound = await compareAndBind(
           ctx,
@@ -4229,7 +4263,8 @@ export function createOrchestrator(
         // terminate (a stale writer): the old-session try takes the row from
         // it, the residual N2's fallback accepts too. The outcome replaces
         // R19's for N2, so a retry that bound or kept a newer binding makes N2
-        // strict again; one that failed too leaves N2's fallback.
+        // strict again; one that failed too leaves N2's fallback, or, with
+        // nothing moved, a second chance after the note (moveWaits, TASK-1272).
         if (rebound === 'failed' && conversationId !== undefined) {
           rebound = await compareAndBind(
             ctx,
