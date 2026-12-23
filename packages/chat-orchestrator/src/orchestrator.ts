@@ -3451,9 +3451,9 @@ export function createOrchestrator(
   // couldn't be read once). A spawn's own drop or keep is told to that same
   // sandbox; a failure, to the conversation's next one. Delivered with the
   // spawn's system prompt (runAgentInvokeTurn); the entry goes once a sandbox
-  // that was told it, or that folds that same set, opens; a spawn's drop or
-  // keep also goes on any later write of the set (setConversationServiceSet).
-  // Capped (recordServiceSetFailure).
+  // that was told it, or that folds that same set, opens. A spawn's keep also
+  // goes on any later write of the set, and its drop on a later write that
+  // turns a set on (setConversationServiceSet). Capped (recordServiceSetFailure).
   const serviceSetFailureByConversation = new Map<string, ServiceSetFailure>();
   // TASK-1234 — conversations whose set was kept over a failed connector read,
   // so a second failed read in a row clears it (markServiceSetKept caps it).
@@ -3627,9 +3627,13 @@ export function createOrchestrator(
         'conversations:set-service-set', ctx, { conversationId, userId, serviceSet },
       );
       // TASK-1267 — a drop or keep notice no sandbox heard yet described the
-      // set before this write: it goes with it. The drop block records its own
-      // notice after its write. A failed open or fold stays true.
-      if (isServiceSetDropReason(serviceSetFailureByConversation.get(conversationId)?.cause)) {
+      // set before this write. A kept one ("still on") is false after any
+      // write; a turned-off one only once a set is turned on again (a null
+      // write to a set that's already off changes nothing). The drop block
+      // records its own notice after its write. A failed open or fold stays
+      // true.
+      const pendingCause = serviceSetFailureByConversation.get(conversationId)?.cause;
+      if (isServiceSetDropReason(pendingCause) && (pendingCause === 'connectors-read-failed' || serviceSet !== null)) {
         serviceSetFailureByConversation.delete(conversationId);
       }
       return true;

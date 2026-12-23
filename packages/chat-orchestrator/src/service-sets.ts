@@ -237,9 +237,10 @@ export interface ServiceSetFailure {
 
 /**
  * TASK-1267 — whether a notice's cause is a drop reason: one that describes
- * the conversation's set as it stood (turned off, or kept for a turn). Any
- * later write of the set changes that, so the orchestrator retires such a
- * notice on every write that lands. A failed open or fold (absent, or
+ * the conversation's set as it stood (turned off, or kept for a turn). A
+ * later write of the set can change that, so the orchestrator retires such a
+ * notice on a write that lands: a kept one on any write, a turned-off one only
+ * when a set is turned on again. A failed open or fold (absent, or
  * `'fold-failed'`) describes a past failure, which stays true.
  */
 export function isServiceSetDropReason(cause: ServiceSetFailure['cause']): cause is ServiceSetDropReason {

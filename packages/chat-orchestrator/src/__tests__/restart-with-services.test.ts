@@ -3086,6 +3086,45 @@ describe('restart_with_services: a failed services open is told to the agent (TA
       await endTurn(t, member.open.sessionId, 'req-2', member.p);
     });
 
+    // Round-3 review: a write of null to a set that's already off changes
+    // nothing, so a "turned off" notice nobody heard yet is still true.
+    it("a turned-off notice an outsider didn't hear survives the outsider's stop of a set that's already off", async () => {
+      const t = await setup({ rows: { 'conv-1': { serviceSet: 'old-set' } } });
+      const outsider = await spawnTurn(t, 'req-1', 'external'); // drops old-set: set-unavailable, not heard
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      expect((await t.tool(STOP_SERVICES, outsider.open.sessionId, 'conv-1', {}, 'external')).ok).toBe(true);
+      await endTurn(t, outsider.open.sessionId, 'req-1', outsider.p);
+      await exitSandbox(t, outsider.open.sessionId);
+      const member = await spawnTurn(t, 'req-2');
+      expect(member.open.augment).toContain(line('old-set', 'set-unavailable'));
+      await endTurn(t, member.open.sessionId, 'req-2', member.p);
+    });
+
+    it("(guard) a notice goes only with a write that lands: a restart whose claim write fails leaves it for the next member", async () => {
+      const t = await setup({ setServiceSetThrowsOn: 2 });
+      const pA = t.invoke('s-a', 'conv-1', 'req-1'); // the member's sandbox, no set: offers e2e
+      await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-1'), 'req-1 queued');
+      // An outsider's sandbox of the conversation drops old-set (write #1 lands): not heard.
+      t.row('conv-1').activeSessionId = null;
+      t.row('conv-1').serviceSet = 'old-set';
+      const pB = t.invoke('s-b', 'conv-1', 'req-2', 'external');
+      await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      expect(t.opens[1]!.augment).not.toContain('"old-set"');
+      // The member asks for e2e; the claim's write (#2) fails, so nothing changed.
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-a', 'conv-1', { set: 'e2e' })).ok).toBe(false);
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      await t.emitTurnEnd('s-a', 'conv-1', 'req-1', 'assistant');
+      await pA;
+      await t.emitTurnEnd('s-b', 'conv-1', 'req-2', 'assistant');
+      await pB;
+      await exitSandbox(t, 's-a');
+      await exitSandbox(t, 's-b');
+      const member = await spawnTurn(t, 'req-3');
+      expect(member.open.augment).toContain(line('old-set', 'set-unavailable'));
+      await endTurn(t, member.open.sessionId, 'req-3', member.p);
+    });
+
     it("a restart's own drop is told by its note, not again by the prompt", async () => {
       const t = await setup({ listEffectiveThrowsOn: 2 });
       const p1 = t.invoke('s-1', 'conv-1', 'req-1');
@@ -3187,9 +3226,10 @@ describe('restart_with_services: a failed services open is told to the agent (TA
       await endTurn(t, normal.open.sessionId, 'req-3', normal.p);
     });
 
-    // A drop or keep notice describes the set's state. Any later write of the
-    // set (stop_services, a restart, another spawn's clear) changes that state,
-    // so a notice nobody heard yet goes with it (round-2 review, P1–P3).
+    // A drop or keep notice describes the set's state. A later write of the
+    // set (stop_services, a restart, another spawn's clear) can change that
+    // state, so a notice nobody heard yet goes with it: a kept one on any
+    // write, a turned-off one when a set is turned on (round-2 review, P1–P3).
     it("a kept notice an outsider didn't hear goes when the outsider stops the set: the next member isn't told it's still on", async () => {
       const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, listEffectiveThrowsOn: 1 });
       const outsider = await spawnTurn(t, 'req-1', 'external'); // the read fails: kept, not heard
