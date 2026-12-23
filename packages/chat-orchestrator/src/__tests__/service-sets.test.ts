@@ -541,6 +541,27 @@ describe('ServiceRestartBook', () => {
     expect(counter.count('agent')).toBe(0);
   });
 
+  it("TASK-1384: a sandbox refuses tools from its restart's ok until that segment ends, and not once the restart is called off", () => {
+    const b = new ServiceRestartBook(new ServiceSandboxCounter());
+    claim(b, 'r1');
+    expect(b.refusesToolsIn('s-1')).toBe(false); // claimed, not accepted yet
+    expect(b.accept('r1')).toBe(true);
+    expect(b.refusesToolsIn('s-1')).toBe(true);
+    expect(b.refusesToolsIn('s-2')).toBe(false);
+    expect(b.endSegment('s-1', 'r1')).toBe(true);
+    expect(b.refusesToolsIn('s-1')).toBe(false); // the segment ended
+    b.take('r1');
+    expect(b.accept('r1')).toBe(false); // nothing pending any more
+
+    for (const end of ['cancel', 'endInvoke', 'take'] as const) {
+      const reqId = `r-${end}`;
+      claim(b, reqId, `s-${end}`);
+      expect(b.accept(reqId)).toBe(true);
+      b[end](reqId);
+      expect(b.refusesToolsIn(`s-${end}`)).toBe(false);
+    }
+  });
+
   it('a spawn of a conversation whose set is on reserves its own slot, refused at the cap', () => {
     const counter = new ServiceSandboxCounter();
     const b = new ServiceRestartBook(counter);

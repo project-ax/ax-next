@@ -25,3 +25,7 @@ export { connectorsSkippedPayload } from './connector-union.js';
 // for channel-web's picker contract test (its AUTOMATIC_TOOLS is the mirror). A
 // frozen list; no bus, no state.
 export { ORCHESTRATOR_SCOPED_TOOLS } from './orchestrator.js';
+// TASK-1384 — the calls a sandbox whose services restart was accepted still
+// runs, exported for the preset's contract test (it pins `artifact_publish` to
+// @ax/tool-artifact-publish's real tool name). A frozen list; no bus, no state.
+export { SERVICE_RESTART_ALLOWED_TOOLS } from './service-tools.js';

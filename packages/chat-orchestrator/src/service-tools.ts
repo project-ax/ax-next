@@ -88,6 +88,31 @@ export const RESTART_REFUSALS = {
   calledOff: 'Nothing restarted. The restart was called off (the turn was stopped, or services were turned off).',
 } as const;
 
+/**
+ * TASK-1384 — what a tool call from the sandbox being replaced gets, from the
+ * restart's ok until that segment ends (the orchestrator's `tool:pre-call`
+ * guard). A host constant: the call's name is never echoed.
+ */
+export const SERVICE_RESTART_TOOL_REFUSAL =
+  'Nothing ran. This sandbox is being replaced for your services restart, so it runs no more tools, ' +
+  'and anything you ran here used its old services. Finish this reply in a sentence; your turn carries ' +
+  "on in the new sandbox, where AX tells you what's running.";
+
+/**
+ * TASK-1384 — the only calls that sandbox still runs in that window.
+ * `stop_services` is the designed call-off: it cancels the restart, and the
+ * old sandbox, which then stays, runs tools again. `artifact_publish` is the
+ * call the runner itself sends at the turn's close to attach files the turn
+ * saved (@ax/agent-runner-core `run-runner.ts` `closeTurn` → `generated-files.ts`),
+ * before its turn-ends; publishing a file already saved touches no service.
+ * `artifact_publish` is a literal (no cross-plugin import): the k8s preset's
+ * contract test pins it to @ax/tool-artifact-publish's real tool name.
+ */
+export const SERVICE_RESTART_ALLOWED_TOOLS: readonly string[] = Object.freeze([
+  STOP_SERVICES,
+  'artifact_publish',
+]);
+
 export function unknownSetRefusal(available: readonly string[]): string {
   return available.length === 0
     ? 'Nothing restarted. No service sets are set up for you.'

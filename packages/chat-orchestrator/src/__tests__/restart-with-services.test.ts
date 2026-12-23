@@ -14,7 +14,12 @@ import {
 } from '@ax/core';
 import { createTestHarness } from '@ax/test-harness';
 import { createChatOrchestratorPlugin } from '../index.js';
-import { RESTART_WITH_SERVICES, STOP_SERVICES, type ServiceToolResult } from '../service-tools.js';
+import {
+  RESTART_WITH_SERVICES,
+  SERVICE_RESTART_TOOL_REFUSAL,
+  STOP_SERVICES,
+  type ServiceToolResult,
+} from '../service-tools.js';
 import {
   SERVICE_SET_READ_FAILED_AGAIN_NOTE,
   SERVICE_SET_READ_FAILED_NOTE,
@@ -136,6 +141,8 @@ async function setup(opts: {
   listEffectiveThrowsOn?: number | readonly number[] | 'always';
   /** TASK-1234: the Nth conversations:set-service-set call (counted, and recorded, before it throws) throws and writes nothing. */
   setServiceSetThrowsOn?: number | readonly number[];
+  /** TASK-1384: hold every conversations:set-service-set (recorded in `setServiceSetCalls` first) until this resolves. */
+  setServiceSetGate?: Promise<void>;
 } = {}) {
   const rows: Record<string, Row> = {};
   for (const [id, r] of Object.entries(opts.rows ?? {})) {
@@ -237,6 +244,7 @@ async function setup(opts: {
     'conversations:set-service-set': async (_c, input: unknown) => {
       const i = input as { conversationId: string; userId: string; serviceSet: string | null };
       setServiceSetCalls.push(i);
+      if (opts.setServiceSetGate !== undefined) await opts.setServiceSetGate;
       const throwsOn = opts.setServiceSetThrowsOn;
       const n = setServiceSetCalls.length;
       if (typeof throwsOn === 'number' ? throwsOn === n : (throwsOn ?? []).includes(n)) {
@@ -426,9 +434,13 @@ async function setup(opts: {
     expect(fired).toEqual({ rejected: false, payload });
   }
   const notes = () => queued.filter((q) => q.entry.type === 'host-note');
+  /** TASK-1384 — what @ax/ipc-core's `tool.pre-call` handler does with a runner's call. */
+  function preCall(sessionId: string, call: { id: string; name: string; input: unknown }, conversationId = 'conv-1') {
+    return h.bus.fire<typeof call>('tool:pre-call', ipcCtx(sessionId, conversationId), call);
+  }
   return {
     h, rows, row, opens, handles, queued, terminated, setServiceSetCalls, turnEnds, segmentEnds, turnErrors,
-    activeReqClears, logs, emitTurnEnd, endSegment, tool, invoke, resume, notes, registeredTools, binds,
+    activeReqClears, logs, emitTurnEnd, endSegment, tool, invoke, resume, notes, preCall, registeredTools, binds,
     proxyCloses, terminatedAtQueue,
   };
 }
@@ -2631,6 +2643,148 @@ describe('restart_with_services (dev services on demand)', () => {
       expect(await p1).toEqual({ kind: 'complete', messages: [] });
       expect(t.turnErrors).toEqual([]);
     });
+  });
+});
+
+// ---- TASK-1384: once a restart is accepted, its sandbox runs no more tools for the rest of that segment ----
+describe('TASK-1384: after an ok restart, the old sandbox runs no more tools in that segment', () => {
+  const call = { id: 'call-2', name: 'Bash', input: { command: 'psql -c "select version()"' } };
+  const refused = { rejected: true, reason: SERVICE_RESTART_TOOL_REFUSAL, source: '@ax/chat-orchestrator' };
+
+  it('a tool call after an ok restart is refused at tool:pre-call, whatever the tool; the new sandbox runs tools', async () => {
+    const t = await setup();
+    const p = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.length === 1, 'the first message');
+    expect(await t.preCall('s-1', call)).toEqual({ rejected: false, payload: call });
+    expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+    // A sandbox tool, a host tool, a connector tool, the restart tool itself: none runs.
+    for (const name of ['Bash', 'Read', 'mcp.c0123456789.list_issues', 'memory_write', RESTART_WITH_SERVICES]) {
+      expect(await t.preCall('s-1', { ...call, name })).toEqual(refused);
+    }
+    expect(SERVICE_RESTART_TOOL_REFUSAL).toBe(
+      'Nothing ran. This sandbox is being replaced for your services restart, so it runs no more tools, ' +
+        'and anything you ran here used its old services. Finish this reply in a sentence; your turn carries ' +
+        "on in the new sandbox, where AX tells you what's running.",
+    );
+    // The runner attaches files the turn saved to the agent's files with an
+    // artifact_publish pre-call at the turn's close, before its turn-ends.
+    const attach = { id: 'gen-1', name: 'artifact_publish', input: { path: '/home/agent/report.md' } };
+    expect(await t.preCall('s-1', attach)).toEqual({ rejected: false, payload: attach });
+    await t.endSegment('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.notes().length === 1, 'the host note');
+    const second = t.opens[1]!.sessionId;
+    expect(await t.preCall(second, call)).toEqual({ rejected: false, payload: call });
+    await t.emitTurnEnd(second, 'conv-1', 'req-1', 'assistant');
+    expect(await p).toEqual({ kind: 'complete', messages: [] });
+  });
+
+  it('(guard) stop_services still runs and calls the restart off: the old sandbox, which stays, runs tools again', async () => {
+    const t = await setup();
+    const p = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.length === 1, 'the first message');
+    expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+    const stop = { id: 'call-3', name: STOP_SERVICES, input: {} };
+    expect(await t.preCall('s-1', stop)).toEqual({ rejected: false, payload: stop });
+    expect((await t.tool(STOP_SERVICES, 's-1', 'conv-1', {})).message).toContain('Services are off');
+    expect(await t.preCall('s-1', call)).toEqual({ rejected: false, payload: call });
+    await t.endSegment('s-1', 'conv-1', 'req-1');
+    await p;
+    expect(t.opens).toHaveLength(1);
+    expect(t.segmentEnds).toEqual([]);
+  });
+
+  it('(guard) a Stop calls the restart off: the old sandbox, which stays, runs tools again', async () => {
+    const t = await setup();
+    const p = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.length === 1, 'the first message');
+    expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+    expect(await t.preCall('s-1', call)).toEqual(refused);
+    const stop = await t.h.bus.call<unknown, { interrupted: boolean }>(
+      'agent:interrupt', makeAgentContext({ sessionId: 'x', agentId: AGENT.id, userId: AGENT.ownerId }),
+      { conversationId: 'conv-1', userId: AGENT.ownerId },
+    );
+    expect(stop.interrupted).toBe(true);
+    expect(await t.preCall('s-1', call)).toEqual({ rejected: false, payload: call });
+    await t.endSegment('s-1', 'conv-1', 'req-1');
+    await p;
+    expect(t.opens).toHaveLength(1);
+  });
+
+  it('nothing is refused while the restart is still being written: its ok starts the refusal', async () => {
+    let release!: () => void;
+    const t = await setup({ setServiceSetGate: new Promise<void>((r) => { release = r; }) });
+    const p = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.length === 1, 'the first message');
+    const restart = t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' });
+    await waitFor(() => t.setServiceSetCalls.length === 1, 'the set write');
+    // Claimed, not accepted: the write can still fail and refuse the restart.
+    expect(await t.preCall('s-1', call)).toEqual({ rejected: false, payload: call });
+    release();
+    expect((await restart).ok).toBe(true);
+    expect(await t.preCall('s-1', call)).toEqual(refused);
+    await t.endSegment('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.notes().length === 1, 'the host note');
+    await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+    await p;
+  });
+
+  it('a restart refused after its claim leaves the sandbox running tools', async () => {
+    const t = await setup({ setServiceSetThrowsOn: 1 });
+    const p = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.length === 1, 'the first message');
+    expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(false);
+    expect(await t.preCall('s-1', call)).toEqual({ rejected: false, payload: call });
+    await t.emitTurnEnd('s-1', 'conv-1', 'req-1', 'assistant');
+    await p;
+  });
+
+  it('another sandbox runs tools as usual, even one of the same agent', async () => {
+    const t = await setup();
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    const p2 = t.invoke('s-2', 'conv-2', 'req-2');
+    await waitFor(() => t.queued.length === 2, 'both messages');
+    expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+    expect(await t.preCall('s-1', call)).toEqual(refused);
+    expect(await t.preCall('s-2', call, 'conv-2')).toEqual({ rejected: false, payload: call });
+    await t.endSegment('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.notes().length === 1, 'the host note');
+    await t.emitTurnEnd(t.notes()[0]!.sessionId, 'conv-1', 'req-1', 'assistant');
+    await t.emitTurnEnd('s-2', 'conv-2', 'req-2', 'assistant');
+    await Promise.all([p1, p2]);
+  });
+
+  it("the refusal ends with the segment's closing turn-end, not its tool turn-end (the k8s canary's stub idles on a call after it)", async () => {
+    const t = await setup();
+    const p = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.length === 1, 'the first message');
+    expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+    await t.emitTurnEnd('s-1', 'conv-1', 'req-1', 'tool');
+    expect(await t.preCall('s-1', call)).toEqual(refused);
+    await t.emitTurnEnd('s-1', 'conv-1', 'req-1', 'assistant');
+    expect(await t.preCall('s-1', call)).toEqual({ rejected: false, payload: call });
+    await waitFor(() => t.notes().length === 1, 'the host note');
+    await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+    await p;
+  });
+
+  it('a refused call reaches no other tool:pre-call subscriber: no routines preflight, no activity line, no approval', async () => {
+    const t = await setup();
+    const seen: string[] = [];
+    // Where @ax/routines (-100) and @ax/agent-activity / @ax/decisions (default 0) subscribe.
+    t.h.bus.subscribe('tool:pre-call', 'test/routines-like', async () => { seen.push('routines'); return undefined; }, { priority: -100 });
+    t.h.bus.subscribe('tool:pre-call', 'test/decisions-like', async () => { seen.push('decisions'); return undefined; });
+    const p = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.length === 1, 'the first message');
+    await t.preCall('s-1', call);
+    expect(seen).toEqual(['routines', 'decisions']);
+    expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+    seen.length = 0;
+    expect(await t.preCall('s-1', call)).toEqual(refused);
+    expect(seen).toEqual([]);
+    await t.endSegment('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.notes().length === 1, 'the host note');
+    await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+    await p;
   });
 });
 
