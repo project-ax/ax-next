@@ -1569,3 +1569,51 @@ test('components-savebar--confirm-on-save: after the confirm, the bar is gone an
   await expect(field).toBeFocused();
   await expect(field).toHaveValue('Canopy Labs (new)');
 });
+
+// One page width: every page type in the app frame puts its header, body and footer on the same left and right edges, so
+// nothing moves sideways between pages. The list page is the reference.
+const EDGE_STORIES = ['detail', 'settings-story', 'settings-with-nav', 'workspace', 'chat'] as const;
+for (const width of [1440, 1024, 768, 390]) {
+  test(`page edges: every page type shares one column at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const edges = async (story: string) => {
+      await page.goto(`/iframe.html?id=components-pageedges--${story}&viewMode=story`);
+      await page.locator('[data-edge="body"]').waitFor();
+      const measure = async (selector: string) => {
+        const box = (await page.locator(selector).boundingBox())!;
+        return { left: box.x, right: box.x + box.width };
+      };
+      return {
+        header: await measure('main header'),
+        body: await measure('[data-edge="body"]'),
+        footer: (await page.locator('[data-edge="footer"]').count()) > 0 ? await measure('[data-edge="footer"]') : null,
+      };
+    };
+    const { header: want, body } = await edges('list');
+    expect(body).toEqual(want);
+    if (width === 1440) expect(want.right - want.left).toBe(900);
+    // The phone layout: no sidebar, and a 16px gutter each side.
+    if (width === 390) expect(want.right - want.left).toBe(358);
+    for (const story of EDGE_STORIES) {
+      // Callers show the section menu only from lg up.
+      if (story === 'settings-with-nav' && width < 1024) continue;
+      const got = await edges(story);
+      for (const [part, box] of Object.entries(got)) {
+        if (box === null) continue;
+        // The section menu sits at the column's left; the body starts beside it.
+        if (!(story === 'settings-with-nav' && part === 'body'))
+          expect.soft(Math.abs(box.left - want.left), `${story} ${part}: left`).toBeLessThanOrEqual(0.5);
+        expect.soft(Math.abs(box.right - want.right), `${story} ${part}: right`).toBeLessThanOrEqual(0.5);
+      }
+      // Whatever scrolls inside main (a thread, a page body), not only main, which just clips.
+      const sideways = await page.locator('main').evaluate((main) =>
+        Math.max(
+          ...[main, ...main.querySelectorAll('*')]
+            .filter((el) => getComputedStyle(el).overflowX !== 'visible')
+            .map((el) => el.scrollWidth - el.clientWidth),
+        ),
+      );
+      expect.soft(sideways, `${story}: sideways scroll`).toBeLessThanOrEqual(0);
+    }
+  });
+}

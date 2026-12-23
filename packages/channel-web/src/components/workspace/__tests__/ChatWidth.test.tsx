@@ -27,7 +27,7 @@ const quill: WorkspaceAgent = {
 const turn: ThreadMessage = { kind: 'user', id: 'u1', text: 'hello' };
 
 /** The package Thread's column: the transcript's box and its footer's both carry these. */
-const THREAD_COLUMN = ['ax-mx-auto', 'ax-w-full', 'ax-max-w-wide', 'ax-px-xl'];
+const THREAD_COLUMN = ['ax-mx-auto', 'ax-w-full', 'ax-max-w-wide'];
 
 /** The nearest ancestor (or the element itself) that carries every one of `classes`, or null. */
 function widthBox(el: HTMLElement, classes: readonly string[]): HTMLElement | null {
@@ -77,7 +77,7 @@ describe('the shared chat width', () => {
     const group = screen.getByRole('group', { name: 'Message Quill' });
     const column = widthBox(group, THREAD_COLUMN)!;
     for (let node = group.parentElement; node !== null && node !== column; node = node.parentElement) {
-      for (const c of THREAD_COLUMN) expect(node.classList.contains(c), `${c} on ${node.outerHTML.slice(0, 80)}`).toBe(false);
+      expect(node.className, node.outerHTML.slice(0, 80)).not.toMatch(/(^|\s)(ax-)?(max-w-|px-)/);
     }
   });
 

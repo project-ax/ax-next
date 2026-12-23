@@ -5,7 +5,7 @@ import { Heading } from '../components/Heading.js';
 import { IconButton } from '../components/IconButton.js';
 import { Text } from '../components/Text.js';
 import { Inline } from '../layout/Inline.js';
-import type { WidthToken } from '../foundation/tokens.js';
+import { COLUMN, useGutter } from './column.js';
 import { cx } from './cx.js';
 import { FOCUSABLE } from './focusable.js';
 import { HeadingLevelContext } from './heading-level.js';
@@ -26,25 +26,10 @@ export function usePageGuard(name: string): void {
   }
 }
 
-export type PageWidth = Extract<WidthToken, 'wide' | 'content'>;
-
-type Mode = 'desktop' | 'compact';
-
-// A page's side padding: narrower below md.
-const GUTTER: Record<Mode, string> = {
-  desktop: 'ax-px-xl',
-  compact: 'ax-px-lg',
-};
-
 // The one scroll container: header and body scroll together, so nothing remounts when `compact` flips. It fills main
 // (a flex column that only clips). Its side padding sits outside the column, so the column's width is the token's.
 const SCROLLER = 'ax-box-border ax-flex-1 ax-h-full ax-min-h-none ax-overflow-y-auto';
 
-const COLUMN = 'ax-mx-auto ax-w-full';
-const WIDTH: Record<PageWidth, string> = {
-  wide: 'ax-max-w-wide',
-  content: 'ax-max-w-content',
-};
 // A flex column at the `section` gap, so a page's direct children are spaced by the frame, not by a wrapper.
 const BODY = 'ax-flex ax-flex-col ax-gap-section ax-pb-section';
 // Under the header: the optional nav column, then the body. The row is always there, so the body's place in the tree
@@ -64,14 +49,9 @@ function PageBody({ children }: { children: ReactNode }) {
   return <HeadingLevelContext.Provider value={2}>{children}</HeadingLevelContext.Provider>;
 }
 
-function useMode(): Mode {
-  return useContext(ShellContext)?.compact ? 'compact' : 'desktop';
-}
-
 export interface PageFrameProps extends PageHeaderProps {
   /** The page type's name, for the nesting error. */
   name: string;
-  width: PageWidth;
   /** A menu in a column beside the body, under the header. Optional slot in a fixed position: the body keeps its DOM
    *  whether it is there or not. */
   nav?: ReactNode | undefined;
@@ -106,9 +86,9 @@ function writeBottomInset(scroller: HTMLElement | null, heights: Map<object, num
   scroller.style.scrollPaddingBottom = heights.size ? `${Math.max(...heights.values())}px` : '';
 }
 
-function ScrollFrame({ width, nav, children, ...header }: Omit<PageFrameProps, 'name'>) {
-  const mode = useMode();
-  const compact = mode === 'compact';
+function ScrollFrame({ nav, children, ...header }: Omit<PageFrameProps, 'name'>) {
+  const compact = useContext(ShellContext)?.compact ?? false;
+  const gutter = useGutter();
   const scrollerRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   // WCAG 2.4.11 (C43): a bar stuck to the bottom (a SaveBar) must not cover the control that has focus either. The
@@ -149,8 +129,8 @@ function ScrollFrame({ width, nav, children, ...header }: Omit<PageFrameProps, '
   // The provider wraps the whole output in both modes, so the tree never changes shape when `compact` flips.
   return (
     <BottomInsetContext.Provider value={insets}>
-      <div ref={scrollerRef} className={cx(SCROLLER, GUTTER[mode])}>
-        <div className={cx(COLUMN, WIDTH[width])}>
+      <div ref={scrollerRef} className={cx(SCROLLER, gutter)}>
+        <div className={COLUMN}>
           <PageHeader {...header} sticky={!compact} headerRef={headerRef} />
           <div className={ROW}>
             {present(nav) ? <div className={NAV_COLUMN}>{nav}</div> : null}
@@ -266,11 +246,15 @@ function AsideBody({ aside, clearClose }: { aside: WorkspaceAside; clearClose: b
     </>
   );
 }
-// The padded `wide` column. Padded inside the column, as Thread's column is, so on desktop the header lines up with a
-// `fill` body's thread; Thread takes the same gutter from ShellContext, so they line up compact too.
-const PADDED_WIDE = cx('ax-box-border', COLUMN, WIDTH.wide);
-// A band (header, top, footer): it never shrinks, so only the body gives way to a short window.
-const BAND = cx(PADDED_WIDE, 'ax-shrink-0');
+// A band (header, top, footer): the gutter around the column. It never shrinks, so only the body gives way to a short
+// window. Thread takes the same column and gutter, so a `fill` body's thread lines up with the header.
+function Band({ className, children }: { className?: string | undefined; children: ReactNode }) {
+  return (
+    <div className={cx('ax-shrink-0', useGutter(), className)}>
+      <div className={COLUMN}>{children}</div>
+    </div>
+  );
+}
 const WORKSPACE_BODY = {
   scroll: 'ax-flex-1 ax-min-h-none ax-overflow-y-auto',
   fill: 'ax-flex ax-flex-1 ax-min-h-none ax-flex-col',
@@ -282,37 +266,36 @@ const present = (node: ReactNode): boolean => node !== undefined && node !== nul
 /**
  * The frame for a working surface (Today, a task check-in, the agent view): header, `top`, body and `footer` stacked in a column that
  * fills main, and only the body scrolls. `top`, the body and `footer` all open at heading level 2, under the h1.
- * `scroll` puts the body in the padded `wide` column at the `section` gap; `fill` gives it no padding, width or
+ * `scroll` puts the body in the `wide` column at the `section` gap; `fill` gives it no padding, width or
  * overflow, so its child (a Thread) is the scroller and centres its own column.
  * The header is never sticky: nothing scrolls under it. The tree is the same whatever `body`, `aside`, `density` and
  * `compact` are; only classes change, plus the aside's optional slot after the column, so a draft in the footer or a
  * stream in the body survives any of them flipping. A sheet aside takes the same slot but draws in a portal.
  */
 export function WorkspaceFrame({ body, top, footer, aside, children, ...header }: WorkspaceFrameProps) {
-  const mode = useMode();
-  const band = cx(BAND, GUTTER[mode]);
+  const gutter = useGutter();
   const fill = body === 'fill';
   return (
     <PageScope name="WorkspacePage">
       <div className={WORKSPACE}>
         <div className={WORKSPACE_COLUMN}>
-          <div className={band}>
+          <Band>
             <PageHeader {...header} sticky={false} />
-          </div>
+          </Band>
           {present(top) ? (
-            <div className={cx(band, 'ax-pb-lg')}>
+            <Band className="ax-pb-lg">
               <PageBody>{top}</PageBody>
-            </div>
+            </Band>
           ) : null}
-          <div className={WORKSPACE_BODY[body]}>
-            <div className={fill ? WORKSPACE_BODY.fill : cx(PADDED_WIDE, GUTTER[mode], BODY)}>
+          <div className={cx(WORKSPACE_BODY[body], !fill && gutter)}>
+            <div className={fill ? WORKSPACE_BODY.fill : cx(COLUMN, BODY)}>
               <PageBody>{children}</PageBody>
             </div>
           </div>
           {present(footer) ? (
-            <div className={cx(band, 'ax-pb-lg')}>
+            <Band className="ax-pb-lg">
               <PageBody>{footer}</PageBody>
-            </div>
+            </Band>
           ) : null}
         </div>
         {aside?.presentation === 'sheet' ? (

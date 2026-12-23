@@ -13,5 +13,5 @@ export interface DetailPageProps extends Omit<PageHeaderProps, 'back'> {
  * and status, and a body that opens at h2. Never renders inside another page.
  */
 export function DetailPage(props: DetailPageProps) {
-  return <PageFrame name="DetailPage" width="wide" {...props} />;
+  return <PageFrame name="DetailPage" {...props} />;
 }
