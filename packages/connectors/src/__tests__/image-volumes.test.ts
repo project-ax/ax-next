@@ -579,9 +579,33 @@ describe('readImageVolumes', () => {
       },
       'could not reach the registry',
     ],
+    [
+      'a DNS failure',
+      () => {
+        throw Object.assign(new Error('getaddrinfo ENOTFOUND registry.example.com'), { code: 'ENOTFOUND' });
+      },
+      'could not reach the registry',
+    ],
+    [
+      'an error that is not the network (a bug)',
+      () => {
+        throw new TypeError("Cannot read properties of undefined (reading 'x')");
+      },
+      'unexpected error reading image settings',
+    ],
   ])('maps %s to a fixed phrase', async (_label, answer, error) => {
     const f = (async () => answer()) as typeof fetch;
-    expect(await read(`postgres@${D}`, f)).toEqual({ error });
+    const out = await read(`postgres@${D}`, f);
+    // Only the phrase is ours to show; the thrown error rides along as the cause.
+    expect(out).toMatchObject({ error });
+    expect(Object.keys(out).filter((k) => k !== 'cause')).toEqual(['error']);
+  });
+
+  it('a registry refusal carries no cause', async () => {
+    const f = (async () => new Response('nope', { status: 404 })) as typeof fetch;
+    const out = await read(`postgres@${D}`, f);
+    expect(out).toEqual({ error: 'image not found in its registry' });
+    expect('cause' in out).toBe(false);
   });
 
   it('refuses a registry whose name resolves to a private address', async () => {
@@ -817,6 +841,42 @@ describe('sandbox:image-volumes on the bus', () => {
     });
     expect(await ask({ image: ref(pg.top) })).toEqual({ paths: ['/var/lib/postgresql/data'] });
     expect(urls()).toHaveLength(3);
+  });
+
+  it('opens that race on a cold image share one read', async () => {
+    const pg = postgres();
+    const { f, urls } = registry(pg.served);
+    const ask = service(f);
+    const answers = await Promise.all([1, 2, 3].map(() => ask({ image: ref(pg.top) })));
+    for (const a of answers) expect(a).toEqual({ paths: ['/var/lib/postgresql/data'] });
+    expect(urls()).toHaveLength(3);
+  });
+
+  it('a shared read that fails is dropped, so the next open reads again', async () => {
+    const pg = postgres();
+    const { f: serve, urls } = registry(pg.served);
+    let limited = true;
+    const f = (async (input: unknown, init?: RequestInit) => {
+      if (limited) return new Response('{}', { status: 429 });
+      return serve(input as string, init);
+    }) as typeof fetch;
+    const ask = service(f);
+    const errs = await Promise.all([1, 2].map(() => failure(ask({ image: ref(pg.top) }))));
+    for (const e of errs) expect(e).toMatchObject({ message: 'registry rate limit reached' });
+    limited = false;
+    expect(await ask({ image: ref(pg.top) })).toEqual({ paths: ['/var/lib/postgresql/data'] });
+    expect(urls()).toHaveLength(3);
+  });
+
+  it('puts the thrown error behind a network failure on the PluginError as its cause', async () => {
+    const boom = new TypeError('fetch failed', { cause: new Error('connect ECONNRESET') });
+    const f = (async () => {
+      throw boom;
+    }) as typeof fetch;
+    const err = await failure(service(f)({ image: `postgres@${D}` }));
+    expect(err).toBeInstanceOf(PluginError);
+    expect(err).toMatchObject({ message: 'could not reach the registry' });
+    expect((err as Error).cause).toBe(boom);
   });
 
   it.each([

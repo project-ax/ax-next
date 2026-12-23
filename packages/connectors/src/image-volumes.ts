@@ -101,7 +101,12 @@ const REFUSED = 'registry refused anonymous access (is the image private?)';
 const UNREADABLE = 'registry sent unreadable image settings';
 const NOT_IMAGE = 'not a container image';
 
-export type ImageVolumesResult = { paths: string[] } | { error: string };
+/**
+ * The folders, or a fixed-phrase error. `cause` is the thrown error behind an
+ * unexpected failure (network, TLS, a bug): it goes on the PluginError for the
+ * host's logs, never into the phrase.
+ */
+export type ImageVolumesResult = { paths: string[] } | { error: string; cause?: unknown };
 
 type Json = Record<string, unknown>;
 
@@ -145,8 +150,9 @@ export async function readImageVolumes(
   } catch (err) {
     if (err instanceof Refusal) return { error: err.message };
     if (causedByBlocked(err)) return { error: 'registry address is not public' };
-    if (timedOut(err)) return { error: 'registry did not answer in time' };
-    return { error: 'could not reach the registry' };
+    if (timedOut(err)) return { error: 'registry did not answer in time', cause: err };
+    if (isNetworkError(err)) return { error: 'could not reach the registry', cause: err };
+    return { error: 'unexpected error reading image settings', cause: err };
   }
 }
 
@@ -163,12 +169,16 @@ export function registerImageVolumesService(
   const arch = opts.arch !== undefined ? opts.arch : hostImageArch(process.arch);
   const cache = new Map<string, readonly string[]>();
   let pinnedFetch: typeof fetch | undefined;
-  const unreadable = (message: string): PluginError =>
+  // One read per image at a time: opens that race on a cold image share it,
+  // so a burst after a deploy costs the registry one read, not one per open.
+  const inFlight = new Map<string, Promise<ImageVolumesResult>>();
+  const unreadable = (message: string, cause?: unknown): PluginError =>
     new PluginError({
       code: 'image-volumes-unreadable',
       plugin: PLUGIN_NAME,
       hookName: IMAGE_VOLUMES_HOOK,
       message,
+      ...(cause !== undefined ? { cause } : {}),
     });
 
   bus.registerService<ImageVolumesInput, ImageVolumesOutput>(
@@ -189,8 +199,13 @@ export function registerImageVolumesService(
       const known = cache.get(image);
       if (known !== undefined) return { paths: [...known] };
       const doFetch = opts.fetch ?? (pinnedFetch ??= createPinnedFetch({ timeoutMs: REQUEST_TIMEOUT_MS }));
-      const out = await readImageVolumes(image, { fetch: doFetch, arch });
-      if ('error' in out) throw unreadable(out.error);
+      let pending = inFlight.get(image);
+      if (pending === undefined) {
+        pending = readImageVolumes(image, { fetch: doFetch, arch }).finally(() => inFlight.delete(image));
+        inFlight.set(image, pending);
+      }
+      const out = await pending;
+      if ('error' in out) throw unreadable(out.error, out.cause);
       // Successes only, so an outage or a rate limit is tried again at the next open.
       if (cache.size >= CACHE_MAX) {
         const oldest = cache.keys().next().value;
@@ -509,6 +524,16 @@ function repeatsAKey(json: string): boolean {
 }
 
 /** Our per-request timeout (an AbortSignal) or one of undici's own, anywhere in the cause chain. */
+/**
+ * True for a failure to talk to the registry at all: undici's
+ * `TypeError('fetch failed')`, or an error carrying a system or undici `code`.
+ * Anything else is unexpected (a bug), and gets its own phrase.
+ */
+function isNetworkError(err: unknown): boolean {
+  if (err instanceof TypeError && err.message === 'fetch failed') return true;
+  return isObject(err) && typeof (err as { code?: unknown }).code === 'string';
+}
+
 function timedOut(err: unknown): boolean {
   for (let e: unknown = err, i = 0; e instanceof Error && i < 5; e = e.cause, i++) {
     if (e.name === 'TimeoutError' || e.name === 'AbortError') return true;
