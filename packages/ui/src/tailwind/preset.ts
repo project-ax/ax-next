@@ -80,6 +80,32 @@ const highlightVariant: { handler: PluginHandler } = {
   },
 };
 
+// DataTable draws rows as blocks when it is short of room, whatever the screen's width: beside a tablet's sidebar a table
+// gets no more than on a phone. `room-narrow` and `room-wide` measure the table's container and differ in where rows start
+// to stack. Each side of that width has a variant, so no class is there on both sides for a later stylesheet's copy of a
+// bare one to beat. `cell-fit` sizes a cell to its words, up to 240px.
+const STACKED = ['@container ax-room-narrow (max-width: 559.98px)', '@container ax-room-wide (max-width: 799.98px)'];
+const tableVariants: { handler: PluginHandler } = {
+  handler: ({ addVariant, addUtilities }) => {
+    addUtilities({
+      '.room-narrow': { containerType: 'inline-size', containerName: 'ax-room-narrow' },
+      '.room-wide': { containerType: 'inline-size', containerName: 'ax-room-wide' },
+      '.cell-fit': { display: 'inline-block', verticalAlign: 'top', width: 'max-content', maxWidth: '240px' },
+    });
+    addVariant('stacked', STACKED);
+    addVariant('tabular', ['@container ax-room-narrow (min-width: 560px)', '@container ax-room-wide (min-width: 800px)']);
+  },
+};
+
+// `filled`: the element holds something to see, so not only empty boxes and screen-reader-only words. ListRow spaces its
+// `below` with it. A named variant, because the arbitrary `has-[…]` form is banned here.
+// Tailwind puts the prefix on a class in a variant's selector, so this is ax-sr-only.
+const filledVariant: { handler: PluginHandler } = {
+  handler: ({ addVariant }) => {
+    addVariant('filled', '&:has(> :not(:empty, .sr-only))');
+  },
+};
+
 // `focus-control`: the element's own input or textarea has keyboard-visible focus. TextField's box draws the field's
 // ring from it; focus-within would also light the box around its action button, which draws its own ring.
 const focusControlVariant: { handler: PluginHandler } = {
@@ -93,6 +119,25 @@ const focusControlVariant: { handler: PluginHandler } = {
 const wrapUtilities: { handler: PluginHandler } = {
   handler: ({ addUtilities }) => {
     addUtilities({ '.break-anywhere': { overflowWrap: 'anywhere' } });
+  },
+};
+
+// `cell-label` (DataTable, stacked): a cell starts with its column's header, from data-label. The header may hold a name
+// someone wrote, so it is isolated. Screen readers already announce the column, so the text alternative is empty where the
+// browser knows that syntax. The query is written here because a cell is a labelled line only when stacked.
+const cellLabelUtilities: { handler: PluginHandler } = {
+  handler: ({ addUtilities }) => {
+    const label = {
+      '.cell-label::before': {
+        content: ['attr(data-label)', 'attr(data-label) / ""'],
+        unicodeBidi: 'isolate',
+        flexShrink: '0',
+        fontSize: v('text-meta-size'),
+        lineHeight: v('text-meta-line'),
+        color: `hsl(${v('fg-muted')})`,
+      },
+    };
+    addUtilities(Object.fromEntries(STACKED.map((query) => [query, label])));
   },
 };
 
@@ -276,9 +321,12 @@ export const axPreset: Config = {
     // tailwindcss at runtime.
     progressVariants,
     openWithinVariant,
+    tableVariants,
+    filledVariant,
     focusControlVariant,
     highlightVariant,
     wrapUtilities,
+    cellLabelUtilities,
     workingUtilities,
     searchUtilities,
     filterUtilities,

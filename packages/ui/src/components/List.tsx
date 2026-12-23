@@ -87,7 +87,8 @@ type ListRowAction =
  *   title stays on one line (full text in `title`).
  * - `titleRef` reaches the title control. On a plain-text title it makes the title a focus landing (`tabIndex=-1`, with
  *   the focus ring), never a Tab stop: for a caller that moves focus to the row's words (an answer).
- * - `below` renders under the row box in the same li, outside the click layer: interactive content is fine there.
+ * - `below` renders under the row box in the same li, outside the click layer: interactive content is fine there. It is
+ *   already padded to line up with the title, with space under it.
  * - Under `exactOptionalPropertyTypes`, pass a conditional action by spreading it, not as `onOpen={maybe}`:
  *   `<ListRow title={t} {...(canOpen ? { onOpen: () => open(id) } : {})} />`.
  */
@@ -102,6 +103,8 @@ const TITLE_TEXT: Record<ListDensity, string> = {
   comfortable: 'ax-text-body-strong',
   compact: 'ax-text-body',
 };
+
+const UNDER: Record<ListDensity, string> = { comfortable: 'filled:ax-pb-md', compact: 'filled:ax-pb-sm' };
 
 const CONTENT: Record<ListDensity, string> = {
   comfortable: 'ax-px-sm ax-pb-md',
@@ -227,11 +230,14 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
   );
 
   const LI = 'ax-m-none ax-p-none ax-border-0';
+  // Lined up with the title of a row that has no `leading`. A row may pass one that draws nothing (a closed dialog, a live region with nothing to
+  // say), so the space under it comes only with something to see.
+  const under = below ? <div className={cx('ax-px-sm', UNDER[density])}>{below}</div> : null;
   if (!expandable) {
     return (
       <li className={LI}>
         {row}
-        {below}
+        {under}
       </li>
     );
   }
@@ -239,7 +245,7 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
     <Collapsible.Root asChild open={open} onOpenChange={setOpen}>
       <li className={LI}>
         {row}
-        {below}
+        {under}
         <Collapsible.Content className={cx('ax-text-body ax-text-fg', CONTENT[density])}>{expandable.content}</Collapsible.Content>
       </li>
     </Collapsible.Root>

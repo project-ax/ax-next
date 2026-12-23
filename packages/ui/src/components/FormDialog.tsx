@@ -141,7 +141,7 @@ export function FormDialogView({
  * A dialog that is a small form (create, rename, a picker) or a view with one close button. The dialog owns the
  * request: `onSubmit` resolves to close, throws to show `errorMessage(err)` above the footer, or returns 'keep-open' to
  * stay open quietly because a field already shows the error. While it is pending the body is disabled, and Escape, the
- * overlay and Cancel do nothing. Enter in a single-line field submits. Focus starts on the first field, and on close
+ * overlay and Cancel do nothing. Enter in a single-line field submits. Focus starts on the first control that isn't a link, and on close
  * returns to the opener before `onClosed` runs. Put the fields straight in the body: it is already the form.
  */
 export function FormDialog(props: FormDialogProps) {

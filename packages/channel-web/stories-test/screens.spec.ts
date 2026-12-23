@@ -77,6 +77,28 @@ test('the index has stories', () => {
   expect(kept.filter((f) => !shots.includes(f)), 'screenshots whose story is gone').toEqual([]);
 });
 
+// The screenshots stop at three widths; a table can come apart between them, where the sidebar leaves it little room.
+test('tables fit at the widths between the screenshots', async ({ page }) => {
+  const widths = [600, 640, 900, 1024, 1100, 1200];
+  // Memory is a list, not a table, below 768px.
+  const screens = { 'admin--slack': widths, 'settings--storage': widths, 'agent-settings--memory': widths.filter((w) => w >= 768) };
+  for (const [id, at] of Object.entries(screens)) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/iframe.html?id=${id}&viewMode=story`);
+    const table = page.getByRole('table').first();
+    await table.waitFor();
+    for (const width of at) {
+      await page.setViewportSize({ width, height: 900 });
+      const { over, tallest } = await table.evaluate((t) => ({
+        over: t.parentElement!.scrollWidth - t.parentElement!.clientWidth,
+        tallest: Math.max(...[...t.querySelectorAll('tbody tr')].map((r) => r.getBoundingClientRect().height)),
+      }));
+      expect.soft(over, `${id} at ${width}: scrolls sideways`).toBeLessThanOrEqual(0);
+      expect.soft(tallest, `${id} at ${width}: a squeezed column makes rows tall`).toBeLessThan(240);
+    }
+  }
+});
+
 for (const { id } of stories) {
   for (const { name, width, height, theme } of VIEWS) {
     test(`${id} (${name})`, async ({ page, baseURL }) => {

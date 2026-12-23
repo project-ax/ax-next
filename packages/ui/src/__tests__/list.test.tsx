@@ -484,6 +484,15 @@ describe('ListRow onOpen event and below slot', () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
+  it('a row whose below is nothing adds no box for it', () => {
+    render(
+      <List label="L">
+        <ListRow title="A" below={null} />
+      </List>,
+    );
+    expect(screen.getByRole('listitem').children).toHaveLength(1);
+  });
+
   it('below sits after the row box inside the li, so the divider (between li) never splits them', () => {
     render(
       <List label="X">

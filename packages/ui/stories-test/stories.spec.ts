@@ -81,6 +81,26 @@ test('components-list--long-title stays inside its 390px box', async ({ page }) 
   expect(remove.width).toBeGreaterThanOrEqual(36);
 });
 
+// What a row holds under its words starts where the words do.
+test('components-list--with-below-notice lines `below` up with the title', async ({ page }) => {
+  await page.goto('/iframe.html?id=components-list--with-below-notice&viewMode=story');
+  const title = page.getByText('Rook Bot for Rook', { exact: true });
+  await title.waitFor();
+  const x = async (l: Locator) => (await l.boundingBox())!.x;
+  expect(await x(page.getByText('Bob is away until Monday.'))).toBe(await x(title));
+  // With something to see it keeps clear of the row's edge; with only a live region it takes no room.
+  const [filled, empty] = await page
+    .getByText('Bob is away until Monday.')
+    .locator('xpath=..')
+    .evaluate((el) => {
+      const before = getComputedStyle(el).paddingBottom;
+      el.innerHTML = '<span class="ax-sr-only">Saved</span><div></div>';
+      return [before, el.getBoundingClientRect().height];
+    });
+  expect(filled).not.toBe('0px');
+  expect(empty).toBe(0);
+});
+
 // List owns the dividers: a top border on rows 2..n only, nothing on the first row's top or the last row's bottom.
 test('components-list--basic draws dividers between rows only', async ({ page }) => {
   await page.goto('/iframe.html?id=components-list--basic&viewMode=story');
@@ -368,17 +388,54 @@ test('components-appshell--compact-open: drawer rows are 44px', async ({ page })
   expect((await today.boundingBox())!.height).toBe(44);
 });
 
-// DataTable at 390px: a table wider than the screen scrolls inside its own container. Its screen-reader-only caption and
-// hidden Actions header are absolutely positioned; if the container is not their containing block they escape the
-// clip and the whole page scrolls sideways (found on kind, Admin › Slack team bots, S6a-1 walk).
-test('components-datatable--wide-hidden-caption scrolls inside its container and the page never scrolls sideways', async ({ page }) => {
+// DataTable short of room: each row is a block of labelled lines, so nothing scrolls sideways, and it still reads as a table
+// (a display other than table's own drops the semantics unless the roles are written out).
+test('components-datatable--wide-hidden-caption stacks its rows on a phone and stays a table', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 600 });
   await page.goto('/iframe.html?id=components-datatable--wide-hidden-caption&viewMode=story');
   const table = page.getByRole('table', { name: "Team agents' own bots" });
   await table.waitFor();
-  const scroller = table.locator('xpath=..');
-  expect(await scroller.evaluate((n) => n.scrollWidth > n.clientWidth)).toBe(true);
+  expect(await table.locator('xpath=..').evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await expect(table.getByRole('columnheader')).toHaveText(['Bot', 'Set up by', 'Added', 'Status', 'Actions']);
+  const cells = table.getByRole('row').nth(1).getByRole('cell');
+  await expect(cells).toHaveCount(5);
+  const label = (n: number) => cells.nth(n).evaluate((el) => getComputedStyle(el, '::before').content);
+  expect(await label(0)).toBe('none');
+  // The empty text after the slash keeps a screen reader from hearing the header twice.
+  expect(await label(1)).toBe('"Set up by" / ""');
+  expect(await label(4)).toBe('none');
+  // Each cell is its own line, in column order.
+  const tops = await cells.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().top));
+  expect(tops).toEqual([...tops].sort((x, y) => x - y));
+  expect(new Set(tops).size).toBe(5);
+});
+
+test('components-datatable--short-cells-beside-grow: a cell stays on one line beside a column that grows', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await page.goto('/iframe.html?id=components-datatable--short-cells-beside-grow&viewMode=story');
+  const table = page.getByRole('table', { name: 'Files' });
+  await table.waitFor();
+  const lines = await table.getByRole('cell').evaluateAll((els) =>
+    els.map((el) => {
+      const text = document.createRange();
+      text.selectNodeContents(el.firstElementChild!.firstChild!);
+      return text.getClientRects().length;
+    }),
+  );
+  // The dates, the headers, and a short name in a column that may wrap; a long name stops at 240px.
+  expect([lines[1], lines[2], lines[4]]).toEqual([1, 1, 1]);
+  const heads = await table.getByRole('columnheader').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+  expect(new Set(heads).size).toBe(1);
+  const long = await table.getByRole('cell').nth(5).evaluate((el) => el.firstElementChild!.getBoundingClientRect().width);
+  expect(long).toBeLessThanOrEqual(240);
+  expect(long).toBeGreaterThan(200);
+  // An aligned Stack around it must not shrink it to nothing.
+  await table.evaluate((t) => {
+    const room = t.parentElement!.parentElement!;
+    Object.assign(room.style, { display: 'flex', flexDirection: 'column', alignItems: 'flex-start' });
+  });
+  expect((await table.boundingBox())!.width).toBeGreaterThan(500);
 });
 
 // DataTable: inline code in a column sized to content, beside a long grow column. Inline code must keep its words whole

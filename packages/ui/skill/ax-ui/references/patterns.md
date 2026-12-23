@@ -531,7 +531,7 @@ Source: `src/components/ConfirmAction.tsx`. Stories (`Components/ConfirmAction`)
 A dialog that is a small form (create, rename, a picker) or a view with one close button. The dialog owns the
 request: `onSubmit` resolves to close, throws to show `errorMessage(err)` above the footer, or returns 'keep-open' to
 stay open quietly because a field already shows the error. While it is pending the body is disabled, and Escape, the
-overlay and Cancel do nothing. Enter in a single-line field submits. Focus starts on the first field, and on close
+overlay and Cancel do nothing. Enter in a single-line field submits. Focus starts on the first control that isn't a link, and on close
 returns to the opener before `onClosed` runs. Put the fields straight in the body: it is already the form.
 
 Source: `src/components/FormDialog.tsx`. Stories (`Components/FormDialog`): Form, BusyAndError, ViewOnly, LongBody, Trigger.
@@ -1034,14 +1034,18 @@ Source: `src/components/Nav.tsx`. Stories: under `NavSection`.
 
 ### DataTable
 
-_No doc comment._
+Rows of facts under column headers. `grow` goes on the one column with free text: it takes the spare width. Other
+columns fit their content on one line, or wrap at 240px with `wrap`. Short of room, each row becomes a block: the first
+column is its heading (so make it the row's name), the growing one its text, and the others lines that start with their
+header.
 
-Source: `src/components/DataTable.tsx`. Stories (`Components/DataTable`): Ready, HiddenCaption, Loading, Refreshing, ErrorState, Empty, LongText, ShortTokensBesideLongWord, WideHiddenCaption, CodeNameBesideLongText.
+Source: `src/components/DataTable.tsx`. Stories (`Components/DataTable`): Ready, HiddenCaption, Loading, Refreshing, ErrorState, Empty, LongText, ShortTokensBesideLongWord, WideHiddenCaption, CodeNameBesideLongText, ShortCellsBesideGrow.
 
 | Prop | Required | Type | Description |
 |---|---|---|---|
 | `caption` | required | `string` | Names the table. Package-rendered text: isolated and wrapping. |
 | `hideCaption` | optional | `boolean` |  |
+| `stack` | optional | `"wide" \| "narrow"` | Rows become blocks when the table has less than this much room: 560px, or 'wide' for 800px. For a table whose short columns alone nearly fill a page. |
 | `columns` | required | `readonly DataTableColumn<R>[]` |  |
 | `rows` | required | `readonly R[]` |  |
 | `rowKey` | required | `(row: R) => string` |  |

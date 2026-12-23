@@ -112,7 +112,7 @@ export function StorageLimitsCard({ limits, onSaved }: StorageLimitsCardProps) {
 
   return (
     <Form onSubmit={() => void save()} noValidate>
-      <Section title="Storage limits" description="Everyone gets the same two settings. You can change them any time.">
+      <Section title="Storage limits" titleHidden description="Everyone gets the same two settings. You can change them any time.">
         <Card>
           <Stack gap="lg">
             <Stack gap="lg">
