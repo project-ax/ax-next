@@ -2206,6 +2206,22 @@ describe('restart_with_services (dev services on demand)', () => {
       expect(out2).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'chat-run-timeout' })]);
       expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toEqual([{ reqId: 'req-2', reason: 'chat-run-timeout' }]);
     });
+
+    it('(guard) a wait on that sandbox the runner did not fold is left to the old runner', async () => {
+      const { t, p1, release } = await routedRestartWithSlowError();
+      await vi.advanceTimersByTimeAsync(500);
+      const p3 = t.invoke('placeholder', 'conv-1', 'req-3'); // its own limit: at 1_500
+      await waitFor(() => t.queued.length === 3, 'message 3 routed into s-1');
+      const out3 = track(p3);
+      await vi.advanceTimersByTimeAsync(500); // req-1's limit, at 1_000
+      await waitFor(() => t.turnErrors.some((e) => e.reqId === 'req-1'), 'req-1 timed out');
+      await t.endSegment('s-1', 'conv-1', 'req-1', []);
+      release();
+      await p1;
+      await flush();
+      expect(out3).toEqual([]);
+      expect(t.turnErrors.filter((e) => e.reqId === 'req-3')).toEqual([]);
+    });
   });
 
   // TASK-1263 — a decision continuation @ax/decisions queued on the old
