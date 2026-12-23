@@ -26,7 +26,7 @@ export default defineConfig({
     // and lands on ours. `resolve.dedupe` does NOT help — externalized deps
     // never reach Vite's resolver in the first place.
     server: { deps: { inline: ['@testing-library/jest-dom'] } },
-    include: ['src/**/*.test.{ts,tsx}', 'mock/**/*.test.ts'],
+    include: ['src/**/*.test.{ts,tsx}', 'mock/**/*.test.ts', 'stories/**/*.test.ts'],
     // Some of this package's suites spin up a real Postgres testcontainer.
     // Bare hooks otherwise inherit vitest's 10s default hookTimeout, which
     // container boot routinely blows past under CI/monorepo-wide load. Set

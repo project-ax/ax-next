@@ -5,7 +5,8 @@ import { createServer } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(fileURLToPath(new URL('../storybook-static', import.meta.url)));
+// STORIES_ROOT: another package's build (channel-web's app screens), relative to where this is started.
+const root = process.env.STORIES_ROOT ? resolve(process.env.STORIES_ROOT) : resolve(fileURLToPath(new URL('../storybook-static', import.meta.url)));
 const port = Number(process.env.PORT ?? 6007);
 const types = {
   '.html': 'text/html; charset=utf-8',

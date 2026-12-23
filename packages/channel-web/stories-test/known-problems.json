@@ -1,0 +1,19 @@
+[
+  {
+    "rule": "label-content-name-mismatch",
+    "element": ", resting. Sw",
+    "seenIn": "workspace-today--empty (desktop)",
+    "problem": "The agent switcher shows the avatar's initial and the name, but its spoken name starts at the name."
+  },
+  {
+    "rule": "sideways-scroll",
+    "story": "admin--connector-directory",
+    "views": [
+      "phone",
+      "tablet"
+    ],
+    "element": "ax-overflow-y-auto",
+    "seenIn": "admin--connector-directory (phone)",
+    "problem": "Long connector names run past the edge of the page on narrow screens."
+  }
+]

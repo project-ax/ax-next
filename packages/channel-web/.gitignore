@@ -1,2 +1,7 @@
 .mock-data/
 dist/
+
+# Storybook build output and Playwright run artifacts (stories:test).
+storybook-static/
+test-results/
+playwright-report/

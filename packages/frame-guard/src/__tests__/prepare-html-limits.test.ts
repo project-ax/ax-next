@@ -22,7 +22,11 @@ const MiB = 1024 * KiB;
 /** The most the content origin hands the transform (MAX_HTML_TRANSFORM_BYTES). */
 const CAP = 4 * MiB;
 
-/** Wall-clock ceiling for an abort. Measured at single-digit to a few hundred ms; CI machines are slower, not 4x slower. */
+/**
+ * CPU ceiling for an abort, in milliseconds. Measured at single-digit to a few hundred ms; CI machines are slower, not 4x slower.
+ * CPU time, not wall time: on a runner busy with other suites one of these pages went from 170 ms to 1,017 ms of wall time and stayed under
+ * 250 ms of CPU, and the wall-clock version of this check failed there with nothing wrong.
+ */
 const FAST_MS = 1000;
 /** Growth in the heap while a hostile page was being refused. Measured at a few tens of MB. */
 const HEAP_MB = 200;
@@ -135,8 +139,8 @@ function bestRun(html: string, limits: PrepareLimits = {}, maxMs = FAST_MS): Run
   let best: Run | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     const r = run(html, limits);
-    if (best === undefined || r.ms < best.ms) best = r;
-    if (r.ms < maxMs && r.grownMB < HEAP_MB) break;
+    if (best === undefined || r.cpuMs < best.cpuMs) best = r;
+    if (r.cpuMs < maxMs && r.grownMB < HEAP_MB) break;
   }
   return best as Run;
 }
@@ -149,7 +153,7 @@ function verdict(r: Run | PrepareResult): string {
 
 /** Generous for ordinary machines, not so for the minutes these used to take. */
 function expectFast(r: Run, maxMs = FAST_MS): void {
-  expect(r.ms, 'milliseconds to answer').toBeLessThan(maxMs);
+  expect(r.cpuMs, 'milliseconds of CPU to answer').toBeLessThan(maxMs);
   expect(r.samples, 'the transform never looked at the clock, so the heap was never sampled').toBeGreaterThan(0);
   expect(r.grownMB, 'MB of heap growth').toBeLessThan(HEAP_MB);
 }
@@ -162,7 +166,7 @@ describe("the reviewer's two inputs, scaled to the 4 MiB cap", () => {
     // regression is a quick failure here instead of a hung run below.
     const canary = bestRun(nestedDivs(CAP / 32));
     expect(verdict(canary)).toBe('too_deep');
-    expect(canary.ms).toBeLessThan(FAST_MS);
+    expect(canary.cpuMs).toBeLessThan(FAST_MS);
 
     const full = bestRun(nestedDivs(CAP));
     expect(verdict(full)).toBe('too_deep');
@@ -173,7 +177,7 @@ describe("the reviewer's two inputs, scaled to the 4 MiB cap", () => {
     // 16 KiB of this took 1.6 s and 250 MB in plain parse5, and 4 MiB ended the process.
     const canary = bestRun(reconstruct(16 * KiB));
     expect(verdict(canary)).toBe('too_many_nodes');
-    expect(canary.ms).toBeLessThan(FAST_MS);
+    expect(canary.cpuMs).toBeLessThan(FAST_MS);
     expect(canary.grownMB).toBeLessThan(HEAP_MB);
 
     const full = bestRun(reconstruct(CAP));
@@ -243,7 +247,7 @@ describe('other shapes that cost parse5 minutes, at the 4 MiB cap', () => {
     if (canary !== false) {
       const small = bestRun(make(canary === true ? CAP / 32 : canary), limits);
       expect(reasons).toContain(verdict(small));
-      expect(small.ms).toBeLessThan(FAST_MS);
+      expect(small.cpuMs).toBeLessThan(FAST_MS);
     }
     const full = bestRun(make(CAP), limits, ms);
     expect(reasons).toContain(verdict(full));
@@ -325,7 +329,7 @@ describe('each limit on its own, with a small page', () => {
       const page = reconstruct(40 * KiB, 100);
       const out = run(page, { maxNodes: 20_000 });
       expect(verdict(out)).toBe('too_many_nodes');
-      expect(out.ms).toBeLessThan(FAST_MS);
+      expect(out.cpuMs).toBeLessThan(FAST_MS);
     });
 
     it('is the number of nodes in ONE parse: another pass starts again from zero', () => {
@@ -496,7 +500,7 @@ describe('each limit on its own, with a small page', () => {
       page += `</div>${'<div><span></div>'.repeat(500)}`;
       const out = bestRun(page);
       expect(verdict(out)).toBe('output_too_large');
-      expect(out.ms).toBeLessThan(FAST_MS);
+      expect(out.cpuMs).toBeLessThan(FAST_MS);
       expect(out.grownMB).toBeLessThan(HEAP_MB);
     });
 
@@ -662,9 +666,9 @@ describe('a page the serializer would have to rewrite millions of characters of'
       timeout: 50_000,
     });
     expect(child.status, `the child ended with ${child.signal ?? child.status}: ${child.stderr.slice(-600)}`).toBe(0);
-    const answer = JSON.parse(child.stdout.trim().split('\n').pop() ?? '{}') as { ok: boolean; reason: string | null; ms: number };
+    const answer = JSON.parse(child.stdout.trim().split('\n').pop() ?? '{}') as { ok: boolean; reason: string | null; cpuMs: number };
     expect(answer).toMatchObject({ ok: false, reason: 'output_too_large' });
-    expect(answer.ms).toBeLessThan(FAST_MS);
+    expect(answer.cpuMs).toBeLessThan(FAST_MS);
   });
 });
 
