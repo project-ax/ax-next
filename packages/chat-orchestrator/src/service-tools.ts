@@ -133,8 +133,9 @@ export function atCapRefusal(max: number): string {
 
 export function restartAccepted(set: string): string {
   return (
-    `Restarting with the ${set} services. Your turn ends here and continues in a new sandbox. ` +
-    'Finish this reply in a sentence; do not start new work.'
+    `Restarting with the ${set} services. Your turn ends here and continues in a new sandbox, where AX tells you what's running. ` +
+    "This sandbox runs no more tools. Anything you ran here used its old services, so don't describe the new ones yet. " +
+    'Finish this reply in a sentence.'
   );
 }
 

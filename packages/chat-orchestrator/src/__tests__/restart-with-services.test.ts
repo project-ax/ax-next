@@ -454,7 +454,13 @@ describe('restart_with_services (dev services on demand)', () => {
     expect(t.opens[0]!.services).toBeUndefined(); // an on-demand set is off until asked for
 
     const r = await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' });
-    expect(r).toEqual({ ok: true, message: expect.stringContaining('Your turn ends here') });
+    expect(r).toEqual({
+      ok: true,
+      message:
+        "Restarting with the e2e services. Your turn ends here and continues in a new sandbox, where AX tells you what's running. " +
+        "This sandbox runs no more tools. Anything you ran here used its old services, so don't describe the new ones yet. " +
+        'Finish this reply in a sentence.',
+    });
     expect(t.row('conv-1').serviceSet).toBe('e2e');
 
     await t.endSegment('s-1', 'conv-1', 'req-1');
