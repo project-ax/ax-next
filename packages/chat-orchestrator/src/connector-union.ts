@@ -188,7 +188,8 @@ function toResolvedConnector(c: ConnectorsResolveOutput): ResolvedConnectorForOr
  * things: an absent hook means there are NO connectors, a throw means they are
  * UNKNOWN. `onReadFailed` says which: it is called once, only when the read
  * throws. The spawn's service-set drop must not read "unknown" as "the set is
- * gone" (TASK-1234). The other caller, `foldedConnectorsChanged`, doesn't pass it.
+ * gone" (TASK-1234). The routing compare, `foldedConnectorsChanged`, passes it
+ * too: it must not read "unknown" as "the connectors changed" (TASK-1266).
  *
  * `attachmentIds` is the agent row's `connector_attachments` (TASK-107);
  * `exclusions` is its `connector_exclusions` (TASK-739) — ids the person removed
