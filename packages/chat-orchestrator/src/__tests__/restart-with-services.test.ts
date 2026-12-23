@@ -2223,6 +2223,9 @@ describe('restart_with_services: a message during the restart open (C1)', () => 
     // Every chat_turn_error log line throws. Before TASK-1264 that made every
     // turn-error fire reject (so the turn threw, and the folded continuation
     // heard nothing); now the line is dropped and every fire still goes out.
+    // So this no longer reaches the finally's `.catch` on the folded fires:
+    // fireTurnError cannot reject any more, and the release here is the
+    // normal path's.
     const t = await setup({ openGate: { on: 2, until }, openSessionThrowsOn: 2, throwOnLog: 'chat_turn_error' });
     const p1 = t.invoke('s-1', 'conv-1', 'req-1');
     await waitFor(() => t.queued.some((q) => q.entry.type === 'user-message'), 'the first message');
