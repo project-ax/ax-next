@@ -11,11 +11,8 @@
  * so the card can show its problem row with Reconnect (the status carries no
  * word about the token, so a refused change is how the page finds out).
  *
- * Rename is modelled on Admin › Slack's `RenameDialog`: a package `FormDialog`
- * owns the request and ignores close requests while Slack answers, and the form
- * mounts on every opening (prefilled, no leftover error). A refusal says why in
- * the dialog, which stays open; a stale one or a rename that lands closes it. A
- * rename that lands reads the status again; the card's title then shows the
+ * Rename is the shared `BotRenameDialog` (components/slack), which Admin › Slack
+ * opens too. A rename that lands reads the status again; the card's title then shows the
  * @handle the server read again after the rename (the display name people type,
  * which follows it: TASK-1185).
  *
@@ -36,8 +33,9 @@
  * shared dialog, or the pinned copy below.
  */
 import { useRef, useState } from 'react';
-import { BotTokenReplaceDialog } from '@/components/slack/BotTokenReplaceDialog';
-import { FilePicker, FormDialog, Image, Notice, Stack, TextField } from '@project-ax/ui';
+import { BotRenameDialog } from '@/components/slack/BotRenameDialog';
+import { BotTokenReplaceDialog } from '@/components/slack/TokenReplaceDialog';
+import { FilePicker, FormDialog, Image, Notice, Stack } from '@project-ax/ui';
 import {
   AGENT_SLACK_BOT_CHANGE_COPY,
   agentSlackBotChangeErrorCopy,
@@ -102,61 +100,32 @@ interface ChangeDialogProps {
   onChanged: () => void;
 }
 
-// Both dialogs mount per opening: Rename prefilled with the current name, Picture with nothing picked, neither with an
-// old error.
-export function RenameDialog(props: ChangeDialogProps) {
-  if (!props.open) return null;
-  return <RenameForm {...props} />;
-}
-
-function RenameForm({ onOpenChange, agentId, bot, onTokenDead, onChanged }: ChangeDialogProps) {
-  const [name, setName] = useState(bot.botName);
-  const [nameError, setNameError] = useState<string | null>(null);
-
-  async function submit() {
-    setNameError(null);
-    try {
-      await renameAgentSlackBot(agentId, name);
-    } catch (err) {
-      logRequestFailure(err, 'agent-slack');
-      if (agentSlackBotStale(err)) {
-        onChanged();
-        return;
-      }
-      // The dialog stays open and says what to do and who can; the card shows its row too.
-      if (agentSlackBotTokenDead(err)) onTokenDead();
-      const copy = agentSlackBotChangeErrorCopy(err, bot);
-      if (copy.field === 'botName') {
-        setNameError(copy.message);
-        return 'keep-open' as const;
-      }
-      throw err;
-    }
-    onChanged();
-  }
-
+export function RenameDialog({ open, onOpenChange, agentId, bot, onTokenDead, onChanged }: ChangeDialogProps) {
   return (
-    <FormDialog
-      open
+    <BotRenameDialog
+      open={open}
       onOpenChange={onOpenChange}
-      size="sm"
-      title="Rename the bot"
+      current={bot.botName}
       description="Only the name changes. It stays in the channels it's in, and nobody has to invite it again."
-      submitLabel="Rename"
-      onSubmit={submit}
-      errorMessage={(err) => agentSlackBotChangeErrorCopy(err, bot).message}
-    >
-      <TextField
-        label="Bot name"
-        description="The name people see in Slack."
-        value={name}
-        onChange={setName}
-        error={nameError ?? undefined}
-      />
-    </FormDialog>
+      rename={async (name) => {
+        try {
+          return await renameAgentSlackBot(agentId, name);
+        } catch (err) {
+          logRequestFailure(err, 'agent-slack');
+          // The dialog stays open and says what to do and who can; the card shows its row too.
+          if (!agentSlackBotStale(err) && agentSlackBotTokenDead(err)) onTokenDead();
+          throw err;
+        }
+      }}
+      errorCopy={(err) => agentSlackBotChangeErrorCopy(err, bot)}
+      isStale={agentSlackBotStale}
+      onRenamed={onChanged}
+      onStale={onChanged}
+    />
   );
 }
 
+// Mounts per opening: nothing picked, no old error.
 export function PictureDialog(props: ChangeDialogProps & { onSaved: () => void }) {
   if (!props.open) return null;
   return <PictureForm {...props} />;

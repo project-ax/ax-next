@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
-import { BotTokenReplaceDialog } from '../BotTokenReplaceDialog';
+import { BotTokenReplaceDialog } from '../TokenReplaceDialog';
 import { fakeConfigRefreshToken } from '@/test-utils/fake-slack-tokens';
 
 const TOKEN = fakeConfigRefreshToken('BOTREPLACESECRET');
@@ -165,7 +165,7 @@ describe('BotTokenReplaceDialog', () => {
     expect(steps[1]).toHaveTextContent('Paste its refresh token below. We keep it encrypted, and nobody can read it back.');
     const field = tokenInput(dialog);
     expect(field).toHaveAttribute('type', 'password');
-    expect(field).toHaveAttribute('id', 'slack-bot-replace-refresh-token');
+    expect(field).toHaveAttribute('id', 'slack-replace-refresh-token');
     expect(field).toHaveAttribute('autocomplete', 'off');
     // A password field invites a password manager to save what's pasted: 1Password, LastPass and Bitwarden each skip a
     // field marked this way.
@@ -260,6 +260,17 @@ describe('BotTokenReplaceDialog', () => {
     expect(screen.getByRole('dialog', { name: TITLE })).toBeInTheDocument();
     expect(events).toEqual([]);
     expectTokenNowhere();
+  });
+
+  it("a second refusal doesn't leave the first one's words under the field", async () => {
+    const { replace } = renderDialog();
+    replace.mockRejectedValueOnce(new Refusal('field')).mockRejectedValueOnce(new Refusal('form'));
+    const dialog = openDialog();
+    pasteAndSubmit(dialog);
+    expect(await within(dialog).findByText(FIELD_ERROR)).toBeInTheDocument();
+    pasteAndSubmit(dialog);
+    expect(await within(dialog).findByText(FORM_ERROR)).toBeInTheDocument();
+    expect(within(dialog).queryByText(FIELD_ERROR)).toBeNull();
   });
 
   it.each([

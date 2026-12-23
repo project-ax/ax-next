@@ -1,6 +1,6 @@
 /**
  * "Team agents' own bots" in Admin › Slack (TASK-1172): every bot a team admin
- * gave a team agent, who set it up, whether it is live, and a Disconnect. An
+ * gave a team agent, who set it up, whether it is live, and a Remove. An
  * admin who is offboarding someone reads this list to see which bots need
  * rebuilding: when the person who set one up has left, nobody can change its
  * Slack app any more.
@@ -17,7 +17,7 @@
  *                                            "no bots" (an admin relies on this;
  *                                            the client gives up after
  *                                            REQUEST_TIMEOUT_MS)
- *   after a Disconnect, or finding someone   the list is read again and the tab
+ *   after a Remove, or finding someone       the list is read again and the tab
  *   else already did it                      is told its apps changed; when
  *                                            the Slack app couldn't be deleted,
  *                                            a note says so and outlives that
@@ -25,7 +25,7 @@
  *
  * Each row carries only what an admin reads: a bot's name and @handle, its
  * approver's name (or "A former member"), when it was asked for and whether it
- * is live. The bot's install id is the key Disconnect and Replace take and is
+ * is live. The bot's install id is the key Remove and Replace take and is
  * never drawn.
  *
  * Replace token (TASK-1173): on a live row the viewer set up, it opens the shared
@@ -33,16 +33,17 @@
  * approver gets it (`viewerIsApprover`), and the server refuses anyone else. A
  * replace changes nothing the list shows, so it isn't read again: the card says
  * "Token replaced" and that note outlives a re-read like `leftOver` does. A
- * refusal that says the row is out of date (rebuilt, claimed or disconnected in
+ * refusal that says the row is out of date (rebuilt, claimed or removed in
  * another tab) closes the dialog and reads the list again.
  *
  * A live bot whose approver is gone says "Needs rebuilding": nobody can replace
- * its token any more. Disconnecting it is how it gets rebuilt, and its
- * Disconnect dialog says so.
+ * its token any more. Removing it is how it gets rebuilt, and the shared
+ * `BotRemoveDialog` says so.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BotTokenReplaceDialog } from '@/components/slack/BotTokenReplaceDialog';
-import { AsyncState, Button, Card, ConfirmAction, DataTable, Inline, Notice, Section, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
+import { BotRemoveDialog } from '@/components/slack/BotRemoveDialog';
+import { BotTokenReplaceDialog } from '@/components/slack/TokenReplaceDialog';
+import { AsyncState, Button, Card, DataTable, Inline, Notice, Section, Stack, StatusBadge, Text, Timestamp, type DataTableColumn } from '@project-ax/ui';
 import { logRequestFailure } from '@/lib/http';
 import {
   disconnectTeamBot,
@@ -67,8 +68,8 @@ export interface SlackBotsCardProps {
 export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [asking, setAsking] = useState<AdminSlackBot | null>(null);
-  // The bot whose Slack app a disconnect couldn't delete. Held here, apart from the list, so it outlasts the re-read.
-  const [leftOver, setLeftOver] = useState<string | null>(null);
+  // The bot whose Slack app a removal couldn't delete. Held here, apart from the list, so it outlasts the re-read.
+  const [leftOver, setLeftOver] = useState<AdminSlackBot | null>(null);
   // The bot whose token dialog is open, and the note a replace leaves. Held apart from the list too: a replace doesn't re-read it.
   const [replacing, setReplacing] = useState<AdminSlackBot | null>(null);
   const [replaced, setReplaced] = useState<string | null>(null);
@@ -99,7 +100,7 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
     setLoad((was) =>
       was.kind === 'ready' ? { kind: 'ready', bots: was.bots.filter((b) => b.installId !== bot.installId) } : was,
     );
-    if (!appDeleted) setLeftOver(bot.botName);
+    if (!appDeleted) setLeftOver(bot);
     void read();
     onAppsChanged();
   }
@@ -169,10 +170,10 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
           )}
           <Button
             size="sm"
-            aria-label={`Disconnect ${bot.botName}`}
+            aria-label={bot.state === 'live' ? `Remove ${bot.botName} from Slack` : `Stop setting up ${bot.botName}`}
             onClick={() => setAsking(bot)}
           >
-            Disconnect
+            {bot.state === 'live' ? 'Remove' : 'Stop setting up'}
           </Button>
         </Inline>
       ),
@@ -183,7 +184,10 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
     <>
       {leftOver !== null && (
         <Notice tone="info">
-          {`${leftOver} is disconnected, but we couldn't confirm its Slack app was deleted. It's listed above, with the Slack apps we couldn't delete.`}
+          {leftOver.state === 'live'
+            ? `We removed ${leftOver.botName}, but we couldn't confirm its Slack app was deleted, so it may still be in Slack.`
+            : `We stopped setting up ${leftOver.botName}, but we couldn't confirm its Slack app was deleted.`}{' '}
+          It&apos;s listed above, with the Slack apps we couldn&apos;t delete.
         </Notice>
       )}
       {replaced !== null && (
@@ -228,7 +232,7 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
                 {anyFormerMember && (
                   <Text role="meta">
                     When the person who set up a bot has left, nobody can replace its Slack token any more, so it needs
-                    rebuilding: disconnect it here, and a team admin of its agent can set up a new one.
+                    rebuilding: remove it here, and a team admin of its agent can set up a new one.
                   </Text>
                 )}
               </Stack>
@@ -250,7 +254,7 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
           onStale={staleRow}
         />
       )}
-      <DisconnectBotDialog
+      <RemoveBotDialog
         bot={asking}
         onClose={() => setAsking(null)}
         onGone={gone}
@@ -260,7 +264,7 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
   );
 }
 
-function DisconnectBotDialog({
+function RemoveBotDialog({
   bot,
   onClose,
   onGone,
@@ -276,9 +280,6 @@ function DisconnectBotDialog({
   const shown = useRef<AdminSlackBot | null>(null);
   if (bot !== null) shown.current = bot;
   const b = shown.current;
-  const pending = b?.state === 'pending';
-  const name = b?.botName ?? '';
-  const needsRebuilding = b?.state === 'live' && b.approver === null;
 
   async function confirm() {
     if (bot === null) return;
@@ -297,24 +298,17 @@ function DisconnectBotDialog({
   }
 
   return (
-    <ConfirmAction
+    <BotRemoveDialog
       open={bot !== null}
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-      title={pending ? `Stop setting up ${name}?` : `Disconnect ${name}?`}
-      description={
-        pending
-          ? "We'll delete the Slack app that was started for it. A team admin can ask for a bot again any time."
-          : `${name} leaves every Slack channel it's in, and mentioning it stops working. We'll delete its Slack app.${
-              needsRebuilding
-                ? " Its approver has left, so this is how it gets rebuilt: once it's disconnected, a team admin of its agent sets up a new one from the agent's settings, and every channel needs /invite again."
-                : ''
-            }`
-      }
-      confirmLabel={pending ? 'Stop setting up' : 'Disconnect'}
+      botName={b?.botName ?? ''}
+      handle={b?.handle ?? null}
+      pending={b?.state === 'pending'}
+      needsRebuilding={b?.state === 'live' && b.approver === null}
+      remove={confirm}
       errorMessage={() => GENERIC_FAILURE}
-      onConfirm={confirm}
     />
   );
 }

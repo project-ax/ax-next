@@ -101,7 +101,7 @@ describe('the list', () => {
     expect(within(live).getByText('@salesdesk')).toBeInTheDocument();
     expect(within(live).getByText('Sam Sales')).toBeInTheDocument();
     expect(within(live).getByText('Live')).toBeInTheDocument();
-    expect(within(live).getByRole('button', { name: 'Disconnect Sales Desk' })).toHaveTextContent('Disconnect');
+    expect(within(live).getByRole('button', { name: 'Remove Sales Desk from Slack' })).toHaveTextContent('Remove');
     // Nobody has left: no line about it.
     expect(screen.queryByText(/has left/)).toBeNull();
     expect(screen.queryByText('Needs rebuilding')).toBeNull();
@@ -116,7 +116,7 @@ describe('the list', () => {
     expect(within(rowOf('Support Bot')).queryByText('A former member')).toBeNull();
     expect(
       screen.getByText(
-        'When the person who set up a bot has left, nobody can replace its Slack token any more, so it needs rebuilding: disconnect it here, and a team admin of its agent can set up a new one.',
+        'When the person who set up a bot has left, nobody can replace its Slack token any more, so it needs rebuilding: remove it here, and a team admin of its agent can set up a new one.',
       ),
     ).toBeInTheDocument();
   });
@@ -177,21 +177,21 @@ describe('the list', () => {
   });
 });
 
-describe('Disconnect', () => {
+describe('Remove', () => {
   it("asks first, in words for a live bot or an unfinished one; Keep it sends nothing", async () => {
     renderCard(ready(PENDING, LIVE));
     await screen.findByRole('table');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect Sales Desk' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Sales Desk from Slack' }));
     let dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: 'Disconnect Sales Desk?' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Remove @salesdesk from Slack?' })).toBeInTheDocument();
     expect(
-      within(dialog).getByText("Sales Desk leaves every Slack channel it's in, and mentioning it stops working. We'll delete its Slack app."),
+      within(dialog).getByText("Sales Desk leaves every Slack channel it's in, and @salesdesk stops working. We'll delete its Slack app."),
     ).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect Support Bot' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop setting up Support Bot' }));
     dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Stop setting up Support Bot?' })).toBeInTheDocument();
     expect(
@@ -204,23 +204,23 @@ describe('Disconnect', () => {
     expect(document.body.textContent).not.toMatch(/\bAX\b/);
   });
 
-  it('the Disconnect dialog does not say the shared bot answers again (it no longer reaches channels)', async () => {
+  it('the Remove dialog does not say the shared bot answers again (it no longer reaches channels)', async () => {
     renderCard(ready(LIVE));
     await screen.findByRole('table');
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect Sales Desk' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Sales Desk from Slack' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).not.toHaveTextContent(/shared bot/i);
     expect(dialog).not.toHaveTextContent('The shared bot answers');
   });
 
-  it('confirming disconnects by install id, reads the list again and tells the tab its apps changed', async () => {
+  it('confirming removes by install id, reads the list again and tells the tab its apps changed', async () => {
     list.mockResolvedValueOnce(ready(PENDING, LIVE));
     list.mockResolvedValueOnce(ready(PENDING));
     const onAppsChanged = vi.fn();
     render(<SlackBotsCard onAppsChanged={onAppsChanged} />);
     await screen.findByRole('table');
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect Sales Desk' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Disconnect' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Sales Desk from Slack' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(onAppsChanged).toHaveBeenCalledTimes(1));
     expect(disconnect).toHaveBeenCalledWith(LIVE.installId);
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
@@ -231,21 +231,36 @@ describe('Disconnect', () => {
     expect(screen.queryByText(/couldn.t confirm/)).toBeNull();
   });
 
-  it("a disconnect whose Slack app couldn't be deleted says so in the card", async () => {
+  it("a removal whose Slack app couldn't be deleted says so in the card", async () => {
     disconnect.mockResolvedValueOnce({ appDeleted: false });
     list.mockResolvedValueOnce(ready(LIVE));
     list.mockResolvedValueOnce(ready());
     render(<SlackBotsCard onAppsChanged={vi.fn()} />);
     await screen.findByRole('table');
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect Sales Desk' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Disconnect' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Sales Desk from Slack' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }));
     // It outlives the read that finds no bots left.
     const note = await screen.findByText(
-      "Sales Desk is disconnected, but we couldn't confirm its Slack app was deleted. It's listed above, with the Slack apps we couldn't delete.",
+      "We removed Sales Desk, but we couldn't confirm its Slack app was deleted, so it may still be in Slack. It's listed above, with the Slack apps we couldn't delete.",
     );
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     expect(note).toBeInTheDocument();
     expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it("an unfinished bot whose Slack app couldn't be deleted was never in Slack, so the note doesn't say it may be", async () => {
+    disconnect.mockResolvedValueOnce({ appDeleted: false });
+    list.mockResolvedValueOnce(ready(PENDING));
+    list.mockResolvedValueOnce(ready());
+    render(<SlackBotsCard onAppsChanged={vi.fn()} />);
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop setting up Support Bot' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Stop setting up' }));
+    expect(
+      await screen.findByText(
+        "We stopped setting up Support Bot, but we couldn't confirm its Slack app was deleted. It's listed above, with the Slack apps we couldn't delete.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("no-bot (someone got there first) closes the dialog, reads the list again and tells the tab, whose leftover apps may have changed too", async () => {
@@ -255,8 +270,8 @@ describe('Disconnect', () => {
     const onAppsChanged = vi.fn();
     render(<SlackBotsCard onAppsChanged={onAppsChanged} />);
     await screen.findByRole('table');
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect Sales Desk' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Disconnect' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Sales Desk from Slack' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.queryByRole('table')).toBeNull();
@@ -265,15 +280,18 @@ describe('Disconnect', () => {
   });
 
   it('a failure says so in the dialog and keeps the bot', async () => {
+    const warn = vi.spyOn(console, 'warn');
     disconnect.mockRejectedValueOnce(new SlackAdminError(500, 'internal'));
     renderCard(ready(LIVE));
     await screen.findByRole('table');
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect Sales Desk' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Sales Desk from Slack' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Something went wrong. Try again in a minute.');
-    expect(within(dialog).getByRole('button', { name: 'Disconnect' })).toBeEnabled();
+    expect(within(dialog).getByRole('button', { name: 'Remove' })).toBeEnabled();
     expect(list).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls.some(([line]) => String(line).startsWith('[slack-bots-admin]'))).toBe(true);
+    warn.mockRestore();
   });
 });
 
@@ -292,7 +310,7 @@ function pasteAndSubmit(dialog: HTMLElement) {
 }
 
 describe('Replace token, for the bots the viewer set up (TASK-1173)', () => {
-  it('shows Replace token only on live rows the viewer set up, before Disconnect', async () => {
+  it('shows Replace token only on live rows the viewer set up, before Remove', async () => {
     renderCard(
       ready(
         MINE,
@@ -306,7 +324,7 @@ describe('Replace token, for the bots the viewer set up (TASK-1173)', () => {
     const buttons = within(mine).getAllByRole('button');
     expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([
       'Replace token for Sales Desk',
-      'Disconnect Sales Desk',
+      'Remove Sales Desk from Slack',
     ]);
     expect(within(mine).getByRole('button', { name: 'Replace token for Sales Desk' })).toHaveTextContent('Replace token');
     expect(screen.queryByRole('button', { name: 'Replace token for Other Bot' })).toBeNull();
@@ -361,25 +379,25 @@ describe('Replace token, for the bots the viewer set up (TASK-1173)', () => {
 });
 
 describe('a bot that needs rebuilding', () => {
-  it("its Disconnect dialog says how it gets rebuilt; no other row's does", async () => {
+  it("its Remove dialog says how it gets rebuilt; no other row's does", async () => {
     const sentence =
-      "Its approver has left, so this is how it gets rebuilt: once it's disconnected, a team admin of its agent sets up a new one from the agent's settings, and every channel needs /invite again.";
+      "Its approver has left, so this is how it gets rebuilt: once it's removed, a team admin of its agent sets up a new one from the agent's settings, and every channel needs /invite again.";
     renderCard(ready(ORPHAN, { ...LIVE, installId: 'T3RoZXJCb3RJbnN0YWxsMg', botName: 'Other Bot' }, { ...PENDING, approver: null }));
     await screen.findByRole('table');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect Sales Desk' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Sales Desk from Slack' }));
     let dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent(sentence);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect Other Bot' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Other Bot from Slack' }));
     dialog = await screen.findByRole('dialog');
     expect(dialog).not.toHaveTextContent(/approver has left/);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect Support Bot' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop setting up Support Bot' }));
     expect(await screen.findByRole('dialog')).not.toHaveTextContent(/approver has left/);
   });
 });
