@@ -2592,7 +2592,7 @@ describe('TASK-1234: a hiccup keeps the set; a failure that would repeat clears 
     expect(await p2).toEqual({ kind: 'complete', messages: [] });
   });
 
-  it("a restart whose new sandbox can't read the connectors continues without services and keeps the set", async () => {
+  it("a restart whose new sandbox can't read the connectors continues without the set's services and keeps the set", async () => {
     const t = await setup({ listEffectiveThrowsOn: 2 });
     const p1 = t.invoke('s-1', 'conv-1', 'req-1');
     await waitFor(() => t.queued.length === 1, 'the first message');
@@ -2604,7 +2604,8 @@ describe('TASK-1234: a hiccup keeps the set; a failure that would repeat clears 
     // and only promises the next sandbox TRIES the services again.
     const note = t.notes()[0]!.entry.note as string;
     expect(note).toContain("couldn't be read");
-    expect(note).toContain('runs without services this time');
+    expect(note).toContain("doesn't have the services you asked for this time");
+    expect(note).not.toContain('without services');
     expect(note).toContain('tries to start the services again');
     expect(note).toContain('the services are turned off');
     expect(note).not.toContain('keeps the set');
