@@ -407,7 +407,9 @@ jobs:
       # compiler for. The packages build without it, and a story never opens a database.
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter @ax/channel-web...
       # The packages the app is built from, not the app itself: Storybook builds that.
-      - run: pnpm --filter '@ax/channel-web^...' build
+      # One at a time: each build is a `tsc --build`, which may also write the packages it depends on, so two at once can
+      # read a half-written @ax/core.
+      - run: pnpm --workspace-concurrency=1 --filter '@ax/channel-web^...' build
       - run: pnpm --filter @ax/channel-web stories:test
 
   # Renders the Helm chart and runs its render-time guard suite. Without this
