@@ -32,6 +32,7 @@ import {
   waitForPodReady,
   type ExitInfo,
 } from './lifecycle.js';
+import { readServiceImageVolumes } from './image-volumes.js';
 import { buildPodSpec } from './pod-spec.js';
 import { prepareAgentSandboxMounts } from './prepare-mounts.js';
 import { CLAIM_AGENT_LABEL } from './storage-node/protocol.js';
@@ -42,6 +43,8 @@ import { CLAIM_AGENT_LABEL } from './storage-node/protocol.js';
 // Mirrors the @ax/sandbox-subprocess shape:
 //   1. Validate input.
 //   2. Mint pod name + per-pod child logger (reqId, podName, synthetic pid).
+//      With dev services, read the folders each image marks as volumes
+//      (TASK-1275); refuse here, before anything exists, when that fails.
 //   3. Call session:create to mint sessionId + token.
 //   4. Build pod spec with sessionId/token/requestId/runnerBinary in env
 //      plus AX_RUNNER_ENDPOINT = config.hostIpcUrl (the cluster Service
@@ -209,6 +212,18 @@ export function createOpenSession(deps: OpenSessionDeps) {
     const podName = `ax-sandbox-${randomUUID().slice(0, 8)}`;
     const pid = deps.nextPid();
     const podLog: Logger = ctx.logger.child({ podName, pid });
+
+    // 1b. TASK-1275 — the folders each dev-service image marks as volumes.
+    //     containerd would give each one a writable mount of its own, unsized
+    //     and invisible to the kubelet, so the pod covers them (pod-spec), and
+    //     it can only cover what it knows. Read them before anything exists:
+    //     a refusal here (no provider, an image that can't be read) leaves no
+    //     session and no pod behind, and carries the curated `image settings
+    //     unreadable` diagnosis. Sessions without services never ask.
+    const serviceImageVolumes =
+      input.services !== undefined && input.services.length > 0
+        ? await readServiceImageVolumes(deps.bus, ctx, input.services, podLog)
+        : undefined;
 
     // 2. Mint session + token. Failures here don't leave anything to clean
     //    up — there's no pod yet. The owner triple (Week 9.5) is forwarded
@@ -484,6 +499,10 @@ export function createOpenSession(deps: OpenSessionDeps) {
         ...(input.services !== undefined && input.services.length > 0
           ? { services: input.services }
           : {}),
+        // TASK-1275: next to the services, the folders their images mark as
+        // volumes (step 1b), so pod-spec covers them. pod-spec refuses a
+        // service with no list, so a dropped field here fails the open closed.
+        ...(serviceImageVolumes !== undefined ? { serviceImageVolumes } : {}),
         // filestore-user-files: pass the resolved durable per-agent mounts so
         // pod-spec realizes the inline nfs volume + subPath mount + stamps
         // AX_USERFILES_ROOT. Spread-when-present mirrors services/installedSkills

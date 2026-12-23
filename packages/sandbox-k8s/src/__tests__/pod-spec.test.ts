@@ -16,6 +16,11 @@ const baseResolved = () =>
     hostIpcUrl: 'http://ax-next-host.ax-next.svc.cluster.local:80',
   });
 
+// TASK-1275 — buildPodSpec refuses a service whose image has no volume-folder
+// list. For tests about something else: every image marks no folders.
+const noImageVolumes = (services: ReadonlyArray<{ image: string }>) =>
+  new Map(services.map((s) => [s.image, [] as string[]]));
+
 describe('buildPodSpec', () => {
   it('emits the locked-down securityContext defaults', () => {
     const spec = buildPodSpec('pod-x', baseInput, baseResolved());
@@ -892,7 +897,11 @@ describe('buildPodSpec', () => {
       terminationMessagePolicy?: string;
     };
     const podOf = (services: Svc[]) =>
-      buildPodSpec('pod-svc', { ...baseInput, services }, baseResolved()).spec as {
+      buildPodSpec(
+        'pod-svc',
+        { ...baseInput, services, serviceImageVolumes: noImageVolumes(services) },
+        baseResolved(),
+      ).spec as {
         securityContext?: { fsGroup?: number };
         containers: Array<{ name: string; securityContext: Record<string, unknown> }>;
         initContainers: InitC[];
@@ -1096,15 +1105,13 @@ describe('buildPodSpec', () => {
     });
 
     it('publishedPorts become AX_SERVICE_FORWARDS on the runner', () => {
+      const services = [
+        svc({ name: 'mongo', publishedPorts: [{ published: 47017, target: 27017 }] }),
+        svc({ name: 'kafka', publishedPorts: [{ published: 9294, target: 9094 }] }),
+      ];
       const spec = buildPodSpec(
         'pod-fwd',
-        {
-          ...baseInput,
-          services: [
-            svc({ name: 'mongo', publishedPorts: [{ published: 47017, target: 27017 }] }),
-            svc({ name: 'kafka', publishedPorts: [{ published: 9294, target: 9094 }] }),
-          ],
-        },
+        { ...baseInput, services, serviceImageVolumes: noImageVolumes(services) },
         baseResolved(),
       ).spec as { containers: Array<{ env: Array<{ name: string; value: string }> }> };
       const e = spec.containers[0]!.env.filter((x) => x.name === 'AX_SERVICE_FORWARDS');
@@ -1116,7 +1123,8 @@ describe('buildPodSpec', () => {
     });
 
     it('throws host-side on a map the runner would reject (>64, or a target equal to a published port)', () => {
-      const build = (services: Svc[]) => () => buildPodSpec('pod-bad', { ...baseInput, services }, baseResolved());
+      const build = (services: Svc[]) => () =>
+        buildPodSpec('pod-bad', { ...baseInput, services, serviceImageVolumes: noImageVolumes(services) }, baseResolved());
       const many = Array.from({ length: 5 }, (_, i) =>
         svc({ name: `s${i}`, publishedPorts: Array.from({ length: 13 }, (_, j) => ({ published: 10000 + i * 13 + j, target: 5432 })) }));
       expect(build(many)).toThrow(/not forwardable/);
@@ -1148,7 +1156,8 @@ describe('buildPodSpec', () => {
         serviceCpuRequest: '250m',
         serviceMemoryRequest: '768Mi',
       });
-      const spec = buildPodSpec('pod-res', { ...baseInput, services: [svc({ name: 'kafka' })] }, cfg)
+      const services = [svc({ name: 'kafka' })];
+      const spec = buildPodSpec('pod-res', { ...baseInput, services, serviceImageVolumes: noImageVolumes(services) }, cfg)
         .spec as { initContainers: Array<{ name: string; resources?: Record<string, unknown> }> };
       const sidecar = spec.initContainers.find((c) => c.name === 'svc-kafka')!;
       expect(sidecar.resources).toEqual({
@@ -1164,9 +1173,10 @@ describe('buildPodSpec', () => {
       // the API server rejects with an opaque 422 → session roll-back. The
       // rendered names must stay <= 63 and remain collision-free.
       const longName = 'a' + 'b'.repeat(63); // 64 chars — the ID_RE ceiling
+      const services = [svc({ name: longName, writablePaths: ['/data'] })];
       const spec = buildPodSpec(
         'pod-longname',
-        { ...baseInput, services: [svc({ name: longName, writablePaths: ['/data'] })] },
+        { ...baseInput, services, serviceImageVolumes: noImageVolumes(services) },
         baseResolved(),
       ).spec as {
         initContainers: Array<{ name: string; volumeMounts?: Array<{ name: string }> }>;
@@ -1379,6 +1389,16 @@ describe('buildPodSpec', () => {
         ]);
         expect(volumesOf(spec, name)).toStrictEqual([{ name: `${name}-0`, emptyDir: { sizeLimit: '1Mi' } }]);
       }
+    });
+
+    it('refuses to render a service whose image has no volume list', () => {
+      // Fail closed, structurally: a caller that forgets the list (no map at
+      // all, or none for this image) gets a throw, never a sidecar whose image
+      // volume folders stay writable.
+      const services = [svc({ name: 'mongo', image: MONGO, ports: [27017] })];
+      const refusal = "dev service 'mongo' has no image volume list; refusing to render it uncovered";
+      expect(() => buildPodSpec('pod-no-list', { ...baseInput, services }, baseResolved())).toThrow(refusal);
+      expect(() => podWith(services, { [PG]: [] })).toThrow(refusal);
     });
 
     it.each([
@@ -2089,6 +2109,7 @@ describe('TASK-894 reserved credential env names', () => {
         publishedPorts: [{ published: 47017, target: 27017 }],
       },
     ],
+    serviceImageVolumes: noImageVolumes([{ image: PINNED }]),
     mounts: [
       {
         kind: 'nfs' as const,

@@ -363,9 +363,11 @@ export function computeReadinessBudgetMs(args: {
  * TASK-1240 — everything `sandbox:open-session` may spend beyond the readiness
  * wait itself: the failure path's pod delete (kill.ts retries a few times with
  * about 1.75 s of backoff in total), the log reads that name a failing
- * service, and the rest of the open. The mount-preparation pod has its own
- * deadline, which `computeOpenSessionTimeoutMs` adds separately (it is
- * `readinessTimeoutMs`).
+ * service, the read of each service image's settings (TASK-1275: the folders
+ * it marks as volumes; one `sandbox:image-volumes` call per image, in
+ * parallel, each at most 45 s), and the rest of the open. The
+ * mount-preparation pod has its own deadline, which
+ * `computeOpenSessionTimeoutMs` adds separately (it is `readinessTimeoutMs`).
  */
 export const OPEN_SESSION_OVERHEAD_MS = 180_000;
 

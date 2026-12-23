@@ -2674,6 +2674,22 @@ describe('@ax/preset-k8s — filestore mount wiring', () => {
     ).toContain('sandbox:resolve-mounts');
   });
 
+  it('sandbox-k8s optional-calls sandbox:image-volumes and @ax/connectors produces it (TASK-1275)', () => {
+    // An optional call never fails a boot, which is why this has to exist: if
+    // @ax/connectors stopped registering the hook here, every session with dev
+    // services would be refused ("image settings unreadable"), with nothing
+    // failing at boot.
+    const plugins = createK8sPlugins(stubConfig);
+    const k8s = plugins.find((p) => p.manifest.name === '@ax/sandbox-k8s');
+    expect(
+      (k8s!.manifest.optionalCalls ?? []).map((oc) => oc.hook),
+    ).toContain('sandbox:image-volumes');
+    const producers = plugins
+      .filter((p) => p.manifest.registers.includes('sandbox:image-volumes'))
+      .map((p) => p.manifest.name);
+    expect(producers).toEqual(['@ax/connectors']);
+  });
+
   it('loadK8sConfigFromEnv reads AX_FILESTORE_SERVER/EXPORT_PATH/MOUNT_PATH', () => {
     const cfg = loadK8sConfigFromEnv({
       ...baseEnv,

@@ -206,7 +206,8 @@ export interface BuildPodSpecInput {
    * mount of its own, unsized and invisible to the kubelet, unless a mount
    * already sits at that exact cleaned path. So `renderServiceSidecars` covers
    * every one the service didn't declare. A service whose image has no entry
-   * gets no covers.
+   * (or no map at all) is refused: fail closed, so a caller that forgets the
+   * list gets a throw, never an uncovered sidecar.
    */
   serviceImageVolumes?: ReadonlyMap<string, readonly string[]>;
   /**
@@ -523,8 +524,16 @@ function renderServiceSidecars(
       volumeMounts.push({ name: volName, mountPath });
       volumes.push({ name: volName, emptyDir: { sizeLimit: writableSize } });
     });
-    // TASK-1275 — covers continue the service's index, after its declared paths.
-    imageVolumeCovers(service, imageVolumes?.get(service.image) ?? []).forEach((cover, j) => {
+    // TASK-1275 — covers continue the service's index, after its declared
+    // paths. No list for this image means we can't know what to cover, so
+    // refuse rather than render a sidecar containerd would leave writable.
+    const imagePaths = imageVolumes?.get(service.image);
+    if (imagePaths === undefined) {
+      throw new Error(
+        `dev service '${service.name}' has no image volume list; refusing to render it uncovered`,
+      );
+    }
+    imageVolumeCovers(service, imagePaths).forEach((cover, j) => {
       const volName = `${nameBase}-${service.writablePaths.length + j}`;
       volumeMounts.push(
         cover.writable
