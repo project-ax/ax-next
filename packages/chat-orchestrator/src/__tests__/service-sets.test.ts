@@ -300,6 +300,11 @@ describe('why the set is off, or kept for a turn: one line per cause (TASK-1267)
   /** The line the spawn that found `cause` hears (its own reqId on the notice). */
   const thisSpawn = (cause: Cause, set = 'e2e'): string =>
     serviceSetFailurePromptLine({ set, cause, reqId: 'req-1' }, { reqId: 'req-1' });
+  /** The line as built for the spawn that found `cause`, and for a later sandbox. */
+  const bothTenses = (cause: Cause): string[] => [
+    thisSpawn(cause),
+    serviceSetFailurePromptLine({ set: 'e2e', cause, reqId: 'req-1' }, { reqId: 'req-2' }),
+  ];
   const NOTES: Record<ServiceSetDropReason, string> = {
     'set-unavailable': SERVICE_SET_UNAVAILABLE_NOTE,
     'at-cap': SERVICE_SET_AT_CAP_NOTE,
@@ -339,22 +344,37 @@ describe('why the set is off, or kept for a turn: one line per cause (TASK-1267)
   });
 
   it('no line and no restart note says a sandbox runs "without services" (always-on services may run)', () => {
-    for (const text of [...Object.values(LINES), ...Object.values(NOTES)]) expect(text).not.toMatch(/without services/);
+    for (const cause of CAUSES)
+      for (const text of bothTenses(cause)) expect(text, cause).not.toMatch(/without services/);
+    for (const note of Object.values(NOTES)) expect(note).not.toMatch(/without services/);
   });
 
   it('set-unavailable claims nothing about this sandbox\'s services: its connector may run them always-on now', () => {
-    for (const text of [LINES['set-unavailable'], SERVICE_SET_UNAVAILABLE_NOTE]) {
+    for (const text of [...bothTenses('set-unavailable'), SERVICE_SET_UNAVAILABLE_NOTE]) {
       expect(text).not.toMatch(/none of its services|doesn't have|without/);
       expect(text).toContain("Your connectors' skills say which dev services this sandbox runs");
     }
   });
 
+  it('the read-failed lines and notes say only that the set isn\'t on: a skill-referenced connector may still fold', () => {
+    for (const cause of READ_FAILED_CAUSES)
+      for (const text of [...bothTenses(cause), NOTES[cause]]) {
+        expect(text, cause).not.toMatch(/none of its services|none of the|doesn't have/);
+        expect(text, cause).toMatch(/isn't on in this sandbox|service set you asked for (isn't on|was turned off)/);
+      }
+  });
+
   it('only the kept read promises a retry; the clears say the set was turned off', () => {
-    expect(LINES['connectors-read-failed']).toContain('The set is still on');
-    for (const cause of CAUSES.filter((c) => c !== 'connectors-read-failed')) {
-      expect(LINES[cause], cause).toContain('turned off');
-      expect(LINES[cause], cause).not.toContain('still on');
+    for (const text of bothTenses('connectors-read-failed')) {
+      expect(text).toContain('The set is still on');
+      expect(text).toContain("the next message's sandbox tries to start it again");
     }
+    for (const cause of CAUSES.filter((c) => c !== 'connectors-read-failed'))
+      for (const text of bothTenses(cause)) {
+        expect(text, cause).toContain('turned off');
+        expect(text, cause).not.toContain('still on');
+        expect(text, cause).not.toContain('tries to start');
+      }
   });
 
   it('is empty for a set id outside SAFE_NAME_RE whatever the cause, and for a cause this build doesn\'t know', () => {
