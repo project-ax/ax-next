@@ -3588,8 +3588,10 @@ export function createOrchestrator(
 
   /**
    * Write the conversation's set (owner-scoped: `userId` is the owner's, as for
-   * conversations:get). A failed write is logged and returns false; only that
-   * log line can throw (TASK-1262), so a caller with cleanup after it uses a finally.
+   * conversations:get). Never throws: a failed write is logged and returns
+   * false, and a log line that throws too is dropped (TASK-1262). Callers run
+   * cleanup after it (a restart's openingDone, a claim's unclaim, chat:end),
+   * and Stop calls it with `void`, where a rejection would be unhandled.
    */
   async function setConversationServiceSet(
     ctx: AgentContext,
@@ -3605,7 +3607,12 @@ export function createOrchestrator(
       );
       return true;
     } catch (err) {
-      ctx.logger.warn('conversation_service_set_write_failed', { reason, ...errorLogFields(err) });
+      try {
+        ctx.logger.warn('conversation_service_set_write_failed', { reason, ...errorLogFields(err) });
+      } catch {
+        // The log sink is down too: there is nowhere left to report it, and
+        // the failed write is in the return value.
+      }
       return false;
     }
   }
@@ -4134,8 +4141,8 @@ export function createOrchestrator(
         }
       } finally {
         // Last, so a turn waiting on the open reads the row as this left it
-        // (the set cleared on a failure). In a finally (TASK-1262): the set
-        // clear's failure log can throw, and skipping this would leave the
+        // (the set cleared on a failure). In a finally (TASK-1262): nothing
+        // above throws today, but a throw that skipped this would leave the
         // conversation opening forever.
         openingDone();
       }
