@@ -2243,11 +2243,11 @@ export function createOrchestrator(
   // agent:invoke). The swap's finally (TASK-1257) and a restart called off
   // after its segment ended (TASK-1263) name each folded one, and those ids
   // are runner-written (the held segment's `foldedReqIds`). The swap, once
-  // the old sandbox is closed, names each one queued there and not folded,
-  // from the host's own record (resumedBetween, TASK-1263). Every subscriber
-  // takes `reqId` as the host's, so each site names only a continuation the
-  // host itself resumed (chat:resume) in the restarting request's
-  // conversation, for its agent (resumedContinuations,
+  // the old runner is cut off (its terminate succeeded), names each one
+  // queued there and not folded, from the host's own record (resumedBetween,
+  // TASK-1263). Every subscriber takes `reqId` as the host's, so each site
+  // names only a continuation the host itself resumed (chat:resume) in the
+  // restarting request's conversation, for its agent (resumedContinuations,
   // claimResumedContinuations).
   // Observation-only broadcast; a no-op when no SSE is attached.
   async function fireTurnError(
@@ -3413,8 +3413,9 @@ export function createOrchestrator(
   //      this one ran) is detached first (R30, MovableWait), so the close
   //      fires neither its R19 listener nor a `sandbox-terminated` error.
   //      A decision continuation queued there that the runner didn't fold
-  //      has no wait to move: once the close has cut the old runner off, its
-  //      caller gets a `sandbox-terminated` turn-error (TASK-1263).
+  //      has no wait to move: once the old runner is cut off (its terminate
+  //      succeeded), its caller gets a `sandbox-terminated` turn-error
+  //      (TASK-1263).
   //   4. runAgentInvokeTurn runs again in restart mode: no chat:start, no
   //      saved user message, no routing; a fresh spawn that folds the set and
   //      queues a host-note (built only from host constants, set ids, service
@@ -3569,8 +3570,8 @@ export function createOrchestrator(
   const resumedContinuations = new Map<string, { conversationId: string; agentId: string; seq: number }>();
   let resumeSeq = 0;
   // The last `seq` recorded when each agent:invoke started (runAgentInvoke),
-  // by reqId: where the resumes its swap tells after the old sandbox's close
-  // begin. Dropped when the invoke ends.
+  // by reqId: where the resumes its swap tells once the old runner is cut
+  // off begin. Dropped when the invoke ends.
   const resumeSeqAtInvokeStart = new Map<string, number>();
   // `chat:resume`: observation only (usage-limits is the gate), so it never vetoes.
   function onChatResume(ctx: AgentContext, payload: unknown): void {
@@ -3613,10 +3614,10 @@ export function createOrchestrator(
   // restart's to tell, and another restart whose runner names it too gets
   // nothing. The swap claims the requests folded into its held segment
   // (TASK-1257), and so does a restart called off after that segment ended
-  // (TASK-1263). Once the swap has closed the old sandbox, it also claims the
-  // continuations queued there that the runner didn't fold (resumedBetween,
-  // TASK-1263): those ids are the host's own, and the same rule keeps only
-  // this conversation's and agent's.
+  // (TASK-1263). Once the swap has cut the old runner off (its terminate
+  // succeeded), it also claims the continuations queued there that the
+  // runner didn't fold (resumedBetween, TASK-1263): those ids are the host's
+  // own, and the same rule keeps only this conversation's and agent's.
   function claimResumedContinuations(
     reqIds: Iterable<string>,
     conversationId: string | undefined,
@@ -3929,9 +3930,21 @@ export function createOrchestrator(
   // hung terminate still can't hold up the close (TASK-871's reason for
   // closing first). Both are awaited before the kill and before the caller
   // moves any message to the new sandbox, so a move always comes after the
-  // revocation. Neither rejects: a failed terminate is logged, and the close,
-  // the kill and the swap go on.
-  async function closeSandboxForServiceRestart(ctx: AgentContext, oldSessionId: string): Promise<void> {
+  // revocation. Neither rejects, but for a log line that throws: a failed
+  // terminate is logged, and the close, the kill and the swap go on.
+  //
+  // TASK-1263 — `cutOff.revoked` is set as the terminate succeeds, and only
+  // then: from that moment the old runner is cut off, and only then does the
+  // swap tell the decision continuations queued there that it can't carry.
+  // The swap reads it in a finally, so a close that throws after the
+  // terminate (a failure line whose log sink throws) still tells them. One
+  // that throws while the terminate is still in flight leaves it unset, and
+  // them untold (accepted: the TASK-1263 decisions shard).
+  async function closeSandboxForServiceRestart(
+    ctx: AgentContext,
+    oldSessionId: string,
+    cutOff: { revoked: boolean },
+  ): Promise<void> {
     clearReapTimers(oldSessionId);
     const entry = warmSessions.get(oldSessionId);
     respawnSessions.delete(oldSessionId);
@@ -3945,6 +3958,7 @@ export function createOrchestrator(
     const revoke = async (): Promise<void> => {
       try {
         await bus.call('session:terminate', oldCtx, { sessionId: oldSessionId });
+        cutOff.revoked = true;
         spawnModeBySession.delete(oldSessionId);
       } catch (err) {
         ctx.logger.warn('service_restart_terminate_failed', { sessionId: oldSessionId, ...errorLogFields(err) });
@@ -4008,7 +4022,7 @@ export function createOrchestrator(
     }
     serviceRestarts.take(ctx.reqId);
     // TASK-1263 — the last resume recorded before the swap began: the upper
-    // bound of the queued continuations told after the old sandbox's close.
+    // bound of the queued continuations told once the old runner is cut off.
     const resumedBeforeSwap = resumeSeq;
     // TASK-1245 — the swap isn't on this request's turn clock. It stops here
     // and runs again when the new sandbox's timer is armed (turnTimeLeftMs);
@@ -4033,7 +4047,8 @@ export function createOrchestrator(
     // residual: the TASK-1224 decisions shard, TASK-1225 rows). A waiter with
     // no movable wait yet (its message still being queued) is left as is. A
     // decision continuation queued there and not folded has no wait at all:
-    // it is told once the old sandbox is closed (below, TASK-1263).
+    // it is told once the old runner is cut off (its terminate succeeded;
+    // below, TASK-1263).
     const folded = new Set(pending.foldedReqIds);
     // TASK-1257 — the folded requests no agent:invoke of this host runs for
     // (a decision continuation: a stream, no wait). An agent:invoke always
@@ -4182,62 +4197,74 @@ export function createOrchestrator(
           foldedReqIds: [...pending.foldedReqIds],
         });
       }
-      await closeSandboxForServiceRestart(ctx, pending.sessionId);
-      // TASK-1263 — a decision continuation @ax/decisions queued on the old
-      // sandbox that the runner didn't fold has no wait to move (R30), and
-      // its entry is gone with the old inbox: no reply will come. Its caller
-      // gets `sandbox-terminated`, as the old sandbox's close would have told
-      // a wait left on it. Only the continuations resumed while this request
-      // ran and before its swap began (resumedBetween), claimed like the
-      // folded ones (claimResumedContinuations):
-      // - Not before this request started: such a one ran before this
-      //   request's turn (the inbox is FIFO). An entry left from then is one
-      //   whose turn or delivery failed, and its caller is long gone.
-      // - Not after the take: `chat:resume` fires after the delivery reads
-      //   the row, so each one recorded before the take read it before R19
-      //   and was queued to the old sandbox, never to the new one.
-      // - Only after the close: until the terminate the old runner can still
-      //   answer it, and that turn-end removes its entry
-      //   (forgetEndedContinuations).
-      // A swap that throws before the close has not cut the old runner off,
-      // so it still has them. Awaited: this request's turn clock is stopped
-      // over the swap (TASK-1245), and each subscriber is bounded at 30 s.
-      // The fires cannot reject (TASK-1264).
-      const lost = claimResumedContinuations(
-        resumedBetween(resumeSeqAtInvokeStart.get(ctx.reqId) ?? resumedBeforeSwap, resumedBeforeSwap),
-        conversationId,
-        ctx.agentId,
-      );
-      await Promise.all(lost.map((reqId) => fireTurnError(restartCtx, reqId, 'sandbox-terminated')));
-      // TASK-1258 — R19 failed (not a conflict: a database error, say). Its
-      // write most likely never landed, so the row kept the old session and
-      // the terminate above cleared it. With no request moved, N2 never runs,
-      // and this request's continuation would run in the new sandbox off the
-      // row: the idle reaper (it reads only the row) could reap it mid-turn,
-      // and Stop and a stream reconnect couldn't find it. So R19 is tried
-      // once more, over the old session (its terminate may have failed) or
-      // an unbound row. Not over the new session, unlike N2's fallback: a
-      // row naming it is R19's own write that landed after all, or a newer
-      // request (a POST that read it bound itself there during the close),
-      // and the compare-and-set can't tell them apart by session, so the row
-      // stays (logged as kept-newer either way; a late R19 write lands the
-      // same row this would). A newer request that bound its own sandbox
-      // keeps the row too. Not one that bound the OLD session after the
-      // terminate (a stale writer): the old-session try takes the row from
-      // it, the residual N2's fallback accepts too. The outcome replaces
-      // R19's for N2, so a retry that bound or kept a newer binding makes N2
-      // strict again; one that failed too leaves N2's fallback.
-      if (rebound === 'failed' && conversationId !== undefined) {
-        rebound = await compareAndBind(
-          ctx,
-          { conversationId, sessionId: restartCtx.sessionId, reqId: ctx.reqId },
-          {
-            expected: [pending.sessionId, null],
-            site: 'restart-rebind',
-            failLog: 'conversation_bind_failed_restart',
-            failFields: { retry: true },
-          },
-        );
+      // TASK-1263 — set by the close as the old session's terminate succeeds.
+      const oldRunner = { revoked: false };
+      try {
+        await closeSandboxForServiceRestart(ctx, pending.sessionId, oldRunner);
+        // TASK-1258 — R19 failed (not a conflict: a database error, say). Its
+        // write most likely never landed, so the row kept the old session and
+        // the terminate above cleared it. With no request moved, N2 never runs,
+        // and this request's continuation would run in the new sandbox off the
+        // row: the idle reaper (it reads only the row) could reap it mid-turn,
+        // and Stop and a stream reconnect couldn't find it. So R19 is tried
+        // once more, over the old session (its terminate may have failed) or
+        // an unbound row. Not over the new session, unlike N2's fallback: a
+        // row naming it is R19's own write that landed after all, or a newer
+        // request (a POST that read it bound itself there during the close),
+        // and the compare-and-set can't tell them apart by session, so the row
+        // stays (logged as kept-newer either way; a late R19 write lands the
+        // same row this would). A newer request that bound its own sandbox
+        // keeps the row too. Not one that bound the OLD session after the
+        // terminate (a stale writer): the old-session try takes the row from
+        // it, the residual N2's fallback accepts too. The outcome replaces
+        // R19's for N2, so a retry that bound or kept a newer binding makes N2
+        // strict again; one that failed too leaves N2's fallback.
+        if (rebound === 'failed' && conversationId !== undefined) {
+          rebound = await compareAndBind(
+            ctx,
+            { conversationId, sessionId: restartCtx.sessionId, reqId: ctx.reqId },
+            {
+              expected: [pending.sessionId, null],
+              site: 'restart-rebind',
+              failLog: 'conversation_bind_failed_restart',
+              failFields: { retry: true },
+            },
+          );
+        }
+      } finally {
+        // TASK-1263 — a decision continuation @ax/decisions queued on the old
+        // sandbox that the runner didn't fold has no wait to move (R30), and
+        // its entry is gone with the old inbox: no reply will come. Its caller
+        // gets `sandbox-terminated`, as the old sandbox's close would have
+        // told a wait left on it. Only the continuations resumed while this
+        // request ran and before its swap began (resumedBetween), claimed like
+        // the folded ones (claimResumedContinuations):
+        // - Not before this request started: such a one ran before this
+        //   request's turn (the inbox is FIFO). An entry left from then is one
+        //   whose turn or delivery failed, and its caller is long gone.
+        // - Not after the take: `chat:resume` fires after the delivery reads
+        //   the row, so each one recorded before the take read it before R19
+        //   and was queued to the old sandbox, never to the new one.
+        // - Only once the old runner is cut off (its terminate succeeded):
+        //   until then it can still answer it, and that turn-end removes its
+        //   entry (forgetEndedContinuations). A terminate that failed leaves
+        //   them to the old runner, and so does a swap that throws before the
+        //   terminate.
+        // In a finally, so a close or a retry that throws after the terminate
+        // (a log line that throws) still tells them. After the retry: a failed
+        // R19 leaves the row unbound from the terminate until the retry binds
+        // it (TASK-1258), and the telling, which waits on its subscribers,
+        // must not hold that open. Awaited: this request's turn clock is
+        // stopped over the swap (TASK-1245), and each subscriber is bounded at
+        // 30 s. The fires cannot reject (TASK-1264).
+        if (oldRunner.revoked) {
+          const lost = claimResumedContinuations(
+            resumedBetween(resumeSeqAtInvokeStart.get(ctx.reqId) ?? resumedBeforeSwap, resumedBeforeSwap),
+            conversationId,
+            ctx.agentId,
+          );
+          await Promise.all(lost.map((reqId) => fireTurnError(restartCtx, reqId, 'sandbox-terminated')));
+        }
       }
       restarted = await runAgentInvokeTurn(restartCtx, input, {
         serviceSet: pending.set,

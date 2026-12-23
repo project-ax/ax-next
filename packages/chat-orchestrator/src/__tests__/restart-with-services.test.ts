@@ -2315,6 +2315,72 @@ describe('restart_with_services (dev services on demand)', () => {
       expect(t.terminated).toEqual([]);
       expect(t.turnErrors.filter((e) => e.reqId === 'cont-1')).toEqual([]);
     });
+
+    it('a terminate that fails tells it nothing: not cut off, the old runner may still answer it', async () => {
+      const t = await setup({ terminateFailsFor: 's-1' });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.notes().length === 1, 'the note');
+      await flush();
+      expect(t.logs.some((l) => l.includes('service_restart_terminate_failed'))).toBe(true);
+      expect(t.turnErrors).toEqual([]);
+      await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+      expect(await p1).toEqual({ kind: 'complete', messages: [] });
+      expect(t.turnErrors).toEqual([]);
+    });
+
+    it('a close that throws once the terminate has landed still tells it: the old runner is cut off', async () => {
+      // The old proxy's close fails after the terminate, and its failure line can't be logged.
+      let failClose!: (err: Error) => void;
+      const t = await setup({
+        proxyCloseGate: new Promise<void>((_resolve, fail) => { failClose = fail; }),
+        throwOnLog: 'proxy_close_session_failed',
+      });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
+      const thrown = p1.then(() => null, (err: unknown) => err);
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.terminated.includes('s-1'), 'the old session revoked');
+      failClose(new Error('proxy unreachable'));
+      expect(await thrown).toBeInstanceOf(Error);
+      await flush();
+      expect(t.turnErrors.filter((e) => e.reqId === 'cont-1')).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
+    });
+
+    it('told after a failed rebind is tried again (TASK-1258), so the row is bound again by then', async () => {
+      // R19 fails once without writing (a database error): the old session's
+      // terminate clears the row, and the retry after it binds the new session.
+      let failed = false;
+      const t = await setup({
+        onBind: (i) => {
+          if (failed || i.reqId !== 'req-1' || i.sessionId === 's-1') return;
+          failed = true;
+          throw new Error('connection reset');
+        },
+      });
+      const rowWhenTold: Array<string | null> = [];
+      t.h.bus.subscribe<{ reqId: string }>('chat:turn-error', 'test/row-when-told', async (_c, p) => {
+        if (p.reqId === 'cont-1') rowWhenTold.push(t.row('conv-1').activeSessionId);
+        return undefined;
+      });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.notes().length === 1, 'the note');
+      await flush();
+      const fresh = t.opens[1]!.sessionId;
+      expect(rowWhenTold).toEqual([fresh]);
+      await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+      expect(await p1).toEqual({ kind: 'complete', messages: [] });
+      expect(t.turnErrors).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
+    });
   });
 
   // TASK-1225 — the old session's terminate is what cuts the old runner off:
