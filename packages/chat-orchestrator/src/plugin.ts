@@ -479,13 +479,23 @@ export function createChatOrchestratorPlugin(
       // services restart tells a folded continuation it won't be answered only
       // when it was resumed here for that conversation and agent (the folded
       // ids are the runner's). Observation only: never vetoes, never rewrites.
+      //
+      // It runs late, after every gate (TASK-1263). usage-limits' gate runs at
+      // the default priority, and a refusal ends the fire before this
+      // subscriber runs, so a resume that never ran is never recorded. A gate
+      // skipped at its bound lets the delivery go on, so this still records
+      // that one. Only a streamed resume (the payload's `streamed`) is
+      // recorded: a dark one's reqId is a stand-in that no caller follows, so
+      // telling it would only leave an error in the thread.
+      const CHAT_RESUME_RECORD_PRIORITY = 100;
       bus.subscribe<unknown>(
         'chat:resume',
         PLUGIN_NAME,
-        async (ctx) => {
-          orch.onChatResume(ctx);
+        async (ctx, payload) => {
+          orch.onChatResume(ctx, payload);
           return undefined;
         },
+        { priority: CHAT_RESUME_RECORD_PRIORITY },
       );
 
       // Dev services on demand (spec §3.2) — the two host tools. The ctx is

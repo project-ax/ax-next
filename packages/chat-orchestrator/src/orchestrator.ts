@@ -2042,7 +2042,7 @@ export function createOrchestrator(
   onConnectorDeleted(ctx: AgentContext, payload: unknown): void;
   onTurnEndHold(ctx: AgentContext, payload: ChatTurnEndHoldPayload): ChatTurnEndHoldPayload | undefined;
   onTurnSegmentEnd(ctx: AgentContext, payload: unknown): void;
-  onChatResume(ctx: AgentContext): void;
+  onChatResume(ctx: AgentContext, payload: unknown): void;
   restartWithServices(ctx: AgentContext, call: ToolCall): Promise<ServiceToolResult>;
   stopServices(ctx: AgentContext, call: ToolCall): Promise<ServiceToolResult>;
 } {
@@ -3528,23 +3528,31 @@ export function createOrchestrator(
   // (forgetEndedContinuations): that request has ended; or once a swap claims
   // it, so two restarts whose runners both name it never both tell it.
   //
-  // "Resumed" is all this records: chat:resume is fired before any gate
-  // (usage-limits) can refuse, so a resume can be recorded that never ran.
-  // What it proves is that the host built a ctx for this reqId, for this
-  // conversation and agent.
+  // What this records is a resume that a caller follows and that every gate
+  // let through (TASK-1263). A resume whose payload isn't `streamed` runs
+  // dark: its reqId is a stand-in that no caller follows and no turn-end
+  // names, so a turn-error for it would only leave an error in the thread.
+  // And onChatResume runs after every gate (a late subscriber priority,
+  // plugin.ts): a gate's refusal ends the fire before it gets here, so a
+  // resume that never ran is not recorded. A gate skipped at its bound
+  // doesn't stop the delivery, so that resume is. What an entry proves is
+  // that the host built a ctx for this reqId, for this conversation and
+  // agent, and that no gate stopped its delivery.
   //
   // At most 256, the oldest dropped first. An entry matters only from its
   // resume until its continuation's turn ends, each one is a person's answer
   // to a decision (or the sweep delivering one), and the host is
   // single-replica: 256 is far more than are ever live at once. An entry
-  // whose turn never ends here (a resume a gate refused after this one saw
-  // it, a delivery that ran dark or failed) waits to be pushed out. Pushing
-  // out a live one costs only this frame: its caller waits, as it did before
-  // TASK-1257.
+  // whose turn never ends here (a delivery whose queue failed after this
+  // recorded it) waits to be pushed out. Pushing out a live one costs only
+  // this frame: its caller waits, as it did before TASK-1257.
   const RESUMED_CONTINUATIONS_MAX = 256;
   const resumedContinuations = new Map<string, { conversationId: string; agentId: string }>();
   // `chat:resume`: observation only (usage-limits is the gate), so it never vetoes.
-  function onChatResume(ctx: AgentContext): void {
+  function onChatResume(ctx: AgentContext, payload: unknown): void {
+    // Only a streamed resume (above). A producer that doesn't say is taken as dark.
+    if (typeof payload !== 'object' || payload === null) return;
+    if ((payload as { streamed?: unknown }).streamed !== true) return;
     const { reqId, conversationId, agentId } = ctx;
     if (typeof reqId !== 'string' || reqId.length === 0) return;
     if (typeof conversationId !== 'string' || conversationId.length === 0) return;

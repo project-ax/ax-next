@@ -6,6 +6,7 @@ import {
   PluginError,
   createLogger,
   makeAgentContext,
+  reject,
   type AgentContextSource,
   type AgentOutcome,
   type ChatTurnEndHoldPayload,
@@ -406,10 +407,14 @@ async function setup(opts: {
    * Mirrors @ax/decisions `deliverResolution`: before it queues a resolved
    * decision's `decision-resolved` entry, it fires `chat:resume` under a ctx it
    * builds from the decision row (`replayContext`: its agent, owner and
-   * conversation), carrying the continuation's own reqId.
+   * conversation), carrying the continuation's own reqId. `streamed: false`
+   * is a resume that runs dark: no caller follows its reqId (TASK-1263).
    */
-  async function resume(conversationId: string, reqId: string, agentId: string = AGENT.id) {
-    const payload = { decisionId: 'dec-1', outcome: 'approved' };
+  async function resume(
+    conversationId: string, reqId: string, agentId: string = AGENT.id,
+    { streamed = true }: { streamed?: boolean } = {},
+  ) {
+    const payload = { decisionId: 'dec-1', outcome: 'approved', streamed };
     const fired = await h.bus.fire(
       'chat:resume',
       makeAgentContext({
@@ -1995,6 +2000,30 @@ describe('restart_with_services (dev services on demand)', () => {
     it('(guard) a folded id the host never resumed gets no turn-error', async () => {
       const t = await setup({ openSessionThrowsOn: 2 });
       await failedRestartFolding(t, ['req-forged']);
+      expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
+    });
+
+    it('TASK-1263: a resume a gate refused is not recorded, so a runner naming it gets it nothing', async () => {
+      const t = await setup({ openSessionThrowsOn: 2 });
+      // usage-limits' gate: the default priority, registered after the orchestrator.
+      t.h.bus.subscribe<unknown>('chat:resume', 'test/usage-gate', async () => reject({ reason: 'usage-limit-daily' }));
+      const refused = await t.h.bus.fire(
+        'chat:resume',
+        makeAgentContext({
+          sessionId: 'decision-replay-dec-1', agentId: AGENT.id, userId: AGENT.ownerId,
+          conversationId: 'conv-1', reqId: 'cont-refused', source: 'routine',
+        }),
+        { decisionId: 'dec-1', outcome: 'approved', streamed: true },
+      );
+      expect(refused.rejected).toBe(true);
+      await failedRestartFolding(t, ['cont-refused']);
+      expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
+    });
+
+    it('TASK-1263: a dark resume (no caller follows its id) is not recorded, so a runner naming it gets it nothing', async () => {
+      const t = await setup({ openSessionThrowsOn: 2 });
+      await t.resume('conv-1', 'cont-dark', AGENT.id, { streamed: false });
+      await failedRestartFolding(t, ['cont-dark']);
       expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
     });
 
