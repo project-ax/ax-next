@@ -4033,8 +4033,8 @@ export function createOrchestrator(
     // (TASK-1245), only the finally ends the detached waits, so no exit may
     // skip it.
     let restarted: AgentOutcome | undefined;
-    // TASK-1265 — set once the new sandbox opened and its note was queued:
-    // the restart has happened. Before that, a failure undoes it (the finally
+    // TASK-1265 — set when afterNoteQueued runs: the new sandbox opened, and
+    // its note (and any deferred Stop) was queued. The restart has happened. Before that, a failure undoes it (the finally
     // turns the set back off); after it, the set stays.
     let noteQueued = false;
     try {
@@ -4158,8 +4158,9 @@ export function createOrchestrator(
         // TASK-1265 — only a restart that never reached its new sandbox is
         // undone: the set goes back off, as it was before it. That is a failure
         // before the sandbox opened and got its note: the rebind or the old
-        // sandbox's close throws, the open fails (R32 cleared the set already
-        // when the sandbox carried it), or the note's queue fails. That last
+        // sandbox's close throws, the spawn ends early (a proxy open, an agent
+        // resolve), the open fails (R32 cleared the set already when the
+        // sandbox carried it), or the note's queue fails. That last
         // one kills the opened sandbox, and a message waiting on the opening
         // (C1) is released next: with the set cleared it retires that sandbox
         // instead of joining it while it dies (k8s `pod` kill() returns before

@@ -1277,7 +1277,7 @@ describe('restart_with_services (dev services on demand)', () => {
       expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toEqual([{ reqId: 'req-2', reason: 'queue-work-failed' }]);
       expect(t.turnErrors.filter((e) => e.reqId === 'req-3')).toEqual([{ reqId: 'req-3', reason: 'sandbox-terminated' }]);
       expect(t.turnErrors.filter((e) => e.reason === 'chat-run-timeout')).toEqual([]);
-      // TASK-1265 — the throw came after the new sandbox opened (moving requests onto it): the set stays.
+      // TASK-1265 — the throw came after the note was queued (moving requests onto the new sandbox): the set stays.
       expect(t.row('conv-1').serviceSet).toBe('e2e');
     });
   });
@@ -2646,10 +2646,11 @@ describe('TASK-1234: a hiccup keeps the set; a failure that would repeat clears 
   });
 });
 
-// TASK-1265 — a restart whose new sandbox never opened is undone: the set goes
-// back off, as it was before. Once that sandbox is open the restart happened,
-// and a failure after it keeps the set, as for any sandbox carrying it.
-describe('TASK-1265: a failed restart turns the set off only if its new sandbox never opened', () => {
+// TASK-1265 — a restart that fails before its new sandbox is open and has its
+// note queued is undone: the set goes back off, as it was before. Once the note
+// is queued the restart happened, and a failure after it keeps the set, as for
+// any sandbox carrying it.
+describe('TASK-1265: a failed restart turns the set off only if it failed before its note was queued', () => {
   it('(guard) TASK-1265: a restart whose new sandbox never opened turns the set back off, even when its spawn kept it over a failed connector read', async () => {
     // The restart's spawn can't read the connectors (call 2): it keeps the set, opens plain, and that open fails.
     const t = await setup({ listEffectiveThrowsOn: 2, openSessionThrowsOn: 2, openSessionPlainError: true });
@@ -2685,7 +2686,7 @@ describe('TASK-1265: a failed restart turns the set off only if its new sandbox 
     expect(await p2).toEqual({ kind: 'complete', messages: [] });
   });
 
-  it("TASK-1265: a restart whose note could not be queued is undone; a message waiting on the opening gets a fresh sandbox, not the killed one", async () => {
+  it("(guard) TASK-1265: a restart whose note could not be queued is undone; a message waiting on the opening gets a fresh sandbox, not the killed one", async () => {
     // The note's queue fails, so the new sandbox is killed before the agent
     // hears of its services. On the k8s `pod` backend kill() returns at once
     // and `exited` comes after a grace period: the killed sandbox still looks
