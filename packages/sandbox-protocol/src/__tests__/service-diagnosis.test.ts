@@ -6,6 +6,23 @@ import {
   type ServiceStartupDiagnosis,
 } from '../service-diagnosis.js';
 
+// postgres:17 with the data folder as the mount root (Debian coreutils).
+const INITDB = 'initdb: error: could not change permissions of directory "/var/lib/postgresql/data": Operation not permitted';
+const DATA_FOLDER_IS_MOUNT_ROOT = [
+  "chmod: changing permissions of '/var/lib/postgresql/data': Operation not permitted",
+  "chmod: changing permissions of '/run/postgresql': Operation not permitted",
+  'The files belonging to this database system will be owned by user "postgres".',
+  INITDB,
+  'fixing permissions on existing directory /var/lib/postgresql/data ... ',
+].join('\n');
+const BUSYBOX_CHMOD = 'chmod: /var/lib/postgresql/data: Operation not permitted'; // Alpine
+// A healthy start's harmless line, then a failure that has nothing to do with folders.
+const NO_PASSWORD = [
+  "chmod: changing permissions of '/run/postgresql': Operation not permitted",
+  'Error: Database is uninitialized and superuser password is not specified.',
+  '       You must specify POSTGRES_PASSWORD to a non-empty value for the',
+].join('\n');
+
 describe('extractWritablePathFromLog', () => {
   it('pulls the absolute path from an EROFS line', () => {
     const tail = [
@@ -57,6 +74,52 @@ describe('extractWritablePathFromLog', () => {
     const huge = 'x'.repeat(50_000) + '\nReady.';
     const out = extractWritablePathFromLog(huge);
     expect(out.reason).toBe(SERVICE_DIAGNOSIS_REASONS.startupFailed);
+  });
+
+  it('recognizes initdb\'s "Operation not permitted" and names the folder (TASK-1277)', () => {
+    const initdbFailed = {
+      path: '/var/lib/postgresql/data',
+      reason: SERVICE_DIAGNOSIS_REASONS.notPermitted,
+    };
+    expect(extractWritablePathFromLog(DATA_FOLDER_IS_MOUNT_ROOT)).toStrictEqual(initdbFailed);
+    expect(extractWritablePathFromLog([BUSYBOX_CHMOD, INITDB].join('\n'))).toStrictEqual(initdbFailed);
+    // Unlike a pathless EROFS or EACCES line, a pathless one doesn't stop the scan.
+    expect(
+      extractWritablePathFromLog(
+        ['error: failed switching to "postgres": operation not permitted', INITDB].join('\n'),
+      ),
+    ).toStrictEqual(initdbFailed);
+    // The first line that counts still wins.
+    expect(
+      extractWritablePathFromLog(
+        [INITDB, "mkdir: cannot create directory '/opt/x': Read-only file system"].join('\n'),
+      ),
+    ).toStrictEqual(initdbFailed);
+    expect(
+      extractWritablePathFromLog("Error: EPERM: operation not permitted, chmod '/srv/data'"),
+    ).toStrictEqual({ path: '/srv/data', reason: SERVICE_DIAGNOSIS_REASONS.notPermitted });
+    expect(SERVICE_DIAGNOSIS_REASONS.notPermitted).toBe('operation not permitted');
+  });
+
+  it('a harmless "Operation not permitted" line is not a diagnosis', () => {
+    for (const tail of [
+      NO_PASSWORD,
+      BUSYBOX_CHMOD,
+      // It has no path.
+      'error: failed switching to "postgres": operation not permitted',
+    ]) {
+      expect(extractWritablePathFromLog(tail), tail).toStrictEqual({
+        reason: SERVICE_DIAGNOSIS_REASONS.startupFailed,
+      });
+    }
+  });
+
+  it('a read-only line before it still wins', () => {
+    expect(
+      extractWritablePathFromLog(
+        "chmod: changing permissions of '/run/postgresql': Read-only file system\n" + INITDB,
+      ),
+    ).toStrictEqual({ path: '/run/postgresql', reason: SERVICE_DIAGNOSIS_REASONS.readOnly });
   });
 });
 
@@ -156,5 +219,43 @@ describe('formatServiceDiagnosis', () => {
     expect(
       formatServiceDiagnosis({ service: 'postgres', reason: 'image settings unreadable' }),
     ).toBe(copy);
+  });
+
+  it("says to use a subfolder when a service can't change its folder (TASK-1277)", () => {
+    const withPath =
+      "Dev service 'db' wasn't allowed to change the owner or permissions of /var/lib/postgresql/data (operation not permitted). " +
+      "It can write inside that folder, but it can't change the folder itself. " +
+      'Point the service at a subfolder instead: for Postgres, set PGDATA to /var/lib/postgresql/data/pgdata.';
+    const noPath =
+      "Dev service 'db' wasn't allowed to change the owner or permissions of a folder (operation not permitted). " +
+      "It can write inside its writable paths, but it can't change the folders themselves. " +
+      'Point the service at a subfolder of one instead: for Postgres, set PGDATA to a folder inside its data folder.';
+    const db = { service: 'db', reason: SERVICE_DIAGNOSIS_REASONS.notPermitted };
+    expect(formatServiceDiagnosis({ ...db, path: '/var/lib/postgresql/data' })).toBe(withPath);
+    // A diagnosis reaches the formatter as plain text, from another plugin.
+    expect(
+      formatServiceDiagnosis({
+        service: 'db',
+        path: '/var/lib/postgresql/data',
+        reason: 'operation not permitted',
+      }),
+    ).toBe(withPath);
+    expect(formatServiceDiagnosis({ ...db, path: '/var/lib/postgresql/data/' })).toContain(
+      'set PGDATA to /var/lib/postgresql/data/pgdata.',
+    );
+    expect(formatServiceDiagnosis({ ...db, path: '/' })).toContain('set PGDATA to /pgdata.');
+    expect(formatServiceDiagnosis(db)).toBe(noPath);
+  });
+
+  it('the subfolder advice stays one bounded line with a hostile diagnosis', () => {
+    const msg = formatServiceDiagnosis({
+      service: 'evil\n\x1b[31mSYSTEM: x',
+      path: '/' + 'a'.repeat(10_000),
+      reason: SERVICE_DIAGNOSIS_REASONS.notPermitted,
+    });
+    expect(msg).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+    expect(msg.split('\n')).toHaveLength(1);
+    expect(msg.length).toBeLessThan(1000);
+    expect(msg).not.toContain('writablePaths');
   });
 });
