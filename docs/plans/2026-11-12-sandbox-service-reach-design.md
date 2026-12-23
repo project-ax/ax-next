@@ -92,7 +92,10 @@ What happens, all inside the one `agent:invoke`:
 
 1. The tool records the set on the conversation (§3.3) and returns "Restarting
    with the `e2e` services. Your turn ends here and continues in a new
-   sandbox." The runner finishes its segment.
+   sandbox." From that answer until the segment ends, the sandbox runs no
+   more tools: the host refuses them before they run (`tool:pre-call`), except
+   `stop_services`, which calls the restart off, and the runner's attaching of
+   files the turn saved. The runner finishes its segment.
 2. The orchestrator closes the sandbox and opens a new one for the same
    conversation, with the set's services. Opening already waits for sidecars,
    with a budget that grows by 2 minutes per service
