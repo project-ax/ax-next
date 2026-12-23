@@ -34,7 +34,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from 'node:crypto';
-import { PluginError, type HookBus } from '@ax/core';
+import { PluginError, faultLogFields, type AgentContext, type HookBus } from '@ax/core';
 import { ResponseTooLargeError, capResponseBody } from '@ax/core/response-cap';
 import {
   IMAGE_VOLUMES_HOOK,
@@ -102,11 +102,13 @@ const UNREADABLE = 'registry sent unreadable image settings';
 const NOT_IMAGE = 'not a container image';
 
 /**
- * The folders, or a fixed-phrase error. `cause` is the thrown error behind an
- * unexpected failure (network, TLS, a bug): it goes on the PluginError for the
- * host's logs, never into the phrase.
+ * The folders, or a fixed-phrase error. `fault` names what was thrown behind
+ * a network failure or a bug: error names and codes along the cause chain
+ * (`TypeError<-SocketError:UND_ERR_SOCKET`), for the host's log. Never a
+ * message: an undici parser error carries the registry's raw bytes, and a TLS
+ * error quotes the certificate's names.
  */
-export type ImageVolumesResult = { paths: string[] } | { error: string; cause?: unknown };
+export type ImageVolumesResult = { paths: string[] } | { error: string; fault?: string };
 
 type Json = Record<string, unknown>;
 
@@ -149,10 +151,8 @@ export async function readImageVolumes(
     return { paths: await volumesOf(read, parsed.digest, deps.arch) };
   } catch (err) {
     if (err instanceof Refusal) return { error: err.message };
-    if (causedByBlocked(err)) return { error: 'registry address is not public' };
-    if (timedOut(err)) return { error: 'registry did not answer in time', cause: err };
-    if (isNetworkError(err)) return { error: 'could not reach the registry', cause: err };
-    return { error: 'unexpected error reading image settings', cause: err };
+    if (err instanceof NetworkFailure) return { error: err.message, fault: err.fault };
+    return { error: 'unexpected error reading image settings', fault: faultChain(err) };
   }
 }
 
@@ -172,19 +172,25 @@ export function registerImageVolumesService(
   // One read per image at a time: opens that race on a cold image share it,
   // so a burst after a deploy costs the registry one read, not one per open.
   const inFlight = new Map<string, Promise<ImageVolumesResult>>();
-  const unreadable = (message: string, cause?: unknown): PluginError =>
+  const unreadable = (message: string): PluginError =>
     new PluginError({
       code: 'image-volumes-unreadable',
       plugin: PLUGIN_NAME,
       hookName: IMAGE_VOLUMES_HOOK,
       message,
-      ...(cause !== undefined ? { cause } : {}),
     });
+  const remember = (image: string, paths: readonly string[]): void => {
+    if (cache.size >= CACHE_MAX) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(image, paths);
+  };
 
   bus.registerService<ImageVolumesInput, ImageVolumesOutput>(
     IMAGE_VOLUMES_HOOK,
     PLUGIN_NAME,
-    async (_ctx, input) => {
+    async (ctx, input) => {
       const parsed = ImageVolumesInputSchema.safeParse(input);
       if (!parsed.success) {
         throw new PluginError({
@@ -201,17 +207,20 @@ export function registerImageVolumesService(
       const doFetch = opts.fetch ?? (pinnedFetch ??= createPinnedFetch({ timeoutMs: REQUEST_TIMEOUT_MS }));
       let pending = inFlight.get(image);
       if (pending === undefined) {
-        pending = readImageVolumes(image, { fetch: doFetch, arch }).finally(() => inFlight.delete(image));
+        pending = readImageVolumes(image, { fetch: doFetch, arch })
+          .then((out) => {
+            // Successes only, so an outage or a rate limit is tried again at
+            // the next open. Remembered once, before the read stops being
+            // shared, so no open between the two starts a second read.
+            if (!('error' in out)) remember(image, out.paths);
+            else logUnreadable(ctx, image, out);
+            return out;
+          })
+          .finally(() => inFlight.delete(image));
         inFlight.set(image, pending);
       }
       const out = await pending;
-      if ('error' in out) throw unreadable(out.error, out.cause);
-      // Successes only, so an outage or a rate limit is tried again at the next open.
-      if (cache.size >= CACHE_MAX) {
-        const oldest = cache.keys().next().value;
-        if (oldest !== undefined) cache.delete(oldest);
-      }
-      cache.set(image, out.paths);
+      if ('error' in out) throw unreadable(out.error);
       return { paths: [...out.paths] };
     },
     { returns: ImageVolumesOutputSchema, timeoutMs: IMAGE_VOLUMES_TIMEOUT_MS },
@@ -402,7 +411,7 @@ async function getJson(read: Read, url: string, digest: string, anyHost = false)
     const headers: Record<string, string> = {};
     if (!anyHost) headers.accept = MANIFEST_ACCEPT;
     if (onRegistry && read.token !== undefined) headers.authorization = `Bearer ${read.token}`;
-    const res = await call(read.deps, target, { method: 'GET', headers });
+    const res = await onTheWire(() => call(read.deps, target, { method: 'GET', headers }));
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get('location');
       await discard(res);
@@ -418,7 +427,7 @@ async function getJson(read: Read, url: string, digest: string, anyHost = false)
       const challenge = parseChallenge(res.headers.get('www-authenticate') ?? '');
       await discard(res);
       if (challenge === null) refuse(REFUSED);
-      const token = await fetchToken(read.deps, challenge, read.repo);
+      const token = await onTheWire(() => fetchToken(read.deps, challenge, read.repo));
       if (typeof token !== 'string') refuse(token.error);
       read.token = token;
       continue;
@@ -455,7 +464,7 @@ function statusPhrase(status: number): string {
 
 async function bodyOf(res: Response): Promise<Uint8Array> {
   try {
-    return new Uint8Array(await capResponseBody(res, MAX_IMAGE_JSON_BYTES).arrayBuffer());
+    return new Uint8Array(await onTheWire(() => capResponseBody(res, MAX_IMAGE_JSON_BYTES).arrayBuffer()));
   } catch (err) {
     if (err instanceof ResponseTooLargeError) refuse('image settings too large');
     throw err;
@@ -523,17 +532,65 @@ function repeatsAKey(json: string): boolean {
   return false;
 }
 
-/** Our per-request timeout (an AbortSignal) or one of undici's own, anywhere in the cause chain. */
 /**
- * True for a failure to talk to the registry at all: undici's
- * `TypeError('fetch failed')`, or an error carrying a system or undici `code`.
- * Anything else is unexpected (a bug), and gets its own phrase.
+ * A failure to talk to the registry, raised where it happened (a request, or
+ * reading a body), so a bug elsewhere can't pass for one. Its message is a
+ * fixed phrase and it keeps only `faultChain`'s identifiers, never what was
+ * thrown.
  */
-function isNetworkError(err: unknown): boolean {
-  if (err instanceof TypeError && err.message === 'fetch failed') return true;
-  return isObject(err) && typeof (err as { code?: unknown }).code === 'string';
+class NetworkFailure extends Error {
+  constructor(
+    phrase: string,
+    readonly fault: string,
+  ) {
+    super(phrase);
+  }
 }
 
+/** Run one request or body read; anything it throws that isn't ours is a NetworkFailure. */
+async function onTheWire<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (err) {
+    if (err instanceof Refusal || err instanceof ResponseTooLargeError) throw err;
+    // Our own guard said no: a refusal, not a fault.
+    if (causedByBlocked(err)) refuse('registry address is not public');
+    const phrase = timedOut(err) ? 'registry did not answer in time' : 'could not reach the registry';
+    throw new NetworkFailure(phrase, faultChain(err));
+  }
+}
+
+/**
+ * Error names and codes along the cause chain, outermost first, each checked
+ * against core's identifier shapes (`faultLogFields`). Never a message.
+ */
+function faultChain(err: unknown): string {
+  const parts: string[] = [];
+  try {
+    for (let e: unknown = err, i = 0; e instanceof Error && i < 4; e = e.cause, i++) {
+      const f = faultLogFields(e);
+      const name = f.name ?? 'Error';
+      parts.push(f.code !== undefined && f.code !== 'unknown' ? `${name}:${f.code}` : name);
+    }
+  } catch {
+    // a hostile getter ends the chain here
+  }
+  return parts.length > 0 ? parts.join('<-') : 'unknown';
+}
+
+function logUnreadable(ctx: AgentContext, image: string, out: { error: string; fault?: string }): void {
+  try {
+    ctx.logger.warn('image_volumes_unreadable', {
+      image,
+      error: out.error,
+      ...(out.fault !== undefined ? { fault: out.fault } : {}),
+    });
+  } catch {
+    // logging never decides the answer
+  }
+}
+
+/** Our per-request timeout (an AbortSignal) or one of undici's own, anywhere in the cause chain. */
 function timedOut(err: unknown): boolean {
   for (let e: unknown = err, i = 0; e instanceof Error && i < 5; e = e.cause, i++) {
     if (e.name === 'TimeoutError' || e.name === 'AbortError') return true;

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { HookBus, PluginError, makeAgentContext } from '@ax/core';
+import { HookBus, PluginError, createLogger, makeAgentContext } from '@ax/core';
 import { IMAGE_VOLUMES_HOOK, type ImageVolumesOutput } from '@ax/sandbox-protocol';
 import {
   hostImageArch,
@@ -587,25 +587,54 @@ describe('readImageVolumes', () => {
       'could not reach the registry',
     ],
     [
-      'an error that is not the network (a bug)',
-      () => {
-        throw new TypeError("Cannot read properties of undefined (reading 'x')");
-      },
+      'a connection that drops mid-body',
+      () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(
+                new TypeError('terminated', {
+                  cause: Object.assign(new Error('other side closed'), { name: 'SocketError', code: 'UND_ERR_SOCKET' }),
+                }),
+              );
+            },
+          }),
+        ),
+      'could not reach the registry',
+    ],
+    [
+      'a bug of ours (a fetch answer we misread), not the network',
+      () => ({ status: 302, headers: null }) as unknown as Response,
       'unexpected error reading image settings',
     ],
   ])('maps %s to a fixed phrase', async (_label, answer, error) => {
     const f = (async () => answer()) as typeof fetch;
     const out = await read(`postgres@${D}`, f);
-    // Only the phrase is ours to show; the thrown error rides along as the cause.
     expect(out).toMatchObject({ error });
-    expect(Object.keys(out).filter((k) => k !== 'cause')).toEqual(['error']);
+    expect(Object.keys(out).filter((k) => k !== 'fault')).toEqual(['error']);
   });
 
-  it('a registry refusal carries no cause', async () => {
+  it('a registry refusal carries no fault', async () => {
     const f = (async () => new Response('nope', { status: 404 })) as typeof fetch;
     const out = await read(`postgres@${D}`, f);
     expect(out).toEqual({ error: 'image not found in its registry' });
-    expect('cause' in out).toBe(false);
+  });
+
+  it("names a network failure's errors and codes, never their messages or data", async () => {
+    // An undici parser error carries the registry's raw bytes in `.data`.
+    const parser = Object.assign(new Error('Response does not match the HTTP/1.1 protocol (SECRET-BYTES)'), {
+      name: 'HTTPParserError',
+      code: 'HPE_INVALID_CONSTANT',
+      data: 'SECRET-BYTES',
+    });
+    const f = (async () => {
+      throw new TypeError('fetch failed', { cause: parser });
+    }) as typeof fetch;
+    const out = await read(`postgres@${D}`, f);
+    expect(out).toEqual({
+      error: 'could not reach the registry',
+      fault: 'TypeError<-HTTPParserError:HPE_INVALID_CONSTANT',
+    });
   });
 
   it('refuses a registry whose name resolves to a private address', async () => {
@@ -856,27 +885,51 @@ describe('sandbox:image-volumes on the bus', () => {
     const pg = postgres();
     const { f: serve, urls } = registry(pg.served);
     let limited = true;
+    let refusals = 0;
     const f = (async (input: unknown, init?: RequestInit) => {
-      if (limited) return new Response('{}', { status: 429 });
+      if (limited) {
+        refusals++;
+        return new Response('{}', { status: 429 });
+      }
       return serve(input as string, init);
     }) as typeof fetch;
     const ask = service(f);
     const errs = await Promise.all([1, 2].map(() => failure(ask({ image: ref(pg.top) }))));
     for (const e of errs) expect(e).toMatchObject({ message: 'registry rate limit reached' });
+    expect(refusals).toBe(1);
     limited = false;
     expect(await ask({ image: ref(pg.top) })).toEqual({ paths: ['/var/lib/postgresql/data'] });
     expect(urls()).toHaveLength(3);
   });
 
-  it('puts the thrown error behind a network failure on the PluginError as its cause', async () => {
-    const boom = new TypeError('fetch failed', { cause: new Error('connect ECONNRESET') });
-    const f = (async () => {
-      throw boom;
-    }) as typeof fetch;
-    const err = await failure(service(f)({ image: `postgres@${D}` }));
-    expect(err).toBeInstanceOf(PluginError);
-    expect(err).toMatchObject({ message: 'could not reach the registry' });
-    expect((err as Error).cause).toBe(boom);
+  it('logs a failed read once, with identifiers only, and puts nothing thrown on the PluginError', async () => {
+    const lines: string[] = [];
+    const bus = new HookBus();
+    registerImageVolumesService(bus, {
+      fetch: (async () => {
+        throw new TypeError('fetch failed', {
+          cause: Object.assign(new Error('getaddrinfo ENOTFOUND SECRET.example.com'), { code: 'ENOTFOUND' }),
+        });
+      }) as typeof fetch,
+      arch: 'amd64',
+    });
+    const logged = makeAgentContext({
+      sessionId: 's',
+      agentId: 'a',
+      userId: 'u',
+      logger: createLogger({ reqId: 'r', writer: (l) => lines.push(l) }),
+    });
+    const ask = () => bus.call<unknown, ImageVolumesOutput>(IMAGE_VOLUMES_HOOK, logged, { image: `postgres@${D}` });
+    const errs = await Promise.all([ask(), ask()].map(failure));
+    for (const err of errs) {
+      expect(err).toBeInstanceOf(PluginError);
+      expect(err).toMatchObject({ message: 'could not reach the registry' });
+      expect((err as Error).cause).toBeUndefined();
+    }
+    const unreadable = lines.filter((l) => l.includes('image_volumes_unreadable'));
+    expect(unreadable).toHaveLength(1);
+    expect(unreadable[0]).toContain('"fault":"TypeError<-Error:ENOTFOUND"');
+    expect(lines.join('\n')).not.toContain('SECRET');
   });
 
   it.each([
