@@ -44,7 +44,7 @@ Two PRs, in this order.
 **PR 1, shared parts (`(ds)`)**
 
 - `DataTable`: columns other than the growing one keep their words on one line, unless a column opts into wrapping.
-- `DataTable` with less than 560px of its own room (every phone, and a tablet beside a sidebar): each row becomes a small block. The first column is its heading, the growing one its text, the others labelled lines, in the same order. It stays a table for screen readers.
+- `DataTable` short of its own room (560px, or 800px for the Slack bots table, which has five columns): each row becomes a small block. The first column is its heading, the growing one its text, the others labelled lines, in the same order. It stays a table for screen readers.
 - `ListRow`: `below` lines up with the title. Callers that pad it themselves stop doing so.
 - `FormDialog`: focus skips links and starts on the first other control, or on the link when there is nothing else. It doesn't hunt for a field further down: a consent dialog would then open scrolled past the words to read.
 - The two page fixes: connector directory and Storage. The directory's known-problem entry goes.

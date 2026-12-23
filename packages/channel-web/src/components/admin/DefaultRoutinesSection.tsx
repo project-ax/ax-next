@@ -52,6 +52,7 @@ export function DefaultRoutinesSection() {
     {
       key: 'name',
       header: 'Name',
+      wrap: true, // Up to 128 characters.
       cell: (d) => (
         <Inline gap="xs" wrap>
           <Text role="code" inline>{d.name}</Text>

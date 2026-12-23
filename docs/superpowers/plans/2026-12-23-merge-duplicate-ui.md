@@ -21,7 +21,7 @@
 ## PR 1: shared parts
 
 - [ ] `DataTable`: `wrap?: boolean` on a column; other cells keep their words on one line. Browser test: beside a growing column, a two-word cell is one line tall.
-- [ ] `DataTable` with under 560px of its own room: rows are blocks, labelled from `data-label`. Browser test: nothing scrolls sideways at 390px and the table, row and cell roles are still there.
+- [ ] `DataTable` short of its own room (560px, or 800px with `stack="wide"`): rows are blocks, labelled from `data-label`. Browser test: nothing scrolls sideways at 390px and the table, row and cell roles are still there.
 - [ ] `ListRow`: `below` gets the row's side padding; `GrantScope` drops its own. Browser test: the title and `below` start at the same x.
 - [ ] `DialogShell`: `initialFocus="body"` skips links. Unit tests: a link before a field; only a link.
 - [ ] `ConnectorDirectory`: results fill the column. Remove its known problem.

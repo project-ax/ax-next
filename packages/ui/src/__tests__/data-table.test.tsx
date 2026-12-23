@@ -145,6 +145,8 @@ describe('DataTable', () => {
     });
     // jsdom applies no CSS, so it would find these roles anyway: check they are written, for when display isn't a table's.
     expect(container.querySelector('table')!.getAttribute('role')).toBe('table');
+    expect([...container.querySelectorAll('thead, tbody')].map((g) => g.getAttribute('role'))).toEqual(['rowgroup', 'rowgroup']);
+    expect([...container.querySelectorAll('th')].every((h) => h.getAttribute('role') === 'columnheader')).toBe(true);
     expect([...container.querySelectorAll('tr')].every((r) => r.getAttribute('role') === 'row')).toBe(true);
     const cells = [...container.querySelectorAll('tbody tr:first-child td')];
     expect(cells.every((c) => c.getAttribute('role') === 'cell')).toBe(true);

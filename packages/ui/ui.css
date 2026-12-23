@@ -137,9 +137,6 @@
 .ax-inline-flex {
     display: inline-flex
 }
-.ax-table {
-    display: table
-}
 .ax-grid {
     display: grid
 }
@@ -992,14 +989,29 @@
 .ax-duration-fast {
     transition-duration: var(--ax-motion-fast)
 }
-.ax-table-room {
+.ax-room-narrow {
     container-type: inline-size;
-    container-name: ax-table
+    container-name: ax-room-narrow
+}
+.ax-room-wide {
+    container-type: inline-size;
+    container-name: ax-room-wide
 }
 .ax-break-anywhere {
     overflow-wrap: anywhere
 }
-@container ax-table (max-width: 559.98px) {
+@container ax-room-narrow (max-width: 559.98px) {
+    .ax-cell-label::before {
+        content: attr(data-label);
+        content: attr(data-label) / "";
+        unicode-bidi: isolate;
+        flex-shrink: 0;
+        font-size: var(--ax-text-meta-size);
+        line-height: var(--ax-text-meta-line);
+        color: hsl(var(--ax-fg-muted))
+    }
+}
+@container ax-room-wide (max-width: 799.98px) {
     .ax-cell-label::before {
         content: attr(data-label);
         content: attr(data-label) / "";
@@ -1331,7 +1343,7 @@
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-accent) / var(--tw-bg-opacity, 1))
 }
-@container ax-table (max-width: 559.98px) {
+@container ax-room-narrow (max-width: 559.98px) {
     .stacked\:ax-sr-only {
         position: absolute;
         width: 1px;
@@ -1370,7 +1382,46 @@
         padding-bottom: var(--ax-space-xs)
     }
 }
-@container ax-table (min-width: 560px) {
+@container ax-room-wide (max-width: 799.98px) {
+    .stacked\:ax-sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border-width: 0
+    }
+    .stacked\:ax-block {
+        display: block
+    }
+    .stacked\:ax-flex {
+        display: flex
+    }
+    .stacked\:ax-items-baseline {
+        align-items: baseline
+    }
+    .stacked\:ax-gap-sm {
+        gap: var(--ax-space-sm)
+    }
+    .stacked\:ax-border-0 {
+        border-width: 0px
+    }
+    .stacked\:ax-border-b {
+        border-bottom-width: 1px
+    }
+    .stacked\:ax-py-sm {
+        padding-top: var(--ax-space-sm);
+        padding-bottom: var(--ax-space-sm)
+    }
+    .stacked\:ax-py-xs {
+        padding-top: var(--ax-space-xs);
+        padding-bottom: var(--ax-space-xs)
+    }
+}
+@container ax-room-narrow (min-width: 560px) {
     .tabular\:ax-w-full {
         width: 100%
     }
@@ -1389,6 +1440,39 @@
     }
     .tabular\:ax-text-right {
         text-align: right
+    }
+    .tabular\:ax-cell-fit {
+        display: inline-block;
+        vertical-align: top;
+        width: max-content;
+        max-width: 240px
+    }
+}
+@container ax-room-wide (min-width: 800px) {
+    .tabular\:ax-w-full {
+        width: 100%
+    }
+    .tabular\:ax-whitespace-nowrap {
+        white-space: nowrap
+    }
+    .tabular\:ax-border-0 {
+        border-width: 0px
+    }
+    .tabular\:ax-border-b {
+        border-bottom-width: 1px
+    }
+    .tabular\:ax-py-sm {
+        padding-top: var(--ax-space-sm);
+        padding-bottom: var(--ax-space-sm)
+    }
+    .tabular\:ax-text-right {
+        text-align: right
+    }
+    .tabular\:ax-cell-fit {
+        display: inline-block;
+        vertical-align: top;
+        width: max-content;
+        max-width: 240px
     }
 }
 .filled\:ax-pb-md:has(> :not(:empty, .ax-sr-only)) {

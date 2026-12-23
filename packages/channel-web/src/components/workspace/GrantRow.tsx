@@ -430,7 +430,7 @@ export function GrantRow({
     constant can't stand in for it.)
   */
   const inScope = (body: ReactNode): ReactElement => (
-    <CustomSection reason="No package part gives a row's body a test id, a ref or an inset: tests find a grant by the id, and an answer that removes the row hands focus up from the ref.">
+    <CustomSection reason="No package part gives a row's body a test id or a ref: tests find a grant by the id, and an answer that removes the row hands focus up from the ref.">
       <GrantScope testId={`grant-${grant.key}`} scopeRef={rowRef}>
         {body}
       </GrantScope>

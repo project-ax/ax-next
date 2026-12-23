@@ -81,14 +81,19 @@ const highlightVariant: { handler: PluginHandler } = {
 };
 
 // DataTable draws rows as blocks when it is short of room, whatever the screen's width: beside a tablet's sidebar a table
-// gets no more than on a phone. `table-room` measures the table's container, and each side of 560px has a variant, so no
-// class is there on both sides for a later stylesheet's copy of a bare one to beat.
-const STACKED = '@container ax-table (max-width: 559.98px)';
+// gets no more than on a phone. `room-narrow` and `room-wide` measure the table's container and differ in where rows start
+// to stack. Each side of that width has a variant, so no class is there on both sides for a later stylesheet's copy of a
+// bare one to beat. `cell-fit` sizes a cell to its words, up to 240px.
+const STACKED = ['@container ax-room-narrow (max-width: 559.98px)', '@container ax-room-wide (max-width: 799.98px)'];
 const tableVariants: { handler: PluginHandler } = {
   handler: ({ addVariant, addUtilities }) => {
-    addUtilities({ '.table-room': { containerType: 'inline-size', containerName: 'ax-table' } });
+    addUtilities({
+      '.room-narrow': { containerType: 'inline-size', containerName: 'ax-room-narrow' },
+      '.room-wide': { containerType: 'inline-size', containerName: 'ax-room-wide' },
+      '.cell-fit': { display: 'inline-block', verticalAlign: 'top', width: 'max-content', maxWidth: '240px' },
+    });
     addVariant('stacked', STACKED);
-    addVariant('tabular', '@container ax-table (min-width: 560px)');
+    addVariant('tabular', ['@container ax-room-narrow (min-width: 560px)', '@container ax-room-wide (min-width: 800px)']);
   },
 };
 
@@ -122,18 +127,17 @@ const wrapUtilities: { handler: PluginHandler } = {
 // browser knows that syntax. The query is written here because a cell is a labelled line only when stacked.
 const cellLabelUtilities: { handler: PluginHandler } = {
   handler: ({ addUtilities }) => {
-    addUtilities({
-      [STACKED]: {
-        '.cell-label::before': {
-          content: ['attr(data-label)', 'attr(data-label) / ""'],
-          unicodeBidi: 'isolate',
-          flexShrink: '0',
-          fontSize: v('text-meta-size'),
-          lineHeight: v('text-meta-line'),
-          color: `hsl(${v('fg-muted')})`,
-        },
+    const label = {
+      '.cell-label::before': {
+        content: ['attr(data-label)', 'attr(data-label) / ""'],
+        unicodeBidi: 'isolate',
+        flexShrink: '0',
+        fontSize: v('text-meta-size'),
+        lineHeight: v('text-meta-line'),
+        color: `hsl(${v('fg-muted')})`,
       },
-    } as never);
+    };
+    addUtilities(Object.fromEntries(STACKED.map((query) => [query, label])));
   },
 };
 

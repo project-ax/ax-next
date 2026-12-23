@@ -225,7 +225,7 @@ function simpleOf(selector: string): { cls: string; suffix: string } | null {
  * 1. A later ui.css rule in another at-rule context (@media, @supports) sets an overlapping property to
  *    another value: `ax-grid-cols-1` beats `md:ax-grid-cols-3`, `ax-animate-spin` beats
  *    `motion-reduce:ax-animate-none`. Shorthands and logical sides count as the properties they set.
- * 2. A later ui.css rule at the same level (the top level included) sets an overlapping property to
+ * 2. A later ui.css rule at the same level (the top level included), or in a container query, sets an overlapping property to
  *    another value, and a package element carries both classes: a re-emitted `.ax-m-none` would beat
  *    `.ax-mb-md`, and `.ax-px-sm` would beat `.ax-ps-xl`.
  *
@@ -256,7 +256,8 @@ function cascadeHazards(ui: postcss.Root, composites: postcss.Root, pairs: Set<s
     const cSel = simpleOf(c.selector);
     for (const u of uiDecls) {
       if (u.index <= at || u.value === c.value || !intersects(expandProps(u.prop), cProps)) continue;
-      if (u.context === c.context) {
+      // A container query is DataTable's own: its classes count only against what the same element carries.
+      if (u.context === c.context || u.context.startsWith('@container')) {
         const uSel = simpleOf(u.selector);
         if (cSel === null || uSel === null || cSel.suffix !== uSel.suffix || !pairs.has(`${cSel.cls} ${uSel.cls}`)) continue;
         hazards.add(`${c.selector} { ${c.prop} } re-emitted after ui.css overrides ${u.selector} { ${u.prop} } on a package element that has both`);
@@ -376,6 +377,14 @@ describe('composites.css', () => {
     expect(logical.some((h) => h.includes('.ax-ps-xl'))).toBe(true);
     // At the same level, only classes a package element carries together count.
     expect(cascadeHazards(ui, await fixture('ax-px-sm'), new Set())).toEqual([]);
+  });
+
+  it('the cascade guard catches a container-query override, on an element that has both', async () => {
+    const ui = postcss.parse(readFileSync(uiCssPath, 'utf8'));
+    const css = await fixture('ax-flex');
+    const both = cascadeHazards(ui, css, new Set(['ax-flex stacked:ax-block']));
+    expect(both.some((h) => h.includes('stacked\\:ax-block'))).toBe(true);
+    expect(cascadeHazards(ui, css, new Set()).filter((h) => h.includes('stacked'))).toEqual([]);
   });
 
   // Every EXPANSIONS key has a row here, so a new key cannot go unchecked. Logical sides list BOTH physical

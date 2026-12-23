@@ -28,7 +28,7 @@ export interface GrantScopeProps {
 export const GrantScope = defineComposite({
   name: 'GrantScope',
   purpose:
-    "The inset box under a grant row's title: tests find the row by its test id, and an answer that removes the row hands focus up from its node.",
+    "The box under a grant row's title: tests find the row by its test id, and an answer that removes the row hands focus up from its node.",
   render: ({ testId, scopeRef, children }: GrantScopeProps) => (
     <div ref={scopeRef} data-testid={testId}>
       {children}

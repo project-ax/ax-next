@@ -216,6 +216,7 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
                 <DataTable
                   caption="Team agents' own bots"
                   hideCaption
+                  stack="wide"
                   columns={columns}
                   rows={bots}
                   rowKey={(bot) => bot.installId}

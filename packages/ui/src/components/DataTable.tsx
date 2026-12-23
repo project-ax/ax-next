@@ -12,7 +12,7 @@ export interface DataTableColumn<R> {
   hideHeader?: boolean;
   /** Takes the spare width and wraps; other columns size to content and keep each cell on one line. */
   grow?: boolean;
-  /** Lets a column that doesn't grow break between words: for text of any length, such as a person's name. */
+  /** Lets a column that doesn't grow wrap once it is 240px wide: for text of any length, such as a person's name. */
   wrap?: boolean;
 }
 
@@ -20,6 +20,8 @@ export interface DataTableProps<R> {
   /** Names the table. Package-rendered text: isolated and wrapping. */
   caption: string;
   hideCaption?: boolean;
+  /** Rows become blocks when the table has less than this much room: 560px, or 'wide' for 800px. For a table whose short columns alone nearly fill a page. */
+  stack?: 'narrow' | 'wide';
   columns: readonly DataTableColumn<R>[];
   rows: readonly R[];
   rowKey: (row: R) => string;
@@ -29,7 +31,7 @@ export interface DataTableProps<R> {
   empty: EmptyStateProps;
 }
 
-// With less than 560px of its own room (a phone, or a tablet beside a sidebar), each row is a block instead: the first
+// Short of room of its own (a phone, or a tablet beside a sidebar), each row is a block instead: the first
 // column is its heading, the growing one its text, and every other column a line that starts with its header (`cell-label`,
 // drawn from data-label by CSS, so the header isn't in the document twice). A `display` other
 // than table's own makes browsers drop the table semantics, so every role is written out.
@@ -39,7 +41,9 @@ export interface DataTableProps<R> {
 //
 // The container scrolls sideways on its own, so the page never does. It is also the containing block (relative) for the
 // absolutely positioned screen-reader-only caption and headers: without it they escape its clip and push the page wide.
-const SCROLLER = 'ax-table-room ax-relative ax-min-w-none ax-max-w-full ax-overflow-x-auto';
+const ROOM = { narrow: 'ax-room-narrow', wide: 'ax-room-wide' };
+// Full width written out: a measured box takes no width from its content, so an aligned Stack would shrink it to nothing.
+const SCROLLER = 'ax-relative ax-w-full ax-min-w-none ax-max-w-full ax-overflow-x-auto';
 const TABLE = 'stacked:ax-block ax-w-full ax-border-collapse ax-text-left ax-font-sans ax-text-body ax-text-fg';
 const CAPTION = 'stacked:ax-block ax-pb-sm ax-text-left ax-font-sans ax-text-body-strong ax-text-fg';
 const TEXT = 'ax-min-w-none ax-break-words';
@@ -58,11 +62,17 @@ const CELL =
 
 const labelled = <R,>(c: DataTableColumn<R>, i: number): boolean => i > 0 && !c.hideHeader && !c.grow;
 
-export function DataTable<R>({ caption, hideCaption, columns, rows, rowKey, loading, loadingLabel, error, empty }: DataTableProps<R>) {
+/**
+ * Rows of facts under column headers. `grow` goes on the one column with free text: it takes the spare width. Other
+ * columns fit their content on one line, or wrap at 240px with `wrap`. Short of room, each row becomes a block: the first
+ * column is its heading (so make it the row's name), the growing one its text, and the others lines that start with their
+ * header.
+ */
+export function DataTable<R>({ caption, hideCaption, stack = 'narrow', columns, rows, rowKey, loading, loadingLabel, error, empty }: DataTableProps<R>) {
   const status = error ? 'error' : rows.length === 0 ? (loading ? 'loading' : 'empty') : 'ready';
   return (
     <AsyncState status={status} skeleton="rows" loadingLabel={loadingLabel} {...(error ? { error } : {})} empty={empty}>
-      <div className={SCROLLER}>
+      <div className={cx(ROOM[stack], SCROLLER)}>
         <table role="table" className={TABLE} aria-busy={loading ? 'true' : undefined}>
           <caption className={hideCaption ? 'ax-sr-only' : CAPTION}>
             <bdi className={TEXT}>{caption}</bdi>
@@ -76,7 +86,7 @@ export function DataTable<R>({ caption, hideCaption, columns, rows, rowKey, load
                       <bdi className={TEXT}>{c.header}</bdi>
                     </span>
                   ) : (
-                    <bdi className={TEXT}>{c.header}</bdi>
+                    <bdi className={c.grow ? TEXT : `${TEXT} tabular:ax-cell-fit`}>{c.header}</bdi>
                   )}
                 </th>
               ))}
@@ -97,7 +107,7 @@ export function DataTable<R>({ caption, hideCaption, columns, rows, rowKey, load
                       c.grow ? GROW : !c.wrap && 'tabular:ax-whitespace-nowrap',
                     )}
                   >
-                    <div className="ax-min-w-none ax-flex-1">{c.cell(row)}</div>
+                    <div className={cx('ax-min-w-none ax-flex-1', !c.grow && c.wrap && 'tabular:ax-cell-fit')}>{c.cell(row)}</div>
                   </td>
                 ))}
               </tr>

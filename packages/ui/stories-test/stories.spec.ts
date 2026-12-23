@@ -402,7 +402,8 @@ test('components-datatable--wide-hidden-caption stacks its rows on a phone and s
   await expect(cells).toHaveCount(5);
   const label = (n: number) => cells.nth(n).evaluate((el) => getComputedStyle(el, '::before').content);
   expect(await label(0)).toBe('none');
-  expect(await label(1)).toContain('Set up by');
+  // The empty text after the slash keeps a screen reader from hearing the header twice.
+  expect(await label(1)).toBe('"Set up by" / ""');
   expect(await label(4)).toBe('none');
   // Each cell is its own line, in column order.
   const tops = await cells.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().top));
@@ -422,9 +423,19 @@ test('components-datatable--short-cells-beside-grow: a cell stays on one line be
       return text.getClientRects().length;
     }),
   );
-  expect([lines[1], lines[4]]).toEqual([1, 1]);
-  expect(lines[5]).toBeGreaterThan(1);
-  expect(await table.locator('xpath=..').evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
+  // The dates, the headers, and a short name in a column that may wrap; a long name stops at 240px.
+  expect([lines[1], lines[2], lines[4]]).toEqual([1, 1, 1]);
+  const heads = await table.getByRole('columnheader').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+  expect(new Set(heads).size).toBe(1);
+  const long = await table.getByRole('cell').nth(5).evaluate((el) => el.firstElementChild!.getBoundingClientRect().width);
+  expect(long).toBeLessThanOrEqual(240);
+  expect(long).toBeGreaterThan(200);
+  // An aligned Stack around it must not shrink it to nothing.
+  await table.evaluate((t) => {
+    const room = t.parentElement!.parentElement!;
+    Object.assign(room.style, { display: 'flex', flexDirection: 'column', alignItems: 'flex-start' });
+  });
+  expect((await table.boundingBox())!.width).toBeGreaterThan(500);
 });
 
 // DataTable: inline code in a column sized to content, beside a long grow column. Inline code must keep its words whole
