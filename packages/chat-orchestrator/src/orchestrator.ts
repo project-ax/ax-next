@@ -3586,7 +3586,13 @@ export function createOrchestrator(
     foldedServiceSetBySession.delete(sessionId);
   }
 
-  /** Write the conversation's set (owner-scoped: `userId` is the owner's, as for conversations:get). Never throws. */
+  /**
+   * Write the conversation's set (owner-scoped: `userId` is the owner's, as for
+   * conversations:get). Never throws: a failed write is logged and returns
+   * false, and a log line that throws too is dropped (TASK-1262). Callers run
+   * cleanup after it (a restart's openingDone, a claim's unclaim, chat:end),
+   * and Stop calls it with `void`, where a rejection would be unhandled.
+   */
   async function setConversationServiceSet(
     ctx: AgentContext,
     conversationId: string,
@@ -3601,7 +3607,12 @@ export function createOrchestrator(
       );
       return true;
     } catch (err) {
-      ctx.logger.warn('conversation_service_set_write_failed', { reason, ...errorLogFields(err) });
+      try {
+        ctx.logger.warn('conversation_service_set_write_failed', { reason, ...errorLogFields(err) });
+      } catch {
+        // The log sink is down too: there is nowhere left to report it, and
+        // the failed write is in the return value.
+      }
       return false;
     }
   }
@@ -4119,17 +4130,22 @@ export function createOrchestrator(
       // own ctx, so an outsider's frame carries a host code only. The fires
       // run concurrently and cannot reject: the set clear and openingDone()
       // below must always run, or a turn waiting on the opening waits forever.
-      if (failed !== null) {
-        await Promise.all(
-          foldedWithoutInvoke.map((reqId) => fireTurnError(restartCtx, reqId, failed).catch(() => undefined)),
-        );
+      try {
+        if (failed !== null) {
+          await Promise.all(
+            foldedWithoutInvoke.map((reqId) => fireTurnError(restartCtx, reqId, failed).catch(() => undefined)),
+          );
+        }
+        if (failed !== null && conversationId !== undefined) {
+          await setConversationServiceSet(ctx, conversationId, ctx.userId, null, 'restart-failed');
+        }
+      } finally {
+        // Last, so a turn waiting on the open reads the row as this left it
+        // (the set cleared on a failure). In a finally (TASK-1262): nothing
+        // above throws today, but a throw that skipped this would leave the
+        // conversation opening forever.
+        openingDone();
       }
-      if (failed !== null && conversationId !== undefined) {
-        await setConversationServiceSet(ctx, conversationId, ctx.userId, null, 'restart-failed');
-      }
-      // Last, so a turn waiting on the open reads the row as this left it
-      // (the set cleared on a failure).
-      openingDone();
     }
     return restarted;
   }
