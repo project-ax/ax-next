@@ -83,7 +83,7 @@ function manifest(config: Doc, configType = OCI_CONFIG, type = OCI_MANIFEST): Do
   });
 }
 
-type Platform = Record<string, string> | null;
+type Platform = Record<string, unknown> | null;
 const linux = (architecture: string, variant?: string): Platform => ({
   architecture,
   os: 'linux',
@@ -630,6 +630,64 @@ describe('readImageVolumes reads what containerd reads', () => {
     const { f, urls } = registry({ manifests: [top, m3, mo], blobs: [v3, other] });
     expect(await read(ref(top), f)).toEqual({ error: 'cannot tell which build of the image this CPU would run' });
     expect(urls()).toEqual([manifestUrl(top)]);
+  });
+
+  it.each([
+    ['a 32-bit build', linux('386')],
+    ['a build with no platform', null],
+  ])('refuses an index whose only plain-looking build lists os.features, next to %s', async (_label, platform) => {
+    // containerd/platforms after v1.0.0-rc.2 matches a build's os.features only
+    // against the node's own, and a Linux node has none, so a newer node skips
+    // this build and runs the fallback, which we would never read.
+    const featured = imageConfig({ '/data': {} });
+    const other = imageConfig({ '/hidden': {} });
+    const mf = manifest(featured);
+    const mo = manifest(other);
+    const top = index([[mf, { ...linux('amd64'), 'os.features': ['sse4'] }], [mo, platform]]);
+    const { f, urls } = registry({ manifests: [top, mf, mo], blobs: [featured, other] });
+    expect(await read(ref(top), f)).toEqual({ error: 'cannot tell which build of the image this CPU would run' });
+    expect(urls()).toEqual([manifestUrl(top)]);
+  });
+
+  it('reads a build that lists os.features when a plain build sits beside it', async () => {
+    const featured = imageConfig({ '/featured': {} });
+    const plain = imageConfig({ '/data': {} });
+    const other = imageConfig({ '/hidden': {} });
+    const mf = manifest(featured);
+    const mp = manifest(plain);
+    const mo = manifest(other);
+    const top = index([
+      [mf, { ...linux('amd64'), 'os.features': ['sse4'] }],
+      [mp, linux('amd64')],
+      [mo, linux('386')],
+    ]);
+    const { f } = registry({ manifests: [top, mf, mp, mo], blobs: [featured, plain, other] });
+    expect(await read(ref(top), f)).toEqual({ paths: ['/data', '/featured'] });
+  });
+
+  it.each([
+    ['empty', []],
+    ['null', null],
+  ])('treats %s os.features as none', async (_label, features) => {
+    const own = imageConfig({ '/data': {} });
+    const other = imageConfig({ '/hidden': {} });
+    const mo = manifest(own);
+    const mf = manifest(other);
+    const top = index([[mo, { ...linux('amd64'), 'os.features': features }], [mf, linux('386')]]);
+    const { f } = registry({ manifests: [top, mo, mf], blobs: [own, other] });
+    expect(await read(ref(top), f)).toEqual({ paths: ['/data'] });
+  });
+
+  it.each([
+    ['a string', 'sse4'],
+    ['a number in the list', ['sse4', 1]],
+    ['an object', { sse4: true }],
+  ])('refuses os.features that is %s', async (_label, features) => {
+    const own = imageConfig({ '/data': {} });
+    const mo = manifest(own);
+    const top = index([[mo, { ...linux('amd64'), 'os.features': features }]]);
+    const { f } = registry({ manifests: [top, mo], blobs: [own] });
+    expect(await read(ref(top), f)).toEqual({ error: UNREADABLE });
   });
 
   it.each([

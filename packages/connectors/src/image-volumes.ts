@@ -253,7 +253,9 @@ function isIndex(doc: unknown): doc is Json {
  * read every build for the CPU, so if it picks one of those, we've read it. A
  * plain build (no variant, or one containerd normalizes away) matches any
  * node. With none listed, a node may skip the variant builds for a fallback we
- * never read, so that index is refused.
+ * never read, so that index is refused. A build that lists `os.features` is
+ * read but never counts as plain: containerd/platforms after v1.0.0-rc.2 only
+ * matches one whose features the node also has, and a Linux node has none.
  */
 function buildsFor(index: Json, arch: string): string[] {
   const builds: string[] = [];
@@ -276,7 +278,7 @@ function buildsFor(index: Json, arch: string): string[] {
       const digest = field(entry, 'digest');
       if (typeof digest !== 'string' || !DIGEST_RE.test(digest)) refuse(NOT_IMAGE);
       builds.push(digest);
-      plain ||= plainVariant(cpu, variant);
+      plain ||= plainVariant(cpu, variant) && osFeatures(platform).length === 0;
     } else if (cpu === FALLBACK_ARCH[arch]) {
       fallback = true;
     }
@@ -285,6 +287,14 @@ function buildsFor(index: Json, arch: string): string[] {
   if (builds.length > MAX_BUILDS) refuse('image has too many builds for this CPU');
   if (!plain && fallback) refuse('cannot tell which build of the image this CPU would run');
   return builds;
+}
+
+/** A platform's `os.features`, as Go reads a []string: absent or null is none, anything else but strings is unreadable. */
+function osFeatures(platform: Json): unknown[] {
+  const features = field(platform, 'os.features');
+  if (features === undefined || features === null) return [];
+  if (!Array.isArray(features) || !features.every((f) => typeof f === 'string')) refuse(UNREADABLE);
+  return features;
 }
 
 /** containerd/platforms' normalizeArch, for the names that reach amd64, arm64 or their fallbacks. */
