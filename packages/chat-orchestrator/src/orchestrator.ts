@@ -4026,6 +4026,9 @@ export function createOrchestrator(
     // (TASK-1245), only the finally ends the detached waits, so no exit may
     // skip it.
     let restarted: AgentOutcome | undefined;
+    // TASK-1265 — set when the new sandbox opens. Before that, a failure undoes
+    // the restart (the finally turns the set back off); after it, the set stays.
+    let sandboxOpened = false;
     try {
       // R19 — rebind FIRST: closing the old sandbox makes @ax/conversations
       // clear a row still bound to it, which would end the caller's stream.
@@ -4093,6 +4096,9 @@ export function createOrchestrator(
       }
       restarted = await runAgentInvokeTurn(restartCtx, input, {
         serviceSet: pending.set,
+        afterOpen: () => {
+          sandboxOpened = true;
+        },
         afterNoteQueued: async (sessionId) => {
           try {
             await moveWaits(sessionId);
@@ -4143,14 +4149,20 @@ export function createOrchestrator(
             foldedWithoutInvoke.map((reqId) => fireTurnError(restartCtx, reqId, failed).catch(() => undefined)),
           );
         }
-        if (failed !== null && conversationId !== undefined) {
+        // TASK-1265 — only a restart whose new sandbox never opened is undone:
+        // the set goes back off, as it was before it. Once the sandbox is open
+        // the restart has happened, and a failure after that (its runner, the
+        // turn limit, its note's queue, a throw) keeps the set, as for any
+        // sandbox carrying it, so the next sandbox starts the services again.
+        // A sandbox that failed to open with the set already cleared it (R32).
+        if (failed !== null && !sandboxOpened && conversationId !== undefined) {
           await setConversationServiceSet(ctx, conversationId, ctx.userId, null, 'restart-failed');
         }
       } finally {
         // Last, so a turn waiting on the open reads the row as this left it
-        // (the set cleared on a failure). In a finally (TASK-1262): nothing
-        // above throws today, but a throw that skipped this would leave the
-        // conversation opening forever.
+        // (the set cleared if the new sandbox never opened). In a finally
+        // (TASK-1262): nothing above throws today, but a throw that skipped
+        // this would leave the conversation opening forever.
         openingDone();
       }
     }
@@ -4250,7 +4262,12 @@ export function createOrchestrator(
   async function runAgentInvokeTurn(
     ctx: AgentContext,
     input: AgentInvokeInput,
-    restart?: { serviceSet: string; afterNoteQueued?: (sessionId: string) => Promise<void> },
+    restart?: {
+      serviceSet: string;
+      /** TASK-1265: the new sandbox is open; called once, before its note is queued. */
+      afterOpen?: () => void;
+      afterNoteQueued?: (sessionId: string) => Promise<void>;
+    },
   ): Promise<AgentOutcome> {
     // 1. chat:start — subscribers can veto.
     //    Bounded (TASK-514): a subscriber past the bound is skipped and named,
@@ -6508,6 +6525,10 @@ export function createOrchestrator(
       await fireChatEvent('chat:end', ctx, { outcome });
       return outcome;
     }
+    // TASK-1265 — a restart's new sandbox is open, so from here on a failure
+    // keeps the conversation's set (see continueAfterServiceRestart's finally).
+    // After the catch, so every failed open (R32's too) counts as never opened.
+    restart?.afterOpen?.();
 
     // No upfront approval card fires here. A model-authored skill declares no
     // capabilities (TASK-100), and an agent-proposed connector goes to the
