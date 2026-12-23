@@ -48,10 +48,13 @@ import { checkServiceSetClashes } from './service-set-checks.js';
 //     mount of a source DIRECTORY, or a `build:`, marks the service as the
 //     app (`appServices`) rather than infrastructure (A3: a single
 //     config-file bind, a hidden name like `.env`, or a bind into a data path
-//     like `./pgdata` doesn't). For four well-known images
+//     like `./pgdata` doesn't). For a few well-known images
 //     (`known-service-images.ts`) the importer also adds the folders their own
-//     server writes, and Postgres's `PGDATA`, and reports each one in `added`;
-//     those paths are the table's constants, never a bind's source.
+//     server writes, Postgres's `PGDATA`, and a user for a bare `pg_isready`
+//     health check, and reports each one in `added`. When it can't add what an
+//     image needs, it says why in `notAdded`, and the service imports as
+//     written. Every path and note it adds comes from the table, never from
+//     the paste (a bind's source included).
 //   - `js-yaml`'s default `load()` uses the safe schema (no `!!js/function`
 //     code-exec — that needs the separate `js-yaml-js-types` extension, which we
 //     do not install). We still wrap it in try/catch.
@@ -106,14 +109,24 @@ export interface ComposeAppService {
 }
 
 /** What the importer added to one service because its image is one it knows:
- *  folders the server writes, and env it needs under the sandbox's locked posture. */
+ *  folders the server writes, env it needs under the sandbox's locked posture,
+ *  and a user for a bare `pg_isready` health check. */
 export interface ComposeAddition {
   service: string;
-  /** Writable paths added, in order. /tmp is never listed: every service gets it. */
+  /** Writable paths added, in order. /tmp is never listed: every service gets
+   *  it. May be [] when only the health check changed. */
   writablePaths: string[];
   /** Env values the importer set (today only PGDATA). Absent when none. */
   env?: Record<string, string>;
-  /** One plain sentence for the admin. */
+  /** One or two plain sentences for the admin. */
+  why: string;
+}
+
+/** A service whose image we know, which needed something we couldn't add. It
+ *  imports as written; `why` says what to change, and is built from constants
+ *  only. */
+export interface ComposeNotAdded {
+  service: string;
   why: string;
 }
 
@@ -147,6 +160,9 @@ export type ComposeTranslateResult =
       /** What we added to services whose image we know, in start order, and
        *  only for services that import (`services` and `invalid[].draft`s). */
       added: ComposeAddition[];
+      /** Services whose image we know but couldn't set up, in start order, and
+       *  only for services that import (`services` and `invalid[].draft`s). */
+      notAdded: ComposeNotAdded[];
     }
   | { ok: false; error: string };
 
@@ -578,6 +594,7 @@ export function translateComposeToServices(
     unpinned: boolean;
     deps: string[];
     added: ComposeAddition | undefined;
+    notAdded: ComposeNotAdded | undefined;
   }> = [];
 
   // Each service mapping is read once, under the first name that holds it. A
@@ -707,9 +724,10 @@ export function translateComposeToServices(
       invalid.push({ name, image, reason: 'command/entrypoint entries must be plain strings' });
       continue;
     }
-    // A known image's own server also gets the folders it writes, and Postgres
-    // a PGDATA it can own. Matched on the image as written: the placeholder
-    // digest below is never part of it.
+    const hc = coerceHealthcheck(svc.healthcheck);
+    // A known image's own server also gets the folders it writes, Postgres a
+    // PGDATA it can own, and a bare pg_isready health check a user. Matched on
+    // the image as written: the placeholder digest below is never part of it.
     const fit = fitKnownImage({
       image,
       isJob,
@@ -717,6 +735,7 @@ export function translateComposeToServices(
       entrypoint: entrypoint.argv,
       writablePaths: mounts.writable,
       env,
+      healthcheck: hc,
     });
     const candidate: Record<string, unknown> = {
       name,
@@ -731,8 +750,9 @@ export function translateComposeToServices(
     if (isJob) candidate.job = true;
     // A job never gets published ports (it exits; nothing to forward to).
     if (!isJob && published.length > 0) candidate.publishedPorts = published;
-    const hc = coerceHealthcheck(svc.healthcheck);
-    if (hc !== undefined) candidate.healthcheck = hc;
+    // The fit's health check only when it changed the file's; else the file's own.
+    const healthcheck = fit.healthcheck ?? hc;
+    if (healthcheck !== undefined) candidate.healthcheck = healthcheck;
     else if (!isJob && ports.length > 0) candidate.healthcheck = { kind: 'tcp', port: ports[0] };
 
     const result = ServiceDescriptorSchema.safeParse(candidate);
@@ -742,6 +762,7 @@ export function translateComposeToServices(
         unpinned,
         deps: dep.names,
         added: fit.addition && { service: name, ...fit.addition },
+        notAdded: fit.notAdded === undefined ? undefined : { service: name, why: fit.notAdded },
       });
     } else {
       const first = result.error.issues[0];
@@ -832,8 +853,9 @@ export function translateComposeToServices(
       draft: e.desc,
     });
   }
-  // Built from the sorted entries, so it is in start order too.
+  // Built from the sorted entries, so both are in start order too.
   const added = kept.flatMap((e) => (e.added === undefined ? [] : [e.added]));
+  const notAdded = kept.flatMap((e) => (e.notAdded === undefined ? [] : [e.notAdded]));
 
-  return { ok: true, services, drops, invalid, profiles: [...profiles], appServices, order, added };
+  return { ok: true, services, drops, invalid, profiles: [...profiles], appServices, order, added, notAdded };
 }
