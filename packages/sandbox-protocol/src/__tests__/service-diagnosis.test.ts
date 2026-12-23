@@ -140,4 +140,21 @@ describe('formatServiceDiagnosis', () => {
       "Dev service 'kafka' couldn't start: its image couldn't be pulled. Check that the image exists and the cluster can pull it.",
     );
   });
+
+  it("says a service's image settings couldn't be read from its registry (TASK-1275)", () => {
+    const copy =
+      "Dev service 'postgres' couldn't start: we couldn't read its image's settings from its registry, " +
+      "and we check those before we run it. Private images and self-hosted registries aren't supported yet. " +
+      'If the image is public, try again in a few minutes.';
+    expect(
+      formatServiceDiagnosis({
+        service: 'postgres',
+        reason: SERVICE_DIAGNOSIS_REASONS.imageUnreadable,
+      }),
+    ).toBe(copy);
+    // A diagnosis reaches the formatter as plain text, from another plugin.
+    expect(
+      formatServiceDiagnosis({ service: 'postgres', reason: 'image settings unreadable' }),
+    ).toBe(copy);
+  });
 });
