@@ -333,6 +333,7 @@ services:
     // client jobs and redis on /data: each already has what it writes, or isn't
     // the image's own server.
     expect(e2e().added).toEqual([]);
+    expect(e2e().notAdded).toEqual([]);
   });
 
   it('a service with no health check gets a TCP check on its first port', () => {
@@ -855,6 +856,11 @@ services:
 
 describe('translateComposeToServices: known service images (TASK-1241)', () => {
   const PG = { PGDATA: '/var/lib/postgresql/data/pgdata' };
+  // The plan's exact copy (TASK-1277, C4 and C7), as the admin reads it.
+  const C4 =
+    "We couldn't add the folders it needs (/var/lib/postgresql/data, /var/run/postgresql): a service can have at most 16 writable paths, counting the /tmp every service gets. Take out ones it doesn't need, then paste the file again.";
+  const C7 =
+    "Postgres can't set up its data folder: this file puts a volume inside /var/lib/postgresql/data/pgdata, where Postgres needs to create its data folder for itself. Take that volume out, then paste the file again.";
 
   it('a plain postgres gets its folders and PGDATA, and says so', () => {
     const r = translateComposeToServices(`
@@ -959,7 +965,7 @@ services:
   });
 
   it('a postgres at the path cap still imports, with nothing added', () => {
-    const full = Array.from({ length: 15 }, (_, i) => `/s${i}`);
+    const full = Array.from({ length: 15 }, (_, i) => `/s-MARK${i}`);
     const r = translateComposeToServices(`
 services:
   db:
@@ -970,6 +976,114 @@ services:
     expect(r.services[0]!.writablePaths).toEqual([...full, '/tmp']);
     expect(r.services[0]!.env).toStrictEqual({});
     expect(r.added).toEqual([]);
+    expect(r.notAdded).toStrictEqual([{ service: 'db', why: C4 }]);
+    // The note lists the table's folders, never the file's own.
+    expect(JSON.stringify(r.notAdded)).not.toContain('MARK');
+  });
+
+  it('a bare pg_isready health check gets -U postgres, and says so', () => {
+    const r = translateComposeToServices(`
+services:
+  db:
+    image: ${PINNED}
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready"]
+`);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.services[0]!.healthcheck).toStrictEqual({ kind: 'exec', command: ['pg_isready', '-U', 'postgres'] });
+    expect(r.added[0]!.why).toContain('"-U postgres"');
+  });
+
+  it('a pg_isready that names its user, or a CMD-SHELL one, stays as the file has it', () => {
+    const named = translateComposeToServices(`
+services:
+  db:
+    image: ${PINNED}
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "app"]
+`);
+    if (!named.ok) throw new Error(named.error);
+    expect(named.services[0]!.healthcheck).toStrictEqual({ kind: 'exec', command: ['pg_isready', '-U', 'app'] });
+    expect(named.added[0]!.why).not.toContain('health check');
+    // The most common Postgres check. A shell string can't be modelled without
+    // a shell, so it is still dropped for the tcp default, with no -U and no
+    // health-check sentence.
+    const shell = translateComposeToServices(`
+services:
+  db:
+    image: ${PINNED}
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+`);
+    if (!shell.ok) throw new Error(shell.error);
+    expect(shell.services[0]!.healthcheck).toStrictEqual({ kind: 'tcp', port: 5432 });
+    expect(shell.added[0]!.why).not.toContain('health check');
+  });
+
+  it('the Postgres builds and the JVM Kafka image import with their folders', () => {
+    const r = translateComposeToServices(`
+services:
+  vec:
+    image: docker.io/pgvector/pgvector@sha256:${'c'.repeat(64)}
+  kafka:
+    image: docker.io/apache/kafka@sha256:${'d'.repeat(64)}
+`);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.services.map((s) => [s.name, s.writablePaths])).toEqual([
+      ['vec', ['/var/lib/postgresql/data', '/var/run/postgresql', '/tmp']],
+      ['kafka', ['/var/lib/kafka/data', '/opt/kafka/config', '/opt/kafka/logs', '/mnt/shared/config', '/tmp']],
+    ]);
+    expect(r.services[0]!.env).toStrictEqual(PG);
+  });
+
+  it('a volume inside the usual PGDATA is reported, not worked around', () => {
+    const r = translateComposeToServices(`
+services:
+  db:
+    image: ${PINNED}
+    volumes: ["wal:/var/lib/postgresql/data/pgdata/pg_wal"]
+`);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.services[0]!.writablePaths).toEqual(['/var/lib/postgresql/data/pgdata/pg_wal', '/tmp']);
+    expect(r.services[0]!.env).toStrictEqual({});
+    expect(r.added).toEqual([]);
+    expect(r.notAdded).toStrictEqual([{ service: 'db', why: C7 }]);
+  });
+
+  it('notes are in start order, only for services that import', () => {
+    const full = Array.from({ length: 15 }, (_, i) => `/c${i}`);
+    const r = translateComposeToServices(`
+services:
+  pg:
+    image: ${PINNED}
+    volumes: ["wal:/var/lib/postgresql/data/pgdata/pg_wal"]
+    depends_on: [cache]
+  cache:
+    image: ${PINNED_REDIS}
+    tmpfs: [${full.join(', ')}]
+  Bad:
+    image: ${PINNED}
+    volumes: ["wal:/var/lib/postgresql/data/pgdata/pg_wal"]
+`);
+    if (!r.ok) throw new Error(r.error);
+    // The descriptor refuses `Bad` for its name.
+    expect(r.invalid.map((i) => i.name)).toEqual(['Bad']);
+    expect(r.notAdded.map((n) => n.service)).toEqual(['cache', 'pg']);
+  });
+
+  it('a service whose image only needs pinning still gets its note (it is a draft)', () => {
+    const r = translateComposeToServices(`
+services:
+  db:
+    image: postgres:17
+    volumes: ["wal:/var/lib/postgresql/data/pgdata/pg_wal"]
+`);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.invalid[0]!.draft).toBeDefined();
+    expect(r.notAdded).toStrictEqual([{ service: 'db', why: C7 }]);
   });
 });
 

@@ -397,7 +397,7 @@ describe('GeneralConnectorForm', () => {
       target: { value: `services:\n  db:\n    image: ${PINNED}\n    ports: ["5432:5432"]\n` },
     });
     fireEvent.click(screen.getByRole('button', { name: /add services from this file/i }));
-    const title = await screen.findByText(/we added folders these services need/i);
+    const title = await screen.findByText(/we added what these services need/i);
     // The service inputs echo the same paths, so look inside the notice only.
     const notice = within(title.parentElement!);
     expect(notice.getByText('/var/run/postgresql')).toBeInTheDocument();
@@ -416,7 +416,75 @@ describe('GeneralConnectorForm', () => {
     await waitFor(() =>
       expect(screen.getAllByDisplayValue(/unknown@sha256:/).length).toBeGreaterThan(0),
     );
-    expect(screen.queryByText(/we added folders/i)).toBeNull();
+    expect(screen.queryByText(/we added what these/i)).toBeNull();
+  });
+
+  async function paste(yaml: string) {
+    fireEvent.change(screen.getByLabelText(/paste a docker-compose/i), {
+      target: { value: yaml },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /add services from this file/i }));
+  }
+
+  // A volume below PGDATA: the importer can't set Postgres up, and says why.
+  const WAL_COMPOSE = `services:\n  db:\n    image: ${PINNED}\n    volumes:\n      - wal:/var/lib/postgresql/data/pgdata/pg_wal\n`;
+
+  it('a postgres whose only fix is a bare pg_isready still shows what we added', async () => {
+    renderGeneralForm({ isNew: true });
+    await screen.findByLabelText(/service name/i);
+    await paste(
+      [
+        'services:',
+        '  db:',
+        `    image: ${PINNED}`,
+        '    environment:',
+        '      PGDATA: /var/lib/postgresql/data/pgdata',
+        '    volumes:',
+        '      - pgdata:/var/lib/postgresql/data',
+        '      - run:/var/run/postgresql',
+        '    healthcheck:',
+        '      test: ["CMD", "pg_isready"]',
+        '',
+      ].join('\n'),
+    );
+    const title = await screen.findByText(/we added what these services need/i);
+    const notice = within(title.parentElement!);
+    expect(notice.getByText(/-U postgres/)).toBeInTheDocument();
+    // Only the health check changed: no folder or PGDATA lines.
+    expect(notice.queryByText('/var/run/postgresql')).toBeNull();
+    expect(notice.queryByText('/var/lib/postgresql/data')).toBeNull();
+    expect(notice.queryByText(/^PGDATA=/)).toBeNull();
+  });
+
+  it('a volume inside the data folder shows why the service may not start', async () => {
+    renderGeneralForm({ isNew: true });
+    await screen.findByLabelText(/service name/i);
+    await paste(WAL_COMPOSE);
+    const title = await screen.findByText(/a few services may not start/i);
+    const notice = within(title.parentElement!);
+    expect(notice.getByText('db')).toBeInTheDocument();
+    expect(notice.getByText(/can't set up its data folder/i)).toBeInTheDocument();
+    expect(screen.queryByText(/we added what/i)).toBeNull();
+  });
+
+  it('a paste that fails clears the may-not-start notice', async () => {
+    renderGeneralForm({ isNew: true });
+    await screen.findByLabelText(/service name/i);
+    await paste(WAL_COMPOSE);
+    await screen.findByText(/a few services may not start/i);
+    await paste('- not a mapping');
+    await screen.findByText(/couldn.?t read that as a compose file/i);
+    expect(screen.queryByText(/a few services may not start/i)).toBeNull();
+  });
+
+  it('a clean paste clears the may-not-start notice', async () => {
+    renderGeneralForm({ isNew: true });
+    await screen.findByLabelText(/service name/i);
+    await paste(WAL_COMPOSE);
+    await screen.findByText(/a few services may not start/i);
+    await paste(`services:\n  db:\n    image: ${PINNED}\n`);
+    await screen.findByText(/we added what these services need/i);
+    expect(screen.queryByText(/a few services may not start/i)).toBeNull();
   });
 
   const FLAG = /this image needs an exact version/i;

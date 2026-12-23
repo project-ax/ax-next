@@ -317,6 +317,8 @@ walk (§10) finds the rest, which the admin adds as writable paths.
 
 *Update 2026-12-22 (TASK-1275):* on containerd, a folder an image marks as a volume was quietly writable and unsized. The host now reads each service image's volume folders from its registry when a sandbox opens, and the pod covers each undeclared one: read-only, or writable and sized when it sits inside or holds a declared path. A session whose image can't be read doesn't start.
 
+*Update 2026-12-23 (TASK-1277):* the importer also knows three Postgres builds (pgvector, PostGIS, TimescaleDB), and the JVM `apache/kafka` image, which does start on a read-only root. It adds `-U postgres` to a bare `pg_isready` health check. When it can't add what an image needs, it now says so instead of quietly adding nothing. That includes a volume inside the folder Postgres must create for its data. A service that fails because it can't change a writable folder's owner or permissions is now told to use a subfolder.
+
 **Size.** One `e2e` stack is about 3 GiB (three Mongo processes, a JVM Kafka,
 Redis, a JVM emulator). The gcloud image is several GB, so the first start on a
 cold node is slow. **Mongo version:** the file uses 4.4 only because 4.2 has no

@@ -37,14 +37,16 @@ export interface ServiceStartupDiagnosis {
   /** The declared service name (descriptor `name`; charset-bounded upstream). */
   service: string;
   /**
-   * The absolute in-container path the service tried (and failed) to write,
-   * when we could extract it from the log. Absent when the log didn't name one.
+   * The absolute in-container path the service tried (and failed) to write, or
+   * to change the owner or permissions of, when we could extract it from the
+   * log. Absent when the log didn't name one.
    */
   path?: string;
   /**
    * A CURATED reason phrase from a closed set — never raw log text.
-   * One of: 'read-only filesystem' | 'permission denied' | 'startup failed' |
-   * 'not ready in time' | 'image pull failed' | 'image settings unreadable'.
+   * One of: 'read-only filesystem' | 'permission denied' |
+   * 'operation not permitted' | 'startup failed' | 'not ready in time' |
+   * 'image pull failed' | 'image settings unreadable'.
    */
   reason: string;
 }
@@ -53,6 +55,8 @@ export interface ServiceStartupDiagnosis {
 export const SERVICE_DIAGNOSIS_REASONS = {
   readOnly: 'read-only filesystem',
   permissionDenied: 'permission denied',
+  /** It tried to change the owner or permissions of a folder it can only write inside: a writable path's root belongs to root. */
+  notPermitted: 'operation not permitted',
   startupFailed: 'startup failed',
   /** Running, but never became ready before the deadline (no crash seen). */
   notReady: 'not ready in time',
@@ -89,12 +93,36 @@ function sanitizeOneLine(s: string): string {
 }
 
 /**
+ * The first absolute-path token on a log line, clamped and re-validated, or
+ * undefined when the line has none. A token is a slash-led run up to
+ * whitespace or a quote/colon that commonly terminates a path in these
+ * messages.
+ */
+function absolutePathOn(line: string): string | undefined {
+  const candidate = /(\/[^\s'":]+)/.exec(line)?.[1];
+  if (candidate === undefined) return undefined;
+  const clamped = candidate.slice(0, MAX_PATH_CHARS);
+  return ABSOLUTE_PATH_RE.test(clamped) ? clamped : undefined;
+}
+
+/**
  * Scan a BOUNDED log tail for the common "couldn't write here" failure shapes
  * and extract an absolute path + a curated reason. Pure + side-effect-free.
  *
  * Recognized shapes (case-insensitive):
- *   - EROFS / "read-only file system"  → reason 'read-only filesystem'
- *   - EACCES / "permission denied"      → reason 'permission denied'
+ *   - EROFS / "read-only file system"   → reason 'read-only filesystem'
+ *   - EACCES / "permission denied"       → reason 'permission denied'
+ *   - EPERM / "operation not permitted"  → reason 'operation not permitted',
+ *     but only on a line that also has an error word (error, fatal, could not,
+ *     couldn't, cannot, can't, failed, unable to), says what was refused was
+ *     an owner or mode change (chmod, chown, permissions, ownership, owner),
+ *     and has an absolute path.
+ *     Postgres's entrypoint runs `chmod … || :`, so every healthy start logs a
+ *     harmless "Operation not permitted" line: without the error word, an
+ *     unrelated failure would get ownership advice. Without the owner/mode
+ *     word, a runtime error (a failed mount in a pod's waiting message) would
+ *     get it too. initdb's fatal line has all three. An EPERM line
+ *     without all three doesn't stop the scan.
  * The first matching LINE wins; we pull the first absolute-path token on it.
  * Unrecognized input → `{ reason: 'startup failed' }` (no path).
  */
@@ -105,28 +133,29 @@ export function extractWritablePathFromLog(
   // Normalize line endings without trusting them for content.
   const lines = bounded.split(/\r\n|\r|\n/);
 
+  // Flat alternations only: the log is untrusted, so every scan stays linear.
   const readOnlyRe = /\bEROFS\b|read-only file ?system/i;
   const permRe = /\bEACCES\b|permission denied/i;
-  // An absolute path token: a slash-led run up to whitespace or a quote/colon
-  // that commonly terminates a path in these messages.
-  const pathTokenRe = /(\/[^\s'":]+)/;
+  const notPermittedRe = /\bEPERM\b|operation not permitted/i;
+  const errorWordRe = /\b(?:error|fatal|could not|couldn't|cannot|can't|failed|unable to)\b/i;
+  const ownerOrModeRe = /\b(?:chmod|chown|permissions|ownership|owner)\b/i;
 
   for (const line of lines) {
     const isReadOnly = readOnlyRe.test(line);
     const isPerm = permRe.test(line);
-    if (!isReadOnly && !isPerm) continue;
-    const reason = isReadOnly
-      ? SERVICE_DIAGNOSIS_REASONS.readOnly
-      : SERVICE_DIAGNOSIS_REASONS.permissionDenied;
-    const m = pathTokenRe.exec(line);
-    const candidate = m?.[1];
-    if (candidate !== undefined) {
-      const clamped = candidate.slice(0, MAX_PATH_CHARS);
-      if (ABSOLUTE_PATH_RE.test(clamped)) {
-        return { path: clamped, reason };
+    if (isReadOnly || isPerm) {
+      const reason = isReadOnly
+        ? SERVICE_DIAGNOSIS_REASONS.readOnly
+        : SERVICE_DIAGNOSIS_REASONS.permissionDenied;
+      const path = absolutePathOn(line);
+      return path !== undefined ? { path, reason } : { reason };
+    }
+    if (notPermittedRe.test(line) && errorWordRe.test(line) && ownerOrModeRe.test(line)) {
+      const path = absolutePathOn(line);
+      if (path !== undefined) {
+        return { path, reason: SERVICE_DIAGNOSIS_REASONS.notPermitted };
       }
     }
-    return { reason };
   }
   return { reason: SERVICE_DIAGNOSIS_REASONS.startupFailed };
 }
@@ -150,6 +179,17 @@ export function formatServiceDiagnosis(d: ServiceStartupDiagnosis): string {
     rawPath !== undefined && ABSOLUTE_PATH_RE.test(rawPath) ? rawPath : undefined;
 
   const svc = service.length > 0 ? `'${service}'` : 'a dev service';
+  if (reason === SERVICE_DIAGNOSIS_REASONS.notPermitted) {
+    // The folder is already writable, so adding it to writablePaths again
+    // can't help: the service can only own a subfolder it creates itself.
+    if (path !== undefined) {
+      let end = path.length;
+      while (end > 0 && path[end - 1] === '/') end--;
+      const subfolder = `${path.slice(0, end)}/pgdata`;
+      return `Dev service ${svc} wasn't allowed to change the owner or permissions of ${path} (${reason}). It can write inside that folder, but it can't change the folder itself. Point the service at a subfolder instead: for Postgres, set PGDATA to ${subfolder}.`;
+    }
+    return `Dev service ${svc} wasn't allowed to change the owner or permissions of a folder (${reason}). It can write inside its writable paths, but it can't change the folders themselves. Point the service at a subfolder of one instead: for Postgres, set PGDATA to a folder inside its data folder.`;
+  }
   if (path !== undefined) {
     return `Dev service ${svc} couldn't write ${path} (${reason}) — add ${path} to the service's writablePaths.`;
   }

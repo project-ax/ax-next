@@ -65,8 +65,12 @@ const PORTS_MAX = 16;
 /** Most `writablePaths` a descriptor may carry. Exported within the package (not
  *  from `index.ts`) so the known-image fit stays inside it. */
 export const WRITABLE_PATHS_MAX = 16;
-const HEALTHCHECK_CMD_MAX = 16;
-const PATH_LEN_MAX = 256;
+/** Most parts an exec health check may have. Exported within the package (not
+ *  from `index.ts`) so the known-image fit leaves room for the user it adds. */
+export const HEALTHCHECK_CMD_MAX = 16;
+/** Longest `writablePaths` entry. Exported within the package (not from
+ *  `index.ts`) so the known-image fit bounds its search for a PGDATA. */
+export const PATH_LEN_MAX = 256;
 const ARGV_MAX = 32;
 const ARGV_LEN_MAX = 4096;
 const HEALTHCHECK_ARG_LEN_MAX = 256;

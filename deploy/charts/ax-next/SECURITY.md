@@ -306,15 +306,13 @@ sockets and lock files, any cache or install dir). Miss one and the sidecar dies
 at startup with an opaque `EROFS` / permission error. An image that wants to
 own its data folder (Postgres) needs a subfolder instead; the Compose paste
 sets Postgres up that way and adds the folders of the few images it knows.
-The common gotchas (`/tmp`,
-PID/lock files, cache dirs, and the JVM Class-Data-Sharing write that makes the
-plain `apache/kafka` image fail where `apache/kafka-native` succeeds), the
-how-to-find-them recipe, and a couple of proven starter examples
-(Mongo + Kafka-native) live in the package note's **"Dev-service sidecars:
-declare every writable path"** section. Authors mostly meet this through the
-connector UI's Services section (the Compose paste + the one-click "Start from an
-example" chips), not this doc — but if a sidecar won't come up, that's the
-section to read.
+The common gotchas (`/tmp`, PID/lock files, cache dirs, install-dir writes),
+the how-to-find-them recipe, and a couple of proven starter examples (Mongo +
+Kafka-native) live in the package note's **"Dev-service sidecars: declare every
+writable path"** section. Authors mostly meet this through the connector UI's
+Services section (the Compose paste + the one-click "Start from an example"
+chips), not this doc — but if a sidecar won't come up, that's the section to
+read.
 
 **Curation is per-org, via the approval wall — not a registry we ship.** We
 provide the mechanism, the technique, and a couple of starters; we deliberately do

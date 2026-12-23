@@ -38,6 +38,7 @@ import {
   type ServiceSetClash,
   type ComposeDrop,
   type ComposeInvalid,
+  type ComposeNotAdded,
 } from '@ax/skills-parser';
 import { OAUTH_CLIENT_SECRET_SLOT } from './connector-credential-slots';
 import {
@@ -590,12 +591,10 @@ export interface StarterServiceExample {
  * sockets and lock files, and any cache/install dir the image scribbles into. Miss
  * one and the container dies at startup with an opaque EROFS / permission error.
  *
- * The Mongo and Kafka-native refs + writable paths below were proven on a real kind
- * cluster (the TASK-156 acceptance walk). Kafka has a cautionary twin: the JVM
- * `apache/kafka` image FAILS under the read-only rootfs because it writes a
- * Class-Data-Sharing archive (`.jsa`) into its install dir `/opt/kafka` — so we
- * point at the GraalVM `apache/kafka-native` build, which has no CDS step. When in
- * doubt, a rootless/native build beats a JVM image here.
+ * The Mongo and Kafka-native refs and writable paths below were proven on a real
+ * kind cluster (the TASK-156 acceptance walk). The JVM `apache/kafka` image works
+ * here too: its class-data archive is built into the image and only read
+ * (TASK-1277 probe). But the native build uses less memory, so it's the example.
  *
  * Each example's image is digest-pinned (`…@sha256:<64 hex>`) and each writable
  * path is absolute — the same shape the descriptor schema enforces server-side.
@@ -617,7 +616,7 @@ export const STARTER_SERVICE_EXAMPLES: readonly StarterServiceExample[] = [
   {
     label: 'Kafka (native)',
     description:
-      'Event broker, GraalVM-native build (no JVM Class-Data-Sharing write). The JVM apache/kafka image fails on a read-only rootfs — use this one.',
+      'Event broker, native build: it uses less memory than the JVM apache/kafka image.',
     service: {
       name: 'kafka',
       image:
@@ -644,14 +643,16 @@ export const STARTER_SERVICE_EXAMPLES: readonly StarterServiceExample[] = [
  *  human-readable reason the paste was unusable (not YAML / a dependency cycle /
  *  an undefined dependency / no services). `ok:true` carries the new form
  *  (services REPLACED, not appended, so a re-paste is idempotent), what we
- *  removed (`drops`), what we added (`added`), what still needs a digest (`invalid`), and every profile
- *  named in the file (`profiles`) for the picker. */
+ *  removed (`drops`), what we added (`added`), what a known image needs that we
+ *  couldn't add (`notAdded`), what still needs a digest (`invalid`), and every
+ *  profile named in the file (`profiles`) for the picker. */
 export type ApplyComposeResult =
   | {
       ok: true;
       form: ConnectorFormState;
       drops: ComposeDrop[];
       added: ComposeAddition[];
+      notAdded: ComposeNotAdded[];
       invalid: ComposeInvalid[];
       profiles: string[];
     }
@@ -685,6 +686,7 @@ export function applyComposeToForm(
     },
     drops: r.drops,
     added: r.added,
+    notAdded: r.notAdded,
     invalid: r.invalid,
     profiles: r.profiles,
   };

@@ -31,6 +31,7 @@ export type {
   ComposeDrop,
   ComposeService,
   ComposeInvalid,
+  ComposeNotAdded,
   ComposeTranslateResult,
 } from './compose-translate.js';
 export {
