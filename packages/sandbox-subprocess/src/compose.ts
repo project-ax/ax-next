@@ -36,7 +36,8 @@ export const LOOPBACK_HOST = '127.0.0.1';
 /** Service name shape — re-asserted from the canonical descriptor schema. */
 const SERVICE_NAME_RE = /^[a-z][a-z0-9-]{0,63}$/;
 /** Digest-pinned image (I8) — re-asserted at this hop. */
-const DIGEST_PINNED_IMAGE_RE = /.+@sha256:[0-9a-f]{64}$/;
+// Same pattern as @ax/skills-parser's DIGEST_PINNED_IMAGE_RE (see why there): accepts what `.+` did, in linear time.
+const DIGEST_PINNED_IMAGE_RE = /.@sha256:[0-9a-f]{64}$/;
 
 // Compose healthcheck cadence for descriptor-supplied `exec` probes. Modest,
 // bounded values — a service that never becomes healthy is caught by the

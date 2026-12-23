@@ -25,6 +25,9 @@ import {
 
 const DIGEST = 'sha256:' + 'a'.repeat(64);
 
+// About 32 KiB each, and none of them matches.
+const ALMOST_PINNED = ['@sha256:'.repeat(4096), 'a'.repeat(32 * 1024), ('@sha256:' + '0'.repeat(63)).repeat(455)];
+
 function svc(over: Partial<ServiceDescriptorParsed> = {}): ServiceDescriptorParsed {
   return {
     name: 'db',
@@ -146,6 +149,16 @@ describe('descriptorsToComposeProject — translation', () => {
     expect(() => descriptorsToComposeProject([svc({ image: 'postgres:16' })])).toThrow(
       /digest-pinned/,
     );
+  });
+
+  it('re-checks a long, almost-pinned image in linear time', () => {
+    const t0 = performance.now();
+    for (const image of ALMOST_PINNED) {
+      expect(() => descriptorsToComposeProject([svc({ image })])).toThrow(/digest-pinned/);
+    }
+    expect(performance.now() - t0).toBeLessThan(500);
+    // Accepts what the wire schema accepts: a line break before the repository passes.
+    expect(() => descriptorsToComposeProject([svc({ image: `x\npostgres@${DIGEST}` })])).not.toThrow();
   });
 
   it('rejects an invalid service name (defense in depth)', () => {

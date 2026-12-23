@@ -268,9 +268,10 @@ export const RunnerEnvSchema = z
 export const ServiceDescriptorSchema = z
   .object({
     name: z.string().regex(ID_RE, 'invalid service name shape'),
+    // Same pattern as @ax/skills-parser's DIGEST_PINNED_IMAGE_RE (see why there): accepts what `.+` did, in linear time.
     image: z
       .string()
-      .regex(/.+@sha256:[0-9a-f]{64}$/, 'image must be digest-pinned (…@sha256:<64 hex>)'),
+      .regex(/.@sha256:[0-9a-f]{64}$/, 'image must be digest-pinned (…@sha256:<64 hex>)'),
     ports: z.array(SERVICE_PORT).max(16),
     env: z
       .record(z.string().max(256), z.string().max(2048))
