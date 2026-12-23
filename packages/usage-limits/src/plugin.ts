@@ -179,6 +179,7 @@ export function createUsageLimitsPlugin(config: UsageLimitsPluginConfig = {}): P
         // first, as the decision's owner; it is judged exactly like a start,
         // including counting as a turn, so neither the kill switch nor the
         // caps have a side door.
+        // Default priority: @ax/chat-orchestrator records resumes later (100), so a refusal here stops that.
         bus.subscribe<unknown>('chat:resume', PLUGIN_NAME, async (ctx) => {
           const decision = await service.admitTurn(ctx);
           if (!decision.ok) return reject({ reason: decision.reason });
