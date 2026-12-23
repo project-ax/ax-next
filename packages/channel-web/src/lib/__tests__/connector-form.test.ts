@@ -558,8 +558,21 @@ services:
     expect(result.added).toEqual([
       expect.objectContaining({ service: 'db', env: { PGDATA: '/var/lib/postgresql/data/pgdata' } }),
     ]);
+    expect(result.notAdded).toEqual([]);
     expect(result.drops).toEqual([]);
     expect(result.invalid).toEqual([]);
+  });
+
+  it('a postgres at the path cap comes back with a note', () => {
+    // 15 of the file's own folders plus /tmp leaves no room for Postgres's two.
+    const tmpfs = JSON.stringify(Array.from({ length: 15 }, (_, i) => `/own/${i}`));
+    const yaml = `services:\n  db:\n    image: ${PINNED}\n    tmpfs: ${tmpfs}\n`;
+    const result = applyComposeToForm(emptyConnectorForm(), yaml);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.notAdded).toEqual([
+      { service: 'db', why: expect.stringContaining('at most 16 writable paths') },
+    ]);
   });
 
   // The importer's table and the starter chips both know Mongo's and Kafka's
@@ -572,6 +585,7 @@ services:
       expect(result.ok, ex.label).toBe(true);
       if (!result.ok) continue;
       expect(result.added, ex.label).toEqual([]);
+      expect(result.notAdded, ex.label).toEqual([]);
 
       // And the other way round: with no folders declared, the importer adds
       // exactly the starter's, so a starter can't quietly gain a folder the
@@ -579,6 +593,7 @@ services:
       const bare = applyComposeToForm(emptyConnectorForm(), `services:\n  s:\n    image: "${ex.service.image}"\n`);
       expect(bare.ok, ex.label).toBe(true);
       if (!bare.ok) continue;
+      expect(bare.notAdded, ex.label).toEqual([]);
       expect(new Set(bare.form.services[0]!.writablePaths), ex.label).toEqual(new Set(ex.service.writablePaths));
     }
   });

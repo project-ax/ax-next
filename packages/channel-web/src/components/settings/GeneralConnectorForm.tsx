@@ -46,7 +46,13 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { isDigestPinnedImage, type ComposeAddition, type ComposeDrop, type ComposeInvalid } from '@ax/skills-parser';
+import {
+  isDigestPinnedImage,
+  type ComposeAddition,
+  type ComposeDrop,
+  type ComposeInvalid,
+  type ComposeNotAdded,
+} from '@ax/skills-parser';
 import {
   createConnector,
   patchConnector,
@@ -206,6 +212,7 @@ function ServicesSection({
   const [compose, setCompose] = useState('');
   const [drops, setDrops] = useState<ComposeDrop[]>([]);
   const [added, setAdded] = useState<ComposeAddition[]>([]);
+  const [notAdded, setNotAdded] = useState<ComposeNotAdded[]>([]);
   const [invalid, setInvalid] = useState<ComposeInvalid[]>([]);
   const [profiles, setProfiles] = useState<string[]>([]);
   const [composeError, setComposeError] = useState<string | null>(null);
@@ -254,6 +261,7 @@ function ServicesSection({
       setComposeError(composeErrorMessage(result.error));
       setDrops([]);
       setAdded([]);
+      setNotAdded([]);
       setInvalid([]);
       return;
     }
@@ -275,6 +283,7 @@ function ServicesSection({
     }));
     setDrops(result.drops);
     setAdded(result.added);
+    setNotAdded(result.notAdded);
     // Tag-only images are handled by pinning; what's left here is a real problem.
     setInvalid(result.invalid.filter((iv) => iv.draft === undefined));
     setProfiles(result.profiles);
@@ -412,12 +421,13 @@ function ServicesSection({
 
         {/* TASK-1241 — what we added because a known image writes there. */}
         {added.length > 0 && (
-          <Notice tone="info" title="We added folders these services need">
+          <Notice tone="info" title="We added what these services need">
             <Stack gap="sm">
               <Text role="meta">
-                Services run on a read-only disk here, so every folder a service
-                writes to has to be listed. We know what these images need, so we
-                added it. Each folder starts empty and goes away with the sandbox.
+                Services run here on a read-only disk, as a user the image doesn’t
+                know, so every folder a service writes to has to be listed. We
+                know what these images need, so we added it. Each folder starts
+                empty and goes away with the sandbox.
               </Text>
               {added.map((a) => (
                 <Stack key={a.service} gap="xs">
@@ -434,6 +444,19 @@ function ServicesSection({
                   ))}
                   <Text role="caption">{a.why}</Text>
                 </Stack>
+              ))}
+            </Stack>
+          </Notice>
+        )}
+
+        {/* TASK-1277 — what a known image needs that we couldn't add. */}
+        {notAdded.length > 0 && (
+          <Notice tone="warning" title="A few services may not start">
+            <Stack gap="xs">
+              {notAdded.map((n) => (
+                <Text key={n.service} role="meta" wrap="words">
+                  <Text role="code" inline>{n.service}</Text>: {n.why}
+                </Text>
               ))}
             </Stack>
           </Notice>
