@@ -7,7 +7,7 @@ import {
   readImageVolumes,
   registerImageVolumesService,
 } from '../image-volumes.js';
-import { createPinnedFetch } from '../safe-registry-fetch.js';
+import { BlockedRequestError, createPinnedFetch } from '../safe-registry-fetch.js';
 
 // ---------------------------------------------------------------------------
 // TASK-1275 — `sandbox:image-volumes`: the folders a service image marks as
@@ -614,6 +614,47 @@ describe('readImageVolumes', () => {
     expect(Object.keys(out).filter((k) => k !== 'fault')).toEqual(['error']);
   });
 
+  it("names what a bug of ours threw, so the log isn't blind", async () => {
+    const f = (async () => ({ status: 302, headers: null }) as unknown as Response) as typeof fetch;
+    expect(await read(`postgres@${D}`, f)).toEqual({
+      error: 'unexpected error reading image settings',
+      fault: 'TypeError',
+    });
+  });
+
+  const TOKEN_URL =
+    'https://auth.docker.io/token?service=registry.docker.io&scope=repository%3Alibrary%2Fpostgres%3Apull';
+  it.each([
+    [
+      'drops the connection',
+      () => {
+        throw new TypeError('fetch failed', {
+          cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+        });
+      },
+      { error: 'could not reach the registry', fault: 'TypeError<-Error:ECONNRESET' },
+    ],
+    [
+      'resolves to a private address',
+      () => {
+        throw new TypeError('fetch failed', { cause: new BlockedRequestError('blocked 10.0.0.1') });
+      },
+      { error: 'registry address is not public' },
+    ],
+  ])('classifies a token endpoint that %s like any other request', async (_label, answer, want) => {
+    const { f } = registry({
+      routes: {
+        [`${REPO}/manifests/${D}`]: () =>
+          new Response(null, {
+            status: 401,
+            headers: { 'www-authenticate': 'Bearer realm="https://auth.docker.io/token",service="registry.docker.io"' },
+          }),
+        [TOKEN_URL]: answer,
+      },
+    });
+    expect(await read(`postgres@${D}`, f)).toEqual(want);
+  });
+
   it('a registry refusal carries no fault', async () => {
     const f = (async () => new Response('nope', { status: 404 })) as typeof fetch;
     const out = await read(`postgres@${D}`, f);
@@ -828,7 +869,12 @@ describe('hostImageArch', () => {
 });
 
 describe('sandbox:image-volumes on the bus', () => {
-  const ctx = makeAgentContext({ sessionId: 's', agentId: 'a', userId: 'u' });
+  const ctx = makeAgentContext({
+    sessionId: 's',
+    agentId: 'a',
+    userId: 'u',
+    logger: createLogger({ reqId: 'r', writer: () => {} }),
+  });
 
   function service(f: typeof fetch, opts: { arch?: string | null } = { arch: 'amd64' }) {
     const bus = new HookBus();
@@ -900,6 +946,47 @@ describe('sandbox:image-volumes on the bus', () => {
     limited = false;
     expect(await ask({ image: ref(pg.top) })).toEqual({ paths: ['/var/lib/postgresql/data'] });
     expect(urls()).toHaveLength(3);
+  });
+
+  it('a logger that throws never changes the answer', async () => {
+    const bus = new HookBus();
+    registerImageVolumesService(bus, {
+      fetch: (async () => {
+        throw new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'ECONNRESET' }) });
+      }) as typeof fetch,
+      arch: 'amd64',
+    });
+    const base = createLogger({ reqId: 'r', writer: () => {} });
+    const broken = makeAgentContext({
+      sessionId: 's',
+      agentId: 'a',
+      userId: 'u',
+      logger: Object.assign(Object.create(Object.getPrototypeOf(base) as object) as typeof base, base, {
+        warn: () => {
+          throw new Error('logger down');
+        },
+      }),
+    });
+    const err = await failure(bus.call(IMAGE_VOLUMES_HOOK, broken, { image: `postgres@${D}` }));
+    expect(err).toMatchObject({ code: 'image-volumes-unreadable', message: 'could not reach the registry' });
+  });
+
+  it('a full cache evicts one entry per new image, however many opens shared its read', async () => {
+    // 257 distinct images, each a single-platform manifest.
+    const images = Array.from({ length: 257 }, (_, i) => {
+      const config = imageConfig({ [`/v${i}`]: {} });
+      return { config, top: manifest(config) };
+    });
+    const { f, urls } = registry({ manifests: images.map((m) => m.top), blobs: images.map((m) => m.config) });
+    const ask = service(f);
+    for (const m of images.slice(0, 256)) await ask({ image: ref(m.top) });
+    await Promise.all([ask({ image: ref(images[256]!.top) }), ask({ image: ref(images[256]!.top) })]);
+    const before = urls().length;
+    // The oldest went to make room; the second-oldest is still remembered.
+    await ask({ image: ref(images[1]!.top) });
+    expect(urls()).toHaveLength(before);
+    await ask({ image: ref(images[0]!.top) });
+    expect(urls()).toHaveLength(before + 2);
   });
 
   it('logs a failed read once, with identifiers only, and puts nothing thrown on the PluginError', async () => {
