@@ -419,6 +419,38 @@ describe('GeneralConnectorForm', () => {
     expect(screen.queryByText(/we added folders/i)).toBeNull();
   });
 
+  const FLAG = /this image needs an exact version/i;
+
+  // One pasted service, pinned; resolves to its image field.
+  async function pastePinnedService() {
+    renderGeneralForm({ isNew: true });
+    await screen.findByLabelText(/service name/i);
+    fireEvent.change(screen.getByLabelText(/paste a docker-compose/i), {
+      target: { value: `services:\n  db:\n    image: ${PINNED}\n` },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /add services from this file/i }));
+    return screen.findByLabelText(/image \(exact version\)/i);
+  }
+
+  it('flags an image that is not pinned, and not a pinned one pasted with spaces', async () => {
+    const field = await pastePinnedService();
+    expect(screen.queryByText(FLAG)).toBeNull();
+    fireEvent.change(field, { target: { value: 'postgres:16' } });
+    expect(screen.getByText(FLAG)).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: `  ${PINNED}  ` } });
+    expect(screen.queryByText(FLAG)).toBeNull();
+  });
+
+  it('checks a long, almost-pinned image without freezing the form', async () => {
+    const field = await pastePinnedService();
+    // main: ~6.8 s per render on this 64 KiB value
+    const LONG = ('@sha256:' + '0'.repeat(63)).repeat(910);
+    const t0 = performance.now();
+    fireEvent.change(field, { target: { value: LONG } });
+    expect(screen.getByText(FLAG)).toBeInTheDocument();
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
+
   it('an un-pinned image is pinned for you and shown as locked', async () => {
     const pin = vi.spyOn(connectorsLib, 'pinImages').mockResolvedValue([
       { image: 'redis:7', pinned: `redis@sha256:${'c'.repeat(64)}` },

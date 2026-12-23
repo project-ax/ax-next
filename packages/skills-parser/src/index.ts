@@ -15,6 +15,7 @@ export {
   SERVICES_MAX,
   ALWAYS_ON_SERVICES_MAX,
 } from './capabilities.js';
+export { isDigestPinnedImage } from './service-descriptor.js';
 export { buildSkillManifestYaml } from './build.js';
 export { MANIFEST_CODES, parseSkillManifest } from './manifest.js';
 export type { ManifestCode, ParsedManifest, ParseResult } from './manifest.js';

@@ -5,10 +5,14 @@ import {
   ServicesArraySchema,
   SERVICES_MAX,
   ALWAYS_ON_SERVICES_MAX,
+  isDigestPinnedImage,
 } from '../index.js';
 
 // A digest-pinned image we reuse — postgres pinned to an (illustrative) sha256.
 const PINNED = 'docker.io/library/postgres@sha256:' + 'a'.repeat(64);
+
+// About 32 KiB each, and none of them matches.
+const ALMOST_PINNED = ['@sha256:'.repeat(4096), 'a'.repeat(32 * 1024), ('@sha256:' + '0'.repeat(63)).repeat(455)];
 
 function wellFormed() {
   return {
@@ -100,6 +104,31 @@ describe('ServiceDescriptorSchema', () => {
   it('rejects an invalid service name shape', () => {
     const r = ServiceDescriptorSchema.safeParse({ ...wellFormed(), name: 'Postgres_DB' });
     expect(r.success).toBe(false);
+  });
+});
+
+describe('isDigestPinnedImage', () => {
+  it('accepts exactly what the old unanchored pattern accepted', () => {
+    const OLD = /.+@sha256:[0-9a-f]{64}$/; // the oracle; fast on these short strings
+    const D = 'a'.repeat(64);
+    const parts = ['', 'x', '\n', '\r', '\u2028', '\u2029', ' ', '@', 'x@sha256:', 'docker.io/library/postgres'];
+    const tails = [`@sha256:${D}`, `@sha256:${D}\n`, `@sha256:${D.slice(1)}`, `@sha256:${'A'.repeat(64)}`, `@sha256:${D}${D}`, ''];
+    for (const a of parts) for (const b of parts) for (const t of tails) {
+      const s = a + b + t;
+      expect(isDigestPinnedImage(s), JSON.stringify(s)).toBe(OLD.test(s));
+    }
+    // Kept on purpose: a line break before the repository was accepted, so it still is (TASK-945).
+    expect(isDigestPinnedImage(`\nrepo@sha256:${D}`)).toBe(true);
+    expect(isDigestPinnedImage(`@sha256:${D}`)).toBe(false);
+  });
+
+  it('checks a long, almost-pinned image in linear time', () => {
+    const t0 = performance.now();
+    for (const image of ALMOST_PINNED) {
+      expect(isDigestPinnedImage(image)).toBe(false);
+      expect(ServiceDescriptorSchema.safeParse({ ...wellFormed(), image }).success).toBe(false);
+    }
+    expect(performance.now() - t0).toBeLessThan(500);
   });
 });
 

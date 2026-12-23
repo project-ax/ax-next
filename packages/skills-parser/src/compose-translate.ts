@@ -1,6 +1,17 @@
 import { load as yamlLoad, YAMLException } from 'js-yaml';
+import {
+  COMPOSE_EXPANDED_MAX,
+  COMPOSE_PROFILES_MAX,
+  COMPOSE_SERVICES_MAX,
+  expandedSize,
+} from './compose-bounds.js';
 import { fitKnownImage } from './known-service-images.js';
-import { ServiceDescriptorSchema, WritablePathSchema, type ServiceDescriptor } from './service-descriptor.js';
+import {
+  ServiceDescriptorSchema,
+  WritablePathSchema,
+  isDigestPinnedImage,
+  type ServiceDescriptor,
+} from './service-descriptor.js';
 import { checkServiceSetClashes } from './service-set-checks.js';
 
 // ---------------------------------------------------------------------------
@@ -43,11 +54,19 @@ import { checkServiceSetClashes } from './service-set-checks.js';
 //     those paths are the table's constants, never a bind's source.
 //   - `js-yaml`'s default `load()` uses the safe schema (no `!!js/function`
 //     code-exec — that needs the separate `js-yaml-js-types` extension, which we
-//     do not install). We still wrap it in try/catch. Nothing here recurses
-//     (fields are read one level deep, and `echoValue` is budgeted), so an
-//     alias cycle can't hang us. What aliases CAN do is multiply the work, so
-//     each service mapping is read once, under its first name (a WeakMap),
-//     and a second name for the same mapping is reported, not imported.
+//     do not install). We still wrap it in try/catch.
+//   - BOUNDED WORK (compose-bounds.ts). A YAML alias shares one value among many
+//     places, so a small paste can stand for a huge, or cyclic, document, and
+//     every read of a shared value is paid again. Before reading any field we
+//     refuse a file with more than COMPOSE_SERVICES_MAX services, or whose
+//     services block costs more than COMPOSE_EXPANDED_MAX with every alias
+//     counted as a full copy (`expandedSize`: a cycle or an alias bomb just runs
+//     the count out). Everything after that reads part of what was counted, or
+//     works on at most COMPOSE_SERVICES_MAX services. More than
+//     COMPOSE_PROFILES_MAX profiles is refused too (each one is a picker option).
+//     Known gap: these run AFTER js-yaml has parsed the file, and js-yaml turns
+//     a list used as a mapping key into one string, so `? [*s, *s, …]` copies an
+//     aliased string once per alias while parsing (TASK-1270 review; follow-up).
 // ---------------------------------------------------------------------------
 
 /** One field we removed from a service because it can't cross into the sandbox.
@@ -152,9 +171,6 @@ const DROPPED_FIELDS = [
   'userns_mode',
   'security_opt',
 ] as const;
-
-/** Digest-pinned image reference (mirrors service-descriptor's regex). */
-const DIGEST_PINNED_IMAGE_RE = /.+@sha256:[0-9a-f]{64}$/;
 
 /** Short, safe echo of a dropped value for the UI notice. Bounded by BUDGET
  *  characters while it WALKS the value, so an alias-bomb (a list of ten aliases
@@ -464,7 +480,8 @@ const DEPENDS_CONDITIONS = ['service_started', 'service_healthy', 'service_compl
 
 /** `depends_on` (list, or map with conditions) → names; or the first bad condition. */
 function readDependsOn(raw: unknown): { names: string[] } | { badCondition: string } {
-  if (Array.isArray(raw)) return { names: raw.filter((n): n is string => typeof n === 'string') };
+  // compose refuses a repeated item; one is enough here
+  if (Array.isArray(raw)) return { names: [...new Set(raw.filter((n): n is string => typeof n === 'string'))] };
   if (raw !== null && typeof raw === 'object') {
     const names: string[] = [];
     for (const [dep, cfg] of Object.entries(raw as Record<string, unknown>)) {
@@ -539,6 +556,15 @@ export function translateComposeToServices(
   if (servicesRaw === null || typeof servicesRaw !== 'object' || Array.isArray(servicesRaw)) {
     return { ok: false, error: 'Compose file has no "services" mapping.' };
   }
+  // BOUNDED WORK (see the header): both checks come before any field is read,
+  // and only the services block is walked, since nothing else is read.
+  const serviceCount = Object.keys(servicesRaw).length;
+  if (serviceCount > COMPOSE_SERVICES_MAX) {
+    return { ok: false, error: `Refused: it has ${serviceCount} services, and we can read up to ${COMPOSE_SERVICES_MAX}` };
+  }
+  if (expandedSize(servicesRaw, COMPOSE_EXPANDED_MAX) > COMPOSE_EXPANDED_MAX) {
+    return { ok: false, error: 'Refused: it is too big for us to read, counting each YAML alias as a full copy' };
+  }
 
   const drops: ComposeDrop[] = [];
   const invalid: ComposeInvalid[] = [];
@@ -555,13 +581,10 @@ export function translateComposeToServices(
   }> = [];
 
   // Each service mapping is read once, under the first name that holds it. A
-  // YAML alias (`b: *x`) hands the SAME object to a second name, and reading
-  // it again per alias is what multiplies the work: 5000 aliases of one large
-  // service took seconds to tens of seconds re-read against tens of ms read
-  // once (measured 2026-11-29). This is an amplification guard, not a cycle
-  // guard: nothing here recurses (fields are read one level deep, and
-  // `echoValue` is budgeted). A second name in the chosen profile is not
-  // imported; it is resolved against its first name's outcome after the loop.
+  // YAML alias (`b: *x`) hands the SAME object to a second name, which is not
+  // imported: it is resolved against its first name's outcome after the loop,
+  // and adds no drops of its own. (What aliases cost is bounded above, by the
+  // size walk; this is about what a second name means.)
   const firstRead = new WeakMap<object, { name: string; selected: boolean }>();
   /** Second names for a mapping, in declaration order: `of` is the first name. */
   const aliases: Array<{ name: string; of: string }> = [];
@@ -585,7 +608,7 @@ export function translateComposeToServices(
       invalid.push({ name, reason: 'service entry is not a mapping' });
       continue;
     }
-    // Checked before ANY field of the mapping is read (the timing test pins why).
+    // Checked before ANY field of the mapping is read, so a second name adds no drops (the alias test pins it).
     const first = firstRead.get(svcRaw);
     if (first !== undefined) {
       if (first.selected) {
@@ -607,6 +630,9 @@ export function translateComposeToServices(
       : [];
     const namedProfiles = svcProfiles.filter((p) => p !== '');
     for (const p of namedProfiles) profiles.add(p);
+    if (profiles.size > COMPOSE_PROFILES_MAX) {
+      return { ok: false, error: `Refused: it names more than ${COMPOSE_PROFILES_MAX} profiles` };
+    }
     const selected =
       svcProfiles.length === 0 ||
       (opts.profile === undefined ? svcProfiles.includes('') : namedProfiles.includes(opts.profile));
@@ -665,7 +691,7 @@ export function translateComposeToServices(
       return { ok: false, error: `Refused: ${name}: ${dep.badCondition}` };
     }
 
-    const unpinned = !DIGEST_PINNED_IMAGE_RE.test(image);
+    const unpinned = !isDigestPinnedImage(image);
     const { ports, published } = coercePorts(svc.ports);
     const isJob = svc.restart === 'no' || svc.restart === false;
 

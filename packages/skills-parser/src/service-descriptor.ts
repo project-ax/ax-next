@@ -31,11 +31,29 @@ import { z } from 'zod';
 const SERVICE_NAME_RE = /^[a-z][a-z0-9-]{0,63}$/;
 
 /** Digest-pinned image reference: any repository ref ending in `@sha256:<64 hex>`
- *  (I8). Floating tags are rejected — the digest is the immutable identity. */
-const DIGEST_PINNED_IMAGE_RE = /.+@sha256:[0-9a-f]{64}$/;
+ *  (I8). Floating tags are rejected — the digest is the immutable identity.
+ *  One `.` before the `@`, not `.+`: unanchored, the two accept exactly the same
+ *  strings, but `.+` was retried from every start position, so a long image that
+ *  doesn't match cost O(n²) (seconds for 40 KB, at every hop that checks it).
+ *  Don't anchor it with `^.+` either: `.` stops at a line break, so that would
+ *  refuse images accepted today, and stored rows must keep opening (TASK-945).
+ *  @ax/connectors, @ax/sandbox-protocol and @ax/sandbox-subprocess keep
+ *  identical copies: the golden vectors pin the two schema copies both ways
+ *  (accept and reject), and sandbox-subprocess's compose test pins its re-check.
+ *  No flags: /g or /y keeps `lastIndex`, and /m would accept a trailing line. */
+const DIGEST_PINNED_IMAGE_RE = /.@sha256:[0-9a-f]{64}$/;
+
+/** Whether `image` passes the descriptor's digest-pin check (I8). Linear in
+ *  `image.length`. It doesn't trim: a caller that shows a hint trims first. */
+export function isDigestPinnedImage(image: string): boolean {
+  return DIGEST_PINNED_IMAGE_RE.test(image);
+}
 
 // Caps — bounded so an oversize descriptor can't become a resource/abuse vector
 // at any hop (the same posture as the MCP env caps in @ax/sandbox-protocol).
+// `image` has no length cap: its one check is linear, so length costs only
+// memory, and a cap here would also refuse rows already stored, at every read
+// (TASK-945). A connector write is at most 64 KiB (connectors' ADMIN_BODY_MAX_BYTES).
 /** Most `env` entries a descriptor may carry. Exported within the package (not
  *  from `index.ts`) so the known-image fit stays inside it. */
 export const ENV_MAX = 32;

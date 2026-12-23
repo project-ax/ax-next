@@ -46,7 +46,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import type { ComposeAddition, ComposeDrop, ComposeInvalid } from '@ax/skills-parser';
+import { isDigestPinnedImage, type ComposeAddition, type ComposeDrop, type ComposeInvalid } from '@ax/skills-parser';
 import {
   createConnector,
   patchConnector,
@@ -175,11 +175,6 @@ const textToPaths = (s: string): string[] =>
     .split(',')
     .map((x) => x.trim())
     .filter(Boolean);
-
-/** Whether an image string is digest-pinned (mirrors the descriptor regex). The
- *  UI flags an un-pinned image inline so the author pins it before save (I8). */
-const isDigestPinned = (image: string): boolean =>
-  /.+@sha256:[0-9a-f]{64}$/.test(image.trim());
 
 const NO_PROFILE = '__none__';
 
@@ -510,7 +505,7 @@ function ServicesSection({
                 value={svc.image}
                 onChange={(v) => updateService(i, { image: v })}
                 error={
-                  svc.image.trim().length > 0 && !isDigestPinned(svc.image)
+                  svc.image.trim().length > 0 && !isDigestPinnedImage(svc.image.trim())
                     ? 'This image needs an exact version. Pin it to an immutable digest (…@sha256:<64 hex>) — a floating tag can change under us.'
                     : undefined
                 }
