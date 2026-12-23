@@ -493,16 +493,20 @@ and consumer. Treat their *shape* as a contract; changing it is a boundary revie
   - `chat:resume` (veto-capable subscriber): fired by `@ax/decisions` as the
     decision's **owner** before it wakes a parked agent with a `decision-resolved`
     entry, because that wake-up starts a turn without passing `agent:invoke`
-    (so `chat:start` never sees it). Payload `{ decisionId, outcome }`;
+    (so `chat:start` never sees it). Payload `{ decisionId, outcome, streamed }`,
+    where `streamed` says whether a caller follows the continuation (TASK-1263);
     `@ax/usage-limits` judges it exactly like a `chat:start`. A refusal makes
     `deliverResolution` return `{ delivered: false, reason: 'refused' }`: the agent
     is not woken, and the deferred-delivery sweep treats it like any delivery
     nobody received, so the host replay still makes the call the person approved
     (the gate stops model turns, not a human-approved call).
-    `@ax/chat-orchestrator` also subscribes, observe-only (TASK-1257): it records
-    each resumed continuation's `(reqId, conversationId, agentId)` from the ctx,
-    so a failed services restart can end only folded continuations the host
-    itself woke in that conversation. The ctx must therefore stay host-built.
+    `@ax/chat-orchestrator` also subscribes, observe-only, after every gate
+    (TASK-1257, TASK-1263): it records each streamed resume's `(reqId,
+    conversationId, agentId)` from the ctx, so a services restart can end only
+    continuations the host itself woke in that conversation. It ends folded ones
+    when the restarted turn fails, or when the restart is called off after its
+    segment ended. It ends unfolded ones queued on the old sandbox during that
+    turn once the swap closes it. The ctx must therefore stay host-built.
   - `llm:usage` (subscriber): fired by `@ax/llm-anthropic` / `@ax/llm-openrouter`
     after a successful host-side call; payload `{ model, usage }`. Fire-and-forget.
   - `event.turn-end`'s optional `usage` (`{ model, inputTokens, outputTokens,
