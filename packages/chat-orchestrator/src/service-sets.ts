@@ -106,26 +106,29 @@ export const SERVICE_SET_UNAVAILABLE_NOTE =
  * couldn't be read just now. The conversation keeps the set for one failed
  * read, so the next sandbox tries to start it again. It's a try, not a promise:
  * a second failed read turns the set off, and a busy host or the agent's cap
- * can too. It says the sandbox doesn't have the services asked for, not that
- * it runs without services: a connector a skill references is resolved apart
- * from the failed read and may still fold, with its always-on services
+ * can too. It says only that the set isn't on in this sandbox, nothing about
+ * which services it runs: the connectors a skill references are resolved
+ * apart from the failed list read, so one of them (a copy of the set's
+ * connector switched to always-on, say) may still fold, with its services
  * (TASK-1267).
  */
 export const SERVICE_SET_READ_FAILED_NOTE =
   "You're in a new sandbox, but the agent's connectors couldn't be read just now, so it may be " +
-  "missing some of them, and it doesn't have the services you asked for this time. Files you did not " +
-  "save before the restart are gone; the conversation is all here. The next message's sandbox tries " +
-  "to start the services again; if the connectors still can't be read then, the services are turned " +
-  'off. Tell the person the services could not be started this time, then continue where you left off.';
+  "missing some of them, and the service set you asked for isn't on in this sandbox this time. Files " +
+  "you did not save before the restart are gone; the conversation is all here. The next message's " +
+  "sandbox tries to start the services again; if the connectors still can't be read then, the " +
+  'services are turned off. Tell the person the services could not be started this time, then ' +
+  'continue where you left off.';
 
 /**
  * TASK-1267 — the note when the new sandbox has no set because the connectors
  * couldn't be read for the second time in a row, so the set was turned off
- * (TASK-1234's bound). No retry is promised: the set is off now.
+ * (TASK-1234's bound). No retry is promised: the set is off now. Like the
+ * note above, it claims nothing about which services this sandbox runs.
  */
 export const SERVICE_SET_READ_FAILED_AGAIN_NOTE =
   "You're in a new sandbox, but the agent's connectors couldn't be read again, so it may be missing " +
-  'some of them, and the services you asked for were turned off. Files you did not save before the ' +
+  'some of them, and the service set you asked for was turned off. Files you did not save before the ' +
   'restart are gone; the conversation is all here. Tell the person the services could not be started ' +
   "because the connectors couldn't be read, then continue where you left off.";
 

@@ -2612,7 +2612,7 @@ describe('TASK-1234: a hiccup keeps the set; a failure that would repeat clears 
     // and only promises the next sandbox TRIES the services again.
     const note = t.notes()[0]!.entry.note as string;
     expect(note).toContain("couldn't be read");
-    expect(note).toContain("doesn't have the services you asked for this time");
+    expect(note).toContain("the service set you asked for isn't on in this sandbox this time");
     expect(note).not.toContain('without services');
     expect(note).toContain('tries to start the services again');
     expect(note).toContain('the services are turned off');

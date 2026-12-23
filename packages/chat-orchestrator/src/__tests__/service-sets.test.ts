@@ -398,14 +398,15 @@ describe('why the set is off, or kept for a turn: one line per cause (TASK-1267)
     );
     expect(SERVICE_SET_READ_FAILED_NOTE).toBe(
       "You're in a new sandbox, but the agent's connectors couldn't be read just now, so it may be " +
-        "missing some of them, and it doesn't have the services you asked for this time. Files you did not " +
-        "save before the restart are gone; the conversation is all here. The next message's sandbox tries " +
-        "to start the services again; if the connectors still can't be read then, the services are turned " +
-        'off. Tell the person the services could not be started this time, then continue where you left off.',
+        "missing some of them, and the service set you asked for isn't on in this sandbox this time. Files " +
+        "you did not save before the restart are gone; the conversation is all here. The next message's " +
+        "sandbox tries to start the services again; if the connectors still can't be read then, the " +
+        'services are turned off. Tell the person the services could not be started this time, then ' +
+        'continue where you left off.',
     );
     expect(SERVICE_SET_READ_FAILED_AGAIN_NOTE).toBe(
       "You're in a new sandbox, but the agent's connectors couldn't be read again, so it may be missing " +
-        'some of them, and the services you asked for were turned off. Files you did not save before the ' +
+        'some of them, and the service set you asked for was turned off. Files you did not save before the ' +
         'restart are gone; the conversation is all here. Tell the person the services could not be started ' +
         "because the connectors couldn't be read, then continue where you left off.",
     );
