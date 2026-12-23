@@ -1,0 +1,8 @@
+[
+  {
+    "rule": "label-content-name-mismatch",
+    "element": "aria-label=\"Juniper, resting. Sw",
+    "seenIn": "workspace-today--empty (desktop)",
+    "problem": "The agent switcher shows the avatar's initial and the name, but its spoken name starts at the name."
+  }
+]
