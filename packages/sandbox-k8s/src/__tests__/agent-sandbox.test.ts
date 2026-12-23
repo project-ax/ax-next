@@ -247,20 +247,31 @@ describe('Agent Sandbox mount preparation', () => {
 
   it('preserves read-only memory and non-root native service sidecars without preparation', async () => {
     const api = makeMockK8sApi();
+    const image = `docker.io/library/postgres@sha256:${'a'.repeat(64)}`;
     const original = buildPodSpec('test', { sessionId: 's', runnerBinary: '/runner.js',
       authToken: 'secret', runnerEndpoint: config.hostIpcUrl,
       mounts: [{ kind: 'nfs', role: 'memory', server: '10.1.1.2', exportPath: '/memory',
         mountPath: '/memory', subPath: 'agent-one', readOnly: true }],
-      services: [{ name: 'postgres', image: `docker.io/library/postgres@sha256:${'a'.repeat(64)}`,
+      services: [{ name: 'postgres', image,
         ports: [5432], env: {}, writablePaths: ['/var/lib/postgresql/data'] }],
+      // TASK-1275: one folder the image marks as a volume that the service didn't declare.
+      serviceImageVolumes: new Map([[image, ['/var/lib/postgresql/data', '/var/log/postgresql']]]),
     }, config);
     const prepared = await prepareAgentSandboxMounts(api, original, config, log);
     const body = buildSandboxResource(prepared, config);
     expect(body.spec.podTemplate.spec.containers).toEqual(original.spec.containers);
     expect(body.spec.podTemplate.spec.volumes).toEqual(original.spec.volumes);
+    expect(body.spec.podTemplate.spec.volumes).toEqual(expect.arrayContaining([
+      { name: 'svc-postgres-1', emptyDir: { sizeLimit: '1Mi' } },
+    ]));
     expect(body.spec.podTemplate.spec.initContainers).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'svc-postgres', restartPolicy: 'Always',
-        securityContext: expect.objectContaining({ runAsNonRoot: true, capabilities: { drop: ['ALL'] } }) }),
+        securityContext: expect.objectContaining({ runAsNonRoot: true, capabilities: { drop: ['ALL'] } }),
+        // The read-only cover survives the Sandbox resource (prod runs this backend).
+        volumeMounts: [
+          { name: 'svc-postgres-0', mountPath: '/var/lib/postgresql/data' },
+          { name: 'svc-postgres-1', mountPath: '/var/log/postgresql', readOnly: true },
+        ] }),
     ]));
     expect(api.creates).toHaveLength(0);
   });

@@ -1221,6 +1221,9 @@ describe('@ax/preset-k8s wiring', () => {
       'credentials:authorize-global:account',
       // TASK-711 — its agent-scope twin.
       'credentials:authorize-agent:account',
+      // TASK-1275 — the folders a dev-service image marks as volumes, read
+      // from its registry (host-internal; @ax/sandbox-k8s asks at open).
+      'sandbox:image-volumes',
     ]);
     // TASK-808 — "Set default" is retired: the old hook is gone and only the two
     // transitional conversion hooks read what is left of the flag.
@@ -2669,6 +2672,22 @@ describe('@ax/preset-k8s — filestore mount wiring', () => {
     expect(
       (k8s!.manifest.optionalCalls ?? []).map((oc) => oc.hook),
     ).toContain('sandbox:resolve-mounts');
+  });
+
+  it('sandbox-k8s optional-calls sandbox:image-volumes and @ax/connectors produces it (TASK-1275)', () => {
+    // An optional call never fails a boot, which is why this has to exist: if
+    // @ax/connectors stopped registering the hook here, every session with dev
+    // services would be refused ("image settings unreadable"), with nothing
+    // failing at boot.
+    const plugins = createK8sPlugins(stubConfig);
+    const k8s = plugins.find((p) => p.manifest.name === '@ax/sandbox-k8s');
+    expect(
+      (k8s!.manifest.optionalCalls ?? []).map((oc) => oc.hook),
+    ).toContain('sandbox:image-volumes');
+    const producers = plugins
+      .filter((p) => p.manifest.registers.includes('sandbox:image-volumes'))
+      .map((p) => p.manifest.name);
+    expect(producers).toEqual(['@ax/connectors']);
   });
 
   it('loadK8sConfigFromEnv reads AX_FILESTORE_SERVER/EXPORT_PATH/MOUNT_PATH', () => {

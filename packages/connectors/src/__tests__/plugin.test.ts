@@ -38,6 +38,9 @@ describe('@ax/connectors plugin manifest', () => {
         'credentials:authorize-global:account',
         // TASK-711 — its agent-scope twin.
         'credentials:authorize-agent:account',
+        // TASK-1275 — the folders a dev-service image marks as volumes, read
+        // from its registry (host-internal; @ax/sandbox-k8s asks at open).
+        'sandbox:image-volumes',
       ],
       // database:get-instance is hard — the plugin runs its own migration on
       // init and can't function without a postgres instance.

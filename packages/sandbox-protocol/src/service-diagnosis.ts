@@ -44,7 +44,7 @@ export interface ServiceStartupDiagnosis {
   /**
    * A CURATED reason phrase from a closed set — never raw log text.
    * One of: 'read-only filesystem' | 'permission denied' | 'startup failed' |
-   * 'not ready in time' | 'image pull failed'.
+   * 'not ready in time' | 'image pull failed' | 'image settings unreadable'.
    */
   reason: string;
 }
@@ -58,6 +58,8 @@ export const SERVICE_DIAGNOSIS_REASONS = {
   notReady: 'not ready in time',
   /** The image could not be pulled (bad name, missing, or unreachable). */
   imagePull: 'image pull failed',
+  /** The host couldn't read the image's settings (its volume folders) from its registry, so it never ran it. */
+  imageUnreadable: 'image settings unreadable',
 } as const;
 
 /** Max chars of any captured tail this module will scan (defense-in-depth; the
@@ -156,6 +158,9 @@ export function formatServiceDiagnosis(d: ServiceStartupDiagnosis): string {
   }
   if (reason === SERVICE_DIAGNOSIS_REASONS.imagePull) {
     return `Dev service ${svc} couldn't start: its image couldn't be pulled. Check that the image exists and the cluster can pull it.`;
+  }
+  if (reason === SERVICE_DIAGNOSIS_REASONS.imageUnreadable) {
+    return `Dev service ${svc} couldn't start: we couldn't read its image's settings from its registry, and we check those before we run it. Private images, and registries on internal names or addresses, aren't supported yet. If the image is public, its registry may be busy or down: try again in a few minutes.`;
   }
   return `Dev service ${svc} failed to start (${reason}). If it needs to write to a directory, add that path to the service's writablePaths.`;
 }

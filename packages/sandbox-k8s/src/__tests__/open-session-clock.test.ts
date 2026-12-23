@@ -28,6 +28,9 @@ const service = (name: string, port: number) => ({
 
 async function makeHarness(api: MockK8sApi) {
   return createTestHarness({
+    // TASK-1275 — a session with dev services opens only when every service
+    // image's volume folders can be read; these images mark none.
+    services: { 'sandbox:image-volumes': async () => ({ paths: [] }) },
     plugins: [
       createSessionInmemoryPlugin(),
       createSandboxK8sPlugin({

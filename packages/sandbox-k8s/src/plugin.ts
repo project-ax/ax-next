@@ -130,6 +130,19 @@ export function createSandboxK8sPlugin(
             'no read-only memory-export mount; AX_MEMORY_ROOT unset and the ' +
             'runner sees no /memory view',
         },
+        // TASK-1275: the folders each dev-service image marks as volumes
+        // (@ax/connectors reads them from the image's registry by digest).
+        // open-session reads them before it opens a session with services,
+        // and pod-spec covers each one, so containerd can't give it an
+        // unsized writable mount of its own. Optional because boot doesn't
+        // need it and sessions without services never ask; but a session
+        // with services is refused without it (fail closed).
+        {
+          hook: 'sandbox:image-volumes',
+          degradation:
+            'open-session REFUSES sessions with dev services: the folders their ' +
+            'images mark as volumes cannot be read, so they cannot be covered',
+        },
       ],
       // filestore-user-files §11 cleanup: when an agent is deleted, reclaim its
       // durable user-files subtree via a short-lived mount-and-rm pod. Fired by
