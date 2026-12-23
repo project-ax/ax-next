@@ -506,7 +506,8 @@ and consumer. Treat their *shape* as a contract; changing it is a boundary revie
     continuations the host itself woke in that conversation. It ends folded ones
     when the restarted turn fails, or when the restart is called off after its
     segment ended. It ends unfolded ones queued on the old sandbox during that
-    turn once the swap's terminate has cut that sandbox's runner off. The ctx
+    turn once the swap has cut that sandbox's runner off (its terminate
+    succeeded, or its kill was sent). The ctx
     must therefore stay host-built.
   - `llm:usage` (subscriber): fired by `@ax/llm-anthropic` / `@ax/llm-openrouter`
     after a successful host-side call; payload `{ model, usage }`. Fire-and-forget.

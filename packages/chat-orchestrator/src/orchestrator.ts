@@ -2243,8 +2243,8 @@ export function createOrchestrator(
   // agent:invoke). The swap's finally (TASK-1257) and a restart called off
   // after its segment ended (TASK-1263) name each folded one, and those ids
   // are runner-written (the held segment's `foldedReqIds`). The swap, once
-  // the old runner is cut off (its terminate succeeded), names each one
-  // queued there and not folded, from the host's own record (resumedBetween,
+  // the old runner is cut off (its terminate succeeded, or its kill was
+  // sent), names each one queued there and not folded, from the host's own record (resumedBetween,
   // TASK-1263). Every subscriber takes `reqId` as the host's, so each site
   // names only a continuation the host itself resumed (chat:resume) in the
   // restarting request's conversation, for its agent (resumedContinuations,
@@ -3414,8 +3414,8 @@ export function createOrchestrator(
   //      fires neither its R19 listener nor a `sandbox-terminated` error.
   //      A decision continuation queued there that the runner didn't fold
   //      has no wait to move: once the old runner is cut off (its terminate
-  //      succeeded), its caller gets a `sandbox-terminated` turn-error
-  //      (TASK-1263).
+  //      succeeded, or its kill was sent), its caller gets a
+  //      `sandbox-terminated` turn-error (TASK-1263).
   //   4. runAgentInvokeTurn runs again in restart mode: no chat:start, no
   //      saved user message, no routing; a fresh spawn that folds the set and
   //      queues a host-note (built only from host constants, set ids, service
@@ -3615,7 +3615,7 @@ export function createOrchestrator(
   // nothing. The swap claims the requests folded into its held segment
   // (TASK-1257), and so does a restart called off after that segment ended
   // (TASK-1263). Once the swap has cut the old runner off (its terminate
-  // succeeded), it also claims the continuations queued there that the
+  // succeeded, or its kill was sent), it also claims the continuations queued there that the
   // runner didn't fold (resumedBetween, TASK-1263): those ids are the host's
   // own, and the same rule keeps only this conversation's and agent's.
   function claimResumedContinuations(
@@ -4056,8 +4056,8 @@ export function createOrchestrator(
     // residual: the TASK-1224 decisions shard, TASK-1225 rows). A waiter with
     // no movable wait yet (its message still being queued) is left as is. A
     // decision continuation queued there and not folded has no wait at all:
-    // it is told once the old runner is cut off (its terminate succeeded;
-    // below, TASK-1263).
+    // it is told once the old runner is cut off (its terminate succeeded, or
+    // its kill was sent; below, TASK-1263).
     const folded = new Set(pending.foldedReqIds);
     // TASK-1257 — the folded requests no agent:invoke of this host runs for
     // (a decision continuation: a stream, no wait). An agent:invoke always
@@ -4206,7 +4206,9 @@ export function createOrchestrator(
           foldedReqIds: [...pending.foldedReqIds],
         });
       }
-      // TASK-1263 — set by the close as the old session's terminate succeeds.
+      // TASK-1263 — set by the close once the old runner is cut off: its
+      // session's terminate succeeded, or its sandbox's kill was sent
+      // (closeSandboxForServiceRestart).
       const oldRunner = { cut: false };
       try {
         await closeSandboxForServiceRestart(ctx, pending.sessionId, oldRunner);
