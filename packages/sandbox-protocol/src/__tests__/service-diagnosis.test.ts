@@ -16,6 +16,8 @@ const DATA_FOLDER_IS_MOUNT_ROOT = [
   'fixing permissions on existing directory /var/lib/postgresql/data ... ',
 ].join('\n');
 const BUSYBOX_CHMOD = 'chmod: /var/lib/postgresql/data: Operation not permitted'; // Alpine
+// initdb's line with a relative path: everything but the path says "count me".
+const PATHLESS_INITDB = 'initdb: error: could not change permissions of directory "pgdata": Operation not permitted';
 // A healthy start's harmless line, then a failure that has nothing to do with folders.
 const NO_PASSWORD = [
   "chmod: changing permissions of '/run/postgresql': Operation not permitted",
@@ -83,11 +85,11 @@ describe('extractWritablePathFromLog', () => {
     };
     expect(extractWritablePathFromLog(DATA_FOLDER_IS_MOUNT_ROOT)).toStrictEqual(initdbFailed);
     expect(extractWritablePathFromLog([BUSYBOX_CHMOD, INITDB].join('\n'))).toStrictEqual(initdbFailed);
-    // Unlike a pathless EROFS or EACCES line, a pathless one doesn't stop the scan.
+    // Unlike a pathless EROFS or EACCES line, a pathless one doesn't stop the
+    // scan. This line passes every other check (EPERM, an error word, an
+    // owner/mode word); only its relative path keeps it from counting.
     expect(
-      extractWritablePathFromLog(
-        ['error: failed switching to "postgres": operation not permitted', INITDB].join('\n'),
-      ),
+      extractWritablePathFromLog([PATHLESS_INITDB, INITDB].join('\n')),
     ).toStrictEqual(initdbFailed);
     // The first line that counts still wins.
     expect(
@@ -105,8 +107,10 @@ describe('extractWritablePathFromLog', () => {
     for (const tail of [
       NO_PASSWORD,
       BUSYBOX_CHMOD,
-      // It has no path.
+      // No owner or mode change.
       'error: failed switching to "postgres": operation not permitted',
+      // No absolute path.
+      PATHLESS_INITDB,
     ]) {
       expect(extractWritablePathFromLog(tail), tail).toStrictEqual({
         reason: SERVICE_DIAGNOSIS_REASONS.startupFailed,
