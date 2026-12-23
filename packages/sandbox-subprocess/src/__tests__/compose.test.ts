@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as net from 'node:net';
 import type { ServiceDescriptorParsed } from '@ax/sandbox-protocol';
 import {
@@ -149,21 +152,30 @@ describe('descriptorsToComposeProject — translation', () => {
     expect(() => descriptorsToComposeProject([svc({ image: 'postgres:16' })])).toThrow(
       /digest-pinned/,
     );
-    // Pinned both ways against the wire schema (golden vectors), so this re-check
-    // can't drift narrower or wider than it.
-    const A64 = 'a'.repeat(64);
-    for (const image of [
-      `@sha256:${A64}`, // nothing before the @
-      `postgres@sha256:${A64}\n`, // line break after the digest
-      `postgres@sha256:${'A'.repeat(64)}`, // uppercase hex
-      `x\n@sha256:${A64}`, // line break right before the @
-      `postgres@sha256:${A64}a`, // 65 hex
-    ]) {
-      expect(() => descriptorsToComposeProject([svc({ image })]), JSON.stringify(image)).toThrow(/digest-pinned/);
+    // Pinned both ways against the wire schema: every golden vector that differs
+    // from `minimal` only in `image` gets the same verdict here, so this re-check
+    // can't drift narrower or wider than the schema copies.
+    const fixture = JSON.parse(
+      readFileSync(
+        path.join(
+          path.dirname(fileURLToPath(import.meta.url)),
+          '..', '..', '..', 'skills-parser', 'src', '__tests__', 'fixtures', 'service-descriptor-golden-vectors.json',
+        ),
+        'utf-8',
+      ),
+    ) as { vectors: Array<{ desc: string; value: Record<string, unknown>; expect: 'accept' | 'reject' }> };
+    const minimal = fixture.vectors.find((v) => v.desc === 'minimal')!.value;
+    const imageOnly = fixture.vectors.filter(
+      (v) =>
+        typeof v.value.image === 'string' &&
+        JSON.stringify({ ...v.value, image: minimal.image }) === JSON.stringify(minimal),
+    );
+    expect(imageOnly.length).toBeGreaterThanOrEqual(10);
+    for (const v of imageOnly) {
+      const run = () => descriptorsToComposeProject([svc({ image: v.value.image as string })]);
+      if (v.expect === 'reject') expect(run, v.desc).toThrow(/digest-pinned/);
+      else expect(run, v.desc).not.toThrow();
     }
-    // Accepts what the wire schema accepts: a line break before the repository, a space before the @.
-    expect(() => descriptorsToComposeProject([svc({ image: `x\npostgres@${DIGEST}` })])).not.toThrow();
-    expect(() => descriptorsToComposeProject([svc({ image: `postgres @${DIGEST}` })])).not.toThrow();
   });
 
   it('re-checks a long, almost-pinned image in linear time', () => {

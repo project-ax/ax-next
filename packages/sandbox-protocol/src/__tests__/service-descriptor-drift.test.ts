@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ServiceDescriptorSchema } from '../schemas.js';
+import { ImageVolumesInputSchema } from '../image-volumes.js';
 
 // A6 — drift guard, wire side. The wire re-declares the descriptor to
 // re-validate at the trust boundary; the shared fixture lives with the
@@ -32,7 +33,11 @@ describe('service descriptor golden vectors (wire: @ax/sandbox-protocol)', () =>
   it('checks a long, almost-pinned image in linear time', () => {
     const minimal = fixture.vectors.find((v) => v.desc === 'minimal')!.value as Record<string, unknown>;
     const t0 = performance.now();
-    for (const image of ALMOST_PINNED) expect(ServiceDescriptorSchema.safeParse({ ...minimal, image }).success).toBe(false);
+    for (const image of ALMOST_PINNED) {
+      expect(ServiceDescriptorSchema.safeParse({ ...minimal, image }).success).toBe(false);
+      // The sandbox:image-volumes input shares PINNED_IMAGE_RE; its .max(255) doesn't stop zod running the regex.
+      expect(ImageVolumesInputSchema.safeParse({ image }).success).toBe(false);
+    }
     expect(performance.now() - t0).toBeLessThan(500);
   });
 });

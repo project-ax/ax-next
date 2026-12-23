@@ -451,6 +451,20 @@
       "expect": "reject"
     },
     {
+      "desc": "line separator (U+2028) right before the @",
+      "value": {
+        "name": "db",
+        "image": "x\u2028@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "ports": [
+          5432
+        ],
+        "env": {
+          "A": "b"
+        }
+      },
+      "expect": "reject"
+    },
+    {
       "desc": "65 hex digest",
       "value": {
         "name": "db",
