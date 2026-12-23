@@ -72,8 +72,8 @@ export const DisconnectFromAdmin = fromAdmin(async () => {
 
 /** An agent's own bot, from the admin page's list. */
 export const DisconnectFromAdminBots = fromAdmin(async () => {
-  await press('button', 'Disconnect Fern');
-  await dialogOpen('Disconnect Fern?');
+  await press('button', 'Remove Fern from Slack');
+  await dialogOpen('Remove @fern from Slack?');
 });
 
 export const DisconnectFromAgent = fromAgent(async () => {

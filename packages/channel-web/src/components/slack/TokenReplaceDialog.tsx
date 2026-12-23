@@ -1,45 +1,35 @@
 /**
- * "Replace your Slack token": the dialog where the person who set up a team
- * bot pastes a new configuration token (TASK-1173). Agent settings (the
- * Reconnect row on the Slack card, `ReconnectDialog` in `AgentSlackBotChanges`) and Admin › Slack open it. Each
- * passes its own request and its own words for a refusal, so the dialog never
- * knows which route it posts to. Only the bot's approver gets it: the surfaces
- * show it to nobody else, and the server refuses anyone else.
+ * The dialog for pasting a new Slack configuration token over the one we hold. `TokenReplaceDialog` is the dialog;
+ * `BotTokenReplaceDialog` is it with the words for one agent's own bot (TASK-1173).
  *
- * The token is write-only, as in Admin › Slack's own Replace (`SlackTab`'s
- * `ReplaceTokenForm`). It goes in an uncontrolled password field
- * (`TokenField`), never React state. It is read once, trimmed, and cleared
- * before the request goes, whatever the answer, so a retry means pasting it
- * again. It is never rendered, and the dialog logs nothing: a refusal shows
- * only `errorCopy`'s words, never the error itself.
+ * Admin › Slack opens the first for the workspace's token. The agent's Slack card (`ReconnectDialog` in
+ * `AgentSlackBotChanges`) and Admin › Slack's list of bots open the second, for the bot's approver only: the surfaces
+ * show it to nobody else, and the server refuses anyone else. Each passes its own request and its own words for a
+ * refusal, so the dialog never knows which route it posts to.
  *
- * Also as there, it is a package `FormDialog`, which owns the request: Escape,
- * the overlay and Cancel wait while Slack answers, and after any failure focus
- * goes back to the emptied token field. The dialog mounts on every opening (an
- * empty field, no old error). It calls back, then closes itself, and
- * `onClosed` runs once it has.
+ * The token is write-only. It goes in an uncontrolled password field (`TokenField`), never React state. It is read once,
+ * trimmed, and cleared before the request goes, whatever the answer, so a retry means pasting it again. It is never
+ * rendered, and the dialog logs nothing: a refusal shows only `errorCopy`'s words, never the error itself.
+ *
+ * The package `FormDialog` owns the request: Escape, the overlay and Cancel wait while Slack answers, and after any
+ * failure focus goes back to the emptied token field. The dialog mounts on every opening (an empty field, no old error).
+ * It calls back, then closes itself, and `onClosed` runs once it has.
  */
 import { useRef, useState } from 'react';
 import { FormDialog, Markdown } from '@project-ax/ui';
-import { SLACK_APPS_URL, TokenField } from './SlackConfigToken';
-
-/**
- * The steps, as Markdown. Our own words only: this must never take server, agent or user text
- * (a bot name, a workspace name, an error), and any URL in it is one of our own constants.
- */
-const REPLACE_TOKEN_STEPS = [
-  `1. Open [Slack's app settings](${SLACK_APPS_URL}). Under **Your App Configuration Tokens**, find this workspace. Slack allows one token per person there, so if one is listed, revoke it, then click **Generate Token**.`,
-  '2. Paste its refresh token below. We keep it encrypted, and nobody can read it back.',
-].join('\n');
+import { TokenField } from './SlackConfigToken';
+import { BOT_REPLACE_TOKEN_STEPS } from './token-steps';
 
 /** What a refusal says, and whether it belongs under the token field. */
-type ReplaceError = { field: 'refreshToken' | null; message: string };
+type ReplaceError = { field: string | null; message: string };
 
-export interface BotTokenReplaceDialogProps {
+export interface TokenReplaceDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** The bot the page showed, named in the description. */
-  botName: string;
+  title: string;
+  description: string;
+  /** Markdown, from `token-steps.ts`: never server, agent or user text. */
+  steps: string;
   /** Sends the pasted refresh token; rejects with the surface's own error. */
   replace: (refreshToken: string) => Promise<void>;
   /** The words for a refusal. Never the error's own text. */
@@ -54,22 +44,42 @@ export interface BotTokenReplaceDialogProps {
   onStale: () => void;
 }
 
-export function BotTokenReplaceDialog(props: BotTokenReplaceDialogProps) {
+export function TokenReplaceDialog(props: TokenReplaceDialogProps) {
   // Mounted per opening: an empty field and no old error every time.
   if (!props.open) return null;
   return <ReplaceForm {...props} />;
 }
 
+/** For one agent's own bot, whose token belongs to the person who set it up. */
+export function BotTokenReplaceDialog({
+  botName,
+  ...rest
+}: Omit<TokenReplaceDialogProps, 'title' | 'description' | 'steps'> & {
+  /** The bot the page showed, named in the description. */
+  botName: string;
+}) {
+  return (
+    <TokenReplaceDialog
+      {...rest}
+      title="Replace your Slack token"
+      description={`Do this when the configuration token we have for you stops working. ${botName} stays in its channels, and nobody has to invite it again.`}
+      steps={BOT_REPLACE_TOKEN_STEPS}
+    />
+  );
+}
+
 function ReplaceForm({
   onOpenChange,
-  botName,
+  title,
+  description,
+  steps,
   replace,
   errorCopy,
   isStale,
   onReplaced,
   onClosed,
   onStale,
-}: BotTokenReplaceDialogProps) {
+}: TokenReplaceDialogProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [tokenError, setTokenError] = useState<string | null>(null);
 
@@ -100,8 +110,8 @@ function ReplaceForm({
       open
       onOpenChange={onOpenChange}
       size="md"
-      title="Replace your Slack token"
-      description={`Do this when the configuration token we have for you stops working. ${botName} stays in its channels, and nobody has to invite it again.`}
+      title={title}
+      description={description}
       submitLabel="Replace token"
       onSubmit={submit}
       errorMessage={(err) => errorCopy(err).message}
@@ -109,9 +119,9 @@ function ReplaceForm({
       failureFocus={inputRef}
       {...(onClosed !== undefined ? { onClosed } : {})}
     >
-      <Markdown text={REPLACE_TOKEN_STEPS} />
+      <Markdown text={steps} />
       <TokenField
-        id="slack-bot-replace-refresh-token"
+        id="slack-replace-refresh-token"
         label="Refresh token"
         hint="Starts with xoxe-"
         inputRef={inputRef}

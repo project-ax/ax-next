@@ -36,8 +36,8 @@
  *
  * Below all of that, outside the status switch, sits the "Team agents' own
  * bots" card (TASK-1172, `SlackBotsCard`): every bot a team admin gave a team
- * agent, with who set it up and a Disconnect. It reads its own list, so the
- * status re-read a Disconnect asks for doesn't unmount it or its note.
+ * agent, with who set it up and a Remove. It reads its own list, so the
+ * status re-read a removal asks for doesn't unmount it or its note.
  *
  * Layout: a SettingsPage (the `h1`), then a Section per block, so each block's title is an `h2` with no
  * `h5` from `AlertTitle` (see TASK-446).
@@ -55,7 +55,6 @@ import {
   ExternalLink,
   Form,
   FormActions,
-  FormDialog,
   Inline,
   KeyValueList,
   Markdown,
@@ -68,7 +67,10 @@ import {
   TextField,
   Timestamp,
 } from '@project-ax/ui';
-import { SLACK_APPS_URL, SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
+import { BotRenameDialog } from '@/components/slack/BotRenameDialog';
+import { SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
+import { CONNECT_TOKEN_STEPS, WORKSPACE_REPLACE_TOKEN_STEPS } from '@/components/slack/token-steps';
+import { TokenReplaceDialog } from '@/components/slack/TokenReplaceDialog';
 import { SlackBotRequests } from '@/components/admin/SlackBotRequests';
 import { SlackBotsCard } from './SlackBotsCard';
 import { useAdminPage } from './admin-page';
@@ -116,17 +118,6 @@ interface Actions {
 }
 
 // ── Around the states ──────────────────────────────────────────────────────
-
-// The token steps. Our own words only: never interpolate a name or a server value into Markdown text.
-const CONNECT_TOKEN_STEPS = [
-  `1. Open [Slack's app settings](${SLACK_APPS_URL}). Under **Your App Configuration Tokens**, click **Generate Token** for your workspace.`,
-  '2. Paste both values below. We keep only the refresh token, encrypted, and nobody can read it back.',
-  "3. Pick the bot's name and click **Connect**. Slack will ask you to **Allow** it.",
-].join('\n');
-const ADMIN_REPLACE_TOKEN_STEPS = [
-  `1. Open [Slack's app settings](${SLACK_APPS_URL}). Under **Your App Configuration Tokens**, click **Generate Token** for this workspace. The token has to come from someone who can manage this Slack app.`,
-  '2. Paste its refresh token below. We keep it encrypted, and nobody can read it back.',
-].join('\n');
 
 /** `tokenKept`: a team agent's own bot still needs the configuration token, so the admin must not revoke it. */
 function DisconnectedNotice({ tokenKept }: { tokenKept: boolean }) {
@@ -407,129 +398,12 @@ function DisconnectDialog({
 }
 
 /**
- * Rename and Replace both stop at a refusal for want of https before the state-changed check: a connected card has
- * no https view to re-read into, so refreshing would loop. The tab re-reads after either lands or finds the state
- * changed; the dialog closes itself then too, so a re-read that leaves it mounted still leaves it closed.
+ * A Rename or Replace refused because the page is out of date. Not a refusal for want of https, though it says the state
+ * changed too: a connected card has no https view to re-read into, so refreshing would loop. That one says why instead.
  */
-function needsHttps(err: unknown): boolean {
-  return err instanceof SlackAdminError && err.code === 'public-origin-not-https';
-}
-
-type DialogProps<A extends keyof Actions> = {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-} & Pick<Actions, A | 'onChanged'>;
-
-// Mounted per opening: prefilled with the current name, no leftover error.
-function RenameDialog(props: DialogProps<'onRenamed'> & { current: string }) {
-  if (!props.open) return null;
-  return <RenameForm {...props} />;
-}
-
-function RenameForm({ onOpenChange, current, onRenamed, onChanged }: DialogProps<'onRenamed'> & { current: string }) {
-  const [name, setName] = useState(current);
-  const [nameError, setNameError] = useState<string | null>(null);
-
-  async function submit() {
-    setNameError(null);
-    let botName: string;
-    try {
-      botName = (await renameSlackBot(name)).botName;
-    } catch (err) {
-      if (needsHttps(err)) throw err;
-      if (slackStateChanged(err)) {
-        onChanged();
-        return;
-      }
-      const copy = slackErrorCopy(err);
-      if (copy.field === 'botName') {
-        setNameError(copy.message);
-        return 'keep-open' as const;
-      }
-      throw err;
-    }
-    onRenamed(botName);
-  }
-
-  return (
-    <FormDialog
-      open
-      onOpenChange={onOpenChange}
-      size="sm"
-      title="Rename the bot"
-      description="Only the name changes. Conversations keep working."
-      submitLabel="Rename"
-      onSubmit={submit}
-      errorMessage={(err) => slackErrorCopy(err).message}
-    >
-      <TextField
-        id="slack-rename-bot-name"
-        label="Bot name"
-        value={name}
-        onChange={setName}
-        description="The name people see in Slack."
-        error={nameError ?? undefined}
-      />
-    </FormDialog>
-  );
-}
-
-/** One refresh token from someone who can manage this Slack app. Mounted per opening: an empty field, no old error. */
-function ReplaceTokenDialog(props: DialogProps<'onReplaced'>) {
-  if (!props.open) return null;
-  return <ReplaceTokenForm {...props} />;
-}
-
-function ReplaceTokenForm({ onOpenChange, onReplaced, onChanged }: DialogProps<'onReplaced'>) {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [tokenError, setTokenError] = useState<string | null>(null);
-
-  async function submit() {
-    const refreshToken = (inputRef.current?.value ?? '').trim();
-    // Write-only: the token leaves the page with this request, whatever Slack says.
-    if (inputRef.current !== null) inputRef.current.value = '';
-    setTokenError(null);
-    try {
-      await replaceSlackConfigToken(refreshToken);
-    } catch (err) {
-      if (needsHttps(err)) throw err;
-      if (slackStateChanged(err)) {
-        onChanged();
-        return;
-      }
-      const copy = slackErrorCopy(err);
-      if (copy.field === 'refreshToken') {
-        setTokenError(copy.message);
-        return 'keep-open' as const;
-      }
-      throw err;
-    }
-    onReplaced();
-  }
-
-  return (
-    <FormDialog
-      open
-      onOpenChange={onOpenChange}
-      size="md"
-      title="Replace the configuration token"
-      description="Do this when the token we have stops working, or when whoever generated it is leaving. Conversations keep working."
-      submitLabel="Replace token"
-      onSubmit={submit}
-      errorMessage={(err) => slackErrorCopy(err).message}
-      // The token left with the failed attempt, so the next step is pasting one again.
-      failureFocus={inputRef}
-    >
-      <Markdown text={ADMIN_REPLACE_TOKEN_STEPS} />
-      <TokenField
-        id="slack-replace-refresh-token"
-        label="Refresh token"
-        hint="Starts with xoxe-"
-        inputRef={inputRef}
-        error={tokenError}
-      />
-    </FormDialog>
-  );
+function changeStale(err: unknown): boolean {
+  if (err instanceof SlackAdminError && err.code === 'public-origin-not-https') return false;
+  return slackStateChanged(err);
 }
 
 function PendingCard({ status, ...actions }: { status: Extract<SlackStatus, { state: 'pending' }> } & Actions) {
@@ -633,18 +507,28 @@ function ConnectedCard({ status, ...actions }: { status: Extract<SlackStatus, { 
               Disconnect
             </Button>
           </Inline>
-          <RenameDialog
+          <BotRenameDialog
             open={renaming}
             onOpenChange={setRenaming}
             current={status.botName}
+            description="Only the name changes. Conversations keep working."
+            rename={renameSlackBot}
+            errorCopy={slackErrorCopy}
+            isStale={changeStale}
             onRenamed={actions.onRenamed}
-            onChanged={actions.onChanged}
+            onStale={actions.onChanged}
           />
-          <ReplaceTokenDialog
+          <TokenReplaceDialog
             open={replacing}
             onOpenChange={setReplacing}
+            title="Replace the configuration token"
+            description="Do this when the token we have stops working, or when whoever generated it is leaving. Conversations keep working."
+            steps={WORKSPACE_REPLACE_TOKEN_STEPS}
+            replace={replaceSlackConfigToken}
+            errorCopy={slackErrorCopy}
+            isStale={changeStale}
             onReplaced={actions.onReplaced}
-            onChanged={actions.onChanged}
+            onStale={actions.onChanged}
           />
           <DisconnectDialog open={confirming} onOpenChange={setConfirming} kind="connected" {...actions} />
         </Stack>

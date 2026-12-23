@@ -17,7 +17,7 @@
  * opening starts empty.
  *
  * Every sentence comes from `lib/slack-bot-requests.ts`, the
- * `APPROVE_TOKEN_STEPS` constant, or the templated lines below; nothing from a response is shown but names and dates.
+ * `BOT_SETUP_TOKEN_STEPS` constant, or the templated lines below; nothing from a response is shown but names and dates.
  * The list is a `Section`, so its title takes its heading level from where it
  * sits (h2 under the Slack page's h1) and the outline never skips one.
  */
@@ -35,7 +35,8 @@ import {
   Stack,
   Text,
 } from '@project-ax/ui';
-import { SLACK_APPS_URL, TokenField } from '@/components/slack/SlackConfigToken';
+import { TokenField } from '@/components/slack/SlackConfigToken';
+import { BOT_SETUP_TOKEN_STEPS } from '@/components/slack/token-steps';
 import { logRequestFailure } from '@/lib/http';
 import { goToSlack } from '@/lib/slack-admin';
 import { renderSlackAvatar } from '@/lib/slack-avatar';
@@ -51,13 +52,6 @@ import {
 } from '@/lib/slack-bot-requests';
 
 type Load = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; list: SlackBotRequestList };
-
-// The token steps (AgentSlackBot's SELF_TOKEN_STEPS, word for word). Our own words only: never interpolate a name or a
-// server value into Markdown text.
-const APPROVE_TOKEN_STEPS = [
-  `1. Open [Slack's app settings](${SLACK_APPS_URL}). Under **Your App Configuration Tokens**, click **Generate Token** for your workspace.`,
-  '2. Paste the refresh token below. We keep it for every Slack app you set up here, so you only do this once.',
-].join('\n');
 
 export function SlackBotRequests() {
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
@@ -278,7 +272,7 @@ function ApproveForm({
       errorMessage={(err) => slackBotRequestErrorCopy(err).message}
     >
       {showToken ? (
-        <Markdown text={APPROVE_TOKEN_STEPS} />
+        <Markdown text={BOT_SETUP_TOKEN_STEPS} />
       ) : (
         <Text role="meta">{COPY['storedToken']}</Text>
       )}

@@ -75,7 +75,6 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import {
   Button,
   Card,
-  ConfirmAction,
   Form,
   formatTimestamp,
   Inline,
@@ -86,7 +85,9 @@ import {
   Text,
   TextField,
 } from '@project-ax/ui';
-import { SLACK_APPS_URL, SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
+import { BotRemoveDialog } from '@/components/slack/BotRemoveDialog';
+import { SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
+import { BOT_SETUP_TOKEN_STEPS } from '@/components/slack/token-steps';
 import { AgentSlackMenu } from './AgentSlackMenu';
 import { AgentSlackBotChannels } from './AgentSlackBotChannels';
 import { PictureDialog, ReconnectDialog, RenameDialog } from './AgentSlackBotChanges';
@@ -166,15 +167,6 @@ export interface AgentSlackBotProps {
   /** The picture is out of date, or something changed: read the status again. */
   onChanged: () => void;
 }
-
-/**
- * The install-it-myself steps, as Markdown. Our own words only: this must never take server, agent or user text
- * (a bot name, a handle, an error), and any URL in it is one of our own constants.
- */
-const SELF_TOKEN_STEPS = [
-  `1. Open [Slack's app settings](${SLACK_APPS_URL}). Under **Your App Configuration Tokens**, click **Generate Token** for your workspace.`,
-  '2. Paste the refresh token below. We keep it for every Slack app you set up here, so you only do this once.',
-].join('\n');
 
 /** Who adds the bot in Slack: an admin, asked for the person, or the person themselves (the install-it-myself path). */
 type Way = 'admin' | 'self';
@@ -396,7 +388,7 @@ function RequestForm({
           {way === 'self' &&
             (showToken ? (
               <>
-                <Markdown text={SELF_TOKEN_STEPS} />
+                <Markdown text={BOT_SETUP_TOKEN_STEPS} />
                 <TokenField
                   id="slack-bot-refresh-token"
                   label="Refresh token"
@@ -760,7 +752,7 @@ function Live({
       )}
       {installId !== null && (
         <>
-          <DisconnectBotDialog
+          <RemoveBotDialog
             open={dialog === 'remove'}
             onClose={() => setDialog(null)}
             agentId={agentId}
@@ -797,7 +789,7 @@ function Live({
  * Asks before removing a live bot from Slack: it leaves its channels, and its Slack
  * app is deleted. Confirming names the bot the dialog shows by `installId`.
  */
-function DisconnectBotDialog({
+function RemoveBotDialog({
   open,
   onClose,
   agentId,
@@ -815,8 +807,6 @@ function DisconnectBotDialog({
   onCancelled: (cancelled: BotCancelled) => void;
   onChanged: () => void;
 }) {
-  const who = botWho(bot);
-
   async function confirm() {
     try {
       const { appDeleted } = await disconnectSlackBot(agentId, installId);
@@ -841,16 +831,15 @@ function DisconnectBotDialog({
   }
 
   return (
-    <ConfirmAction
+    <BotRemoveDialog
       open={open}
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-      title={`Remove ${who} from Slack?`}
-      description={`${bot.botName} leaves every Slack channel it's in, and ${bot.handle !== null ? `@${bot.handle}` : 'mentioning it'} stops working. We'll delete its Slack app.`}
-      confirmLabel="Remove"
+      botName={bot.botName}
+      handle={bot.handle}
+      remove={confirm}
       errorMessage={(err) => agentSlackBotErrorCopy(err).message}
-      onConfirm={confirm}
     />
   );
 }

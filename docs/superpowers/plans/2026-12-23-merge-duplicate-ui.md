@@ -30,8 +30,8 @@
 
 ## PR 2: Slack dialogs (`packages/channel-web/src/components/slack/`)
 
-- [ ] `BotRenameDialog({ open, onOpenChange, current, description, rename, errorCopy, isStale, onRenamed, onStale })`, used by `SlackTab` and `AgentSlackBotChanges`.
-- [ ] `TokenReplaceDialog`, from `BotTokenReplaceDialog` plus `title`, `description` and `steps`; `SlackTab`'s own form goes.
-- [ ] `BotRemoveDialog`, used by `SlackBotsCard` and `AgentSlackBot`; "Remove from Slack" in both.
-- [ ] Token steps in one file (TASK-1349).
+- [x] `BotRenameDialog({ open, onOpenChange, current, description, rename, errorCopy, isStale, onRenamed, onStale })`, used by `SlackTab` and `AgentSlackBotChanges`.
+- [x] `TokenReplaceDialog`, from `BotTokenReplaceDialog` plus `title`, `description` and `steps`; `SlackTab`'s own form goes.
+- [x] `BotRemoveDialog`, used by `SlackBotsCard` and `AgentSlackBot`; "Remove from Slack" in both.
+- [x] Token steps in one file (TASK-1349).
 - [ ] Screenshots, full checks, review.
