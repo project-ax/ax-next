@@ -450,6 +450,10 @@ describe('GeneralConnectorForm', () => {
     const title = await screen.findByText(/we added what these services need/i);
     const notice = within(title.parentElement!);
     expect(notice.getByText(/-U postgres/)).toBeInTheDocument();
+    // Only the health check changed: no folder or PGDATA lines.
+    expect(notice.queryByText('/var/run/postgresql')).toBeNull();
+    expect(notice.queryByText('/var/lib/postgresql/data')).toBeNull();
+    expect(notice.queryByText(/^PGDATA=/)).toBeNull();
   });
 
   it('a volume inside the data folder shows why the service may not start', async () => {
