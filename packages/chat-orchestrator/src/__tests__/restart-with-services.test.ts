@@ -2202,6 +2202,38 @@ describe('restart_with_services: a message during the restart open (C1)', () => 
     expect(await p2).toEqual({ kind: 'complete', messages: [] });
   });
 
+  it('TASK-1262: a failed restart whose set clear cannot be logged still releases the waiting message', async () => {
+    let release!: () => void;
+    const until = new Promise<void>((r) => { release = r; });
+    // The restart's open fails. Its R32 clear (write 2) lands; the finally's
+    // restart-failed clear (write 3) fails, and logging that failure throws,
+    // so the finally throws at that write.
+    const t = await setup({
+      openGate: { on: 2, until },
+      openSessionThrowsOn: 2,
+      setServiceSetThrowsOn: 3,
+      throwOnLog: 'conversation_service_set_write_failed',
+    });
+    const { p1 } = await restartUpToOpen(t);
+    const thrown = p1.then(() => null, (err: unknown) => err);
+    const p2 = postMessage(t, 'req-2');
+    await settle();
+    expect(t.opens).toHaveLength(2);
+
+    release();
+    expect(await thrown).toBeInstanceOf(Error);
+    // The throw came from the finally's clear, not before it.
+    expect(t.setServiceSetCalls.map((c) => c.serviceSet)).toEqual(['e2e', null, null]);
+    expect(t.logs.some((l) => l.includes('conversation_service_set_write_failed'))).toBe(true);
+    // The opening was released all the same: req-2 opens a fresh sandbox
+    // instead of waiting on the failed one forever.
+    await waitFor(() => t.opens.length === 3, 'req-2 spawns fresh');
+    expect(t.opens[2]!.services).toBeUndefined();
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    await t.emitTurnEnd(t.opens[2]!.sessionId, 'conv-1', 'req-2', 'assistant');
+    expect(await p2).toEqual({ kind: 'complete', messages: [] });
+  });
+
   it('TASK-1257: a swap whose rebind throws tells a folded decision continuation chat-run-error once, and releases the opening', async () => {
     let acted = false;
     const t = await setup({

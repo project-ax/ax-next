@@ -3586,7 +3586,11 @@ export function createOrchestrator(
     foldedServiceSetBySession.delete(sessionId);
   }
 
-  /** Write the conversation's set (owner-scoped: `userId` is the owner's, as for conversations:get). Never throws. */
+  /**
+   * Write the conversation's set (owner-scoped: `userId` is the owner's, as for
+   * conversations:get). A failed write is logged and returns false; only that
+   * log line can throw (TASK-1262), so a caller with cleanup after it uses a finally.
+   */
   async function setConversationServiceSet(
     ctx: AgentContext,
     conversationId: string,
@@ -4119,17 +4123,22 @@ export function createOrchestrator(
       // own ctx, so an outsider's frame carries a host code only. The fires
       // run concurrently and cannot reject: the set clear and openingDone()
       // below must always run, or a turn waiting on the opening waits forever.
-      if (failed !== null) {
-        await Promise.all(
-          foldedWithoutInvoke.map((reqId) => fireTurnError(restartCtx, reqId, failed).catch(() => undefined)),
-        );
+      try {
+        if (failed !== null) {
+          await Promise.all(
+            foldedWithoutInvoke.map((reqId) => fireTurnError(restartCtx, reqId, failed).catch(() => undefined)),
+          );
+        }
+        if (failed !== null && conversationId !== undefined) {
+          await setConversationServiceSet(ctx, conversationId, ctx.userId, null, 'restart-failed');
+        }
+      } finally {
+        // Last, so a turn waiting on the open reads the row as this left it
+        // (the set cleared on a failure). In a finally (TASK-1262): the set
+        // clear's failure log can throw, and skipping this would leave the
+        // conversation opening forever.
+        openingDone();
       }
-      if (failed !== null && conversationId !== undefined) {
-        await setConversationServiceSet(ctx, conversationId, ctx.userId, null, 'restart-failed');
-      }
-      // Last, so a turn waiting on the open reads the row as this left it
-      // (the set cleared on a failure).
-      openingDone();
     }
     return restarted;
   }
