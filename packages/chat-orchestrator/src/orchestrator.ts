@@ -2280,16 +2280,23 @@ export function createOrchestrator(
     const outsider = isOutsiderTurn(ctx);
     const shown = outsider ? undefined : detail;
     const shownReason = outsider ? outsiderReason(reason) : reason;
-    ctx.logger.info('chat_turn_error', {
-      reqId,
-      // `reqId` is a reserved log field, so the line carries the logger's own
-      // id; a turn-error for another request names that request here.
-      ...(reqId !== ctx.reqId ? { turnReqId: reqId } : {}),
-      reason,
-      ...(shownReason !== reason ? { shownReason } : {}),
-      ...(detail !== undefined ? { detail } : {}),
-      ...(detail !== undefined && shown === undefined ? { detailWithheld: true } : {}),
-    });
+    // TASK-1264 — a logger that throws must not skip the fire below: the
+    // turn-error is the client's only word that the turn ended, so without it
+    // the spinner runs on with no error, and the caller's chat:end never fires.
+    try {
+      ctx.logger.info('chat_turn_error', {
+        reqId,
+        // `reqId` is a reserved log field, so the line carries the logger's own
+        // id; a turn-error for another request names that request here.
+        ...(reqId !== ctx.reqId ? { turnReqId: reqId } : {}),
+        reason,
+        ...(shownReason !== reason ? { shownReason } : {}),
+        ...(detail !== undefined ? { detail } : {}),
+        ...(detail !== undefined && shown === undefined ? { detailWithheld: true } : {}),
+      });
+    } catch {
+      // The log sink is down: there is nowhere left to report it.
+    }
     await fireChatEvent('chat:turn-error', ctx, {
       reqId,
       reason: shownReason,

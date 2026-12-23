@@ -912,9 +912,19 @@ describe('restart_with_services (dev services on demand)', () => {
   });
 
   it('a restart that throws still ends every detached request exactly once', async () => {
-    // The restart's own open fails, and logging that failure throws, so the
-    // continuation throws instead of returning an outcome.
-    const t = await setup({ openSessionThrowsOn: 2, throwOnLog: 'dev-service-failed' });
+    // The restart's rebind of req-1 onto the new sandbox fails, and logging
+    // that failure throws, so the continuation throws instead of returning an
+    // outcome. (This used the failed open's chat_turn_error line until
+    // TASK-1264 made that line unable to throw.)
+    let acted = false;
+    const t = await setup({
+      throwOnLog: 'conversation_bind_failed_restart',
+      onBind: (i) => {
+        if (acted || i.reqId !== 'req-1' || i.sessionId === 's-1') return;
+        acted = true;
+        throw new Error('connection reset');
+      },
+    });
     const p1 = t.invoke('s-1', 'conv-1', 'req-1');
     await waitFor(() => t.queued.length === 1, 'turn 1');
     expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
@@ -931,6 +941,35 @@ describe('restart_with_services (dev services on demand)', () => {
     // Promptly, not at their own limits (60 s), and once each.
     expect(out2).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'sandbox-terminated' })]);
     expect(out3).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'chat-run-error' })]);
+    expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toHaveLength(1);
+    expect(t.turnErrors.filter((e) => e.reqId === 'req-3')).toHaveLength(1);
+    expect(t.row('conv-1').serviceSet).toBeNull();
+  });
+
+  it('TASK-1264: a restart whose open fails while the log sink is down ends with its outcome, and ends every detached request exactly once', async () => {
+    // Every chat_turn_error line throws (the failed open's reason is in it).
+    // Before TASK-1264 that skipped the restarting request's own turn-error
+    // and made the continuation throw.
+    const t = await setup({ openSessionThrowsOn: 2, throwOnLog: 'dev-service-failed' });
+    const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.queued.length === 1, 'turn 1');
+    expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+    const p2 = t.invoke('placeholder', 'conv-1', 'req-2');
+    const p3 = t.invoke('placeholder', 'conv-1', 'req-3');
+    await waitFor(() => t.queued.length === 3, 'messages 2 and 3');
+    const out2 = track(p2);
+    const out3 = track(p3);
+    await t.endSegment('s-1', 'conv-1', 'req-1', ['req-3']); // req-3 folded, req-2 queued
+    expect(await p1).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
+    expect(t.turnErrors.filter((e) => e.reqId === 'req-1')).toEqual([
+      expect.objectContaining({ reqId: 'req-1', reason: 'dev-service-failed' }),
+    ]);
+    await Promise.all([p2, p3]);
+    await flush();
+    // Promptly, not at their own limits (60 s), and once each.
+    expect(out2).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'sandbox-terminated' })]);
+    // The folded request ends with the restart's own failure, not chat-run-error (that is a throw's).
+    expect(out3).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'dev-service-failed' })]);
     expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toHaveLength(1);
     expect(t.turnErrors.filter((e) => e.reqId === 'req-3')).toHaveLength(1);
     expect(t.row('conv-1').serviceSet).toBeNull();
@@ -1802,19 +1841,20 @@ describe('restart_with_services (dev services on demand)', () => {
       expect(JSON.stringify(t.turnErrors)).not.toMatch(/gmail|transport/i);
     });
 
-    it('a restart that throws: a folded decision continuation gets chat-run-error', async () => {
-      // As in 'a restart that throws still ends every detached request exactly
-      // once': the open fails and logging that failure throws.
+    // A restart that THROWS (chat-run-error for the continuation) is 'a swap
+    // whose rebind throws tells a folded decision continuation chat-run-error
+    // once'. This one used the failed open's chat_turn_error line to throw
+    // until TASK-1264 made that line unable to.
+    it('TASK-1264: a failed open while the log sink is down still tells a folded decision continuation, once', async () => {
       const t = await setup({ openSessionThrowsOn: 2, throwOnLog: 'dev-service-failed' });
       const p1 = t.invoke('s-1', 'conv-1', 'req-1');
       await waitFor(() => t.queued.length === 1, 'turn 1');
       expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
-      const thrown = p1.then(() => null, (err: unknown) => err);
       await t.resume('conv-1', 'cont-1');
       await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-1']);
-      expect(await thrown).toBeInstanceOf(Error);
+      expect(await p1).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
       await flush();
-      expect(t.turnErrors.filter((e) => e.reqId === 'cont-1')).toEqual([{ reqId: 'cont-1', reason: 'chat-run-error' }]);
+      expect(t.turnErrors.filter((e) => e.reqId === 'cont-1')).toEqual([{ reqId: 'cont-1', reason: 'dev-service-failed' }]);
       expect(t.row('conv-1').serviceSet).toBeNull();
     });
 
@@ -2180,7 +2220,9 @@ describe('restart_with_services: a message during the restart open (C1)', () => 
   it('(guard) TASK-1257: a failed restart whose folded turn-error cannot be logged still releases the waiting message', async () => {
     let release!: () => void;
     const until = new Promise<void>((r) => { release = r; });
-    // Every chat_turn_error log line throws, so every turn-error fire rejects.
+    // Every chat_turn_error log line throws. Before TASK-1264 that made every
+    // turn-error fire reject (so the turn threw, and the folded continuation
+    // heard nothing); now the line is dropped and every fire still goes out.
     const t = await setup({ openGate: { on: 2, until }, openSessionThrowsOn: 2, throwOnLog: 'chat_turn_error' });
     const p1 = t.invoke('s-1', 'conv-1', 'req-1');
     await waitFor(() => t.queued.some((q) => q.entry.type === 'user-message'), 'the first message');
@@ -2188,11 +2230,14 @@ describe('restart_with_services: a message during the restart open (C1)', () => 
     await t.resume('conv-1', 'cont-1');
     await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-1']);
     await waitFor(() => t.opens.length === 2, 'the restart open started');
-    const thrown = p1.then(() => null, (err: unknown) => err);
     const p2 = postMessage(t, 'req-2');
     await settle();
     release();
-    expect(await thrown).toBeInstanceOf(Error);
+    expect(await p1).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
+    expect(t.turnErrors.filter((e) => e.reqId === 'req-1')).toEqual([
+      expect.objectContaining({ reqId: 'req-1', reason: 'dev-service-failed' }),
+    ]);
+    expect(t.turnErrors.filter((e) => e.reqId === 'cont-1')).toEqual([{ reqId: 'cont-1', reason: 'dev-service-failed' }]);
     // The opening was released and the set cleared: req-2 opens a fresh sandbox without it.
     await waitFor(() => t.opens.length === 3, 'req-2 spawns fresh');
     expect(t.opens[2]!.services).toBeUndefined();
