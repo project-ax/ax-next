@@ -291,10 +291,12 @@ interface ServiceVolumeMount {
 }
 
 /**
- * TASK-1275 — a read-only cover's size. It holds nothing (the service can't
- * write it), but every service `emptyDir` carries a limit.
+ * TASK-1275 — the size of a cover the admin's grant doesn't reach: a read-only
+ * one (the service can't write it), or one that is writable only so the
+ * runtime can create the mount points of the image folders inside it. Every
+ * service `emptyDir` carries a limit.
  */
-const READ_ONLY_COVER_SIZE_LIMIT = '1Mi';
+const SMALL_COVER_SIZE_LIMIT = '1Mi';
 
 // k8s container + volume names are DNS-1123 LABELS — capped at 63 bytes (and
 // must start/end alphanumeric). The longest suffix we append to a service's
@@ -432,7 +434,9 @@ function isInside(child: string, parent: string): boolean {
  * already granted that folder) or another of the service's mounts sits inside
  * it (the runtime creates that mount point inside the cover, which a
  * read-only cover would refuse: postgres:18's `VOLUME /var/lib/postgresql`
- * holding a declared PGDATA). A write under a read-only cover fails with
+ * holding a declared PGDATA). A writable cover is sized like a declared path
+ * only when it sits inside or holds a declared path; one that holds only other
+ * covers gets 1Mi. A write under a read-only cover fails with
  * EROFS naming the path, which TASK-160's diagnosis turns into "add <path> to
  * writablePaths".
  *
@@ -444,7 +448,7 @@ function isInside(child: string, parent: string): boolean {
 function imageVolumeCovers(
   service: ServiceDescriptorParsed,
   imagePaths: readonly string[],
-): Array<{ path: string; writable: boolean }> {
+): Array<{ path: string; writable: boolean; sized: boolean }> {
   if (!ImageVolumesOutputSchema.safeParse({ paths: imagePaths }).success) {
     throw new Error(
       `dev service '${service.name}' has an image volume list we can't cover; refusing to render it`,
@@ -453,10 +457,14 @@ function imageVolumeCovers(
   const declared = service.writablePaths.map(cleanDeclaredPath);
   const covers = imagePaths.filter((p) => !declared.includes(p));
   const mounts = [...declared, ...covers];
-  return covers.map((path) => ({
-    path,
-    writable: declared.some((d) => isInside(path, d)) || mounts.some((m) => isInside(m, path)),
-  }));
+  return covers.map((path) => {
+    // Sized like a declared path only when the admin's grant reaches it: it
+    // sits inside a declared path, or holds one. A folder that only holds
+    // other image folders needs to be writable for their mount points, not
+    // to hold data, so the image can't earn storage by nesting VOLUMEs.
+    const sized = declared.some((d) => isInside(path, d) || isInside(d, path));
+    return { path, sized, writable: sized || mounts.some((m) => isInside(m, path)) };
+  });
 }
 
 /**
@@ -542,7 +550,7 @@ function renderServiceSidecars(
       );
       volumes.push({
         name: volName,
-        emptyDir: { sizeLimit: cover.writable ? writableSize : READ_ONLY_COVER_SIZE_LIMIT },
+        emptyDir: { sizeLimit: cover.sized ? writableSize : SMALL_COVER_SIZE_LIMIT },
       });
     });
 

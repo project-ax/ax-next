@@ -1309,15 +1309,29 @@ describe('buildPodSpec', () => {
       ]);
     });
 
-    it('a folder holding another image folder is writable, the inner one read-only', () => {
+    it('a folder holding only another image folder is writable but 1Mi, the inner one read-only', () => {
+      // Writable so the runtime can make the inner mount point; not sized like
+      // a declared path, so nesting VOLUMEs earns the image no storage.
       const spec = podWith([svc({ name: 'nested', image: PG })], { [PG]: ['/a', '/a/b'] });
       expect(mountsOf(spec, 'svc-nested')).toStrictEqual([
         { name: 'svc-nested-0', mountPath: '/a' },
         { name: 'svc-nested-1', mountPath: '/a/b', readOnly: true },
       ]);
       expect(volumesOf(spec, 'svc-nested')).toStrictEqual([
-        { name: 'svc-nested-0', emptyDir: { sizeLimit: '2048Mi' } },
+        { name: 'svc-nested-0', emptyDir: { sizeLimit: '1Mi' } },
         { name: 'svc-nested-1', emptyDir: { sizeLimit: '1Mi' } },
+      ]);
+    });
+
+    it('a folder whose name only starts like a declared path is not inside it', () => {
+      const spec = podWith([svc({ name: 'pg', image: PG, writablePaths: ['/database'] })], { [PG]: ['/data'] });
+      expect(mountsOf(spec, 'svc-pg')).toStrictEqual([
+        { name: 'svc-pg-0', mountPath: '/database' },
+        { name: 'svc-pg-1', mountPath: '/data', readOnly: true },
+      ]);
+      expect(volumesOf(spec, 'svc-pg')).toStrictEqual([
+        { name: 'svc-pg-0', emptyDir: { sizeLimit: '2048Mi' } },
+        { name: 'svc-pg-1', emptyDir: { sizeLimit: '1Mi' } },
       ]);
     });
 
