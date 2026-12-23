@@ -2134,6 +2134,80 @@ describe('restart_with_services (dev services on demand)', () => {
     });
   });
 
+  // TASK-1263 — a restart called off after its segment ended (the turn
+  // failed while that segment was ending, so it was held) leaves requests
+  // folded into it that no turn-end will name. The restarting request here is
+  // ROUTED into a warm sandbox: a fresh-spawned one's own chat:end reaches a
+  // co-resident waiter first through resolveWaiterFor's oldest-waiter fallback.
+  describe('TASK-1263: a restart called off after its segment ended tells the requests folded into it', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** s-1 warm (req-0 ran there); req-1 routed in asks for a restart; req-1's turn-error waits for `release`. */
+    async function routedRestartWithSlowError() {
+      const t = await setup({ chatTimeoutMs: 1_000 });
+      const p0 = t.invoke('s-1', 'conv-1', 'req-0');
+      await waitFor(() => t.queued.length === 1, 'turn 0');
+      await t.emitTurnEnd('s-1', 'conv-1', 'req-0', 'assistant');
+      await p0;
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      t.h.bus.subscribe<{ reqId: string }>('chat:turn-error', 'test/slow', async (_c, p) => {
+        if (p.reqId === 'req-1') await gate;
+        return undefined;
+      });
+      const p1 = t.invoke('placeholder', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 2, 'turn 1 routed into s-1');
+      await flush();
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      return { t, p1, release };
+    }
+
+    it("a folded decision continuation gets the turn's failure; a folded id the host did not resume here gets nothing", async () => {
+      const { t, p1, release } = await routedRestartWithSlowError();
+      const setWhenTold: Array<string | null> = [];
+      t.h.bus.subscribe<{ reqId: string }>('chat:turn-error', 'test/set-when-told', async (_c, p) => {
+        if (p.reqId === 'cont-1') setWhenTold.push(t.row('conv-1').serviceSet);
+        return undefined;
+      });
+      await t.resume('conv-1', 'cont-1');
+      await t.resume('conv-2', 'cont-other');
+      await t.resume('conv-1', 'cont-queued'); // queued behind, not folded: the old sandbox stays, so it is answered there
+      await vi.advanceTimersByTimeAsync(1_000); // req-1's limit, with its restart pending
+      await waitFor(() => t.turnErrors.some((e) => e.reqId === 'req-1'), 'req-1 timed out');
+      await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-1', 'cont-other', 'cont-forged']);
+      expect(t.segmentEnds).toHaveLength(2); // held: no caller saw it
+      release();
+      expect(await p1).toMatchObject({ kind: 'terminated', reason: 'chat-run-timeout' });
+      await flush();
+      expect(t.turnErrors.filter((e) => e.reqId !== 'req-1')).toEqual([{ reqId: 'cont-1', reason: 'chat-run-timeout' }]);
+      expect(setWhenTold).toEqual([null]); // the set went off first
+      expect(t.opens).toHaveLength(1);
+      expect(t.row('conv-1').serviceSet).toBeNull();
+    });
+
+    it('a folded request waiting in that sandbox ends with the turn now, not at its own limit, and is told once', async () => {
+      const { t, p1, release } = await routedRestartWithSlowError();
+      await vi.advanceTimersByTimeAsync(500);
+      const p2 = t.invoke('placeholder', 'conv-1', 'req-2'); // its own limit: at 1_500
+      await waitFor(() => t.queued.length === 3, 'message 2 routed into s-1');
+      const out2 = track(p2);
+      await t.resume('conv-1', 'req-2'); // even if its id was resumed too
+      await vi.advanceTimersByTimeAsync(500); // req-1's limit, at 1_000
+      await waitFor(() => t.turnErrors.some((e) => e.reqId === 'req-1'), 'req-1 timed out');
+      await t.endSegment('s-1', 'conv-1', 'req-1', ['req-2']);
+      release();
+      await p1;
+      await flush();
+      expect(out2).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'chat-run-timeout' })]);
+      expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toEqual([{ reqId: 'req-2', reason: 'chat-run-timeout' }]);
+    });
+  });
+
   // TASK-1225 — the old session's terminate is what cuts the old runner off:
   // its token stops authenticating and its inbox serves nothing more. A slow
   // proxy close (up to proxyCloseTimeoutMs) must not hold that up, and no

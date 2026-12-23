@@ -2238,13 +2238,14 @@ export function createOrchestrator(
   // originating agent:invoke reqId: the chokepoints / session:terminate /
   // early-spawn returns hold the original ctx.reqId, and the F2b onChatEnd
   // path passes the original reqId that resolveWaiterFor recovered (ctx.reqId
-  // there is IPC-restamped). The one exception is the services restart's
-  // finally, which also names each folded request with no agent:invoke (a
-  // decision continuation's own reqId, TASK-1257). Those ids are
+  // there is IPC-restamped). The exceptions are two services restart sites,
+  // the swap's finally (TASK-1257) and a restart called off after its
+  // segment ended (TASK-1263), which also name each folded request with no
+  // agent:invoke (a decision continuation's own reqId). Those ids are
   // runner-written (the held segment's `foldedReqIds`), and every subscriber
-  // takes `reqId` as the host's, so it names only a continuation the host
+  // takes `reqId` as the host's, so they name only a continuation the host
   // itself resumed (chat:resume) in the restarting request's conversation,
-  // for its agent (resumedContinuations).
+  // for its agent (resumedContinuations, claimResumedContinuations).
   // Observation-only broadcast; a no-op when no SSE is attached.
   async function fireTurnError(
     ctx: AgentContext,
@@ -3439,6 +3440,13 @@ export function createOrchestrator(
   // same failure. A waiting one ends through its own path; one with no
   // agent:invoke (a decision continuation the host resumed for this
   // conversation) gets the turn-error from the swap's finally (TASK-1257).
+  // A restart called off after its segment ended (the turn failed while that
+  // segment was ending, and step 2 held it) has requests folded into that
+  // segment too, and no turn-end will name them: they end with the turn's
+  // failure. A waiting one ends through its own path, and a continuation the
+  // host resumed gets a turn-error as the restart is called off, once the set
+  // is back off (TASK-1263). Like the swap, it claims those continuations
+  // before any await (claimResumedContinuations).
   //
   // In-memory, like the warm-session map: the host is single-replica.
   // -------------------------------------------------------------------------
@@ -3578,6 +3586,34 @@ export function createOrchestrator(
         resumedContinuations.delete(reqId);
       }
     }
+  }
+  // The decision continuations a services restart tells itself, of the
+  // requests its runner named. The ids are the runner's, so one is kept only
+  // if the host itself resumed it as a continuation of this conversation, for
+  // this agent (above): a made-up id, or another conversation's or agent's,
+  // gets nothing. One an agent:invoke of this host runs for is never kept:
+  // that invoke ends through its own path, which tells its caller. Each one
+  // kept is claimed: taken out of resumedContinuations, so it is this
+  // restart's to tell, and another restart whose runner names it too gets
+  // nothing. The swap claims the requests folded into its held segment
+  // (TASK-1257), and so does a restart called off after that segment ended
+  // (TASK-1263).
+  function claimResumedContinuations(
+    reqIds: Iterable<string>,
+    conversationId: string | undefined,
+    agentId: string,
+  ): string[] {
+    const claimed: string[] = [];
+    for (const reqId of reqIds) {
+      if (invokeConversationByReqId.has(reqId)) continue;
+      const resumed = resumedContinuations.get(reqId);
+      if (resumed === undefined || resumed.conversationId !== conversationId || resumed.agentId !== agentId) {
+        continue;
+      }
+      resumedContinuations.delete(reqId);
+      claimed.push(reqId);
+    }
+    return claimed;
   }
 
   // TASK-1245 — stop a request's turn clock: what comes next (a services
@@ -3911,8 +3947,31 @@ export function createOrchestrator(
         reason: pending.segmentEnded ? 'turn-ended' : 'segment-not-held',
         set: pending.set,
       });
+      // TASK-1263 — the turn failed while its segment was ending, and that
+      // segment was held all the same: no caller saw its turn-ends, and no
+      // turn-end will name the requests the runner folded into it. They end
+      // with the turn's failure, as they would if a continuation failed
+      // (TASK-1257). The continuations among them are claimed here, before
+      // any await, as at the swap.
+      const foldedFailure = pending.segmentEnded && outcome.kind === 'terminated' ? outcome.reason : null;
+      const foldedIds = new Set(pending.foldedReqIds);
+      const claimed = foldedFailure === null ? [] : claimResumedContinuations(foldedIds, conversationId, ctx.agentId);
       if (conversationId !== undefined) {
         await setConversationServiceSet(ctx, conversationId, ctx.userId, null, 'restart-abandoned');
+      }
+      // After the set clear, so a caller who hears can't send a next message
+      // while the row still says the set is on. A folded request waiting in
+      // the old sandbox ends through its own path, which tells its caller. A
+      // continuation the host resumed is told here, under this request's ctx
+      // (its own turn-error's): one naming the old sandbox, which stays up,
+      // could clear a turn still running there for a subscriber keyed by
+      // session.
+      if (foldedFailure !== null) {
+        for (const reqId of [...(reqIdsBySession.get(pending.sessionId) ?? [])]) {
+          if (reqId === ctx.reqId || !foldedIds.has(reqId) || waitersByReqId.get(reqId)?.settled !== false) continue;
+          movableWaits.get(reqId)?.end(foldedFailure);
+        }
+        await Promise.all(claimed.map((reqId) => fireTurnError(ctx, reqId, foldedFailure)));
       }
       return outcome;
     }
@@ -3947,24 +4006,15 @@ export function createOrchestrator(
     // queue landed first, waits on a dead session until its turn timer (see
     // closeSandboxForServiceRestart). The ids are the runner's, so one is
     // kept only if the host itself resumed it as a continuation of this
-    // conversation, for this agent (resumedContinuations): a made-up id, or
-    // another conversation's, gets nothing. Each one kept is claimed: taken
-    // out of resumedContinuations here, so it is this restart's to tell if
-    // the continuation fails, and another restart whose runner names it too
-    // gets nothing. Read here, before the continuation runs: a folded invoke
-    // that ends during it (its own turn limit, say) leaves
-    // invokeConversationByReqId, and must not be told twice. And before the
-    // try: a swap that throws anywhere in it (R19 included) still tells the
-    // ones it claimed.
-    const foldedWithoutInvoke = [...folded].filter((reqId) => {
-      if (invokeConversationByReqId.has(reqId)) return false;
-      const resumed = resumedContinuations.get(reqId);
-      if (resumed === undefined || resumed.conversationId !== conversationId || resumed.agentId !== ctx.agentId) {
-        return false;
-      }
-      resumedContinuations.delete(reqId);
-      return true;
-    });
+    // conversation, for this agent: a made-up id, or another conversation's,
+    // gets nothing. Each one kept is claimed (claimResumedContinuations), so
+    // it is this restart's to tell if the continuation fails, and another
+    // restart whose runner names it too gets nothing. Read here, before the
+    // continuation runs: a folded invoke that ends during it (its own turn
+    // limit, say) leaves invokeConversationByReqId, and must not be told
+    // twice. And before the try: a swap that throws anywhere in it (R19
+    // included) still tells the ones it claimed.
+    const foldedWithoutInvoke = claimResumedContinuations(folded, conversationId, ctx.agentId);
     const foldedWaits: MovableWait[] = [];
     const movedWaits: Array<{ reqId: string; wait: MovableWait }> = [];
     for (const reqId of [...(reqIdsBySession.get(pending.sessionId) ?? [])]) {
