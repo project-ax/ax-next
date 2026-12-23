@@ -11,5 +11,5 @@ export interface ListPageProps extends PageHeaderProps {
  * body that opens at h2. Never renders inside another page.
  */
 export function ListPage(props: ListPageProps) {
-  return <PageFrame name="ListPage" width="wide" {...props} />;
+  return <PageFrame name="ListPage" {...props} />;
 }

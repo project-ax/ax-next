@@ -89,7 +89,7 @@ const AGENT_SECTIONS = [
   { label: 'Advanced', icon: KeyRound },
 ];
 
-// The caller passes `nav` only where there is room (lg and up); the column is wide beside it.
+// The caller passes `nav` only where there is room (lg and up); the page is as wide with it as without.
 export const WithSectionNav: Story = {
   name: 'With section nav',
   render: () => (

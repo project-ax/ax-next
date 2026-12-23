@@ -1,6 +1,6 @@
-import { useContext, useRef, type ReactElement, type ReactNode } from 'react';
+import { useRef, type ReactElement, type ReactNode } from 'react';
+import { COLUMN, useGutter } from '../internal/column.js';
 import { cx } from '../internal/cx.js';
-import { ShellContext } from '../internal/shell.js';
 import { useStickToBottom } from '../internal/stick-to-bottom.js';
 
 export interface ThreadProps {
@@ -26,10 +26,6 @@ export interface ThreadProps {
   children: ReactNode;
 }
 
-// The column a thread and its footer share: as wide as the chat, centred, padded at the sides.
-// The gutter follows the shell, as the page frames' does, so a compact header lines up with the thread.
-const COLUMN = 'ax-box-border ax-mx-auto ax-w-full ax-max-w-wide';
-const GUTTER = { compact: 'ax-px-lg', desktop: 'ax-px-xl' } as const;
 const ROOT = 'ax-relative ax-flex ax-min-h-none ax-flex-1 ax-flex-col';
 // In the Tab order (tabIndex 0): a transcript with nothing focusable still scrolls from the keyboard. Its ring is drawn
 // inside its edge, where the page around it can't clip it.
@@ -59,8 +55,8 @@ export function Thread({ label, id, conversationKey, contentKey, centered = fals
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const onScroll = useStickToBottom({ viewportRef, contentRef, contentKey, conversationKey });
-  const gutter = GUTTER[useContext(ShellContext)?.compact ? 'compact' : 'desktop'];
-  const column = cx(COLUMN, gutter);
+  // The page frames' own column and gutter, so a header lines up with the thread at every width.
+  const gutter = useGutter();
   const hasFooter = present(footer);
 
   // One element tree in both layouts, only the classes change: the observer keeps watching the same column when the
@@ -75,13 +71,17 @@ export function Thread({ label, id, conversationKey, contentKey, centered = fals
         tabIndex={0}
         data-thread=""
         {...(id !== undefined ? { id } : {})}
-        className={cx(REGION, centered ? cx('ax-shrink-0 ax-mt-auto', !hasFooter && 'ax-mb-auto') : 'ax-flex-1')}
+        className={cx(REGION, gutter, centered ? cx('ax-shrink-0 ax-mt-auto', !hasFooter && 'ax-mb-auto') : 'ax-flex-1')}
       >
-        <div ref={contentRef} className={cx(column, CONTENT)}>
+        <div ref={contentRef} className={cx(COLUMN, CONTENT)}>
           {children}
         </div>
       </div>
-      {hasFooter && <div className={cx(column, FOOTER, centered && 'ax-mb-auto')}>{footer}</div>}
+      {hasFooter && (
+        <div className={cx(gutter, FOOTER, centered && 'ax-mb-auto')}>
+          <div className={COLUMN}>{footer}</div>
+        </div>
+      )}
     </div>
   );
 }

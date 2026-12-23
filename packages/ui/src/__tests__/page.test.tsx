@@ -47,13 +47,13 @@ describe('SettingsPage nav', () => {
     expect(box.value).toBe('unsaved');
   });
 
-  it('is wide with nav and content without it', () => {
+  it('is the same width with and without nav', () => {
     const { container, rerender } = render(<SettingsPage title="A" nav={menu()}>x</SettingsPage>);
     expect(container.querySelector('.ax-max-w-wide')?.contains(container.querySelector('h1'))).toBe(true);
     expect(container.querySelector('.ax-max-w-content')).toBeNull();
     rerender(<SettingsPage title="A">x</SettingsPage>);
-    expect(container.querySelector('.ax-max-w-content')?.contains(container.querySelector('h1'))).toBe(true);
-    expect(container.querySelector('.ax-max-w-wide')).toBeNull();
+    expect(container.querySelector('.ax-max-w-wide')?.contains(container.querySelector('h1'))).toBe(true);
+    expect(container.querySelector('.ax-max-w-content')).toBeNull();
   });
 });
 
@@ -200,11 +200,11 @@ describe('ListPage and SettingsPage', () => {
     expect(body.className.split(' ')).toEqual(expect.arrayContaining(['ax-flex', 'ax-flex-col', 'ax-gap-section']));
   });
 
-  it('uses the width token for each page type', () => {
+  it('uses the one page width for each page type', () => {
     const { container: list } = render(<ListPage title="Skills">x</ListPage>);
     expect(list.querySelector('.ax-max-w-wide')?.contains(list.querySelector('h1'))).toBe(true);
     const { container: settings } = render(<SettingsPage title="Storage">x</SettingsPage>);
-    expect(settings.querySelector('.ax-max-w-content')?.contains(settings.querySelector('h1'))).toBe(true);
+    expect(settings.querySelector('.ax-max-w-wide')?.contains(settings.querySelector('h1'))).toBe(true);
   });
 });
 
@@ -266,7 +266,11 @@ describe('DetailPage and WorkspacePage', () => {
     expect(container.querySelector('header')!.className).not.toContain('ax-sticky');
     expect(screen.getByRole('heading', { name: 'Queue' }).tagName).toBe('H2');
     for (const t of ['top', 'queue', 'composer']) {
-      expect(screen.getByText(t).closest('.ax-max-w-wide')).not.toBeNull();
+      const column = screen.getByText(t).closest('.ax-max-w-wide');
+      expect(column).not.toBeNull();
+      // The side padding is around the column, not in it: padded inside, the content would be narrower than other pages'.
+      expect(column!.className).not.toMatch(/ax-px-/);
+      expect(column!.parentElement!.classList.contains('ax-px-xl')).toBe(true);
     }
   });
 

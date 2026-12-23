@@ -520,12 +520,11 @@ describe('Thread: the region', () => {
         {thread([ASKED])}
       </AppShell>,
     );
-    const col = scroller().firstElementChild as HTMLElement;
-    expect(col.className).toMatch(/ax-px-lg/);
-    expect(col.className).not.toMatch(/ax-px-xl/);
+    expect(scroller().className).toMatch(/ax-px-lg/);
+    expect(scroller().className).not.toMatch(/ax-px-xl/);
     compact.unmount();
     render(thread([ASKED]));
-    expect((scroller().firstElementChild as HTMLElement).className).toMatch(/ax-px-xl/);
+    expect(scroller().className).toMatch(/ax-px-xl/);
   });
 
   it('has no id unless given one', () => {
@@ -565,8 +564,11 @@ describe('Thread: the region', () => {
     const region = scroller();
     expect(region.classList.contains('ax-overflow-y-auto')).toBe(true);
     const column = region.firstElementChild!;
-    for (const c of ['ax-mx-auto', 'ax-w-full', 'ax-max-w-wide', 'ax-px-xl', 'ax-flex', 'ax-flex-col', 'ax-gap-xl'])
+    for (const c of ['ax-mx-auto', 'ax-w-full', 'ax-max-w-wide', 'ax-flex', 'ax-flex-col', 'ax-gap-xl'])
       expect(column.classList.contains(c), c).toBe(true);
+    // The side padding is around the column, not in it: padded inside, a chat would be narrower than other pages.
+    expect(region.classList.contains('ax-px-xl')).toBe(true);
+    expect(column.className).not.toMatch(/ax-px-/);
     expect(column.textContent).toBe(ASKED);
   });
 });
@@ -580,13 +582,17 @@ describe('Thread: the footer', () => {
     expect(region.contains(send)).toBe(false);
     expect(region.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // The same column as the transcript, so a message and the box under it line up.
-    const footer = send.parentElement!;
+    const column = send.parentElement!;
+    for (const c of ['ax-mx-auto', 'ax-w-full', 'ax-max-w-wide']) expect(column.classList.contains(c), c).toBe(true);
+    expect(column.className).not.toMatch(/ax-px-/);
+    const footer = column.parentElement!;
     expect(footer.parentElement).toBe(region.parentElement);
-    for (const c of ['ax-mx-auto', 'ax-w-full', 'ax-max-w-wide', 'ax-px-xl', 'ax-shrink-0', 'ax-pb-lg'])
-      expect(footer.classList.contains(c), c).toBe(true);
+    for (const c of ['ax-px-xl', 'ax-shrink-0', 'ax-pb-lg']) expect(footer.classList.contains(c), c).toBe(true);
     // A block, not a gapped flex column: a caller's empty slot in it (a consent region with nothing waiting) must take no room.
-    expect(footer.classList.contains('ax-gap-xl')).toBe(false);
-    expect(footer.classList.contains('ax-flex')).toBe(false);
+    for (const box of [footer, column]) {
+      expect(box.classList.contains('ax-gap-xl')).toBe(false);
+      expect(box.classList.contains('ax-flex')).toBe(false);
+    }
   });
 
   it('draws nothing after the region without one', () => {
