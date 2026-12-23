@@ -3997,7 +3997,11 @@ export function createOrchestrator(
       // turn-end will name the requests the runner folded into it. They end
       // with the turn's failure, as they would if a continuation failed
       // (TASK-1257). The continuations among them are claimed here, before
-      // any await, as at the swap.
+      // the set clear's await, as the swap claims before its continuation
+      // runs: a folded request whose own invoke ends during that await (its
+      // turn limit, say) leaves invokeConversationByReqId, so a claim after
+      // it would take that request too if its id was also resumed, and tell
+      // it a second time.
       const foldedFailure = pending.segmentEnded && outcome.kind === 'terminated' ? outcome.reason : null;
       const foldedIds = new Set(pending.foldedReqIds);
       const claimed = foldedFailure === null ? [] : claimResumedContinuations(foldedIds, conversationId, ctx.agentId);
