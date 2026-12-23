@@ -2316,7 +2316,7 @@ describe('restart_with_services (dev services on demand)', () => {
       expect(t.turnErrors.filter((e) => e.reqId === 'cont-1')).toEqual([]);
     });
 
-    it('a terminate that fails tells it nothing: not cut off, the old runner may still answer it', async () => {
+    it('a terminate that fails still tells it: the old sandbox is killed all the same, so its runner is cut off', async () => {
       const t = await setup({ terminateFailsFor: 's-1' });
       const p1 = t.invoke('s-1', 'conv-1', 'req-1');
       await waitFor(() => t.queued.length === 1, 'turn 1');
@@ -2326,10 +2326,11 @@ describe('restart_with_services (dev services on demand)', () => {
       await waitFor(() => t.notes().length === 1, 'the note');
       await flush();
       expect(t.logs.some((l) => l.includes('service_restart_terminate_failed'))).toBe(true);
-      expect(t.turnErrors).toEqual([]);
+      expect(t.handles.get('s-1')!.state.kills).toBe(1);
+      expect(t.turnErrors).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
       await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
       expect(await p1).toEqual({ kind: 'complete', messages: [] });
-      expect(t.turnErrors).toEqual([]);
+      expect(t.turnErrors).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
     });
 
     it('a close that throws once the terminate has landed still tells it: the old runner is cut off', async () => {

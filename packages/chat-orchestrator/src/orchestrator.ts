@@ -3933,17 +3933,19 @@ export function createOrchestrator(
   // revocation. Neither rejects, but for a log line that throws: a failed
   // terminate is logged, and the close, the kill and the swap go on.
   //
-  // TASK-1263 — `cutOff.revoked` is set as the terminate succeeds, and only
-  // then: from that moment the old runner is cut off, and only then does the
-  // swap tell the decision continuations queued there that it can't carry.
-  // The swap reads it in a finally, so a close that throws after the
-  // terminate (a failure line whose log sink throws) still tells them. One
-  // that throws while the terminate is still in flight leaves it unset, and
-  // them untold (accepted: the TASK-1263 decisions shard).
+  // TASK-1263 — `cutOff.cut` is set once the old runner is cut off: as the
+  // terminate succeeds, or as the kill is sent (a terminate that failed is
+  // followed by the kill all the same, and every sandbox a restart closes is
+  // warm on this host, so it has an entry). Only then does the swap tell the
+  // decision continuations queued there that it can't carry. The swap reads
+  // it in a finally, so a close that throws after the terminate (a failure
+  // line whose log sink throws) still tells them. One that throws while the
+  // terminate is still in flight, before the kill, leaves it unset, and them
+  // untold (accepted: the TASK-1263 decisions shard).
   async function closeSandboxForServiceRestart(
     ctx: AgentContext,
     oldSessionId: string,
-    cutOff: { revoked: boolean },
+    cutOff: { cut: boolean },
   ): Promise<void> {
     clearReapTimers(oldSessionId);
     const entry = warmSessions.get(oldSessionId);
@@ -3958,7 +3960,7 @@ export function createOrchestrator(
     const revoke = async (): Promise<void> => {
       try {
         await bus.call('session:terminate', oldCtx, { sessionId: oldSessionId });
-        cutOff.revoked = true;
+        cutOff.cut = true;
         spawnModeBySession.delete(oldSessionId);
       } catch (err) {
         ctx.logger.warn('service_restart_terminate_failed', { sessionId: oldSessionId, ...errorLogFields(err) });
@@ -3970,7 +3972,10 @@ export function createOrchestrator(
     ]);
     // A sandbox this host opened is killed too, so nothing of it lingers
     // until its runner notices its token is gone.
-    if (entry !== undefined) void entry.handle.kill().catch(() => undefined);
+    if (entry !== undefined) {
+      cutOff.cut = true;
+      void entry.handle.kill().catch(() => undefined);
+    }
   }
 
   // Steps 3–4, from the agent:invoke wrapper, once the request's path has
@@ -4202,7 +4207,7 @@ export function createOrchestrator(
         });
       }
       // TASK-1263 — set by the close as the old session's terminate succeeds.
-      const oldRunner = { revoked: false };
+      const oldRunner = { cut: false };
       try {
         await closeSandboxForServiceRestart(ctx, pending.sessionId, oldRunner);
         // TASK-1258 — R19 failed (not a conflict: a database error, say). Its
@@ -4249,25 +4254,28 @@ export function createOrchestrator(
         // - Not after the take: `chat:resume` fires after the delivery reads
         //   the row, so each one recorded before the take read it before R19
         //   and was queued to the old sandbox, never to the new one.
-        // - Only once the old runner is cut off (its terminate succeeded):
-        //   until then it can still answer it, and that turn-end removes its
-        //   entry (forgetEndedContinuations). A terminate that failed leaves
-        //   them to the old runner, and so does a swap that throws before the
-        //   terminate.
+        // - Only once the old runner is cut off (its terminate succeeded, or
+        //   its kill was sent): until then it can still answer it, and that
+        //   turn-end removes its entry (forgetEndedContinuations). A swap that
+        //   throws before the close leaves them to the old runner.
         // In a finally, so a close or a retry that throws after the terminate
         // (a log line that throws) still tells them. After the retry: a failed
         // R19 leaves the row unbound from the terminate until the retry binds
         // it (TASK-1258), and the telling, which waits on its subscribers,
         // must not hold that open. Awaited: this request's turn clock is
         // stopped over the swap (TASK-1245), and each subscriber is bounded at
-        // 30 s. The fires cannot reject (TASK-1264).
-        if (oldRunner.revoked) {
+        // 30 s. The fires cannot reject (TASK-1264); each is caught all the
+        // same, as in the swap's own finally, so a rejection could never
+        // replace the error this finally runs under.
+        if (oldRunner.cut) {
           const lost = claimResumedContinuations(
             resumedBetween(resumeSeqAtInvokeStart.get(ctx.reqId) ?? resumedBeforeSwap, resumedBeforeSwap),
             conversationId,
             ctx.agentId,
           );
-          await Promise.all(lost.map((reqId) => fireTurnError(restartCtx, reqId, 'sandbox-terminated')));
+          await Promise.all(
+            lost.map((reqId) => fireTurnError(restartCtx, reqId, 'sandbox-terminated').catch(() => undefined)),
+          );
         }
       }
       restarted = await runAgentInvokeTurn(restartCtx, input, {
