@@ -3426,13 +3426,13 @@ export function createOrchestrator(
   // released and the conversation's set cleared. A restart whose new sandbox
   // fails to open ends the turn with that failure (TASK-160's diagnosis on
   // chat:turn-error) and clears the set too, so the next turn isn't stuck.
-  // So does any other failure before the new sandbox is open (the swap
-  // throws, or the spawn ends first): the restart is undone, and the set goes
-  // back off, as it was before. Once the sandbox is open the restart has
-  // happened: a failure after that (its runner fails, the turn runs out of
-  // time, its note can't be queued) keeps the set, as for any sandbox
-  // carrying it, and the conversation's next sandbox starts the services
-  // again (TASK-1265).
+  // So does any other failure before the new sandbox is open and has its
+  // note (the rebind or the old sandbox's close throws, the spawn ends early,
+  // the note can't be queued): the restart is undone, and the set goes back
+  // off, as it was before. Once the note is queued the restart has happened:
+  // a failure after that (its runner fails, the turn runs out of time) keeps
+  // the set, as for any sandbox carrying it, and the conversation's next
+  // sandbox starts the services again (TASK-1265).
   // If the continuation fails (its sandbox fails to open, its runner fails,
   // or it throws), the requests folded into the held segment end with the
   // same failure. A waiting one ends through its own path; one with no
@@ -4033,9 +4033,10 @@ export function createOrchestrator(
     // (TASK-1245), only the finally ends the detached waits, so no exit may
     // skip it.
     let restarted: AgentOutcome | undefined;
-    // TASK-1265 — set when the new sandbox opens. Before that, a failure undoes
-    // the restart (the finally turns the set back off); after it, the set stays.
-    let sandboxOpened = false;
+    // TASK-1265 — set once the new sandbox opened and its note was queued:
+    // the restart has happened. Before that, a failure undoes it (the finally
+    // turns the set back off); after it, the set stays.
+    let noteQueued = false;
     try {
       // R19 — rebind FIRST: closing the old sandbox makes @ax/conversations
       // clear a row still bound to it, which would end the caller's stream.
@@ -4103,10 +4104,8 @@ export function createOrchestrator(
       }
       restarted = await runAgentInvokeTurn(restartCtx, input, {
         serviceSet: pending.set,
-        afterOpen: () => {
-          sandboxOpened = true;
-        },
         afterNoteQueued: async (sessionId) => {
+          noteQueued = true;
           try {
             await moveWaits(sessionId);
           } finally {
@@ -4156,20 +4155,25 @@ export function createOrchestrator(
             foldedWithoutInvoke.map((reqId) => fireTurnError(restartCtx, reqId, failed).catch(() => undefined)),
           );
         }
-        // TASK-1265 — only a restart whose new sandbox never opened is undone:
-        // the set goes back off, as it was before it. Once the sandbox is open
-        // the restart has happened, and a failure after that (its runner, the
-        // turn limit, its note's queue, a throw) keeps the set, as for any
-        // sandbox carrying it, so the next sandbox starts the services again.
-        // A sandbox that failed to open with the set already cleared it (R32).
-        if (failed !== null && !sandboxOpened && conversationId !== undefined) {
+        // TASK-1265 — only a restart that never reached its new sandbox is
+        // undone: the set goes back off, as it was before it. That is a failure
+        // before the sandbox opened and got its note: the rebind or the old
+        // sandbox's close throws, the open fails (R32 cleared the set already
+        // when the sandbox carried it), or the note's queue fails. That last
+        // one kills the opened sandbox, and a message waiting on the opening
+        // (C1) is released next: with the set cleared it retires that sandbox
+        // instead of joining it while it dies (k8s `pod` kill() returns before
+        // `exited`). Once the note is queued the restart has happened, and a
+        // failure after that (its runner, the turn limit, a throw while moving
+        // requests) keeps the set, as for any sandbox carrying it.
+        if (failed !== null && !noteQueued && conversationId !== undefined) {
           await setConversationServiceSet(ctx, conversationId, ctx.userId, null, 'restart-failed');
         }
       } finally {
         // Last, so a turn waiting on the open reads the row as this left it
-        // (the set cleared if the new sandbox never opened). In a finally
-        // (TASK-1262): nothing above throws today, but a throw that skipped
-        // this would leave the conversation opening forever.
+        // (the set cleared if the restart never reached its sandbox). In a
+        // finally (TASK-1262): nothing above throws today, but a throw that
+        // skipped this would leave the conversation opening forever.
         openingDone();
       }
     }
@@ -4269,12 +4273,7 @@ export function createOrchestrator(
   async function runAgentInvokeTurn(
     ctx: AgentContext,
     input: AgentInvokeInput,
-    restart?: {
-      serviceSet: string;
-      /** TASK-1265: the new sandbox is open; called once, before its note is queued. */
-      afterOpen?: () => void;
-      afterNoteQueued?: (sessionId: string) => Promise<void>;
-    },
+    restart?: { serviceSet: string; afterNoteQueued?: (sessionId: string) => Promise<void> },
   ): Promise<AgentOutcome> {
     // 1. chat:start — subscribers can veto.
     //    Bounded (TASK-514): a subscriber past the bound is skipped and named,
@@ -6532,10 +6531,6 @@ export function createOrchestrator(
       await fireChatEvent('chat:end', ctx, { outcome });
       return outcome;
     }
-    // TASK-1265 — a restart's new sandbox is open, so from here on a failure
-    // keeps the conversation's set (see continueAfterServiceRestart's finally).
-    // After the catch, so every failed open (R32's too) counts as never opened.
-    restart?.afterOpen?.();
 
     // No upfront approval card fires here. A model-authored skill declares no
     // capabilities (TASK-100), and an agent-proposed connector goes to the

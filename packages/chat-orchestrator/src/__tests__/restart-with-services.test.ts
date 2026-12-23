@@ -2685,20 +2685,48 @@ describe('TASK-1265: a failed restart turns the set off only if its new sandbox 
     expect(await p2).toEqual({ kind: 'complete', messages: [] });
   });
 
-  it('TASK-1265: a restart whose note could not be queued keeps the set: its sandbox had opened', async () => {
+  it("TASK-1265: a restart whose note could not be queued is undone; a message waiting on the opening gets a fresh sandbox, not the killed one", async () => {
+    // The note's queue fails, so the new sandbox is killed before the agent
+    // hears of its services. On the k8s `pod` backend kill() returns at once
+    // and `exited` comes after a grace period: the killed sandbox still looks
+    // alive and warm when the waiting message is released.
+    let release!: () => void;
+    const until = new Promise<void>((r) => { release = r; });
+    const ref: { t?: Awaited<ReturnType<typeof setup>>; exitNow?: () => Promise<void> } = {};
     const t = await setup({
+      openGate: { on: 2, until },
       onQueueWork: (q) => {
-        if (q.entry.type === 'host-note') throw new Error('inbox write failed');
+        if (q.entry.type !== 'host-note') return;
+        const hk = ref.t!.handles.get(q.sessionId)!;
+        ref.exitNow = hk.handle.kill;
+        hk.handle.kill = async () => { hk.state.kills += 1; };
+        throw new Error('inbox write failed');
       },
     });
+    ref.t = t;
     const p1 = t.invoke('s-1', 'conv-1', 'req-1');
     await waitFor(() => t.queued.length === 1, 'the first message');
     expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
     await t.endSegment('s-1', 'conv-1', 'req-1');
+    await waitFor(() => t.opens.length === 2, 'the restart opening');
+    const killed = t.opens[1]!.sessionId;
+    t.row('conv-1').activeReqId = 'req-2'; // channel-web's POST bind
+    const p2 = t.invoke('placeholder', 'conv-1', 'req-2');
+    for (let i = 0; i < 20; i++) await flush();
+    expect(t.opens).toHaveLength(2); // req-2 waits on the opening (C1)
+    release();
     expect(await p1).toMatchObject({ kind: 'terminated', reason: 'queue-work-failed' });
-    expect(t.opens[1]!.services?.map((s) => s.name)).toEqual(['mongo']); // the services' sandbox did open
-    expect(t.setServiceSetCalls.map((c) => c.serviceSet)).toEqual(['e2e']);
-    expect(t.row('conv-1').serviceSet).toBe('e2e');
+    expect(t.opens[1]!.services?.map((s) => s.name)).toEqual(['mongo']);
+    expect(t.setServiceSetCalls.map((c) => c.serviceSet)).toEqual(['e2e', null]);
+    expect(t.row('conv-1').serviceSet).toBeNull();
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    const q2 = t.queued.find((q) => q.entry.reqId === 'req-2')!;
+    expect(q2.sessionId).not.toBe(killed);
+    expect(t.opens).toHaveLength(3);
+    await ref.exitNow!(); // the pod finally goes
+    await t.emitTurnEnd(q2.sessionId, 'conv-1', 'req-2', 'assistant');
+    expect(await p2).toEqual({ kind: 'complete', messages: [] });
+    expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toEqual([]);
   });
 });
 
