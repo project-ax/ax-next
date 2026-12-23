@@ -3100,6 +3100,21 @@ describe('restart_with_services: a failed services open is told to the agent (TA
       await endTurn(t, member.open.sessionId, 'req-2', member.p);
     });
 
+    it("a second-failed-read notice an outsider didn't hear survives the outsider's stop of the set it turned off", async () => {
+      const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, listEffectiveThrowsOn: [1, 2] });
+      const first = await spawnTurn(t, 'req-1', 'external'); // read #1 fails: kept, not heard
+      await endTurn(t, first.open.sessionId, 'req-1', first.p);
+      await exitSandbox(t, first.open.sessionId);
+      const second = await spawnTurn(t, 'req-2', 'external'); // read #2 fails: turned off, not heard
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      expect((await t.tool(STOP_SERVICES, second.open.sessionId, 'conv-1', {}, 'external')).ok).toBe(true);
+      await endTurn(t, second.open.sessionId, 'req-2', second.p);
+      await exitSandbox(t, second.open.sessionId);
+      const member = await spawnTurn(t, 'req-3'); // the read works
+      expect(member.open.augment).toContain(line('e2e', 'connectors-read-failed-again'));
+      await endTurn(t, member.open.sessionId, 'req-3', member.p);
+    });
+
     it("(guard) a notice goes only with a write that lands: a restart whose claim write fails leaves it for the next member", async () => {
       const t = await setup({ setServiceSetThrowsOn: 2 });
       const pA = t.invoke('s-a', 'conv-1', 'req-1'); // the member's sandbox, no set: offers e2e
@@ -3113,6 +3128,8 @@ describe('restart_with_services: a failed services open is told to the agent (TA
       expect(t.opens[1]!.augment).not.toContain('"old-set"');
       // The member asks for e2e; the claim's write (#2) fails, so nothing changed.
       expect((await t.tool(RESTART_WITH_SERVICES, 's-a', 'conv-1', { set: 'e2e' })).ok).toBe(false);
+      // The claim did reach its write (and it failed): the drop's null, then e2e.
+      expect(t.setServiceSetCalls.map((c) => c.serviceSet)).toEqual([null, 'e2e']);
       expect(t.row('conv-1').serviceSet).toBeNull();
       await t.emitTurnEnd('s-a', 'conv-1', 'req-1', 'assistant');
       await pA;
