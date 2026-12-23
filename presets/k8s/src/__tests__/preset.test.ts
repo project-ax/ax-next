@@ -1221,6 +1221,9 @@ describe('@ax/preset-k8s wiring', () => {
       'credentials:authorize-global:account',
       // TASK-711 — its agent-scope twin.
       'credentials:authorize-agent:account',
+      // TASK-1275 — the folders a dev-service image marks as volumes, read
+      // from its registry (host-internal; @ax/sandbox-k8s asks at open).
+      'sandbox:image-volumes',
     ]);
     // TASK-808 — "Set default" is retired: the old hook is gone and only the two
     // transitional conversion hooks read what is left of the flag.
