@@ -2208,6 +2208,99 @@ describe('restart_with_services (dev services on demand)', () => {
     });
   });
 
+  // TASK-1263 — a decision continuation @ax/decisions queued on the old
+  // sandbox that the runner didn't fold has no wait to move (R30): its entry
+  // goes with the old inbox. Once that sandbox is cut off, its caller is told.
+  describe('TASK-1263: a decision continuation queued on the old sandbox and not folded is told it ended', () => {
+    it('told sandbox-terminated once the old sandbox is cut off, not before; one the old runner finished first is not', async () => {
+      let releaseTerminate!: () => void;
+      const t = await setup({ terminateGate: new Promise<void>((r) => { releaseTerminate = r; }) });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      // @ax/decisions resumes each, then queues its entry on s-1. The runner folds neither.
+      await t.resume('conv-1', 'cont-1');
+      await t.resume('conv-1', 'cont-done');
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.proxyCloses.includes('s-1'), 'the old sandbox closing');
+      for (let i = 0; i < 20; i++) await flush();
+      expect(t.turnErrors).toEqual([]); // until the terminate, the old runner can still answer them
+      await t.emitTurnEnd('s-1', 'conv-1', 'cont-done', 'assistant'); // and it answers one
+      releaseTerminate();
+      await waitFor(() => t.notes().length === 1, 'the note');
+      await flush();
+      expect(t.turnErrors).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
+      await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+      expect(await p1).toEqual({ kind: 'complete', messages: [] });
+      expect(t.turnErrors).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
+    });
+
+    it('only one resumed while this request ran and before its swap, streamed, for this conversation and agent, and not folded', async () => {
+      let releaseTerminate!: () => void;
+      const t = await setup({ terminateGate: new Promise<void>((r) => { releaseTerminate = r; }) });
+      await t.resume('conv-1', 'cont-early'); // before this request: its own turn ran before this one
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
+      await t.resume('conv-1', 'cont-dark', AGENT.id, { streamed: false });
+      await t.resume('conv-2', 'cont-conv2');
+      await t.resume('conv-1', 'cont-agent2', 'agent-2');
+      await t.resume('conv-1', 'cont-folded');
+      await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-folded']);
+      await waitFor(() => t.proxyCloses.includes('s-1'), 'the old sandbox closing');
+      await t.resume('conv-1', 'cont-late'); // after the swap began: it may have read the new session
+      releaseTerminate();
+      await waitFor(() => t.notes().length === 1, 'the note');
+      await flush();
+      expect(t.turnErrors).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
+      await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+      expect(await p1).toEqual({ kind: 'complete', messages: [] });
+      expect(t.turnEnds).toEqual([{ reqId: 'req-1', sessionId: t.opens[1]!.sessionId, foldedReqIds: ['cont-folded'] }]);
+      expect(t.turnErrors).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
+    });
+
+    it('a restart whose new sandbox fails to open: the queued one is told at the close, the folded one by the finally, each once', async () => {
+      const t = await setup({ openSessionThrowsOn: 2 });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
+      await t.resume('conv-1', 'cont-folded');
+      await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-folded']);
+      expect(await p1).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
+      await flush();
+      expect(t.turnErrors).toEqual([
+        { reqId: 'cont-1', reason: 'sandbox-terminated' },
+        { reqId: 'req-1', reason: 'dev-service-failed', detail: expect.stringContaining('mongo') },
+        { reqId: 'cont-folded', reason: 'dev-service-failed' },
+      ]);
+    });
+
+    it('(guard) a swap that throws before closing the old sandbox tells the queued one nothing: the old runner still has it', async () => {
+      let acted = false;
+      const t = await setup({
+        throwOnLog: 'conversation_bind_failed_restart',
+        onBind: (i, r) => {
+          if (acted || i.reqId !== 'req-1' || i.sessionId === 's-1') return;
+          acted = true;
+          Object.assign(r, { activeSessionId: i.sessionId, activeReqId: i.reqId });
+          throw new Error('connection reset');
+        },
+      });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
+      const thrown = p1.then(() => null, (err: unknown) => err);
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      expect(await thrown).toBeInstanceOf(Error);
+      await flush();
+      expect(t.terminated).toEqual([]);
+      expect(t.turnErrors.filter((e) => e.reqId === 'cont-1')).toEqual([]);
+    });
+  });
+
   // TASK-1225 — the old session's terminate is what cuts the old runner off:
   // its token stops authenticating and its inbox serves nothing more. A slow
   // proxy close (up to proxyCloseTimeoutMs) must not hold that up, and no
