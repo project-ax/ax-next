@@ -424,10 +424,9 @@ function ServicesSection({
           <Notice tone="info" title="We added what these services need">
             <Stack gap="sm">
               <Text role="meta">
-                Services run here on a read-only disk, as a user the image doesn’t
-                know, so every folder a service writes to has to be listed. We
-                know what these images need, so we added it. Each folder starts
-                empty and goes away with the sandbox.
+                Services run on a read-only disk here, so every folder a service
+                writes to has to be listed. We know what these images need, so we
+                added it. Each folder starts empty and goes away with the sandbox.
               </Text>
               {added.map((a) => (
                 <Stack key={a.service} gap="xs">

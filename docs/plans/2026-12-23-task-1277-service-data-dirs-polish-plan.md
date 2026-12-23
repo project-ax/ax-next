@@ -104,7 +104,7 @@ All of them come from the TASK-159 docs card (`docs/plans/2026-06-04-task159-loc
 | C6 | note, health check cap (16 is `HEALTHCHECK_CMD_MAX`) | `We couldn't add "-U postgres" to its health check, which pg_isready needs here: a health check can have at most 16 parts. Shorten it, then paste the file again.` |
 | C7 | note, item 6 (the path is the table's `pgdata.value`) | `Postgres can't set up its data folder: this file puts a volume inside /var/lib/postgresql/data/pgdata, where Postgres needs to create its data folder for itself. Take that volume out, then paste the file again.` |
 | C8 | form, title of the info notice | `We added what these services need` |
-| C9 | form, intro of the info notice | `Services run here on a read-only disk, as a user the image doesn’t know, so every folder a service writes to has to be listed. We know what these images need, so we added it. Each folder starts empty and goes away with the sandbox.` |
+| C9 | form, intro of the info notice | Unchanged from main: `Services run on a read-only disk here, so every folder a service writes to has to be listed. We know what these images need, so we added it. Each folder starts empty and goes away with the sandbox.` (Review nit: a new "as a user the image doesn’t know" clause made the nameless user the reason for listing folders; C3 already explains the user.) |
 | C10 | form, title of the new warning notice | `A few services may not start` |
 | C11 | starter chip, Kafka (native) description | `Event broker, native build: it uses less memory than the JVM apache/kafka image.` |
 
