@@ -263,13 +263,19 @@ export interface DialogShellProps {
   pending: boolean;
   failure: DialogFailure | null;
   parts: DialogParts;
-  /** Where focus starts: an element (ConfirmAction's Cancel), or the body's first control ('body'; Radix's default without one). */
+  /** Where focus starts: an element (ConfirmAction's Cancel), or the body's first control that isn't a link ('body'; its first link when that is all there is; Radix's default without either). */
   initialFocus: RefObject<HTMLElement | null> | 'body';
   onClosed?: (() => void) | undefined;
   /** Submit mode: one form around the body, the failure and the footer, so Enter in a field submits through the footer. */
   onSubmit?: (() => void) | undefined;
   children?: ReactNode;
   footer: ReactNode;
+}
+
+/** Where a dialog's focus starts. A link in the words above a field is something to read past, not where the work starts. */
+function firstControl(body: HTMLElement | null): HTMLElement | null {
+  const all = [...(body?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
+  return all.find((el) => el.tagName !== 'A') ?? all[0] ?? null;
 }
 
 /**
@@ -301,7 +307,7 @@ export function DialogShell({
     // Still the pre-open element: FocusScope fires this before moving focus into the dialog.
     parts.opener.current = parts.trigger.current ?? captureOpener();
     const target =
-      initialFocus === 'body' ? (parts.body.current?.querySelector<HTMLElement>(FOCUSABLE) ?? null) : initialFocus.current;
+      initialFocus === 'body' ? firstControl(parts.body.current) : initialFocus.current;
     if (target) {
       e.preventDefault();
       target.focus();

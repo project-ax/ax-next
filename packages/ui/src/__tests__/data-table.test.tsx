@@ -134,6 +134,35 @@ describe('DataTable', () => {
     }
   });
 
+  it('as blocks: roles are written out, and the first, growing and hidden-header columns have no label', () => {
+    const { container } = table({
+      columns: [
+        { key: 'name', header: 'Name', cell: (r) => r.name },
+        { key: 'note', header: 'Note', cell: (r) => r.note, grow: true },
+        { key: 'by', header: 'By', cell: () => 'Sam' },
+        { key: 'actions', header: 'Actions', cell: () => 'Edit', hideHeader: true },
+      ],
+    });
+    // jsdom applies no CSS, so it would find these roles anyway: check they are written, for when display isn't a table's.
+    expect(container.querySelector('table')!.getAttribute('role')).toBe('table');
+    expect([...container.querySelectorAll('tr')].every((r) => r.getAttribute('role') === 'row')).toBe(true);
+    const cells = [...container.querySelectorAll('tbody tr:first-child td')];
+    expect(cells.every((c) => c.getAttribute('role') === 'cell')).toBe(true);
+    expect(cells.map((c) => c.getAttribute('data-label'))).toEqual([null, null, 'By', null]);
+  });
+
+  it('a cell keeps to one line unless its column grows or wraps', () => {
+    table({
+      columns: [
+        { key: 'name', header: 'Name', cell: (r) => r.name },
+        { key: 'by', header: 'By', cell: () => 'Someone', wrap: true },
+        { key: 'note', header: 'Note', cell: (r) => r.note, grow: true },
+      ],
+    });
+    const cells = within(screen.getAllByRole('row')[1]!).getAllByRole('cell');
+    expect(cells.map((c) => c.className.includes('ax-whitespace-nowrap'))).toEqual([true, false, false]);
+  });
+
   it('the caption and column headers are bdi-isolated and wrap', () => {
     table({ caption: 'K'.repeat(200) });
     const cap = document.querySelector('caption')!;

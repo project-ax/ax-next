@@ -1,6 +1,6 @@
 # One version of each thing: shared fixes and merged Slack dialogs
 
-Step 3 of 3, after one page width (#1352) and app screens in Storybook. Status: proposed.
+Step 3 of 3, after one page width (#1352) and app screens in Storybook. Status: approved by Vinay, 2026-12-23.
 
 ## Why
 
@@ -33,7 +33,7 @@ Duplicate Slack UI:
 
 ## Approaches
 
-1. **Fix the shared parts, then merge the Slack dialogs (recommended).** Every page using a part gets the fix. More screenshots change at once, and Storybook shows exactly which.
+1. **Fix the shared parts, then merge the Slack dialogs. Picked.** Every page using a part gets the fix. More screenshots change at once, and Storybook shows exactly which.
 2. **Merge the Slack dialogs only.** Smaller and safer, but the layout faults stay, or get patched page by page, which is how they drifted.
 3. **Also replace the 40 `CustomSection` uses.** Most hold something only one screen has, or a handle tests rely on. The real duplicate, the two avatar menus, already shares a composite and has a card (TASK-1339). Not worth holding this up.
 
@@ -44,9 +44,9 @@ Two PRs, in this order.
 **PR 1, shared parts (`(ds)`)**
 
 - `DataTable`: columns other than the growing one keep their words on one line, unless a column opts into wrapping.
-- `DataTable` on a phone: each row becomes a small block. The growing column is its heading, the others are labelled lines, and actions come last. It stays a table for screen readers.
+- `DataTable` with less than 560px of its own room (every phone, and a tablet beside a sidebar): each row becomes a small block. The first column is its heading, the growing one its text, the others labelled lines, in the same order. It stays a table for screen readers.
 - `ListRow`: `below` lines up with the title. Callers that pad it themselves stop doing so.
-- `FormDialog`: focus starts on the first field, or on the first control when there is no field.
+- `FormDialog`: focus skips links and starts on the first other control, or on the link when there is nothing else. It doesn't hunt for a field further down: a consent dialog would then open scrolled past the words to read.
 - The two page fixes: connector directory and Storage. The directory's known-problem entry goes.
 
 **PR 2, Slack dialogs**
@@ -62,7 +62,7 @@ Two PRs, in this order.
 
 `CustomSection` cleanup, agent switcher label (TASK-1360), wording changes elsewhere, and the smaller faults (duplicate "Files" title, raw agent ids, back link capital letter). Those become board cards.
 
-## For Vinay to decide
+## Decided by Vinay (2026-12-23)
 
-- **"Disconnect" or "Remove from Slack"** for one agent's bot? Admin says the first, agent settings the second. Proposed: "Remove from Slack", because it says what happens.
-- **Phone tables as blocks**, rather than tables that scroll sideways? Proposed: blocks.
+- One agent's bot: the words are "Remove from Slack" everywhere, because they say what happens.
+- On a phone, a table row becomes a small block; tables don't scroll sideways there.

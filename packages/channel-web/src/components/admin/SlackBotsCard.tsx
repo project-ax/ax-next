@@ -130,6 +130,7 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
     {
       key: 'approver',
       header: 'Set up by',
+      wrap: true, // A person's name can be any length.
       cell: (bot) => (bot.approver !== null ? bot.approver : <StatusBadge tone="warning" dot>A former member</StatusBadge>),
     },
     { key: 'added', header: 'Added', cell: (bot) => <Timestamp value={bot.addedAt} /> },

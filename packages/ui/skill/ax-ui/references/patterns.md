@@ -1036,7 +1036,7 @@ Source: `src/components/Nav.tsx`. Stories: under `NavSection`.
 
 _No doc comment._
 
-Source: `src/components/DataTable.tsx`. Stories (`Components/DataTable`): Ready, HiddenCaption, Loading, Refreshing, ErrorState, Empty, LongText, ShortTokensBesideLongWord, WideHiddenCaption, CodeNameBesideLongText.
+Source: `src/components/DataTable.tsx`. Stories (`Components/DataTable`): Ready, HiddenCaption, Loading, Refreshing, ErrorState, Empty, LongText, ShortTokensBesideLongWord, WideHiddenCaption, CodeNameBesideLongText, ShortCellsBesideGrow.
 
 | Prop | Required | Type | Description |
 |---|---|---|---|

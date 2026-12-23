@@ -105,8 +105,8 @@ interface Bot {
   status: string;
 }
 
-// Phone width: a table too wide for the screen, with a hidden caption and a hidden Actions header (Admin › Slack's
-// team bots). The table scrolls sideways inside its container; the screen-reader-only parts must not push the page.
+// Phone width: five columns with a hidden caption and a hidden Actions header (Admin › Slack's team bots). Each row is a
+// block with labelled lines, and nothing scrolls sideways.
 export const WideHiddenCaption: Story = {
   tags: ['phone'],
   render: () => (
@@ -187,6 +187,30 @@ export const CodeNameBesideLongText: Story = {
       loadingLabel="Loading default routines…"
       error={null}
       empty={{ title: 'No default routines yet.' }}
+    />
+  ),
+};
+
+// Beside a column that grows, short cells keep to one line (Settings › Storage, Agent settings › Memory); a column that
+// wraps breaks a long name instead of pushing the table wide.
+export const ShortCellsBesideGrow: Story = {
+  render: () => (
+    <DataTable<Order>
+      caption="Files"
+      columns={[
+        { key: 'note', header: 'File', grow: true, cell: (o) => o.note },
+        { key: 'date', header: 'Added', cell: (o) => o.date },
+        { key: 'qty', header: 'Added by', wrap: true, cell: (o) => o.qty },
+      ]}
+      rows={[
+        { id: '1', date: '3 December 2026', qty: 'Sam Rivera', note: 'A short note' },
+        { id: '2', date: '14 December 2026', qty: 'Alexandria Montgomery-Featherstonehaugh of the regional events team', note: 'W'.repeat(120) },
+      ]}
+      rowKey={(o) => o.id}
+      loading={false}
+      loadingLabel="Loading files…"
+      error={null}
+      empty={{ title: 'No files' }}
     />
   ),
 };

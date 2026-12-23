@@ -103,6 +103,8 @@ const TITLE_TEXT: Record<ListDensity, string> = {
   compact: 'ax-text-body',
 };
 
+const UNDER: Record<ListDensity, string> = { comfortable: 'filled:ax-pb-md', compact: 'filled:ax-pb-sm' };
+
 const CONTENT: Record<ListDensity, string> = {
   comfortable: 'ax-px-sm ax-pb-md',
   compact: 'ax-px-sm ax-pb-sm',
@@ -227,11 +229,14 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
   );
 
   const LI = 'ax-m-none ax-p-none ax-border-0';
+  // Lined up with the row's words. A row may pass one that draws nothing (a closed dialog, a live region with nothing to
+  // say), so the space under it comes only with something to see.
+  const under = below ? <div className={cx('ax-px-sm', UNDER[density])}>{below}</div> : null;
   if (!expandable) {
     return (
       <li className={LI}>
         {row}
-        {below}
+        {under}
       </li>
     );
   }
@@ -239,7 +244,7 @@ export function ListRow({ title, meta, description, leading, trailing, below, ti
     <Collapsible.Root asChild open={open} onOpenChange={setOpen}>
       <li className={LI}>
         {row}
-        {below}
+        {under}
         <Collapsible.Content className={cx('ax-text-body ax-text-fg', CONTENT[density])}>{expandable.content}</Collapsible.Content>
       </li>
     </Collapsible.Root>

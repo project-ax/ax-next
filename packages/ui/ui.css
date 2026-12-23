@@ -137,6 +137,9 @@
 .ax-inline-flex {
     display: inline-flex
 }
+.ax-table {
+    display: table
+}
 .ax-grid {
     display: grid
 }
@@ -989,8 +992,23 @@
 .ax-duration-fast {
     transition-duration: var(--ax-motion-fast)
 }
+.ax-table-room {
+    container-type: inline-size;
+    container-name: ax-table
+}
 .ax-break-anywhere {
     overflow-wrap: anywhere
+}
+@container ax-table (max-width: 559.98px) {
+    .ax-cell-label::before {
+        content: attr(data-label);
+        content: attr(data-label) / "";
+        unicode-bidi: isolate;
+        flex-shrink: 0;
+        font-size: var(--ax-text-meta-size);
+        line-height: var(--ax-text-meta-line);
+        color: hsl(var(--ax-fg-muted))
+    }
 }
 .ax-search-no-cancel::-webkit-search-cancel-button {
     -webkit-appearance: none;
@@ -1312,6 +1330,72 @@
 .progress-fill\:ax-bg-accent::-moz-progress-bar {
     --tw-bg-opacity: 1;
     background-color: hsl(var(--ax-accent) / var(--tw-bg-opacity, 1))
+}
+@container ax-table (max-width: 559.98px) {
+    .stacked\:ax-sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border-width: 0
+    }
+    .stacked\:ax-block {
+        display: block
+    }
+    .stacked\:ax-flex {
+        display: flex
+    }
+    .stacked\:ax-items-baseline {
+        align-items: baseline
+    }
+    .stacked\:ax-gap-sm {
+        gap: var(--ax-space-sm)
+    }
+    .stacked\:ax-border-0 {
+        border-width: 0px
+    }
+    .stacked\:ax-border-b {
+        border-bottom-width: 1px
+    }
+    .stacked\:ax-py-sm {
+        padding-top: var(--ax-space-sm);
+        padding-bottom: var(--ax-space-sm)
+    }
+    .stacked\:ax-py-xs {
+        padding-top: var(--ax-space-xs);
+        padding-bottom: var(--ax-space-xs)
+    }
+}
+@container ax-table (min-width: 560px) {
+    .tabular\:ax-w-full {
+        width: 100%
+    }
+    .tabular\:ax-whitespace-nowrap {
+        white-space: nowrap
+    }
+    .tabular\:ax-border-0 {
+        border-width: 0px
+    }
+    .tabular\:ax-border-b {
+        border-bottom-width: 1px
+    }
+    .tabular\:ax-py-sm {
+        padding-top: var(--ax-space-sm);
+        padding-bottom: var(--ax-space-sm)
+    }
+    .tabular\:ax-text-right {
+        text-align: right
+    }
+}
+.filled\:ax-pb-md:has(> :not(:empty, .ax-sr-only)) {
+    padding-bottom: var(--ax-space-md)
+}
+.filled\:ax-pb-sm:has(> :not(:empty, .ax-sr-only)) {
+    padding-bottom: var(--ax-space-sm)
 }
 .focus-control\:ax-outline:has(> :is(input, textarea):focus-visible) {
     outline-style: solid

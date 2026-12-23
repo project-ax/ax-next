@@ -147,6 +147,25 @@ describe('FormDialog', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Reachable' }));
   });
 
+  it('initial focus passes a link in the words above a field', () => {
+    render(
+      <FormDialog title={TITLE} size="sm" closeLabel="Done" open onOpenChange={() => {}}>
+        <a href="https://example.com/">Where to find it</a>
+        <input aria-label="Token" />
+      </FormDialog>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Token' }));
+  });
+
+  it('initial focus is a link when the body has nothing else', () => {
+    render(
+      <FormDialog title={TITLE} size="sm" closeLabel="Done" open onOpenChange={() => {}}>
+        <a href="https://example.com/">Read more</a>
+      </FormDialog>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Read more' }));
+  });
+
   it('Enter in a single-line field submits once', async () => {
     const onSubmit = vi.fn<Submit>(() => {});
     render(<Harness onSubmit={onSubmit} />);

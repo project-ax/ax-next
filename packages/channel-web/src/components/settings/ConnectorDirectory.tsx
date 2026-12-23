@@ -38,7 +38,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, Search } from 'lucide-react';
-import { AsyncState, Button as AxButton, EmptyState, formatTimestamp, List, Notice, Section, Stack, Text, TextField, Timestamp } from '@project-ax/ui';
+import { AsyncState, Button as AxButton, EmptyState, formatTimestamp, Inline, List, Notice, Section, Stack, Text, TextField, Timestamp } from '@project-ax/ui';
 import {
   DIRECTORY_QUERY_MAX,
   connectorServerAddresses,
@@ -372,16 +372,18 @@ export function ConnectorDirectory({
                 We couldn’t load more just now.
               </Notice>
             ) : (
-              <AxButton intent="secondary" size="sm" busy={more === 'loading'} onClick={showMore}>
-                Show more
-              </AxButton>
+              <Inline>
+                <AxButton intent="secondary" size="sm" busy={more === 'loading'} onClick={showMore}>
+                  Show more
+                </AxButton>
+              </Inline>
             ))}
         </>
       );
     }
     const resultsArea: ReactNode =
       q !== '' || shown !== null ? (
-        <Stack gap="md" align="start">
+        <Stack gap="md">
           <Text role="meta" live="polite">{statusText}</Text>
           {content}
         </Stack>

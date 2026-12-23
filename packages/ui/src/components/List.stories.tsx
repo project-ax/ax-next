@@ -162,7 +162,7 @@ export const WithBelowNotice: Story = {
         trailing={<IconButton label="Decline Quill Bot" icon={Trash2} />}
         below={<Notice tone="danger" action={{ label: 'Try again', onClick: () => {} }}>We couldn’t decline that just now.</Notice>}
       />
-      <ListRow title="Rook Bot for Rook" meta="Asked by Bob" />
+      <ListRow title="Rook Bot for Rook" meta="Asked by Bob" below={<Text role="meta">Bob is away until Monday.</Text>} />
     </List>
   ),
 };

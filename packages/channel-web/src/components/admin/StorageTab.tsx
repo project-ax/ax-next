@@ -277,6 +277,7 @@ function EveryoneCard({ admin }: { admin: AdminStorage | null }) {
   return (
     <Section
       title="Everyone's storage"
+      titleHidden // The row this opens under already says it.
       description={admin !== null && admin.owners.length > 0 ? ownersSummary(admin) : undefined}
     >
       <Card>
