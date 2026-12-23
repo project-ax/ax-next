@@ -265,12 +265,18 @@ export const RunnerEnvSchema = z
   .object({ AX_INBOX_IDLE_MS: RUNNER_TIMING_MS.optional(), AX_TURN_LIMIT_MS: RUNNER_TIMING_MS.optional() })
   .strict();
 
+/**
+ * A digest-pinned image reference: anything ending in `@sha256:<64 hex>` (I8).
+ * The service descriptor's `image` and the `sandbox:image-volumes` input share it.
+ */
+export const PINNED_IMAGE_RE = /.+@sha256:[0-9a-f]{64}$/;
+
 export const ServiceDescriptorSchema = z
   .object({
     name: z.string().regex(ID_RE, 'invalid service name shape'),
     image: z
       .string()
-      .regex(/.+@sha256:[0-9a-f]{64}$/, 'image must be digest-pinned (…@sha256:<64 hex>)'),
+      .regex(PINNED_IMAGE_RE, 'image must be digest-pinned (…@sha256:<64 hex>)'),
     ports: z.array(SERVICE_PORT).max(16),
     env: z
       .record(z.string().max(256), z.string().max(2048))

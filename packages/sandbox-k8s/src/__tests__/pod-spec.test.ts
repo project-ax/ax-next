@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { isReservedCredentialEnvName } from '@ax/sandbox-protocol';
+import { isReservedCredentialEnvName, type ServiceDescriptorParsed } from '@ax/sandbox-protocol';
 import { resolveConfig } from '../config.js';
 import { buildPodSpec } from '../pod-spec.js';
 
@@ -15,6 +15,11 @@ const baseResolved = () =>
   resolveConfig({
     hostIpcUrl: 'http://ax-next-host.ax-next.svc.cluster.local:80',
   });
+
+// TASK-1275 — buildPodSpec refuses a service whose image has no volume-folder
+// list. For tests about something else: every image marks no folders.
+const noImageVolumes = (services: ReadonlyArray<{ image: string }>) =>
+  new Map(services.map((s) => [s.image, [] as string[]]));
 
 describe('buildPodSpec', () => {
   it('emits the locked-down securityContext defaults', () => {
@@ -892,7 +897,11 @@ describe('buildPodSpec', () => {
       terminationMessagePolicy?: string;
     };
     const podOf = (services: Svc[]) =>
-      buildPodSpec('pod-svc', { ...baseInput, services }, baseResolved()).spec as {
+      buildPodSpec(
+        'pod-svc',
+        { ...baseInput, services, serviceImageVolumes: noImageVolumes(services) },
+        baseResolved(),
+      ).spec as {
         securityContext?: { fsGroup?: number };
         containers: Array<{ name: string; securityContext: Record<string, unknown> }>;
         initContainers: InitC[];
@@ -1096,15 +1105,13 @@ describe('buildPodSpec', () => {
     });
 
     it('publishedPorts become AX_SERVICE_FORWARDS on the runner', () => {
+      const services = [
+        svc({ name: 'mongo', publishedPorts: [{ published: 47017, target: 27017 }] }),
+        svc({ name: 'kafka', publishedPorts: [{ published: 9294, target: 9094 }] }),
+      ];
       const spec = buildPodSpec(
         'pod-fwd',
-        {
-          ...baseInput,
-          services: [
-            svc({ name: 'mongo', publishedPorts: [{ published: 47017, target: 27017 }] }),
-            svc({ name: 'kafka', publishedPorts: [{ published: 9294, target: 9094 }] }),
-          ],
-        },
+        { ...baseInput, services, serviceImageVolumes: noImageVolumes(services) },
         baseResolved(),
       ).spec as { containers: Array<{ env: Array<{ name: string; value: string }> }> };
       const e = spec.containers[0]!.env.filter((x) => x.name === 'AX_SERVICE_FORWARDS');
@@ -1116,7 +1123,8 @@ describe('buildPodSpec', () => {
     });
 
     it('throws host-side on a map the runner would reject (>64, or a target equal to a published port)', () => {
-      const build = (services: Svc[]) => () => buildPodSpec('pod-bad', { ...baseInput, services }, baseResolved());
+      const build = (services: Svc[]) => () =>
+        buildPodSpec('pod-bad', { ...baseInput, services, serviceImageVolumes: noImageVolumes(services) }, baseResolved());
       const many = Array.from({ length: 5 }, (_, i) =>
         svc({ name: `s${i}`, publishedPorts: Array.from({ length: 13 }, (_, j) => ({ published: 10000 + i * 13 + j, target: 5432 })) }));
       expect(build(many)).toThrow(/not forwardable/);
@@ -1148,7 +1156,8 @@ describe('buildPodSpec', () => {
         serviceCpuRequest: '250m',
         serviceMemoryRequest: '768Mi',
       });
-      const spec = buildPodSpec('pod-res', { ...baseInput, services: [svc({ name: 'kafka' })] }, cfg)
+      const services = [svc({ name: 'kafka' })];
+      const spec = buildPodSpec('pod-res', { ...baseInput, services, serviceImageVolumes: noImageVolumes(services) }, cfg)
         .spec as { initContainers: Array<{ name: string; resources?: Record<string, unknown> }> };
       const sidecar = spec.initContainers.find((c) => c.name === 'svc-kafka')!;
       expect(sidecar.resources).toEqual({
@@ -1164,9 +1173,10 @@ describe('buildPodSpec', () => {
       // the API server rejects with an opaque 422 → session roll-back. The
       // rendered names must stay <= 63 and remain collision-free.
       const longName = 'a' + 'b'.repeat(63); // 64 chars — the ID_RE ceiling
+      const services = [svc({ name: longName, writablePaths: ['/data'] })];
       const spec = buildPodSpec(
         'pod-longname',
-        { ...baseInput, services: [svc({ name: longName, writablePaths: ['/data'] })] },
+        { ...baseInput, services, serviceImageVolumes: noImageVolumes(services) },
         baseResolved(),
       ).spec as {
         initContainers: Array<{ name: string; volumeMounts?: Array<{ name: string }> }>;
@@ -1193,6 +1203,231 @@ describe('buildPodSpec', () => {
       expect(spec.securityContext?.fsGroup).toBeUndefined();
       expect(spec.initContainers.map((c) => c.name)).toEqual(['sdk-scaffold']);
       expect(spec.volumes.find((v) => v.name.startsWith('svc-'))).toBeUndefined();
+    });
+  });
+
+  // TASK-1275 — the folders a service image marks as volumes (a Dockerfile
+  // `VOLUME`). containerd gives each one a writable mount of its own: no size
+  // limit, and the kubelet doesn't count it. It skips one only when a mount
+  // already sits at the exact cleaned path, so the pod mounts an emptyDir
+  // there: read-only (1Mi), or writable and sized like the declared paths when
+  // it sits inside a declared path or another of the service's mounts sits
+  // inside it.
+  describe('image volume folders (TASK-1275)', () => {
+    const PG = 'docker.io/library/postgres@sha256:' + '1'.repeat(64);
+    const MONGO = 'docker.io/library/mongo@sha256:' + '2'.repeat(64);
+    const KAFKA = 'docker.io/apache/kafka-native@sha256:' + '3'.repeat(64);
+    const svc = (
+      over: Partial<ServiceDescriptorParsed> & Pick<ServiceDescriptorParsed, 'name' | 'image'>,
+    ): ServiceDescriptorParsed => ({ ports: [5432], env: {}, writablePaths: [], ...over });
+    type Mount = { name: string; mountPath: string; readOnly?: boolean };
+    type Spec = {
+      initContainers: Array<{ name: string; restartPolicy?: string; volumeMounts?: Mount[] }>;
+      volumes: Array<{ name: string; emptyDir?: { sizeLimit?: string } }>;
+    };
+    const podWith = (services: ServiceDescriptorParsed[], volumes: Record<string, string[]>) =>
+      buildPodSpec(
+        'pod-image-volumes',
+        { ...baseInput, services, serviceImageVolumes: new Map(Object.entries(volumes)) },
+        baseResolved(),
+      ).spec as unknown as Spec;
+    const mountsOf = (spec: Spec, container: string) =>
+      spec.initContainers.find((c) => c.name === container)!.volumeMounts;
+    const volumesOf = (spec: Spec, base: string) =>
+      spec.volumes.filter((v) => v.name.startsWith(`${base}-`));
+
+    it('a folder the admin declared is not mounted twice', () => {
+      // Review Focus 2: spelled with a trailing slash, the declared path still
+      // cleans to the image's folder. One mount, spelled as declared.
+      const spec = podWith(
+        [svc({ name: 'postgres', image: PG, writablePaths: ['/var/lib/postgresql/data/'] })],
+        { [PG]: ['/var/lib/postgresql/data'] },
+      );
+      expect(mountsOf(spec, 'svc-postgres')).toStrictEqual([
+        { name: 'svc-postgres-0', mountPath: '/var/lib/postgresql/data/' },
+      ]);
+      expect(volumesOf(spec, 'svc-postgres')).toStrictEqual([
+        { name: 'svc-postgres-0', emptyDir: { sizeLimit: '2048Mi' } },
+      ]);
+    });
+
+    it('an undeclared folder gets a read-only 1Mi cover', () => {
+      const spec = podWith(
+        [svc({ name: 'mongo', image: MONGO, ports: [27017], writablePaths: ['/data/db'] })],
+        { [MONGO]: ['/data/configdb', '/data/db'] },
+      );
+      expect(mountsOf(spec, 'svc-mongo')).toStrictEqual([
+        { name: 'svc-mongo-0', mountPath: '/data/db' },
+        { name: 'svc-mongo-1', mountPath: '/data/configdb', readOnly: true },
+      ]);
+      expect(volumesOf(spec, 'svc-mongo')).toStrictEqual([
+        { name: 'svc-mongo-0', emptyDir: { sizeLimit: '2048Mi' } },
+        { name: 'svc-mongo-1', emptyDir: { sizeLimit: '1Mi' } },
+      ]);
+    });
+
+    it('a folder inside a declared path gets a writable cover sized like the service', () => {
+      // The admin already granted the enclosing folder (postgres:17 through the
+      // compose fit's `pgdata:/var/lib/postgresql`).
+      const spec = podWith(
+        [svc({ name: 'postgres', image: PG, writablePaths: ['/var/lib/postgresql'], storageMiB: 512 })],
+        { [PG]: ['/var/lib/postgresql/data'] },
+      );
+      expect(mountsOf(spec, 'svc-postgres')).toStrictEqual([
+        { name: 'svc-postgres-0', mountPath: '/var/lib/postgresql' },
+        { name: 'svc-postgres-1', mountPath: '/var/lib/postgresql/data' },
+      ]);
+      expect(volumesOf(spec, 'svc-postgres')).toStrictEqual([
+        { name: 'svc-postgres-0', emptyDir: { sizeLimit: '512Mi' } },
+        { name: 'svc-postgres-1', emptyDir: { sizeLimit: '512Mi' } },
+      ]);
+    });
+
+    it('a folder holding a declared path is writable', () => {
+      // Review Focus 1: postgres:18 marks `/var/lib/postgresql` and TASK-1241
+      // declares PGDATA below it. The runtime creates the `pgdata` mount point
+      // inside the cover, which a read-only cover would refuse.
+      const spec = podWith(
+        [
+          svc({
+            name: 'postgres',
+            image: PG,
+            writablePaths: ['/var/run/postgresql', '/var/lib/postgresql/data/pgdata'],
+          }),
+        ],
+        { [PG]: ['/var/lib/postgresql'] },
+      );
+      expect(mountsOf(spec, 'svc-postgres')).toStrictEqual([
+        { name: 'svc-postgres-0', mountPath: '/var/run/postgresql' },
+        { name: 'svc-postgres-1', mountPath: '/var/lib/postgresql/data/pgdata' },
+        { name: 'svc-postgres-2', mountPath: '/var/lib/postgresql' },
+      ]);
+      expect(volumesOf(spec, 'svc-postgres')).toStrictEqual([
+        { name: 'svc-postgres-0', emptyDir: { sizeLimit: '2048Mi' } },
+        { name: 'svc-postgres-1', emptyDir: { sizeLimit: '2048Mi' } },
+        { name: 'svc-postgres-2', emptyDir: { sizeLimit: '2048Mi' } },
+      ]);
+    });
+
+    it('a folder holding only another image folder is writable but 1Mi, the inner one read-only', () => {
+      // Writable so the runtime can make the inner mount point; not sized like
+      // a declared path, so nesting VOLUMEs earns the image no storage.
+      const spec = podWith([svc({ name: 'nested', image: PG })], { [PG]: ['/a', '/a/b'] });
+      expect(mountsOf(spec, 'svc-nested')).toStrictEqual([
+        { name: 'svc-nested-0', mountPath: '/a' },
+        { name: 'svc-nested-1', mountPath: '/a/b', readOnly: true },
+      ]);
+      expect(volumesOf(spec, 'svc-nested')).toStrictEqual([
+        { name: 'svc-nested-0', emptyDir: { sizeLimit: '1Mi' } },
+        { name: 'svc-nested-1', emptyDir: { sizeLimit: '1Mi' } },
+      ]);
+    });
+
+    it('a folder whose name only starts like a declared path is not inside it', () => {
+      const spec = podWith([svc({ name: 'pg', image: PG, writablePaths: ['/database'] })], { [PG]: ['/data'] });
+      expect(mountsOf(spec, 'svc-pg')).toStrictEqual([
+        { name: 'svc-pg-0', mountPath: '/database' },
+        { name: 'svc-pg-1', mountPath: '/data', readOnly: true },
+      ]);
+      expect(volumesOf(spec, 'svc-pg')).toStrictEqual([
+        { name: 'svc-pg-0', emptyDir: { sizeLimit: '2048Mi' } },
+        { name: 'svc-pg-1', emptyDir: { sizeLimit: '1Mi' } },
+      ]);
+    });
+
+    it('job services are covered too', () => {
+      const spec = podWith(
+        [svc({ name: 'seed', image: MONGO, job: true, writablePaths: ['/tmp'] })],
+        { [MONGO]: ['/data/db'] },
+      );
+      const seed = spec.initContainers.find((c) => c.name === 'svc-seed')!;
+      expect(seed.restartPolicy).toBeUndefined();
+      expect(seed.volumeMounts).toStrictEqual([
+        { name: 'svc-seed-0', mountPath: '/tmp' },
+        { name: 'svc-seed-1', mountPath: '/data/db', readOnly: true },
+      ]);
+      expect(volumesOf(spec, 'svc-seed')).toStrictEqual([
+        { name: 'svc-seed-0', emptyDir: { sizeLimit: '2048Mi' } },
+        { name: 'svc-seed-1', emptyDir: { sizeLimit: '1Mi' } },
+      ]);
+    });
+
+    it('kafka-native: secrets and shared config read-only, data declared', () => {
+      const spec = podWith(
+        [svc({ name: 'kafka', image: KAFKA, ports: [9092], writablePaths: ['/var/lib/kafka/data', '/tmp'] })],
+        { [KAFKA]: ['/etc/kafka/secrets', '/mnt/shared/config', '/var/lib/kafka/data'] },
+      );
+      expect(mountsOf(spec, 'svc-kafka')).toStrictEqual([
+        { name: 'svc-kafka-0', mountPath: '/var/lib/kafka/data' },
+        { name: 'svc-kafka-1', mountPath: '/tmp' },
+        { name: 'svc-kafka-2', mountPath: '/etc/kafka/secrets', readOnly: true },
+        { name: 'svc-kafka-3', mountPath: '/mnt/shared/config', readOnly: true },
+      ]);
+      expect(volumesOf(spec, 'svc-kafka')).toStrictEqual([
+        { name: 'svc-kafka-0', emptyDir: { sizeLimit: '2048Mi' } },
+        { name: 'svc-kafka-1', emptyDir: { sizeLimit: '2048Mi' } },
+        { name: 'svc-kafka-2', emptyDir: { sizeLimit: '1Mi' } },
+        { name: 'svc-kafka-3', emptyDir: { sizeLimit: '1Mi' } },
+      ]);
+    });
+
+    it('names stay within 63 bytes and unique', () => {
+      // The 64-character name ID_RE allows, 16 declared paths and 16 image
+      // folders: indices run to 31, inside the `-<i>` reserve.
+      const longName = 'a' + 'b'.repeat(63);
+      const declared = Array.from({ length: 16 }, (_, i) => `/w/${i}`);
+      const image = Array.from({ length: 16 }, (_, i) => `/v/${i}`);
+      const spec = podWith([svc({ name: longName, image: PG, writablePaths: declared })], { [PG]: image });
+      const sidecar = spec.initContainers.find((c) => c.name !== 'sdk-scaffold')!;
+      const mounts = sidecar.volumeMounts!;
+      expect(mounts).toHaveLength(32);
+      expect(new Set(mounts.map((m) => m.name)).size).toBe(32);
+      expect(mounts.filter((m) => m.readOnly === true).map((m) => m.mountPath)).toEqual(image);
+      const names = spec.volumes.map((v) => v.name);
+      expect(new Set(names).size).toBe(names.length);
+      for (const m of mounts) {
+        expect(m.name.length).toBeLessThanOrEqual(63);
+        expect(names).toContain(m.name);
+      }
+    });
+
+    it('two services on the same image both get covers', () => {
+      // Review Focus 5: one list per image, a cover in every sidecar that runs it.
+      const spec = podWith(
+        [svc({ name: 'pg-a', image: PG }), svc({ name: 'pg-b', image: PG, ports: [5433] })],
+        { [PG]: ['/var/lib/postgresql/data'] },
+      );
+      for (const name of ['svc-pg-a', 'svc-pg-b']) {
+        expect(mountsOf(spec, name)).toStrictEqual([
+          { name: `${name}-0`, mountPath: '/var/lib/postgresql/data', readOnly: true },
+        ]);
+        expect(volumesOf(spec, name)).toStrictEqual([{ name: `${name}-0`, emptyDir: { sizeLimit: '1Mi' } }]);
+      }
+    });
+
+    it('refuses to render a service whose image has no volume list', () => {
+      // Fail closed, structurally: a caller that forgets the list (no map at
+      // all, or none for this image) gets a throw, never a sidecar whose image
+      // volume folders stay writable.
+      const services = [svc({ name: 'mongo', image: MONGO, ports: [27017] })];
+      const refusal = "dev service 'mongo' has no image volume list; refusing to render it uncovered";
+      expect(() => buildPodSpec('pod-no-list', { ...baseInput, services }, baseResolved())).toThrow(refusal);
+      expect(() => podWith(services, { [PG]: [] })).toThrow(refusal);
+    });
+
+    it.each([
+      ['a folder that is not cleaned', ['/data/']],
+      ['a kernel folder', ['/proc/x']],
+      ['a relative folder', ['data']],
+      ['the same folder twice', ['/data', '/data']],
+      ['more than 16 folders', Array.from({ length: 17 }, (_, i) => `/v/${i}`)],
+    ])('refuses to render a list with %s rather than cover it wrongly', (_label, paths) => {
+      // A cover only stops containerd's own mount at the exact cleaned path, so
+      // a list a provider didn't clean would leave the folder writable. The
+      // service name is the admin's; the folder never reaches the message.
+      expect(() => podWith([svc({ name: 'postgres', image: PG })], { [PG]: paths })).toThrow(
+        "dev service 'postgres' has an image volume list we can't cover; refusing to render it",
+      );
     });
   });
 
@@ -1888,6 +2123,7 @@ describe('TASK-894 reserved credential env names', () => {
         publishedPorts: [{ published: 47017, target: 27017 }],
       },
     ],
+    serviceImageVolumes: noImageVolumes([{ image: PINNED }]),
     mounts: [
       {
         kind: 'nfs' as const,

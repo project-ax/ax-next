@@ -38,6 +38,7 @@ import {
 } from './admin-routes.js';
 import { authorizeAgentAccountRead, authorizeGlobalAccountRead } from './credential-authz.js';
 import { listEffectiveConnectors, logSkippedRow } from './effective-connectors.js';
+import { registerImageVolumesService } from './image-volumes.js';
 import { requireUserId } from './input-guards.js';
 import {
   assertOwnClientSecretRefs,
@@ -221,6 +222,13 @@ export function createConnectorsPlugin(config: ConnectorsConfig = {}): Plugin {
         // on the agent (asks the undeclared `agents:resolve`, see above).
         // See credential-authz.ts.
         'credentials:authorize-agent:account',
+        // TASK-1275 — the folders a dev-service image marks as volumes, read
+        // from its registry by digest (image-volumes.ts). Host-internal, never
+        // an IPC action: @ax/sandbox-k8s asks when a sandbox opens and covers
+        // each folder. Under the sandbox namespace for the same reason as the
+        // credentials seams above: the question is the sandbox's, and this
+        // plugin owns the one registry client (image-pin.ts).
+        'sandbox:image-volumes',
       ],
       // database:get-instance is hard — we run our own migration on init.
       calls,
@@ -460,6 +468,10 @@ export function createConnectorsPlugin(config: ConnectorsConfig = {}): Plugin {
         async (ctx, input) => authorizeAgentAccountRead(localStore, bus, ctx, input),
         { returns: AuthorizeAgentOutputSchema },
       );
+
+      // TASK-1275 — whatever `mountAdminRoutes` says: sessions with dev
+      // services need it even where no admin route is mounted.
+      registerImageVolumesService(bus);
 
       // TASK-98 — the connector registry's HTTP bridge. Mounted only when the
       // host configures it (the k8s preset) and an http-server is present. The

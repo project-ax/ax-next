@@ -308,6 +308,8 @@ walk (§10) finds the rest, which the admin adds as writable paths.
 
 *Update 2026-11-29 (TASK-1241):* the importer also adds the folders four well-known images write and sets Postgres's `PGDATA` to a subfolder. A writable path's root is owned by root, so an image that chmods its data folder can't use the root itself.
 
+*Update 2026-12-22 (TASK-1275):* on containerd, a folder an image marks as a volume was quietly writable and unsized. The host now reads each service image's volume folders from its registry when a sandbox opens, and the pod covers each undeclared one: read-only, or writable and sized when it sits inside or holds a declared path. A session whose image can't be read doesn't start.
+
 **Size.** One `e2e` stack is about 3 GiB (three Mongo processes, a JVM Kafka,
 Redis, a JVM emulator). The gcloud image is several GB, so the first start on a
 cold node is slow. **Mongo version:** the file uses 4.4 only because 4.2 has no
