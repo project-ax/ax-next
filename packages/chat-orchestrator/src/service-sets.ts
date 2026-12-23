@@ -235,6 +235,32 @@ export interface ServiceSetFailure {
   reqId?: string;
 }
 
+/**
+ * TASK-1267 — whether a notice's cause is a drop reason: one that describes
+ * the conversation's set as it stood (turned off, or kept for a turn). Any
+ * later write of the set changes that, so the orchestrator retires such a
+ * notice on every write that lands. A failed open or fold (absent, or
+ * `'fold-failed'`) describes a past failure, which stays true.
+ */
+export function isServiceSetDropReason(cause: ServiceSetFailure['cause']): cause is ServiceSetDropReason {
+  switch (cause) {
+    case 'set-unavailable':
+    case 'at-cap':
+    case 'connectors-read-failed':
+    case 'connectors-read-failed-again':
+      return true;
+    case 'fold-failed':
+    case undefined:
+      return false;
+    default: {
+      // A new cause must be sorted here: a compile error, not a silent "no".
+      const unsorted: never = cause;
+      void unsorted;
+      return false;
+    }
+  }
+}
+
 /** The curated reasons a backend's diagnosis may carry (@ax/sandbox-protocol). */
 const KNOWN_FAILURE_REASONS: ReadonlySet<string> = new Set(Object.values(SERVICE_DIAGNOSIS_REASONS));
 

@@ -93,6 +93,7 @@ import {
   selectServiceSet,
   serviceSetFailureFrom,
   serviceSetFailurePromptLine,
+  isServiceSetDropReason,
   serviceSetRestartNote,
   serviceSetsPromptLine,
   type ServiceSet,
@@ -3450,8 +3451,9 @@ export function createOrchestrator(
   // couldn't be read once). A spawn's own drop or keep is told to that same
   // sandbox; a failure, to the conversation's next one. Delivered with the
   // spawn's system prompt (runAgentInvokeTurn); the entry goes once a sandbox
-  // that was told it, or that folds that same set, opens. Capped
-  // (recordServiceSetFailure).
+  // that was told it, or that folds that same set, opens; a spawn's drop or
+  // keep also goes on any later write of the set (setConversationServiceSet).
+  // Capped (recordServiceSetFailure).
   const serviceSetFailureByConversation = new Map<string, ServiceSetFailure>();
   // TASK-1234 — conversations whose set was kept over a failed connector read,
   // so a second failed read in a row clears it (markServiceSetKept caps it).
@@ -3624,6 +3626,12 @@ export function createOrchestrator(
       await bus.call<ConversationsSetServiceSetInput, { ok: true }>(
         'conversations:set-service-set', ctx, { conversationId, userId, serviceSet },
       );
+      // TASK-1267 — a drop or keep notice no sandbox heard yet described the
+      // set before this write: it goes with it. The drop block records its own
+      // notice after its write. A failed open or fold stays true.
+      if (isServiceSetDropReason(serviceSetFailureByConversation.get(conversationId)?.cause)) {
+        serviceSetFailureByConversation.delete(conversationId);
+      }
       return true;
     } catch (err) {
       try {

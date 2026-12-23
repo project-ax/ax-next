@@ -9,6 +9,7 @@ import {
   ServiceRestartBook,
   ServiceSandboxCounter,
   buildServicesNote,
+  isServiceSetDropReason,
   listServiceSets,
   markServiceSetKept,
   recordServiceSetFailure,
@@ -330,6 +331,12 @@ describe('why the set is off, or kept for a turn: one line per cause (TASK-1267)
     // The other causes don't depend on which spawn hears them.
     for (const cause of CAUSES.filter((c) => !(READ_FAILED_CAUSES as Cause[]).includes(c)))
       expect(serviceSetFailurePromptLine({ set: 'e2e', cause, reqId: 'req-1' }, { reqId: 'req-2' }), cause).toBe(LINES[cause]);
+  });
+
+  it('a drop reason describes the set\'s state; a failed open or fold does not (isServiceSetDropReason)', () => {
+    for (const cause of Object.keys(NOTES) as ServiceSetDropReason[]) expect(isServiceSetDropReason(cause), cause).toBe(true);
+    expect(isServiceSetDropReason(undefined)).toBe(false);
+    expect(isServiceSetDropReason('fold-failed')).toBe(false);
   });
 
   it('the reqId never reaches the text', () => {

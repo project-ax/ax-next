@@ -3186,6 +3186,84 @@ describe('restart_with_services: a failed services open is told to the agent (TA
       expect(normal.open.augment).not.toMatch(/may be missing|when this sandbox opened/);
       await endTurn(t, normal.open.sessionId, 'req-3', normal.p);
     });
+
+    // A drop or keep notice describes the set's state. Any later write of the
+    // set (stop_services, a restart, another spawn's clear) changes that state,
+    // so a notice nobody heard yet goes with it (round-2 review, P1–P3).
+    it("a kept notice an outsider didn't hear goes when the outsider stops the set: the next member isn't told it's still on", async () => {
+      const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, listEffectiveThrowsOn: 1 });
+      const outsider = await spawnTurn(t, 'req-1', 'external'); // the read fails: kept, not heard
+      expect(t.row('conv-1').serviceSet).toBe('e2e');
+      expect(outsider.open.augment).not.toContain('"e2e"');
+      expect((await t.tool(STOP_SERVICES, outsider.open.sessionId, 'conv-1', {}, 'external')).ok).toBe(true);
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      await endTurn(t, outsider.open.sessionId, 'req-1', outsider.p);
+      await exitSandbox(t, outsider.open.sessionId);
+      const member = await spawnTurn(t, 'req-2'); // the read works; the set is off
+      expect(member.open.augment).toContain('Service sets you can start with restart_with_services: "e2e"');
+      expect(member.open.augment).not.toContain("couldn't be read");
+      expect(member.open.augment).not.toContain('The set is still on');
+      await endTurn(t, member.open.sessionId, 'req-2', member.p);
+    });
+
+    it("a kept notice an outsider didn't hear goes when a member stops and restarts the set; the restart's AGAIN note stands alone", async () => {
+      const t = await setup({ listEffectiveThrowsOn: [2, 3] });
+      const pA = t.invoke('s-a', 'conv-1', 'req-1'); // the member's sandbox: read #1 works, offers e2e
+      await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-1'), 'req-1 queued');
+      // An outsider's sandbox of the conversation, set on, read #2 fails: kept + marked, not heard.
+      t.row('conv-1').activeSessionId = null;
+      t.row('conv-1').serviceSet = 'e2e';
+      const pB = t.invoke('s-b', 'conv-1', 'req-2', 'external');
+      await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+      expect(t.opens[1]!.augment).not.toContain('"e2e"');
+      // The member stops the set and asks for it again: the restart's read #3 fails too.
+      expect((await t.tool(STOP_SERVICES, 's-a', 'conv-1', {})).ok).toBe(true);
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-a', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.endSegment('s-a', 'conv-1', 'req-1');
+      await waitFor(() => t.notes().length === 1, 'the host note');
+      expect(t.notes()[0]!.entry.note).toBe(SERVICE_SET_READ_FAILED_AGAIN_NOTE);
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      const restarted = t.opens.at(-1)!;
+      expect(restarted.augment).not.toContain("couldn't be read");
+      expect(restarted.augment).not.toContain('The set is still on');
+      await t.emitTurnEnd(restarted.sessionId, 'conv-1', 'req-1', 'assistant');
+      await pA;
+      await t.emitTurnEnd('s-b', 'conv-1', 'req-2', 'assistant');
+      await pB;
+    });
+
+    it("an AGAIN notice an outsider didn't hear goes when a member restarts the set; the restart's kept note stands alone", async () => {
+      const t = await setup({ listEffectiveThrowsOn: [2, 3, 4] });
+      const pA = t.invoke('s-a', 'conv-1', 'req-1'); // the member's sandbox: read #1 works, offers e2e
+      await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-1'), 'req-1 queued');
+      // Two outsider sandboxes of the conversation, set on: read #2 keeps it, read #3 turns it off.
+      t.row('conv-1').activeSessionId = null;
+      t.row('conv-1').serviceSet = 'e2e';
+      const pB = t.invoke('s-b', 'conv-1', 'req-2', 'external');
+      await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+      expect(t.row('conv-1').serviceSet).toBe('e2e');
+      t.row('conv-1').activeSessionId = null;
+      const pC = t.invoke('s-c', 'conv-1', 'req-3', 'external');
+      await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-3'), 'req-3 queued');
+      expect(t.opens).toHaveLength(3);
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      expect(t.opens[2]!.augment).not.toContain('"e2e"');
+      // The member asks for the set again: the restart's read #4 fails once, so the set is kept.
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-a', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.endSegment('s-a', 'conv-1', 'req-1');
+      await waitFor(() => t.notes().length === 1, 'the host note');
+      expect(t.notes()[0]!.entry.note).toBe(SERVICE_SET_READ_FAILED_NOTE);
+      expect(t.row('conv-1').serviceSet).toBe('e2e');
+      const restarted = t.opens.at(-1)!;
+      expect(restarted.augment).not.toContain("couldn't be read");
+      expect(restarted.augment).not.toContain('turned off');
+      await t.emitTurnEnd(restarted.sessionId, 'conv-1', 'req-1', 'assistant');
+      await pA;
+      await t.emitTurnEnd('s-b', 'conv-1', 'req-2', 'assistant');
+      await pB;
+      await t.emitTurnEnd('s-c', 'conv-1', 'req-3', 'assistant');
+      await pC;
+    });
   });
 });
 
