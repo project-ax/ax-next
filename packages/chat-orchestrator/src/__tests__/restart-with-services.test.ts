@@ -2995,7 +2995,9 @@ describe('restart_with_services: a failed services open is told to the agent (TA
      * and is hearing it; without one, a later sandbox's (past-tense) line.
      */
     const line = (set: string, cause: NonNullable<ServiceSetFailure['cause']>, reqId?: string) =>
-      serviceSetFailurePromptLine({ set, cause, ...(reqId !== undefined ? { reqId } : {}) }, { reqId });
+      reqId !== undefined
+        ? serviceSetFailurePromptLine({ set, cause, reqId }, { reqId })
+        : serviceSetFailurePromptLine({ set, cause });
 
     it('a set no connector offers any more is turned off, and the sandbox answering is told, once', async () => {
       const t = await setup({ rows: { 'conv-1': { serviceSet: 'old-set' } } });
