@@ -5902,9 +5902,11 @@ export function createOrchestrator(
       if (ctx.conversationId !== undefined) {
         // TASK-1267 — what this sandbox is told, with the row's own value
         // (the notice line re-checks it). Not in a restart: its note says it.
+        // The reqId marks this spawn as the one that found the cause: a later
+        // sandbox (this one wasn't heard) gets the past-tense wording.
         const notice: ServiceSetFailure | null =
           restart === undefined && conversationServiceSet !== null
-            ? { set: conversationServiceSet, cause: serviceSetDropped }
+            ? { set: conversationServiceSet, cause: serviceSetDropped, reqId: ctx.reqId }
             : null;
         if (serviceSetDropped === 'connectors-read-failed') {
           markServiceSetKept(serviceSetKeptByConversation, ctx.conversationId);
@@ -6048,7 +6050,7 @@ export function createOrchestrator(
       agentConfig.identity?.bootstrapMode !== true;
     const serviceSetFailureLine =
       serviceSetFailureHeard && serviceSetFailureAtSpawn.set !== serviceSet?.set
-        ? serviceSetFailurePromptLine(serviceSetFailureAtSpawn)
+        ? serviceSetFailurePromptLine(serviceSetFailureAtSpawn, { reqId: ctx.reqId })
         : '';
     if (serviceSetFailureLine.length > 0) {
       agentConfig.systemPromptAugment =

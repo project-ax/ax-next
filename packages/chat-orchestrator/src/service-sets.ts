@@ -221,6 +221,15 @@ export interface ServiceSetFailure {
    * services (C2). A drop reason: this spawn didn't fold the set.
    */
   cause?: ServiceSetDropReason | 'fold-failed';
+  /**
+   * TASK-1267 — the request whose spawn dropped or kept the set (set only for
+   * a drop reason). A notice that sandbox doesn't hear and spend (an outsider's
+   * turn, first-run setup, a sandbox that fails to open) is heard by a later
+   * one, whose own connector read may have worked: the read-failed lines speak
+   * of "this sandbox" only to the spawn that found the failure
+   * (`serviceSetFailurePromptLine`). Never part of the text.
+   */
+  reqId?: string;
 }
 
 /** The curated reasons a backend's diagnosis may carry (@ax/sandbox-protocol). */
@@ -266,10 +275,23 @@ export function serviceSetFailureFrom(
  * `set-unavailable` claims nothing about this sandbox's services: the set's
  * connector may run them always-on now. It points at the connectors' skills,
  * whose services line says which run here (TASK-1243).
+ *
+ * `spawn.reqId` is the request of the spawn hearing the line. The read-failed
+ * lines say "when this sandbox opened, so it may be missing some of them" only
+ * when it is the request whose spawn found the failure (`failure.reqId`); any
+ * later sandbox, whose own read may have worked, hears them in the past tense.
+ * The reqId only picks the wording; it is never in the text.
  */
-export function serviceSetFailurePromptLine(failure: ServiceSetFailure): string {
+export function serviceSetFailurePromptLine(
+  failure: ServiceSetFailure,
+  spawn: { reqId?: string } = {},
+): string {
   if (!isSafeName(failure.set)) return '';
   const s = JSON.stringify(failure.set);
+  // Whether the sandbox hearing this is the one whose spawn found the cause:
+  // only then is "when this sandbox opened, so it may be missing some of them"
+  // true. A notice that names no request never matches.
+  const thisSpawn = failure.reqId !== undefined && failure.reqId === spawn.reqId;
   switch (failure.cause) {
     case undefined: {
       const { service, reason } = failure;
@@ -309,20 +331,26 @@ export function serviceSetFailurePromptLine(failure: ServiceSetFailure): string 
         'person needs them, tell them; they can ask you to start them again later.'
       );
     case 'connectors-read-failed':
-      return (
-        "The agent's connectors couldn't be read when this sandbox opened, so it may be missing some of " +
-        `them, and it has none of the ${s} service set's services this time. The set is still on: the ` +
-        "next message's sandbox tries to start it again, and if the connectors still can't be read then, " +
-        "the set is turned off. If the person needs those services now, tell them they couldn't be " +
-        'started this time.'
-      );
+      return thisSpawn
+        ? "The agent's connectors couldn't be read when this sandbox opened, so it may be missing some of " +
+            `them, and the ${s} service set isn't on in this sandbox this time. The set is still on for this ` +
+            "conversation: the next message's sandbox tries to start it again, and if the connectors still " +
+            "can't be read then, the set is turned off. If the person needs those services now, tell them " +
+            "they couldn't be started this time."
+        : "The agent's connectors couldn't be read when an earlier sandbox in this conversation opened, so " +
+            `the ${s} service set isn't on in this sandbox. The set is still on for this conversation: the ` +
+            "next message's sandbox tries to start it again. If the person needs those services now, tell " +
+            "them they couldn't be started this time.";
     case 'connectors-read-failed-again':
-      return (
-        "The agent's connectors couldn't be read again when this sandbox opened, so it may be missing " +
-        `some of them, and this conversation's ${s} service set was turned off: this sandbox has none ` +
-        'of its services. If the person needs them, tell them the services were turned off because the ' +
-        "connectors couldn't be read; they can ask you to start them again later."
-      );
+      return thisSpawn
+        ? "The agent's connectors couldn't be read again when this sandbox opened, so it may be missing " +
+            `some of them, and this conversation's ${s} service set was turned off: it isn't on in this ` +
+            'sandbox. If the person needs those services, tell them they were turned off because the ' +
+            "connectors couldn't be read; they can ask you to start them again later."
+        : `The agent's connectors couldn't be read twice in a row, so this conversation's ${s} service ` +
+            "set was turned off and isn't on in this sandbox. If the person needs those services, tell them " +
+            "they were turned off because the connectors couldn't be read; they can ask you to start them " +
+            'again later.';
     default:
       return '';
   }

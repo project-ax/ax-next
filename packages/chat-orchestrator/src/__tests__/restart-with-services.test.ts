@@ -2985,7 +2985,12 @@ describe('restart_with_services: a failed services open is told to the agent (TA
 
   // ---- TASK-1267: the agent hears why its conversation's set is off, or kept for a turn ----
   describe('TASK-1267: a set a spawn turned off or kept, or that failed to fold, is told to the agent', () => {
-    const line = (set: string, cause: NonNullable<ServiceSetFailure['cause']>) => serviceSetFailurePromptLine({ set, cause });
+    /**
+     * The line a sandbox hears: `reqId` names the spawn that found the cause
+     * and is hearing it; without one, a later sandbox's (past-tense) line.
+     */
+    const line = (set: string, cause: NonNullable<ServiceSetFailure['cause']>, reqId?: string) =>
+      serviceSetFailurePromptLine({ set, cause, ...(reqId !== undefined ? { reqId } : {}) }, { reqId });
 
     it('a set no connector offers any more is turned off, and the sandbox answering is told, once', async () => {
       const t = await setup({ rows: { 'conv-1': { serviceSet: 'old-set' } } });
@@ -3012,7 +3017,7 @@ describe('restart_with_services: a failed services open is told to the agent (TA
       const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, listEffectiveThrowsOn: 1 });
       const first = await spawnTurn(t, 'req-1');
       expect(t.row('conv-1').serviceSet).toBe('e2e');
-      expect(first.open.augment).toContain(line('e2e', 'connectors-read-failed'));
+      expect(first.open.augment).toContain(line('e2e', 'connectors-read-failed', 'req-1'));
       await endTurn(t, first.open.sessionId, 'req-1', first.p);
       const next = await spawnTurn(t, 'req-2'); // routing retires the plain sandbox for the set mismatch
       expect(next.open.services?.map((s) => s.name)).toEqual(['mongo']);
@@ -3026,7 +3031,7 @@ describe('restart_with_services: a failed services open is told to the agent (TA
       await endTurn(t, first.open.sessionId, 'req-1', first.p);
       const second = await spawnTurn(t, 'req-2');
       expect(t.row('conv-1').serviceSet).toBeNull();
-      expect(second.open.augment).toContain(line('e2e', 'connectors-read-failed-again'));
+      expect(second.open.augment).toContain(line('e2e', 'connectors-read-failed-again', 'req-2'));
       expect(second.open.augment).not.toContain('The set is still on');
       await endTurn(t, second.open.sessionId, 'req-2', second.p);
     });
@@ -3089,6 +3094,64 @@ describe('restart_with_services: a failed services open is told to the agent (TA
       expect(next.open.services?.map((s) => s.name)).toEqual(['mongo']);
       expect(next.open.augment).not.toContain("couldn't be read");
       await endTurn(t, next.open.sessionId, 'req-2', next.p);
+    });
+
+    // A read-failed notice not heard by the sandbox whose spawn found it
+    // reaches a later sandbox, whose own read may have worked: that one is
+    // told in the past tense, never "when this sandbox opened, so it may be
+    // missing some of them" (review finding).
+    it("a second failed read on an outsider's turn reaches the next member sandbox in the past tense: its read worked", async () => {
+      const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, listEffectiveThrowsOn: [1, 2] });
+      const first = await spawnTurn(t, 'req-1'); // member: one failed read, the set kept, told
+      expect(first.open.augment).toContain(line('e2e', 'connectors-read-failed', 'req-1'));
+      await endTurn(t, first.open.sessionId, 'req-1', first.p);
+      await exitSandbox(t, first.open.sessionId);
+      const outsider = await spawnTurn(t, 'req-2', 'external'); // second failed read: cleared, not heard
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      expect(outsider.open.augment).not.toContain('"e2e"');
+      await endTurn(t, outsider.open.sessionId, 'req-2', outsider.p);
+      await exitSandbox(t, outsider.open.sessionId);
+      const member = await spawnTurn(t, 'req-3'); // the third read works
+      expect(member.open.augment).toContain('Service sets you can start with restart_with_services: "e2e"');
+      expect(member.open.augment).toContain(line('e2e', 'connectors-read-failed-again'));
+      expect(member.open.augment).not.toMatch(/may be missing|when this sandbox opened/);
+      await endTurn(t, member.open.sessionId, 'req-3', member.p);
+    });
+
+    it('a second failed read whose sandbox fails to open reaches the next sandbox in the past tense', async () => {
+      const t = await setup({
+        rows: { 'conv-1': { serviceSet: 'e2e' } }, listEffectiveThrowsOn: [1, 2],
+        openSessionThrowsOn: 2, openSessionPlainError: true,
+      });
+      const first = await spawnTurn(t, 'req-1');
+      await endTurn(t, first.open.sessionId, 'req-1', first.p);
+      await exitSandbox(t, first.open.sessionId);
+      expect(await t.invoke('placeholder-req-2', 'conv-1', 'req-2')).toMatchObject({ kind: 'terminated', reason: 'sandbox-open-failed' });
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      const next = await spawnTurn(t, 'req-3'); // the third read works
+      expect(next.open.augment).toContain(line('e2e', 'connectors-read-failed-again'));
+      expect(next.open.augment).not.toMatch(/may be missing|when this sandbox opened/);
+      await endTurn(t, next.open.sessionId, 'req-3', next.p);
+    });
+
+    it('a first-run-setup sandbox hears nothing; the first normal sandbox, whose read worked, hears it in the past tense', async () => {
+      const identityBootstrap: { current: 'none' | 'pending' | 'done' } = { current: 'done' };
+      const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, listEffectiveThrowsOn: [1, 2], identityBootstrap });
+      const first = await spawnTurn(t, 'req-1');
+      await endTurn(t, first.open.sessionId, 'req-1', first.p);
+      await exitSandbox(t, first.open.sessionId);
+      identityBootstrap.current = 'pending';
+      const setupTurn = await spawnTurn(t, 'req-2');
+      expect(setupTurn.open.bootstrap).toBe(true);
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      expect(setupTurn.open.augment).not.toContain('"e2e"');
+      await endTurn(t, setupTurn.open.sessionId, 'req-2', setupTurn.p);
+      identityBootstrap.current = 'done';
+      await exitSandbox(t, setupTurn.open.sessionId);
+      const normal = await spawnTurn(t, 'req-3');
+      expect(normal.open.augment).toContain(line('e2e', 'connectors-read-failed-again'));
+      expect(normal.open.augment).not.toMatch(/may be missing|when this sandbox opened/);
+      await endTurn(t, normal.open.sessionId, 'req-3', normal.p);
     });
   });
 });
