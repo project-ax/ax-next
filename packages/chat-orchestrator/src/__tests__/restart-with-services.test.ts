@@ -14,7 +14,12 @@ import {
 import { createTestHarness } from '@ax/test-harness';
 import { createChatOrchestratorPlugin } from '../index.js';
 import { RESTART_WITH_SERVICES, STOP_SERVICES, type ServiceToolResult } from '../service-tools.js';
-import { SERVICE_SET_READ_FAILED_NOTE, serviceSetFailurePromptLine, type ServiceSetFailure } from '../service-sets.js';
+import {
+  SERVICE_SET_READ_FAILED_AGAIN_NOTE,
+  SERVICE_SET_READ_FAILED_NOTE,
+  serviceSetFailurePromptLine,
+  type ServiceSetFailure,
+} from '../service-sets.js';
 
 // ---------------------------------------------------------------------------
 // Dev services on demand (spec §3.2, R27) — restart_with_services swaps the
@@ -3094,6 +3099,32 @@ describe('restart_with_services: a failed services open is told to the agent (TA
       expect(next.open.services?.map((s) => s.name)).toEqual(['mongo']);
       expect(next.open.augment).not.toContain("couldn't be read");
       await endTurn(t, next.open.sessionId, 'req-2', next.p);
+    });
+
+    it("a restart whose spawn finds the connectors unreadable a second time gets the AGAIN note, and the set is off", async () => {
+      const t = await setup({ listEffectiveThrowsOn: [2, 3] });
+      const pA = t.invoke('s-a', 'conv-1', 'req-1'); // read #1 works: offers e2e; stays busy
+      await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-1'), 'req-1 queued');
+      expect(t.opens[0]!.sessionId).toBe('s-a');
+      // A second sandbox of the conversation (the row no longer names s-a), set on, read #2 fails: kept + marked.
+      t.row('conv-1').activeSessionId = null;
+      t.row('conv-1').serviceSet = 'e2e';
+      const pB = t.invoke('s-b', 'conv-1', 'req-2');
+      await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+      expect(t.opens).toHaveLength(2);
+      expect(t.row('conv-1').serviceSet).toBe('e2e');
+      // s-a's agent turns the set off and asks for it again: the restart's read #3 fails too.
+      expect((await t.tool(STOP_SERVICES, 's-a', 'conv-1', {})).ok).toBe(true);
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-a', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.endSegment('s-a', 'conv-1', 'req-1');
+      await waitFor(() => t.notes().length === 1, 'the host note');
+      expect(t.notes()[0]!.entry.note).toBe(SERVICE_SET_READ_FAILED_AGAIN_NOTE);
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      expect(t.opens.at(-1)!.augment).not.toContain("couldn't be read");
+      await t.emitTurnEnd(t.opens.at(-1)!.sessionId, 'conv-1', 'req-1', 'assistant');
+      await pA;
+      await t.emitTurnEnd('s-b', 'conv-1', 'req-2', 'assistant');
+      await pB;
     });
 
     // A read-failed notice not heard by the sandbox whose spawn found it
