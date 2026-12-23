@@ -22,7 +22,8 @@
     "typecheck": "tsc -p tsconfig.stories.json",
     "storybook": "storybook dev -p 6008",
     "build-storybook": "storybook build -o storybook-static",
-    "stories:test": "pnpm build-storybook && playwright test"
+    "stories:test": "pnpm build-storybook && playwright test",
+    "stories:update": "pnpm build-storybook && docker run --rm --init --ipc=host --platform linux/amd64 -e CI=1 -v \"$PWD/../..\":/w -w /w/packages/channel-web mcr.microsoft.com/playwright:v1.59.1-noble@sha256:b0ab6f3cb99aa7803adbc14d9027ec1785fc6e433b97e134e0f8fe61683b6b53 node node_modules/@playwright/test/cli.js test --workers=4 --update-snapshots"
   },
   "dependencies": {
     "@ax/agent-identity-templates": "workspace:*",

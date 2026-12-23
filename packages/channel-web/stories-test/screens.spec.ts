@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -13,11 +13,16 @@ const read = <T>(path: string): T => JSON.parse(readFileSync(new URL(path, impor
 const stories = Object.values(read<{ entries: Record<string, IndexEntry> }>('../storybook-static/index.json').entries).filter(
   (e) => e.type === 'story',
 );
+interface Problem {
+  rule: string;
+  html: string;
+}
 /**
- * Accessibility problems the screens already have. `element` is part of the element's HTML, so a second problem of the
- * same kind still fails. It only shrinks: the test named in `seenIn` fails once its problem is gone.
+ * Problems the screens already have: an axe rule, or `sideways-scroll`. `element` is part of the element's HTML, so a
+ * second problem of the same kind still fails; `story` and `views` keep an entry to one story or size. The list only shrinks: the test
+ * named in `seenIn` fails once its problem is gone.
  */
-const knownA11y = read<{ rule: string; element: string; seenIn: string; problem: string }[]>('./known-a11y.json');
+const known = read<{ rule: string; story?: string; views?: string[]; element: string; seenIn: string; problem: string }[]>('./known-problems.json');
 
 const VIEWS = [
   { name: 'phone', width: 390, height: 844, theme: 'light' },
@@ -26,23 +31,29 @@ const VIEWS = [
   { name: 'desktop-dark', width: 1440, height: 900, theme: 'dark' },
 ] as const;
 
-/** Waits until the heading shows and every request has been answered, and stays so for a moment. */
+/** Longer than the longest pause a form takes before it looks something up (500ms). */
+const QUIET_MS = 700;
+
+/** Waits until the heading shows, the play function is done, and no request has started or finished for a moment. */
 async function settled(page: Page): Promise<void> {
   await page.waitForFunction(() => window.__axScreen !== undefined);
   const heading = await page.evaluate(() => window.__axScreen!.heading);
   await page.getByRole('heading', { name: heading, exact: true, includeHidden: true }).first().waitFor({ state: 'attached' });
-  // Quiet: no request waiting and the play function (which opens a dialog, say) done.
-  await page.waitForFunction(() => {
-    const w = window as { __axQuietSince?: number | undefined };
-    if (window.__axScreen!.waiting > 0 || window.__axScreen!.playing) w.__axQuietSince = undefined;
-    else w.__axQuietSince ??= performance.now();
-    return w.__axQuietSince !== undefined && performance.now() - w.__axQuietSince > 400;
+  await page.waitForFunction(() => window.__axScreen!.waiting === 0 && !window.__axScreen!.playing);
+  expect(await page.evaluate(() => window.__axScreen!.playFailure), 'the story could not finish its clicks').toBeNull();
+  await page.evaluate(() => {
+    window.__axScreen!.lastRequestAt = performance.now();
   });
+  await page.waitForFunction(
+    (quiet) => window.__axScreen!.waiting === 0 && performance.now() - window.__axScreen!.lastRequestAt > quiet,
+    QUIET_MS,
+  );
   await page.evaluate(() => document.fonts.ready);
 }
 
 /** The app scrolls inside its frame, so a full-page shot stops at the fold. Grow the window until the page fits. */
 async function showWholePage(page: Page, width: number, height: number): Promise<void> {
+  await settled(page);
   const hidden = await page.evaluate(() =>
     Math.max(
       0,
@@ -51,13 +62,19 @@ async function showWholePage(page: Page, width: number, height: number): Promise
         .map((el) => el.scrollHeight - el.clientHeight),
     ),
   );
-  if (hidden > 0) await page.setViewportSize({ width, height: Math.min(height + hidden, 4000) });
+  if (hidden === 0) return;
+  await page.setViewportSize({ width, height: Math.min(height + hidden, 4000) });
+  await settled(page);
 }
 
 test('the index has stories', () => {
   expect(stories.length).toBeGreaterThan(0);
   const tests = stories.flatMap((s) => VIEWS.map((v) => `${s.id} (${v.name})`));
-  expect(knownA11y.map((k) => k.seenIn).filter((t) => !tests.includes(t)), 'known-a11y.json names a test that is gone').toEqual([]);
+  expect(known.map((k) => k.seenIn).filter((t) => !tests.includes(t)), 'known-problems.json names a test that is gone').toEqual([]);
+  // A screenshot with no story means a screen dropped out of the suite. If you meant that, delete the screenshot.
+  const shots = stories.flatMap((s) => VIEWS.map((v) => `${s.id}-${v.name}.png`));
+  const kept = readdirSync(new URL('./__screenshots__', import.meta.url)).filter((f) => f.endsWith('.png'));
+  expect(kept.filter((f) => !shots.includes(f)), 'screenshots whose story is gone').toEqual([]);
 });
 
 for (const { id } of stories) {
@@ -67,7 +84,8 @@ for (const { id } of stories) {
       page.on('console', (m) => {
         if (m.type() === 'error' || m.type() === 'warning') complaints.push(m.text());
       });
-      page.on('pageerror', (e) => complaints.push(String(e)));
+      const crashes: string[] = [];
+      page.on('pageerror', (e) => crashes.push(String(e)));
       const outside: string[] = [];
       page.on('request', (r) => {
         if (/^https?:/.test(r.url()) && !r.url().startsWith(baseURL!)) outside.push(r.url());
@@ -75,43 +93,49 @@ for (const { id } of stories) {
 
       await page.setViewportSize({ width, height });
       await page.goto(`/iframe.html?id=${id}&globals=theme:${theme}&viewMode=story`);
-      await settled(page);
+      // Before the checks: axe can't judge contrast below the fold.
+      await showWholePage(page, width, height);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 
+      // A wide table scrolls inside its own box by design; anything else that scrolls sideways is a mistake.
       const sideways = await page.evaluate(() =>
-        [document.documentElement, ...document.querySelectorAll('main, main *')]
-          .filter((el) => el.tagName !== 'PRE' && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1)
+        [document.documentElement, ...document.querySelectorAll('body *')]
+          .filter((el) => el.tagName !== 'PRE' && el.firstElementChild?.tagName !== 'TABLE')
+          .filter((el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1)
           .filter((el) => el === document.documentElement || /auto|scroll/.test(getComputedStyle(el).overflowX))
-          .map((el) => el.outerHTML.slice(0, 120)),
+          .map((el) => el.outerHTML.slice(0, 200)),
       );
-      expect.soft(sideways, 'scrolls sideways').toEqual([]);
-
       const { violations } = await new AxeBuilder({ page }).analyze();
-      const found = violations
-        .filter((v) => v.impact === 'serious' || v.impact === 'critical')
-        .flatMap((v) => v.nodes.map((n) => ({ rule: v.id, help: v.help, html: n.html })));
-      const isKnown = (f: (typeof found)[number], k: (typeof knownA11y)[number]) => f.rule === k.rule && f.html.includes(k.element);
+      const found: Problem[] = [
+        ...sideways.map((html) => ({ rule: 'sideways-scroll', html })),
+        ...violations
+          .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+          .flatMap((v) => v.nodes.map((n) => ({ rule: v.id, html: n.html }))),
+      ];
+      const isKnown = (f: Problem, k: (typeof known)[number]) =>
+        f.rule === k.rule && f.html.includes(k.element) && (k.story === undefined || k.story === id) && (k.views === undefined || k.views.includes(name));
       expect
-        .soft(
-          found.filter((f) => !knownA11y.some((k) => isKnown(f, k))).map((f) => `${f.rule}: ${f.help}\n  ${f.html}`),
-          'serious or critical accessibility problems',
-        )
+        .soft(found.filter((f) => !known.some((k) => isKnown(f, k))).map((f) => `${f.rule}: ${f.html}`), 'new problems')
         .toEqual([]);
       expect
         .soft(
-          knownA11y.filter((k) => k.seenIn === `${id} (${name})` && !found.some((f) => isKnown(f, k))).map((k) => k.problem),
-          'fixed: remove these from known-a11y.json',
+          known.filter((k) => k.seenIn === `${id} (${name})` && !found.some((f) => isKnown(f, k))).map((k) => k.problem),
+          'fixed: remove these from known-problems.json',
         )
         .toEqual([]);
 
-      await showWholePage(page, width, height);
-      await settled(page);
       await expect.soft(page).toHaveScreenshot(`${id}-${name}.png`);
 
       const report = await page.evaluate(() => window.__axScreen!);
       expect(report.unanswered, 'requests with no sample answer').toEqual([]);
       expect(outside, 'requests that left the page').toEqual([]);
-      if (!report.showsFailure) expect(complaints, 'the app logged a problem').toEqual([]);
+      expect(crashes, 'uncaught errors').toEqual([]);
+      if (!report.showsFailure) {
+        // Most pages show a failed load without logging it, so look for the notice too.
+        const alerts = (await page.getByRole('alert').allTextContents()).filter((t) => t.trim() !== '');
+        expect(alerts, 'the page shows an error').toEqual([]);
+        expect(complaints, 'the app logged a problem').toEqual([]);
+      }
     });
   }
 }

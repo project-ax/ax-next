@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import type { StoryObj } from '@storybook/react-vite';
+import { configure } from 'storybook/test';
 import { App } from '@/App';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { BrandingProvider } from '@/lib/branding-context';
@@ -14,8 +15,12 @@ export interface ScreenReport {
   unanswered: string[];
   /** Requests still waiting. */
   waiting: number;
+  /** When a request last started or finished (`performance.now()`). */
+  lastRequestAt: number;
   /** The story still has clicking to do. */
   playing: boolean;
+  /** Why the story's clicking stopped early, if it did. */
+  playFailure: string | null;
   /** The story shows a failure on purpose, so the app may log one. */
   showsFailure: boolean;
 }
@@ -40,6 +45,9 @@ export interface ScreenOptions {
   /** Runs once the page is ready, to open a dialog or a menu. */
   play?: StoryObj['play'];
 }
+
+// The default gives up looking for a button after a second, which a busy CI machine can need just to draw the page.
+configure({ asyncUtilTimeout: 15_000 });
 
 // The address Storybook opened, before a story put the app's own address in the bar.
 const previewUrl = window.location.href;
@@ -67,7 +75,7 @@ export function screen({ path, heading, user = 'admin', answers = [], showsFailu
           window.location.reload();
           return new Promise(() => {});
         }
-        const report: ScreenReport = { heading, unanswered: [], waiting: 0, playing: play !== undefined, showsFailure };
+        const report: ScreenReport = { heading, unanswered: [], waiting: 0, lastRequestAt: performance.now(), playing: play !== undefined, playFailure: null, showsFailure };
         window.__axScreen = report;
         const answer = answering([baseAnswers, meAnswer(user), ...[answers].flat()], (request) => {
           report.unanswered.push(request);
@@ -77,12 +85,16 @@ export function screen({ path, heading, user = 'admin', answers = [], showsFailu
           // Storybook's own index is the one thing that is really fetched.
           if (typeof input === 'string' && input.endsWith('index.json')) return realFetch('/index.json', init);
           report.waiting += 1;
+          report.lastRequestAt = performance.now();
           try {
             return await answer(input, init);
           } finally {
             report.waiting -= 1;
+            report.lastRequestAt = performance.now();
           }
         };
+        // What the app remembers in this browser (an open side panel, say) belongs to the last story, not this one.
+        for (const key of Object.keys(localStorage)) if (key.startsWith('ax-')) localStorage.removeItem(key);
         setTheme(theme);
         window.history.replaceState(null, '', path);
         return {};
@@ -99,8 +111,14 @@ export function screen({ path, heading, user = 'admin', answers = [], showsFailu
       ? {}
       : {
           play: async (context) => {
-            await play(context);
-            window.__axScreen!.playing = false;
+            try {
+              await play(context);
+            } catch (e) {
+              window.__axScreen!.playFailure = String(e);
+              throw e;
+            } finally {
+              window.__axScreen!.playing = false;
+            }
           },
         }),
   };

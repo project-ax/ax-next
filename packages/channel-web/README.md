@@ -34,6 +34,28 @@ pnpm --filter @ax/channel-web test
 
 Tests cover: design tokens, mock store + auth + sessions + completions + admin endpoints, every UI component, every state machine. ~120 tests, all hermetic (no shared state between tests).
 
+## App screens in Storybook
+
+```bash
+pnpm --filter @ax/channel-web storybook
+```
+
+Every main screen, with made-up data and no backend. Each story is the whole app at one address. Use the toolbar to switch between phone, tablet and desktop, and between light and dark.
+
+- **Stories** live in `stories/`, their sample data in `stories/data/`. A story names an address, a heading to wait for, and any answers that differ from the defaults in `data/base.ts`.
+- **Every request needs a sample answer.** One without an answer is logged in the console and fails the story's test. Nothing reaches a network.
+- **All of the data is invented.** Please keep it that way: no copies from a real or dev deployment.
+- **Code text uses a fallback font.** The app loads its code font from Google, and stories stay offline.
+- **The date is stopped** (`stories/lib/clock.ts`), so "5 min ago" stays 5 minutes ago.
+
+CI (`app-stories`) checks each screen's screenshot, accessibility and sideways scroll. When you change a screen on purpose, remake the screenshots, look at them, and commit them:
+
+```bash
+pnpm --filter @ax/channel-web stories:update
+```
+
+That needs Docker, because fonts render differently on each system and we'd rather not argue with pixels. Problems we already know about are listed in `stories-test/known-problems.json`. The list is only meant to get shorter.
+
 ## Building for production
 
 ```bash

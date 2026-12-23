@@ -21,9 +21,6 @@ export function status(code: number, body: unknown = { error: 'sample' }): Statu
   return new StatusAnswer(code, body);
 }
 
-/** Never answers, for a loading state. */
-export const never = (): Promise<never> => new Promise(() => {});
-
 function matches(pattern: string, path: string): boolean {
   const want = pattern.split('/');
   const got = path.split('/');

@@ -61,3 +61,4 @@ The PostToolUse hook lints each channel-web `.tsx` you edit; `pnpm lint` runs ev
 
 ## Look at it
 - `pnpm --filter @project-ax/ui storybook`: every part in every state.
+- `pnpm --filter @ax/channel-web storybook`: whole app screens with sample data (`packages/channel-web/stories`). A page you add or change gets a story there, and `stories:update` remakes the screenshots.

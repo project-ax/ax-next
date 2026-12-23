@@ -30,7 +30,7 @@
 
 ### Task 1: Foundation, with Sign-in and Today
 
-**Files:** create `.storybook/{main.ts,preview.tsx}`, `stories/lib/{screen.tsx,answers.ts,clock.ts}`, `stories/data/{base,workspace}.ts`, `stories/{SignIn,Today}.stories.tsx`, `stories-test/{screens.spec.ts,known-a11y.json}`, `playwright.config.ts`, `tsconfig.stories.json`, all in `packages/channel-web`; modify its `package.json`, and `packages/ui/stories-test/serve.mjs` to take its root from `STORIES_ROOT`.
+**Files:** create `.storybook/{main.ts,preview.tsx}`, `stories/lib/{screen.tsx,answers.ts,clock.ts}`, `stories/data/{base,workspace}.ts`, `stories/{SignIn,Today}.stories.tsx`, `stories-test/{screens.spec.ts,known-problems.json}`, `playwright.config.ts`, `tsconfig.stories.json`, all in `packages/channel-web`; modify its `package.json`, and `packages/ui/stories-test/serve.mjs` to take its root from `STORIES_ROOT`.
 
 **Produces:**
 - `type Answers = Record<string, unknown | ((req: { url: URL; body: unknown }) => unknown)>`, keyed `'GET /api/workspace/state'`; `:name` matches one path segment. `status(code, body)` answers with an error.
