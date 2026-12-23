@@ -84,8 +84,6 @@ import {
 } from './agent-limits.js';
 import {
   SAFE_NAME_RE,
-  SERVICE_SET_READ_FAILED_NOTE,
-  SERVICE_SET_UNAVAILABLE_NOTE,
   markServiceSetKept,
   ServiceRestartBook,
   ServiceSandboxCounter,
@@ -95,8 +93,11 @@ import {
   selectServiceSet,
   serviceSetFailureFrom,
   serviceSetFailurePromptLine,
+  isServiceSetDropReason,
+  serviceSetRestartNote,
   serviceSetsPromptLine,
   type ServiceSet,
+  type ServiceSetDropReason,
   type ServiceSetFailure,
 } from './service-sets.js';
 import {
@@ -3426,6 +3427,13 @@ export function createOrchestrator(
   // released and the conversation's set cleared. A restart whose new sandbox
   // fails to open ends the turn with that failure (TASK-160's diagnosis on
   // chat:turn-error) and clears the set too, so the next turn isn't stuck.
+  // So does any other failure before the new sandbox is open and has its
+  // note (the rebind or the old sandbox's close throws, the spawn ends early,
+  // the note can't be queued): the restart is undone, and the set goes back
+  // off, as it was before. Once the note is queued the restart has happened:
+  // a failure after that (its runner fails, the turn runs out of time) keeps
+  // the set, as for any sandbox carrying it, and the conversation's next
+  // sandbox starts the services again (TASK-1265).
   // If the continuation fails (its sandbox fails to open, its runner fails,
   // or it throws), the requests folded into the held segment end with the
   // same failure. A waiting one ends through its own path; one with no
@@ -3435,11 +3443,17 @@ export function createOrchestrator(
   // In-memory, like the warm-session map: the host is single-replica.
   // -------------------------------------------------------------------------
   const serviceRestarts = new ServiceRestartBook(new ServiceSandboxCounter());
-  // TASK-1240 — per conversation, the last sandbox carrying its service set
-  // that failed to open (R32: the set was turned off with it). The agent is
-  // told at the conversation's next sandbox, and the entry goes once that
-  // sandbox opens. Recorded in the open's catch, delivered with the spawn's
-  // system prompt (runAgentInvokeTurn). Capped (recordServiceSetFailure).
+  // TASK-1240, TASK-1267 — per conversation, the newest reason its service set
+  // isn't in its sandbox: a sandbox carrying the set failed to open (R32) or
+  // to fold its services (C2), and the set was turned off; or a spawn dropped
+  // the set (no connector offers it any more, the agent is at its cap, or the
+  // connectors couldn't be read twice in a row: turned off) or kept it (they
+  // couldn't be read once). A spawn's own drop or keep is told to that same
+  // sandbox; a failure, to the conversation's next one. Delivered with the
+  // spawn's system prompt (runAgentInvokeTurn); the entry goes once a sandbox
+  // that was told it, or that folds that same set, opens. A spawn's keep also
+  // goes on any later write of the set, and its drop on a later write that
+  // turns a set on (setConversationServiceSet). Capped (recordServiceSetFailure).
   const serviceSetFailureByConversation = new Map<string, ServiceSetFailure>();
   // TASK-1234 — conversations whose set was kept over a failed connector read,
   // so a second failed read in a row clears it (markServiceSetKept caps it).
@@ -3612,6 +3626,16 @@ export function createOrchestrator(
       await bus.call<ConversationsSetServiceSetInput, { ok: true }>(
         'conversations:set-service-set', ctx, { conversationId, userId, serviceSet },
       );
+      // TASK-1267 — a drop or keep notice no sandbox heard yet described the
+      // set before this write. A kept one ("still on") is false after any
+      // write; a turned-off one only once a set is turned on again (a null
+      // write to a set that's already off changes nothing). The drop block
+      // records its own notice after its write. A failed open or fold stays
+      // true.
+      const pendingCause = serviceSetFailureByConversation.get(conversationId)?.cause;
+      if (isServiceSetDropReason(pendingCause) && (pendingCause === 'connectors-read-failed' || serviceSet !== null)) {
+        serviceSetFailureByConversation.delete(conversationId);
+      }
       return true;
     } catch (err) {
       try {
@@ -4026,6 +4050,10 @@ export function createOrchestrator(
     // (TASK-1245), only the finally ends the detached waits, so no exit may
     // skip it.
     let restarted: AgentOutcome | undefined;
+    // TASK-1265 — set when afterNoteQueued runs: the new sandbox opened, and
+    // its note (and any deferred Stop) was queued. The restart has happened. Before that, a failure undoes it (the finally
+    // turns the set back off); after it, the set stays.
+    let noteQueued = false;
     try {
       // R19 — rebind FIRST: closing the old sandbox makes @ax/conversations
       // clear a row still bound to it, which would end the caller's stream.
@@ -4094,6 +4122,7 @@ export function createOrchestrator(
       restarted = await runAgentInvokeTurn(restartCtx, input, {
         serviceSet: pending.set,
         afterNoteQueued: async (sessionId) => {
+          noteQueued = true;
           try {
             await moveWaits(sessionId);
           } finally {
@@ -4143,14 +4172,26 @@ export function createOrchestrator(
             foldedWithoutInvoke.map((reqId) => fireTurnError(restartCtx, reqId, failed).catch(() => undefined)),
           );
         }
-        if (failed !== null && conversationId !== undefined) {
+        // TASK-1265 — only a restart that never reached its new sandbox is
+        // undone: the set goes back off, as it was before it. That is a failure
+        // before the sandbox opened and got its note: the rebind or the old
+        // sandbox's close throws, the spawn ends early (a proxy open, an agent
+        // resolve), the open fails (R32 cleared the set already when the
+        // sandbox carried it), or the note's queue fails. That last
+        // one kills the opened sandbox, and a message waiting on the opening
+        // (C1) is released next: with the set cleared it retires that sandbox
+        // instead of joining it while it dies (k8s `pod` kill() returns before
+        // `exited`). Once the note is queued the restart has happened, and a
+        // failure after that (its runner, the turn limit, a throw while moving
+        // requests) keeps the set, as for any sandbox carrying it.
+        if (failed !== null && !noteQueued && conversationId !== undefined) {
           await setConversationServiceSet(ctx, conversationId, ctx.userId, null, 'restart-failed');
         }
       } finally {
         // Last, so a turn waiting on the open reads the row as this left it
-        // (the set cleared on a failure). In a finally (TASK-1262): nothing
-        // above throws today, but a throw that skipped this would leave the
-        // conversation opening forever.
+        // (the set cleared if the restart never reached its sandbox). In a
+        // finally (TASK-1262): nothing above throws today, but a throw that
+        // skipped this would leave the conversation opening forever.
         openingDone();
       }
     }
@@ -5844,6 +5885,9 @@ export function createOrchestrator(
     // connectors; with a persistent failure that retire is the one extra cold
     // start the bound accepts. The fresh spawn folds the set once the read
     // works again.
+    // The agent hears it (TASK-1267): this sandbox's prompt says why the set
+    // is off, or that it's kept (the notice line below); a restart's note says
+    // it instead (serviceSetRestartNote).
     // `offeredServiceSets` is what the tools offer from this sandbox.
     const offeredServiceSets = onDemandServicesEnabled ? listServiceSets(connectorSignIn.kept) : [];
     let serviceSet = selectServiceSet(offeredServiceSets, conversationServiceSet);
@@ -5851,7 +5895,7 @@ export function createOrchestrator(
       connectorRead.failed &&
       ctx.conversationId !== undefined &&
       serviceSetKeptByConversation.has(ctx.conversationId);
-    const serviceSetDropped =
+    const serviceSetDropped: ServiceSetDropReason | null =
       conversationServiceSet === null
         ? null
         : serviceSet === null
@@ -5868,12 +5912,25 @@ export function createOrchestrator(
       serviceSet = null;
       serviceRestarts.releaseRequestSlot(ctx.reqId);
       if (ctx.conversationId !== undefined) {
+        // TASK-1267 — what this sandbox is told, with the row's own value
+        // (the notice line re-checks it). Not in a restart: its note says it.
+        // The reqId marks this spawn as the one that found the cause: a later
+        // sandbox (this one wasn't heard) gets the past-tense wording.
+        const notice: ServiceSetFailure | null =
+          restart === undefined && conversationServiceSet !== null
+            ? { set: conversationServiceSet, cause: serviceSetDropped, reqId: ctx.reqId }
+            : null;
         if (serviceSetDropped === 'connectors-read-failed') {
           markServiceSetKept(serviceSetKeptByConversation, ctx.conversationId);
+          if (notice !== null) recordServiceSetFailure(serviceSetFailureByConversation, ctx.conversationId, notice);
         } else if (await setConversationServiceSet(ctx, ctx.conversationId, ctx.userId, null, serviceSetDropped)) {
           // Unmark only once the row is cleared: after a failed write the set
           // is still on it, so the next failed read retries the clear.
           serviceSetKeptByConversation.delete(ctx.conversationId);
+          // Told only once the row says off: after a failed write "turned
+          // off" would be false. The next message's routing retires this
+          // sandbox for the mismatch, and the re-spawn's clear tells it.
+          if (notice !== null) recordServiceSetFailure(serviceSetFailureByConversation, ctx.conversationId, notice);
         }
       }
     } else if (!connectorRead.failed && ctx.conversationId !== undefined) {
@@ -5920,8 +5977,9 @@ export function createOrchestrator(
       // validator, which answers `invalid` instead of throwing and settles
       // before the bus's timeout can fire. So the set goes off, like a failed
       // open (R32): otherwise every later turn fails the same way, with no
-      // sandbox to call stop_services from. The next turn opens without it;
-      // the agent can ask again. The hiccup case, a failed connector read,
+      // sandbox to call stop_services from. The next turn opens without it,
+      // and its sandbox tells the agent why (TASK-1267), so it can tell the
+      // person before asking again. The hiccup case, a failed connector read,
       // never clears the set here (`serviceSet` was nulled above): it keeps the
       // set ('connectors-read-failed', above; TASK-1234). Two narrow exceptions
       // are accepted, both of the same kind: a connector that isn't signed in
@@ -5936,6 +5994,14 @@ export function createOrchestrator(
       // says nothing about the set, and this must stop clearing on it.
       if (serviceSet !== null && ctx.conversationId !== undefined) {
         await setConversationServiceSet(ctx, ctx.conversationId, ctx.userId, null, 'fold-failed');
+        // TASK-1267 — told at the conversation's next sandbox (the notice
+        // line below), whether or not the write landed, as R32's is: if the
+        // set is still on, the next spawn folds it and fails here again, and
+        // a sandbox that folds it fine is never told (the same-set rule).
+        recordServiceSetFailure(serviceSetFailureByConversation, ctx.conversationId, {
+          set: serviceSet.set,
+          cause: 'fold-failed',
+        });
       }
       const outcome: AgentOutcome = {
         kind: 'terminated',
@@ -5967,14 +6033,18 @@ export function createOrchestrator(
           ? `${agentConfig.systemPromptAugment}\n\n${serviceSetsLine}`
           : serviceSetsLine;
     }
-    // TASK-1240 — the last sandbox this conversation opened with a service set
-    // didn't start (recorded in the open's catch, below). Tell the agent, so it
-    // can tell the person which service failed and why instead of restarting
-    // into the same failure. The line holds only the set id, the service name
-    // and a curated reason, each re-checked (serviceSetFailurePromptLine):
-    // never the diagnosis' log-derived path. Normal mode only, like the lines
-    // above. Never on an outsider's turn (TASK-1091): why the owners' services
-    // failed is not the outsider's to hear, and the entry stays for the next
+    // TASK-1240, TASK-1267 — why this conversation's service set isn't in this
+    // sandbox: the last sandbox opened with it didn't start (R32, recorded in
+    // the open's catch, below), or couldn't fold its services (C2, the fold's
+    // catch, above), or this spawn dropped or kept it (the drop block, above).
+    // Tell the agent, so it can tell the person (which service failed and why,
+    // for a failed open) instead of acting as if the services run, or
+    // restarting into the same failure. The line holds only host constants,
+    // the set id and, for a failed open, the service name and a curated
+    // reason, each re-checked (serviceSetFailurePromptLine): never the
+    // diagnosis' log-derived path. Normal mode only, like the lines above.
+    // Never on an outsider's turn (TASK-1091): why the owners' services are
+    // off is not the outsider's to hear, and the entry stays for the next
     // member's turn. Not to a sandbox that folds that same set again: "this
     // sandbox has none of its services" would be false there. Nor in first-run
     // setup (bootstrap mode): the runner shows that sandbox only the bootstrap
@@ -5984,6 +6054,8 @@ export function createOrchestrator(
     // entry is consumed there, when this sandbox was told it, or — on ANY turn,
     // outsider and first-run setup included — when it folds that same set and
     // opens: the set starts now, so the notice is no longer true.
+    // A restart's spawn passes no reqId: it reuses its request's, and the
+    // present-tense read-failed wording is only for the spawn that found it.
     const serviceSetFailureAtSpawn =
       ctx.conversationId !== undefined ? serviceSetFailureByConversation.get(ctx.conversationId) : undefined;
     const serviceSetFailureHeard =
@@ -5992,7 +6064,7 @@ export function createOrchestrator(
       agentConfig.identity?.bootstrapMode !== true;
     const serviceSetFailureLine =
       serviceSetFailureHeard && serviceSetFailureAtSpawn.set !== serviceSet?.set
-        ? serviceSetFailurePromptLine(serviceSetFailureAtSpawn)
+        ? serviceSetFailurePromptLine(serviceSetFailureAtSpawn, restart === undefined ? { reqId: ctx.reqId } : {})
         : '';
     if (serviceSetFailureLine.length > 0) {
       agentConfig.systemPromptAugment =
@@ -6576,7 +6648,8 @@ export function createOrchestrator(
     //    A restart (dev services on demand) queues the host's note instead,
     //    built only from host constants, set ids, service names and ports
     //    (service-sets.ts), under the same reqId so it streams to the same
-    //    caller. The person's message is already in the transcript.
+    //    caller. The person's message is already in the transcript. When the
+    //    set didn't fold, the note says why (serviceSetRestartNote).
     try {
       await bus.call<SessionQueueWorkInput, SessionQueueWorkOutput>(
         'session:queue-work',
@@ -6590,9 +6663,9 @@ export function createOrchestrator(
                   note:
                     serviceSet !== null
                       ? buildServicesNote(serviceSet)
-                      : serviceSetDropped === 'connectors-read-failed'
-                        ? SERVICE_SET_READ_FAILED_NOTE
-                        : SERVICE_SET_UNAVAILABLE_NOTE,
+                      : // Never null here: a restart always names a set, so
+                        // a restart that folded none dropped it.
+                        serviceSetRestartNote(serviceSetDropped ?? 'set-unavailable'),
                   reqId: ctx.reqId,
                 }
               : {
