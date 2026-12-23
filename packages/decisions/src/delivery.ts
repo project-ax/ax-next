@@ -43,6 +43,14 @@ export const SESSION_QUEUE_HOOK = 'session:queue-work';
  * decision row: @ax/chat-orchestrator trusts it to decide which folded
  * continuations a failed services restart may end (TASK-1257), and
  * usage-limits meters by it.
+ *
+ * Its payload is `{ decisionId, outcome, streamed }`. `streamed` says whether
+ * a caller follows the continuation: true exactly when the ctx's reqId is the
+ * continuation id the entry carries, which the woken turn emits under. False
+ * when the turn runs dark (no id, or a malformed one): the ctx then carries a
+ * stand-in reqId that `makeAgentContext` minted and that no turn-end ever
+ * names. @ax/chat-orchestrator records only streamed resumes, so a services
+ * restart can tell a caller that its reply won't come (TASK-1263).
  */
 export const CHAT_RESUME_HOOK = 'chat:resume';
 
@@ -174,7 +182,7 @@ export async function deliverResolution({
     CHAT_RESUME_HOOK,
     // Admission and terminal metering must name the same continuation turn.
     streamReqId === null ? deliveryCtx : { ...deliveryCtx, reqId: streamReqId },
-    { decisionId: decision.id, outcome },
+    { decisionId: decision.id, outcome, streamed: streamReqId !== null },
     { subscriberTimeoutMs: CHAT_RESUME_SUBSCRIBER_TIMEOUT_MS },
   );
   if (gate.rejected) {

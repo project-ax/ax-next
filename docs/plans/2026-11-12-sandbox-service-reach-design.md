@@ -108,8 +108,15 @@ What happens, all inside the one `agent:invoke`:
    the web chat keeps one stream, Slack keeps one reply, a check-in is one
    fire. A message sent while the first segment ran, which the runner folded
    into it, ends with the turn too: the final turn-end names it, so its own
-   spinner stops then (TASK-1224). If the turn fails instead, that message
-   fails with it, and its caller gets the same error (TASK-1257).
+   spinner stops then (TASK-1224). If the turn fails instead, before the swap
+   (once the first segment has ended) or after it, that message fails with it,
+   and its caller gets the same error (TASK-1257, TASK-1263). A decision
+   answered while the first segment ran, which the runner didn't fold, can't
+   follow the swap: its reply ends with an error once the old runner is cut
+   off (its session's terminate succeeded, or its sandbox's kill was sent),
+   and it isn't delivered again. The answer isn't undone: an
+   approved call the old runner hadn't made yet stays approved on the decision
+   for the agent's next try (TASK-1263).
 
 **Why inside one turn.** Starting a *new* turn would need every caller (web,
 Slack, routines) to learn about it and to show its output. Keeping it one

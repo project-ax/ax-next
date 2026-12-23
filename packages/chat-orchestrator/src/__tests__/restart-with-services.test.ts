@@ -6,6 +6,7 @@ import {
   PluginError,
   createLogger,
   makeAgentContext,
+  reject,
   type AgentContextSource,
   type AgentOutcome,
   type ChatTurnEndHoldPayload,
@@ -406,10 +407,14 @@ async function setup(opts: {
    * Mirrors @ax/decisions `deliverResolution`: before it queues a resolved
    * decision's `decision-resolved` entry, it fires `chat:resume` under a ctx it
    * builds from the decision row (`replayContext`: its agent, owner and
-   * conversation), carrying the continuation's own reqId.
+   * conversation), carrying the continuation's own reqId. `streamed: false`
+   * is a resume that runs dark: no caller follows its reqId (TASK-1263).
    */
-  async function resume(conversationId: string, reqId: string, agentId: string = AGENT.id) {
-    const payload = { decisionId: 'dec-1', outcome: 'approved' };
+  async function resume(
+    conversationId: string, reqId: string, agentId: string = AGENT.id,
+    { streamed = true }: { streamed?: boolean } = {},
+  ) {
+    const payload = { decisionId: 'dec-1', outcome: 'approved', streamed };
     const fired = await h.bus.fire(
       'chat:resume',
       makeAgentContext({
@@ -1998,6 +2003,30 @@ describe('restart_with_services (dev services on demand)', () => {
       expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
     });
 
+    it('TASK-1263: a resume a gate refused is not recorded, so a runner naming it gets it nothing', async () => {
+      const t = await setup({ openSessionThrowsOn: 2 });
+      // usage-limits' gate: the default priority, registered after the orchestrator.
+      t.h.bus.subscribe<unknown>('chat:resume', 'test/usage-gate', async () => reject({ reason: 'usage-limit-daily' }));
+      const refused = await t.h.bus.fire(
+        'chat:resume',
+        makeAgentContext({
+          sessionId: 'decision-replay-dec-1', agentId: AGENT.id, userId: AGENT.ownerId,
+          conversationId: 'conv-1', reqId: 'cont-refused', source: 'routine',
+        }),
+        { decisionId: 'dec-1', outcome: 'approved', streamed: true },
+      );
+      expect(refused.rejected).toBe(true);
+      await failedRestartFolding(t, ['cont-refused']);
+      expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
+    });
+
+    it('TASK-1263: a dark resume (no caller follows its id) is not recorded, so a runner naming it gets it nothing', async () => {
+      const t = await setup({ openSessionThrowsOn: 2 });
+      await t.resume('conv-1', 'cont-dark', AGENT.id, { streamed: false });
+      await failedRestartFolding(t, ['cont-dark']);
+      expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
+    });
+
     it('(guard) a folded id resumed in this conversation for another agent gets no turn-error', async () => {
       const t = await setup({ openSessionThrowsOn: 2 });
       await t.resume('conv-1', 'cont-3', 'agent-2');
@@ -2102,6 +2131,270 @@ describe('restart_with_services (dev services on demand)', () => {
       await t.resume('conv-1', 'cont-newest');
       await failedRestartFolding(t, ['cont-A', 'cont-1']);
       expect(t.turnErrors.map((e) => e.reqId).sort()).toEqual(['cont-A', 'req-1']);
+    });
+  });
+
+  // TASK-1263 — a restart called off after its segment ended (the turn
+  // failed while that segment was ending, so it was held) leaves requests
+  // folded into it that no turn-end will name. The restarting request here is
+  // ROUTED into a warm sandbox: a fresh-spawned one's own chat:end reaches a
+  // co-resident waiter first through resolveWaiterFor's oldest-waiter fallback.
+  describe('TASK-1263: a restart called off after its segment ended tells the requests folded into it', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** s-1 warm (req-0 ran there); req-1 routed in asks for a restart; req-1's turn-error waits for `release`. */
+    async function routedRestartWithSlowError() {
+      const t = await setup({ chatTimeoutMs: 1_000 });
+      const p0 = t.invoke('s-1', 'conv-1', 'req-0');
+      await waitFor(() => t.queued.length === 1, 'turn 0');
+      await t.emitTurnEnd('s-1', 'conv-1', 'req-0', 'assistant');
+      await p0;
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      t.h.bus.subscribe<{ reqId: string }>('chat:turn-error', 'test/slow', async (_c, p) => {
+        if (p.reqId === 'req-1') await gate;
+        return undefined;
+      });
+      const p1 = t.invoke('placeholder', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 2, 'turn 1 routed into s-1');
+      await flush();
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      return { t, p1, release };
+    }
+
+    it("a folded decision continuation gets the turn's failure; a folded id the host did not resume here gets nothing", async () => {
+      const { t, p1, release } = await routedRestartWithSlowError();
+      const setWhenTold: Array<string | null> = [];
+      t.h.bus.subscribe<{ reqId: string }>('chat:turn-error', 'test/set-when-told', async (_c, p) => {
+        if (p.reqId === 'cont-1') setWhenTold.push(t.row('conv-1').serviceSet);
+        return undefined;
+      });
+      await t.resume('conv-1', 'cont-1');
+      await t.resume('conv-2', 'cont-other');
+      await t.resume('conv-1', 'cont-queued'); // queued behind, not folded: the old sandbox stays, so it is answered there
+      await vi.advanceTimersByTimeAsync(1_000); // req-1's limit, with its restart pending
+      await waitFor(() => t.turnErrors.some((e) => e.reqId === 'req-1'), 'req-1 timed out');
+      await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-1', 'cont-other', 'cont-forged']);
+      expect(t.segmentEnds).toHaveLength(2); // held: no caller saw it
+      release();
+      expect(await p1).toMatchObject({ kind: 'terminated', reason: 'chat-run-timeout' });
+      await flush();
+      expect(t.turnErrors.filter((e) => e.reqId !== 'req-1')).toEqual([{ reqId: 'cont-1', reason: 'chat-run-timeout' }]);
+      expect(setWhenTold).toEqual([null]); // the set went off first
+      expect(t.opens).toHaveLength(1);
+      expect(t.row('conv-1').serviceSet).toBeNull();
+    });
+
+    it('a folded request waiting in that sandbox ends with the turn now, not at its own limit, and is told once', async () => {
+      const { t, p1, release } = await routedRestartWithSlowError();
+      await vi.advanceTimersByTimeAsync(500);
+      const p2 = t.invoke('placeholder', 'conv-1', 'req-2'); // its own limit: at 1_500
+      await waitFor(() => t.queued.length === 3, 'message 2 routed into s-1');
+      const out2 = track(p2);
+      await t.resume('conv-1', 'req-2'); // even if its id was resumed too
+      await vi.advanceTimersByTimeAsync(500); // req-1's limit, at 1_000
+      await waitFor(() => t.turnErrors.some((e) => e.reqId === 'req-1'), 'req-1 timed out');
+      await t.endSegment('s-1', 'conv-1', 'req-1', ['req-2']);
+      release();
+      await p1;
+      await flush();
+      expect(out2).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'chat-run-timeout' })]);
+      expect(t.turnErrors.filter((e) => e.reqId === 'req-2')).toEqual([{ reqId: 'req-2', reason: 'chat-run-timeout' }]);
+    });
+
+    it('(guard) a wait on that sandbox the runner did not fold is left to the old runner', async () => {
+      const { t, p1, release } = await routedRestartWithSlowError();
+      await vi.advanceTimersByTimeAsync(500);
+      const p3 = t.invoke('placeholder', 'conv-1', 'req-3'); // its own limit: at 1_500
+      await waitFor(() => t.queued.length === 3, 'message 3 routed into s-1');
+      const out3 = track(p3);
+      await vi.advanceTimersByTimeAsync(500); // req-1's limit, at 1_000
+      await waitFor(() => t.turnErrors.some((e) => e.reqId === 'req-1'), 'req-1 timed out');
+      await t.endSegment('s-1', 'conv-1', 'req-1', []);
+      release();
+      await p1;
+      await flush();
+      expect(out3).toEqual([]);
+      expect(t.turnErrors.filter((e) => e.reqId === 'req-3')).toEqual([]);
+    });
+  });
+
+  // TASK-1263 — a decision continuation @ax/decisions queued on the old
+  // sandbox that the runner didn't fold has no wait to move (R30): its entry
+  // goes with the old inbox. Once that sandbox is cut off, its caller is told.
+  describe('TASK-1263: a decision continuation queued on the old sandbox and not folded is told it ended', () => {
+    it('told sandbox-terminated once the old sandbox is cut off, not before; one the old runner finished first is not', async () => {
+      let releaseTerminate!: () => void;
+      const t = await setup({ terminateGate: new Promise<void>((r) => { releaseTerminate = r; }) });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      // @ax/decisions resumes each, then queues its entry on s-1. The runner folds neither.
+      await t.resume('conv-1', 'cont-1');
+      await t.resume('conv-1', 'cont-done');
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.proxyCloses.includes('s-1'), 'the old sandbox closing');
+      for (let i = 0; i < 20; i++) await flush();
+      expect(t.turnErrors).toEqual([]); // until the terminate, the old runner can still answer them
+      await t.emitTurnEnd('s-1', 'conv-1', 'cont-done', 'assistant'); // and it answers one
+      releaseTerminate();
+      await waitFor(() => t.notes().length === 1, 'the note');
+      await flush();
+      expect(t.turnErrors).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
+      await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+      expect(await p1).toEqual({ kind: 'complete', messages: [] });
+      expect(t.turnErrors).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
+    });
+
+    it('only one resumed while this request ran and before its swap, streamed, for this conversation and agent, and not folded', async () => {
+      let releaseTerminate!: () => void;
+      const t = await setup({ terminateGate: new Promise<void>((r) => { releaseTerminate = r; }) });
+      await t.resume('conv-1', 'cont-early'); // before this request: its own turn ran before this one
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
+      await t.resume('conv-1', 'cont-dark', AGENT.id, { streamed: false });
+      await t.resume('conv-2', 'cont-conv2');
+      await t.resume('conv-1', 'cont-agent2', 'agent-2');
+      await t.resume('conv-1', 'cont-folded');
+      await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-folded']);
+      await waitFor(() => t.proxyCloses.includes('s-1'), 'the old sandbox closing');
+      await t.resume('conv-1', 'cont-late'); // after the swap began: it may have read the new session
+      releaseTerminate();
+      await waitFor(() => t.notes().length === 1, 'the note');
+      await flush();
+      expect(t.turnErrors).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
+      await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+      expect(await p1).toEqual({ kind: 'complete', messages: [] });
+      expect(t.turnEnds).toEqual([{ reqId: 'req-1', sessionId: t.opens[1]!.sessionId, foldedReqIds: ['cont-folded'] }]);
+      expect(t.turnErrors).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
+    });
+
+    it('a restart whose new sandbox fails to open: the queued one is told at the close, the folded one by the finally, each once', async () => {
+      const t = await setup({ openSessionThrowsOn: 2 });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
+      await t.resume('conv-1', 'cont-folded');
+      await t.endSegment('s-1', 'conv-1', 'req-1', ['cont-folded']);
+      expect(await p1).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
+      await flush();
+      expect(t.turnErrors).toEqual([
+        { reqId: 'cont-1', reason: 'sandbox-terminated' },
+        { reqId: 'req-1', reason: 'dev-service-failed', detail: expect.stringContaining('mongo') },
+        { reqId: 'cont-folded', reason: 'dev-service-failed' },
+      ]);
+    });
+
+    it('(guard) a swap that throws before closing the old sandbox tells the queued one nothing: the old runner still has it', async () => {
+      let acted = false;
+      const t = await setup({
+        throwOnLog: 'conversation_bind_failed_restart',
+        onBind: (i, r) => {
+          if (acted || i.reqId !== 'req-1' || i.sessionId === 's-1') return;
+          acted = true;
+          Object.assign(r, { activeSessionId: i.sessionId, activeReqId: i.reqId });
+          throw new Error('connection reset');
+        },
+      });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
+      const thrown = p1.then(() => null, (err: unknown) => err);
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      expect(await thrown).toBeInstanceOf(Error);
+      await flush();
+      expect(t.terminated).toEqual([]);
+      expect(t.turnErrors.filter((e) => e.reqId === 'cont-1')).toEqual([]);
+    });
+
+    it('a terminate that fails still tells it: the old sandbox is killed all the same, so its runner is cut off', async () => {
+      const t = await setup({ terminateFailsFor: 's-1' });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.notes().length === 1, 'the note');
+      await flush();
+      expect(t.logs.some((l) => l.includes('service_restart_terminate_failed'))).toBe(true);
+      expect(t.handles.get('s-1')!.state.kills).toBe(1);
+      expect(t.turnErrors).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
+      await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+      expect(await p1).toEqual({ kind: 'complete', messages: [] });
+      expect(t.turnErrors).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
+    });
+
+    it('(guard) a terminate that fails and whose failure line throws tells it nothing: no kill was sent, the old runner may still answer', async () => {
+      const t = await setup({ terminateFailsFor: 's-1', throwOnLog: 'service_restart_terminate_failed' });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
+      const thrown = p1.then(() => null, (err: unknown) => err);
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      expect(await thrown).toBeInstanceOf(Error);
+      await flush();
+      expect(t.handles.get('s-1')!.state.kills).toBe(0);
+      expect(t.turnErrors.filter((e) => e.reqId === 'cont-1')).toEqual([]);
+    });
+
+    it('a close that throws once the terminate has landed still tells it: the old runner is cut off', async () => {
+      // The old proxy's close fails after the terminate, and its failure line can't be logged.
+      let failClose!: (err: Error) => void;
+      const t = await setup({
+        proxyCloseGate: new Promise<void>((_resolve, fail) => { failClose = fail; }),
+        throwOnLog: 'proxy_close_session_failed',
+      });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
+      const thrown = p1.then(() => null, (err: unknown) => err);
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.terminated.includes('s-1'), 'the old session revoked');
+      failClose(new Error('proxy unreachable'));
+      expect(await thrown).toBeInstanceOf(Error);
+      await flush();
+      expect(t.turnErrors.filter((e) => e.reqId === 'cont-1')).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
+    });
+
+    it('told after a failed rebind is tried again (TASK-1258), so the row is bound again by then', async () => {
+      // R19 fails once without writing (a database error): the old session's
+      // terminate clears the row, and the retry after it binds the new session.
+      let failed = false;
+      const t = await setup({
+        onBind: (i) => {
+          if (failed || i.reqId !== 'req-1' || i.sessionId === 's-1') return;
+          failed = true;
+          throw new Error('connection reset');
+        },
+      });
+      const rowWhenTold: Array<string | null> = [];
+      t.h.bus.subscribe<{ reqId: string }>('chat:turn-error', 'test/row-when-told', async (_c, p) => {
+        if (p.reqId === 'cont-1') rowWhenTold.push(t.row('conv-1').activeSessionId);
+        return undefined;
+      });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.notes().length === 1, 'the note');
+      await flush();
+      const fresh = t.opens[1]!.sessionId;
+      expect(rowWhenTold).toEqual([fresh]);
+      await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+      expect(await p1).toEqual({ kind: 'complete', messages: [] });
+      expect(t.turnErrors).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
     });
   });
 

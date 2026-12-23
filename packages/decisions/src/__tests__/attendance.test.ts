@@ -460,7 +460,7 @@ describe('deliverResolution', () => {
         }),
       ).toEqual({ delivered: true, streamReqId: null });
       expect(asked).toEqual([
-        { userId: 'u1', agentId: 'a1', payload: { decisionId: 'dec_1', outcome: 'approved' } },
+        { userId: 'u1', agentId: 'a1', payload: { decisionId: 'dec_1', outcome: 'approved', streamed: false } },
       ]);
       expect(queued).toHaveLength(1);
     });
@@ -473,6 +473,23 @@ describe('deliverResolution', () => {
       bus.subscribe<unknown>('chat:resume', 'test-gate', async (c) => { asked.push(c.reqId); });
       await deliverResolution({ bus, ctx: ctx(), decision: decision(), outcome: 'approved', continuationReqId: 'req-metered' });
       expect(asked).toEqual(['req-metered']);
+    });
+
+    it('TASK-1263: tells the gate whether a caller follows the continuation (streamed)', async () => {
+      const bus = new HookBus();
+      withConversations(bus, { 'conv-web': { origin: 'web', activeSessionId: 'sess-1' } });
+      withSessionQueue(bus);
+      const seen: unknown[] = [];
+      bus.subscribe<unknown>('chat:resume', 'test-gate', async (_c, payload) => { seen.push(payload); });
+      await deliverResolution({ bus, ctx: ctx(), decision: decision(), outcome: 'approved', continuationReqId: 'req-follow' });
+      // A malformed id rides as absent: the agent runs it dark.
+      await deliverResolution({ bus, ctx: ctx(), decision: decision(), outcome: 'approved', continuationReqId: '' });
+      await deliverResolution({ bus, ctx: ctx(), decision: decision(), outcome: 'dismissed' });
+      expect(seen).toEqual([
+        { decisionId: 'dec_1', outcome: 'approved', streamed: true },
+        { decisionId: 'dec_1', outcome: 'approved', streamed: false },
+        { decisionId: 'dec_1', outcome: 'dismissed', streamed: false },
+      ]);
     });
 
     it('does NOT wake the agent when the gate says no, for a dismissal as well', async () => {
