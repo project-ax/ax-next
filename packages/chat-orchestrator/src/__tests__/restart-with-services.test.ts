@@ -14,7 +14,7 @@ import {
 import { createTestHarness } from '@ax/test-harness';
 import { createChatOrchestratorPlugin } from '../index.js';
 import { RESTART_WITH_SERVICES, STOP_SERVICES, type ServiceToolResult } from '../service-tools.js';
-import { SERVICE_SET_READ_FAILED_NOTE } from '../service-sets.js';
+import { SERVICE_SET_READ_FAILED_NOTE, serviceSetFailurePromptLine, type ServiceSetFailure } from '../service-sets.js';
 
 // ---------------------------------------------------------------------------
 // Dev services on demand (spec §3.2, R27) — restart_with_services swaps the
@@ -855,14 +855,17 @@ describe('restart_with_services (dev services on demand)', () => {
     // conv-c had its set on; its sandbox was reaped; the agent is at its cap.
     const pc = t.invoke('s-c', 'conv-c', 'req-c');
     await waitFor(() => t.queued.filter((q) => q.entry.type === 'user-message').length === 2, 'turn c');
-    // No services, and a prompt that only offers the set: nothing else.
+    // No services; the prompt offers the set and says why this conversation's
+    // set was turned off (TASK-1267), nothing else.
     expect(t.opens.at(-1)).toEqual({
       sessionId: 's-c',
       augment:
         'Service sets you can start with restart_with_services: "e2e" ("e2e": mongo). Starting one ' +
         'restarts your sandbox inside this turn, so save your work first (push your branch, or write to ' +
-        '/files). Turn them off with stop_services.',
+        '/files). Turn them off with stop_services.\n\n' +
+        serviceSetFailurePromptLine({ set: 'e2e', cause: 'at-cap' }),
     });
+    expect(t.opens.at(-1)!.augment).toContain('as many conversations running services as it\'s allowed');
     expect(t.row('conv-c').serviceSet).toBeNull();
     expect(t.setServiceSetCalls.at(-1)).toEqual({ conversationId: 'conv-c', userId: AGENT.ownerId, serviceSet: null });
     await t.emitTurnEnd('s-c', 'conv-c', 'req-c', 'assistant');
@@ -2978,6 +2981,115 @@ describe('restart_with_services: a failed services open is told to the agent (TA
     const next = await spawnTurn(t, 'req-4');
     expect(next.open.augment).toContain('dev service "mongo" failed');
     await endTurn(t, next.open.sessionId, 'req-4', next.p);
+  });
+
+  // ---- TASK-1267: the agent hears why its conversation's set is off, or kept for a turn ----
+  describe('TASK-1267: a set a spawn turned off or kept, or that failed to fold, is told to the agent', () => {
+    const line = (set: string, cause: NonNullable<ServiceSetFailure['cause']>) => serviceSetFailurePromptLine({ set, cause });
+
+    it('a set no connector offers any more is turned off, and the sandbox answering is told, once', async () => {
+      const t = await setup({ rows: { 'conv-1': { serviceSet: 'old-set' } } });
+      const first = await spawnTurn(t, 'req-1');
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      expect(first.open.augment).toContain(line('old-set', 'set-unavailable'));
+      await endTurn(t, first.open.sessionId, 'req-1', first.p);
+      await exitSandbox(t, first.open.sessionId);
+      const next = await spawnTurn(t, 'req-2');
+      expect(next.open.augment).not.toContain('"old-set"');
+      await endTurn(t, next.open.sessionId, 'req-2', next.p);
+    });
+
+    it('a set whose connector now runs it always-on is told as turned off, with no claim that the sandbox lacks it', async () => {
+      const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, connectorMode: 'always' });
+      const first = await spawnTurn(t, 'req-1');
+      expect(first.open.services?.map((s) => s.name)).toEqual(['mongo']);
+      expect(first.open.augment).toContain(line('e2e', 'set-unavailable'));
+      expect(first.open.augment).not.toMatch(/none of its services|without services/);
+      await endTurn(t, first.open.sessionId, 'req-1', first.p);
+    });
+
+    it('a failed connector read keeps the set and says so; the next sandbox starts it and hears nothing', async () => {
+      const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, listEffectiveThrowsOn: 1 });
+      const first = await spawnTurn(t, 'req-1');
+      expect(t.row('conv-1').serviceSet).toBe('e2e');
+      expect(first.open.augment).toContain(line('e2e', 'connectors-read-failed'));
+      await endTurn(t, first.open.sessionId, 'req-1', first.p);
+      const next = await spawnTurn(t, 'req-2'); // routing retires the plain sandbox for the set mismatch
+      expect(next.open.services?.map((s) => s.name)).toEqual(['mongo']);
+      expect(next.open.augment).not.toContain("couldn't be read");
+      await endTurn(t, next.open.sessionId, 'req-2', next.p);
+    });
+
+    it('a second failed read in a row turns the set off and says so', async () => {
+      const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, listEffectiveThrowsOn: 'always' });
+      const first = await spawnTurn(t, 'req-1');
+      await endTurn(t, first.open.sessionId, 'req-1', first.p);
+      const second = await spawnTurn(t, 'req-2');
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      expect(second.open.augment).toContain(line('e2e', 'connectors-read-failed-again'));
+      expect(second.open.augment).not.toContain('The set is still on');
+      await endTurn(t, second.open.sessionId, 'req-2', second.p);
+    });
+
+    it('a clear whose write failed tells nothing yet; the re-spawn whose clear lands tells it', async () => {
+      const t = await setup({ rows: { 'conv-1': { serviceSet: 'old-set' } }, setServiceSetThrowsOn: 1 });
+      const first = await spawnTurn(t, 'req-1');
+      expect(t.row('conv-1').serviceSet).toBe('old-set');
+      expect(first.open.augment).not.toContain('"old-set"');
+      await endTurn(t, first.open.sessionId, 'req-1', first.p);
+      const next = await spawnTurn(t, 'req-2'); // the row still names the set: routing retires the plain sandbox
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      expect(next.open.augment).toContain(line('old-set', 'set-unavailable'));
+      await endTurn(t, next.open.sessionId, 'req-2', next.p);
+    });
+
+    it('a set that fails to fold (C2) is told at the next sandbox, once; an internal fold failure too', async () => {
+      const t = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } }, alwaysOnCollision: true });
+      expect(await t.invoke('s-1', 'conv-1', 'req-1')).toMatchObject({ kind: 'terminated', reason: 'connector-services-invalid' });
+      const next = await spawnTurn(t, 'req-2');
+      expect(next.open.augment).toContain(line('e2e', 'fold-failed'));
+      await endTurn(t, next.open.sessionId, 'req-2', next.p);
+      await exitSandbox(t, next.open.sessionId);
+      const after = await spawnTurn(t, 'req-3');
+      expect(after.open.augment).not.toContain("couldn't be set up");
+      await endTurn(t, after.open.sessionId, 'req-3', after.p);
+
+      const u = await setup({ rows: { 'conv-1': { serviceSet: 'e2e' } } });
+      u.h.bus.registerService('services:validate', 'test-validator', async () => { throw new Error('validator bug'); });
+      expect(await u.invoke('s-1', 'conv-1', 'req-1')).toMatchObject({ kind: 'terminated', reason: 'connector-services-internal' });
+      const nextU = await spawnTurn(u, 'req-2');
+      expect(nextU.open.augment).toContain(line('e2e', 'fold-failed'));
+      await endTurn(u, nextU.open.sessionId, 'req-2', nextU.p);
+    });
+
+    it("an outsider's turn neither hears a dropped set's notice nor spends it", async () => {
+      const t = await setup({ rows: { 'conv-1': { serviceSet: 'old-set' } } });
+      const outsider = await spawnTurn(t, 'req-1', 'external');
+      expect(t.row('conv-1').serviceSet).toBeNull();
+      expect(outsider.open.augment).not.toContain('"old-set"');
+      await endTurn(t, outsider.open.sessionId, 'req-1', outsider.p);
+      await exitSandbox(t, outsider.open.sessionId);
+      const member = await spawnTurn(t, 'req-2');
+      expect(member.open.augment).toContain(line('old-set', 'set-unavailable'));
+      await endTurn(t, member.open.sessionId, 'req-2', member.p);
+    });
+
+    it("a restart's own drop is told by its note, not again by the prompt", async () => {
+      const t = await setup({ listEffectiveThrowsOn: 2 });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'the first message');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.notes().length === 1, 'the host note');
+      expect(t.notes()[0]!.entry.note).toBe(SERVICE_SET_READ_FAILED_NOTE);
+      expect(t.opens[1]!.augment).not.toContain("couldn't be read");
+      await t.emitTurnEnd(t.opens[1]!.sessionId, 'conv-1', 'req-1', 'assistant');
+      expect(await p1).toEqual({ kind: 'complete', messages: [] });
+      const next = await spawnTurn(t, 'req-2');
+      expect(next.open.services?.map((s) => s.name)).toEqual(['mongo']);
+      expect(next.open.augment).not.toContain("couldn't be read");
+      await endTurn(t, next.open.sessionId, 'req-2', next.p);
+    });
   });
 });
 
