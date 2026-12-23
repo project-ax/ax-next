@@ -6050,6 +6050,8 @@ export function createOrchestrator(
     // entry is consumed there, when this sandbox was told it, or — on ANY turn,
     // outsider and first-run setup included — when it folds that same set and
     // opens: the set starts now, so the notice is no longer true.
+    // A restart's spawn passes no reqId: it reuses its request's, and the
+    // present-tense read-failed wording is only for the spawn that found it.
     const serviceSetFailureAtSpawn =
       ctx.conversationId !== undefined ? serviceSetFailureByConversation.get(ctx.conversationId) : undefined;
     const serviceSetFailureHeard =
@@ -6058,7 +6060,7 @@ export function createOrchestrator(
       agentConfig.identity?.bootstrapMode !== true;
     const serviceSetFailureLine =
       serviceSetFailureHeard && serviceSetFailureAtSpawn.set !== serviceSet?.set
-        ? serviceSetFailurePromptLine(serviceSetFailureAtSpawn, { reqId: ctx.reqId })
+        ? serviceSetFailurePromptLine(serviceSetFailureAtSpawn, restart === undefined ? { reqId: ctx.reqId } : {})
         : '';
     if (serviceSetFailureLine.length > 0) {
       agentConfig.systemPromptAugment =

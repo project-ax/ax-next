@@ -305,7 +305,8 @@ export function serviceSetFailureFrom(
  * connector may run them always-on now. It points at the connectors' skills,
  * whose services line says which run here (TASK-1243).
  *
- * `spawn.reqId` is the request of the spawn hearing the line. The read-failed
+ * `spawn.reqId` is the request of the spawn hearing the line (none for a
+ * restart's spawn, which reuses its request's reqId). The read-failed
  * lines say "when this sandbox opened, so it may be missing some of them" only
  * when it is the request whose spawn found the failure (`failure.reqId`); any
  * later sandbox, whose own read may have worked, hears them in the past tense.
