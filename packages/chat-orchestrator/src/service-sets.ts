@@ -367,8 +367,8 @@ export function serviceSetFailurePromptLine(
             "conversation: the next message's sandbox tries to start it again, and if the connectors still " +
             "can't be read then, the set is turned off. If the person needs those services now, tell them " +
             "they couldn't be started this time."
-        : "The agent's connectors couldn't be read when an earlier sandbox in this conversation opened, so " +
-            `the ${s} service set isn't on in this sandbox. The set is still on for this conversation: the ` +
+        : "The agent's connectors couldn't be read for an earlier sandbox in this conversation, so the " +
+            `${s} service set isn't on in this sandbox. The set is still on for this conversation: the ` +
             "next message's sandbox tries to start it again. If the person needs those services now, tell " +
             "them they couldn't be started this time.";
     case 'connectors-read-failed-again':
