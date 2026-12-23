@@ -114,6 +114,21 @@ describe('extractWritablePathFromLog', () => {
     }
   });
 
+  it('an "Operation not permitted" that is not about owner or permissions gets no subfolder advice', () => {
+    // A container that never started: the runtime's own error, in a pod's
+    // waiting/terminated message. It has an error word and a path, but the
+    // service never tried to chmod or chown anything, so "use a subfolder"
+    // would be wrong advice.
+    for (const tail of [
+      'Error: failed to create containerd task: failed to mount /run/containerd/io.containerd.runtime.v2.task/k8s.io/abc/rootfs: operation not permitted',
+      'failed to start: open /dev/fuse: operation not permitted',
+    ]) {
+      expect(extractWritablePathFromLog(tail), tail).toStrictEqual({
+        reason: SERVICE_DIAGNOSIS_REASONS.startupFailed,
+      });
+    }
+  });
+
   it('a read-only line before it still wins', () => {
     expect(
       extractWritablePathFromLog(

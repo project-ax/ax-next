@@ -114,11 +114,15 @@ function absolutePathOn(line: string): string | undefined {
  *   - EACCES / "permission denied"       → reason 'permission denied'
  *   - EPERM / "operation not permitted"  → reason 'operation not permitted',
  *     but only on a line that also has an error word (error, fatal, could not,
- *     couldn't, cannot, can't, failed, unable to) and an absolute path.
+ *     couldn't, cannot, can't, failed, unable to), says what was refused was
+ *     an owner or mode change (chmod, chown, permissions, ownership, owner),
+ *     and has an absolute path.
  *     Postgres's entrypoint runs `chmod … || :`, so every healthy start logs a
  *     harmless "Operation not permitted" line: without the error word, an
- *     unrelated failure would get ownership advice. initdb's fatal line has
- *     both. An EPERM line without both doesn't stop the scan.
+ *     unrelated failure would get ownership advice. Without the owner/mode
+ *     word, a runtime error (a failed mount in a pod's waiting message) would
+ *     get it too. initdb's fatal line has all three. An EPERM line
+ *     without all three doesn't stop the scan.
  * The first matching LINE wins; we pull the first absolute-path token on it.
  * Unrecognized input → `{ reason: 'startup failed' }` (no path).
  */
@@ -134,6 +138,7 @@ export function extractWritablePathFromLog(
   const permRe = /\bEACCES\b|permission denied/i;
   const notPermittedRe = /\bEPERM\b|operation not permitted/i;
   const errorWordRe = /\b(?:error|fatal|could not|couldn't|cannot|can't|failed|unable to)\b/i;
+  const ownerOrModeRe = /\b(?:chmod|chown|permissions|ownership|owner)\b/i;
 
   for (const line of lines) {
     const isReadOnly = readOnlyRe.test(line);
@@ -145,7 +150,7 @@ export function extractWritablePathFromLog(
       const path = absolutePathOn(line);
       return path !== undefined ? { path, reason } : { reason };
     }
-    if (notPermittedRe.test(line) && errorWordRe.test(line)) {
+    if (notPermittedRe.test(line) && errorWordRe.test(line) && ownerOrModeRe.test(line)) {
       const path = absolutePathOn(line);
       if (path !== undefined) {
         return { path, reason: SERVICE_DIAGNOSIS_REASONS.notPermitted };
