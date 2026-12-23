@@ -130,7 +130,9 @@ The pod then mounts an `emptyDir` over every volume folder the service did not d
 
 - **Read-only (1 MiB).** The default. A write there fails with `EROFS`, and the fix is to add the path to `writablePaths`.
 - **Writable, sized like a declared path.** Used when the folder sits inside a declared path, or a declared path sits inside it. Postgres 18 is the example: it marks `/var/lib/postgresql` as a volume, and a service that declares `/var/lib/postgresql/data/pgdata` needs a writable parent for that mount point.
-- **Writable, 1 MiB.** Used when the only mounts inside the folder are other covers. The runtime needs to create their mount points, and that's all. An image can't earn storage by nesting volume folders.
+- **Writable, 1 MiB.** Used when the only mounts inside the folder are other covers. The runtime needs to create their mount points, and that's all, so nesting volume folders doesn't earn an image storage. A service that writes more than 1 MiB there gets its pod evicted mid-session, with no `EROFS` and no "add to `writablePaths`" hint; the fix is still to declare the folder.
+
+Storage still follows the image's volume list in one way: every image folder inside or above a declared path gets its own `storageMiB`-sized `emptyDir`, on top of the declared path's. So the most disk one service can hold is (declared paths + image folders inside or above them) × `storageMiB`, at most 32 × `storageMiB`. That's sized and counted by the kubelet, which is the point; before TASK-1275 those folders were neither.
 
 **If we can't read an image's settings, the session does not start.** The refusal says `image settings unreadable` and names the service. That includes an image whose index doesn't tell us which build the node would run, and settings we can't read the way containerd would.
 
