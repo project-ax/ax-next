@@ -395,6 +395,34 @@
       "expect": "accept"
     },
     {
+      "desc": "nothing before the @ (bare digest)",
+      "value": {
+        "name": "db",
+        "image": "@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "ports": [
+          5432
+        ],
+        "env": {
+          "A": "b"
+        }
+      },
+      "expect": "reject"
+    },
+    {
+      "desc": "line break after the digest",
+      "value": {
+        "name": "db",
+        "image": "postgres@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        "ports": [
+          5432
+        ],
+        "env": {
+          "A": "b"
+        }
+      },
+      "expect": "reject"
+    },
+    {
       "desc": "missing image",
       "value": {
         "name": "db",

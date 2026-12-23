@@ -38,7 +38,9 @@ const SERVICE_NAME_RE = /^[a-z][a-z0-9-]{0,63}$/;
  *  Don't anchor it with `^.+` either: `.` stops at a line break, so that would
  *  refuse images accepted today, and stored rows must keep opening (TASK-945).
  *  @ax/connectors, @ax/sandbox-protocol and @ax/sandbox-subprocess keep
- *  identical copies (golden vectors). No flags: /g or /y keeps `lastIndex`. */
+ *  identical copies: the golden vectors pin the two schema copies both ways
+ *  (accept and reject), and sandbox-subprocess's compose test pins its re-check.
+ *  No flags: /g or /y keeps `lastIndex`, and /m would accept a trailing line. */
 const DIGEST_PINNED_IMAGE_RE = /.@sha256:[0-9a-f]{64}$/;
 
 /** Whether `image` passes the descriptor's digest-pin check (I8). Linear in

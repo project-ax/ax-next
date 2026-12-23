@@ -159,6 +159,9 @@ describe('descriptorsToComposeProject — translation', () => {
     expect(performance.now() - t0).toBeLessThan(500);
     // Accepts what the wire schema accepts: a line break before the repository passes.
     expect(() => descriptorsToComposeProject([svc({ image: `x\npostgres@${DIGEST}` })])).not.toThrow();
+    // ...and refuses what it refuses: nothing before the @, or a line break after the digest.
+    expect(() => descriptorsToComposeProject([svc({ image: `@${DIGEST}` })])).toThrow(/digest-pinned/);
+    expect(() => descriptorsToComposeProject([svc({ image: `postgres@${DIGEST}\n` })])).toThrow(/digest-pinned/);
   });
 
   it('rejects an invalid service name (defense in depth)', () => {

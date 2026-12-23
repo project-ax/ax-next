@@ -64,6 +64,9 @@ import { checkServiceSetClashes } from './service-set-checks.js';
 //     the count out). Everything after that reads part of what was counted, or
 //     works on at most COMPOSE_SERVICES_MAX services. More than
 //     COMPOSE_PROFILES_MAX profiles is refused too (each one is a picker option).
+//     Known gap: these run AFTER js-yaml has parsed the file, and js-yaml turns
+//     a list used as a mapping key into one string, so `? [*s, *s, …]` copies an
+//     aliased string once per alias while parsing (TASK-1270 review; follow-up).
 // ---------------------------------------------------------------------------
 
 /** One field we removed from a service because it can't cross into the sandbox.
