@@ -22,6 +22,25 @@ describe('@ax/core/turn-error-text', () => {
     expect(turnErrorLabel('dev-service-failed')).toBe('A dev service failed to start.');
   });
 
+  it('each dev-services fold failure has its own sentence, with a next step and no web-only screen (TASK-1267)', () => {
+    const invalid = turnErrorLabel('connector-services-invalid');
+    const internal = turnErrorLabel('connector-services-internal');
+    expect(invalid).toBe(
+      'The agent couldn’t start because its dev services are set up in a way that doesn’t work. Retry to continue. If it keeps happening, ask an admin to check the agent’s connectors.',
+    );
+    expect(internal).toBe(
+      'The agent couldn’t start because something went wrong on our side while setting up its dev services. Retry to continue. If it keeps happening, ask an admin to take a look.',
+    );
+    for (const s of [invalid!, internal!]) {
+      expect(s).not.toBe(DEFAULT_TURN_ERROR);
+      expect(s).toContain('Retry to continue.');
+      expect(s).toContain('ask an admin');
+      expect(s).not.toMatch(/connector-services|Open Connectors|Settings/);
+    }
+    expect(invalid).not.toBe(internal);
+    expect(internal).toContain('on our side');
+  });
+
   it.each(['sandbox-terminated', '', 'toString', 'constructor', 'valueOf', '__proto__', 'hasOwnProperty'])(
     'turnErrorLabel(%j) is undefined, never an inherited member',
     (reason) => expect(turnErrorLabel(reason)).toBeUndefined(),

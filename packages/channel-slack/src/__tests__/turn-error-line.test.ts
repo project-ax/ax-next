@@ -85,6 +85,8 @@ describe('turnFailureLine: what a failed Slack turn says (TASK-1250)', () => {
       'chat:start:usage-check-unavailable',
       'connector-needs-reconnect',
       'connectors-need-reconnect',
+      'connector-services-invalid',
+      'connector-services-internal',
     ]) {
       expect(turnFailureLine({ reason }, 'external', LINK), reason).toBe(COPY.turnFailed);
       expect(turnFailureLine({ reason }, 'dm', LINK), reason).not.toBe(COPY.turnFailed);

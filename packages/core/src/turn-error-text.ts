@@ -48,6 +48,21 @@ export const ERROR_LABELS: Readonly<Record<string, string>> = Object.freeze({
   // specifics (which service, which path) ride the optional `detail` field and
   // are appended by each reader; this is the headline.
   'dev-service-failed': 'A dev service failed to start.',
+  // TASK-1267 — the dev services folded for a spawn couldn't be set up (C2).
+  // `-invalid`: a clash (two services with one name) or a setting the validator
+  // refuses; only the admin who created a connector can change its services, so
+  // a repeat is an admin's. If the conversation's on-demand set was involved,
+  // the host already turned it off, so a retry starts without it (and the agent
+  // is told). `-internal`: our bug while folding; the same retry-then-admin
+  // path. Neither points at a web-only screen, so Slack says them as they are
+  // on a member's turn; both stay off Slack's `OUTSIDER_TURN_ERRORS` (fail
+  // closed: the agent's connector setup is the owner's business, TASK-1091).
+  // Not in `CONNECTORS_TAB_REASONS`: the agent's Connectors tab doesn't fix a
+  // connector's services.
+  'connector-services-invalid':
+    'The agent couldn’t start because its dev services are set up in a way that doesn’t work. Retry to continue. If it keeps happening, ask an admin to check the agent’s connectors.',
+  'connector-services-internal':
+    'The agent couldn’t start because something went wrong on our side while setting up its dev services. Retry to continue. If it keeps happening, ask an admin to take a look.',
   // PR 4 — the agent's model names a provider (the bit before the first `/`)
   // that this deployment has no configuration for, so there is nowhere to send
   // the turn. An operator fixes it by picking a different model for the agent,
