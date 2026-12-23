@@ -14,6 +14,7 @@ const pages: Record<string, () => string> = {
 const make = pages[process.argv[2] ?? ''];
 if (make === undefined) throw new Error(`no such page: ${process.argv[2]}`);
 const page = make();
-const started = performance.now();
+const from = process.threadCpuUsage();
 const result = prepareArtifactHtml(page);
-process.stdout.write(`${JSON.stringify({ ok: result.ok, reason: result.ok ? null : result.reason, ms: Math.round(performance.now() - started) })}\n`);
+const { user, system } = process.threadCpuUsage(from);
+process.stdout.write(`${JSON.stringify({ ok: result.ok, reason: result.ok ? null : result.reason, cpuMs: Math.round((user + system) / 1000) })}\n`);
