@@ -92,7 +92,14 @@ What happens, all inside the one `agent:invoke`:
 
 1. The tool records the set on the conversation (§3.3) and returns "Restarting
    with the `e2e` services. Your turn ends here and continues in a new
-   sandbox." The runner finishes its segment.
+   sandbox, …" (it goes on to say the sandbox runs no more tools). From that
+   answer until the segment ends, the sandbox runs no more tools: the host
+   refuses them before they run (`tool:pre-call`), except `stop_services`,
+   which calls the restart off, and `artifact_publish`, which the runner uses
+   to attach files the turn saved (matched by name, so the model's own
+   publish of a saved file runs too). Work the agent hadn't saved is gone with
+   the old sandbox; the refusal asks the agent to tell the person. The
+   runner finishes its segment.
 2. The orchestrator closes the sandbox and opens a new one for the same
    conversation, with the set's services. Opening already waits for sidecars,
    with a budget that grows by 2 minutes per service

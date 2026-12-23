@@ -9,6 +9,7 @@ import {
   PROVIDER_ENDPOINTS,
   parseModelRef,
   providerEndpointFor,
+  reject,
   SYSTEM_PROMPT_AUGMENT_MAX_BODY_CHARS,
   SYSTEM_PROMPT_AUGMENT_OPTIONAL_PREFIX,
   SYSTEM_PROMPT_AUGMENT_REQUIRED_PREFIX,
@@ -22,6 +23,7 @@ import {
   type ChatTurnEndHoldPayload,
   type FireResult,
   type HookBus,
+  type Rejection,
   type SystemPromptAugmentInput,
   type SystemPromptAugmentOutput,
   type SystemPromptLandedPayload,
@@ -103,6 +105,8 @@ import {
 import {
   RESTART_REFUSALS,
   RESTART_WITH_SERVICES,
+  SERVICE_RESTART_ALLOWED_TOOLS,
+  SERVICE_RESTART_TOOL_REFUSAL,
   STOP_RESULTS,
   STOP_SERVICES,
   alreadyOnRefusal,
@@ -2042,6 +2046,7 @@ export function createOrchestrator(
   onConnectorDeleted(ctx: AgentContext, payload: unknown): void;
   onTurnEndHold(ctx: AgentContext, payload: ChatTurnEndHoldPayload): ChatTurnEndHoldPayload | undefined;
   onTurnSegmentEnd(ctx: AgentContext, payload: unknown): void;
+  onToolPreCall(ctx: AgentContext, call: ToolCall): Promise<Rejection | undefined>;
   onChatResume(ctx: AgentContext, payload: unknown): void;
   restartWithServices(ctx: AgentContext, call: ToolCall): Promise<ServiceToolResult>;
   stopServices(ctx: AgentContext, call: ToolCall): Promise<ServiceToolResult>;
@@ -3396,7 +3401,9 @@ export function createOrchestrator(
   //
   //   1. The tool (restartWithServices) claims the request's one restart and a
   //      cap slot, records the set on the conversation, and answers "your turn
-  //      ends here". The runner finishes its segment.
+  //      ends here". From that ok until the segment ends, the sandbox runs no
+  //      more tools (onToolPreCall refuses them at `tool:pre-call`, TASK-1384),
+  //      and the runner finishes its segment.
   //   2. That segment's turn-ends are HELD (R27): @ax/ipc-core asks
   //      `chat:turn-end-hold` before it broadcasts `chat:turn-end`, this
   //      plugin answers held for exactly that sandbox and request
@@ -3827,13 +3834,66 @@ export function createOrchestrator(
       return { ok: false, message: RESTART_REFUSALS.unavailable };
     }
     // A Stop (or stop_services) that landed during the write called it off:
-    // the set goes back off, and the turn ends as usual.
-    if (serviceRestarts.pendingFor(reqId) === undefined) {
+    // the set goes back off, and the turn ends as usual. Otherwise the restart
+    // is accepted here, in the same step as the ok: from now until this
+    // segment ends, the sandbox runs no more tools (onToolPreCall).
+    if (!serviceRestarts.accept(reqId)) {
       await setConversationServiceSet(ctx, conversationId, ctx.userId, null, 'restart-called-off');
       return { ok: false, message: RESTART_REFUSALS.calledOff };
     }
     ctx.logger.info('service_restart_requested', { set: chosen.set, sessionId: ctx.sessionId });
     return { ok: true, message: restartAccepted(chosen.set) };
+  }
+
+  // TASK-1384 — `tool:pre-call`: once a services restart is accepted, the
+  // sandbox it replaces runs no more tools. "Your turn ends here" is text the
+  // model reads, and nothing else stopped it: a call after the ok ran in the
+  // old sandbox, without the new services, and the model could report what it
+  // saw as the new services.
+  //
+  // Keyed by `ctx.sessionId`, @ax/ipc-core's host-stamped session (from the
+  // runner's token, never the call). Pre-call's `ctx.reqId` is minted fresh
+  // per IPC request, not the turn's, so it can't name the restart.
+  //
+  // The window runs from the ok (`accept`, in restartWithServices) to the
+  // segment's closing turn-end (`endSegment`, onTurnSegmentEnd); the tool
+  // turn-end before it doesn't end it. Every pre-call of the turn comes before
+  // that closing turn-end (the runner sends turn-ends last), and a call after
+  // it must pass: the k8s canary's stub idles on a host call there. A restart
+  // called off (Stop, stop_services) or swapped leaves the book, and the
+  // refusal lifts with it.
+  //
+  // Two calls still run in the window (SERVICE_RESTART_ALLOWED_TOOLS):
+  // `stop_services`, the designed way to call the restart off, after which the
+  // old sandbox stays and runs tools again; and `artifact_publish`, which the
+  // runner itself sends at the turn's close to attach files the turn saved.
+  // The exemption matches by name, so the model's own `artifact_publish` gets
+  // through too; it can only publish a file that already exists, and reads no
+  // service.
+  //
+  // Total: a sync book lookup and an exact compare of the untrusted
+  // `call.name` against two constants. It must not throw: `HookBus.fire`
+  // takes a throwing subscriber as a pass, so a throw here would be a silent
+  // allow. It writes no log line; the runner's transcript shows each refusal
+  // as the call's result. `typeof` keeps it total for a malformed payload.
+  //
+  // Not covered (accepted, the TASK-1384 decisions shard): a sibling call the
+  // model issued in the same step as the restart, whose pre-call answered
+  // before the ok (aisdk runs a step's calls concurrently); a turn the old
+  // runner read ahead after the segment, until terminate (TASK-1225); a
+  // runner that skips pre-call altogether (the TASK-906 class): this is a
+  // correctness guard, not containment, and grants nothing; a closing
+  // turn-end that never reaches `endSegment` (its save failed, or the runner's
+  // one POST was lost), which keeps the window open until the request's turn
+  // limit, so a message routed to that sandbox meanwhile has its tools
+  // refused too; and a model that keeps trying other tools after a refusal,
+  // each refused, until it finishes its reply, hits the runner's step cap
+  // (aisdk) or reaches the turn limit (no runner-side stop on this refusal).
+  async function onToolPreCall(ctx: AgentContext, call: ToolCall): Promise<Rejection | undefined> {
+    if (!serviceRestarts.refusesToolsIn(ctx.sessionId)) return undefined;
+    const name = (call as { name?: unknown } | null | undefined)?.name;
+    if (typeof name === 'string' && SERVICE_RESTART_ALLOWED_TOOLS.includes(name)) return undefined;
+    return reject({ reason: SERVICE_RESTART_TOOL_REFUSAL, source: PLUGIN_NAME });
   }
 
   // `tool:execute:stop_services`. Clears the set; restarts nothing (§3.2).
@@ -7555,6 +7615,7 @@ export function createOrchestrator(
     onConnectorDeleted,
     onTurnEndHold,
     onTurnSegmentEnd,
+    onToolPreCall,
     onChatResume,
     restartWithServices,
     stopServices,

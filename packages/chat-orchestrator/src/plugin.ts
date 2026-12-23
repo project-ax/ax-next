@@ -262,6 +262,8 @@ export function createChatOrchestratorPlugin(
         // remembers which continuations the host itself resumed, per
         // conversation and agent, so a failed services restart names only those.
         'chat:resume',
+        // TASK-1384 — refuses tool calls from a sandbox whose services restart was accepted, until that segment ends. See onToolPreCall.
+        'tool:pre-call',
       ],
     },
     async init({ bus }) {
@@ -496,6 +498,22 @@ export function createChatOrchestratorPlugin(
           return undefined;
         },
         { priority: CHAT_RESUME_RECORD_PRIORITY },
+      );
+
+      // TASK-1384 — once a services restart is accepted, its sandbox runs no
+      // more tools until that segment ends (onToolPreCall). -200 runs it ahead
+      // of every other `tool:pre-call` subscriber, and `fire` stops at the
+      // first rejection, so none of them ever sees a refused call: not
+      // @ax/routines' preflight (-100, which can call
+      // `decisions:reject-unstarted-routine-call`), nor @ax/agent-activity and
+      // @ax/decisions (0: the activity line, a standing approval consumed, a
+      // hold raised).
+      const SERVICE_RESTART_TOOL_GUARD_PRIORITY = -200;
+      bus.subscribe<ToolCall>(
+        'tool:pre-call',
+        PLUGIN_NAME,
+        async (ctx, call) => orch.onToolPreCall(ctx, call),
+        { priority: SERVICE_RESTART_TOOL_GUARD_PRIORITY },
       );
 
       // Dev services on demand (spec §3.2) — the two host tools. The ctx is

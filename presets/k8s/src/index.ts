@@ -1271,13 +1271,16 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // `hold` writes a row a human can see and returns immediately instead of
   // blocking anyone inside the 10 s pre-call ceiling.
   //
-  // ORDER IS LOAD-BEARING and asserted in preset.test.ts. Registration order
-  // is subscriber order, `HookBus.fire` stops at the FIRST rejection, and
-  // `Hold` is a `Rejection` subtype — so a hold returned ahead of another
-  // subscriber's outright deny would pre-empt it and ask a human to permit
-  // something the system already forbids. This plugin therefore goes LAST
-  // among the preset's `tool:pre-call` subscribers, after @ax/agent-activity
-  // (observe-only) and after @ax/tool-policy (whose hooks it calls).
+  // ORDER IS LOAD-BEARING and asserted in preset.test.ts. `tool:pre-call`
+  // subscribers run by `priority`, and ties run in registration order. Two run
+  // earlier than the rest: @ax/chat-orchestrator's services-restart tool guard
+  // (-200) and @ax/routines' preflight (-100). `HookBus.fire` stops at the
+  // FIRST rejection, and `Hold` is a `Rejection` subtype — so a hold returned
+  // ahead of another subscriber's outright deny would pre-empt it and ask a
+  // human to permit something the system already forbids. This plugin therefore
+  // goes LAST among the default-priority (0) `tool:pre-call` subscribers, after
+  // @ax/agent-activity (observe-only) and after @ax/tool-policy (whose hooks it
+  // calls).
   //
   // TASK-226 (AW-5) CLOSES the unattended half of that window. Approving an
   // unattended decision now replays the recorded call host-side through the

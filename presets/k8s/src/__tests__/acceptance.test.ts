@@ -781,10 +781,16 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
       const first: StubRunnerScript = {
         entries: [
           { kind: 'tool-call', name: 'restart_with_services', input: { set: 'e2e' }, executesIn: 'host', expectPostCall: false },
+          // TASK-1384: a call after the restart's ok, in the same segment, is
+          // refused at tool.pre-call, so it never reaches the host (the stub
+          // skips a call that isn't allowed).
+          { kind: 'tool-call', name: 'test-probe', input: {}, executesIn: 'host', expectPostCall: false },
           { kind: 'turn-end', reqId: REQ_ID },
           // A real runner idles after its turn-end until the host replaces it;
           // this call never answers, so the stub does too (it would otherwise
-          // `finish` and end the turn from the old sandbox).
+          // `finish` and end the turn from the old sandbox). Its pre-call is
+          // allowed: the restart's tool refusal ends with the segment's closing
+          // turn-end (TASK-1384).
           { kind: 'tool-call', name: 'test-idle', input: {}, executesIn: 'host', expectPostCall: false },
           { kind: 'finish', reason: 'end_turn' },
         ],
@@ -865,14 +871,19 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
       // and the runner's chat:end lands first, so outcome.messages only
       // carries the reply when chat:end wins: a race CI loses under load.
       const chatEndMessages: Array<{ role: string; content: unknown }> = [];
+      let probeCalls = 0;
       const observer: Plugin = {
         manifest: {
-          name: '@ax/preset-k8s/test/on-demand-observer', version: '0.0.0', registers: ['tool:execute:test-idle'], calls: [],
+          name: '@ax/preset-k8s/test/on-demand-observer', version: '0.0.0', registers: ['tool:execute:test-idle', 'tool:execute:test-probe'], calls: [],
           subscribes: ['chat:turn-end', 'chat:end', CHAT_TURN_SEGMENT_END_HOOK],
         },
         init({ bus }) {
           const N = '@ax/preset-k8s/test/on-demand-observer';
           bus.registerService('tool:execute:test-idle', N, () => new Promise<never>(() => {}));
+          bus.registerService('tool:execute:test-probe', N, async () => {
+            probeCalls += 1;
+            return {};
+          });
           bus.subscribe('chat:turn-end', N, async (_c: AgentContext, p: unknown) => {
             turnEndReqIds.push((p as { reqId: string }).reqId);
             return undefined;
@@ -941,6 +952,8 @@ describe('@ax/preset-k8s acceptance (stub runner)', () => {
         expect(opens[1]!.sessionId).not.toBe(opens[0]!.sessionId);
         // The turn ended in the continuation, and exactly once.
         expect(outcome.kind).toBe('complete');
+        // TASK-1384: the old sandbox's call after the restart's ok never ran.
+        expect(probeCalls).toBe(0);
         // The continuation's reply reached the host.
         await vi.waitFor(() => {
           expect([...chatEndMessages].reverse().find((m) => m.role === 'assistant')?.content).toContain(CANARY_TEXT);

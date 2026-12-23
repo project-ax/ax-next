@@ -1,3 +1,4 @@
+import { SERVICE_RESTART_ALLOWED_TOOLS } from '@ax/chat-orchestrator';
 import { HookBus, makeAgentContext, type ToolDescriptor } from '@ax/core';
 import { DISPATCHER_DEPENDENCIES } from '@ax/ipc-core';
 import { REQUEST_CAPABILITY_DESCRIPTOR, SEARCH_CATALOG_DESCRIPTOR } from '@ax/skill-broker';
@@ -733,12 +734,15 @@ describe('@ax/preset-k8s wiring', () => {
   });
 
   it('registers @ax/decisions LAST among the tool:pre-call subscribers (TASK-225)', () => {
-    // Registration order IS subscriber order (`HookBus.subscribe` appends),
-    // `HookBus.fire` stops at the FIRST rejection, and `Hold` is a `Rejection`
-    // subtype. So a hold returned ahead of another subscriber's outright deny
-    // would pre-empt it — asking a human whether to permit something the
-    // system already forbids. A silent reorder is exactly the kind of change
-    // nothing else would catch.
+    // Subscribers run by `priority`, and ties run in registration order. Two
+    // run earlier than the rest: @ax/chat-orchestrator's services-restart tool
+    // guard (-200) and @ax/routines' preflight (-100). @ax/decisions is last
+    // among the default-priority (0) subscribers, which the preset-order check
+    // below covers. `HookBus.fire` stops at the FIRST rejection, and `Hold` is
+    // a `Rejection` subtype. So a hold returned ahead of another subscriber's
+    // outright deny would pre-empt it — asking a human whether to permit
+    // something the system already forbids. A silent reorder is exactly the
+    // kind of change nothing else would catch.
     const plugins = createK8sPlugins(stubConfig);
     const preCallSubscribers = plugins
       .map((p, index) => ({ name: p.manifest.name, index }))
@@ -758,6 +762,10 @@ describe('@ax/preset-k8s wiring', () => {
     // And it must come after the plugin whose hook it calls.
     const names = plugins.map((p) => p.manifest.name);
     expect(names.indexOf('@ax/decisions')).toBeGreaterThan(names.indexOf('@ax/tool-policy'));
+  });
+
+  it("lets the runner's generated-file attach through the services-restart tool guard: the guard names artifact_publish by its real name (TASK-1384)", () => {
+    expect(SERVICE_RESTART_ALLOWED_TOOLS).toContain(ARTIFACT_PUBLISH_DESCRIPTOR.name);
   });
 
   it('does NOT include local-mode-only plugins', () => {

@@ -451,13 +451,18 @@ export class ServiceSandboxCounter {
   }
 }
 
-/** A restart the tool accepted that hasn't swapped the sandbox yet. */
+/** A restart the tool claimed (and, once `accepted`, answered ok) that hasn't swapped the sandbox yet. */
 export interface PendingServiceRestart {
   reqId: string;
   /** The sandbox the request runs in now; only its turn-ends are held. */
   sessionId: string;
   agentId: string;
   set: string;
+  /**
+   * True once the tool answered ok (`accept`). From then until `segmentEnded`,
+   * that sandbox runs no tools (TASK-1384).
+   */
+  accepted: boolean;
   /** True once that sandbox's runner segment has ended (the held turn-end arrived). */
   segmentEnded: boolean;
   /**
@@ -479,7 +484,7 @@ export interface PendingServiceRestart {
  * The orchestrator's book of restarts and cap slots. Every method is
  * synchronous, so a check and the write it guards can't be interleaved.
  *
- * A slot is held first by a REQUEST (a restart the tool accepted, or a spawn
+ * A slot is held first by a REQUEST (a restart the tool claimed, or a spawn
  * of a conversation whose set is on), then by the live SANDBOX that request
  * opened (`transfer`), until that sandbox is reaped, terminated or exits
  * (`releaseSession`). A request's slot that never reached a sandbox is
@@ -494,7 +499,7 @@ export class ServiceRestartBook {
 
   constructor(private readonly counter: ServiceSandboxCounter) {}
 
-  /** Accept a restart: one per request, and only inside the agent's cap. */
+  /** Claim a restart: one per request, and only inside the agent's cap. */
   claim(input: {
     reqId: string;
     sessionId: string;
@@ -511,6 +516,7 @@ export class ServiceRestartBook {
       sessionId: input.sessionId,
       agentId: input.agentId,
       set: input.set,
+      accepted: false,
       segmentEnded: false,
       foldedReqIds: [],
     });
@@ -536,6 +542,31 @@ export class ServiceRestartBook {
 
   pendingFor(reqId: string): PendingServiceRestart | undefined {
     return this.pending.get(reqId);
+  }
+
+  /**
+   * The tool answers ok: mark the pending restart accepted (TASK-1384). False
+   * when nothing is pending for `reqId`, because a Stop or stop_services
+   * called it off during the write.
+   */
+  accept(reqId: string): boolean {
+    const p = this.pending.get(reqId);
+    if (p === undefined) return false;
+    p.accepted = true;
+    return true;
+  }
+
+  /**
+   * True while a restart accepted in this sandbox waits for its segment to
+   * end: that sandbox runs no more tools (TASK-1384). Every way out of the
+   * book (`unclaim`, `cancel`, `take`, `endInvoke`) deletes the entry, so the
+   * refusal lifts with the restart. Only a few restarts are ever pending.
+   */
+  refusesToolsIn(sessionId: string): boolean {
+    for (const p of this.pending.values()) {
+      if (p.sessionId === sessionId && p.accepted && !p.segmentEnded) return true;
+    }
+    return false;
   }
 
   /** True only for a pending restart of exactly this request, in exactly this sandbox. */
