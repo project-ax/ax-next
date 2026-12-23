@@ -458,7 +458,7 @@ describe('restart_with_services (dev services on demand)', () => {
       ok: true,
       message:
         "Restarting with the e2e services. Your turn ends here and continues in a new sandbox, where AX tells you what's running. " +
-        "This sandbox runs no more tools. Anything you ran here used its old services, so don't describe the new ones yet. " +
+        "This sandbox runs no more tools. Anything you ran here ran without the new services, so don't describe them yet. " +
         'Finish this reply in a sentence.',
     });
     expect(t.row('conv-1').serviceSet).toBe('e2e');
@@ -2669,8 +2669,9 @@ describe('TASK-1384: after an ok restart, the old sandbox runs no more tools in 
     }
     expect(SERVICE_RESTART_TOOL_REFUSAL).toBe(
       'Nothing ran. This sandbox is being replaced for your services restart, so it runs no more tools, ' +
-        'and anything you ran here used its old services. Finish this reply in a sentence; your turn carries ' +
-        "on in the new sandbox, where AX tells you what's running.",
+        "and anything you ran here ran without the new services. Work you hadn't saved stays behind with it; " +
+        'if there was any, tell the person. Finish this reply in a sentence; your turn carries on in the new ' +
+        "sandbox, where AX tells you what's running.",
     );
     // The runner attaches files the turn saved to the agent's files with an
     // artifact_publish pre-call at the turn's close, before its turn-ends.

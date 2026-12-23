@@ -3866,20 +3866,28 @@ export function createOrchestrator(
   // `stop_services`, the designed way to call the restart off, after which the
   // old sandbox stays and runs tools again; and `artifact_publish`, which the
   // runner itself sends at the turn's close to attach files the turn saved.
+  // The exemption matches by name, so the model's own `artifact_publish` gets
+  // through too; it can only publish a file that already exists, and reads no
+  // service.
   //
-  // Total, and silent: a sync book lookup and an exact compare of the
-  // untrusted `call.name` against two constants. No log and no throw:
-  // `HookBus.fire` takes a throwing subscriber as a pass, so a throw here (a
-  // logger that throws included) would be a silent allow. The runner's
-  // transcript already shows each refusal. `typeof` keeps it total for a
-  // malformed payload.
+  // Total: a sync book lookup and an exact compare of the untrusted
+  // `call.name` against two constants. It must not throw: `HookBus.fire`
+  // takes a throwing subscriber as a pass, so a throw here would be a silent
+  // allow. It writes no log line; the runner's transcript shows each refusal
+  // as the call's result. `typeof` keeps it total for a malformed payload.
   //
   // Not covered (accepted, the TASK-1384 decisions shard): a sibling call the
   // model issued in the same step as the restart, whose pre-call answered
   // before the ok (aisdk runs a step's calls concurrently); a turn the old
   // runner read ahead after the segment, until terminate (TASK-1225); a
   // runner that skips pre-call altogether (the TASK-906 class): this is a
-  // correctness guard, not containment, and grants nothing.
+  // correctness guard, not containment, and grants nothing; a closing
+  // turn-end that never reaches `endSegment` (its save failed, or the runner's
+  // one POST was lost), which keeps the window open until the request's turn
+  // limit, so a message routed to that sandbox meanwhile has its tools
+  // refused too; and a model that keeps trying other tools after a refusal,
+  // each refused, until it finishes its reply or the turn limit (no
+  // runner-side stop on this refusal yet).
   async function onToolPreCall(ctx: AgentContext, call: ToolCall): Promise<Rejection | undefined> {
     if (!serviceRestarts.refusesToolsIn(ctx.sessionId)) return undefined;
     const name = (call as { name?: unknown } | null | undefined)?.name;

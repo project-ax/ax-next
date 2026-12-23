@@ -95,8 +95,9 @@ export const RESTART_REFUSALS = {
  */
 export const SERVICE_RESTART_TOOL_REFUSAL =
   'Nothing ran. This sandbox is being replaced for your services restart, so it runs no more tools, ' +
-  'and anything you ran here used its old services. Finish this reply in a sentence; your turn carries ' +
-  "on in the new sandbox, where AX tells you what's running.";
+  'and anything you ran here ran without the new services. Work you hadn\'t saved stays behind with it; ' +
+  'if there was any, tell the person. Finish this reply in a sentence; your turn carries on in the new ' +
+  "sandbox, where AX tells you what's running.";
 
 /**
  * TASK-1384 — the only calls that sandbox still runs in that window.
@@ -134,7 +135,7 @@ export function atCapRefusal(max: number): string {
 export function restartAccepted(set: string): string {
   return (
     `Restarting with the ${set} services. Your turn ends here and continues in a new sandbox, where AX tells you what's running. ` +
-    "This sandbox runs no more tools. Anything you ran here used its old services, so don't describe the new ones yet. " +
+    "This sandbox runs no more tools. Anything you ran here ran without the new services, so don't describe them yet. " +
     'Finish this reply in a sentence.'
   );
 }
