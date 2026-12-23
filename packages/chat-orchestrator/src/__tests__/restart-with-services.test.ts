@@ -1409,7 +1409,9 @@ describe('restart_with_services (dev services on demand)', () => {
      * The rebind (R19) fails for a reason other than a newer binding: a DB
      * blip. `times` (default 1) is how many of the restarting request's binds
      * fail, so 2 fails R19 and its retry after the old session's terminate
-     * (TASK-1258), and N2 alone is left to bind. `landed`: each failed write
+     * (TASK-1258), and N2 is left to bind a moved request, or, with none
+     * moved, R19's second chance after the note (TASK-1272); 3 fails that
+     * second chance too. `landed`: each failed write
      * lands all the same, and only the call fails (the bus timed it out and
      * the UPDATE committed later, or the connection reset after the commit).
      */
@@ -1703,18 +1705,174 @@ describe('restart_with_services (dev services on demand)', () => {
         expect(t.turnErrors).toEqual([]);
       });
 
-      it('a retry that fails too is logged, and the turn still finishes in the new sandbox', async () => {
-        const t = await setup({ onBind: failRebind({ times: 2 }) });
-        const { p1, fresh } = await restartAlone(t);
-
-        const warns = t.logs
-          .map((l) => JSON.parse(l) as { level?: string; msg?: string; retry?: boolean })
+      // TASK-1272 — an outage that outlasts the old sandbox's close fails the
+      // retry too. With nothing moved, N2 never runs, so the swap gives the
+      // restarting request one more chance once the new sandbox has its note,
+      // over the same rows the retry would take (old session, unbound row).
+      describe('TASK-1272: a second chance once the note is queued, when the retry failed too', () => {
+        /** Every `conversation_bind_failed_restart` warn, in order. */
+        const bindWarns = (t: Awaited<ReturnType<typeof setup>>) => t.logs
+          .map((l) => JSON.parse(l) as { level?: string; msg?: string; retry?: boolean; afterNote?: boolean; movedReqId?: string })
           .filter((e) => e.level === 'warn' && e.msg === 'conversation_bind_failed_restart');
-        expect(warns.map((e) => e.retry)).toEqual([undefined, true]);
-        expect(t.row('conv-1')).toMatchObject({ activeSessionId: null, activeReqId: null });
-        await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
-        expect(await p1).toEqual({ kind: 'complete', messages: [] });
-        expect(t.turnErrors).toEqual([]);
+
+        it('binds the restarting request after its note, so Stop reaches it', async () => {
+          const t = await setup({ onBind: failRebind({ times: 2 }) });
+          const { p1, fresh } = await restartAlone(t);
+
+          expect(bindWarns(t).map((e) => e.retry)).toEqual([undefined, true]);
+          // R19, the retry (failed at its first try), then the second chance:
+          // old session (cleared by the terminate, so it conflicts), then unbound.
+          expect(rebinds(t).map((b) => b.expectedSessionId)).toEqual(['s-1', 's-1', 's-1', null]);
+          expect(t.row('conv-1')).toMatchObject({ activeSessionId: fresh, activeReqId: 'req-1' });
+          const stop = await t.h.bus.call<unknown, { interrupted: boolean }>(
+            'agent:interrupt', makeAgentContext({ sessionId: 'x', agentId: AGENT.id, userId: AGENT.ownerId }),
+            { conversationId: 'conv-1', userId: AGENT.ownerId },
+          );
+          expect(stop.interrupted).toBe(true);
+          expect(t.queued.at(-1)).toEqual({ sessionId: fresh, entry: { type: 'interrupt' } });
+          await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+          expect(await p1).toEqual({ kind: 'complete', messages: [] });
+          expect(t.turnErrors).toEqual([]);
+        });
+
+        it('runs only after the note is queued', async () => {
+          let release!: () => void;
+          const t = await setup({
+            onBind: failRebind({ times: 2 }),
+            noteGate: new Promise<void>((r) => { release = r; }),
+          });
+          const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+          await waitFor(() => t.queued.length === 1, 'turn 1');
+          expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+          await t.endSegment('s-1', 'conv-1', 'req-1');
+          await waitFor(() => t.opens.length === 2, 'the restart opening');
+          await flush();
+          // R19 and its retry only: the note is held, so no second chance yet.
+          expect(rebinds(t)).toHaveLength(2);
+          expect(t.row('conv-1')).toMatchObject({ activeSessionId: null, activeReqId: null });
+          release();
+          await waitFor(() => t.notes().length === 1, 'the host note');
+          await flush();
+          const fresh = t.opens[1]!.sessionId;
+          expect(t.row('conv-1')).toMatchObject({ activeSessionId: fresh, activeReqId: 'req-1' });
+          await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+          expect(await p1).toEqual({ kind: 'complete', messages: [] });
+        });
+
+        it('takes the row over the old session when its terminate failed', async () => {
+          const t = await setup({ onBind: failRebind({ times: 2 }), terminateFailsFor: 's-1' });
+          const { p1, fresh } = await restartAlone(t);
+
+          expect(t.logs.some((l) => l.includes('service_restart_terminate_failed'))).toBe(true);
+          expect(rebinds(t).map((b) => b.expectedSessionId)).toEqual(['s-1', 's-1', 's-1']);
+          expect(t.row('conv-1')).toMatchObject({ activeSessionId: fresh, activeReqId: 'req-1' });
+          await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+          expect(await p1).toEqual({ kind: 'complete', messages: [] });
+        });
+
+        // R19's write landed (only the call failed), and the retry's first try
+        // failed the same way. The row names the new session with the
+        // restarting request; a new-session row may also be a newer POST that
+        // read it, so the second chance never tries over the new session.
+        it('(guard) never tries over the new session, so a landed write stays as it is', async () => {
+          const t = await setup({ onBind: failRebind({ landed: true, times: 2 }) });
+          const { p1, fresh } = await restartAlone(t);
+
+          expect(rebinds(t).map((b) => b.expectedSessionId)).toEqual(['s-1', 's-1', 's-1', null]);
+          expect(t.row('conv-1')).toMatchObject({ activeSessionId: fresh, activeReqId: 'req-1' });
+          expect(keptNewer(t, 'restart-rebind')).toBe(true);
+          await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+          expect(await p1).toEqual({ kind: 'complete', messages: [] });
+        });
+
+        it('(guard) keeps a newer binding that landed during the open', async () => {
+          let release!: () => void;
+          const t = await setup({
+            onBind: failRebind({ times: 2 }),
+            openGate: { on: 2, until: new Promise<void>((r) => { release = r; }) },
+          });
+          const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+          await waitFor(() => t.queued.length === 1, 'turn 1');
+          expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+          await t.endSegment('s-1', 'conv-1', 'req-1');
+          await waitFor(() => t.opens.length === 2, 'the restart opening');
+          // A newer request bound its own sandbox while the restart's opened.
+          Object.assign(t.row('conv-1'), { activeSessionId: 's-newer', activeReqId: 'req-9' });
+          release();
+          await waitFor(() => t.notes().length === 1, 'the host note');
+          await flush();
+          const fresh = t.opens[1]!.sessionId;
+
+          expect(rebinds(t)).toHaveLength(4);
+          expect(t.row('conv-1')).toMatchObject({ activeSessionId: 's-newer', activeReqId: 'req-9' });
+          expect(keptNewer(t, 'restart-rebind')).toBe(true);
+          await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+          expect(await p1).toEqual({ kind: 'complete', messages: [] });
+          expect(t.turnErrors).toEqual([]);
+        });
+
+        // A request queued for the move whose queueing failed did not move: the
+        // restarting request is still the only one running in the new sandbox.
+        it('runs when the only request to move failed to queue', async () => {
+          const t = await setup({
+            onBind: failRebind({ times: 2 }),
+            onQueueWork: (q) => {
+              if (q.entry.type === 'user-message' && q.entry.reqId === 'req-2' && q.sessionId !== 's-1') {
+                throw new Error('inbox write failed');
+              }
+            },
+          });
+          const { p1, p2, out2 } = await restartWithQueued(t);
+          await t.endSegment('s-1', 'conv-1', 'req-1');
+          await waitFor(() => out2.length === 1, 'req-2 ended');
+          await flush();
+          const fresh = t.opens[1]!.sessionId;
+
+          expect(out2).toEqual([expect.objectContaining({ kind: 'terminated', reason: 'queue-work-failed' })]);
+          expect(t.binds.some((b) => b.reqId === 'req-2' && b.sessionId === fresh)).toBe(false);
+          expect(t.row('conv-1')).toMatchObject({ activeSessionId: fresh, activeReqId: 'req-1' });
+          await p2.catch(() => undefined);
+          await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+          expect(await p1).toEqual({ kind: 'complete', messages: [] });
+        });
+
+        it('(guard) not when a request moved: N2 binds it instead', async () => {
+          const t = await setup({ onBind: failRebind({ times: 2 }) });
+          const { p1, p2 } = await restartWithQueued(t);
+          await t.endSegment('s-1', 'conv-1', 'req-1');
+          await waitFor(() => t.queued.length === 4, 'the note and the moved message');
+          const fresh = t.opens[1]!.sessionId;
+          await waitFor(() => t.binds.some((b) => b.reqId === 'req-2' && b.sessionId === fresh), 'the moved-request bind');
+          await flush();
+
+          expect(rebinds(t)).toHaveLength(2);
+          expect(t.row('conv-1')).toMatchObject({ activeSessionId: fresh, activeReqId: 'req-2' });
+          await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+          await t.emitTurnEnd(fresh, 'conv-1', 'req-2', 'assistant');
+          await Promise.all([p1, p2]);
+        });
+
+        it('(guard) not when the retry bound', async () => {
+          const t = await setup({ onBind: failRebind() });
+          const { p1, fresh } = await restartAlone(t);
+
+          expect(rebinds(t).map((b) => b.expectedSessionId)).toEqual(['s-1', 's-1', null]);
+          await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+          await p1;
+        });
+
+        it('a second chance that fails too is logged, and the turn still finishes in the new sandbox', async () => {
+          const t = await setup({ onBind: failRebind({ times: 3 }) });
+          const { p1, fresh } = await restartAlone(t);
+
+          expect(bindWarns(t).map((e) => [e.retry, e.afterNote])).toEqual([
+            [undefined, undefined], [true, undefined], [true, true],
+          ]);
+          expect(t.row('conv-1')).toMatchObject({ activeSessionId: null, activeReqId: null });
+          await t.emitTurnEnd(fresh, 'conv-1', 'req-1', 'assistant');
+          expect(await p1).toEqual({ kind: 'complete', messages: [] });
+          expect(t.turnErrors).toEqual([]);
+        });
       });
 
       // A retry that bound is R19 bound, late: N2 is strict over the new
