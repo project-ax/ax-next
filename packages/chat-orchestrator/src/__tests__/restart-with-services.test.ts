@@ -618,6 +618,44 @@ describe('restart_with_services (dev services on demand)', () => {
     await waitFor(() => t.row('conv-1').serviceSet === null, 'the set cleared');
   });
 
+  it('TASK-1262: a Stop whose set clear fails, and whose log of it throws, rejects nothing', async () => {
+    // Stop clears the set with `void`: a rejection there is unhandled, and
+    // Node exits on one by default.
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const t = await setup({ setServiceSetThrowsOn: 2 });
+      const p = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'the first message');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      const stopLogs: string[] = [];
+      const stop = await t.h.bus.call<unknown, { interrupted: boolean }>(
+        'agent:interrupt',
+        makeAgentContext({
+          sessionId: 'x', agentId: AGENT.id, userId: AGENT.ownerId,
+          logger: createLogger({
+            reqId: 'stop',
+            writer: (line) => {
+              stopLogs.push(line);
+              if (line.includes('conversation_service_set_write_failed')) throw new Error('log sink down');
+            },
+          }),
+        }),
+        { conversationId: 'conv-1', userId: AGENT.ownerId },
+      );
+      expect(stop.interrupted).toBe(true);
+      await waitFor(() => t.setServiceSetCalls.length === 2, 'the Stop\'s set clear');
+      await waitFor(() => stopLogs.some((l) => l.includes('conversation_service_set_write_failed')), 'its failure logged');
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      await p;
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
   it('a vanished set is cleared at routing', async () => {
     // The row names a set no on-demand connector offers any more (deleted).
     const gone = await setup({ rows: { 'conv-1': { serviceSet: 'old-set' } } });
@@ -2248,6 +2286,40 @@ describe('restart_with_services: a message during the restart open (C1)', () => 
     await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
     await t.emitTurnEnd(t.opens[2]!.sessionId, 'conv-1', 'req-2', 'assistant');
     expect(await p2).toEqual({ kind: 'complete', messages: [] });
+  });
+
+  it('TASK-1262: a failed restart whose set clear cannot be logged still releases the waiting message', async () => {
+    let release!: () => void;
+    const until = new Promise<void>((r) => { release = r; });
+    // The restart's open fails. Its R32 clear (write 2) lands; the finally's
+    // restart-failed clear (write 3) fails, and logging that failure throws.
+    // Before the fix that throw skipped openingDone() and rejected the invoke.
+    const t = await setup({
+      openGate: { on: 2, until },
+      openSessionThrowsOn: 2,
+      setServiceSetThrowsOn: 3,
+      throwOnLog: 'conversation_service_set_write_failed',
+    });
+    const { p1 } = await restartUpToOpen(t);
+    const p2 = postMessage(t, 'req-2');
+    await settle();
+    expect(t.opens).toHaveLength(2);
+
+    release();
+    // The invoke keeps its contract: an outcome, the real one, not the log's throw.
+    expect(await p1).toMatchObject({ kind: 'terminated', reason: 'dev-service-failed' });
+    // The failure reached the finally's clear: write 3 was tried, and its log line attempted.
+    expect(t.setServiceSetCalls.map((c) => c.serviceSet)).toEqual(['e2e', null, null]);
+    expect(t.logs.some((l) => l.includes('conversation_service_set_write_failed'))).toBe(true);
+    expect(t.row('conv-1').serviceSet).toBeNull();
+    // The opening was released all the same: req-2 opens a fresh sandbox
+    // instead of waiting on the failed one forever.
+    await waitFor(() => t.opens.length === 3, 'req-2 spawns fresh');
+    expect(t.opens[2]!.services).toBeUndefined();
+    await waitFor(() => t.queued.some((q) => q.entry.reqId === 'req-2'), 'req-2 queued');
+    await t.emitTurnEnd(t.opens[2]!.sessionId, 'conv-1', 'req-2', 'assistant');
+    expect(await p2).toEqual({ kind: 'complete', messages: [] });
+    expect(t.turnErrors.map((e) => e.reqId)).toEqual(['req-1']);
   });
 
   it('TASK-1257: a swap whose rebind throws tells a folded decision continuation chat-run-error once, and releases the opening', async () => {
