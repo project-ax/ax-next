@@ -3426,6 +3426,13 @@ export function createOrchestrator(
   // released and the conversation's set cleared. A restart whose new sandbox
   // fails to open ends the turn with that failure (TASK-160's diagnosis on
   // chat:turn-error) and clears the set too, so the next turn isn't stuck.
+  // So does any other failure before the new sandbox is open (the swap
+  // throws, or the spawn ends first): the restart is undone, and the set goes
+  // back off, as it was before. Once the sandbox is open the restart has
+  // happened: a failure after that (its runner fails, the turn runs out of
+  // time, its note can't be queued) keeps the set, as for any sandbox
+  // carrying it, and the conversation's next sandbox starts the services
+  // again (TASK-1265).
   // If the continuation fails (its sandbox fails to open, its runner fails,
   // or it throws), the requests folded into the held segment end with the
   // same failure. A waiting one ends through its own path; one with no
