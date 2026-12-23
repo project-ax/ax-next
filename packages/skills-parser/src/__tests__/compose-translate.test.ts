@@ -1073,6 +1073,18 @@ services:
     expect(r.invalid.map((i) => i.name)).toEqual(['Bad']);
     expect(r.notAdded.map((n) => n.service)).toEqual(['cache', 'pg']);
   });
+
+  it('a service whose image only needs pinning still gets its note (it is a draft)', () => {
+    const r = translateComposeToServices(`
+services:
+  db:
+    image: postgres:17
+    volumes: ["wal:/var/lib/postgresql/data/pgdata/pg_wal"]
+`);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.invalid[0]!.draft).toBeDefined();
+    expect(r.notAdded).toStrictEqual([{ service: 'db', why: C7 }]);
+  });
 });
 
 describe('translateComposeToServices: bounded work on a hostile file (TASK-1270)', () => {
