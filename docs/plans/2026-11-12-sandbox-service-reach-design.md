@@ -114,8 +114,9 @@ What happens, all inside the one `agent:invoke`:
    answered while the first segment ran, which the runner didn't fold, can't
    follow the swap: its reply ends with an error once the old session's
    terminate has cut the old runner off (a failed terminate leaves it to that
-   runner), and it isn't delivered again, though the approval still stands
-   (TASK-1263).
+   runner), and it isn't delivered again. The answer isn't undone: an
+   approved call the old runner hadn't made yet stays approved on the decision
+   for the agent's next try (TASK-1263).
 
 **Why inside one turn.** Starting a *new* turn would need every caller (web,
 Slack, routines) to learn about it and to show its output. Keeping it one
