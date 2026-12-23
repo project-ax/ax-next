@@ -149,6 +149,21 @@ describe('descriptorsToComposeProject — translation', () => {
     expect(() => descriptorsToComposeProject([svc({ image: 'postgres:16' })])).toThrow(
       /digest-pinned/,
     );
+    // Pinned both ways against the wire schema (golden vectors), so this re-check
+    // can't drift narrower or wider than it.
+    const A64 = 'a'.repeat(64);
+    for (const image of [
+      `@sha256:${A64}`, // nothing before the @
+      `postgres@sha256:${A64}\n`, // line break after the digest
+      `postgres@sha256:${'A'.repeat(64)}`, // uppercase hex
+      `x\n@sha256:${A64}`, // line break right before the @
+      `postgres@sha256:${A64}a`, // 65 hex
+    ]) {
+      expect(() => descriptorsToComposeProject([svc({ image })]), JSON.stringify(image)).toThrow(/digest-pinned/);
+    }
+    // Accepts what the wire schema accepts: a line break before the repository, a space before the @.
+    expect(() => descriptorsToComposeProject([svc({ image: `x\npostgres@${DIGEST}` })])).not.toThrow();
+    expect(() => descriptorsToComposeProject([svc({ image: `postgres @${DIGEST}` })])).not.toThrow();
   });
 
   it('re-checks a long, almost-pinned image in linear time', () => {
@@ -157,11 +172,6 @@ describe('descriptorsToComposeProject — translation', () => {
       expect(() => descriptorsToComposeProject([svc({ image })])).toThrow(/digest-pinned/);
     }
     expect(performance.now() - t0).toBeLessThan(500);
-    // Accepts what the wire schema accepts: a line break before the repository passes.
-    expect(() => descriptorsToComposeProject([svc({ image: `x\npostgres@${DIGEST}` })])).not.toThrow();
-    // ...and refuses what it refuses: nothing before the @, or a line break after the digest.
-    expect(() => descriptorsToComposeProject([svc({ image: `@${DIGEST}` })])).toThrow(/digest-pinned/);
-    expect(() => descriptorsToComposeProject([svc({ image: `postgres@${DIGEST}\n` })])).toThrow(/digest-pinned/);
   });
 
   it('rejects an invalid service name (defense in depth)', () => {
