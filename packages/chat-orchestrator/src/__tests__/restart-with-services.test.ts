@@ -2333,6 +2333,20 @@ describe('restart_with_services (dev services on demand)', () => {
       expect(t.turnErrors).toEqual([{ reqId: 'cont-1', reason: 'sandbox-terminated' }]);
     });
 
+    it('(guard) a terminate that fails and whose failure line throws tells it nothing: no kill was sent, the old runner may still answer', async () => {
+      const t = await setup({ terminateFailsFor: 's-1', throwOnLog: 'service_restart_terminate_failed' });
+      const p1 = t.invoke('s-1', 'conv-1', 'req-1');
+      await waitFor(() => t.queued.length === 1, 'turn 1');
+      expect((await t.tool(RESTART_WITH_SERVICES, 's-1', 'conv-1', { set: 'e2e' })).ok).toBe(true);
+      await t.resume('conv-1', 'cont-1');
+      const thrown = p1.then(() => null, (err: unknown) => err);
+      await t.endSegment('s-1', 'conv-1', 'req-1');
+      expect(await thrown).toBeInstanceOf(Error);
+      await flush();
+      expect(t.handles.get('s-1')!.state.kills).toBe(0);
+      expect(t.turnErrors.filter((e) => e.reqId === 'cont-1')).toEqual([]);
+    });
+
     it('a close that throws once the terminate has landed still tells it: the old runner is cut off', async () => {
       // The old proxy's close fails after the terminate, and its failure line can't be logged.
       let failClose!: (err: Error) => void;
