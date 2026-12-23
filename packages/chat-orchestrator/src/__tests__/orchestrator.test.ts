@@ -226,6 +226,53 @@ describe('chat-orchestrator', () => {
     expect(endFires[0]).toEqual(outcome);
   });
 
+  // TASK-1264 — the chat_turn_error log line ran first and unguarded, so a
+  // logger that threw skipped the chat:turn-error fire after it (and the
+  // chat:end after that): the client kept spinning with no error.
+  it('a chat_turn_error log line that throws still fires the turn-error and the chat:end', async () => {
+    const mocks = buildMocks();
+    const h = await createTestHarness({
+      services: mocks.services,
+      plugins: [
+        createChatOrchestratorPlugin({ runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000 }),
+      ],
+    });
+    h.bus.subscribe('chat:start', 'blocker', async () => reject({ reason: 'blocked' }));
+    const turnErrors: unknown[] = [];
+    h.bus.subscribe('chat:turn-error', 'obs', async (_ctx, p: unknown) => {
+      turnErrors.push(p);
+      return undefined;
+    });
+    const endFires: AgentOutcome[] = [];
+    h.bus.subscribe('chat:end', 'obs', async (_ctx, p: unknown) => {
+      endFires.push((p as { outcome: AgentOutcome }).outcome);
+      return undefined;
+    });
+    let logAttempts = 0;
+    const outcome = await h.bus.call<unknown, AgentOutcome>(
+      'agent:invoke',
+      makeAgentContext({
+        sessionId: 'test-session',
+        agentId: 'test-agent',
+        userId: 'test-user',
+        reqId: 'r-log-down',
+        logger: createLogger({
+          reqId: 'r-log-down',
+          writer: (line) => {
+            if (!line.includes('chat_turn_error')) return;
+            logAttempts += 1;
+            throw new Error('log sink down');
+          },
+        }),
+      }),
+      { message: { role: 'user', content: 'hi' } },
+    );
+    expect(logAttempts).toBe(1);
+    expect(outcome).toEqual({ kind: 'terminated', reason: 'chat:start:blocked' });
+    expect(turnErrors).toEqual([{ reqId: 'r-log-down', reason: 'chat:start:blocked' }]);
+    expect(endFires).toEqual([outcome]);
+  });
+
   // TASK-514 — `HookBus.fire` put no clock on subscribers, so a chat:start
   // subscriber that never settled left the turn pending FOREVER: no throw, no
   // settle, no timeout. The turn must now proceed past it.
