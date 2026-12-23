@@ -10,7 +10,8 @@ Allows the host pod to do its job:
       - k8s API (443/6443, scoped via the host SA's Role to runner CRUD)
       - DNS (53)
       - HTTPS (443), any destination: model providers, sign-in providers,
-        connectors' servers and Slack (slack.com)
+        connectors' servers, Slack (slack.com) and container registries
+        (pinning dev-service images, and reading their settings at session open)
       - the user-files NFS export (only when sandbox.filestore.server +
         sandbox.filestore.hostReadPath are both set — the host mounts the
         export read-only to serve the Files browser). Scoped to the Filestore

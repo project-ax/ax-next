@@ -59,9 +59,17 @@ const USER_FILES_RESOLVER: Record<string, ServiceHandler> = {
   }),
 };
 
+// TASK-1275 — a session with dev services opens only when `sandbox:image-volumes`
+// answers for every service image (the folders it marks as volumes, which the
+// pod covers). Every harness that opens one answers "no folders" unless a test
+// brings its own answer.
+const NO_IMAGE_VOLUMES: Record<string, ServiceHandler> = {
+  'sandbox:image-volumes': async () => ({ paths: [] }),
+};
+
 async function makeHarness(api: MockK8sApi, services?: Record<string, ServiceHandler>) {
   return createTestHarness({
-    ...(services !== undefined ? { services } : {}),
+    services: { ...NO_IMAGE_VOLUMES, ...services },
     plugins: [
       createSessionInmemoryPlugin(),
       createSandboxK8sPlugin({
@@ -914,6 +922,7 @@ describe('sandbox:open-session (k8s)', () => {
     const api = makeMockK8sApi();
     api.setReadResponses({ status: { phase: 'Pending' } }); // never Ready
     const h = await createTestHarness({
+      services: NO_IMAGE_VOLUMES,
       plugins: [
         createSessionInmemoryPlugin(),
         createSandboxK8sPlugin({
@@ -1002,6 +1011,7 @@ describe('sandbox:open-session (k8s)', () => {
       'starting kafka...\nmkdir: cannot create directory /opt/kafka/data: Read-only file system',
     );
     const h = await createTestHarness({
+      services: NO_IMAGE_VOLUMES,
       plugins: [
         createSessionInmemoryPlugin(),
         createSandboxK8sPlugin({
@@ -1062,6 +1072,7 @@ describe('sandbox:open-session (k8s)', () => {
       },
     });
     const h = await createTestHarness({
+      services: NO_IMAGE_VOLUMES,
       plugins: [
         createSessionInmemoryPlugin(),
         createSandboxK8sPlugin({
@@ -1099,6 +1110,255 @@ describe('sandbox:open-session (k8s)', () => {
       );
     expect(err).toMatchObject({ code: 'pod-readiness-timeout' });
     expect((err as { diagnosis?: unknown }).diagnosis).toBeUndefined();
+  });
+
+  // TASK-1275 — containerd gives every folder a service image marks as a volume
+  // a writable mount of its own, unsized and invisible to the kubelet, so the
+  // pod covers those folders, and it can only cover what it knows. The open
+  // reads them first, once per distinct image, and refuses (no session, no pod)
+  // when it can't, with the curated `image settings unreadable` diagnosis.
+  describe('image volume folders (TASK-1275)', () => {
+    const REDIS_IMAGE = 'docker.io/library/redis@sha256:' + 'b'.repeat(64);
+    const svc = (name: string, image: string, port: number) => ({
+      name,
+      image,
+      ports: [port],
+      env: {},
+      writablePaths: [],
+    });
+    const UNREADABLE = {
+      code: 'service-sidecar-failed',
+      plugin: '@ax/sandbox-k8s',
+      hookName: 'sandbox:open-session',
+    };
+
+    async function harness(api: MockK8sApi, imageVolumes?: ServiceHandler) {
+      return createTestHarness({
+        ...(imageVolumes !== undefined
+          ? { services: { 'sandbox:image-volumes': imageVolumes } }
+          : {}),
+        plugins: [
+          createSessionInmemoryPlugin(),
+          createSandboxK8sPlugin({
+            api,
+            namespace: 'ax-test',
+            image: 'ax-next/agent:test',
+            hostIpcUrl: TEST_HOST_IPC_URL,
+            orphanSweepIntervalMs: 0,
+            ...FAST_POLL,
+          }),
+        ],
+      });
+    }
+
+    /** Opens with `services`; resolves to the rejection, or throws if the open succeeded. */
+    async function refusal(
+      h: Awaited<ReturnType<typeof harness>>,
+      ctx: AgentContext,
+      services: unknown[],
+    ): Promise<unknown> {
+      return h.bus
+        .call('sandbox:open-session', ctx, {
+          sessionId: 'sess-image-volumes',
+          workspaceRoot: '/tmp/ws',
+          runnerBinary: '/opt/ax/runner.js',
+          proxyConfig: TEST_PROXY_CONFIG,
+          services,
+        })
+        .then(
+          () => {
+            throw new Error('expected open-session to refuse');
+          },
+          (e: unknown) => e,
+        );
+    }
+
+    it('reads each distinct service image once and covers its folders in the created pod', async () => {
+      // Review Focus 5: two Postgres sidecars share one read.
+      const api = makeMockK8sApi();
+      api.setReadResponses(readyPod());
+      const imageVolumes = vi.fn(async (_ctx: AgentContext, input: unknown) => ({
+        paths:
+          (input as { image: string }).image === PINNED_SVC_IMAGE
+            ? ['/var/lib/postgresql/data']
+            : ['/data'],
+      }));
+      const h = await harness(api, imageVolumes);
+      await h.bus.call<unknown, OpenSessionResult>('sandbox:open-session', h.ctx(), {
+        sessionId: 'sess-covers',
+        workspaceRoot: '/tmp/ws',
+        runnerBinary: '/opt/ax/runner.js',
+        proxyConfig: TEST_PROXY_CONFIG,
+        services: [
+          svc('pg-a', PINNED_SVC_IMAGE, 5432),
+          svc('pg-b', PINNED_SVC_IMAGE, 5433),
+          svc('redis', REDIS_IMAGE, 6379),
+        ],
+      });
+      expect(imageVolumes.mock.calls.map(([, input]) => input)).toEqual([
+        { image: PINNED_SVC_IMAGE },
+        { image: REDIS_IMAGE },
+      ]);
+      const body = api.creates[0]!.body as {
+        spec: {
+          initContainers: Array<{ name: string; volumeMounts?: unknown }>;
+          volumes: Array<{ name: string }>;
+        };
+      };
+      const mountsOf = (name: string) =>
+        body.spec.initContainers.find((c) => c.name === name)!.volumeMounts;
+      expect(mountsOf('svc-pg-a')).toEqual([
+        { name: 'svc-pg-a-0', mountPath: '/var/lib/postgresql/data', readOnly: true },
+      ]);
+      expect(mountsOf('svc-pg-b')).toEqual([
+        { name: 'svc-pg-b-0', mountPath: '/var/lib/postgresql/data', readOnly: true },
+      ]);
+      expect(mountsOf('svc-redis')).toEqual([
+        { name: 'svc-redis-0', mountPath: '/data', readOnly: true },
+      ]);
+      expect(body.spec.volumes).toEqual(
+        expect.arrayContaining([{ name: 'svc-redis-0', emptyDir: { sizeLimit: '1Mi' } }]),
+      );
+      await h.close();
+    });
+
+    it("refuses the open before any pod when an image can't be read", async () => {
+      // Review Focus 3: Docker Hub rate-limiting the first open after a restart.
+      const api = makeMockK8sApi();
+      api.setReadResponses(readyPod());
+      const hookError = new PluginError({
+        code: 'image-volumes-unreadable',
+        plugin: '@ax/connectors',
+        hookName: 'sandbox:image-volumes',
+        message: 'registry rate limit reached',
+      });
+      const h = await harness(api, async (_ctx, input) => {
+        if ((input as { image: string }).image === PINNED_SVC_IMAGE) throw hookError;
+        return { paths: [] };
+      });
+      const calls = vi.spyOn(h.bus, 'call');
+      const { ctx, errors } = recordErrorLines(h.ctx());
+
+      const err = await refusal(h, ctx, [
+        svc('redis', REDIS_IMAGE, 6379),
+        svc('postgres', PINNED_SVC_IMAGE, 5432),
+      ]);
+
+      expect(err).toBeInstanceOf(PluginError);
+      expect(err).toMatchObject({
+        ...UNREADABLE,
+        message: "dev service 'postgres': its image's volume folders could not be read",
+        diagnosis: { service: 'postgres', reason: 'image settings unreadable' },
+      });
+      expect((err as Error).cause).toBe(hookError);
+      // Nothing exists yet: no session was minted and no pod was created.
+      expect(calls.mock.calls.map(([hook]) => hook)).not.toContain('session:create');
+      expect(api.creates).toHaveLength(0);
+      expect(errors).toContainEqual({
+        msg: 'service_image_volumes_failed',
+        bindings: { service: 'postgres', image: PINNED_SVC_IMAGE, err: 'registry rate limit reached' },
+      });
+      await h.close();
+    });
+
+    it('names the first service in declaration order, not the first read to fail', async () => {
+      const api = makeMockK8sApi();
+      api.setReadResponses(readyPod());
+      const h = await harness(api, async (_ctx, input) => {
+        // The first service's image fails last.
+        if ((input as { image: string }).image === PINNED_SVC_IMAGE) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        throw new Error('registry did not answer in time');
+      });
+
+      const err = await refusal(h, h.ctx(), [
+        svc('postgres', PINNED_SVC_IMAGE, 5432),
+        svc('redis', REDIS_IMAGE, 6379),
+      ]);
+
+      expect(err).toMatchObject({
+        ...UNREADABLE,
+        diagnosis: { service: 'postgres', reason: 'image settings unreadable' },
+      });
+      expect(api.creates).toHaveLength(0);
+      await h.close();
+    });
+
+    it.each([
+      ['a folder that is not cleaned', { paths: ['/data/'] }],
+      ['a relative folder', { paths: ['data'] }],
+      ['a kernel folder', { paths: ['/proc/1'] }],
+      ['an extra field', { paths: [], cached: true }],
+      ['no paths at all', {}],
+      ['nothing', null],
+    ])("refuses an answer with %s: a provider's answer is checked, not trusted", async (_label, answer) => {
+      // The mock registers no `returns` schema, so nothing upstream checked
+      // this answer: sandbox-k8s must.
+      const api = makeMockK8sApi();
+      api.setReadResponses(readyPod());
+      const h = await harness(api, async () => answer);
+      const { ctx, errors } = recordErrorLines(h.ctx());
+
+      const err = await refusal(h, ctx, [svc('postgres', PINNED_SVC_IMAGE, 5432)]);
+
+      expect(err).toMatchObject({
+        ...UNREADABLE,
+        diagnosis: { service: 'postgres', reason: 'image settings unreadable' },
+      });
+      expect(api.creates).toHaveLength(0);
+      // The log line is fixed text: nothing from the answer reaches it.
+      const line = errors.find((e) => e.msg === 'service_image_volumes_failed');
+      expect(line?.bindings).toEqual({
+        service: 'postgres',
+        image: PINNED_SVC_IMAGE,
+        err: 'sandbox:image-volumes answered outside its contract',
+      });
+      await h.close();
+    });
+
+    it('refuses the open when no provider is loaded', async () => {
+      const api = makeMockK8sApi();
+      api.setReadResponses(readyPod());
+      const h = await harness(api);
+      const calls = vi.spyOn(h.bus, 'call');
+      const { ctx, errors } = recordErrorLines(h.ctx());
+
+      const err = await refusal(h, ctx, [
+        svc('redis', REDIS_IMAGE, 6379),
+        svc('postgres', PINNED_SVC_IMAGE, 5432),
+      ]);
+
+      expect(err).toBeInstanceOf(PluginError);
+      expect(err).toMatchObject({
+        ...UNREADABLE,
+        message: "dev service 'redis': its image's volume folders could not be read",
+        diagnosis: { service: 'redis', reason: 'image settings unreadable' },
+      });
+      expect(calls.mock.calls.map(([hook]) => hook)).not.toContain('session:create');
+      expect(api.creates).toHaveLength(0);
+      expect(errors).toContainEqual({
+        msg: 'service_image_volumes_unavailable',
+        bindings: { service: 'redis' },
+      });
+      await h.close();
+    });
+
+    it('does not ask when the session has no dev services', async () => {
+      const api = makeMockK8sApi();
+      api.setReadResponses(readyPod());
+      const imageVolumes = vi.fn(async () => ({ paths: [] }));
+      const h = await harness(api, imageVolumes);
+      await h.bus.call<unknown, OpenSessionResult>('sandbox:open-session', h.ctx(), {
+        sessionId: 'sess-no-services',
+        workspaceRoot: '/tmp/ws',
+        runnerBinary: '/opt/ax/runner.js',
+        proxyConfig: TEST_PROXY_CONFIG,
+      });
+      expect(imageVolumes).not.toHaveBeenCalled();
+      expect(api.creates).toHaveLength(1);
+      await h.close();
+    });
   });
 
   // filestore-user-files (design §4/§6) — the optionalCall → resolve → realize

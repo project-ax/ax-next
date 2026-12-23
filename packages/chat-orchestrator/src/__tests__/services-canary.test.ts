@@ -116,6 +116,15 @@ const MONGO_SVC: ServiceDescriptorParsed = {
   writablePaths: ['/data/db'],
 };
 
+// TASK-1275 — the folders each image marks as volumes (its config's `Volumes`),
+// as `sandbox:image-volumes` answers them. The k8s backend covers every one a
+// service didn't declare, so containerd can't give it an unsized writable
+// mount of its own. Keyed by the descriptor's image, as the backend looks them up.
+const IMAGE_VOLUMES: ReadonlyMap<string, readonly string[]> = new Map([
+  [KAFKA_SVC.image, ['/etc/kafka/secrets', '/mnt/shared/config', '/var/lib/kafka/data']],
+  [MONGO_SVC.image, ['/data/configdb', '/data/db']],
+]);
+
 interface ServicesCanaryMocks {
   services: Record<string, ServiceHandler>;
   trace: {
@@ -293,10 +302,16 @@ describe('dev-services-in-sandbox CI canary (TASK-155)', () => {
         authToken: 'tok',
         runnerEndpoint: 'http://host.ax-next.svc:9090',
         services: reached,
+        serviceImageVolumes: IMAGE_VOLUMES,
       },
       k8sConfig,
     );
-    const initContainers = pod.spec.initContainers as Array<{ name: string; restartPolicy?: string; image: string }>;
+    const initContainers = pod.spec.initContainers as Array<{
+      name: string;
+      restartPolicy?: string;
+      image: string;
+      volumeMounts: Array<{ name: string; mountPath: string; readOnly?: boolean }>;
+    }>;
     const sidecars = initContainers.filter((c) => c.restartPolicy === 'Always');
     // Each service rendered as a NATIVE sidecar (restartPolicy: Always init
     // container) — NEVER a plain `containers[]` entry (I1, the pod-completion
@@ -306,6 +321,16 @@ describe('dev-services-in-sandbox CI canary (TASK-155)', () => {
     expect(podContainers.map((c) => c.name)).toEqual(['runner']);
     // The digest-pinned image reached the rendered sidecar.
     expect(sidecars.find((c) => c.name === 'svc-kafka')!.image).toBe(KAFKA_SVC.image);
+    // TASK-1275 — Mongo's declared /data/db is mounted once, and the folder its
+    // image marks as a volume but the service didn't declare is covered
+    // read-only, with a 1Mi emptyDir behind it.
+    expect(sidecars.find((c) => c.name === 'svc-mongo')!.volumeMounts).toEqual([
+      { name: 'svc-mongo-0', mountPath: '/data/db' },
+      { name: 'svc-mongo-1', mountPath: '/data/configdb', readOnly: true },
+    ]);
+    expect(pod.spec.volumes).toEqual(
+      expect.arrayContaining([{ name: 'svc-mongo-1', emptyDir: { sizeLimit: '1Mi' } }]),
+    );
   });
 
   it('dev services on demand: an on-demand set stays out of a sandbox nobody asked it for; always-on services still render', async () => {
@@ -333,6 +358,7 @@ describe('dev-services-in-sandbox CI canary (TASK-155)', () => {
         authToken: 'tok',
         runnerEndpoint: 'http://host.ax-next.svc:9090',
         services: mocks.trace.lastServices,
+        serviceImageVolumes: IMAGE_VOLUMES,
       },
       resolveConfig({ hostIpcUrl: 'http://host.ax-next.svc:9090' }),
     );

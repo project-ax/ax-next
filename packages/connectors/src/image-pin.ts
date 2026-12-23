@@ -26,17 +26,17 @@ import { BlockedRequestError } from './safe-registry-fetch.js';
 
 export const REQUEST_TIMEOUT_MS = 10_000;
 export const TOKEN_BODY_MAX_BYTES = 64 * 1024;
-const MAX_REDIRECTS = 3;
+export const MAX_REDIRECTS = 3;
 
 const DOCKER_HUB_HOSTS = new Set(['docker.io', 'index.docker.io', 'registry-1.docker.io']);
 const DOCKER_HUB_REGISTRY = 'registry-1.docker.io';
 
 const PINNED_RE = /^(.+)@sha256:[0-9a-f]{64}$/;
-const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+export const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 const PATH_COMPONENT_RE = /^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$/;
 const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-const MANIFEST_ACCEPT = [
+export const MANIFEST_ACCEPT = [
   'application/vnd.oci.image.index.v1+json',
   'application/vnd.docker.distribution.manifest.list.v2+json',
   'application/vnd.oci.image.manifest.v1+json',
@@ -45,7 +45,7 @@ const MANIFEST_ACCEPT = [
 
 export type PinResult = { pinned: string } | { error: string };
 
-interface ParsedRef {
+export interface ParsedRef {
   registry: string; // host, already host-checked
   repo: string;
   tag: string;
@@ -75,7 +75,7 @@ export function checkRegistryHost(hostname: string, port: string): string | null
   return null;
 }
 
-function parseRef(ref: string): ParsedRef | { error: string } {
+export function parseRef(ref: string): ParsedRef | { error: string } {
   if (typeof ref !== 'string' || ref.length === 0 || ref.length > 255) return { error: 'invalid image reference' };
   if (/[\s\\]/.test(ref) || ref.includes('..') || ref.includes('://') || /[\u0000-\u001f\u007f]/.test(ref)) {
     return { error: 'invalid image reference' };
@@ -133,9 +133,9 @@ function parseRef(ref: string): ParsedRef | { error: string } {
   return { registry, repo, tag, name: spelling, ...(digest !== undefined && { digest }) };
 }
 
-type Deps = { fetch: typeof fetch };
+export type Deps = { fetch: typeof fetch };
 
-function call(deps: Deps, url: string, init: RequestInit): Promise<Response> {
+export function call(deps: Deps, url: string, init: RequestInit): Promise<Response> {
   return deps.fetch(url, {
     ...init,
     redirect: 'manual',
@@ -143,7 +143,7 @@ function call(deps: Deps, url: string, init: RequestInit): Promise<Response> {
   });
 }
 
-async function discard(res: Response): Promise<void> {
+export async function discard(res: Response): Promise<void> {
   try {
     await res.body?.cancel();
   } catch {
@@ -151,7 +151,7 @@ async function discard(res: Response): Promise<void> {
   }
 }
 
-function parseChallenge(header: string): { realm: string; service?: string; scope?: string } | null {
+export function parseChallenge(header: string): { realm: string; service?: string; scope?: string } | null {
   if (!/^bearer\s/i.test(header)) return null;
   const params: Record<string, string> = {};
   for (const m of header.slice(7).matchAll(/([a-zA-Z_]+)="([^"]*)"/g)) {
@@ -165,7 +165,7 @@ function parseChallenge(header: string): { realm: string; service?: string; scop
   };
 }
 
-async function fetchToken(
+export async function fetchToken(
   deps: Deps,
   challenge: { realm: string; service?: string; scope?: string },
   repo: string,
@@ -274,7 +274,7 @@ export async function resolveImageDigest(ref: string, deps: Deps): Promise<PinRe
 }
 
 /** undici wraps a lookup failure in a TypeError('fetch failed') cause chain. */
-function causedByBlocked(err: unknown): boolean {
+export function causedByBlocked(err: unknown): boolean {
   for (let e: unknown = err, i = 0; e instanceof Error && i < 5; e = e.cause, i++) {
     if (e instanceof BlockedRequestError) return true;
   }

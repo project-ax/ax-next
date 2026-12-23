@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import {
   buildGitCredentialEnv,
+  ImageVolumesOutputSchema,
   parseServiceForwards,
   POD_SCRATCH_ROOT,
   type RunnerSizeParsed,
@@ -198,6 +199,18 @@ export interface BuildPodSpecInput {
    */
   services?: ServiceDescriptorParsed[];
   /**
+   * TASK-1275 — the folders each service image marks as volumes (the keys of
+   * its OCI config's `Volumes`, which a Dockerfile `VOLUME` sets), keyed by the
+   * descriptor's `image` string exactly, as `sandbox:image-volumes` answered:
+   * cleaned, unique, at most 16. containerd gives each such folder a writable
+   * mount of its own, unsized and invisible to the kubelet, unless a mount
+   * already sits at that exact cleaned path. So `renderServiceSidecars` covers
+   * every one the service didn't declare. A service whose image has no entry
+   * (or no map at all) is refused: fail closed, so a caller that forgets the
+   * list gets a throw, never an uncovered sidecar.
+   */
+  serviceImageVolumes?: ReadonlyMap<string, readonly string[]>;
+  /**
    * §3.5 — the agent's runner size, numbers only (millicores, MiB). Clamped to
    * the config maximums and rendered onto the runner container alone; unset
    * halves keep the config defaults.
@@ -243,8 +256,13 @@ export interface PodSpec {
  * container, AND every service sidecar all share (I5). A service image is
  * third-party and adjacent to the untrusted runner, so it gets the SAME locked
  * posture: non-root uid/gid 1000, no privilege escalation, read-only rootfs,
- * all linux capabilities dropped. Anything a service legitimately writes goes to
- * a per-service `emptyDir` mount (see `renderServiceSidecars`).
+ * all linux capabilities dropped. A read-only rootfs is not the whole story:
+ * containerd also gives every folder the image marks as a volume a writable
+ * mount of its own (TASK-1275). So a service can write in two kinds of place,
+ * both sized per-service `emptyDir`s: the paths it declared (`writablePaths`),
+ * and the writable covers over image volume folders that sit inside a declared
+ * path or hold another of its mounts. Every other image volume folder gets a
+ * read-only cover (see `renderServiceSidecars`).
  */
 const CONTAINER_SECURITY = {
   runAsNonRoot: true,
@@ -258,25 +276,43 @@ const CONTAINER_SECURITY = {
 interface ServiceSidecarRender {
   /** The `initContainers[]` entries — one native sidecar per service. */
   initContainers: Record<string, unknown>[];
-  /** The matching `emptyDir` volumes — one per service writable path. */
+  /**
+   * The matching `emptyDir` volumes — one per declared writable path, then one
+   * per image volume cover (TASK-1275).
+   */
   volumes: Array<{ name: string; emptyDir: { sizeLimit: string } }>;
 }
 
+/** A sidecar mount. `readOnly` appears only on a read-only image volume cover. */
+interface ServiceVolumeMount {
+  name: string;
+  mountPath: string;
+  readOnly?: true;
+}
+
+/**
+ * TASK-1275 — the size of a cover the admin's grant doesn't reach: a read-only
+ * one (the service can't write it), or one that is writable only so the
+ * runtime can create the mount points of the image folders inside it. Every
+ * service `emptyDir` carries a limit.
+ */
+const SMALL_COVER_SIZE_LIMIT = '1Mi';
+
 // k8s container + volume names are DNS-1123 LABELS — capped at 63 bytes (and
 // must start/end alphanumeric). The longest suffix we append to a service's
-// `svc-<name>` base is `-<i>` for a writable-path index; reserve room for a
-// two-digit index (writablePaths is capped at 16, so i ≤ 15 → `-15`, but keep
-// margin) plus the `svc-` prefix.
+// `svc-<name>` base is `-<i>` for a volume index; reserve room for a two-digit
+// index (writablePaths is capped at 16 and image volume covers at 16, so
+// i ≤ 31 → `-31`, but keep margin) plus the `svc-` prefix.
 const K8S_NAME_MAX_BYTES = 63;
 const SERVICE_NAME_HASH_SUFFIX_BYTES = 8;
-// Reserve `-<i>` (up to `-99`) so the per-writable-path volume name stays ≤ 63.
+// Reserve `-<i>` (up to `-99`) so the per-mount volume name stays ≤ 63.
 const SERVICE_VOLUME_INDEX_RESERVE = 3;
 
 /**
  * Build a deterministic, ≤63-byte k8s name BASE for a service sidecar.
  *
  * `ServiceDescriptorSchema`'s `ID_RE` permits a service name up to 64 chars,
- * but `svc-<name>` (and `svc-<name>-<i>` for the per-writable-path volume) must
+ * but `svc-<name>` (and `svc-<name>-<i>` for each per-mount volume) must
  * fit the DNS-1123 63-byte label limit or the API server rejects the whole pod
  * with an opaque 422 → session roll-back. When `svc-<name>` plus the index
  * reserve would overflow, truncate and append a sha1 suffix so the base stays
@@ -374,6 +410,64 @@ function renderRunnerResources(
 }
 
 /**
+ * Slash cleanup: repeated slashes collapse, a trailing slash goes.
+ * `writablePaths` already refuses `.` and `..` segments, so for a declared path
+ * this equals Go's `filepath.Clean`, the comparison containerd makes.
+ */
+function cleanDeclaredPath(path: string): string {
+  return '/' + path.split('/').filter((s) => s !== '').join('/');
+}
+
+/** True when `child` sits strictly below `parent` (both cleaned). */
+function isInside(child: string, parent: string): boolean {
+  return child.startsWith(`${parent}/`);
+}
+
+/**
+ * TASK-1275 — the covers one service gets over the folders its image marks as
+ * volumes. containerd gives each such folder a writable mount of its own (no
+ * size limit, not counted by the kubelet), and skips one only when a mount
+ * already sits at the exact cleaned path. So every folder the service didn't
+ * declare (compared cleaned: a declared path keeps its own spelling and
+ * mount) gets an `emptyDir` mounted at exactly that path, in the provider's
+ * order. A cover is read-only unless it sits inside a declared path (the admin
+ * already granted that folder) or another of the service's mounts sits inside
+ * it (the runtime creates that mount point inside the cover, which a
+ * read-only cover would refuse: postgres:18's `VOLUME /var/lib/postgresql`
+ * holding a declared PGDATA). A writable cover is sized like a declared path
+ * only when it sits inside or holds a declared path; one that holds only other
+ * covers gets 1Mi. A write under a read-only cover fails with
+ * EROFS naming the path, which TASK-160's diagnosis turns into "add <path> to
+ * writablePaths".
+ *
+ * The list came from a registry. A cover at a path that isn't exactly cleaned
+ * wouldn't stop containerd's own mount, so a list that breaks the
+ * `sandbox:image-volumes` output contract is refused, never half-covered. The
+ * message names the service (the admin's) and never a folder (the registry's).
+ */
+function imageVolumeCovers(
+  service: ServiceDescriptorParsed,
+  imagePaths: readonly string[],
+): Array<{ path: string; writable: boolean; sized: boolean }> {
+  if (!ImageVolumesOutputSchema.safeParse({ paths: imagePaths }).success) {
+    throw new Error(
+      `dev service '${service.name}' has an image volume list we can't cover; refusing to render it`,
+    );
+  }
+  const declared = service.writablePaths.map(cleanDeclaredPath);
+  const covers = imagePaths.filter((p) => !declared.includes(p));
+  const mounts = [...declared, ...covers];
+  return covers.map((path) => {
+    // Sized like a declared path only when the admin's grant reaches it: it
+    // sits inside a declared path, or holds one. A folder that only holds
+    // other image folders needs to be writable for their mount points, not
+    // to hold data, so the image can't earn storage by nesting VOLUMEs.
+    const sized = declared.some((d) => isInside(path, d) || isInside(d, path));
+    return { path, sized, writable: sized || mounts.some((m) => isInside(m, path)) };
+  });
+}
+
+/**
  * TASK-151 — render each declared service descriptor as a NATIVE k8s sidecar.
  *
  * The load-bearing distinction (I1): a service is a long-running process (a DB,
@@ -393,7 +487,14 @@ function renderRunnerResources(
  *    onto a third-party image; the egress lock (I4) is enforced at the NetworkPolicy
  *    layer, not via env, and the descriptor never encodes a bind address;
  *  - `ports` → `containerPort`s;
- *  - per-`writablePaths` `emptyDir` mounts (rootfs stays read-only, I5);
+ *  - an `emptyDir` mount per `writablePaths` entry, then a cover over each
+ *    folder its image marks as a volume that it didn't declare (TASK-1275,
+ *    `imageVolumeCovers`): read-only, or writable and sized like the declared
+ *    paths when it sits inside a declared path or holds another mount. The
+ *    declared paths and the writable covers are the only places the service
+ *    can write; the rootfs stays read-only (I5), and without a cover
+ *    containerd would give each image volume folder an unsized writable
+ *    mount of its own;
  *  - an optional `startupProbe` from the descriptor's `healthcheck` (I6) — under
  *    native-sidecar semantics the kubelet starts the main container once the
  *    sidecars' startup probes pass.
@@ -404,10 +505,12 @@ function renderRunnerResources(
  *    MiB) clamped to the config maximums, or the config defaults when unset
  *    (renderServiceResources: the only place quantity strings are written,
  *    keeping the descriptor backend-agnostic, I1); each writable path's
- *    `emptyDir` is sized from `storageMiB` or the config default.
+ *    `emptyDir`, and each writable cover's, is sized from `storageMiB` or the
+ *    config default.
  */
 function renderServiceSidecars(
   services: ServiceDescriptorParsed[],
+  imageVolumes: ReadonlyMap<string, readonly string[]> | undefined,
   config: ResolvedSandboxK8sConfig,
 ): ServiceSidecarRender {
   const initContainers: Record<string, unknown>[] = [];
@@ -417,18 +520,37 @@ function renderServiceSidecars(
     // The descriptor `name` is constrained to ID_RE (lowercase alnum + dashes)
     // at the wire. `serviceNameBase` bounds `svc-<name>` to the DNS-1123 63-byte
     // k8s name limit (ID_RE permits up to 64 chars, which would overflow); the
-    // per-writable-path index keeps a service's multiple paths — and paths
-    // shared across services — collision-free.
+    // per-mount index keeps a service's multiple paths — and paths shared
+    // across services — collision-free.
     const nameBase = serviceNameBase(service.name);
     const containerName = nameBase;
+    const writableSize = `${service.storageMiB ?? config.serviceStorageDefaultMiB}Mi`;
 
-    const volumeMounts: Array<{ name: string; mountPath: string }> = [];
+    const volumeMounts: ServiceVolumeMount[] = [];
     service.writablePaths.forEach((mountPath, i) => {
       const volName = `${nameBase}-${i}`;
       volumeMounts.push({ name: volName, mountPath });
+      volumes.push({ name: volName, emptyDir: { sizeLimit: writableSize } });
+    });
+    // TASK-1275 — covers continue the service's index, after its declared
+    // paths. No list for this image means we can't know what to cover, so
+    // refuse rather than render a sidecar containerd would leave writable.
+    const imagePaths = imageVolumes?.get(service.image);
+    if (imagePaths === undefined) {
+      throw new Error(
+        `dev service '${service.name}' has no image volume list; refusing to render it uncovered`,
+      );
+    }
+    imageVolumeCovers(service, imagePaths).forEach((cover, j) => {
+      const volName = `${nameBase}-${service.writablePaths.length + j}`;
+      volumeMounts.push(
+        cover.writable
+          ? { name: volName, mountPath: cover.path }
+          : { name: volName, mountPath: cover.path, readOnly: true },
+      );
       volumes.push({
         name: volName,
-        emptyDir: { sizeLimit: `${service.storageMiB ?? config.serviceStorageDefaultMiB}Mi` },
+        emptyDir: { sizeLimit: cover.sized ? writableSize : SMALL_COVER_SIZE_LIMIT },
       });
     });
 
@@ -965,7 +1087,9 @@ export function buildPodSpec(
     }
     env.push({ name: 'AX_SERVICE_FORWARDS', value });
   }
-  const sidecarRender = renderServiceSidecars(services, config);
+  // TASK-1275 — each service's image volume folders get covers (see
+  // `imageVolumeCovers`).
+  const sidecarRender = renderServiceSidecars(services, input.serviceImageVolumes, config);
 
   // filestore-user-files (design §4) — realize the durable per-agent mounts the
   // `sandbox:resolve-mounts` resolver contributed (inline nfs volume + subPath
@@ -1138,8 +1262,9 @@ export function buildPodSpec(
       // holds CLAUDE_CONFIG_DIR (installed skills, SDK state) and the
       // proxy CA in TCP mode.
       { name: 'home', emptyDir: { medium: 'Memory' } },
-      // TASK-151 — one emptyDir per service writablePaths entry (I5). Named
-      // `svc-<service>-<i>` to match the sidecar's volumeMounts.
+      // TASK-151 — one emptyDir per service writablePaths entry (I5), then one
+      // per image volume cover (TASK-1275). Named `svc-<service>-<i>` to match
+      // the sidecar's volumeMounts.
       ...sidecarRender.volumes,
       // filestore-user-files (design §4) — inline `nfs:` volume(s) for the
       // durable per-agent mount(s). Named `ax-mount-<i>` to match the runner
