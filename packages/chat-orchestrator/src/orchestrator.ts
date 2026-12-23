@@ -3028,9 +3028,9 @@ export function createOrchestrator(
   // retires the session. A failed skill `connectors:resolve` yields fewer
   // connectors, so it reads as "changed" and costs one extra re-spawn.
   // TASK-1266 — a `connectors:list-effective` read that throws is "unknown",
-  // not "changed": the session keeps its connectors for that one turn,
-  // unverified, and is retired if the next routed read throws too (see
-  // `foldedConnectorsChanged`).
+  // not "changed": a session whose spawn listed connectors keeps them for that
+  // one turn, unverified, and is retired if the next routed read throws too.
+  // One whose spawn listed none compares as before (see `foldedConnectorsChanged`).
   // Only sessions this process spawned have an entry; one it did not spawn is
   // already retired as `host-session-lost` in keepalive mode. Same lifetime as
   // `augmentGenBySession`.

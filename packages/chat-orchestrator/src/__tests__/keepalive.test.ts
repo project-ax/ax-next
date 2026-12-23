@@ -1130,6 +1130,33 @@ describe('TASK-833: connector delete / edit mid-chat reaches the warm session', 
       expect(readFailedLines(t)).toEqual([]);
       for (const hk of t.handles) hk.forceExit();
     });
+
+    // The kept turn is unverified only for the connector list: the TASK-860
+    // credential re-resolve still runs on it, and a failure there retires it.
+    it('T10: a kept turn still re-resolves its credentials at routing (TASK-860)', async () => {
+      const t = await setup({ holdRoutingRefresh: Promise.resolve() });
+      await t.turn('s-1', 'req-1');
+      t.state.readFails = true;
+      await t.turn('s-2', 'req-2');
+      expect(t.opens).toBe(1);
+      expect(t.routingRefreshes).toBe(1);
+      expect(readFailedLines(t)).toMatchObject([{ sessionId: 's-1', retired: false }]);
+      for (const hk of t.handles) hk.forceExit();
+    });
+
+    it('T11: a kept turn whose credential re-resolve fails is still retired (TASK-860)', async () => {
+      const refreshFails = Promise.reject(new Error('vault unavailable'));
+      refreshFails.catch(() => {}); // awaited by the stub; this only silences the unhandled-rejection report
+      const t = await setup({ holdRoutingRefresh: refreshFails });
+      await t.turn('s-1', 'req-1');
+      t.state.readFails = true;
+      await t.turn('s-2', 'req-2');
+      expect(t.opens).toBe(2);
+      expect(t.terminated).toEqual(['s-1']);
+      expect(respawn(t)).toMatchObject({ sessionId: 's-1', reason: 'credential-rotation-failed' });
+      expect(readFailedLines(t)).toMatchObject([{ sessionId: 's-1', retired: false }]);
+      for (const hk of t.handles) hk.forceExit();
+    });
   });
 
   // TASK-1150 — a decision continuation (an approval woke the agent) runs with
