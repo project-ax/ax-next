@@ -97,8 +97,8 @@ What happens, all inside the one `agent:invoke`:
    refuses them before they run (`tool:pre-call`), except `stop_services`,
    which calls the restart off, and `artifact_publish`, which the runner uses
    to attach files the turn saved (matched by name, so the model's own
-   publish of a saved file runs too). Work the agent hadn't saved stays behind
-   with the old sandbox; the refusal asks the agent to tell the person. The
+   publish of a saved file runs too). Work the agent hadn't saved is gone with
+   the old sandbox; the refusal asks the agent to tell the person. The
    runner finishes its segment.
 2. The orchestrator closes the sandbox and opens a new one for the same
    conversation, with the set's services. Opening already waits for sidecars,

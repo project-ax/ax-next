@@ -95,7 +95,7 @@ export const RESTART_REFUSALS = {
  */
 export const SERVICE_RESTART_TOOL_REFUSAL =
   'Nothing ran. This sandbox is being replaced for your services restart, so it runs no more tools, ' +
-  'and anything you ran here ran without the new services. Work you hadn\'t saved stays behind with it; ' +
+  'and anything you ran here ran without the new services. Work you hadn\'t saved is gone with it; ' +
   'if there was any, tell the person. Finish this reply in a sentence; your turn carries on in the new ' +
   "sandbox, where AX tells you what's running.";
 

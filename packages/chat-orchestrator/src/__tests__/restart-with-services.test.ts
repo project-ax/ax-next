@@ -2669,7 +2669,7 @@ describe('TASK-1384: after an ok restart, the old sandbox runs no more tools in 
     }
     expect(SERVICE_RESTART_TOOL_REFUSAL).toBe(
       'Nothing ran. This sandbox is being replaced for your services restart, so it runs no more tools, ' +
-        "and anything you ran here ran without the new services. Work you hadn't saved stays behind with it; " +
+        "and anything you ran here ran without the new services. Work you hadn't saved is gone with it; " +
         'if there was any, tell the person. Finish this reply in a sentence; your turn carries on in the new ' +
         "sandbox, where AX tells you what's running.",
     );
@@ -2735,7 +2735,7 @@ describe('TASK-1384: after an ok restart, the old sandbox runs no more tools in 
     await p;
   });
 
-  it('a restart refused after its claim leaves the sandbox running tools', async () => {
+  it('(guard) a restart refused after its claim leaves the sandbox running tools', async () => {
     const t = await setup({ setServiceSetThrowsOn: 1 });
     const p = t.invoke('s-1', 'conv-1', 'req-1');
     await waitFor(() => t.queued.length === 1, 'the first message');

@@ -3847,8 +3847,9 @@ export function createOrchestrator(
 
   // TASK-1384 — `tool:pre-call`: once a services restart is accepted, the
   // sandbox it replaces runs no more tools. "Your turn ends here" is text the
-  // model reads, and nothing else stopped it: a call after the ok ran against
-  // the old services, and the model could report them as the new ones.
+  // model reads, and nothing else stopped it: a call after the ok ran in the
+  // old sandbox, without the new services, and the model could report what it
+  // saw as the new services.
   //
   // Keyed by `ctx.sessionId`, @ax/ipc-core's host-stamped session (from the
   // runner's token, never the call). Pre-call's `ctx.reqId` is minted fresh
@@ -3886,8 +3887,8 @@ export function createOrchestrator(
   // one POST was lost), which keeps the window open until the request's turn
   // limit, so a message routed to that sandbox meanwhile has its tools
   // refused too; and a model that keeps trying other tools after a refusal,
-  // each refused, until it finishes its reply or the turn limit (no
-  // runner-side stop on this refusal yet).
+  // each refused, until it finishes its reply, hits the runner's step cap
+  // (aisdk) or reaches the turn limit (no runner-side stop on this refusal).
   async function onToolPreCall(ctx: AgentContext, call: ToolCall): Promise<Rejection | undefined> {
     if (!serviceRestarts.refusesToolsIn(ctx.sessionId)) return undefined;
     const name = (call as { name?: unknown } | null | undefined)?.name;
