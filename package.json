@@ -75,7 +75,7 @@
       "esbuild@>=0.27.3 <0.28.1": ">=0.28.1 <0.29.0",
       "proxy-addr@<2.0.8": ">=2.0.8 <3.0.0",
       "source-map-js@<1.2.2": ">=1.2.2 <2.0.0",
-      "postcss-selector-parser@<7.1.6": ">=7.1.6 <8.0.0",
+      "postcss-selector-parser@<7.1.8": ">=7.1.8 <8.0.0",
       "vitest@>=5.0.0 <5.0.3": "5.0.3",
       "zod@>=4.0.0 <4.6.6": ">=4.6.6 <5.0.0",
       "semver@>=6.0.0 <6.3.2": ">=6.3.2 <7.0.0",
@@ -96,7 +96,9 @@
         "GHSA-3g3m-2fjr-6pw4",
         "GHSA-fc5q-39xc-vjpf",
         "GHSA-c859-jr93-m5j4",
-        "GHSA-c6wh-w8c3-cv3g"
+        "GHSA-c6wh-w8c3-cv3g",
+        "GHSA-wp8c-jm64-5g84",
+        "GHSA-q747-mqgr-4gh7"
       ]
     }
   }
