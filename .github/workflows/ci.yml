@@ -403,7 +403,9 @@ jobs:
         with:
           node-version: '24'
           cache: 'pnpm'
-      - run: pnpm install --frozen-lockfile --filter @ax/channel-web...
+      # --ignore-scripts: the only install script allowed here compiles better-sqlite3, which this image has no
+      # compiler for. The packages build without it, and a story never opens a database.
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @ax/channel-web...
       # The packages the app is built from, not the app itself: Storybook builds that.
       - run: pnpm --filter '@ax/channel-web^...' build
       - run: pnpm --filter @ax/channel-web stories:test
