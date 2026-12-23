@@ -381,6 +381,20 @@
       "expect": "reject"
     },
     {
+      "desc": "line break before the repository (the check reads only the end)",
+      "value": {
+        "name": "db",
+        "image": "x\ndocker.io/library/postgres@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "ports": [
+          5432
+        ],
+        "env": {
+          "A": "b"
+        }
+      },
+      "expect": "accept"
+    },
+    {
       "desc": "missing image",
       "value": {
         "name": "db",

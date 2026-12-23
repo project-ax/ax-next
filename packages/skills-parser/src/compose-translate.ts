@@ -1,6 +1,11 @@
 import { load as yamlLoad, YAMLException } from 'js-yaml';
 import { fitKnownImage } from './known-service-images.js';
-import { ServiceDescriptorSchema, WritablePathSchema, type ServiceDescriptor } from './service-descriptor.js';
+import {
+  ServiceDescriptorSchema,
+  WritablePathSchema,
+  isDigestPinnedImage,
+  type ServiceDescriptor,
+} from './service-descriptor.js';
 import { checkServiceSetClashes } from './service-set-checks.js';
 
 // ---------------------------------------------------------------------------
@@ -152,9 +157,6 @@ const DROPPED_FIELDS = [
   'userns_mode',
   'security_opt',
 ] as const;
-
-/** Digest-pinned image reference (mirrors service-descriptor's regex). */
-const DIGEST_PINNED_IMAGE_RE = /.+@sha256:[0-9a-f]{64}$/;
 
 /** Short, safe echo of a dropped value for the UI notice. Bounded by BUDGET
  *  characters while it WALKS the value, so an alias-bomb (a list of ten aliases
@@ -665,7 +667,7 @@ export function translateComposeToServices(
       return { ok: false, error: `Refused: ${name}: ${dep.badCondition}` };
     }
 
-    const unpinned = !DIGEST_PINNED_IMAGE_RE.test(image);
+    const unpinned = !isDigestPinnedImage(image);
     const { ports, published } = coercePorts(svc.ports);
     const isJob = svc.restart === 'no' || svc.restart === false;
 

@@ -738,6 +738,17 @@ services:
     expect(r.services.map((s) => s.name)).toEqual(['s0']);
     expect(r.invalid).toHaveLength(n);
   });
+
+  it('checks a long image shared by several services in linear time', () => {
+    // main: ~1.2 s per service on this 40 KB image (one quadratic digest check each).
+    let yaml = `x-i: &i "${'@sha256:'.repeat(5000)}"\nservices:\n`;
+    for (let i = 0; i < 4; i++) yaml += `  s${i}: {image: *i}\n`;
+    const t0 = performance.now();
+    const r = translateComposeToServices(yaml);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.invalid.map((x) => [x.name, x.draft !== undefined])).toEqual([['s0', true], ['s1', true], ['s2', true], ['s3', true]]);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
 });
 
 describe('translateComposeToServices: which service is the person\'s own app (A3)', () => {
