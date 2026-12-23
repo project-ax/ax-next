@@ -1045,12 +1045,15 @@ describe('live', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.body.style.pointerEvents).not.toBe('none');
 
+    const warn = vi.spyOn(console, 'warn');
     disconnect.mockRejectedValueOnce(refusal(500, 'internal'));
     await choose('@quill_bot', 'Remove from Slack');
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Something went wrong. Try again in a minute.');
     expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls.some(([line]) => String(line).startsWith('[agent-slack]'))).toBe(true);
+    warn.mockRestore();
     expect(within(dialog).getByRole('button', { name: 'Remove' })).toBeEnabled();
   });
 

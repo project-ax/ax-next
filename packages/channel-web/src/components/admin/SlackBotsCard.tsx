@@ -69,7 +69,7 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [asking, setAsking] = useState<AdminSlackBot | null>(null);
   // The bot whose Slack app a removal couldn't delete. Held here, apart from the list, so it outlasts the re-read.
-  const [leftOver, setLeftOver] = useState<string | null>(null);
+  const [leftOver, setLeftOver] = useState<AdminSlackBot | null>(null);
   // The bot whose token dialog is open, and the note a replace leaves. Held apart from the list too: a replace doesn't re-read it.
   const [replacing, setReplacing] = useState<AdminSlackBot | null>(null);
   const [replaced, setReplaced] = useState<string | null>(null);
@@ -100,7 +100,7 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
     setLoad((was) =>
       was.kind === 'ready' ? { kind: 'ready', bots: was.bots.filter((b) => b.installId !== bot.installId) } : was,
     );
-    if (!appDeleted) setLeftOver(bot.botName);
+    if (!appDeleted) setLeftOver(bot);
     void read();
     onAppsChanged();
   }
@@ -184,7 +184,10 @@ export function SlackBotsCard({ onAppsChanged }: SlackBotsCardProps) {
     <>
       {leftOver !== null && (
         <Notice tone="info">
-          {`${leftOver} is out of Slack, but we couldn't confirm its Slack app was deleted. It's listed above, with the Slack apps we couldn't delete.`}
+          {leftOver.state === 'live'
+            ? `We removed ${leftOver.botName}, but we couldn't confirm its Slack app was deleted, so it may still be in Slack.`
+            : `We stopped setting up ${leftOver.botName}, but we couldn't confirm its Slack app was deleted.`}{' '}
+          It&apos;s listed above, with the Slack apps we couldn&apos;t delete.
         </Notice>
       )}
       {replaced !== null && (

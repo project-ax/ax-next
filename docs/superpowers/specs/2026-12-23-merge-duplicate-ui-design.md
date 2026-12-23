@@ -64,5 +64,5 @@ Two PRs, in this order.
 
 ## Decided by Vinay (2026-12-23)
 
-- One agent's bot: the words are "Remove from Slack" everywhere, because they say what happens.
+- One agent's bot: the words are "Remove from Slack" everywhere, because they say what happens. In the admin list the button is just "Remove" (its spoken name is "Remove Fern from Slack"): the full label would squeeze the bot's name.
 - On a phone, a table row becomes a small block; tables don't scroll sideways there.

@@ -241,11 +241,26 @@ describe('Remove', () => {
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }));
     // It outlives the read that finds no bots left.
     const note = await screen.findByText(
-      "Sales Desk is out of Slack, but we couldn't confirm its Slack app was deleted. It's listed above, with the Slack apps we couldn't delete.",
+      "We removed Sales Desk, but we couldn't confirm its Slack app was deleted, so it may still be in Slack. It's listed above, with the Slack apps we couldn't delete.",
     );
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     expect(note).toBeInTheDocument();
     expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it("an unfinished bot whose Slack app couldn't be deleted was never in Slack, so the note doesn't say it may be", async () => {
+    disconnect.mockResolvedValueOnce({ appDeleted: false });
+    list.mockResolvedValueOnce(ready(PENDING));
+    list.mockResolvedValueOnce(ready());
+    render(<SlackBotsCard onAppsChanged={vi.fn()} />);
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop setting up Support Bot' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Stop setting up' }));
+    expect(
+      await screen.findByText(
+        "We stopped setting up Support Bot, but we couldn't confirm its Slack app was deleted. It's listed above, with the Slack apps we couldn't delete.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("no-bot (someone got there first) closes the dialog, reads the list again and tells the tab, whose leftover apps may have changed too", async () => {
@@ -265,6 +280,7 @@ describe('Remove', () => {
   });
 
   it('a failure says so in the dialog and keeps the bot', async () => {
+    const warn = vi.spyOn(console, 'warn');
     disconnect.mockRejectedValueOnce(new SlackAdminError(500, 'internal'));
     renderCard(ready(LIVE));
     await screen.findByRole('table');
@@ -274,6 +290,8 @@ describe('Remove', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Something went wrong. Try again in a minute.');
     expect(within(dialog).getByRole('button', { name: 'Remove' })).toBeEnabled();
     expect(list).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls.some(([line]) => String(line).startsWith('[slack-bots-admin]'))).toBe(true);
+    warn.mockRestore();
   });
 });
 

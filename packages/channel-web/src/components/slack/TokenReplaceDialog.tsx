@@ -18,7 +18,9 @@
 import { useRef, useState } from 'react';
 import { FormDialog, Markdown } from '@project-ax/ui';
 import { TokenField } from './SlackConfigToken';
-import { BOT_REPLACE_TOKEN_STEPS } from './token-steps';
+import { BOT_REPLACE_TOKEN_STEPS, WORKSPACE_REPLACE_TOKEN_STEPS } from './token-steps';
+
+const STEPS = { workspace: WORKSPACE_REPLACE_TOKEN_STEPS, bot: BOT_REPLACE_TOKEN_STEPS };
 
 /** What a refusal says, and whether it belongs under the token field. */
 type ReplaceError = { field: string | null; message: string };
@@ -28,8 +30,8 @@ export interface TokenReplaceDialogProps {
   onOpenChange: (open: boolean) => void;
   title: string;
   description: string;
-  /** Markdown, from `token-steps.ts`: never server, agent or user text. */
-  steps: string;
+  /** Whose token: picks the steps. A key, not text, because the steps are Markdown and must stay our own words. */
+  steps: keyof typeof STEPS;
   /** Sends the pasted refresh token; rejects with the surface's own error. */
   replace: (refreshToken: string) => Promise<void>;
   /** The words for a refusal. Never the error's own text. */
@@ -63,7 +65,7 @@ export function BotTokenReplaceDialog({
       {...rest}
       title="Replace your Slack token"
       description={`Do this when the configuration token we have for you stops working. ${botName} stays in its channels, and nobody has to invite it again.`}
-      steps={BOT_REPLACE_TOKEN_STEPS}
+      steps="bot"
     />
   );
 }
@@ -119,7 +121,7 @@ function ReplaceForm({
       failureFocus={inputRef}
       {...(onClosed !== undefined ? { onClosed } : {})}
     >
-      <Markdown text={steps} />
+      <Markdown text={STEPS[steps]} />
       <TokenField
         id="slack-replace-refresh-token"
         label="Refresh token"

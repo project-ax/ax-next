@@ -12,8 +12,7 @@
  * word about the token, so a refused change is how the page finds out).
  *
  * Rename is the shared `BotRenameDialog` (components/slack), which Admin › Slack
- * opens too. A
- * rename that lands reads the status again; the card's title then shows the
+ * opens too. A rename that lands reads the status again; the card's title then shows the
  * @handle the server read again after the rename (the display name people type,
  * which follows it: TASK-1185).
  *
@@ -114,7 +113,7 @@ export function RenameDialog({ open, onOpenChange, agentId, bot, onTokenDead, on
         } catch (err) {
           logRequestFailure(err, 'agent-slack');
           // The dialog stays open and says what to do and who can; the card shows its row too.
-          if (agentSlackBotTokenDead(err)) onTokenDead();
+          if (!agentSlackBotStale(err) && agentSlackBotTokenDead(err)) onTokenDead();
           throw err;
         }
       }}

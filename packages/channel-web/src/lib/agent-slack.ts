@@ -53,10 +53,10 @@ export interface InviteTarget {
  * @ax/channel-slack's `AgentSlackBot` by shape). `pending` reaches only the
  * people who manage the agent. `approver` is a display name, never an email.
  *
- * `installId` is the bot's own opaque id, the key its Disconnect takes, so a
+ * `installId` is the bot's own opaque id, the key its Remove takes, so a
  * page only ever takes away the bot it showed (TASK-1172). Only the people
  * who manage the agent get it. It is null for anyone else, and from an older
- * server that doesn't send it; with no id there is no Disconnect.
+ * server that doesn't send it; with no id there is no Remove.
  */
 export type AgentSlackBot =
   /** `configTokenStored`: whether the server holds the viewer's OWN configuration token, so the form can skip the paste. */

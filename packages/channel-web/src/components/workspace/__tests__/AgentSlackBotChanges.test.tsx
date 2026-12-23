@@ -6,7 +6,7 @@
  * browser's drawing are mocked (their requests and drawing are pinned in
  * `lib/__tests__`); the copy and the error mapping are the real ones, so what a
  * person reads is what ships. The token dialog's own promises (write-only, one
- * request at a time) are pinned in `slack/__tests__/BotTokenReplaceDialog.test.tsx`.
+ * request at a time) are pinned in `slack/__tests__/TokenReplaceDialog.test.tsx`.
  * The card's own wiring (the ⋯, the problem row, the saved notice) is pinned in
  * `AgentSlackBot.test.tsx`.
  */
@@ -191,6 +191,7 @@ describe('Rename', () => {
   );
 
   it('a token Slack refuses says what to do and who can, tells the card once, and nothing is re-read', async () => {
+    const warn = vi.spyOn(console, 'warn');
     rename.mockRejectedValueOnce(refusal(502, 'slack-config-token'));
     const { onChanged, onTokenDead } = renderIt('rename');
     fireEvent.submit(nameInput().closest('form')!);
@@ -200,6 +201,8 @@ describe('Rename', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(onTokenDead).toHaveBeenCalledTimes(1);
     expect(onChanged).not.toHaveBeenCalled();
+    expect(warn.mock.calls.some(([line]) => String(line).startsWith('[agent-slack]'))).toBe(true);
+    warn.mockRestore();
   });
 
   it('a refused name does not tell the card the token is dead', async () => {

@@ -69,7 +69,7 @@ import {
 } from '@project-ax/ui';
 import { BotRenameDialog } from '@/components/slack/BotRenameDialog';
 import { SlackAppsLink, TokenField } from '@/components/slack/SlackConfigToken';
-import { CONNECT_TOKEN_STEPS, WORKSPACE_REPLACE_TOKEN_STEPS } from '@/components/slack/token-steps';
+import { CONNECT_TOKEN_STEPS } from '@/components/slack/token-steps';
 import { TokenReplaceDialog } from '@/components/slack/TokenReplaceDialog';
 import { SlackBotRequests } from '@/components/admin/SlackBotRequests';
 import { SlackBotsCard } from './SlackBotsCard';
@@ -523,7 +523,7 @@ function ConnectedCard({ status, ...actions }: { status: Extract<SlackStatus, { 
             onOpenChange={setReplacing}
             title="Replace the configuration token"
             description="Do this when the token we have stops working, or when whoever generated it is leaving. Conversations keep working."
-            steps={WORKSPACE_REPLACE_TOKEN_STEPS}
+            steps="workspace"
             replace={replaceSlackConfigToken}
             errorCopy={slackErrorCopy}
             isStale={changeStale}

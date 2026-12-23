@@ -1,5 +1,5 @@
 /**
- * Admin › Slack's list of team agents' own bots, and its Disconnect (TASK-1172).
+ * Admin › Slack's list of team agents' own bots, and its Remove (TASK-1172).
  * The routes live in @ax/channel-slack
  * (`packages/channel-slack/src/admin-bot-routes.ts`); the types below mirror
  * their answers by shape, not by import (the SPA depends on no host plugin).
@@ -22,7 +22,7 @@ import { BOT_TOKEN_COPY, SLACK_TOKEN_COPY } from './slack-token-copy';
 
 /** One team agent's own bot, as an admin sees it (mirrors @ax/channel-slack's `AdminSlackBot`). */
 export interface AdminSlackBot {
-  /** The key Disconnect takes. Opaque; never shown. */
+  /** The key Remove takes. Opaque; never shown. */
   installId: string;
   botName: string;
   /** Slack's @handle for the bot, or null when Slack never said. */

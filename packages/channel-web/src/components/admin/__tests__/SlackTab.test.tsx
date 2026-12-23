@@ -1062,7 +1062,7 @@ describe("Team agents' own bots", () => {
     const cardTitle = await screen.findByRole('heading', { level: 2, name: "Team agents' own bots" });
     expect(connected.compareDocumentPosition(cardTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    // Slack is connected, so the dialog says the shared bot answers again.
+    // Slack is connected, but the shared bot doesn't answer in channels, so the dialog doesn't say it will.
     fireEvent.click(screen.getByRole('button', { name: 'Remove Sales Desk from Slack' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).not.toHaveTextContent('The shared bot answers');
@@ -1071,7 +1071,7 @@ describe("Team agents' own bots", () => {
     // The tab reads its status again; the card is outside that and keeps its note.
     expect(await screen.findByText('Loading Slack settings…')).toBeInTheDocument();
     const note = await screen.findByText(
-      "Sales Desk is out of Slack, but we couldn't confirm its Slack app was deleted. It's listed above, with the Slack apps we couldn't delete.",
+      "We removed Sales Desk, but we couldn't confirm its Slack app was deleted, so it may still be in Slack. It's listed above, with the Slack apps we couldn't delete.",
     );
     expect(vi.mocked(disconnectTeamBot)).toHaveBeenCalledWith(BOT.installId);
     reRead(CONNECTED);

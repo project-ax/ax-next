@@ -262,6 +262,17 @@ describe('BotTokenReplaceDialog', () => {
     expectTokenNowhere();
   });
 
+  it("a second refusal doesn't leave the first one's words under the field", async () => {
+    const { replace } = renderDialog();
+    replace.mockRejectedValueOnce(new Refusal('field')).mockRejectedValueOnce(new Refusal('form'));
+    const dialog = openDialog();
+    pasteAndSubmit(dialog);
+    expect(await within(dialog).findByText(FIELD_ERROR)).toBeInTheDocument();
+    pasteAndSubmit(dialog);
+    expect(await within(dialog).findByText(FORM_ERROR)).toBeInTheDocument();
+    expect(within(dialog).queryByText(FIELD_ERROR)).toBeNull();
+  });
+
   it.each([
     ['a refusal the form answers', new Refusal('form')],
     ['a request that never got an answer', new TypeError('Failed to fetch')],
