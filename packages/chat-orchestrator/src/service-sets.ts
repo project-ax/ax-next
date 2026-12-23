@@ -468,6 +468,9 @@ export interface PendingServiceRestart {
    * them instead, and their callers end with it (TASK-1224). If the
    * continuation fails, the waits among them end with its failure instead, and
    * so do the continuations the host resumed (TASK-1257).
+   * A restart called off after the segment ended (the turn failed while it
+   * was ending) has no continuation: it ends them with the turn's failure
+   * (TASK-1263).
    */
   foldedReqIds: string[];
 }
