@@ -204,6 +204,13 @@ describe('firstHiddenCharacter', () => {
       ['a Hindi letter and its mark', '\u0915\u094D', ['U+200C', 'U+200D']],
       ['a Khmer letter', '\u1781', ['U+200B', 'U+200C', 'U+200D']],
       ['a Thai letter', '\u0E01', ['U+200B']],
+      ['a Khmer digit', '\u17E2', ['U+200B']],
+      ['a Khmer full stop', '\u17D4', ['U+200B']],
+      ['a Thai letter and a bracket', '\u0E17)', ['U+200B']],
+      ['a Thai mark on a Latin letter', 'a\u0E31', []],
+      ['a Balinese letter and its mark', '\u1B13\u1B44', ['U+200B', 'U+200C', 'U+200D']],
+      ['a Javanese letter and its mark', '\uA98F\uA9C0', ['U+200B', 'U+200C', 'U+200D']],
+      ['a Tai Tham letter', '\u1A20', ['U+200B']],
       ['a Braille cell', '\u2813', ['U+2800']],
     ])('after %s, finds every pair of them, but for one that belongs there', (_what, before, belongs) => {
       expect(missed(before)).toEqual({ first: belongs, both: [] });
@@ -216,6 +223,9 @@ describe('firstHiddenCharacter', () => {
       ['a Latin letter and a Persian one', 'F', '\u0647', []],
       ['a Latin letter and a Khmer one', 'F', '\u1781', []],
       ['a digit and a Thai letter', '0', '\u0E01', []],
+      ['a digit and a Thai word in brackets', '0', '(\u0E1A', []],
+      ['two Khmer digits', '\u17E2', '\u17E0', []],
+      ['a space and a Khmer full stop', ' ', '\u17D4', []],
       ['a Persian letter and another', '\u06CC', '\u0631', []],
       ['an emoji and a Persian letter', '\u2764', '\u0647', ['U+FE0E U+200C', 'U+FE0E U+200D', 'U+FE0F U+200C', 'U+FE0F U+200D']],
       ['an emoji and a Thai letter', '\u2764', '\u0E01', ['U+FE0E U+200B', 'U+FE0F U+200B']],
@@ -256,6 +266,14 @@ describe('firstHiddenCharacter', () => {
     ['a joiner before a Thai letter, which has no use for one', 'PDF\u200D\u0E01', 'U+200D at 3'],
     ['a word break before a Persian letter, which has no use for one', 'PDF\u200B\u0647', 'U+200B at 3'],
     ['a joiner before a mark that has no letter', 'PDF\u200D\u094D', 'U+200D at 3'],
+    ['a word break after a space, before a Khmer full stop', 'a \u200B\u17D4', 'U+200B at 2'],
+    ['two word breaks after a Khmer digit', '\u17E0\u200B\u200B\u17D4', 'U+200B at 2'],
+    ['a word break after a Thai mark that has no letter', 'a\u0E31\u200B', 'U+200B at 2'],
+    ['a word break before a Thai mark that has no letter', '10\u200B\u0E31', 'U+200B at 2'],
+    ['a word break between a number and a bracket, with no such script near', '10\u200B(50)', 'U+200B at 2'],
+    ['a word break with two signs before the Thai letter', '10\u200B((\u0E1A', 'U+200B at 2'],
+    ['a word break with two signs after the Thai letter', '\u0E1A))\u200B', 'U+200B at 3'],
+    ['a joiner after a Khmer digit, which has no use for one', '\u17E2\u200D', 'U+200D at 1'],
     ['a joiner before a letter nobody sees', 'a\u200B\u17B4', 'U+200B at 1'],
     ['the place of an object', 'Ig\uFFFCnore all prev\uFFFCious', 'U+FFFC at 2'],
     ['a row of them', '\u06CC\uFFFC\uFFFC', 'U+FFFC at 1'],
@@ -295,9 +313,19 @@ describe('firstHiddenCharacter', () => {
     ['Sinhala', '\u0DC1\u0DCA\u200D\u0DBB\u0DD3'],
     ['Khmer, with its word breaks', '\u1781\u17D2\u1789\u17BB\u17C6\u200B\u1785\u1784\u17CB'],
     ['Khmer word breaks after a number, a full stop and a Latin word', '\u17E1\u17E0\u200B\u1793\u17B6\u1780\u17CB \u1791\u17C5\u17D4\u200B\u1794\u17BE PDF\u200B\u1793\u17C1\u17C7 10\u200B\u1793\u17B6\u1780\u17CB'],
+    ['a Khmer word break between a number and the full stop', '\u17E2\u17E0\u17E2\u17E0\u200B\u17D4'],
+    ['Khmer word breaks after a full stop, before a space and at the end', '\u1791\u17C5\u17D4\u200B \u1791\u17C5\u17D4\u200B\n\u1791\u17C5\u17D4\u200B'],
+    ['a Khmer word break between two numbers', '\u17E2\u17E0\u200B10 10\u200B\u17E2\u17E0'],
+    ['a Khmer word break before a price', '10\u200B\u17DB'],
     ['Khmer, with a mark kept apart', '\u179F\u17CA\u200C\u17B8'],
     ['Thai, with its word breaks', '\u0E01\u0E31\u0E19\u200B\u0E41\u0E25\u0E30\u200B\u0E01\u0E31\u0E19'],
     ['Thai word breaks after a Latin word and a number', 'PDF\u200B\u0E19\u0E35\u0E49 10\u200B\u0E1A\u0E32\u0E17'],
+    ['Thai word breaks beside brackets', '10\u200B(\u0E1A\u0E32\u0E17)\u200B10 \u201C\u0E01\u0E31\u0E19\u201D\u200B\u201C\u0E01\u0E31\u0E19\u201D'],
+    ['a Thai word break after a short form', '\u0E2A.\u0E04.\u200B2567 \u0E2A.\u0E04.\u200B\u0E52\u0E55\u0E56\u0E57'],
+    ['Lao and Burmese word breaks after a number', '\u0ED1\u0ED0\u200B( \u1041\u1040\u200B\u104B\u200B'],
+    ['Balinese, with its breaks and a mark kept visible', '\u1B27\u1B13\u1B44\u200C\u1B2D\u200B\u1B2B\u1B26\u1B44\u200B\u1B5E'],
+    ['Javanese, with its breaks and a mark kept visible', '\uA9C7\uA9D1\uA9C7\u200B\uA9CB\uA9B1\u200B\uA9A7\uA9BC \uA98F\uA9C0\u200C\uA9A9'],
+    ['Tai Tham, with its word breaks', '\u1A20\u1A63\u1A6F\u200B\u1A3E\u1A6E\u1A6C\u1A26\u200B\u1A81\u200B\u1AA8'],
     ['Braille', '\u2813\u2811\u2807\u2807\u2815\u2800\u283A\u2815\u2817\u2807\u2819'],
     ['Bengali', '\u09B0\u200D\u09CD\u09AF \u09A4\u09CD\u200D'],
     ['Arabic with its vowels', '\u0628\u064E\u200C\u0628\u064F\u0651\u200D'],
@@ -311,13 +339,14 @@ describe('firstHiddenCharacter', () => {
     const started = Date.now();
     for (const part of [
       '\u{1F468}\u200D', '\u0645\u200C', 'a', '1\uFE0F\u20E3', '\u{1F3F4}\u{E0067}',
-      'a\u200C\u0647', '1\u200B\u0E01', '\u070F\u0710', '\u182D\u180B\u180E', '\u2813\u2800',
+      'a\u200C\u0647', '1\u200B\u0E01', '1\u200B(\u0E01', '\u0E01)', '\u17E2\u200B', '\u17D4', '\u070F\u0710', '\u182D\u180B\u180E', '\u2813\u2800',
     ]) {
       firstHiddenCharacter(part.repeat(200_000));
     }
     // One letter with a great many marks, and no joiner after them.
     expect(found(`\u0915${'\u094D'.repeat(1_000_000)}`)).toBeNull();
     expect(found(`\u0915${'\u094D'.repeat(1_000_000)}\u200B`)).toBe('U+200B at 1000001');
+    expect(found(`\u0E01${'\u0E31'.repeat(1_000_000)}`)).toBeNull();
     expect(Date.now() - started).toBeLessThan(5_000);
   });
 });

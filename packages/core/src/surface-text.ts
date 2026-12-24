@@ -115,27 +115,30 @@ const UNSEEN =
 /** The scripts whose letters take a joiner or a non-joiner after them. */
 const JOINING_SCRIPTS = [
   'Arab', 'Syrc', 'Nkoo', 'Mong', 'Deva', 'Beng', 'Guru', 'Gujr', 'Orya',
-  'Taml', 'Telu', 'Knda', 'Mlym', 'Sinh', 'Khmr', 'Mymr', 'Tibt',
+  'Taml', 'Telu', 'Knda', 'Mlym', 'Sinh', 'Khmr', 'Mymr', 'Tibt', 'Bali', 'Java',
 ];
-/** The ones written without spaces, where U+200B marks the end of a word. */
-const UNSPACED_SCRIPTS = ['Khmr', 'Thai', 'Laoo', 'Mymr'];
+/** The ones written without spaces, where U+200B marks a place to break the line. */
+const UNSPACED_SCRIPTS = ['Khmr', 'Thai', 'Laoo', 'Mymr', 'Bali', 'Java', 'Lana'];
 /**
- * A letter of one of `scripts`, or one of their marks. Never one that draws as
- * nothing itself, as a Mongolian selector or a Khmer filler does: two of those
- * could each excuse the other, and a row of them would say something nobody sees.
+ * A character of one of `scripts`, of one kind. Never one that draws as nothing
+ * itself, as a Mongolian selector or a Khmer filler does: two of those could each
+ * excuse the other, and a row of them would say something nobody sees.
  */
-const seenOf = (kind: 'L' | 'M', scripts: readonly string[]): string =>
-  `(?![${UNSEEN}])(?=\\p{${kind}})[${scripts.map((s) => `\\p{Script_Extensions=${s}}`).join('')}]`;
-const letterOf = (scripts: readonly string[]): string => seenOf('L', scripts);
-const wordEndOf = (scripts: readonly string[]): string => `${letterOf(scripts)}(?:${seenOf('M', scripts)})*`;
+const seenOf = (kind: '\\p{L}' | '\\p{M}' | '\\P{M}', scripts: readonly string[]): string =>
+  `(?![${UNSEEN}])(?=${kind})[${scripts.map((s) => `\\p{Script_Extensions=${s}}`).join('')}]`;
+const letterOf = (scripts: readonly string[]): string => seenOf('\\p{L}', scripts);
+const marksOf = (scripts: readonly string[]): string => `(?:${seenOf('\\p{M}', scripts)})*`;
+/** Digits and signs too: Khmer breaks a line between a year and the full stop. Not a mark, which needs a letter. */
+const UNSPACED = seenOf('\\P{M}', UNSPACED_SCRIPTS);
 
 /**
- * A joiner or a word break before a letter that uses them. It may follow anything
- * a person sees: Persian writes PDF, a non-joiner and then its plural ending, and
- * Khmer and Thai break words after a number or a Latin word.
+ * A joiner before a letter that uses them, or a word break before something of a
+ * script that has them. It may follow anything a person sees: Persian writes PDF,
+ * a non-joiner and then its plural ending, and Khmer and Thai break words after a
+ * number or a Latin word. One bracket or other sign may come first, as in (บาท).
  */
-const BEFORE_A_LETTER =
-  `(?:[\\u200C\\u200D](?=${letterOf(JOINING_SCRIPTS)})|\\u200B(?=${letterOf(UNSPACED_SCRIPTS)}))`;
+const BEFORE_A_WORD =
+  `(?:[\\u200C\\u200D](?=${letterOf(JOINING_SCRIPTS)})|\\u200B(?=\\p{P}?${UNSPACED}))`;
 
 const EMOJI = '\\p{Extended_Pictographic}[\\uFE0E\\uFE0F]?\\p{Emoji_Modifier}?';
 const PICTURE = [
@@ -149,16 +152,16 @@ const PICTURE = [
  * Where real writing has one of {@link UNSEEN}. Each of these has something a
  * person sees for itself, and no more hidden characters than it needs. So none
  * can lean on another, and no row of them gets through. What can still be hidden
- * is a choice or two for each letter or emoji on the page: whether it has a
- * selector, or a joiner beside it. No model reads that as words.
+ * is a choice or two for each letter, digit, sign or emoji on the page: whether it
+ * has a selector, or a joiner or a break beside it. No model reads that as words.
  */
 const WRITTEN = [
-  `(?:${PICTURE})${BEFORE_A_LETTER}?`,
-  `${wordEndOf(JOINING_SCRIPTS)}[\\u200C\\u200D]`,
-  `${wordEndOf(UNSPACED_SCRIPTS)}\\u200B`,
+  `(?:${PICTURE})${BEFORE_A_WORD}?`,
+  `${letterOf(JOINING_SCRIPTS)}${marksOf(JOINING_SCRIPTS)}[\\u200C\\u200D]`,
+  `${UNSPACED}${marksOf(UNSPACED_SCRIPTS)}\\p{P}?\\u200B`,
   // Mongolian picks a letter's form with a selector, and sets off a last vowel.
   '[\\u1820-\\u1878\\u1880-\\u18AA][\\u180B-\\u180D\\u180F]?\\u180E?',
-  `[^\\s${UNSEEN}]${BEFORE_A_LETTER}`,
+  `[^\\s${UNSEEN}]${BEFORE_A_WORD}`,
   // The abbreviation mark comes before its letters, and Braille's space after a cell with dots.
   `\\u070F(?=${letterOf(['Syrc'])})`,
   '[\\u2801-\\u28FF]\\u2800',
