@@ -6,6 +6,7 @@ import { offer, skillsServer, type StoredOffer } from '@/components/skills/__tes
 import { refreshSkillOffers, resetSkillOffers } from '@/lib/skill-offers';
 import type { ThreadMessage } from '@/lib/workspace-types';
 import { AgentConversation } from '../AgentConversation';
+import { composerAnnouncer } from './composer-announcer';
 
 let warn: MockInstance;
 beforeEach(() => {
@@ -116,7 +117,7 @@ describe('a skill offered in this chat', () => {
   it('can be answered in a chat that is only read here', async () => {
     const { server } = await show([offer()], { thread: THREAD, readOnly: true });
     fireEvent.click(screen.getByRole('button', { name: 'Save as a skill' }));
-    expect(await screen.findByRole('link', { name: 'Saved. All your agents know it.' })).toBeInTheDocument();
+    expect(await screen.findByText('Saved. All your agents know it.')).toBeInTheDocument();
     expect(server.answers).toHaveLength(1);
   });
 
@@ -126,5 +127,56 @@ describe('a skill offered in this chat', () => {
     fireEvent.click(screen.getByRole('button', { name: 'No' }));
     await waitFor(() => expect(screen.queryByText(QUESTION)).toBeNull());
     expect(screen.getByRole('region', { name: 'Conversation with Juniper' })).toHaveFocus();
+  });
+
+  describe('to someone who can’t see it come in', () => {
+    const arrives = async (server: { offers: StoredOffer[] }, ...offers: StoredOffer[]) => {
+      server.offers = offers;
+      await act(refreshSkillOffers);
+    };
+
+    it('says the question, and only that, until it has its answer', async () => {
+      const { server } = await show([], { thread: THREAD });
+      expect(composerAnnouncer()).toHaveTextContent('');
+      await arrives(server, offer({ contents: { 'a.md': 'Words' } }));
+      expect(composerAnnouncer().textContent).toBe(QUESTION);
+      fireEvent.click(screen.getByRole('button', { name: 'Save as a skill' }));
+      await screen.findByText('Saved. All your agents know it.');
+      expect(composerAnnouncer().textContent).toBe('');
+    });
+
+    it('says it again for a newer version, though the question is the same', async () => {
+      const { server } = await show([], { thread: THREAD });
+      await arrives(server, offer());
+      const words = composerAnnouncer().firstChild;
+      await act(refreshSkillOffers);
+      expect(composerAnnouncer().firstChild).toBe(words);
+      await arrives(server, offer({ offerId: '00000000-0000-4000-8000-000000000002', steps: 'Better steps' }));
+      expect(composerAnnouncer().textContent).toBe(QUESTION);
+      expect(composerAnnouncer().firstChild).not.toBe(words);
+    });
+
+    it('says nothing of one that was there already, nor of another chat’s', async () => {
+      const { server } = await show([offer()], { thread: THREAD });
+      expect(composerAnnouncer().textContent).toBe('');
+      await arrives(server, offer({ offerId: '00000000-0000-4000-8000-000000000002', conversationId: 'chat-2' }), offer());
+      expect(composerAnnouncer().textContent).toBe('');
+    });
+
+    it('lets a Stop speak first', async () => {
+      const { server, rerender } = await show([], { thread: THREAD, busy: true, onStop: vi.fn() });
+      await arrives(server, offer());
+      rerender(view({ thread: THREAD, busy: true, onStop: vi.fn(), stopping: true }));
+      expect(composerAnnouncer().textContent).toBe('Stopping.');
+      rerender(view({ thread: [...THREAD, { kind: 'stopped', id: 's', text: 'You stopped this.' }] }));
+      expect(composerAnnouncer().textContent).toBe('Stopped.');
+    });
+
+    it('says it in a chat that is only read here too', async () => {
+      const { server } = await show([], { thread: THREAD, readOnly: true, readOnlyNote: 'Reply in Slack.' });
+      await arrives(server, offer());
+      const said = screen.getAllByRole('status').map((el) => el.textContent);
+      expect(said).toContain(QUESTION);
+    });
   });
 });

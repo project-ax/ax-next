@@ -17,9 +17,9 @@ import { StillWorking } from '@/composites/StillWorking';
 import { ThreadGrants } from '@/composites/ThreadGrants';
 import { TurnAnchor } from '@/composites/TurnAnchor';
 import type { Offer } from '@ax/skills';
-import { SkillOfferCard } from '@/components/skills/SkillOfferCard';
+import { questionOf, SkillOfferCard } from '@/components/skills/SkillOfferCard';
 import { groupReplies, type ReplyGroup, type ThreadItem } from '@/lib/reply-groups';
-import { useSkillOffers } from '@/lib/skill-offers';
+import { useNewSkillOffer, useSkillOffers } from '@/lib/skill-offers';
 import {
   Fragment,
   lazy,
@@ -488,6 +488,14 @@ export function AgentConversation({
   // Read off the thread it is drawn in, so the announcement and the note can
   // never disagree about whether a stop is on screen.
   const stoppedShown = thread.some((m) => m.kind === 'stopped');
+  const aboutStop = stopping ? 'Stopping.' : stoppedShown ? 'Stopped.' : '';
+  /*
+    What the chat's announcer says. With nothing else to say, the question on a skill's card that has just come in, for
+    someone who can't see it come: never the steps, and by the offer's id, so a newer version of it is said again.
+  */
+  const newOffer = useNewSkillOffer(conversationId);
+  const announce = (words: string) =>
+    words !== '' || newOffer === null ? { children: words } : { children: questionOf(newOffer), sequence: newOffer.offerId };
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const actionRef = useRef<HTMLButtonElement>(null);
   const stopClicked = useRef(false);
@@ -630,7 +638,7 @@ export function AgentConversation({
               never doubles the composer's — the two are never on screen
               together.
             */}
-            <Announcer>{stopping ? 'Stopping.' : stoppedShown ? 'Stopped.' : ''}</Announcer>
+            <Announcer {...announce(aboutStop)} />
             {/* No live role of its own: the note is not news on every open, and the announcer above speaks Stop. */}
             <Notice tone="info" announce={false}>
               <Stack gap="sm" align="start">
@@ -702,13 +710,9 @@ export function AgentConversation({
             card's, an attachment chip's line), so tests find this one with
             `composerAnnouncer()`.
           */}
-          <Announcer>
-            {stopping
-              ? 'Stopping.'
-              : held
-                ? 'Your agent is waiting for your approval.'
-                : (attachBlock ?? (stoppedShown ? 'Stopped.' : ''))}
-          </Announcer>
+          <Announcer
+            {...announce(stopping ? aboutStop : held ? 'Your agent is waiting for your approval.' : (attachBlock ?? aboutStop))}
+          />
           <Composer
             spacious={welcome}
             label={`Message ${agent.name}`}
