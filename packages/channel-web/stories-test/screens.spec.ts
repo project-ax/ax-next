@@ -89,12 +89,19 @@ test('tables fit at the widths between the screenshots', async ({ page }) => {
     await table.waitFor();
     for (const width of at) {
       await page.setViewportSize({ width, height: 900 });
-      const { over, tallest } = await table.evaluate((t) => ({
-        over: t.parentElement!.scrollWidth - t.parentElement!.clientWidth,
-        tallest: Math.max(...[...t.querySelectorAll('tbody tr')].map((r) => r.getBoundingClientRect().height)),
-      }));
-      expect.soft(over, `${id} at ${width}: scrolls sideways`).toBeLessThanOrEqual(0);
-      expect.soft(tallest, `${id} at ${width}: a squeezed column makes rows tall`).toBeLessThan(240);
+      // Polled: below 768px the app takes its sidebar away in a render after the resize, so the first look can be too early.
+      await expect
+        .configure({ soft: true })
+        .poll(
+          () =>
+            table.evaluate((t) => {
+              const over = t.parentElement!.scrollWidth - t.parentElement!.clientWidth;
+              const tallest = Math.max(...[...t.querySelectorAll('tbody tr')].map((r) => r.getBoundingClientRect().height));
+              return [...(over > 0 ? [`scrolls ${over}px sideways`] : []), ...(tallest >= 240 ? [`a squeezed column: a row is ${tallest}px tall`] : [])];
+            }),
+          { message: `${id} at ${width}`, timeout: 3000 },
+        )
+        .toEqual([]);
     }
   }
 });
