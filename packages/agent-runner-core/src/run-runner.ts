@@ -1320,6 +1320,16 @@ async function runRunnerInner(
   // (the loop's `hasLocalTranscript` seam) as the guard — the transcript, if
   // any, is the one the loop's transcript source finds on local disk.
   let resumeSessionId = runnerSessionId;
+  // The host has this conversation's transcript, and we failed to put it back. The
+  // loop then answers without it, and nothing of what it writes may be sent: the host
+  // takes a transcript that doesn't start with its own rows as a rewritten one, and
+  // puts it in their place. The next sandbox gets the whole record again, without
+  // what was said in this one. An empty store, or a transcript another runner wrote,
+  // is no failure: the new one is sent.
+  let transcriptNotRestored = false;
+  /** The session whose transcript goes to the host, or null if none does. */
+  const sessionToShip = (): string | null =>
+    conversationId === null || transcriptNotRestored ? null : transcriptSessionId;
   if (runnerSessionId !== null) {
     let resumable: boolean;
     if (conversationId !== null) {
@@ -1340,6 +1350,8 @@ async function runRunnerInner(
         process.stderr.write(
           `runner: restoreTranscriptForResume failed; starting fresh: ${err instanceof Error ? err.message : String(err)}\n`,
         );
+        process.stderr.write(`${JSON.stringify({ event: 'transcript_not_restored' })}\n`);
+        transcriptNotRestored = true;
         resumable = false;
       }
     } else {
@@ -1526,12 +1538,13 @@ async function runRunnerInner(
    * a piece of state whose whole point is that one path owns it.
    */
   async function replaceTranscript(): Promise<void> {
-    if (transcriptSessionId === null || conversationId === null) return;
+    const sessionId = sessionToShip();
+    if (sessionId === null) return;
     try {
       const shipped = await replaceWholeTranscript({
         client,
         source: transcriptSource,
-        sessionId: transcriptSessionId,
+        sessionId,
       });
       if (shipped.outcome === 'no-transcript') return;
       transcriptShipState = {
@@ -1586,11 +1599,12 @@ async function runRunnerInner(
       // new lines append as opaque rows in the host store, its source of truth,
       // O(1) per turn. The transcript is durable once the host accepts the
       // append/resync, so that is when the runner session binds (F2a).
-      if (transcriptSessionId !== null && conversationId !== null) {
+      const sessionId = sessionToShip();
+      if (sessionId !== null) {
         const shipped = await shipTranscriptDelta({
           client,
           source: transcriptSource,
-          sessionId: transcriptSessionId,
+          sessionId,
           state: transcriptShipState,
         });
         transcriptShipState = {
@@ -1782,11 +1796,12 @@ async function runRunnerInner(
     try {
       // TASK-67: `shipTranscriptDelta` is a noop when the per-turn ship already
       // sent everything (no new complete line past sentOffset).
-      if (transcriptSessionId !== null && conversationId !== null) {
+      const sessionId = sessionToShip();
+      if (sessionId !== null) {
         const shipped = await shipTranscriptDelta({
           client,
           source: transcriptSource,
-          sessionId: transcriptSessionId,
+          sessionId,
           state: transcriptShipState,
         });
         transcriptShipState = {

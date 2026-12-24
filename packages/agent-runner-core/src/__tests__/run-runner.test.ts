@@ -2521,27 +2521,107 @@ describe('runRunner — no workspace tier (TASK-995)', () => {
     expect(chatEnd[1]).toMatchObject({ outcome: { kind: 'terminated' } });
   });
 
+  /** The conversation has a session, and the host has its transcript. */
+  function resumable(): void {
+    const call = fakeClient.call.getMockImplementation()!;
+    fakeClient.call.mockImplementation(async (action: string, ...args: unknown[]) => {
+      const out = await call(action, ...args);
+      return action === 'session.get-config' ? { ...(out as object), runnerSessionId: 'sess-old' } : out;
+    });
+    const binary = fakeClient.callBinary.getMockImplementation()!;
+    fakeClient.callBinary.mockImplementation(async (action: string, ...args: unknown[]) => {
+      if (action !== 'session.get-transcript') return binary(action, ...args);
+      actions.push(action);
+      const tmp = path.join(SANDBOX, `restore-${Math.random().toString(16).slice(2)}.jsonl`);
+      await fs.writeFile(tmp, transcriptBytes);
+      return { path: tmp, bytes: transcriptBytes.length };
+    });
+  }
+
+  // The host takes a transcript that doesn't start with its own rows as one the loop
+  // rewrote, and puts it in their place (`resync-required`). So a session that started
+  // without the history because we couldn't get it must not send one.
+  describe('a conversation whose history could not be put back', () => {
+    /** Two turns, with the transcript replaced before the second, as a loop that summarizes does. */
+    async function twoTurns(): Promise<{ code: number; resumed: string | null; log: string[] }> {
+      scriptInbox([
+        { type: 'user-message', payload: { role: 'user', content: 'one' }, reqId: 'req-1', cursor: 1 },
+        { type: 'user-message', payload: { role: 'user', content: 'two' }, reqId: 'req-2', cursor: 2 },
+      ]);
+      const run = async (ctx: LoopContext): Promise<number> => {
+        ctx.setTranscriptSessionId('sess-new');
+        while ((await ctx.nextMessage()) !== null) {
+          await ctx.replaceTranscript();
+          await ctx.endTurn({
+            contentBlocks: [{ type: 'text', text: 'done' }], toolResultBlocks: [], readTurnId: async () => undefined, usage: null,
+          });
+        }
+        return 0;
+      };
+      const makeLoop = vi.fn((_deps: RunnerDeps): Loop => ({ run }));
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      try {
+        const code = await runRunner(makeLoop, { ...seams(fakeEnv), createTranscriptSource: () => source });
+        const log = stderr.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('transcript_not_restored'));
+        return { code, resumed: makeLoop.mock.calls[0]![0].resumeSessionId, log };
+      } finally {
+        stderr.mockRestore();
+      }
+    }
+    const answered = () =>
+      fakeClient.event.mock.calls.filter(([name, p]) => name === 'event.turn-end' && (p as { role?: string }).role === 'assistant');
+    const chatEnd = () => fakeClient.event.mock.calls.find(([name]) => name === 'event.chat-end')![1];
+
+    beforeEach(() => {
+      resumable();
+      const upload = (fakeClient as unknown as { callBinaryUpload: Mock }).callBinaryUpload;
+      const append = upload.getMockImplementation()!;
+      upload.mockImplementation(async (action: string, body: Buffer, query: unknown) => {
+        if (action !== 'session.replace-transcript') return append(action, body, query);
+        uploads.push({ action, query });
+        return { maxSeq: 2 };
+      });
+    });
+
+    it.each([
+      ['the host did not answer', () => {
+        const binary = fakeClient.callBinary.getMockImplementation()!;
+        fakeClient.callBinary.mockImplementation(async (action: string, ...args: unknown[]) => {
+          if (action === 'session.get-transcript') throw new IpcRequestError('INTERNAL', 503, 'no answer');
+          return binary(action, ...args);
+        });
+      }],
+      ['the loop could not take it', () => vi.mocked(source.write).mockRejectedValue(new Error('ENOSPC'))],
+    ])('answers without it when %s, and sends nothing in its place', async (_why, fail) => {
+      fail();
+      const ran = await twoTurns();
+      expect(uploads).toEqual([]);
+      expect(ran).toEqual({ code: 0, resumed: null, log: ['{"event":"transcript_not_restored"}\n'] });
+      expect(answered()).toHaveLength(2);
+      expect(chatEnd()).toMatchObject({ outcome: { kind: 'complete' } });
+    });
+
+    it.each([
+      ['the host has none', () => (transcriptBytes = Buffer.alloc(0))],
+      ['another runner wrote it', () => vi.mocked(source.write).mockResolvedValue('unusable')],
+    ])('sends the new one when %s', async (_why, arrange) => {
+      arrange();
+      vi.mocked(source.read).mockResolvedValue(Buffer.from('{"type":"user"}\n{"type":"assistant"}\n'));
+      expect(await twoTurns()).toEqual({ code: 0, resumed: null, log: [] });
+      // Each turn's own two, and the one at the end.
+      expect(uploads.map((u) => u.action)).toEqual([
+        'session.replace-transcript', 'session.append-transcript',
+        'session.replace-transcript', 'session.append-transcript',
+        'session.append-transcript',
+      ]);
+    });
+  });
+
   // `prepareSession` is where a loop lays down what it needs before it starts —
   // the claude-sdk loop links the SDK's projects dir to the transcripts root.
   // It must run before the resume restore writes the rebuilt transcript there
   // (#1085), and a failure is fatal before the loop exists.
   describe('prepareSession', () => {
-    function resumable(): void {
-      const call = fakeClient.call.getMockImplementation()!;
-      fakeClient.call.mockImplementation(async (action: string, ...args: unknown[]) => {
-        const out = await call(action, ...args);
-        return action === 'session.get-config' ? { ...(out as object), runnerSessionId: 'sess-old' } : out;
-      });
-      const binary = fakeClient.callBinary.getMockImplementation()!;
-      fakeClient.callBinary.mockImplementation(async (action: string, ...args: unknown[]) => {
-        if (action !== 'session.get-transcript') return binary(action, ...args);
-        actions.push(action);
-        const tmp = path.join(SANDBOX, `restore-${Math.random().toString(16).slice(2)}.jsonl`);
-        await fs.writeFile(tmp, transcriptBytes);
-        return { path: tmp, bytes: transcriptBytes.length };
-      });
-    }
-
     it('runs before the resume restore writes the transcript', async () => {
       resumable();
       const order: string[] = [];
