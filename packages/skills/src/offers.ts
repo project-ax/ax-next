@@ -11,7 +11,6 @@ import { isOutsiderTurn, isOwnerlessId, PluginError, type AgentContext, type Hoo
 import { firstHiddenCharacter } from '@ax/core/surface-text';
 import {
   buildSkillManifestYaml,
-  editSkillManifest,
   isReservedTitle,
   loadAsWritten,
   skillIdFromTitle,
@@ -20,7 +19,16 @@ import {
 import type { BlobBundleStore } from './blob-bundle-store.js';
 import { validateBundleFiles } from './bundle-files.js';
 import type { NotWaiting, OfferLimit, OffersStore, WaitingOffer } from './offers-store.js';
-import { checkText, concernWarning, scanSkill, tidyText, titleTakenError, type Concern } from './skill-text.js';
+import {
+  checkText,
+  concernWarning,
+  COULDNT_SAVE,
+  rewordManifest,
+  scanSkill,
+  tidyText,
+  titleTakenError,
+  type Concern,
+} from './skill-text.js';
 import type { TurnListEntry } from './turn-list.js';
 import type {
   BundleFile,
@@ -121,7 +129,7 @@ export function createOffers(deps: OffersDeps): Offers {
     // Some editors start a file with a byte order mark. It means nothing.
     const brought = input.files.map(({ path, contents }) => ({ path, contents: contents.replace(/^\uFEFF/, '') }));
     const hidden = hiddenCharacter(text, brought);
-    if (hidden !== null) return refused(`There is a character that nobody can see, ${hidden}. Take out every one like it, then offer it again.`);
+    if (hidden !== null) return refused(`There is a character that nobody can see, ${hidden}. Take out that one, then offer it again.`);
     const problem = checkText(text);
     if (problem !== null) return refused(TEXT_PROBLEMS[problem.code]);
 
@@ -178,9 +186,9 @@ export function createOffers(deps: OffersDeps): Offers {
         );
       }
     }
-    const tooLate = await offers.add({ ...place, ...text, offerId, files: compare(files, existing), filesRef });
-    if (tooLate !== null) return refused(LIMITS[tooLate]);
-    await bus.fire('skills:offered', ctx, { offerId, ownerUserId, agentId, conversationId, kind } satisfies SkillsOfferedEvent);
+    const added = await offers.add({ ...place, ...text, offerId, files: compare(files, existing), filesRef });
+    if (added.limit !== null) return refused(LIMITS[added.limit]);
+    await bus.fire('skills:offered', ctx, { offerId, ownerUserId, agentId, conversationId, kind: added.kind } satisfies SkillsOfferedEvent);
     return { status: 'offered', offerId };
   }
 
@@ -212,6 +220,9 @@ export function createOffers(deps: OffersDeps): Offers {
       const taken = findByTitle(await userStore.listForTurn(ownerUserId), text.title, replaces?.skillId);
       if (taken !== undefined) return takenBy(taken.title);
     }
+    // Null for a new skill: `addSkill` writes that one's.
+    const manifestYaml = target === null ? null : rewordManifest(target.manifestYaml, target.skill, text);
+    if (target !== null && manifestYaml === null) return no('invalid-payload', COULDNT_SAVE);
 
     // The text as it was offered was scanned then. What the person wrote wasn't.
     let concern: Concern | null = null;
@@ -223,12 +234,7 @@ export function createOffers(deps: OffersDeps): Offers {
     // Looks at the version and the title again, now with the lock: the scan can take seconds.
     const { title, description, steps: bodyMd } = text;
     const result = await offers.accept(ownerUserId, offerId, async (tx) => {
-      if (replaces === null || target === null) return addSkill(tx, { ownerUserId, title, description, bodyMd, filesRef });
-      const manifestYaml = editSkillManifest(target.manifestYaml, {
-        // A title worked out from the id isn't in the manifest, and needn't be.
-        ...(title === target.skill.title ? {} : { title }),
-        description,
-      });
+      if (replaces === null || manifestYaml === null) return addSkill(tx, { ownerUserId, title, description, bodyMd, filesRef });
       const change = await editSkill(tx, { ownerUserId, ...replaces, title, description, manifestYaml, bodyMd, filesRef });
       return change.status === 'saved' ? { status: 'saved' as const, skillId: replaces.skillId } : change;
     });
@@ -336,14 +342,19 @@ const partsOf = (text: SkillText, files: BundleFile[]): Array<[where: string, co
   ...files.map((f): [string, string] => [`file \`${f.path}\``, f.contents]),
 ];
 
-/** The first character a person couldn't see on the card, as `U+200B in the steps, on line 2`. */
+/**
+ * The first character a person couldn't see on the card, as `U+200B in the steps,
+ * on line 2, character 5`. Exact, because the same character may belong elsewhere
+ * on that line.
+ */
 function hiddenCharacter(text: SkillText, files: BundleFile[]): string | null {
   for (const [where, contents] of partsOf(text, files)) {
     const hidden = firstHiddenCharacter(contents);
     if (hidden === null) continue;
     const name = `U+${hidden.codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
-    const line = contents.slice(0, hidden.index).split('\n').length;
-    return `${name} in the ${where}${contents.trimEnd().includes('\n') ? `, on line ${line}` : ''}`;
+    const before = contents.slice(0, hidden.index).split('\n');
+    const line = contents.trimEnd().includes('\n') ? `, on line ${before.length}` : '';
+    return `${name} in the ${where}${line}, character ${[...before.at(-1)!].length + 1}`;
   }
   return null;
 }

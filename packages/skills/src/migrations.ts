@@ -292,9 +292,10 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
 
   // skills_v1_offers: skills agents offered their person, and what became of each.
   // `status` is 'waiting' until it is answered ('saved' or 'declined'), a newer
-  // version takes its place ('replaced') or it runs out ('expired'). Then the
-  // text and files are dropped and the row stays, because an agent may offer
-  // only one skill of its own accord in a chat, answered or not.
+  // version takes its place ('replaced') or it runs out ('expired', the next time
+  // anyone's offers are read or written). Then the text and files are dropped and
+  // the row stays, because an agent may offer only one skill of its own accord in
+  // a chat, answered or not.
   //
   // `files` is the card's list (`OfferFile[]`), and `bundle_tree_sha` holds every
   // extra file the skill will have, which is what a yes saves. `replaces_id`
@@ -324,6 +325,11 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
   await sql`
     CREATE INDEX IF NOT EXISTS skills_v1_offers_owner_idx
       ON skills_v1_offers (owner_user_id, status)
+  `.execute(db);
+  // For finding the ones that ran out, whoever they belong to.
+  await sql`
+    CREATE INDEX IF NOT EXISTS skills_v1_offers_waiting_idx
+      ON skills_v1_offers (created_at) WHERE status = 'waiting'
   `.execute(db);
 
   // TASK-776 (blob-gc design D7): this plugin answers `blob:collect-refs` with

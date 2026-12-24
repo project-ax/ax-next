@@ -744,7 +744,9 @@ export type OfferRefusal =
   | 'invalid-steps'
   | 'title-taken'
   | 'changed'
-  | 'unsafe';
+  | 'unsafe'
+  /** The skill it changes can't be written with this text. Nothing the person did. */
+  | 'invalid-payload';
 /**
  * An offer that isn't there throws `not-found`. The answer is the same for one
  * that was made to someone else, that ran out, or that a newer one replaced.
@@ -799,7 +801,7 @@ export const SkillsAnswerOfferOutputSchema = z.object({
   status: z.enum(['saved', 'declined', 'already-answered', 'refused']),
   skillId: z.string().optional(),
   code: z
-    .enum(['forbidden', 'invalid-title', 'invalid-description', 'invalid-steps', 'title-taken', 'changed', 'unsafe'])
+    .enum(['forbidden', 'invalid-title', 'invalid-description', 'invalid-steps', 'title-taken', 'changed', 'unsafe', 'invalid-payload'])
     .optional(),
   reason: z.string().optional(),
   category: z.string().optional(),

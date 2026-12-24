@@ -426,6 +426,22 @@ describe('saving', () => {
       bodyMd: 'Steps for notes\n',
     });
   });
+
+  it('says why, when a name looks fine and isn’t', async () => {
+    const f = await boot();
+    await f.personal.upsert({ ownerUserId: 'noor', ...skill('notes') });
+    const error = async (title: string) =>
+      ((await f.as('noor', 'PUT', 'notes', await edited(f, 'noor', 'notes', { title }))).body as { error: string }).error;
+    // A zero-width space, a soft hyphen, the rare form of a character, and the place of a picture.
+    for (const title of ['hid\u200Bden', 'Meet\u00ADing', '\u845B\u{E0100}\u57CE', 'Notes \uFFFC!']) {
+      expect(await error(title), JSON.stringify(title)).toBe(
+        'This name has a character in it that nobody can see. Type the name again instead of pasting it, with the common form of any rare character.',
+      );
+    }
+    for (const title of ['', 'x'.repeat(61), 'two\nlines', 'tab\there']) {
+      expect(await error(title), JSON.stringify(title)).toBe('Give it a name of up to 60 characters, on one line.');
+    }
+  });
 });
 
 describe('the safety check', () => {

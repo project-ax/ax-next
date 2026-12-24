@@ -98,8 +98,8 @@ export interface UserSkillsStore {
  * Wait until nobody else is changing this person's skills, and keep it so until
  * the transaction ends. EVERY write to `skills_v1_user_skills` and
  * `skills_v1_offers` takes this first, or two of them could each find a title or
- * an id free and both take it: row locks can't stop two inserts. (All but the
- * agent purge, which only takes offers away.)
+ * an id free and both take it: row locks can't stop two inserts. (All but two that
+ * only take offers away: the agent purge, and dropping the ones that ran out.)
  *
  * What it depends on must be read after this, in a statement of its own.
  */

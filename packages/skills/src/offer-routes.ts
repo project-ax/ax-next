@@ -2,6 +2,7 @@ import { PluginError, type HookBus } from '@ax/core';
 import { z } from 'zod';
 import { forbidden, notFound, readBody, refuse, signedIn, type Handler, type RouteResponse } from './_routes-shared.js';
 import type { Offers } from './offers.js';
+import { COULDNT_SAVE } from './skill-text.js';
 import type { OfferRefusal, SkillsOffersOutput } from './types.js';
 
 // ---------------------------------------------------------------------------
@@ -31,6 +32,7 @@ const STATUS: Record<Exclude<OfferRefusal, 'forbidden'>, number> = {
   'title-taken': 409,
   changed: 409,
   unsafe: 422,
+  'invalid-payload': 400,
 };
 
 /** What `run` gives. If the offer isn't there for them, the 404 is sent and this gives null. */
@@ -81,7 +83,7 @@ export function createOfferHandlers({ bus, offers }: { bus: HookBus; offers: Off
       }
       if (out.status !== 'refused') return void res.status(200).json(out);
       if (out.code === undefined || out.code === 'forbidden') return forbidden(res);
-      refuse(res, STATUS[out.code], out.code, out.reason ?? 'We couldn’t save this. Please try again.');
+      refuse(res, STATUS[out.code], out.code, out.reason ?? COULDNT_SAVE);
     },
   };
 }

@@ -1,5 +1,4 @@
 import { faultLogFields, type AgentContext, type HookBus } from '@ax/core';
-import { editSkillManifest } from '@ax/skills-parser';
 import { z } from 'zod';
 import {
   forbidden,
@@ -12,10 +11,17 @@ import {
   type RouteResponse,
 } from './_routes-shared.js';
 import { cleanName } from './author-names.js';
-import { parseSkillManifest } from './manifest.js';
 import { createOfferHandlers } from './offer-routes.js';
 import type { Offers } from './offers.js';
-import { checkText, concernWarning, scanSkill, tidyText, titleTakenError } from './skill-text.js';
+import {
+  checkText,
+  concernWarning,
+  COULDNT_SAVE,
+  rewordManifest,
+  scanSkill,
+  tidyText,
+  titleTakenError,
+} from './skill-text.js';
 import type { AuthorNames, StoredSkill, TurnListEntry } from './turn-list.js';
 import type {
   SkillDetail,
@@ -148,14 +154,8 @@ export function createSkillsHandlers(deps: SkillsRouteDeps): { list: Handler; ge
       const taken = title === stored.title ? undefined : findByTitle(skills.personal, title, storedId);
       if (taken !== undefined) return titleTaken(res, taken.title);
 
-      const manifestYaml = editSkillManifest(detail.manifestYaml, {
-        // A title worked out from the id isn't in the manifest, and needn't be.
-        ...(title === entry.skill.title ? {} : { title }),
-        ...(description === entry.skill.description ? {} : { description }),
-      });
-      if (!parseSkillManifest(manifestYaml).ok) {
-        return refuse(res, 400, 'invalid-payload', 'We couldn’t save this. Please try again.');
-      }
+      const manifestYaml = rewordManifest(detail.manifestYaml, entry.skill, text);
+      if (manifestYaml === null) return refuse(res, 400, 'invalid-payload', COULDNT_SAVE);
       // A warning, not a wall: the scanner flags ordinary steps too, and this is
       // the person's own skill, which only their own agents use.
       const concern = await scanSkill(bus, who.ctx, { skillId: storedId, manifestYaml, bodyMd: steps, files: detail.files });

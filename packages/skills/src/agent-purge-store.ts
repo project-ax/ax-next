@@ -81,6 +81,12 @@ export function createAgentPurgeStore(db: Kysely<SkillsDatabase>): AgentPurgeSto
           .executeTakeFirst();
         // Without the lock on each person's skills: a yes that got there first has
         // saved the skill, and one that comes later finds no offer.
+        //
+        // An offer can still arrive after this, from a turn that was running when
+        // the agent was deleted. One of the agent's own accord runs out after 30
+        // days. One the person asked for stays until they answer it, if any page
+        // shows it. Stopping that takes a list of deleted agents: we can't ask
+        // whether an agent exists, because @ax/agents already calls this plugin.
         const offers = await trx
           .deleteFrom('skills_v1_offers')
           .where('agent_id', '=', agentId)

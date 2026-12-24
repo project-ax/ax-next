@@ -4,7 +4,8 @@
  * same text gets the same answer in both places.
  */
 import { faultLogFields, type AgentContext, type HookBus } from '@ax/core';
-import { isUsableTitle } from '@ax/skills-parser';
+import { firstHiddenCharacter } from '@ax/core/surface-text';
+import { editSkillManifest, isUsableTitle, parseSkillManifest } from '@ax/skills-parser';
 import type { SkillsScanInput, SkillsScanOutput, SkillText } from './types.js';
 
 export const DESCRIPTION_MAX = 240;
@@ -26,10 +27,15 @@ export function tidyText(written: SkillText, shown: Pick<SkillText, 'title' | 'd
   };
 }
 
+const LONG_NAME = 'Give it a name of up to 60 characters, on one line.';
+/** For a name that looks fine, so the sentence above would tell them nothing. */
+const HIDDEN_IN_NAME =
+  'This name has a character in it that nobody can see. Type the name again instead of pasting it, with the common form of any rare character.';
+
 /** What is wrong with it, or null. */
 export function checkText({ title, description, steps }: SkillText): TextProblem | null {
   if (!isUsableTitle(title)) {
-    return { code: 'invalid-title', error: 'Give it a name of up to 60 characters, on one line.' };
+    return { code: 'invalid-title', error: firstHiddenCharacter(title) === null ? LONG_NAME : HIDDEN_IN_NAME };
   }
   if (!isUsableText(description, DESCRIPTION_MAX)) {
     return { code: 'invalid-description', error: 'Say what it’s for, in up to 240 characters.' };
@@ -43,6 +49,27 @@ export function checkText({ title, description, steps }: SkillText): TextProblem
 /** Some text, not too much of it, and no NUL, which Postgres can't store. */
 function isUsableText(text: string, max: number): boolean {
   return text.trim() !== '' && text.length <= max && !text.includes('\0');
+}
+
+/** For a save that failed on something the person can't do anything about. */
+export const COULDNT_SAVE = 'We couldn’t save this. Please try again.';
+
+/**
+ * A skill's own manifest with a person's title and description in it, or null if
+ * it wouldn't be a skill's manifest any more. Only what differs from `was`, the
+ * skill as they saw it, is written. A title that was worked out from the id isn't
+ * in the manifest, and needn't be.
+ */
+export function rewordManifest(
+  manifestYaml: string,
+  was: Pick<SkillText, 'title' | 'description'>,
+  now: Pick<SkillText, 'title' | 'description'>,
+): string | null {
+  const reworded = editSkillManifest(manifestYaml, {
+    ...(now.title === was.title ? {} : { title: now.title }),
+    ...(now.description === was.description ? {} : { description: now.description }),
+  });
+  return parseSkillManifest(reworded).ok ? reworded : null;
 }
 
 export const titleTakenError = (title: string): string => `You already have a skill called “${title}”.`;

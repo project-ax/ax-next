@@ -18,9 +18,8 @@ const WAITING_MAX = 5;
  * An offer the agent came up with itself runs out after 30 days. One the person
  * asked for stays until they answer it.
  */
-export const stillWaiting = sql<boolean>`(
-  status = 'waiting' AND (kind = 'asked' OR created_at > now() - interval '30 days')
-)`;
+const ranOut = sql<boolean>`(kind <> 'asked' AND created_at <= now() - interval '30 days')`;
+export const stillWaiting = sql<boolean>`(status = 'waiting' AND NOT ${ranOut})`;
 
 /** The text and files go once an offer stops waiting. The title stays, as in the row's own comment. */
 const DROP_CONTENT = { description: '', body_md: '', files: '[]', bundle_tree_sha: null };
@@ -56,8 +55,11 @@ export type NotWaiting = 'none' | 'answered';
 export interface OffersStore {
   /** Whether there is room for it. {@link add} looks again, with the lock. */
   limitFor(offer: Pick<NewOffer, 'ownerUserId' | 'agentId' | 'conversationId' | 'kind' | 'title' | 'replaces'>): Promise<OfferLimit | null>;
-  /** Null once it waits. */
-  add(offer: NewOffer): Promise<OfferLimit | null>;
+  /**
+   * Make it wait, in the place of an older version if there is one. A card the
+   * person asked for stays one, so `kind` is what this offer became.
+   */
+  add(offer: NewOffer): Promise<{ limit: OfferLimit } | { limit: null; kind: OfferKind }>;
   /** The newest first. */
   list(ownerUserId: string): Promise<WaitingOffer[]>;
   get(ownerUserId: string, offerId: string): Promise<WaitingOffer | NotWaiting>;
@@ -78,7 +80,7 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
   async function room(
     q: Kysely<SkillsDatabase>,
     { ownerUserId, agentId, conversationId, kind, title, replaces }: Parameters<OffersStore['limitFor']>[0],
-  ): Promise<{ limit: OfferLimit } | { limit: null; takesPlaceOf: string[] }> {
+  ): Promise<{ limit: OfferLimit } | { limit: null; takesPlaceOf: string[]; kind: OfferKind }> {
     // One person's and one agent's, so that nobody learns what a colleague was offered.
     const inChat = await q
       .selectFrom('skills_v1_offers')
@@ -96,7 +98,11 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
       if (kind === 'offered' && inChat.some((o) => o.kind === 'offered')) return { limit: 'once' };
       if (waiting.length >= WAITING_MAX) return { limit: 'full' };
     }
-    return { limit: null, takesPlaceOf: same.map((o) => o.offer_id) };
+    return {
+      limit: null,
+      takesPlaceOf: same.map((o) => o.offer_id),
+      kind: same.some((o) => o.kind === 'asked') ? 'asked' : kind,
+    };
   }
 
   async function read(q: Kysely<SkillsDatabase>, ownerUserId: string, offerId: string): Promise<WaitingOffer | NotWaiting> {
@@ -115,21 +121,30 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
   const close = (q: Kysely<SkillsDatabase>, status: 'saved' | 'declined' | 'replaced' | 'expired') =>
     q.updateTable('skills_v1_offers').set({ status, ...DROP_CONTENT });
 
+  /**
+   * Everyone's, whenever anyone's are read or written, so that the text of one
+   * doesn't wait for its own person to come back. A statement of its own, which
+   * waits for nobody: a row that something else has now is taken the next time.
+   */
+  async function dropTheOld(): Promise<void> {
+    await close(db, 'expired')
+      .where('offer_id', 'in', (eb) =>
+        eb.selectFrom('skills_v1_offers').select('offer_id').where('status', '=', 'waiting').where(ranOut).forUpdate().skipLocked(),
+      )
+      .execute();
+  }
+
   return {
     async limitFor(offer) {
       return (await room(db, offer)).limit;
     },
 
-    add: (offer) =>
-      db.transaction().execute(async (tx) => {
+    async add(offer) {
+      await dropTheOld();
+      return db.transaction().execute(async (tx) => {
         await lockPersonsSkills(tx, offer.ownerUserId);
-        await close(tx, 'expired')
-          .where('owner_user_id', '=', offer.ownerUserId)
-          .where('status', '=', 'waiting')
-          .where(sql<boolean>`NOT ${stillWaiting}`)
-          .execute();
         const found = await room(tx, offer);
-        if (found.limit !== null) return found.limit;
+        if (found.limit !== null) return { limit: found.limit };
         if (found.takesPlaceOf.length > 0) {
           await close(tx, 'replaced').where('offer_id', 'in', found.takesPlaceOf).execute();
         }
@@ -140,7 +155,7 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
             owner_user_id: offer.ownerUserId,
             agent_id: offer.agentId,
             conversation_id: offer.conversationId,
-            kind: offer.kind,
+            kind: found.kind,
             title: offer.title,
             description: offer.description,
             body_md: offer.steps,
@@ -150,10 +165,12 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
             replaces_key: offer.replaces?.contentKey ?? null,
           })
           .execute();
-        return null;
-      }),
+        return { limit: null, kind: found.kind };
+      });
+    },
 
     async list(ownerUserId) {
+      await dropTheOld();
       const rows = await db
         .selectFrom('skills_v1_offers')
         .selectAll()

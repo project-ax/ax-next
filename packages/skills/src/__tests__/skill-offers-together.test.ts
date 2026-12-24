@@ -4,7 +4,7 @@ import pg from 'pg';
 import { applyMove, planMove } from '../move-to-shared.js';
 import type { SkillPageData, SkillsAnswerOfferOutput } from '../types.js';
 import type { Answer } from './_fake-web.js';
-import { mine, useOffers } from './_skill-offers.js';
+import { age, mine, useOffers } from './_skill-offers.js';
 
 // Two things that happen to one person's skills or offers at the same moment.
 
@@ -163,5 +163,26 @@ describe('two at once', () => {
     ]);
     if (answered === 'not-found') expect(await f.forTurn()).toEqual([]);
     else expect(await f.personal.get('noor', 'compare-quotes')).toMatchObject({ bodyMd: 'seen', files });
+  });
+
+  it('an offer that ran out and is in use elsewhere holds nobody up, and goes the next time', async () => {
+    const f = await boot();
+    const offerId = await f.offered({ asked: false });
+    await age(f, offerId, 31);
+    const other = new pg.Client({ connectionString: connectionString() });
+    await other.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query('SELECT 1 FROM skills_v1_offers WHERE offer_id = $1 FOR UPDATE', [offerId]);
+      expect(await f.offers('dana')).toEqual([]);
+      await f.offered({}, { userId: 'dana' });
+      await other.query('ROLLBACK');
+    } finally {
+      await other.end();
+    }
+    const status = () => f.db.selectFrom('skills_v1_offers').select('status').where('offer_id', '=', offerId).executeTakeFirst();
+    expect(await status()).toEqual({ status: 'waiting' });
+    await f.offers('dana');
+    expect(await status()).toEqual({ status: 'expired' });
   });
 });
