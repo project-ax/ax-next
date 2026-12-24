@@ -8,7 +8,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { isOutsiderTurn, isOwnerlessId, PluginError, type AgentContext, type HookBus } from '@ax/core';
-import { firstHiddenCharacter } from '@ax/core/surface-text';
+import { hiddenCharacters } from '@ax/core/surface-text';
 import {
   buildSkillManifestYaml,
   isReservedTitle,
@@ -128,8 +128,8 @@ export function createOffers(deps: OffersDeps): Offers {
     if (wrongFiles !== null) return refused(`Something is wrong with the extra files: ${wrongFiles}. Fix that, then offer it again.`);
     // Some editors start a file with a byte order mark. It means nothing.
     const brought = input.files.map(({ path, contents }) => ({ path, contents: contents.replace(/^\uFEFF/, '') }));
-    const hidden = hiddenCharacter(text, brought);
-    if (hidden !== null) return refused(`There is a character that nobody can see, ${hidden}. Take out that one, then offer it again.`);
+    const hidden = whatNobodySees(text, brought);
+    if (hidden !== null) return refused(hidden);
     const problem = checkText(text);
     if (problem !== null) return refused(TEXT_PROBLEMS[problem.code]);
 
@@ -342,21 +342,32 @@ const partsOf = (text: SkillText, files: BundleFile[]): Array<[where: string, co
   ...files.map((f): [string, string] => [`file \`${f.path}\``, f.contents]),
 ];
 
+/** How many of the characters nobody can see an agent hears the places of. */
+const PLACES_MAX = 5;
+
 /**
- * The first character a person couldn't see on the card, as `U+200B in the steps,
- * on line 2, character 5`. Exact, because the same character may belong elsewhere
+ * What to tell the agent about the characters a person couldn't see on the card,
+ * or null when there are none. Each one named by its place, as `U+200B in the
+ * steps, on line 2, character 5`, because the same character may belong elsewhere
  * on that line.
  */
-function hiddenCharacter(text: SkillText, files: BundleFile[]): string | null {
+function whatNobodySees(text: SkillText, files: BundleFile[]): string | null {
+  const places: string[] = [];
+  let count = 0;
   for (const [where, contents] of partsOf(text, files)) {
-    const hidden = firstHiddenCharacter(contents);
-    if (hidden === null) continue;
-    const name = `U+${hidden.codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
-    const before = contents.slice(0, hidden.index).split('\n');
-    const line = contents.trimEnd().includes('\n') ? `, on line ${before.length}` : '';
-    return `${name} in the ${where}${line}, character ${[...before.at(-1)!].length + 1}`;
+    for (const { codePoint, index } of hiddenCharacters(contents)) {
+      count += 1;
+      if (places.length === PLACES_MAX) continue;
+      const name = `U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
+      const before = contents.slice(0, index).split('\n');
+      const line = contents.trimEnd().includes('\n') ? `, on line ${before.length}` : '';
+      places.push(`${name} in the ${where}${line}, character ${[...before.at(-1)!].length + 1}`);
+    }
   }
-  return null;
+  if (count === 0) return null;
+  if (count === 1) return `There is a character that nobody can see, ${places[0]}. Take out that one, then offer it again.`;
+  const which = count > PLACES_MAX ? `. The first five: ${places.join('; ')}` : `: ${places.join('; ')}`;
+  return `There are ${count} characters that nobody can see${which}. Take out just those, then offer it again.`;
 }
 
 /** `/files/x` as a path, but not `https://example.com/files/x`, `src/files` or `./agent`. */

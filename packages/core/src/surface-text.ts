@@ -168,24 +168,34 @@ const WRITTEN = [
 // No lookbehind: the SPA bundles this file, and older browsers can't parse one.
 const WRITTEN_OR_UNSEEN = new RegExp(`${WRITTEN}|([${UNSEEN}])`, 'gu');
 
+export interface HiddenCharacter {
+  codePoint: number;
+  /** In UTF-16 code units, from 0. */
+  index: number;
+}
+
 /**
- * The first character in a document that a person can't see and that ordinary
- * writing doesn't need, or null. Joiners inside emoji and beside the letters that
- * use them are fine, and so are tabs and line breaks. Marks that only change the
+ * Every character in a document that a person can't see and that ordinary writing
+ * doesn't need, in order. Joiners inside emoji and beside the letters that use
+ * them are fine, and so are tabs and line breaks. Marks that only change the
  * direction of text aren't: they can make it read as something it isn't.
  *
  * For text that a person agrees to and a model then reads, where anything hidden
- * is something nobody agreed to. `index` counts UTF-16 code units, from 0.
+ * is something nobody agreed to.
  *
  * {@link REWRITES_THE_SURFACE} and {@link HIDDEN_FORMAT_CHARS} are blunter, and
  * miss what this knows from {@link UNSEEN}. They stay as they are for the labels
  * and documents that already go through them.
  */
-export function firstHiddenCharacter(text: string): { codePoint: number; index: number } | null {
+export function* hiddenCharacters(text: string): Generator<HiddenCharacter, void, undefined> {
   for (const match of text.matchAll(WRITTEN_OR_UNSEEN)) {
-    if (match[1] !== undefined) return { codePoint: match[1].codePointAt(0)!, index: match.index };
+    if (match[1] !== undefined) yield { codePoint: match[1].codePointAt(0)!, index: match.index };
   }
-  return null;
+}
+
+/** The first of {@link hiddenCharacters}, or null. */
+export function firstHiddenCharacter(text: string): HiddenCharacter | null {
+  return hiddenCharacters(text).next().value ?? null;
 }
 
 const EVERY_UNSEEN = new RegExp(`[${UNSEEN}]`, 'gu');

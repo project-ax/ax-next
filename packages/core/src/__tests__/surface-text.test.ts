@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   firstHiddenCharacter,
+  hiddenCharacters,
   HIDDEN_FORMAT_CHARS,
   REWRITES_THE_SURFACE,
   replaceSurfaceRewriters,
@@ -318,6 +319,17 @@ describe('firstHiddenCharacter', () => {
     expect(found(`\u0915${'\u094D'.repeat(1_000_000)}`)).toBeNull();
     expect(found(`\u0915${'\u094D'.repeat(1_000_000)}\u200B`)).toBe('U+200B at 1000001');
     expect(Date.now() - started).toBeLessThan(5_000);
+  });
+});
+
+describe('hiddenCharacters', () => {
+  it('gives every one that firstHiddenCharacter would, in order, and none that belong there', () => {
+    const text = 'a\u200Bb \u0645\u06CC\u200C\u0631 c\u200C\u200D \u{1F600}\u{E0041}';
+    expect([...hiddenCharacters(text)].map((h) => `${hex(h.codePoint)} at ${h.index}`)).toEqual([
+      'U+200B at 1', 'U+200C at 10', 'U+200D at 11', 'U+E0041 at 15',
+    ]);
+    expect(firstHiddenCharacter(text)).toEqual({ codePoint: 0x200b, index: 1 });
+    expect([...hiddenCharacters('nothing')]).toEqual([]);
   });
 });
 
