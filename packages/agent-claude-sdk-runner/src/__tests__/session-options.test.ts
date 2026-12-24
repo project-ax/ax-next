@@ -14,8 +14,7 @@ function optionsWith(providerEnv: Record<string, string>): ReturnType<typeof bui
     client: stubIpcClient().client,
     env: { ephemeralRoot: '/scratch' },
     agentConfig: { allowedTools: [], disallowedTools: [] },
-    providerEnv,
-    apiKeyPlaceholder: KEY_PLACEHOLDER,
+    providerEnv: { ANTHROPIC_API_KEY: KEY_PLACEHOLDER, ...providerEnv },
     pythonVenvReady: false,
     homeDir: '/files',
     systemPrompt: 'You are an AX agent.',
@@ -50,7 +49,7 @@ describe('buildSessionOptions', () => {
 
   it("the CLI gets its key from the helper alone, and the agent's other credentials in its env", () => {
     const slot = `ax-cred:${'1'.repeat(32)}`;
-    const { env, managedSettings } = optionsWith({ ANTHROPIC_API_KEY: KEY_PLACEHOLDER, NOTION_TOKEN: slot });
+    const { env, managedSettings } = optionsWith({ NOTION_TOKEN: slot });
     expect(env).toMatchObject({ NOTION_TOKEN: slot });
     expect(env).not.toHaveProperty('ANTHROPIC_API_KEY');
     expect(managedSettings?.apiKeyHelper).toBe(`echo ${KEY_PLACEHOLDER}`);

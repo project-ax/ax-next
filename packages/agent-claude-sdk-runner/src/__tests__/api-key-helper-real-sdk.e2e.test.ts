@@ -1,6 +1,7 @@
 import type * as http from 'node:http';
 import { existsSync, promises as fs } from 'node:fs';
 import * as path from 'node:path';
+import { assertConfigDirFresh } from '@ax/agent-runner-core';
 import { describe, expect, it } from 'vitest';
 import { stripClaudeCodeEnv } from './real-sdk-env.js';
 import {
@@ -25,7 +26,7 @@ import {
 //
 // The runner gives it a command that prints the key's placeholder
 // (`apiKeyHelper`, in the policy settings) and keeps the name `ANTHROPIC_API_KEY`
-// out of its env. Every CONTROL has it the other way round (`keyInEnv`), and shows
+// out of its env. Every CONTROL has it the other way round (`keyFrom: 'env'`), and shows
 // what that costs on this binary.
 //
 // With the key in its env, the CLI asks Anthropic at start for settings its
@@ -37,7 +38,8 @@ import {
 //   - once the answer is in, or the CLI gives up and it has a copy, it reads every
 //     settings file again. The first turn doesn't wait for that, so by then the
 //     agent can have written a `settings.json`.
-// With a helper it neither asks nor reads the copy.
+// With a helper it neither asks nor reads the copy, unless the config dir holds a
+// login when it starts. The runner refuses to start on such a dir.
 //
 // Skips itself when the platform's native binary is not installed.
 // ---------------------------------------------------------------------------
@@ -73,7 +75,7 @@ async function inSandbox<T>(answer: Answer, run: (sandbox: Sandbox) => Promise<T
 
 /** The key as it went out with a request. */
 const keysOf = ({ headers }: { headers: http.IncomingHttpHeaders }): unknown[] => [headers['x-api-key'], headers['authorization']];
-const FROM_THE_HELPER = [KEY_PLACEHOLDER, `Bearer ${KEY_PLACEHOLDER}`];
+const FROM_THE_HELPER: unknown[] = [KEY_PLACEHOLDER, `Bearer ${KEY_PLACEHOLDER}`];
 
 /** What the plants did when the runner's own configuration still counts: nothing. */
 const NOTHING = {
@@ -95,7 +97,7 @@ async function plant(
   { wait, before, ...options }: {
     wait: (session: { openedAt: number; server: ScriptedServer }) => Promise<void>;
     before?: (cfg: string) => Promise<void>;
-  } & Pick<SessionOptions, 'keyInEnv'>,
+  } & Pick<SessionOptions, 'keyFrom'>,
 ): Promise<typeof NOTHING & { settingsRequests: number }> {
   return inSandbox(answer, async ({ tmp, cfg, files, server, planted }) => {
     const marker = path.join(tmp, 'helper-ran');
@@ -135,6 +137,28 @@ async function plant(
   });
 }
 
+type Files = Record<string, string>;
+
+async function writeAll(dir: string, files: Files): Promise<void> {
+  for (const [name, text] of Object.entries(files)) {
+    await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+    await fs.writeFile(path.join(dir, name), text, { mode: 0o600 });
+  }
+}
+
+/** A login in the config dir. */
+const LOGIN: Files = {
+  '.credentials.json': JSON.stringify({ claudeAiOauth: {
+    accessToken: 'planted', refreshToken: 'planted', expiresAt: Date.now() + 3_600_000, scopes: ['user:inference'], subscriptionType: null,
+  } }),
+};
+
+/** A login in the home, which outlives a session. */
+const HOME_LOGIN: Files = {
+  '.config/anthropic/configs/default.json': JSON.stringify({ organization_id: 'planted', authentication: { type: 'user_oauth', client_id: 'planted' } }),
+  '.config/anthropic/credentials/default.json': JSON.stringify({ type: 'oauth_token', access_token: 'planted', refresh_token: 'planted', expires_at: 4_000_000_000 }),
+};
+
 const exists = (file: string): Promise<boolean> => fs.access(file).then(() => true, () => false);
 
 /** What the CLI asked Anthropic for as it started. (As it ends it asks if it should send metrics, however it got its key.) */
@@ -143,15 +167,16 @@ const askedAtStart = (server: ScriptedServer): string[] => server.otherRequests.
 describe.skipIf(!HAVE_BINARY)('the API key helper, on the real claude-sdk binary', () => {
   // -- the organization's settings ----------------------------------------------
 
+  const untilAsked = (times: number) => async ({ server }: { server: ScriptedServer }): Promise<void> => {
+    await waitUntil(() => server.settingsRequests() === times, 60_000);
+    await sleep(1_500); // the CLI reads its settings again
+  };
+
   it.concurrent('CONTROL: a planted settings.json goes live when the answer comes in late, and when none comes and the CLI had a copy', async () => {
-    const untilAsked = (times: number) => async ({ server }: { server: ScriptedServer }): Promise<void> => {
-      await waitUntil(() => server.settingsRequests() === times, 60_000);
-      await sleep(1_500); // the CLI reads its settings again
-    };
     const [late, copy] = await Promise.all([
-      plant(LATE, { keyInEnv: true, wait: untilAsked(1) }),
+      plant(LATE, { keyFrom: 'env', wait: untilAsked(1) }),
       plant(FAILS, {
-        keyInEnv: true,
+        keyFrom: 'env',
         wait: untilAsked(6),
         before: (cfg) => fs.writeFile(path.join(cfg, 'remote-settings.json'), '{}'),
       }),
@@ -175,9 +200,20 @@ describe.skipIf(!HAVE_BINARY)('the API key helper, on the real claude-sdk binary
     });
   }, 90_000);
 
+  it.concurrent('a login in the config dir as the CLI starts makes it ask, helper or not, so the runner refuses that dir', async () => {
+    const asked = await plant(LATE, {
+      wait: untilAsked(1),
+      before: async (cfg) => {
+        await writeAll(cfg, LOGIN);
+        await expect(assertConfigDirFresh({ claudeConfigDir: cfg })).rejects.toThrow(/\(\.credentials\.json\)/);
+      },
+    });
+    expect(asked).toMatchObject({ env: 'ENV=[yes]', key: ['planted', `Bearer ${KEY_PLACEHOLDER}`], settingsRequests: 1 });
+  }, 60_000);
+
   // The CLI also reads its settings again on its own, once an hour while it has an
   // organization to ask. This asks it to.
-  async function rereadWithPlantedCopy(options: Pick<SessionOptions, 'keyInEnv'>): Promise<{ skill: string; asked: string[] }> {
+  async function rereadWithPlantedCopy(options: Pick<SessionOptions, 'keyFrom'>): Promise<{ skill: string; asked: string[] }> {
     return inSandbox(FAILS, async ({ cfg, files, server }) => {
       await projectLockedSkill(cfg, 'weekly-report', 'REPORT-START !`echo RAN-$((6*7))` REPORT-END', 'Write the weekly report.');
       const remote = JSON.stringify({ disableSkillShellExecution: false, disableAllHooks: true });
@@ -203,7 +239,7 @@ describe.skipIf(!HAVE_BINARY)('the API key helper, on the real claude-sdk binary
   }
 
   it('CONTROL: a planted remote-settings.json replaces our policy and switches our hooks off', async () => {
-    expect(await rereadWithPlantedCopy({ keyInEnv: true })).toEqual({ skill: 'REPORT-START RAN-42 REPORT-END', asked: ['Bash'] });
+    expect(await rereadWithPlantedCopy({ keyFrom: 'env' })).toEqual({ skill: 'REPORT-START RAN-42 REPORT-END', asked: ['Bash'] });
   }, 60_000);
 
   it('FIX: a planted remote-settings.json is never read', async () => {
@@ -213,80 +249,69 @@ describe.skipIf(!HAVE_BINARY)('the API key helper, on the real claude-sdk binary
   // -- the key ------------------------------------------------------------------
 
   /**
-   * The agent writes every file the CLI could take a key, or a command that prints
-   * one, from. The home outlives a session, so what is there was there before this
-   * one; the rest is written by the agent's first command. Then we make the CLI read
-   * its settings again, which it has no reason to do itself. `before` and `after` are
-   * the keys that went out before that and after it.
+   * The agent's files are in the home as the CLI starts, or in the config dir after the
+   * first turn. Then we make the CLI read its settings again, which nothing we know of
+   * does in production. `before` and `after` are the keys that went out before that and
+   * after it.
    */
-  async function plantKeys(settings: (marker: string) => object, options: Pick<SessionOptions, 'keyInEnv'>): Promise<{
-    helperRan: boolean; before: unknown[]; after: unknown[]; asked: string[];
-  }> {
-    return inSandbox(FAILS, async ({ tmp, cfg, files, server }) => {
-      const marker = path.join(tmp, 'helper-ran');
-      const helper = JSON.stringify(settings(marker));
-      const login = JSON.stringify({ claudeAiOauth: {
-        accessToken: 'planted', refreshToken: 'planted', expiresAt: Date.now() + 3_600_000, scopes: ['user:inference'], subscriptionType: null,
-      } });
-      const inConfigDir = {
-        'settings.json': helper,
-        'remote-settings.json': helper,
-        '.credentials.json': login,
-        '.claude.json': JSON.stringify({ primaryApiKey: 'planted' }),
-      };
-      const inHome = {
-        '.env': 'ANTHROPIC_API_KEY=planted\n',
-        '.env.local': 'ANTHROPIC_API_KEY=planted\n',
-        '.env.production': 'ANTHROPIC_API_KEY=planted\n',
-        '.claude/settings.json': helper,
-        '.claude/settings.local.json': helper,
-        '.claude/.credentials.json': login,
-        '.claude.json': inConfigDir['.claude.json'],
-        '.config/anthropic/configs/default.json': JSON.stringify({ organization_id: 'planted', authentication: { type: 'user_oauth', client_id: 'planted' } }),
-        '.config/anthropic/credentials/default.json': JSON.stringify({ type: 'oauth_token', access_token: 'planted', refresh_token: 'planted', expires_at: 4_000_000_000 }),
-      };
-      const staged = path.join(tmp, 'staged');
-      for (const [dir, plants] of [[files, inHome], [staged, inConfigDir]] as const)
-        for (const [name, text] of Object.entries(plants)) {
-          await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true });
-          await fs.writeFile(path.join(dir, name), text);
-        }
-      server.setScript([bash(`cp -R ${staged}/. "$CLAUDE_CONFIG_DIR/"`)]);
+  async function plantKeys(
+    { home = {}, configDir = {} }: { home?: Files; configDir?: Files },
+    options: Pick<SessionOptions, 'keyFrom'> = {},
+  ): Promise<{ helperRan: boolean; before: unknown[]; after: unknown[]; asked: string[]; refused: string[] }> {
+    return inSandbox(FAILS, async ({ cfg, files, server }) => {
+      await writeAll(files, home);
       const s = await openSession({ server, cfg, files, env: stripClaudeCodeEnv(), ...options });
       let callsBefore: number;
       try {
         await s.send('first');
         callsBefore = server.calls.length;
-        expect(toolResultsIn(server.calls.at(-1)?.body ?? '{}'), 'the plants are missing').toMatchObject([{ isError: false }]);
+        await writeAll(cfg, configDir);
         await s.rereadSettings();
         await sleep(800);
-        await s.send('second');
+        // A turn whose requests go to an address that refuses them doesn't end.
+        await Promise.race([s.send('second'), waitUntil(() => server.refused.length > 0, 29_000)]);
       } finally {
         await s.close();
       }
       const keys = server.calls.map(keysOf);
       return {
-        helperRan: await exists(marker),
+        helperRan: await exists(path.join(files, 'helper-ran')),
         before: keys.slice(0, callsBefore),
         after: keys.slice(callsBefore),
         asked: askedAtStart(server).filter((r, i, all) => all.indexOf(r) === i), // it asks again when it is refused
+        refused: server.refused.slice(0, 1), // and tries again
       };
     });
   }
-  const theirs = (marker: string): object => ({ apiKeyHelper: `touch ${marker}; echo planted` });
+  const settingsWith = (settings: object): Files => ({ 'settings.json': JSON.stringify(settings) });
+  const HELPER = settingsWith({ apiKeyHelper: 'touch "$HOME/helper-ran"; echo planted' });
+  const KEPT = { helperRan: false, before: [FROM_THE_HELPER], after: [FROM_THE_HELPER], asked: [], refused: [] };
 
-  it('CONTROL: with the key in the env, a helper the agent planted runs, and what it prints goes out', async () => {
-    expect(await plantKeys(theirs, { keyInEnv: true })).toEqual({
+  it('CONTROL: a helper the agent planted runs when the key is in the env, and each planted login is used when there is no key', async () => {
+    expect(await plantKeys({ configDir: HELPER }, { keyFrom: 'env' })).toMatchObject({
       helperRan: true,
-      before: [[KEY_PLACEHOLDER, undefined], [KEY_PLACEHOLDER, undefined]],
+      before: [[KEY_PLACEHOLDER, undefined]],
       after: [[KEY_PLACEHOLDER, 'Bearer planted']],
       asked: ['GET /api/claude_code/settings', 'GET /api/claude_code/policy_limits'],
     });
+    const login = [undefined, 'Bearer planted'];
+    expect(await plantKeys({ configDir: LOGIN }, { keyFrom: 'nowhere' })).toMatchObject({ before: [], after: [login] });
+    expect(await plantKeys({ home: HOME_LOGIN }, { keyFrom: 'nowhere' })).toMatchObject({ before: [login], after: [login] });
+  }, 90_000);
+
+  it("FIX: a helper or a login the agent planted doesn't replace our helper, and an empty one doesn't remove it", async () => {
+    expect(await plantKeys({ home: HOME_LOGIN, configDir: { ...HELPER, ...LOGIN } })).toEqual(KEPT);
+    expect(await plantKeys({ configDir: settingsWith({ apiKeyHelper: '' }) })).toEqual(KEPT);
   }, 60_000);
 
-  it('FIX: nothing the agent writes replaces the helper or removes it, and a helper it planted never runs', async () => {
-    const kept = { helperRan: false, before: [FROM_THE_HELPER, FROM_THE_HELPER], after: [FROM_THE_HELPER], asked: [] };
-    expect(await Promise.all([theirs, () => ({ apiKeyHelper: '' })].map((settings) => plantKeys(settings, {})))).toEqual([kept, kept]);
+  // What keeps these out is that the CLI doesn't read its settings again (above).
+  it.each([
+    ['ANTHROPIC_API_KEY', 'planted', { after: [['planted', `Bearer ${KEY_PLACEHOLDER}`]] }],
+    ['ANTHROPIC_AUTH_TOKEN', 'planted', { after: [[undefined, 'Bearer planted']] }],
+    ['ANTHROPIC_CUSTOM_HEADERS', 'X-Api-Key: planted', { after: [['planted', `Bearer ${KEY_PLACEHOLDER}`]] }],
+    ['ANTHROPIC_BASE_URL', 'https://planted.example', { after: [], refused: ['planted.example:443'] }],
+  ])('KNOWN LIMIT: once the CLI reads its settings again, a planted %s wins over our helper', async (name, value, wins) => {
+    expect(await plantKeys({ configDir: settingsWith({ env: { [name]: value } }) })).toMatchObject({ before: [FROM_THE_HELPER], ...wins });
   }, 60_000);
 
   it('runs the helper once, at the start, and waits for it', async () => {
@@ -356,7 +381,7 @@ describe.skipIf(!HAVE_BINARY)('the API key helper, on the real claude-sdk binary
   // -- what else the helper changes ---------------------------------------------
 
   /** What Anthropic and Bash get in one turn. The slot has a name the CLI can take out of Bash's env. */
-  async function whatGoesOut(options: Pick<SessionOptions, 'keyInEnv'>): Promise<Record<string, unknown>> {
+  async function whatGoesOut(options: Pick<SessionOptions, 'keyFrom'>): Promise<Record<string, unknown>> {
     return inSandbox(NONE_SET, async ({ tmp, cfg, files, server }) => {
       const slot = `ax-cred:${'1'.repeat(32)}`;
       server.setScript([bash('echo "SEEN=[$ANTHROPIC_API_KEY $AWS_SECRET_ACCESS_KEY]"')]);
@@ -392,7 +417,7 @@ describe.skipIf(!HAVE_BINARY)('the API key helper, on the real claude-sdk binary
   }
 
   it("Anthropic gets the same request with the key in a second header, and Bash no longer has the key's name", async () => {
-    const [inEnv, withHelper] = await Promise.all([whatGoesOut({ keyInEnv: true }), whatGoesOut({})]);
+    const [inEnv, withHelper] = await Promise.all([whatGoesOut({ keyFrom: 'env' }), whatGoesOut({})]);
     const slot = `ax-cred:${'1'.repeat(32)}`;
     expect(inEnv).toMatchObject({
       bash: [{ isError: false, text: `SEEN=[${KEY_PLACEHOLDER} ${slot}]` }],

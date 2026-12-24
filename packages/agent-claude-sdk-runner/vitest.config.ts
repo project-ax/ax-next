@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { OFFLINE_ENV } from './src/__tests__/real-sdk-env.js';
 
 // Several suites here drive real processes — the `claude` binary
 // (`*-real-sdk.e2e.test.ts`) and process groups (`interrupt-processes.test.ts`)
@@ -11,5 +12,6 @@ export default defineConfig({
     include: ['src/**/__tests__/**/*.test.ts'],
     testTimeout: 30_000,
     hookTimeout: 60_000,
+    env: OFFLINE_ENV,
   },
 });

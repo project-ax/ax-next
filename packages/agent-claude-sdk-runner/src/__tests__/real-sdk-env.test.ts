@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { stripClaudeCodeEnv } from './real-sdk-env.js';
+import { OFFLINE_ENV, stripClaudeCodeEnv } from './real-sdk-env.js';
 
 describe('stripClaudeCodeEnv', () => {
   it('drops CLAUDECODE, CLAUDE_* and ANTHROPIC_* and keeps the rest', () => {
@@ -40,21 +40,27 @@ function handsOverParentEnv(source: string): boolean {
 
 // The other way the CLI gets the parent env: no `env` at all, because the SDK's
 // default is `process.env`. A spread scan cannot see an absence, so each file
-// must also pass an `env:` built by one of the two helpers, either directly
-// (`env: productionEnv(pod)`) or as the base of a literal
-// (`env: { ...stripClaudeCodeEnv(), X: '1' }`).
+// must also pass an `env:` built by `stripClaudeCodeEnv`, either directly or as the
+// base of a literal (`env: { ...stripClaudeCodeEnv(), X: '1' }`). A file that builds
+// its env from nothing (agent-files-guards) has to spread `OFFLINE_ENV` into it: the
+// others get that from this process.
 //
 // FILE-LEVEL, not per call: one such `env:` anywhere in the file passes it. A
 // file with two `query()` calls where only one sets `env` is not caught.
 // Matching each call to its options is brittle (agent-files-guards builds its
 // options in a separate function), so this checks only what it says.
-const HELPER_BUILT_ENV = /\benv\s*:\s*(?:\{\s*\.\.\.\s*)?(?:stripClaudeCodeEnv|productionEnv)\(/;
+const HELPER_BUILT_ENV = /\benv\s*:\s*(?:\{\s*\.\.\.\s*)?stripClaudeCodeEnv\(|\.\.\.\s*OFFLINE_ENV\b/;
 
 function passesHelperBuiltEnv(source: string): boolean {
   return HELPER_BUILT_ENV.test(source);
 }
 
 describe('real-SDK e2e tests', () => {
+  it("can't reach the internet, whether a test passes the helper's env or none", () => {
+    expect(process.env).toMatchObject(OFFLINE_ENV);
+    expect(stripClaudeCodeEnv()).toMatchObject(OFFLINE_ENV);
+  });
+
   it('the scan catches each way of handing over the parent env, and not the helper', () => {
     for (const bad of [
       'env: { ...process.env, X: "1" }',
@@ -80,11 +86,13 @@ describe('real-SDK e2e tests', () => {
       "import { stripClaudeCodeEnv } from './real-sdk-env.js';\n" +
         'const base = stripClaudeCodeEnv();\n' +
         "const q = query({ prompt: 'hi', options: { cwd: dir } });",
+      // An env built from nothing, which can reach the internet.
+      "const q = query({ prompt: 'hi', options: { env: productionEnv(pod) } });",
     ]) {
       expect(passesHelperBuiltEnv(bad), bad).toBe(false);
     }
     for (const ok of [
-      "const q = query({ prompt: 'hi', options: { env: productionEnv(pod) } });",
+      'const productionEnv = () => ({ ...OFFLINE_ENV, HOME: files });',
       "const q = query({ prompt: 'hi', options: { env: {\n  ...stripClaudeCodeEnv(),\n  X: '1' } } });",
     ]) {
       expect(passesHelperBuiltEnv(ok), ok).toBe(true);

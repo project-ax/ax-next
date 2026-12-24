@@ -76,6 +76,8 @@ export type ScriptedServer = {
   settingsRequests(): number;
   /** Everything the CLI asked Anthropic for that isn't a model call, in order. */
   otherRequests: string[];
+  /** Every other address the CLI wanted, as `host:port`. It got none of them. */
+  refused: string[];
   close(): Promise<void>;
 };
 
@@ -102,6 +104,7 @@ export async function startScriptedServer(
   const secureContext = tls.createSecureContext({ key: readFileSync(keyFile), cert: readFileSync(caFile) });
   let settingsRequests = 0;
   const otherRequests: string[] = [];
+  const refused: string[] = [];
   let script: Step[] = [];
   const calls: Call[] = [];
   let toolSeq = 0;
@@ -168,6 +171,7 @@ export async function startScriptedServer(
     socket.on('close', () => tunnels.delete(socket));
     socket.on('error', () => {}); // the CLI hangs up first
     if (req.url !== `${ANTHROPIC}:443`) {
+      refused.push(req.url ?? '');
       socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
       return;
     }
@@ -187,6 +191,7 @@ export async function startScriptedServer(
     agentCalls: () => calls.filter((c) => c.agentLoop),
     settingsRequests: () => settingsRequests,
     otherRequests,
+    refused,
     close: async () => {
       const closed = new Promise<void>((r) => server.close(() => r()));
       for (const t of tunnels) t.destroy();
@@ -216,8 +221,8 @@ export type SessionOptions = {
    * out runs without them.
    */
   withPolicy?: boolean;
-  /** For a control: the key is in the CLI's env and there is no helper to print it. */
-  keyInEnv?: boolean;
+  /** For a control: there is no helper. The key is in the CLI's env, or the CLI has none. */
+  keyFrom?: 'env' | 'nowhere';
   /** The command that prints the key, in place of the runner's own. */
   apiKeyHelper?: string;
   /** The id of the session to resume. Its transcript is in `cfg`. */
@@ -285,7 +290,6 @@ export async function openSession(opts: SessionOptions): Promise<Session> {
       SSL_CERT_FILE: opts.server.caFile,
       ANTHROPIC_API_KEY: KEY_PLACEHOLDER,
     },
-    apiKeyPlaceholder: KEY_PLACEHOLDER,
     pythonVenvReady: false,
     homeDir: opts.files,
     systemPrompt: 'You are an AX agent.',
@@ -307,12 +311,11 @@ export async function openSession(opts: SessionOptions): Promise<Session> {
   });
   for (const name of opts.withoutEnv ?? []) delete options.env?.[name];
   const { apiKeyHelper, ...policy } = options.managedSettings ?? {};
-  const helper = opts.apiKeyHelper ?? apiKeyHelper;
   options.managedSettings = {
     ...(opts.withPolicy === false ? {} : policy),
-    ...(helper === undefined || opts.keyInEnv === true ? {} : { apiKeyHelper: helper }),
+    ...(opts.keyFrom === undefined ? { apiKeyHelper: opts.apiKeyHelper ?? apiKeyHelper } : {}),
   };
-  if (opts.keyInEnv === true) options.env = { ...options.env, ANTHROPIC_API_KEY: KEY_PLACEHOLDER };
+  if (opts.keyFrom === 'env') options.env = { ...options.env, ANTHROPIC_API_KEY: KEY_PLACEHOLDER };
   options.hooks = { ...options.hooks, ...opts.hooks };
   const q = query({ prompt: prompt(), options });
   let waiter: ((r: TurnResult) => void) | undefined;

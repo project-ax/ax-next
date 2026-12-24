@@ -24,11 +24,19 @@
 // and it never opens the copy. An organization that did set settings there doesn't
 // reach AX's agents with them. AX's own policy decides.
 //
-// Two things make it hold:
+// Three things make it hold:
 //   - The name is out of the CLI's env (session-options.ts). A key there wins over
 //     the helper, and the CLI asks again.
+//   - No login is in the config dir when the CLI starts. With one there it asks,
+//     helper or not. `assertConfigDirFresh` (runner-core) refuses to start on such a
+//     dir.
 //   - The helper is in the policy settings, so one the agent writes to a settings
 //     file doesn't replace it.
+//
+// All of it rests on the CLI not reading its settings files again. If it did, the
+// `env` of a planted `settings.json` could set the key, the headers or the address of
+// a request, and each of those wins over the helper. SECURITY.md lists what could make
+// it read them, and what stops that.
 //
 // What else changes, on CLI 2.1.119:
 //   - Requests carry the placeholder twice, as `X-Api-Key` and as `Authorization:
@@ -39,17 +47,30 @@
 //     CLI's env. Nothing AX ships reads it there (SECURITY.md).
 //
 // The CLI runs the helper as it starts, and the first request waits for it. It keeps
-// the answer for five minutes, then runs the helper again while it goes on with the
-// old one. If that run is slow, fails or is killed by Stop, it keeps the old one.
+// the answer for five minutes (its default, from reading the CLI), then runs the
+// helper again while it goes on with the old one. If that run is slow, fails or is
+// killed by Stop, it keeps the old one.
 //
 // `api-key-helper-real-sdk.e2e.test.ts` checks both ways in, what the agent can
 // plant, what goes out, Stop and resume, on the real CLI.
 // ---------------------------------------------------------------------------
 
 /**
- * The command that prints the key's placeholder. `/bin/sh` runs it. The placeholder
- * goes in as it is, so main.ts has checked its exact shape: `ax-cred:` and 32 hex digits.
+ * The placeholder's exact shape, as the credential proxy mints it
+ * (`packages/credential-proxy/src/registry.ts`). Deliberately a copy, like the one in
+ * `proxy-startup.ts`: a check that shares the definition would share its mistakes.
  */
-export function buildApiKeyHelper(apiKeyPlaceholder: string): string {
-  return `echo ${apiKeyPlaceholder}`;
+const PLACEHOLDER_RE = /^ax-cred:[0-9a-f]{32}$/;
+
+export function isApiKeyPlaceholder(key: string | undefined): key is `ax-cred:${string}` {
+  return key !== undefined && PLACEHOLDER_RE.test(key);
+}
+
+/**
+ * The command that prints the key's placeholder. `/bin/sh` runs it, so it takes
+ * nothing but a placeholder, which has nothing in it for a shell to act on.
+ */
+export function buildApiKeyHelper(apiKey: string | undefined): string {
+  if (!isApiKeyPlaceholder(apiKey)) throw new Error('the API key is not an ax-cred:<32-hex> placeholder');
+  return `echo ${apiKey}`;
 }

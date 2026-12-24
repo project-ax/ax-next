@@ -37,9 +37,9 @@ import type { Settings } from '@anthropic-ai/claude-agent-sdk';
 import { buildApiKeyHelper } from './api-key-helper.js';
 
 /** The CLI's policy for this session (`query()`'s `managedSettings`). */
-export function buildPolicySettings(apiKeyPlaceholder: string): Settings {
+export function buildPolicySettings(apiKey: string | undefined): Settings {
   return {
-    apiKeyHelper: buildApiKeyHelper(apiKeyPlaceholder),
+    apiKeyHelper: buildApiKeyHelper(apiKey),
     disableSkillShellExecution: true,
     strictPluginOnlyCustomization: ['hooks'],
   };

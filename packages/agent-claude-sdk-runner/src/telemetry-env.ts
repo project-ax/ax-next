@@ -32,6 +32,11 @@
 //     exactly the flag Anthropic's own docs use in their devcontainer.json
 //     example to "opt out of all non-essential traffic". It is the strongest,
 //     most-documented kill switch and the load-bearing one.
+//     It also has a second job. Without it the CLI can ask Anthropic if fast mode is
+//     allowed, and the answer can make it read its settings files again without the
+//     `ConfigChange` hook. A `settings.json` the agent had planted went live that way
+//     (measured once on CLI 2.1.119, with the key in its env; SECURITY.md, "Known
+//     limit"). So don't trade this flag for the narrower two below.
 //   - DISABLE_TELEMETRY=1       — per-channel telemetry opt-out.
 //   - DISABLE_ERROR_REPORTING=1 — per-channel error-reporting opt-out.
 // Belt-and-suspenders: if a future SDK splits the single gate into per-channel

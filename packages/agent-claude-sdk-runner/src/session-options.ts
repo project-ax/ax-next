@@ -41,8 +41,6 @@ export interface SessionOptionsInput
   agentConfig: Pick<RunnerDeps['agentConfig'], 'allowedTools' | 'disallowedTools'>;
   /** What `setupProxy()` lets through to the CLI: the proxy, its CA, the credential placeholders. */
   providerEnv: Record<string, string>;
-  /** What the CLI sends as its API key. The caller has checked it is a placeholder (api-key-helper.ts). */
-  apiKeyPlaceholder: string;
   /** The Anthropic model id, without the `anthropic/` of the agent's model ref. */
   modelId: string;
   /** The connectors' MCP servers, by tool namespace. */
@@ -76,7 +74,7 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
 
   // With this name in its env, the CLI asks Anthropic for its organization's
   // settings and skips our helper. See api-key-helper.ts.
-  const { ANTHROPIC_API_KEY: _, ...providerEnv } = input.providerEnv;
+  const { ANTHROPIC_API_KEY: apiKey, ...providerEnv } = input.providerEnv;
 
   // Python venv PATH layer, computed up front so the $HOME/bin layer below can
   // read the venv-adjusted PATH and append AFTER it (the env literal can't
@@ -412,7 +410,7 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
     // never be asked. See cli-policy-settings.ts. The command that prints the
     // API key's placeholder is in here too, and keeps the agent from undoing
     // the rest: see api-key-helper.ts.
-    managedSettings: buildPolicySettings(input.apiKeyPlaceholder),
+    managedSettings: buildPolicySettings(apiKey),
     // TASK-708: echo each user message back (`isReplay`) as the CLI
     // consumes it. That echo is the ONLY observable sign that a message
     // which arrived mid-turn was folded into the running turn (the CLI's

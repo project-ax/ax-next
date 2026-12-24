@@ -16,4 +16,13 @@ describe('buildPolicySettings', () => {
     const { apiKeyHelper } = buildPolicySettings(PLACEHOLDER);
     expect(execFileSync('/bin/sh', ['-c', apiKeyHelper ?? ''], { env: {}, encoding: 'utf8' })).toBe(`${PLACEHOLDER}\n`);
   });
+
+  it.each([
+    ['nothing', undefined],
+    ['a real key', 'sk-ant-real-looking-key'],
+    ['a placeholder and a command', `${PLACEHOLDER}; id`],
+    ['a placeholder and another line', `${PLACEHOLDER}\nid`],
+  ])('refuses to make a command of %s, and does not say what it got', (_label, key) => {
+    expect(() => buildPolicySettings(key)).toThrow(/^the API key is not an ax-cred:<32-hex> placeholder$/);
+  });
 });

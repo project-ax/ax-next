@@ -26,6 +26,7 @@ import {
   type LoopContext,
   type RunnerDeps,
 } from '@ax/agent-runner-core';
+import { isApiKeyPlaceholder } from './api-key-helper.js';
 import { HELD_TOOL_RESULT_TEXT } from './held-calls.js';
 import { createSandboxMcpServer } from './sandbox-mcp-server.js';
 import { loadProjectedMcpServers } from './projected-mcp-servers.js';
@@ -74,16 +75,6 @@ import { createConnectorAuthReporter } from './connector-auth-report.js';
 //   1 — terminated abnormally (SDK threw, IPC errored after retries, etc.).
 //   2 — fatal during bootstrap (missing env, initial tool.list failure).
 // ---------------------------------------------------------------------------
-
-/**
- * The credential-proxy registry's placeholder shape
- * (`packages/credential-proxy/src/registry.ts`). Deliberately duplicated from
- * `proxy-startup.ts` rather than exported across the package boundary: the
- * point of a defense-in-depth check is that it is an INDEPENDENT check. If the
- * format ever changes, both copies fail loudly instead of one silently
- * inheriting the other's mistake.
- */
-const PLACEHOLDER_RE = /^ax-cred:[0-9a-f]{32}$/;
 
 export {
   createArtifactPublishExecutor,
@@ -314,19 +305,14 @@ export function createClaudeSdkLoop(deps: RunnerDeps): Loop {
       // asserting one value and forwarding another is how a real key sneaks
       // through. The shape is the `ax-cred:<32-hex>` the credential-proxy
       // registry mints; a non-empty check would let a regressed wiring
-      // forward a real `sk-ant-...` key upstream silently. The value also
-      // becomes part of a shell command (api-key-helper.ts), and this shape
-      // has nothing in it for a shell to act on.
-      const apiKeyPlaceholder = proxyStartup.providerEnv.ANTHROPIC_API_KEY;
-      if (
-        typeof apiKeyPlaceholder !== 'string' ||
-        !PLACEHOLDER_RE.test(apiKeyPlaceholder)
-      ) {
+      // forward a real `sk-ant-...` key upstream silently.
+      const apiKey = proxyStartup.providerEnv.ANTHROPIC_API_KEY;
+      if (!isApiKeyPlaceholder(apiKey)) {
         throw new Error(
           `agent-claude-sdk-runner: ANTHROPIC_API_KEY must be the ` +
             `ax-cred:<32-hex> placeholder minted by proxy:open-session ` +
             `(got ${
-              apiKeyPlaceholder === undefined || apiKeyPlaceholder.length === 0
+              apiKey === undefined || apiKey.length === 0
                 ? 'nothing'
                 : 'a value of another shape'
             }). A real provider key reaching the sandbox is a capability ` +
@@ -345,7 +331,6 @@ export function createClaudeSdkLoop(deps: RunnerDeps): Loop {
           env,
           agentConfig,
           providerEnv: proxyStartup.providerEnv,
-          apiKeyPlaceholder,
           pythonVenvReady,
           homeDir: sdkHome,
           systemPrompt,
