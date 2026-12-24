@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  isReservedTitle,
   isUsableTitle,
   RESERVED_SKILL_IDS,
   skillIdFromTitle,
@@ -53,6 +54,14 @@ describe('suffixedSkillId', () => {
     expect(suffixedSkillId('a'.repeat(64), '-company')).toBe(`${'a'.repeat(56)}-company`);
     // The cut lands just after a hyphen; two in a row would read as a typo.
     expect(suffixedSkillId(`${'a'.repeat(55)}-bbbbbbbb`, '-company')).toBe(`${'a'.repeat(55)}-company`);
+  });
+});
+
+describe('isReservedTitle', () => {
+  it("is true only for a title that is one of the runtime's command names", () => {
+    for (const name of RESERVED_SKILL_IDS) expect(isReservedTitle(name)).toBe(true);
+    for (const title of ['Review', ' review! ', 'Security review', 'AX review']) expect(isReservedTitle(title)).toBe(true);
+    for (const title of ['Contract review', 'Review 2', 'Reviews', '週報', '']) expect(isReservedTitle(title)).toBe(false);
   });
 });
 

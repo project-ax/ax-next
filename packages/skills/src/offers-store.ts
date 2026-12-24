@@ -1,0 +1,209 @@
+/**
+ * The skills agents have offered their people (`skills_v1_offers`): what waits,
+ * and how many may. offers.ts has the rules for what goes in.
+ *
+ * A row's text never changes. The same skill offered again is a new row that
+ * takes the old one's place, so a yes always saves the text the person read.
+ */
+import { sql, type Kysely, type Selectable, type Transaction } from 'kysely';
+import type { OfferRow, SkillsDatabase } from './migrations.js';
+import { titleKey } from './turn-list.js';
+import type { OfferKind } from './types.js';
+import { lockPersonsSkills } from './user-store.js';
+
+/** How many offers may wait in one chat. `asked` is only the agent's word, so it counts too. */
+const WAITING_MAX = 5;
+
+/**
+ * An offer the agent came up with itself runs out after 30 days. One the person
+ * asked for stays until they answer it.
+ */
+export const stillWaiting = sql<boolean>`(
+  status = 'waiting' AND (kind = 'asked' OR created_at > now() - interval '30 days')
+)`;
+
+/** The text and files go once an offer stops waiting. The title stays, as in the row's own comment. */
+const DROP_CONTENT = { description: '', body_md: '', file_names: [], bundle_tree_sha: null };
+
+export interface NewOffer {
+  offerId: string;
+  ownerUserId: string;
+  agentId: string;
+  conversationId: string | null;
+  kind: OfferKind;
+  title: string;
+  description: string;
+  steps: string;
+  /** The names of all the files the skill will have. */
+  files: string[];
+  /** Where they are stored, or null for none. */
+  filesRef: string | null;
+  /** The skill it changes, and the version of it (`StoredSkill.contentKey`). Null for a new one. */
+  replaces: { skillId: string; contentKey: string } | null;
+}
+
+/** An offer that waits for its answer. */
+export interface WaitingOffer extends NewOffer {
+  createdAt: Date;
+}
+
+/** `once`: this chat has had its one offer of the agent's own accord. `full`: too many are waiting in it. */
+export type OfferLimit = 'once' | 'full';
+
+/** Why there is nothing to answer. `none` also stands for one that ran out or was replaced. */
+export type NotWaiting = 'none' | 'answered';
+
+export interface OffersStore {
+  /** Whether there is room for it. {@link add} looks again, with the lock. */
+  limitFor(offer: Pick<NewOffer, 'ownerUserId' | 'agentId' | 'conversationId' | 'kind' | 'title' | 'replaces'>): Promise<OfferLimit | null>;
+  /** Null once it waits. */
+  add(offer: NewOffer): Promise<OfferLimit | null>;
+  /** The newest first. */
+  list(ownerUserId: string): Promise<WaitingOffer[]>;
+  get(ownerUserId: string, offerId: string): Promise<WaitingOffer | NotWaiting>;
+  decline(ownerUserId: string, offerId: string): Promise<'declined' | NotWaiting>;
+  /**
+   * Answer it with a yes. `write` saves the skill in the same transaction, with
+   * the person's skills locked. Unless it says `saved`, the offer keeps waiting.
+   */
+  accept<R extends { status: string }>(
+    ownerUserId: string,
+    offerId: string,
+    write: (tx: Transaction<SkillsDatabase>) => Promise<R>,
+  ): Promise<R | NotWaiting>;
+}
+
+export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
+  /** The waiting offers this one takes the place of, or the limit it would pass. */
+  async function room(
+    q: Kysely<SkillsDatabase>,
+    { ownerUserId, agentId, conversationId, kind, title, replaces }: Parameters<OffersStore['limitFor']>[0],
+  ): Promise<{ limit: OfferLimit } | { limit: null; takesPlaceOf: string[] }> {
+    // One person's and one agent's, so that nobody learns what a colleague was offered.
+    const inChat = await q
+      .selectFrom('skills_v1_offers')
+      .select(['offer_id', 'title', 'replaces_id', 'kind', stillWaiting.as('waiting')])
+      .where('owner_user_id', '=', ownerUserId)
+      .where('agent_id', '=', agentId)
+      .where(sql<boolean>`conversation_id IS NOT DISTINCT FROM ${conversationId}`)
+      .execute();
+    const waiting = inChat.filter((o) => o.waiting);
+    const same = waiting.filter(
+      (o) => titleKey(o.title) === titleKey(title) || (replaces !== null && o.replaces_id === replaces.skillId),
+    );
+    // One that takes another's place adds no card, so neither limit is about it.
+    if (same.length === 0) {
+      if (kind === 'offered' && inChat.some((o) => o.kind === 'offered')) return { limit: 'once' };
+      if (waiting.length >= WAITING_MAX) return { limit: 'full' };
+    }
+    return { limit: null, takesPlaceOf: same.map((o) => o.offer_id) };
+  }
+
+  async function read(q: Kysely<SkillsDatabase>, ownerUserId: string, offerId: string): Promise<WaitingOffer | NotWaiting> {
+    const row = await q
+      .selectFrom('skills_v1_offers')
+      .selectAll()
+      .select(stillWaiting.as('waiting'))
+      .where('owner_user_id', '=', ownerUserId)
+      .where('offer_id', '=', offerId)
+      .executeTakeFirst();
+    if (row === undefined) return 'none';
+    if (row.waiting) return toOffer(row);
+    return row.status === 'saved' || row.status === 'declined' ? 'answered' : 'none';
+  }
+
+  const close = (q: Kysely<SkillsDatabase>, status: 'saved' | 'declined' | 'replaced' | 'expired') =>
+    q.updateTable('skills_v1_offers').set({ status, ...DROP_CONTENT });
+
+  return {
+    async limitFor(offer) {
+      return (await room(db, offer)).limit;
+    },
+
+    add: (offer) =>
+      db.transaction().execute(async (tx) => {
+        await lockPersonsSkills(tx, offer.ownerUserId);
+        await close(tx, 'expired')
+          .where('owner_user_id', '=', offer.ownerUserId)
+          .where('status', '=', 'waiting')
+          .where(sql<boolean>`NOT ${stillWaiting}`)
+          .execute();
+        const found = await room(tx, offer);
+        if (found.limit !== null) return found.limit;
+        if (found.takesPlaceOf.length > 0) {
+          await close(tx, 'replaced').where('offer_id', 'in', found.takesPlaceOf).execute();
+        }
+        await tx
+          .insertInto('skills_v1_offers')
+          .values({
+            offer_id: offer.offerId,
+            owner_user_id: offer.ownerUserId,
+            agent_id: offer.agentId,
+            conversation_id: offer.conversationId,
+            kind: offer.kind,
+            title: offer.title,
+            description: offer.description,
+            body_md: offer.steps,
+            file_names: offer.files,
+            bundle_tree_sha: offer.filesRef,
+            replaces_id: offer.replaces?.skillId ?? null,
+            replaces_key: offer.replaces?.contentKey ?? null,
+          })
+          .execute();
+        return null;
+      }),
+
+    async list(ownerUserId) {
+      const rows = await db
+        .selectFrom('skills_v1_offers')
+        .selectAll()
+        .where('owner_user_id', '=', ownerUserId)
+        .where(stillWaiting)
+        .orderBy('created_at', 'desc')
+        .orderBy('offer_id')
+        .execute();
+      return rows.map(toOffer);
+    },
+
+    get: (ownerUserId, offerId) => read(db, ownerUserId, offerId),
+
+    decline: (ownerUserId, offerId) =>
+      db.transaction().execute(async (tx) => {
+        await lockPersonsSkills(tx, ownerUserId);
+        const offer = await read(tx, ownerUserId, offerId);
+        if (typeof offer === 'string') return offer;
+        await close(tx, 'declined').where('offer_id', '=', offerId).execute();
+        return 'declined';
+      }),
+
+    accept: (ownerUserId, offerId, write) =>
+      db.transaction().execute(async (tx) => {
+        await lockPersonsSkills(tx, ownerUserId);
+        const offer = await read(tx, ownerUserId, offerId);
+        if (typeof offer === 'string') return offer;
+        const result = await write(tx);
+        if (result.status === 'saved') await close(tx, 'saved').where('offer_id', '=', offerId).execute();
+        return result;
+      }),
+  };
+}
+
+function toOffer(row: Selectable<OfferRow>): WaitingOffer {
+  return {
+    offerId: row.offer_id,
+    ownerUserId: row.owner_user_id,
+    agentId: row.agent_id,
+    conversationId: row.conversation_id,
+    kind: row.kind,
+    title: row.title,
+    description: row.description,
+    steps: row.body_md,
+    files: row.file_names,
+    filesRef: row.bundle_tree_sha,
+    replaces:
+      row.replaces_id === null || row.replaces_key === null
+        ? null
+        : { skillId: row.replaces_id, contentKey: row.replaces_key },
+    createdAt: row.created_at,
+  };
+}

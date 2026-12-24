@@ -43,13 +43,8 @@ export function suffixedSkillId(id: string, suffix: string): string {
   return id.slice(0, SKILL_ID_MAX - suffix.length).replace(/-+$/, '') + suffix;
 }
 
-/**
- * A free id for a skill called `title`. It avoids `taken`, the reserved names,
- * and the `ax-` and `cx-` prefixes, which belong to AX's built-in skills and to
- * connectors in the sandbox's skills folder. A title with no Latin letters
- * gives `skill`.
- */
-export function skillIdFromTitle(title: string, taken: ReadonlySet<string>): string {
+/** `title` as an id, before anything is done about clashes. '' when it has no Latin letters. */
+function slugOf(title: string): string {
   const slug = title
     .normalize('NFKD')
     .replace(/\p{M}+/gu, '')
@@ -58,7 +53,22 @@ export function skillIdFromTitle(title: string, taken: ReadonlySet<string>): str
     // An id starts with a letter. `ax` and `cx` go even on their own, because a
     // number after them would make the prefix.
     .replace(/^(?:(?:ax|cx)(?=-|$)|[^a-z])+/, '');
-  const base = suffixedSkillId(slug, '') || 'skill';
+  return suffixedSkillId(slug, '');
+}
+
+/** Whether a title is one of the {@link RESERVED_SKILL_IDS} and nothing more: "Review", but not "Contract review". */
+export function isReservedTitle(title: string): boolean {
+  return RESERVED_SKILL_IDS.has(slugOf(title));
+}
+
+/**
+ * A free id for a skill called `title`. It avoids `taken`, the reserved names,
+ * and the `ax-` and `cx-` prefixes, which belong to AX's built-in skills and to
+ * connectors in the sandbox's skills folder. A title with no Latin letters
+ * gives `skill`.
+ */
+export function skillIdFromTitle(title: string, taken: ReadonlySet<string>): string {
+  const base = slugOf(title) || 'skill';
   let id = base;
   for (let n = 2; taken.has(id) || RESERVED_SKILL_IDS.has(id); n++) id = suffixedSkillId(base, `-${n}`);
   return id;

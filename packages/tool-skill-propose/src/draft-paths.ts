@@ -14,7 +14,7 @@
  * draft DIRECTORY (not a file); the executor then reads `SKILL.md` + extra files
  * from it. The active `<root>` is dynamic per deployment, so the prefix is computed
  * from it rather than hard-coded — the model is told the live prefix in the
- * `skill_propose` descriptor + the skill-authoring system-prompt note.
+ * skill-offer system-prompt note.
  *
  * `<id>` must match the strict installable-skill grammar so a draft dir can
  * actually materialize as a `0555` skill projection later (mirror of the

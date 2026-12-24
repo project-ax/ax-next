@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import {
   PostgreSqlContainer,
   type StartedPostgreSqlContainer,
@@ -24,13 +24,14 @@ import { blobStoreFakeServices } from './_blob-fake.js';
 
 // ---------------------------------------------------------------------------
 // TASK-776 (blob-gc design D2/D7): @ax/skills is a `blob:collect-refs` holder.
-// Four tables carry a `bundle_tree_sha` (a blob sha256 despite the name):
+// Five tables carry a `bundle_tree_sha` (a blob sha256 despite the name):
 //
 //   skills_v1_skills            global, system-held   -> userIds: []
 //   skills_v1_user_skills       a user's own copy     -> [owner_user_id]
 //   skills_v1_authored          an agent-authored one -> [owner_user_id]
 //   skills_v1_catalog_requests  a share snapshot      -> [source_owner_user_id]
 //                                                        when set, else []
+//   skills_v1_offers            one still waiting     -> [owner_user_id]
 // ---------------------------------------------------------------------------
 
 let container: StartedPostgreSqlContainer;
@@ -52,6 +53,7 @@ const ALL_TABLES = [
   'skills_v1_quarantine',
   'skills_v1_approved_caps',
   'skills_v1_authored',
+  'skills_v1_offers',
 ];
 
 async function makeHarness(): Promise<TestHarness> {
@@ -86,7 +88,7 @@ async function withClient<T>(fn: (c: pg.Client) => Promise<T>): Promise<T> {
   }
 }
 
-/** One bundle-carrying row in each of the four tables. */
+/** One bundle-carrying row in each of the older tables. Offers have tests of their own below. */
 async function seed(): Promise<void> {
   await withClient(async (c) => {
     await c.query(
@@ -189,6 +191,55 @@ describe('collectBundleRefs', () => {
     });
     expect(await collectBundleRefs(await dbOf(h), [E])).toEqual([]);
     expect(await collectBundleRefs(await dbOf(h), [])).toEqual([]);
+  });
+});
+
+describe('the files of an offer', () => {
+  const offer = (id: string, sha: string, status: string, kind = 'asked', days = 0) =>
+    withClient((c) =>
+      c.query(
+        `INSERT INTO skills_v1_offers (offer_id, owner_user_id, agent_id, kind, status, title, description, body_md, bundle_tree_sha, created_at)
+         VALUES ($1, 'u-offered', 'agent-1', $2, $3, 't', 'd', 'b', $4, now() - make_interval(days => $5))`,
+        [id, kind, status, sha, days],
+      ),
+    );
+
+  it('are its person’s while it waits, and let go once it was answered, replaced or ran out', async () => {
+    const h = await makeHarness();
+    await offer('waiting', A, 'waiting', 'offered', 29);
+    await offer('old-but-asked', B, 'waiting', 'asked', 90);
+    await offer('declined', C, 'declined');
+    await offer('replaced', D, 'replaced');
+    await offer('ran-out', E, 'waiting', 'suggested', 31);
+    const refs = await collectBundleRefs(await dbOf(h), [A, B, C, D, E]);
+    expect(refs).toHaveLength(2);
+    expect(refs).toContainEqual({ sha256: A, userIds: ['u-offered'] });
+    expect(refs).toContainEqual({ sha256: B, userIds: ['u-offered'] });
+  });
+
+  it('are never missed while a yes makes them the skill’s', async () => {
+    const h = await makeHarness();
+    await offer('o1', A, 'waiting');
+    const db = await dbOf(h);
+    await withClient(async (yes) => {
+      // The two tables are read one after the other. Hold up the reading of
+      // offers, and let a yes move the files over right then.
+      await yes.query('BEGIN');
+      await yes.query('LOCK TABLE skills_v1_offers IN ACCESS EXCLUSIVE MODE');
+      const refs = collectBundleRefs(db, [A]);
+      await vi.waitFor(async () => {
+        const { rows } = await yes.query(`SELECT 1 FROM pg_locks WHERE relation = 'skills_v1_offers'::regclass AND NOT granted`);
+        expect(rows).toHaveLength(1);
+      }, { timeout: 10_000, interval: 20 });
+      await yes.query(`UPDATE skills_v1_offers SET status = 'saved', bundle_tree_sha = NULL`);
+      await yes.query(
+        `INSERT INTO skills_v1_user_skills (owner_user_id, skill_id, description, manifest_yaml, body_md, bundle_tree_sha)
+         VALUES ('u-offered', 'mine', 'd', 'name: x', '', $1)`,
+        [A],
+      );
+      await yes.query('COMMIT');
+      expect(await refs).toEqual([{ sha256: A, userIds: ['u-offered'] }]);
+    });
   });
 });
 

@@ -3,8 +3,7 @@
 //
 // These notes describe the runtime environment to the LLM: the agent's home,
 // the session-scoped scratch directory and the shared uploads in it, the python
-// venv, the JIT capability-handoff behavior, and the skill-authoring discovery
-// constraint.
+// venv, the JIT capability-handoff behavior, and how to offer a skill.
 //
 // Each note is a FIXED runner-authored string with host-controlled values
 // interpolated (`home` = AX_USERFILES_ROOT, `scratch` = AX_EPHEMERAL_ROOT) —
@@ -278,33 +277,18 @@ export function skillPrecedenceNote(): string {
 }
 
 /**
- * Skill-authoring note (TASK-74, design §D6; filestore-user-files Phase 3 /
- * TASK-165) — tells the agent WHERE to author drafts and the spawn-time-discovery
- * constraint. A skill the agent proposes via `skill_propose` is discovered only
- * when a session STARTS, so it becomes available on the user's NEXT message, not
- * the current turn. Without this guidance the model may propose a skill and then
- * try to invoke it in the same turn, fail to find it, and get confused.
+ * When to offer a skill, and what an offer is: a card, not a save. The tool's own
+ * description has the rest. The path is the one the executor accepts
+ * (`draftPrefix`), under the home, so a draft is still there after a refusal.
  *
- * Drafts stage under `<draftRoot>/.skill-draft/`, where `draftRoot` is the
- * agent's home (TASK-165; since TASK-995 always the home, never scratch), so a
- * draft survives across sessions. We interpolate the SAME prefix the executor
- * enforces (`draftPrefix`) so the model is told the exact accepted path.
- * `draftRoot` is host-controlled (AX_USERFILES_ROOT), never model/user/tool
- * input.
- *
- * Fixed runner-authored prose for the LLM (no untrusted input). Always present
- * — harmless when no skill_propose tool is wired (the model just never proposes).
+ * Harmless when there is no skill_propose tool.
  */
-export function skillAuthoringNote(draftRoot: string): string {
-  const dir = `${draftPrefix(draftRoot)}<id>/`;
+export function skillOfferNote(home: string): string {
   return [
-    `Authoring skills: if you write a skill into \`${dir}\` and`,
-    `propose it with \`skill_propose\`, it becomes available on the user's NEXT message —`,
-    `not this turn. Skills are discovered when your session starts, so a skill you propose`,
-    `now is not yet loaded. Do NOT try to invoke a skill you proposed this turn; tell the`,
-    `user it will be ready on their next message. If it needs network access or a`,
-    `credential, the user approves it on an inline card first. If they asked you to create`,
-    `AND use a skill in one breath, propose it and offer to continue once they reply.`,
+    `Offering a skill: when they ask for one, or when you did a job well that they will want again,`,
+    `write it to \`${draftPrefix(home)}<id>/SKILL.md\` and call \`skill_propose\`. Do the job first, and offer once.`,
+    `They get a card with the skill to read, and it is saved only if they say yes there.`,
+    `So say that the card is there and carry on. Never say that the skill is saved, and don't try to use it in this turn.`,
   ].join(' ');
 }
 
@@ -337,11 +321,11 @@ export function memoryExportNote(root: string): string {
 /**
  * Assemble the runner-authored operational notes block, in order:
  *   files → keeping-files → output → scratch → (python-venv?) → (memory?) →
- *   capability-handoff → skill-precedence → skill-authoring →
+ *   capability-handoff → skill-precedence → skill-offer →
  *   clarifying-questions.
  *
  * With `filesReadOnly` (AX_USERFILES_READONLY) the files, keeping-files and
- * output notes become one `readOnlyFilesNote` and skill-authoring is dropped.
+ * output notes become one `readOnlyFilesNote` and skill-offer is dropped.
  *
  * `home` (AX_USERFILES_ROOT) and `scratch` (AX_EPHEMERAL_ROOT) are both
  * required, so the notes about them are always present. The keeping-files and
@@ -349,7 +333,7 @@ export function memoryExportNote(root: string): string {
  * and splitting them made the block introduce it twice with an unrelated
  * paragraph in between. The python-venv and memory notes are conditional on
  * the venv being ready / a memory export being mounted. The capability-handoff,
- * skill-precedence and skill-authoring notes are always present (harmless when
+ * skill-precedence and skill-offer notes are always present (harmless when
  * there are no skills or the corresponding tools aren't wired). Returns a single
  * string joined by blank lines — always non-empty.
  *
@@ -377,8 +361,7 @@ export function operationalNotes(
   if (memoryRoot !== undefined) notes.push(memoryExportNote(memoryRoot));
   // Always-present tail: the JIT capability-handoff note (design §7) so the
   // agent doesn't narrate a mid-conversation connect/approval handoff, who wins
-  // when a skill and the Instructions disagree, the skill-authoring
-  // spawn-time-discovery constraint (TASK-74 §D6), and the
+  // when a skill and the Instructions disagree, how to offer a skill, and the
   // clarifying-questions note (which replaces the disabled AskUserQuestion
   // tool — see clarifyingQuestionsNote / DISABLED_BUILTINS). All harmless when
   // the corresponding tools aren't wired.
@@ -387,7 +370,7 @@ export function operationalNotes(
   // TASK-165: drafts stage under the home, the same root the skill_propose
   // executor reads, so the model is told the exact path the tool accepts.
   // A read-only home has nowhere to stage a draft, so the note is dropped.
-  if (!filesReadOnly) notes.push(skillAuthoringNote(home));
+  if (!filesReadOnly) notes.push(skillOfferNote(home));
   notes.push(clarifyingQuestionsNote());
   return notes.join('\n\n');
 }

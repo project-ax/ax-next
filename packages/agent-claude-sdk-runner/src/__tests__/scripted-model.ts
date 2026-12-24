@@ -12,7 +12,7 @@ import type { IpcClient } from '@ax/ipc-protocol';
 import { createHostMcpServer } from '../host-mcp-server.js';
 import { createInterruptProcesses } from '../interrupt-processes.js';
 import { readProjectedSkills } from '../projected-skills.js';
-import { createSandboxMcpServer } from '../sandbox-mcp-server.js';
+import { createSandboxMcpServer, type CreateSandboxMcpServerOptions } from '../sandbox-mcp-server.js';
 import { buildSessionOptions } from '../session-options.js';
 
 // ---------------------------------------------------------------------------
@@ -211,6 +211,8 @@ export type SessionOptions = {
   env: Record<string, string | undefined>;
   /** The host it asks about each tool call. By default one that allows them all. */
   client?: IpcClient;
+  /** AX's own tools that run in the sandbox. By default there are none. */
+  sandboxTools?: CreateSandboxMcpServerOptions;
   /** Hooks in place of the runner's own, for the events named here. */
   hooks?: Options['hooks'];
   /** For a control: names the runner sets in the CLI's env, left out. */
@@ -256,7 +258,7 @@ export type Session = {
  *     `setupProxy` lets through;
  *   - `send` passes the text on as it is. main.ts first runs it through
  *     `keepCliMarkupAsText` and `keepSlashAsText`;
- *   - there are no connectors, and none of AX's own tools.
+ *   - there are no connectors, and none of AX's own tools but `sandboxTools`.
  */
 export async function openSession(opts: SessionOptions): Promise<Session> {
   const messages: Session['messages'] = [];
@@ -297,7 +299,7 @@ export async function openSession(opts: SessionOptions): Promise<Session> {
     modelId: 'claude-sonnet-4-5',
     connectorServers: {},
     hostMcpServer: createHostMcpServer({ client, tools: [] }),
-    sandboxMcpServer: createSandboxMcpServer({ dispatcher: createLocalDispatcher(), tools: [] }),
+    sandboxMcpServer: createSandboxMcpServer(opts.sandboxTools ?? { dispatcher: createLocalDispatcher(), tools: [] }),
     projectedSkills: await readProjectedSkills(opts.cfg),
     holdLatch: createHoldLatch(),
     isInterrupted: () => false,

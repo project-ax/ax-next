@@ -138,16 +138,24 @@ it("a person's agent keeps its connectors and settings, and its draft becomes th
     bodyMd: 'Sort it.',
     defaultAttached: true,
   });
-  await old.bus.call('skills:propose', dana, {
+  // The draft, as `skill_propose` stored one before agents only offered skills. Its
+  // file goes through a skill first, because a draft's files are kept the same way.
+  await old.bus.call('skills:upsert', dana, {
+    scope: 'user',
     ownerUserId: 'dana',
-    agentId,
     manifestYaml:
       'name: notes\ntitle: Meeting notes\ndescription: Write up a call.\nversion: 1\nconnectors: [shared-key, no-shared-key]\n',
     bodyMd: 'Write it up.',
     files: [{ path: 'template.md', contents: '# Notes' }],
-    capabilityProposal: { allowedHosts: [], credentials: [], mcpServers: [], packages: { npm: [], pypi: [] } },
-    origin: 'authored',
   });
+  await client.query(
+    `INSERT INTO skills_v1_authored
+       (owner_user_id, agent_id, skill_id, description, manifest_yaml, body_md, bundle_tree_sha, origin, status)
+     SELECT owner_user_id, $1, skill_id, description, manifest_yaml, body_md, bundle_tree_sha, 'authored', 'active'
+     FROM skills_v1_user_skills WHERE owner_user_id = 'dana' AND skill_id = 'notes'`,
+    [agentId],
+  );
+  await client.query("DELETE FROM skills_v1_user_skills WHERE owner_user_id = 'dana'");
   await closeAll();
   // As before the release: the start above had nothing to move and said so.
   await client.query('DELETE FROM agents_v1_moves');

@@ -3,10 +3,8 @@
  *
  * The skill-crystallization loop (design: 2026-06-08-skill-crystallization-design.md)
  * is: a `skill-reflection` routine fires per agent → runs the agent in a hidden
- * per-fire reflection turn → the turn authors an instruction-only draft and
- * proposes it via `skill_propose` → `skills:propose` → it lands `active` for the
- * SAME agent next turn (the shipped projection, PRs #218/#219). PR-A/B (landed)
- * supply the routine-origin signal + the memory guard.
+ * per-fire reflection turn → the turn writes a skill and offers it via
+ * `skill_propose` → `skills:propose` → it waits for its person's yes.
  *
  * A unit test CANNOT exercise the model's judgment (no real LLM) — whether the
  * reflection crystallizes the RIGHT things and respects the ≥2-conversation
@@ -15,22 +13,13 @@
  *
  *   1. wiring — the registered routine services (from @ax/routines) drive a stub
  *      `agent:invoke` that calls the REAL `skills:propose` (real @ax/skills +
- *      real Postgres) with an instruction-only authored manifest. We assert the
- *      proposal lands `status: 'active'`, `skills:proposed` fired, and the row is
- *      visible to `skills:list-authored`. The owner is REAL (ctx.userId from the
- *      fire path), so an owner/auth regression in the propose path surfaces here
- *      — NOT a synthetic actor.
+ *      real Postgres). We assert the offer waits for the REAL owner (ctx.userId
+ *      from the fire path), so an owner/auth regression surfaces here — NOT a
+ *      synthetic actor.
  *
- *   2. capability-fence — the propose gate (`classifyProposal`) is origin+scan
- *      only (TASK-100 moved all reach to connectors; an authored skill is
- *      ALWAYS zero-reach instruction scaffolding). So the fence that keeps an
- *      un-vetted skill OUT of the auto-active path is the ORIGIN axis: anything
- *      not `origin: 'authored'` (i.e. pulled from outside / needing approval)
- *      lands `pending`, not active. The design's "connector declared → pending"
- *      is this same fence: a connector's reach is gated by the connector
- *      approval card (TASK-94), and a non-authored proposal waits for a human.
- *      We assert a non-authored proposal driven through the real fire path
- *      lands `pending`.
+ *   2. the fence — nothing a routine offers is saved by itself, and it is a
+ *      `suggested` one whatever the model claims, because the host knows a
+ *      routine is running.
  *
  *   3. no-self-reflection — the real fire path stamps `source: 'routine'` on the
  *      fire ctx (PR-A, host-side, unforgeable by the runner). A `chat:end`
@@ -88,11 +77,10 @@ import { createAgentsPlugin } from '@ax/agents';
 import { createSkillsPlugin } from '../plugin.js';
 import { blobStoreFakeServices } from './_blob-fake.js';
 import type {
+  SkillsForTurnOutput,
+  SkillsOffersOutput,
   SkillsProposeInput,
   SkillsProposeOutput,
-  SkillsListAuthoredInput,
-  SkillsListAuthoredOutput,
-  SkillsProposedEvent,
 } from '../types.js';
 
 // ---------------------------------------------------------------------------
@@ -107,22 +95,6 @@ const authRequireUserStub: ServiceHandler = async () => ({
   user: { id: 'admin', isAdmin: true },
 });
 
-// capabilityProposal is a DEPRECATED wire hint the host ignores (TASK-100 — a
-// skill declares no caps). Pass empty; the gate keys on origin + scan only.
-const emptyCaps = {
-  allowedHosts: [],
-  credentials: [],
-  mcpServers: [],
-  packages: { npm: [], pypi: [] },
-};
-
-// An instruction-only manifest: zero declared reach (the reflection authors
-// these). Lands `active` on the authored + clean path.
-const INSTRUCTION_ONLY_MANIFEST = `name: commit-style
-description: how we format commits
-version: 1
-`;
-
 async function makeSkillsHarness(
   services: Record<string, ServiceHandler> = {},
 ): Promise<TestHarness> {
@@ -135,7 +107,7 @@ async function makeSkillsHarness(
     },
     plugins: [
       createDatabasePostgresPlugin({ connectionString }),
-      createSkillsPlugin(),
+      createSkillsPlugin({ allowUserInstalledSkills: true }),
     ],
   });
   harnesses.push(h);
@@ -230,6 +202,7 @@ afterEach(async () => {
   const cleanup = new (await import('pg')).default.Client({ connectionString });
   await cleanup.connect();
   try {
+    await cleanup.query('DROP TABLE IF EXISTS skills_v1_offers');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_authored');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_skills');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_user_skills');
@@ -248,96 +221,30 @@ afterAll(async () => {
 });
 
 describe('skill-crystallization wiring canary (TASK-178)', () => {
-  it('reflection fire → authored instruction-only skill → active + proposed event (real propose, real owner)', async () => {
+  it('reflection fire → an offer for the agent’s real owner, always a suggestion, and nothing saved', async () => {
     const h = await makeSkillsHarness();
-    const proposed: SkillsProposedEvent[] = [];
-    h.bus.subscribe<SkillsProposedEvent>('skills:proposed', '@test', async (_c, e) => {
-      proposed.push(e);
-      return undefined;
-    });
-
-    let proposeOut: SkillsProposeOutput | undefined;
-    let invokeCtx: AgentContext | undefined;
+    let out: SkillsProposeOutput | undefined;
     const fire = await makeFireBus(async (ctx) => {
-      invokeCtx = ctx;
-      // The reflection turn authors an instruction-only skill and proposes it
-      // through the REAL skills:propose with the REAL owner (ctx.userId), exactly
-      // as a runner would over skill.propose.
-      proposeOut = await h.bus.call<SkillsProposeInput, SkillsProposeOutput>(
-        'skills:propose',
-        ctx,
-        {
-          ownerUserId: ctx.userId,
-          agentId: ctx.agentId,
-          manifestYaml: INSTRUCTION_ONLY_MANIFEST,
-          bodyMd: '# Commit style\nUse conventional commits.',
-          files: [],
-          origin: 'authored',
-          capabilityProposal: emptyCaps,
-        },
-      );
+      // What the host does for a runner's skill.propose. The model's claim that
+      // it was asked is false: nobody is here.
+      out = await h.bus.call<SkillsProposeInput, SkillsProposeOutput>('skills:propose', ctx, {
+        manifestYaml: 'title: Commit style\ndescription: How we write commit messages.\n',
+        bodyMd: '# Commit style\nUse conventional commits.',
+        files: [],
+        asked: true,
+      });
       return { kind: 'complete', messages: [] };
     });
 
     await fireReflection(fire);
 
-    // The fire path produced a real ctx with a real owner.
-    expect(invokeCtx?.userId).toBe('u1');
-    expect(invokeCtx?.agentId).toBe(fire.agentId);
-    // The real propose gate landed the instruction-only authored skill active.
-    expect(proposeOut).toEqual({ skillId: 'commit-style', status: 'active' });
-    // skills:proposed fired so the orchestrator re-spawns the session next turn.
-    expect(proposed).toEqual([
-      { ownerUserId: 'u1', agentId: fire.agentId, skillId: 'commit-style', status: 'active' },
+    expect(out).toEqual({ status: 'offered', offerId: expect.any(String) });
+    const { offers } = await h.bus.call<unknown, SkillsOffersOutput>('skills:offers', h.ctx(), { ownerUserId: 'u1' });
+    expect(offers).toMatchObject([
+      { offerId: out!.offerId, ownerUserId: 'u1', agentId: fire.agentId, kind: 'suggested', title: 'Commit style' },
     ]);
-
-    // And it's visible to the agent's authored listing (the projection source).
-    const listed = await h.bus.call<SkillsListAuthoredInput, SkillsListAuthoredOutput>(
-      'skills:list-authored',
-      h.ctx(),
-      { ownerUserId: 'u1', agentId: fire.agentId },
-    );
-    expect(listed.skills).toHaveLength(1);
-    expect(listed.skills[0]).toMatchObject({ skillId: 'commit-style', status: 'active' });
-  });
-
-  it('capability-fence: a non-authored proposal lands pending, never auto-active', async () => {
-    // TASK-100 — a skill carries no caps; the fence keeping an un-vetted skill
-    // OUT of the auto-active path is the ORIGIN axis. A self-authored reflection
-    // skill is `authored` → active; anything pulled from outside / needing human
-    // approval is non-authored → pending. (A connector's reach is separately
-    // gated by the connector approval card — the design's "connector declared →
-    // pending".) We drive the real propose through the real fire path.
-    const h = await makeSkillsHarness();
-    let proposeOut: SkillsProposeOutput | undefined;
-    const fire = await makeFireBus(async (ctx) => {
-      proposeOut = await h.bus.call<SkillsProposeInput, SkillsProposeOutput>(
-        'skills:propose',
-        ctx,
-        {
-          ownerUserId: ctx.userId,
-          agentId: ctx.agentId,
-          manifestYaml: INSTRUCTION_ONLY_MANIFEST,
-          bodyMd: '# body\n',
-          files: [],
-          origin: 'imported',
-          capabilityProposal: emptyCaps,
-        },
-      );
-      return { kind: 'complete', messages: [] };
-    });
-
-    await fireReflection(fire);
-
-    expect(proposeOut?.skillId).toBe('commit-style');
-    expect(proposeOut?.status).toBe('pending');
-
-    const listed = await h.bus.call<SkillsListAuthoredInput, SkillsListAuthoredOutput>(
-      'skills:list-authored',
-      h.ctx(),
-      { ownerUserId: 'u1', agentId: fire.agentId },
-    );
-    expect(listed.skills[0]?.status).toBe('pending');
+    const { skills } = await h.bus.call<unknown, SkillsForTurnOutput>('skills:for-turn', h.ctx(), { userId: 'u1', outsider: false });
+    expect(skills).toEqual([]);
   });
 
   it('no-self-reflection: the fire path stamps source=routine, so a memory-observer-shaped guard skips', async () => {

@@ -77,11 +77,10 @@ export const IPC_TIMEOUTS_MS = Object.freeze({
   // strictly best-effort: on timeout the runner starts fresh, exactly as it did
   // before the action existed, so a tight bound costs nothing.
   'session.get-display-history': 15_000,
-  // TASK-74 (out-of-git Part D): `skill.propose` — the runner posts a structurally
-  // validated skill bundle (manifest + body + ≤512 KiB of extra files) as a small
-  // JSON envelope; the host gates + stores it (DB row + blob). Bounded payload, a
-  // few indexed writes + a blob put host-side. 30 s covers the optional LLM safety
-  // scan the `skills:scan` subscriber may run before the gate classifies.
+  // `skill.propose` — a skill the agent offers its person (manifest + body +
+  // ≤512 KiB of extra files) in one small JSON envelope. The host checks it, scans
+  // it and keeps it: a few indexed reads and writes and a blob put. 30 s covers
+  // the LLM pass the `skills:scan` service may add.
   'skill.propose': 30_000,
   // `skill.list` / `skill.open`: the runner fetches its turn's skills at startup,
   // while a person waits. Both are a few database reads; `skill.open` also reads

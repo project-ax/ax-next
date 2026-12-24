@@ -1,7 +1,7 @@
 /**
  * @ax/skills blob-reference lookup (TASK-776, blob-gc design D2/D7).
  *
- * Four tables point at a bundle's content-addressed blob through a column named
+ * Five tables point at a bundle's content-addressed blob through a column named
  * `bundle_tree_sha` (the name is a leftover from the git-tree backing; the value
  * is a blob sha256). This answers one question for the `blob:collect-refs`
  * holder: of these candidate shas, which do our rows still reference, and for
@@ -12,6 +12,7 @@
  *   skills_v1_authored         an agent-authored draft      -> owner_user_id
  *   skills_v1_catalog_requests a share snapshot             -> source_owner_user_id
  *                                                              when set, else nobody
+ *   skills_v1_offers           an offer still waiting       -> owner_user_id
  *
  * `userIds: []` means "held, but not by a person": the bytes are kept and no
  * ledger charge is released for them. A catalog request keeps its snapshot
@@ -28,6 +29,7 @@
 import { sql, type Kysely } from 'kysely';
 import type { BlobRef } from '@ax/core';
 import type { SkillsDatabase } from './migrations.js';
+import { stillWaiting } from './offers-store.js';
 
 export async function collectBundleRefs(
   db: Kysely<SkillsDatabase>,
@@ -37,6 +39,18 @@ export async function collectBundleRefs(
   // `= ANY(array)` rather than IN (...): one bind parameter however many
   // candidates there are, and it uses the bundle_tree_sha indexes.
   const refs: BlobRef[] = [];
+
+  // Before `skills_v1_user_skills`, because a yes moves the pointer from here to
+  // there. Read the other way round, a yes in between would show in neither.
+  const offered = await db
+    .selectFrom('skills_v1_offers')
+    .select(['bundle_tree_sha', 'owner_user_id'])
+    .where(sql<boolean>`bundle_tree_sha = ANY(${shas}::text[])`)
+    .where(stillWaiting)
+    .execute();
+  for (const r of offered) {
+    if (r.bundle_tree_sha !== null) refs.push({ sha256: r.bundle_tree_sha, userIds: [r.owner_user_id] });
+  }
 
   const global = await db
     .selectFrom('skills_v1_skills')

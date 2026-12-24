@@ -55,6 +55,21 @@ describe('BUILTIN_RULES', () => {
     });
   });
 
+  it('lets skill_propose run: it saves nothing, and the card it makes is the question', () => {
+    // A hold here would ask twice, the first time without showing the skill.
+    expect(BUILTIN_RULES.filter((r) => r.match.tool === 'skill_propose')).toEqual([
+      {
+        id: 'skills.propose',
+        match: { tool: 'skill_propose' },
+        providedBy: 'host',
+        verdict: 'allow',
+        capability: 'offer you a skill to read and save',
+        subject: 'agent',
+        provenance: 'rule',
+      },
+    ]);
+  });
+
   it('has no rule for finding or asking for a skill: no agent is offered those tools', () => {
     const tools = BUILTIN_RULES.map((r) => r.match.tool);
     expect(tools).not.toContain('request_capability');

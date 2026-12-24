@@ -1,4 +1,5 @@
 import { sql, type Generated, type Kysely } from 'kysely';
+import type { OfferKind } from './types.js';
 
 /**
  * Per-plugin migration. @ax/skills owns tables under the `skills_v1_`
@@ -26,6 +27,8 @@ import { sql, type Generated, type Kysely } from 'kysely';
  *   — no FK to agents_v1_agents (cross-plugin FKs are banned), so deleting an
  *   agent does not cascade: this plugin subscribes to `agents:deleted` and
  *   removes the agent's rows itself (TASK-718, agent-purge-store.ts).
+ *
+ *   skills_v1_offers — skills an agent offered its person (offers-store.ts).
  */
 // Schema-agnostic: the executor only needs to issue raw DDL.
 export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
@@ -287,9 +290,44 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
       ADD COLUMN IF NOT EXISTS renamed_from TEXT NULL
   `.execute(db);
 
+  // skills_v1_offers: skills agents offered their person, and what became of each.
+  // `status` is 'waiting' until it is answered ('saved' or 'declined'), a newer
+  // version takes its place ('replaced') or it runs out ('expired'). Then the
+  // text and files are dropped and the row stays, because an agent may offer
+  // only one skill of its own accord in a chat, answered or not.
+  //
+  // `bundle_tree_sha` holds every extra file the skill will have. `replaces_id`
+  // is the skill of theirs it changes, and `replaces_key` the version of that
+  // skill it was made against (`StoredSkill.contentKey`).
+  //
+  // `agent_id` and `conversation_id` are opaque, with no foreign key. An offer
+  // outlives its agent, so `agents:deleted` leaves this table alone.
+  await sql`
+    CREATE TABLE IF NOT EXISTS skills_v1_offers (
+      offer_id        TEXT PRIMARY KEY,
+      owner_user_id   TEXT NOT NULL,
+      agent_id        TEXT NOT NULL,
+      conversation_id TEXT NULL,
+      kind            TEXT NOT NULL,
+      status          TEXT NOT NULL DEFAULT 'waiting',
+      title           TEXT NOT NULL,
+      description     TEXT NOT NULL,
+      body_md         TEXT NOT NULL,
+      file_names      TEXT[] NOT NULL DEFAULT '{}',
+      bundle_tree_sha TEXT NULL,
+      replaces_id     TEXT NULL,
+      replaces_key    TEXT NULL,
+      created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS skills_v1_offers_owner_idx
+      ON skills_v1_offers (owner_user_id, status)
+  `.execute(db);
+
   // TASK-776 (blob-gc design D7): this plugin answers `blob:collect-refs` with
   // `WHERE bundle_tree_sha = ANY($1)` over a batch of up to 1000 candidate shas,
-  // once per sweep batch, on each of the four tables that carry a bundle pointer.
+  // once per sweep batch, on each of the five tables that carry a bundle pointer.
   // Without an index that is a full scan of each table every time. Additive:
   // IF NOT EXISTS, no data change. (`skills_v1_skill_files` carries no sha.)
   for (const table of [
@@ -297,6 +335,7 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
     'skills_v1_user_skills',
     'skills_v1_authored',
     'skills_v1_catalog_requests',
+    'skills_v1_offers',
   ]) {
     await sql`
       CREATE INDEX IF NOT EXISTS ${sql.id(`${table}_bundle_tree_sha_idx`)}
@@ -455,6 +494,25 @@ export interface AuthoredSkillRow {
   updated_at: Date;
 }
 
+/** One skill an agent offered its person. The text is untrusted, and gone once it stops waiting. */
+export interface OfferRow {
+  offer_id: string;
+  owner_user_id: string;
+  agent_id: string;
+  conversation_id: string | null;
+  kind: OfferKind;
+  status: Generated<'waiting' | 'saved' | 'declined' | 'replaced' | 'expired'>;
+  title: string;
+  description: string;
+  body_md: string;
+  file_names: string[];
+  bundle_tree_sha: string | null;
+  /** Both set, or neither. */
+  replaces_id: string | null;
+  replaces_key: string | null;
+  created_at: Generated<Date>;
+}
+
 export interface SkillsDatabase {
   skills_v1_skills: SkillsRow;
   skills_v1_user_skills: UserSkillsRow;
@@ -464,4 +522,5 @@ export interface SkillsDatabase {
   skills_v1_quarantine: QuarantineRow;
   skills_v1_approved_caps: ApprovedCapRow;
   skills_v1_authored: AuthoredSkillRow;
+  skills_v1_offers: OfferRow;
 }

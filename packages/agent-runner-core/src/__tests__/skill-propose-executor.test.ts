@@ -1,218 +1,236 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SkillProposeRequestSchema } from '@ax/ipc-protocol';
 import { createSkillProposeExecutor } from '../skill-propose-executor.js';
-import type { ToolCall } from '@ax/ipc-protocol';
 
-// Drafts stage under `<home>/.skill-draft/<id>/`, where the home is the agent's
-// own files (AX_USERFILES_ROOT, surfaced to the executor as `userFilesRoot`).
-// TASK-995 made the home required, so there is no scratch fallback any more.
-const DRAFT_SUBDIR = '.skill-draft';
+// Drafts live under `<home>/.skill-draft/<id>/`, where the home is the agent's
+// own files (`userFilesRoot`).
 
-let root: string;
-
+let home: string;
 beforeEach(async () => {
-  root = await fs.mkdtemp(path.join(os.tmpdir(), 'ax-skill-propose-'));
+  home = await fs.mkdtemp(path.join(os.tmpdir(), 'ax-skill-propose-'));
 });
-
 afterEach(async () => {
-  await fs.rm(root, { recursive: true, force: true });
+  await fs.rm(home, { recursive: true, force: true });
 });
 
-async function writeDraft(
-  baseRoot: string,
-  id: string,
-  files: Record<string, string>,
-): Promise<string> {
-  const dir = path.join(baseRoot, DRAFT_SUBDIR, id);
-  for (const [rel, contents] of Object.entries(files)) {
-    const abs = path.join(dir, rel);
-    await fs.mkdir(path.dirname(abs), { recursive: true });
-    await fs.writeFile(abs, contents);
+const FRONTMATTER = 'title: Commit style\ndescription: How we write commits.';
+const STEPS = '# Commit style\n---\nUse imperative mood.\n';
+const SKILL_MD = `---\n${FRONTMATTER}\n---\n${STEPS}`;
+
+const dirOf = (id = 'commit-style') => path.join(home, '.skill-draft', id);
+
+async function write(files: Record<string, string | Uint8Array>, id?: string): Promise<void> {
+  for (const [name, contents] of Object.entries(files)) {
+    const file = path.join(dirOf(id), name);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, contents);
   }
-  return dir;
 }
 
-function call(p: string): ToolCall {
-  return { id: 't1', name: 'skill_propose', input: { path: p } };
+/** Call the tool. `answer` is what the host says. */
+function propose(input: Record<string, unknown> = {}, answer: unknown = { status: 'offered' }) {
+  const call = vi.fn(async (_action: string, _payload: unknown) => answer);
+  const execute = createSkillProposeExecutor({ userFilesRoot: home, client: { call } as never });
+  return { call, out: execute({ id: 't1', name: 'skill_propose', input: { path: dirOf(), asked: true, ...input } }) };
 }
 
-const SKILL_MD =
-  '---\nname: commit-style\ndescription: how we write commits\nversion: 1\n---\n# Commit style\nUse imperative mood.\n';
+const drafts = () => fs.readdir(path.join(home, '.skill-draft'));
 
-// A model-facing draft path under a given root (mirrors what the runner advertises).
-const draftPathUnder = (baseRoot: string, id: string): string =>
-  `${baseRoot}/${DRAFT_SUBDIR}/${id}`;
-
-describe('createSkillProposeExecutor', () => {
-  it('reads the draft, splits SKILL.md, ships skill.propose, returns the verdict', async () => {
-    await writeDraft(root, 'commit-style', {
-      'SKILL.md': SKILL_MD,
-      'scripts/helper.py': 'print("hi")\n',
-    });
-    const calls: Array<{ action: string; payload: unknown }> = [];
-    const exec = createSkillProposeExecutor({
-      userFilesRoot: root,
-      client: {
-        call: async (action: string, payload: unknown) => {
-          calls.push({ action, payload });
-          return { skillId: 'commit-style', status: 'active' };
+describe('skill_propose', () => {
+  it('sends the draft as it was written, and says the card is there but nothing is saved', async () => {
+    await write({ 'SKILL.md': SKILL_MD, 'scripts/helper.py': 'print("é")\n', 'a.md': '' });
+    const { call, out } = propose({ replaces: 'commit-style' });
+    const said = await out;
+    expect(said.status).toBe('offered');
+    expect(said.next).toMatch(/card/);
+    expect(said.next).toMatch(/[Nn]othing is saved/);
+    expect(call.mock.calls).toEqual([
+      [
+        'skill.propose',
+        {
+          manifestYaml: FRONTMATTER,
+          bodyMd: STEPS,
+          files: [
+            { path: 'a.md', contents: '' },
+            { path: 'scripts/helper.py', contents: 'print("é")\n' },
+          ],
+          asked: true,
+          replaces: 'commit-style',
         },
-      } as never,
-    });
-
-    const out = await exec(call(draftPathUnder(root, 'commit-style')));
-    expect(out).toEqual({ skillId: 'commit-style', status: 'active' });
-
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.action).toBe('skill.propose');
-    const p = calls[0]!.payload as {
-      manifestYaml: string;
-      bodyMd: string;
-      files: Array<{ path: string; contents: string }>;
-      origin: string;
-    };
-    expect(p.origin).toBe('authored');
-    expect(p.manifestYaml).toContain('name: commit-style');
-    expect(p.bodyMd).toContain('imperative mood');
-    expect(p.files).toEqual([{ path: 'scripts/helper.py', contents: 'print("hi")\n' }]);
+      ],
+    ]);
+    expect(SkillProposeRequestSchema.safeParse(call.mock.calls[0]![1]).success).toBe(true);
   });
 
-  it('reads drafts only under the home: a complete draft under another root is refused', async () => {
-    // A well-formed draft in a second directory (the scratch root, say) is not
-    // a draft the executor will read: the path is checked against the home.
-    const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ax-skill-propose-scratch-'));
-    try {
-      await writeDraft(scratch, 'linear', { 'SKILL.md': SKILL_MD });
-      const call_ = vi.fn();
-      const exec = createSkillProposeExecutor({ userFilesRoot: root, client: { call: call_ } as never });
-      await expect(exec(call(draftPathUnder(scratch, 'linear')))).rejects.toThrow(
-        /skill-draft-path-not-allowed/,
-      );
-      expect(call_).not.toHaveBeenCalled();
-    } finally {
-      await fs.rm(scratch, { recursive: true, force: true });
+  it('takes Windows line ends and a byte order mark', async () => {
+    await write({ 'SKILL.md': `\uFEFF---\r\n${FRONTMATTER}\r\n---\r\nSteps.\r\n` });
+    const { call, out } = propose();
+    await out;
+    expect(call.mock.calls[0]![1]).toMatchObject({ manifestYaml: FRONTMATTER, bodyMd: 'Steps.\r\n' });
+  });
+
+  // The Claude runner tells the model what an argument is for, but not its type.
+  it.each([['true', true], ['false', false]])('takes the word %s for `asked`', async (word, asked) => {
+    await write({ 'SKILL.md': SKILL_MD });
+    const { call, out } = propose({ asked: word });
+    await out;
+    expect(call.mock.calls[0]![1]).toMatchObject({ asked });
+  });
+
+  // A call held for a yes before this release has no `asked`. Its yes makes the agent call again.
+  it('takes a missing `asked` for a no, and nothing but true or false otherwise', async () => {
+    await write({ 'SKILL.md': SKILL_MD });
+    await expect(propose({ asked: 'yes' }).out).rejects.toThrow(/`asked`/);
+    await expect(propose({ asked: null }).out).rejects.toThrow(/`asked`/);
+    const { call, out } = propose({ asked: undefined });
+    await out;
+    expect(call.mock.calls[0]![1]).toMatchObject({ asked: false });
+    expect(call.mock.calls[0]![1]).not.toHaveProperty('replaces');
+  });
+
+  it.each([7, '', null])('refuses %j for `replaces`', async (replaces) => {
+    await write({ 'SKILL.md': SKILL_MD });
+    await expect(propose({ replaces }).out).rejects.toThrow(/`replaces`/);
+  });
+
+  describe('the draft on disk', () => {
+    beforeEach(() => write({ 'SKILL.md': SKILL_MD }));
+
+    it('goes once it is offered', async () => {
+      await propose().out;
+      expect(await drafts()).toEqual([]);
+    });
+
+    it('stays when it was refused, with the reason for the agent', async () => {
+      const refused = { status: 'refused', reason: 'Give the skill another title, then offer it again.' };
+      expect(await propose({}, refused).out).toEqual(refused);
+      expect(await drafts()).toEqual(['commit-style']);
+    });
+
+    it('stays when the host could not be reached', async () => {
+      const call = vi.fn(async () => {
+        throw new Error('host is gone');
+      });
+      const execute = createSkillProposeExecutor({ userFilesRoot: home, client: { call } as never });
+      await expect(execute({ id: 't1', name: 'skill_propose', input: { path: dirOf(), asked: true } })).rejects.toThrow('host is gone');
+      expect(await drafts()).toEqual(['commit-style']);
+    });
+
+    it('may be gone already', async () => {
+      const call = vi.fn(async () => {
+        await fs.rm(dirOf(), { recursive: true });
+        return { status: 'offered' };
+      });
+      const execute = createSkillProposeExecutor({ userFilesRoot: home, client: { call } as never });
+      expect(await execute({ id: 't1', name: 'skill_propose', input: { path: dirOf(), asked: true } })).toMatchObject({ status: 'offered' });
+    });
+  });
+
+  describe('sends nothing, and says why, for', () => {
+    async function refuses(input: Record<string, unknown>, why: RegExp): Promise<void> {
+      const { call, out } = propose(input);
+      await expect(out).rejects.toThrow(why);
+      expect(call).not.toHaveBeenCalled();
     }
-  });
 
-  it('rejects a path outside the active <root>/.skill-draft/ prefix', async () => {
-    const exec = createSkillProposeExecutor({ userFilesRoot: root });
-    await expect(exec(call(`${root}/artifacts/x`))).rejects.toThrow(
-      /skill-draft-path-not-allowed/,
-    );
-  });
+    it.each([
+      ['no path', undefined],
+      ['a path that isn’t text', 7],
+      ['another folder', '/etc'],
+      ['a way out', '/files/.skill-draft/../../etc'],
+      ['a folder in the draft', '/files/.skill-draft/x/y'],
+    ])('%s', (_what, p) => refuses({ path: p }, /path/));
 
-  it('rejects a missing SKILL.md', async () => {
-    await writeDraft(root, 'linear', { 'notes.md': 'x' });
-    const exec = createSkillProposeExecutor({ userFilesRoot: root });
-    await expect(exec(call(draftPathUnder(root, 'linear')))).rejects.toThrow(/SKILL\.md not found/);
-  });
-
-  it('rejects a SKILL.md without a frontmatter fence', async () => {
-    await writeDraft(root, 'linear', { 'SKILL.md': '# no frontmatter\n' });
-    const exec = createSkillProposeExecutor({
-      userFilesRoot: root,
-      client: { call: async () => ({}) } as never,
+    it('a draft in another home', async () => {
+      const other = await fs.mkdtemp(path.join(os.tmpdir(), 'ax-skill-propose-other-'));
+      try {
+        await fs.mkdir(path.join(other, '.skill-draft', 'x'), { recursive: true });
+        await fs.writeFile(path.join(other, '.skill-draft', 'x', 'SKILL.md'), SKILL_MD);
+        await refuses({ path: path.join(other, '.skill-draft', 'x') }, /skill-draft-path-not-allowed/);
+      } finally {
+        await fs.rm(other, { recursive: true });
+      }
     });
-    await expect(exec(call(draftPathUnder(root, 'linear')))).rejects.toThrow(/frontmatter fence/);
-  });
 
-  it('rejects a reserved extra-file path (.mcp.json is generated)', async () => {
-    await writeDraft(root, 'linear', { 'SKILL.md': SKILL_MD, '.mcp.json': '{}' });
-    const exec = createSkillProposeExecutor({
-      userFilesRoot: root,
-      client: { call: async () => ({}) } as never,
+    it('no SKILL.md, or none with frontmatter', async () => {
+      await refuses({}, /SKILL\.md/);
+      await write({ 'SKILL.md': '# Just steps\n' });
+      await refuses({}, /`title`.*`description`.*---/);
     });
-    await expect(exec(call(draftPathUnder(root, 'linear')))).rejects.toThrow(/reserved bundle path/);
-  });
 
-  it('rejects a symlink in the bundle (extra file)', async () => {
-    await writeDraft(root, 'linear', { 'SKILL.md': SKILL_MD });
-    await fs.symlink('/etc/passwd', path.join(root, DRAFT_SUBDIR, 'linear', 'leak.txt'));
-    const exec = createSkillProposeExecutor({
-      userFilesRoot: root,
-      client: { call: async () => ({}) } as never,
+    it.each<[string, Record<string, string | Uint8Array>, RegExp]>([
+      ['frontmatter that is too long', { 'SKILL.md': `---\nx: ${'x'.repeat(64 * 1024)}\n---\n` }, /frontmatter/],
+      ['steps that are too long', { 'SKILL.md': `${SKILL_MD}${'x'.repeat(512 * 1024)}` }, /500,000/],
+      ['a SKILL.md nobody would read', { 'SKILL.md': 'x'.repeat(3 * 1024 * 1024) }, /SKILL\.md.*too big/],
+      ['a file that is too big', { 'big.md': 'x'.repeat(256 * 1024 + 1) }, /big\.md.*256 KiB/],
+      ['files that are too big together', { 'a.md': 'x'.repeat(200 * 1024), 'b.md': 'x'.repeat(200 * 1024), 'c.md': 'x'.repeat(200 * 1024) }, /512 KiB/],
+      ['too many files', Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`f${i}.md`, 'x'])), /16/],
+      ['a picture', { 'logo.png': Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe]) }, /logo\.png.*text/],
+      ['a file with a NUL', { 'a.md': 'a\0b' }, /a\.md.*text/],
+      ['a SKILL.md with a NUL', { 'SKILL.md': `${SKILL_MD}\0` }, /SKILL\.md.*text/],
+      ['settings for the agent', { '.claude/settings.json': '{}' }, /\.claude/],
+      ['a name with capitals', { 'Notes.md': 'x' }, /Notes\.md.*lowercase/],
+    ])('%s', async (_what, files, why) => {
+      await write({ 'SKILL.md': SKILL_MD, ...files });
+      await refuses({}, why);
+      expect(await drafts()).toEqual(['commit-style']);
     });
-    await expect(exec(call(draftPathUnder(root, 'linear')))).rejects.toThrow(/symlink/);
-  });
 
-  // HR2 (design §7.2): SKILL.md itself, read at the top of the executor, must be
-  // lstat-hardened. On the durable NFS home a SKILL.md symlink could point
-  // the read at an arbitrary host file (e.g. /etc/passwd) and ship its bytes to
-  // the host gate as the proposed manifest — reject it like the extra-file walk.
-  it('rejects a SKILL.md that is a symlink (HR2 lstat hardening)', async () => {
-    const dir = path.join(root, DRAFT_SUBDIR, 'linear');
-    await fs.mkdir(dir, { recursive: true });
-    // Point SKILL.md at a real out-of-bundle file; without lstat it would be read.
-    const target = path.join(root, 'secret.md');
-    await fs.writeFile(target, SKILL_MD);
-    await fs.symlink(target, path.join(dir, 'SKILL.md'));
-    const exec = createSkillProposeExecutor({
-      userFilesRoot: root,
-      client: { call: async () => ({ skillId: 'linear', status: 'active' }) } as never,
+    it('folders without end', async () => {
+      await write({ 'SKILL.md': SKILL_MD });
+      for (let i = 0; i < 101; i++) await fs.mkdir(path.join(dirOf(), `d${i}`));
+      await refuses({}, /too many/);
     });
-    await expect(exec(call(draftPathUnder(root, 'linear')))).rejects.toThrow(/symlink/i);
   });
 
-  // HR3 (design §7.3): on a successful promote (active/pending) the durable draft
-  // dir is deleted so abandoned/finished drafts don't accumulate on NFS.
-  it('removes the draft dir after a successful promote (active)', async () => {
-    const dir = await writeDraft(root, 'commit-style', { 'SKILL.md': SKILL_MD });
-    const exec = createSkillProposeExecutor({
-      userFilesRoot: root,
-      client: { call: async () => ({ skillId: 'commit-style', status: 'active' }) } as never,
+  // The agent's own commands can put a link anywhere under its home. Following
+  // one would send a file the sandbox can read, but the agent was not given.
+  describe('never follows a link', () => {
+    let secret: string;
+    beforeEach(async () => {
+      secret = path.join(home, 'secret');
+      await fs.mkdir(secret);
+      await fs.writeFile(path.join(secret, 'SKILL.md'), SKILL_MD);
     });
-    await exec(call(draftPathUnder(root, 'commit-style')));
-    await expect(fs.stat(dir)).rejects.toMatchObject({ code: 'ENOENT' });
-  });
 
-  it('removes the draft dir after a pending promote', async () => {
-    const dir = await writeDraft(root, 'commit-style', { 'SKILL.md': SKILL_MD });
-    const exec = createSkillProposeExecutor({
-      userFilesRoot: root,
-      client: { call: async () => ({ skillId: 'commit-style', status: 'pending' }) } as never,
+    it.each([
+      ['SKILL.md', async () => {
+        await fs.mkdir(dirOf(), { recursive: true });
+        await fs.symlink(path.join(secret, 'SKILL.md'), path.join(dirOf(), 'SKILL.md'));
+      }],
+      ['a file', async () => {
+        await write({ 'SKILL.md': SKILL_MD });
+        await fs.symlink('/etc/hosts', path.join(dirOf(), 'hosts.md'));
+      }],
+      ['a folder in it', async () => {
+        await write({ 'SKILL.md': SKILL_MD });
+        await fs.symlink(secret, path.join(dirOf(), 'more'));
+      }],
+      ['the draft', async () => {
+        await fs.mkdir(path.dirname(dirOf()));
+        await fs.symlink(secret, dirOf());
+      }],
+      ['the folder of drafts', async () => {
+        await fs.mkdir(path.join(secret, 'commit-style'));
+        await fs.writeFile(path.join(secret, 'commit-style', 'SKILL.md'), SKILL_MD);
+        await fs.symlink(secret, path.join(home, '.skill-draft'));
+      }],
+    ])('for %s', async (_what, link) => {
+      await link();
+      const { call, out } = propose();
+      await expect(out).rejects.toThrow(/link/);
+      expect(call).not.toHaveBeenCalled();
+      expect(await fs.readFile(path.join(secret, 'SKILL.md'), 'utf8')).toBe(SKILL_MD);
     });
-    await exec(call(draftPathUnder(root, 'commit-style')));
-    await expect(fs.stat(dir)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('KEEPS the draft dir on a quarantined verdict (the agent fixes + re-proposes)', async () => {
-    const dir = await writeDraft(root, 'commit-style', { 'SKILL.md': SKILL_MD });
-    const exec = createSkillProposeExecutor({
-      userFilesRoot: root,
-      client: {
-        call: async () => ({ skillId: 'commit-style', status: 'quarantined', reason: 'nope' }),
-      } as never,
-    });
-    await exec(call(draftPathUnder(root, 'commit-style')));
-    // Still present so the agent can edit + re-propose without re-authoring.
-    await expect(fs.stat(dir)).resolves.toBeTruthy();
-  });
-
-  it('does not fail the propose if cleanup races a delete (best-effort)', async () => {
-    const dir = await writeDraft(root, 'commit-style', { 'SKILL.md': SKILL_MD });
-    const exec = createSkillProposeExecutor({
-      userFilesRoot: root,
-      client: {
-        call: async () => {
-          // Remove the dir before the executor's own cleanup runs, so its rm is a
-          // racing delete; the verdict must still come back.
-          await fs.rm(dir, { recursive: true, force: true });
-          return { skillId: 'commit-style', status: 'active' };
-        },
-      } as never,
-    });
-    const out = await exec(call(draftPathUnder(root, 'commit-style')));
-    expect(out).toEqual({ skillId: 'commit-style', status: 'active' });
-  });
-
-  it('does not clean up when there is no host client (validation-only path)', async () => {
-    const dir = await writeDraft(root, 'commit-style', { 'SKILL.md': SKILL_MD });
-    const exec = createSkillProposeExecutor({ userFilesRoot: root });
-    const out = await exec(call(draftPathUnder(root, 'commit-style')));
-    expect(out.status).toBe('pending');
-    // No verdict actually shipped, so the draft survives.
-    await expect(fs.stat(dir)).resolves.toBeTruthy();
+  it('doesn’t wait on something that isn’t a file', async () => {
+    await fs.mkdir(dirOf(), { recursive: true });
+    execFileSync('mkfifo', [path.join(dirOf(), 'SKILL.md')]);
+    await expect(propose().out).rejects.toThrow(/SKILL\.md/);
   });
 });

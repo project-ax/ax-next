@@ -225,7 +225,7 @@ export const BUILTIN_RULES: readonly PolicyRule[] = [
     holdsOnlyUnattended: true,
   },
   {
-    // `connector_propose` and `skill_propose` are registered only when
+    // `connector_propose` and `skill_propose` (below) are registered only when
     // AX_ALLOW_USER_INSTALLED_SKILLS=true. Inert otherwise — do not build a
     // canary that needs either in a live deployment's catalog. A canary that
     // fires `tool:pre-call` itself, as AW-4's does, may use either.
@@ -238,11 +238,14 @@ export const BUILTIN_RULES: readonly PolicyRule[] = [
     provenance: 'rule',
   },
   {
+    // It saves nothing. It puts a card in front of the person with the skill to
+    // read, and only their yes there saves it. A hold would ask twice, the first
+    // time without showing the text.
     id: 'skills.propose',
     match: { tool: 'skill_propose' },
     providedBy: 'host',
-    verdict: 'hold',
-    capability: 'install a skill it wrote for itself',
+    verdict: 'allow',
+    capability: 'offer you a skill to read and save',
     subject: 'agent',
     provenance: 'rule',
   },

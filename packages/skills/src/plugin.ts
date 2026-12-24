@@ -25,7 +25,8 @@ import { createSkillsQuarantineStore } from './quarantine-store.js';
 import { createApprovedCapsStore, type ApprovedCapSubject } from './approved-caps-store.js';
 import { createAuthoredSkillsStore } from './authored-store.js';
 import { createAgentPurgeStore } from './agent-purge-store.js';
-import { classifyProposal } from './propose-gate.js';
+import { createOffersStore } from './offers-store.js';
+import { createOffers } from './offers.js';
 import { validateAttachmentBindings } from './attachment-validation.js';
 import { mergeUserWins, compareById } from './_merge.js';
 import { lookUpAuthors } from './author-names.js';
@@ -58,6 +59,8 @@ import {
   SkillsApprovedCapsListOutputSchema,
   SkillsApprovedCapsRevokeOutputSchema,
   SkillsProposeOutputSchema,
+  SkillsOffersOutputSchema,
+  SkillsAnswerOfferOutputSchema,
   SkillsListAuthoredOutputSchema,
   SkillsAuthoredActivateOutputSchema,
   SkillsAdoptAuthoredOutputSchema,
@@ -111,11 +114,12 @@ import type {
   SkillsApprovedCapsRevokeOutput,
   SkillsProposeInput,
   SkillsProposeOutput,
+  SkillsOffersInput,
+  SkillsOffersOutput,
+  SkillsAnswerOfferInput,
+  SkillsAnswerOfferOutput,
   SkillsListAuthoredInput,
   SkillsListAuthoredOutput,
-  SkillsScanInput,
-  SkillsScanOutput,
-  SkillsProposedEvent,
   AuthoredSkillProjection,
   SkillDetail,
   SkillsAuthoredActivateInput,
@@ -214,6 +218,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
   let db: Kysely<SkillsDatabase> | undefined;
   let _busRef: HookBus | undefined;
   const routeUnregisters: Array<() => void> = [];
+  const canTeach = config.allowUserInstalledSkills === true;
 
   return {
     manifest: {
@@ -242,10 +247,13 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         'skills:quarantine-list',
         'skills:approved-caps-list',
         'skills:approved-caps-revoke',
-        // TASK-74 (out-of-git Part D): the skill_propose chokepoint + the
-        // authored-skill projection read that re-backs agents:resolve-authored-
-        // skills onto DB rows (replacing the .ax/draft-skills workspace scan).
+        // An agent offers a skill; its person reads it and says yes or no.
         'skills:propose',
+        'skills:offers',
+        'skills:answer-offer',
+        // TASK-74 (out-of-git Part D): the authored-skill projection read that
+        // re-backs agents:resolve-authored-skills onto DB rows (replacing the
+        // .ax/draft-skills workspace scan).
         'skills:list-authored',
         // TASK-76 (§D3): flip a pending authored skill → active once a human
         // approves its caps (called by the orchestrator's authored-grant flow).
@@ -286,7 +294,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       // TASK-718 — `@ax/agents` fires `agents:deleted` after the agent row is
       // gone. The four agent-keyed tables have no FK to it, so this plugin
       // deletes its own rows keyed on the agent.
-      // TASK-776 — four of our tables store a blob sha (`bundle_tree_sha`), so we
+      // TASK-776 — five of our tables store a blob sha (`bundle_tree_sha`), so we
       // are a `blob:collect-refs` holder. If we did not answer, a sweep would read
       // the silence as "no one holds these bundles".
       subscribes: ['agents:deleted', BLOB_COLLECT_REFS_HOOK],
@@ -1093,127 +1101,38 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
       );
 
       // -----------------------------------------------------------------------
-      // skills:propose (TASK-74, out-of-git Part D / §D1–D3) — the SINGLE write
-      // chokepoint for agent-authored skills. The runner ships a structurally-
-      // validated bundle over the skill.propose IPC action; the host handler
-      // calls this hook. We:
-      //   1. re-validate structurally (parseSkillManifest + validateBundleFiles
-      //      — defense-in-depth at the trust boundary; the untrusted bundle is
-      //      re-checked at every hop, the validateMcpEntry pattern);
-      //   2. fire the skills:scan veto/scan hook (the validator-skill veto's new
-      //      home — accept-but-annotate; a missing scanner degrades to 'clean');
-      //   3. run the hybrid materialization gate (classifyProposal): clean +
-      //      authored + zero-cap → active; any cap / non-authored → pending; scan
-      //      hit → quarantined;
-      //   4. write ONE skills_v1_authored row (origin/status/scan_verdict);
-      //   5. fire skills:proposed (notify) so the orchestrator re-spawns the
-      //      proposing session next turn (a freshly-active skill is only visible
-      //      at the next spawn — design §D6).
-      // Quarantine/structural-reject reasons are returned to the agent so it can
-      // tell the user what to fix.
+      // skills:propose / skills:offers / skills:answer-offer: an agent offers a
+      // skill, and only its person's yes saves it. offers.ts has the rules.
       // -----------------------------------------------------------------------
+      const offers = createOffers({
+        bus,
+        canTeach,
+        offers: createOffersStore(db),
+        userStore,
+        bundleStore,
+        turnList: async (userId) => {
+          const viewer = { userId, outsider: false };
+          const { personal, company } = await loadForTurn(viewer);
+          return buildTurnList(personal, company, viewer, new Map());
+        },
+      });
       bus.registerService<SkillsProposeInput, SkillsProposeOutput>(
         'skills:propose',
         PLUGIN_NAME,
-        async (ctx, input) => {
-          // 1. Structural re-validation (the host never trusts the runner's
-          // claim that the bundle is well-formed).
-          const parsed = parseSkillManifest(input.manifestYaml);
-          if (!parsed.ok) {
-            throw new PluginError({
-              code: parsed.code,
-              plugin: PLUGIN_NAME,
-              message: parsed.message,
-            });
-          }
-          try {
-            validateBundleFiles(input.files);
-          } catch (err) {
-            throw new PluginError({
-              code: 'invalid-bundle-file',
-              plugin: PLUGIN_NAME,
-              message: err instanceof Error ? err.message : String(err),
-            });
-          }
-          const skillId = parsed.value.id;
-
-          // TASK-100 — a skill manifest declares NO capabilities (reach lives
-          // only on the connectors a skill references). So there is no capability
-          // proposal to classify on: the gate now keys only on origin + scan. We
-          // still re-parse the manifest host-side (above) as the structural
-          // source of truth and ignore the wire `capabilityProposal` hint.
-
-          // 2. Safety scan (the validator-skill veto, now at the propose
-          // chokepoint). A missing scanner degrades to 'clean' — the regex
-          // floor is the scanner's own concern; absent it, we don't block.
-          let scanClean = true;
-          let scanVerdict: string | null = null;
-          if (bus.hasService('skills:scan')) {
-            try {
-              const r = await bus.call<SkillsScanInput, SkillsScanOutput>(
-                'skills:scan',
-                ctx,
-                {
-                  skillId,
-                  manifestYaml: input.manifestYaml,
-                  bodyMd: input.bodyMd,
-                  files: input.files,
-                },
-              );
-              if (r.verdict === 'hit') {
-                scanClean = false;
-                scanVerdict = r.reason ?? 'flagged by the skill safety scan';
-              }
-            } catch (err) {
-              // A scanner OUTAGE degrades to 'clean' (scanClean stays true) — the
-              // scan never blocks authoring (the validator's own posture: the scan
-              // is accept-but-annotate, not the security boundary; capability
-              // approval is). The residual risk is bounded: the free path is
-              // already restricted to zero-cap + authored instruction text, the
-              // exact case the lazy redesign accepted "best-effort scan only" for
-              // (design §D3); anything with reach is `pending` regardless, gated on
-              // human approval. Logged so an outage is observable.
-              ctx.logger.warn('skills_scan_failed', {
-                skillId,
-                error: err instanceof Error ? err.message : String(err),
-              });
-            }
-          }
-
-          // 3. Materialization gate (origin + scan only — a skill has no caps).
-          const status = classifyProposal({
-            origin: input.origin,
-            scanClean,
-          });
-
-          // 4. Persist ONE row (last-write-wins per draft).
-          await authoredStore.upsert({
-            ownerUserId: input.ownerUserId,
-            agentId: input.agentId,
-            skillId,
-            description: parsed.value.description,
-            manifestYaml: input.manifestYaml,
-            bodyMd: input.bodyMd,
-            origin: input.origin,
-            status,
-            scanVerdict,
-            files: input.files,
-          });
-
-          // 5. Notify so the orchestrator re-spawns next turn. Fire-and-forget;
-          // a missing subscriber is fine (the next manual turn re-spawns anyway).
-          await bus.fire('skills:proposed', ctx, {
-            ownerUserId: input.ownerUserId,
-            agentId: input.agentId,
-            skillId,
-            status,
-          } satisfies SkillsProposedEvent);
-
-          const reason =
-            status === 'quarantined' && scanVerdict !== null ? scanVerdict : undefined;
-          return reason !== undefined ? { skillId, status, reason } : { skillId, status };
-        },
+        (ctx, input) => offers.propose(ctx, input),
         { returns: SkillsProposeOutputSchema },
+      );
+      bus.registerService<SkillsOffersInput, SkillsOffersOutput>(
+        'skills:offers',
+        PLUGIN_NAME,
+        async (_ctx, input) => ({ offers: await offers.list(requireOwner(input.ownerUserId)) }),
+        { returns: SkillsOffersOutputSchema },
+      );
+      bus.registerService<SkillsAnswerOfferInput, SkillsAnswerOfferOutput>(
+        'skills:answer-offer',
+        PLUGIN_NAME,
+        (ctx, input) => offers.answer(ctx, { ...input, ownerUserId: requireOwner(input.ownerUserId) }),
+        { returns: SkillsAnswerOfferOutputSchema },
       );
 
       // -----------------------------------------------------------------------
@@ -1404,7 +1323,8 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         const catalogUnregisters = await registerCatalogRoutes(bus, initCtx);
         routeUnregisters.push(...catalogUnregisters);
         const skillsUnregisters = await registerSkillsRoutes(bus, initCtx, {
-          canTeach: config.allowUserInstalledSkills === true,
+          canTeach,
+          offers,
           skillsOf: (ctx, userId) => listFor(ctx, { userId, outsider: false }),
           readSkill,
           userStore,

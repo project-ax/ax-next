@@ -127,8 +127,7 @@ const RESPONSE_SCHEMAS: Partial<Record<IpcActionName, z.ZodTypeAny>> = {
   // disk) → no schema here.
   'session.append-transcript': SessionAppendTranscriptResponseSchema,
   'session.replace-transcript': SessionReplaceTranscriptResponseSchema,
-  // TASK-74 (out-of-git Part D): skill.propose's small JSON response
-  // `{ skillId, status, reason? }`. Ordinary JSON `call()` action.
+  // Whether a skill was offered, or what to change: `{ status, reason? }`.
   'skill.propose': SkillProposeResponseSchema,
   // The runner's skills at startup: the list, then each one's text files.
   'skill.list': SkillListResponseSchema,

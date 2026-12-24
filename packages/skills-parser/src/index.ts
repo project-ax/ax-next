@@ -21,6 +21,7 @@ export { buildSkillManifestYaml, editSkillManifest, renameSkillManifest } from '
 export { MANIFEST_CODES, parseSkillManifest } from './manifest.js';
 export type { ManifestCode, ParsedManifest, ParseResult } from './manifest.js';
 export {
+  isReservedTitle,
   isUsableTitle,
   RESERVED_SKILL_IDS,
   SKILL_TITLE_MAX,

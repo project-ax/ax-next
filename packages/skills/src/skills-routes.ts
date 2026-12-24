@@ -13,6 +13,8 @@ import {
 } from './_routes-shared.js';
 import { cleanName } from './author-names.js';
 import { parseSkillManifest } from './manifest.js';
+import { createOfferHandlers } from './offer-routes.js';
+import type { Offers } from './offers.js';
 import { checkText, concernWarning, scanSkill, tidyText, titleTakenError } from './skill-text.js';
 import type { AuthorNames, StoredSkill, TurnListEntry } from './turn-list.js';
 import type {
@@ -30,6 +32,8 @@ import { findByTitle, type UserSkillsStore } from './user-store.js';
 //   GET    /api/skills/:id   one of them, with its steps
 //   PUT    /api/skills/:id   change one of your own
 //   DELETE /api/skills/:id   delete one of your own, and the company's copy if you shared it
+//
+// With them go the ones for the skills an agent offered you (offer-routes.ts).
 //
 // The list is the one `skills:for-turn` gives the person, so an id that isn't on
 // it is a 404: someone else's private skill looks like one that doesn't exist.
@@ -219,14 +223,17 @@ function changed(res: RouteResponse): void {
 export async function registerSkillsRoutes(
   bus: HookBus,
   initCtx: AgentContext,
-  deps: Omit<SkillsRouteDeps, 'bus'>,
+  deps: Omit<SkillsRouteDeps, 'bus'> & { offers: Offers },
 ): Promise<Array<() => void>> {
   const handlers = createSkillsHandlers({ bus, ...deps });
+  const offers = createOfferHandlers({ bus, offers: deps.offers });
   const routes = [
     { method: 'GET', path: '/api/skills', handler: handlers.list },
     { method: 'GET', path: '/api/skills/:id', handler: handlers.get },
     { method: 'PUT', path: '/api/skills/:id', handler: handlers.save, maxBodyBytes: SKILL_BODY_MAX_BYTES },
     { method: 'DELETE', path: '/api/skills/:id', handler: handlers.destroy },
+    { method: 'GET', path: '/api/skill-offers', handler: offers.list },
+    { method: 'POST', path: '/api/skill-offers/:offerId', handler: offers.answer, maxBodyBytes: SKILL_BODY_MAX_BYTES },
   ];
   const unregisters: Array<() => void> = [];
   try {

@@ -7,7 +7,6 @@
  */
 
 import { z, type ZodType } from 'zod';
-import type { SkillCapabilities } from '@ax/skills-parser';
 import type { SkillTier } from './catalog-tier.js';
 import type { ApprovedCapEntry } from './approved-caps-store.js';
 export type { CapabilitySlot, McpServerSpec, SkillCapabilities } from '@ax/skills-parser';
@@ -653,55 +652,153 @@ export const SkillsApprovedCapsRevokeOutputSchema = z.object({
   cleared: z.boolean(),
 }) as unknown as ZodType<SkillsApprovedCapsRevokeOutput>;
 
-/** What a person can change in a skill. */
+// ---- Offers ---------------------------------------------------------------
+//
+// An agent can't save a skill. It offers one (`skills:propose`), its person
+// reads the whole of it (`skills:offers`) and says yes or no
+// (`skills:answer-offer`). Alternate impl: the same three over any inbox that
+// keeps an item for one person until they answer it.
+//
+// An offer's title, description, steps and file names are untrusted: a web page
+// may have talked the agent into them. Show them as text, and never log them.
+
+/** `asked`: the agent says the person asked for it, which proves nothing. `suggested`: a routine made it. */
+export type OfferKind = 'asked' | 'offered' | 'suggested';
+
+/**
+ * Who it is offered to, by which agent, in which chat and whether a routine is
+ * running all come from the call's own context, so nothing here can claim them.
+ */
+export interface SkillsProposeInput {
+  /** The frontmatter of the agent's SKILL.md. Only its `title` (or `name`) and `description` are used. */
+  manifestYaml: string;
+  bodyMd: string;
+  files: BundleFile[];
+  asked: boolean;
+  /** The id, on this turn's own list, of the skill it changes. */
+  replaces?: string;
+}
+export interface SkillsProposeOutput {
+  status: 'offered' | 'refused';
+  offerId?: string;
+  /** For the agent: what to change before it offers this again. */
+  reason?: string;
+}
+
+/** What an agent offers one person, for as long as it waits for their answer. */
+export interface Offer {
+  offerId: string;
+  ownerUserId: string;
+  agentId: string;
+  conversationId: string | null;
+  kind: OfferKind;
+  title: string;
+  description: string;
+  steps: string;
+  /** The names of the extra files the skill will have, with those it has already. */
+  files: string[];
+  /** The id of the skill it changes, or null for a new one. */
+  replaces: string | null;
+  createdAt: string;
+}
+
+export interface SkillsOffersInput {
+  ownerUserId: string;
+}
+export interface SkillsOffersOutput {
+  /** The newest first. */
+  offers: Offer[];
+}
+
+/** What a person can change on the card. */
 export interface SkillText {
   title: string;
   description: string;
   steps: string;
 }
 
-// ---- skill_propose chokepoint (TASK-74, out-of-git Part D) -----------------
-//
-// `skills:propose` is the single write chokepoint for agent-authored skills.
-// The runner (via the skill.propose IPC action → host handler) hands the host a
-// structurally-validated bundle; the host re-validates, fires the `skills:scan`
-// veto/scan hook, runs the materialization gate (propose-gate.ts — origin + scan
-// only now that a skill declares no caps), and writes ONE skills_v1_authored
-// row. Storage-agnostic: no row/blob/git vocab.
-//
-// `origin` is the trust provenance ('authored' from the runner; 'imported' /
-// 'attached' reserved for host-side flows). `files` are the bundle EXTRA files
-// (host writes them to the blob store).
-//
-// TASK-100 — `capabilityProposal` is DEPRECATED and IGNORED by the host: a skill
-// manifest no longer declares capabilities (its reach is the connectors it
-// references), so there is nothing to propose. The field is retained on the wire
-// (the runner sends an empty `Capabilities`) for IPC-schema stability; the host
-// gate keys only on origin + scan. A skill that wants reach authors a connector
-// (the connector-propose flow), which is gated by the connector approval card.
+export interface SkillsAnswerOfferInput {
+  ownerUserId: string;
+  offerId: string;
+  answer: 'save' | 'no';
+  /** Save this instead. The files stay as they were offered. */
+  edit?: SkillText;
+  /** Save the edit even if the safety check has a warning (`unsafe`). The person has seen the warning. */
+  anyway?: boolean;
+}
+/** Why a save was refused. The offer still waits. */
+export type OfferRefusal =
+  | 'forbidden'
+  | 'invalid-title'
+  | 'invalid-description'
+  | 'invalid-steps'
+  | 'title-taken'
+  | 'changed'
+  | 'unsafe';
+/**
+ * An offer that isn't there throws `not-found`. The answer is the same for one
+ * that was made to someone else, that ran out, or that a newer one replaced.
+ */
+export interface SkillsAnswerOfferOutput {
+  status: 'saved' | 'declined' | 'already-answered' | 'refused';
+  /** The skill it became, with `saved`. */
+  skillId?: string;
+  /** With `refused`: what to act on, and what to show. */
+  code?: OfferRefusal;
+  reason?: string;
+  /** With `unsafe`: the kind of warning. */
+  category?: string;
+}
 
-export interface SkillsProposeInput {
+/** Fired once an offer waits for its person. Ids only: read the offer to see what is in it. */
+export interface SkillsOfferedEvent {
+  offerId: string;
   ownerUserId: string;
   agentId: string;
-  manifestYaml: string;
-  bodyMd: string;
-  files: BundleFile[];
-  /** @deprecated TASK-100 — ignored by the host (a skill declares no caps). */
-  capabilityProposal: SkillCapabilities;
-  origin: 'authored' | 'imported' | 'attached';
-}
-export interface SkillsProposeOutput {
-  skillId: string;
-  status: 'active' | 'pending' | 'quarantined';
-  /** A short, model-safe reason on a quarantine (or a structural reject). */
-  reason?: string;
+  conversationId: string | null;
+  kind: OfferKind;
 }
 
+const OfferKindSchema = z.enum(['asked', 'offered', 'suggested']);
+
 export const SkillsProposeOutputSchema = z.object({
-  skillId: z.string(),
-  status: z.union([z.literal('active'), z.literal('pending'), z.literal('quarantined')]),
+  status: z.enum(['offered', 'refused']),
+  offerId: z.string().optional(),
   reason: z.string().optional(),
 }) as unknown as ZodType<SkillsProposeOutput>;
+
+export const SkillsOffersOutputSchema = z.object({
+  offers: z.array(
+    z.object({
+      offerId: z.string(),
+      ownerUserId: z.string(),
+      agentId: z.string(),
+      conversationId: z.string().nullable(),
+      kind: OfferKindSchema,
+      title: z.string(),
+      description: z.string(),
+      steps: z.string(),
+      files: z.array(z.string()),
+      replaces: z.string().nullable(),
+      createdAt: z.string(),
+    }),
+  ),
+}) as unknown as ZodType<SkillsOffersOutput>;
+
+export const SkillsAnswerOfferOutputSchema = z.object({
+  status: z.enum(['saved', 'declined', 'already-answered', 'refused']),
+  skillId: z.string().optional(),
+  code: z
+    .enum(['forbidden', 'invalid-title', 'invalid-description', 'invalid-steps', 'title-taken', 'changed', 'unsafe'])
+    .optional(),
+  reason: z.string().optional(),
+  category: z.string().optional(),
+}) as unknown as ZodType<SkillsAnswerOfferOutput>;
+
+// ---- Agent-authored drafts -------------------------------------------------
+//
+// Nothing writes a draft any more: an agent offers a skill instead (above).
+// What reads and answers for the old ones goes next.
 
 // `skills:list-authored` — the read backing for agents:resolve-authored-skills.
 // Returns the agent's authored skills (any status; the projection filters). The
@@ -815,22 +912,19 @@ export const SkillsMoveToSharedOutputSchema = z.object({
   failed: z.number(),
 }) as unknown as ZodType<SkillsMoveToSharedOutput>;
 
-// `skills:scan` — the subscriber-hook home of the validator-skill veto/scan
-// (TASK-74). Fired by `skills:propose` BEFORE the gate classifies. A subscriber
-// (e.g. @ax/validator-skill) inspects the untrusted bundle text and returns a
-// verdict. Storage/transport-agnostic: just the skill bundle text, NOT a git
-// FileChange[]. NOTE this is a SERVICE hook (one authoritative scanner) — the
-// host calls it and reads back the verdict; a missing scanner degrades to
-// 'clean' (the regex floor is then skipped, matching the pre-TASK-74 no-LLM
-// degrade). The veto is accept-but-annotate: a 'hit' quarantines, never throws.
+// `skills:scan` — the safety scan of a skill's text (TASK-74): one authoritative
+// scanner, @ax/validator-skill. What a hit means is up to the caller. An agent's
+// offer is refused, and a person editing their own skill is warned. A missing or
+// failing scanner finds nothing.
 export interface SkillsScanInput {
+  /** Names it in a log line, and nothing else: a skill's id, or an offer's. */
   skillId: string;
   manifestYaml: string;
   bodyMd: string;
   files: BundleFile[];
 }
 export interface SkillsScanOutput {
-  /** 'clean' = no safety concern; 'hit' = quarantine with `reason`. */
+  /** 'clean' = no safety concern; 'hit' = one, of this `category`. `reason` may quote the text: never show or log it. */
   verdict: 'clean' | 'hit';
   reason?: string;
   /**
@@ -846,11 +940,9 @@ export const SkillsScanOutputSchema = z.object({
   category: z.string().optional(),
 }) as unknown as ZodType<SkillsScanOutput>;
 
-// `skills:proposed` — fire-and-forget notify the host emits AFTER a successful
-// `skills:propose` write, so the orchestrator can mark the proposing
-// conversation's warm session dirty (re-spawn next turn — a freshly-active
-// skill is only visible at the next spawn, design §D6). Ids only; storage-
-// agnostic. Replaces the `.ax/draft-skills` `workspace:applied` re-spawn trigger.
+// `skills:proposed` — an agent wrote a draft. Nothing fires it any more:
+// offering a skill changes no list, and saving one shows at the next
+// `skills:for-turn`.
 export interface SkillsProposedEvent {
   ownerUserId: string;
   agentId: string;

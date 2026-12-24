@@ -39,6 +39,11 @@ afterEach(async () => {
       /* drained pool — ignore */
     }
     try {
+      await k.schema.dropTable('skills_v1_offers').ifExists().execute();
+    } catch {
+      /* drained pool — ignore */
+    }
+    try {
       await k.schema.dropTable('skills_v1_authored').ifExists().execute();
     } catch {
       /* drained pool — ignore */
@@ -636,12 +641,13 @@ describe('runSkillsMigration — skills_v1_catalog_requests admit queue', () => 
 
 describe('runSkillsMigration — blob reference columns (TASK-776)', () => {
   // TASK-776 (blob-gc design D7): @ax/skills answers `blob:collect-refs` with
-  // `WHERE bundle_tree_sha = ANY($1)` over four tables, once per sweep batch.
+  // `WHERE bundle_tree_sha = ANY($1)` over five tables, once per sweep batch.
   it.each([
     'skills_v1_skills',
     'skills_v1_user_skills',
     'skills_v1_authored',
     'skills_v1_catalog_requests',
+    'skills_v1_offers',
   ])('indexes %s.bundle_tree_sha for the blob:collect-refs holder lookup', async (table) => {
     const db = makeKysely();
     await runSkillsMigration(db);

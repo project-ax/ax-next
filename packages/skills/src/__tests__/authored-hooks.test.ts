@@ -8,19 +8,21 @@ import {
 } from '@ax/test-harness';
 import { createDatabasePostgresPlugin } from '@ax/database-postgres';
 import type { Kysely } from 'kysely';
+import { createAuthoredSkillsStore, type AuthoredStatus } from '../authored-store.js';
+import { createBlobBundleStore } from '../blob-bundle-store.js';
 import type { SkillsDatabase } from '../migrations.js';
 import { createSkillsPlugin } from '../plugin.js';
 import type {
   SkillsAdoptAuthoredOutput,
+  SkillsAuthoredActivateOutput,
   SkillsDeleteAuthoredOutput,
   SkillsGetOutput,
   SkillsListAuthoredOutput,
-  SkillsProposeInput,
 } from '../types.js';
 import { blobStoreFakeServices } from './_blob-fake.js';
 
-// Taking and removing a draft an agent wrote, on the hooks themselves. The
-// pages and addresses that called them are gone.
+// Taking, removing and switching on a draft an agent wrote, on the hooks
+// themselves. The pages and addresses that called them are gone.
 
 let container: StartedPostgreSqlContainer;
 let h: TestHarness;
@@ -58,17 +60,19 @@ const FILES = [
   { path: 'scripts/run.py', contents: 'print("hi")\n' },
 ];
 
-async function draftFor(ownerUserId: string): Promise<void> {
-  const input: SkillsProposeInput = {
-    ownerUserId,
-    agentId: 'fern',
+/** A draft as an older release left it. Nothing writes one any more. */
+async function draftFor(ownerUserId: string, status: AuthoredStatus = 'active'): Promise<void> {
+  const { db } = await h.bus.call<unknown, { db: Kysely<SkillsDatabase> }>('database:get-instance', h.ctx(), {});
+  await createAuthoredSkillsStore(db, createBlobBundleStore(h.bus, h.ctx())).upsert({
+    ...at(ownerUserId),
+    description: 'A draft.',
     manifestYaml: 'name: drafted\ndescription: A draft.\nversion: 1\nconnectors:\n  - github',
     bodyMd: 'Drafted body.\n',
-    files: FILES,
-    capabilityProposal: { allowedHosts: [], credentials: [], mcpServers: [], packages: { npm: [], pypi: [] } },
     origin: 'authored',
-  };
-  await expect(h.bus.call('skills:propose', h.ctx(), input)).resolves.toMatchObject({ status: 'active' });
+    status,
+    scanVerdict: null,
+    files: FILES,
+  });
 }
 
 const at = (ownerUserId: string) => ({ ownerUserId, agentId: 'fern', skillId: 'drafted' });
@@ -128,5 +132,29 @@ describe('skills:delete-authored', () => {
     await draftFor('bob');
     expect(await remove('alice')).toEqual({ deleted: false });
     expect(await drafts('bob')).toEqual(['drafted']);
+  });
+});
+
+describe('skills:authored-activate', () => {
+  const activate = (who: string, skillId = 'drafted') =>
+    h.bus.call<unknown, SkillsAuthoredActivateOutput>('skills:authored-activate', h.ctx(), { ...at(who), skillId });
+  const status = async (ownerUserId: string) =>
+    (
+      await h.bus.call<unknown, SkillsListAuthoredOutput>('skills:list-authored', h.ctx(), { ownerUserId, agentId: 'fern' })
+    ).skills[0]?.status;
+
+  it('switches on a draft that waits for a yes, once', async () => {
+    await draftFor('alice', 'pending');
+    expect(await activate('alice')).toEqual({ activated: true });
+    expect(await status('alice')).toBe('active');
+    expect(await activate('alice')).toEqual({ activated: false });
+  });
+
+  it('leaves one the scan stopped, somebody else’s, and one that isn’t there', async () => {
+    await draftFor('alice', 'quarantined');
+    await draftFor('bob', 'pending');
+    expect(await activate('alice')).toEqual({ activated: false });
+    expect(await activate('bob', 'other')).toEqual({ activated: false });
+    expect([await status('alice'), await status('bob')]).toEqual(['quarantined', 'pending']);
   });
 });

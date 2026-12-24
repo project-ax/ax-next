@@ -1479,15 +1479,12 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // calls once the runner's allowedTools includes `artifact_publish`.
   plugins.push(createToolArtifactPublishPlugin());
   // TASK-74 (out-of-git Part D): registers the `skill_propose` tool descriptor —
-  // gated on open mode (allow_user_installed_skills), the design's tie for
-  // agent skill authoring. The sandbox-side executor (runner) reads
-  // <home>/.skill-draft/<id>/ and ships skill.propose → the host's
-  // skills:propose gate (above). The gate + the skills:scan veto
-  // (validator-skill) + the skills:list-authored projection (re-backing
-  // agents:resolve-authored-skills) are all wired, so the authoring chokepoint
-  // is reachable end-to-end. A wildcard-scope agent (dev/single-tenant) sees the
-  // descriptor via the catalog wildcard; a non-wildcard tenant agent needs it in
-  // its allowedTools (follow-up — same broker-injection shape as TASK-51).
+  // gated on open mode (allow_user_installed_skills), like people's own skills.
+  // The sandbox-side executor (runner) reads <home>/.skill-draft/<id>/ and sends
+  // skill.propose → the host's skills:propose (above), which scans the draft
+  // (validator-skill) and keeps it as an offer. Only the person's yes saves it
+  // (POST /api/skill-offers/:offerId). The orchestrator adds the tool to an agent
+  // with a listed scope.
   if (config.allowUserInstalledSkills) {
     plugins.push(createToolSkillProposePlugin());
   }

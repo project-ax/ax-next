@@ -175,6 +175,9 @@ const WRITES_A_SKILL = [
   // and deletes the asker's own. No screen has it until sharing gets its new one.
   'POST /admin/catalog/requests/:id/decision',
   'POST /admin/skills',
+  // A person's yes to a skill their agent offered. Only they can give it, and
+  // what they change on the card is scanned like an edit on the Skills page.
+  'POST /api/skill-offers/:offerId',
   'PUT /admin/skills/:id',
   'PUT /api/skills/:id',
 ];

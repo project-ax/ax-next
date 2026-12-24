@@ -8,6 +8,7 @@
  * Row mapping delegates to _row-mappers.ts (shared with store.ts) so the
  * two stores stay in sync without duplicating parsing logic.
  */
+import { buildSkillManifestYaml, skillIdFromTitle } from '@ax/skills-parser';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { SkillsDatabase } from './migrations.js';
 import {
@@ -48,6 +49,17 @@ export interface SkillEdit {
   description: string;
   manifestYaml: string;
   bodyMd: string;
+  /** Where its files are now, or null for none. Leave it out to keep those it has. */
+  filesRef?: string | null;
+}
+
+/** A skill as an agent offered it, and maybe as its person changed it. Its id comes from the title. */
+export interface NewSkill {
+  ownerUserId: string;
+  title: string;
+  description: string;
+  bodyMd: string;
+  filesRef: string | null;
 }
 
 /** `taken`: another skill of theirs has the new title. `gone` and `changed` happened since they opened it. */
@@ -65,6 +77,11 @@ export interface UserSkillsStore {
   get(ownerUserId: string, skillId: string): Promise<SkillDetail | null>;
   /** Upsert a user-scoped skill. Returns { created: true } on insert, false on update. */
   upsert(input: UpsertUserSkillInput): Promise<{ created: boolean }>;
+  /** What a change to one of their skills starts from, or null when there is no such skill or it can't be read. */
+  getForChange(
+    ownerUserId: string,
+    skillId: string,
+  ): Promise<{ skill: StoredSkill; manifestYaml: string; filesRef: string | null } | null>;
   /** Save a change, all in one step. */
   edit(edit: SkillEdit): Promise<EditResult>;
   /** Delete a user-scoped skill. Silent if the row doesn't exist. */
@@ -79,9 +96,9 @@ export interface UserSkillsStore {
 
 /**
  * Wait until nobody else is changing this person's skills, and keep it so until
- * the transaction ends. EVERY write to `skills_v1_user_skills` takes
- * this first, or two of them could each find a title or an id free and both take
- * it: row locks can't stop two inserts.
+ * the transaction ends. EVERY write to `skills_v1_user_skills` and
+ * `skills_v1_offers` takes this first, or two of them could each find a title or
+ * an id free and both take it: row locks can't stop two inserts.
  *
  * What it depends on must be read after this, in a statement of its own.
  */
@@ -107,7 +124,7 @@ export function findByTitle(skills: readonly StoredSkill[], title: string, excep
 
 /** Change a skill, unless it isn't the one the change was written for any more. The caller holds the lock. */
 export async function editSkill(tx: Transaction<SkillsDatabase>, edit: SkillEdit): Promise<EditResult> {
-  const { ownerUserId, skillId, contentKey, title, description, manifestYaml, bodyMd } = edit;
+  const { ownerUserId, skillId, contentKey, title, description, manifestYaml, bodyMd, filesRef } = edit;
   const theirs = await readPersonsSkills(tx, ownerUserId);
   const current = theirs.find((s) => s.id === skillId);
   if (current === undefined) return { status: 'gone' };
@@ -120,12 +137,52 @@ export async function editSkill(tx: Transaction<SkillsDatabase>, edit: SkillEdit
       description,
       manifest_yaml: manifestYaml,
       body_md: bodyMd,
+      ...(filesRef !== undefined ? { bundle_tree_sha: filesRef } : {}),
       updated_at: new Date(),
     })
     .where('owner_user_id', '=', ownerUserId)
     .where('skill_id', '=', skillId)
     .execute();
   return { status: 'saved' };
+}
+
+/**
+ * Add a skill under an id nobody has, so that it can never land on one that is
+ * there already. The caller holds the lock.
+ */
+export async function addSkill(
+  tx: Transaction<SkillsDatabase>,
+  { ownerUserId, title, description, bodyMd, filesRef }: NewSkill,
+): Promise<{ status: 'saved'; skillId: string } | { status: 'taken'; title: string }> {
+  const taken = findByTitle(await readPersonsSkills(tx, ownerUserId), title);
+  if (taken !== undefined) return { status: 'taken', title: taken.title };
+  // The ids of every row, with those we can't read. The company's count too: one
+  // of those with the same id would be taken for the shared copy of this skill.
+  const ids = await tx
+    .selectFrom('skills_v1_user_skills')
+    .select('skill_id')
+    .where('owner_user_id', '=', ownerUserId)
+    .union(tx.selectFrom('skills_v1_skills').select('skill_id'))
+    .execute();
+  const skillId = skillIdFromTitle(title, new Set(ids.map((r) => r.skill_id)));
+  const version = 1;
+  const now = new Date();
+  await tx
+    .insertInto('skills_v1_user_skills')
+    .values({
+      owner_user_id: ownerUserId,
+      skill_id: skillId,
+      description,
+      manifest_yaml: buildSkillManifestYaml({ id: skillId, title, description, version }),
+      body_md: bodyMd,
+      ...manifestColumns({ version }),
+      default_attached: false,
+      bundle_tree_sha: filesRef,
+      created_at: now,
+      updated_at: now,
+    })
+    .execute();
+  return { status: 'saved', skillId };
 }
 
 export function createUserSkillsStore(
@@ -155,6 +212,18 @@ export function createUserSkillsStore(
     },
 
     listForTurn: (ownerUserId) => readPersonsSkills(db, ownerUserId),
+
+    async getForChange(ownerUserId, skillId) {
+      const row = await db
+        .selectFrom('skills_v1_user_skills')
+        .select(['skill_id', 'manifest_yaml', 'bundle_tree_sha', bodyDigest])
+        .where('owner_user_id', '=', ownerUserId)
+        .where('skill_id', '=', skillId)
+        .executeTakeFirst();
+      const [skill] = row === undefined ? [] : rowsToStoredSkills([row]);
+      if (row === undefined || skill === undefined) return null;
+      return { skill, manifestYaml: row.manifest_yaml, filesRef: row.bundle_tree_sha };
+    },
 
     async get(ownerUserId, skillId) {
       const row = await db

@@ -136,14 +136,14 @@ export const DISPATCHER_DEPENDENCIES: DispatcherDependencies = {
         'POST /attachments.list returns 500 — the runner cannot enumerate a conversation\'s uploads to copy into the scratch uploads directory — and POST /blob.get answers 404 for every sha, since it serves only blobs the bound conversation\'s uploads reference (TASK-1009); unreachable in single-session deployments.',
     },
     {
-      // TASK-74 (out-of-git Part D): the skill authoring chokepoint. Reached on
+      // How an agent offers its person a skill. Reached on
       // the /skill.propose route, but only in a deployment that loaded @ax/skills
       // (which registers skills:propose). The single-session CLI has no skills
       // store and never reaches it, so making it required would fail the CLI's
       // bootstrap verifyCalls.
       hook: 'skills:propose',
       degradation:
-        'POST /skill.propose returns 500 — the runner cannot propose an authored skill; unreachable in deployments without a skills store.',
+        'POST /skill.propose returns 500 — the agent cannot offer its person a skill; unreachable in deployments without a skills store.',
     },
     {
       // Reached by every runner at startup, so the handlers check hasService

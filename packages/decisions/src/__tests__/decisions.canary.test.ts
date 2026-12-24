@@ -75,7 +75,7 @@ const harnesses: TestHarness[] = [];
  */
 async function boot(
   decisions: DecisionsPluginOptions = {},
-  policy?: ToolPolicyPluginOptions,
+  policy: ToolPolicyPluginOptions = { rules: [...BUILTIN_RULES, SANDBOX_HOLD_RULE] },
   channels: Record<string, Channel> = liveChannels(),
   /**
    * Makes `session:queue-work` refuse, the way the real one does when the
@@ -219,13 +219,21 @@ const HOLD_RULE = BUILTIN_RULES.find(holdsWhoeverIsThere)!;
 const DENY_RULE = BUILTIN_RULES.find((r) => r.verdict === 'deny')!;
 const ALLOW_RULE = BUILTIN_RULES.find((r) => r.verdict === 'allow')!;
 /**
- * A SECOND held tool, and the one the host can never replay. `skill_propose`
- * is `executesIn: 'sandbox'`, so no `tool:execute:skill_propose` hook exists —
- * which is exactly the fourth row of AW-5's table, not a gap in the harness.
+ * A SECOND held tool, and the one the host can never replay. It runs in the
+ * sandbox, so no `tool:execute:<tool>` hook exists — which is exactly the fourth
+ * row of AW-5's table, not a gap in the harness. No built-in rule holds such a
+ * tool any more, so the table gets one of its own. A person still can: "Ask
+ * first" on `Bash`.
  */
-const SANDBOX_HOLD_RULE = BUILTIN_RULES.find(
-  (r) => r.verdict === 'hold' && r.match.tool === 'skill_propose',
-)!;
+const SANDBOX_HOLD_RULE: PolicyRule = {
+  id: 'test.sandbox-only',
+  match: { tool: 'sandbox_only' },
+  providedBy: 'sandbox',
+  verdict: 'hold',
+  capability: 'make a digest in its own workspace',
+  subject: 'agent',
+  provenance: 'rule',
+};
 
 /** The ATTENDED path: a live web thread with a warm session behind it. */
 function userCtx(h: TestHarness): AgentContext {
@@ -929,8 +937,8 @@ describe('decisions canary — execute on approve', () => {
   });
 
   it('parks a sandbox-only tool instead of pretending to send it', async () => {
-    // The fourth row of AW-5's table. `skill_propose` runs in the sandbox, the
-    // turn is over, and there is no `tool:execute:skill_propose` hook — so the
+    // The fourth row of AW-5's table. The tool runs in the sandbox, the turn
+    // is over, and there is no `tool:execute:sandbox_only` hook — so the
     // host does not try, does not fail, and does not fabricate a receipt.
     const h = await boot();
     const id = await holdAndId(h, routineCtx(h), SANDBOX_CALL);
@@ -1695,8 +1703,8 @@ describe('decisions canary — attendance and delivery', () => {
   });
 
   it('an idle-expired decision the host cannot replay parks, rather than reading executed', async () => {
-    // The same dead session, but for `skill_propose` — `executesIn: 'sandbox'`,
-    // so there is no `tool:execute:skill_propose` hook and no sandbox left to
+    // The same dead session, but for a tool that runs in the sandbox, so there
+    // is no `tool:execute:sandbox_only` hook and no sandbox left to
     // run in. Nothing can run here whichever branch is taken, which is exactly
     // why the STATUS is the thing to assert: `executed` would be a claim that
     // the call went out, and `approved-pending-agent` is the honest answer that
@@ -1848,7 +1856,7 @@ describe('decisions canary — attendance and delivery', () => {
   it('the fallback parks a sandbox-only tool rather than leaving the row reading executed', async () => {
     // The fallback's SECOND landing. The delivery failed, so the host takes
     // over — and then finds it cannot make this call either, because
-    // `skill_propose` runs in the sandbox and the turn is over.
+    // the tool runs in the sandbox and the turn is over.
     //
     // The row has already been claimed `executed` by the time we get here: the
     // attended branch had no reason to check for an executor, since it was not
@@ -2425,6 +2433,73 @@ describe('decisions canary — a stored question whose tool is gone', () => {
     const second = await approve(h, userCtx(h), id);
     expect(second).toMatchObject({ executed: false, decision: { status: 'approved-pending-agent' } });
     expect(await open(h)).toEqual([]);
+  });
+});
+
+/**
+ * A QUESTION ASKED BEFORE THE RELEASE THAT STOPPED ASKING IT.
+ *
+ * `skill_propose` used to be held as "Wants to install a skill it wrote for itself". Now it runs
+ * without a question, because it only puts a card in front of the person with the skill to read.
+ * So a yes to an old question saves nothing by itself. The agent calls the tool again, and what
+ * happens then (a card, and nothing saved) is the k8s preset's `skill-offers` test.
+ */
+describe('decisions canary — a stored question about a skill the agent wrote', () => {
+  /** As the old build stored it: only a path. */
+  const OLD_CALL = { id: 'c-skill', name: 'skill_propose', input: { path: '/files/.skill-draft/weekly-digest' } };
+  const OLD_RULE: PolicyRule = {
+    id: 'skills.propose',
+    match: { tool: 'skill_propose' },
+    providedBy: 'host',
+    verdict: 'hold',
+    capability: 'install a skill it wrote for itself',
+    subject: 'agent',
+    provenance: 'rule',
+  };
+
+  /** The old build holds the call, then this build starts on the same database. */
+  async function storedByTheOldBuild(
+    ctxOf: (h: TestHarness) => AgentContext,
+    options: DecisionsPluginOptions = {},
+  ): Promise<{ h: Awaited<ReturnType<typeof boot>>; id: string }> {
+    const old = await boot(options, { rules: [OLD_RULE] });
+    const id = await holdAndId(old, ctxOf(old), OLD_CALL);
+    harnesses.splice(harnesses.indexOf(old), 1);
+    await old.close({ onError: () => {} });
+    return { h: await boot(options), id };
+  }
+
+  it('a yes with the agent still there tells it to make the call again, and the host runs nothing', async () => {
+    const clock = movableClock();
+    const { h, id } = await storedByTheOldBuild(userCtx, { now: clock.now });
+    expect((await readDecision(h, userCtx(h), id)).summary).toBe('Wants to install a skill it wrote for itself');
+
+    expect(await approve(h, userCtx(h), id)).toMatchObject({ executed: false, path: 'agent-executes' });
+    clock.pastWindow();
+    expect((await sweepNow(h)).delivered).toBe(1);
+    expect(h.delivered[0]!.entry).toMatchObject({ type: 'decision-resolved', decisionId: id, outcome: 'approved' });
+
+    // The call it was held for goes through. So does one that says whether it was asked for.
+    expect((await h.bus.fire('tool:pre-call', userCtx(h), OLD_CALL)).rejected).toBe(false);
+    const again = { ...OLD_CALL, input: { ...OLD_CALL.input, asked: true } };
+    expect((await h.bus.fire('tool:pre-call', userCtx(h), again)).rejected).toBe(false);
+  });
+
+  it('a yes with nobody running waits for the agent, and the host runs nothing', async () => {
+    const { h, id } = await storedByTheOldBuild(routineCtx);
+    expect(await approve(h, userCtx(h), id)).toMatchObject({
+      executed: false,
+      path: null,
+      error: null,
+      decision: { status: 'approved-pending-agent' },
+    });
+  });
+
+  it('asks no new question like it', async () => {
+    const h = await boot();
+    for (const ctx of [userCtx(h), routineCtx(h)]) {
+      expect((await h.bus.fire('tool:pre-call', ctx, OLD_CALL)).rejected).toBe(false);
+    }
   });
 });
 

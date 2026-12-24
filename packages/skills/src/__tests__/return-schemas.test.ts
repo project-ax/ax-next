@@ -16,6 +16,8 @@ import {
   SkillsApprovedCapsListOutputSchema,
   SkillsApprovedCapsRevokeOutputSchema,
   SkillsProposeOutputSchema,
+  SkillsOffersOutputSchema,
+  SkillsAnswerOfferOutputSchema,
   SkillsListAuthoredOutputSchema,
   SkillsAdoptAuthoredOutputSchema,
   SkillsDeleteAuthoredOutputSchema,
@@ -262,14 +264,35 @@ describe('skills return schemas', () => {
     expect(SkillsApprovedCapsRevokeOutputSchema.parse(v)).toEqual(v);
   });
 
-  it('skills:propose output round-trips (with reason)', () => {
-    const v: SkillsProposeOutput = { skillId: 'linear', status: 'quarantined', reason: 'flagged' };
-    expect(SkillsProposeOutputSchema.parse(v)).toEqual(v);
+  it.each<SkillsProposeOutput>([{ status: 'offered', offerId: 'o1' }, { status: 'refused', reason: 'Give it a title.' }])(
+    'skills:propose output round-trips (%o)',
+    (v) => expect(SkillsProposeOutputSchema.parse(v)).toEqual(v),
+  );
+
+  it('skills:offers output round-trips a full offer, and nothing else gets out with it', () => {
+    const offer: Offer = {
+      offerId: 'o1',
+      ownerUserId: 'u1',
+      agentId: 'a1',
+      conversationId: null,
+      kind: 'suggested',
+      title: 'Compare quotes',
+      description: 'Compare supplier quotes.',
+      steps: '1. Read them.',
+      files: ['table.py'],
+      replaces: 'quotes',
+      createdAt: '2026-12-24T00:00:00.000Z',
+    };
+    expect(SkillsOffersOutputSchema.parse({ offers: [{ ...offer, filesRef: 'a'.repeat(64) }] })).toEqual({ offers: [offer] });
   });
-  it('skills:propose output round-trips (active, no reason)', () => {
-    const v: SkillsProposeOutput = { skillId: 'commit-style', status: 'active' };
-    expect(SkillsProposeOutputSchema.parse(v)).toEqual(v);
-  });
+
+  it.each<SkillsAnswerOfferOutput>([
+    { status: 'saved', skillId: 'quotes' },
+    { status: 'declined' },
+    { status: 'already-answered' },
+    { status: 'refused', code: 'unsafe', category: 'llm', reason: 'Check this before you save.' },
+  ])('skills:answer-offer output round-trips (%o)', (v) => expect(SkillsAnswerOfferOutputSchema.parse(v)).toEqual(v));
+
   it('skills:list-authored output round-trips a fully-populated projection', () => {
     const v: SkillsListAuthoredOutput = {
       skills: [

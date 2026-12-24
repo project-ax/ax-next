@@ -105,8 +105,7 @@ describe('wire reason/note caps (TASK-781)', () => {
   it("caps skill.propose's reason", () => {
     const at = (n: number) =>
       SkillProposeResponseSchema.safeParse({
-        skillId: 's',
-        status: 'quarantined',
+        status: 'refused',
         reason: 'x'.repeat(n),
       }).success;
     expect(at(SKILL_PROPOSE_REASON_MAX)).toBe(true);

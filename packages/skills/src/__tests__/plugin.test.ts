@@ -122,6 +122,7 @@ afterEach(async () => {
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_quarantine');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_approved_caps');
     await cleanup.query('DROP TABLE IF EXISTS skills_v1_authored');
+    await cleanup.query('DROP TABLE IF EXISTS skills_v1_offers');
   } finally {
     await cleanup.end().catch(() => {});
   }
@@ -161,6 +162,8 @@ describe('@ax/skills plugin manifest + lifecycle', () => {
         'skills:approved-caps-list',
         'skills:approved-caps-revoke',
         'skills:propose',
+        'skills:offers',
+        'skills:answer-offer',
         'skills:list-authored',
         'skills:authored-activate',
         'skills:adopt-authored',
