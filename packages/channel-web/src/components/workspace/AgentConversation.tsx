@@ -49,7 +49,7 @@ import type {
   WorkspaceReadStatus,
 } from '@/lib/workspace-api';
 import type { WorkspaceGrant } from '@/lib/workspace-grant-store';
-import type { GrantResume } from '@/lib/workspace-resume';
+import type { ResumeGrant } from '@/lib/workspace-resume';
 import { returnFocusToConsentRegion } from '@/lib/consent-focus';
 import { ApprovalCard } from './ApprovalCard';
 import { GrantRow } from './GrantRow';
@@ -316,7 +316,7 @@ interface Props {
    * Forwarded to the same `GrantRow` Today uses, so a grant answered in the
    * thread and one answered in the queue do the same thing.
    */
-  onGranted: (grant: WorkspaceGrant) => Promise<GrantResume>;
+  onGranted: ResumeGrant;
   /**
    * WHICH conversation the `thread` above is (TASK-418) — scroll position is
    * meaningless across a change of it.

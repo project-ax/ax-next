@@ -277,8 +277,10 @@ export interface ChunkBuffer {
    */
   evictPermissionCard(conversationId: string, subjectId: string): void;
   /** Drop one pending connector card: its agent has the connector now
-   *  (connector-cards.ts). Never touches a skill of the same name. Idempotent. */
-  evictConnectorCard(conversationId: string, connectorId: string): void;
+   *  (connector-cards.ts). Only the card raised at `raisedAt`: one asked again
+   *  since the caller read it is a new question, and stays. Never touches a
+   *  skill of the same name. Idempotent. */
+  evictConnectorCard(conversationId: string, connectorId: string, raisedAt: number): void;
   /** Drop all pending skill and connector cards for a conversation. Called on
    *  conversation delete. Idempotent. */
   evictConversationCards(conversationId: string): void;
@@ -418,10 +420,10 @@ export function createChunkBuffer(opts: ChunkBufferOptions = {}): ChunkBuffer {
   }
 
   /** Forget the conversation's pending cards that `match`. */
-  function dropCards(conversationId: string, match: (card: PermissionRequest) => boolean): void {
+  function dropCards(conversationId: string, match: (card: PermissionRequest, raisedAt: number) => boolean): void {
     const list = conversationCards.get(conversationId);
     if (list === undefined) return;
-    const next = list.filter(({ card }) => !match(card));
+    const next = list.filter(({ card, raisedAt }) => !match(card, raisedAt));
     if (next.length === 0) {
       conversationCards.delete(conversationId);
       // Drop the owner with the last card, or the map grows forever with
@@ -649,8 +651,11 @@ export function createChunkBuffer(opts: ChunkBufferOptions = {}): ChunkBuffer {
       dropCards(conversationId, (c) => c.kind === 'skill' && c.skillId === subjectId);
     },
 
-    evictConnectorCard(conversationId, connectorId) {
-      dropCards(conversationId, (c) => c.kind === 'connector' && c.connectorId === connectorId);
+    evictConnectorCard(conversationId, connectorId, raisedAt) {
+      dropCards(
+        conversationId,
+        (c, at) => c.kind === 'connector' && c.connectorId === connectorId && at === raisedAt,
+      );
     },
 
     evictConversationCards(conversationId) {

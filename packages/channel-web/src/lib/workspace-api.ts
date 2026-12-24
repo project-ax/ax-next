@@ -301,6 +301,13 @@ export interface AgentDetail {
   /** Reconstructed from the real turns of that conversation. */
   thread: ThreadMessage[];
   /**
+   * The connectors the agent asked to use in that conversation, and whether
+   * the person has said anything since (`resumeParkedTurn`). Not a row in the
+   * thread: the cards come from `workspaceApi.grants()`. Optional: an older
+   * host omits it, which reads as "we can't tell".
+   */
+  connectorAsks?: { connectorId: string; followed: boolean }[];
+  /**
    * How the server's approval read for this thread went.
    *
    * `failed` means the thread's approval cards are MISSING, not absent — the

@@ -98,7 +98,7 @@ import {
   workspaceGrantActions,
   type WorkspaceGrant,
 } from '@/lib/workspace-grant-store';
-import type { GrantResume } from '@/lib/workspace-resume';
+import type { ResumeGrant } from '@/lib/workspace-resume';
 import {
   DEFAULT_SETTINGS_SECTION,
   type AgentSettingsSection,
@@ -158,7 +158,7 @@ interface Props {
    * the one this panel has open, and a grant answered on Today has no panel at
    * all. One implementation, both render sites.
    */
-  onGranted: (grant: WorkspaceGrant) => Promise<GrantResume>;
+  onGranted: ResumeGrant;
   onBack: () => void;
   /**
    * Opens Settings on AI model keys — the Memory panel's paused-memory "Fix

@@ -8,6 +8,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { AgentConnectorRow } from '@/lib/workspace-types';
 import { useAgentConnectors, type RemoveOutcome } from '../agent-connectors';
+import { getWorkspaceGrantSnapshot, workspaceGrantActions } from '../workspace-grant-store';
 
 vi.mock('@/lib/workspace-api', async () => {
   const actual = await vi.importActual<Record<string, unknown>>('@/lib/workspace-api');
@@ -44,6 +45,20 @@ async function loaded(rows: AgentConnectorRow[]) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+});
+
+describe('a card still asking for a connector the agent has', () => {
+  it('goes as soon as the list is read, and only that one', async () => {
+    workspaceGrantActions.resetForTest();
+    for (const connectorId of ['slack', 'help-desk']) {
+      workspaceGrantActions.raise(
+        { kind: 'connector', connectorId, name: connectorId, needs: 'nothing' },
+        { agentId: 'a-quill', conversationId: 'cnv-1' },
+      );
+    }
+    await loaded([row({ id: 'slack' })]);
+    expect(getWorkspaceGrantSnapshot().grants.map((g) => g.key)).toEqual(['connector:a-quill:help-desk']);
+  });
 });
 
 describe('remove() (slice 3)', () => {

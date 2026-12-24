@@ -13,14 +13,26 @@
  *     nothing is attached from here; if its last message is lost, the agent's
  *     own list says whether it worked.
  *
- * SECURITY: the names are outside text. A row's title is one string, so there
- * they are cleaned to a plain line; everywhere else the connector's sits in a
- * `<bdi>`. Refusals are our sentences, never the server's.
+ * SECURITY: the names are outside text, so each is cleaned to one plain line
+ * before it is used. The title, the refusals and the two steps (`sharedSignInConsent`,
+ * `AddKeyDialog`) are strings built from that line; only "You'll sign in to …"
+ * and "You'll add a key for …" also set the connector's name apart in a `<bdi>`.
+ * Refusals are our sentences, never the server's.
+ *
+ * THE CARD IS SHORT: a question, what comes first, one line on what a yes
+ * means, and the full notice folded away. The key form and the Connectors page
+ * show that notice in full.
+ *
+ * It can be on screen after it was answered somewhere else. A list read that
+ * finds the connector takes the row away (`readAgentConnectors`), except while
+ * this row's own Add is under way: it still has to say how that ended.
  */
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Button, Inline, ListRow, Notice, Stack, Text } from '@project-ax/ui';
+import { Button, Disclosure, Inline, ListRow, Notice, Stack, Text } from '@project-ax/ui';
 import { ConnectorAccessNotice } from '@/components/credentials/ConnectorAccessNotice';
 import { addRefusalCopy, isAlreadyAdded, sharedSignInConsent } from '@/lib/add-connector';
+import { addAgentConnector, readAgentConnectors } from '@/lib/agent-connectors';
+import { CONNECTOR_ACCESS_IN_SHORT, CONNECTOR_ACCESS_MORE } from '@/lib/connector-access-copy';
 import { returnFocusToConsentRegion, useResolutionFocus } from '@/lib/consent-focus';
 import {
   CONNECTOR_ADD_LABEL,
@@ -30,13 +42,13 @@ import {
   connectorGrantTitle,
   grantAgentName,
 } from '@/lib/grant-copy';
-import { logRequestFailure, userFacingMessage } from '@/lib/http';
+import { HttpError, logRequestFailure, userFacingMessage } from '@/lib/http';
 import { useConnector } from '@/lib/use-connector';
 import { useOAuthPopup } from '@/lib/use-oauth-popup';
 import { useUser } from '@/lib/user-context';
 import { workspaceApi, type AgentConnectorKey } from '@/lib/workspace-api';
-import type { WorkspaceGrant } from '@/lib/workspace-grant-store';
-import type { GrantResume } from '@/lib/workspace-resume';
+import { workspaceGrantActions, type WorkspaceGrant } from '@/lib/workspace-grant-store';
+import type { ResumeGrant } from '@/lib/workspace-resume';
 import { AddKeyDialog } from './AddKeyDialog';
 import { GrantBody, StalledGrantRow, pickTurnUp, type GrantStall } from './GrantRowParts';
 
@@ -47,7 +59,7 @@ interface Props {
   agentName: string | null;
   onResolved: (key: string) => void;
   /** See `GrantRow`'s: called once the connector is on the agent. */
-  onGranted: (grant: WorkspaceGrant) => Promise<GrantResume>;
+  onGranted: ResumeGrant;
 }
 
 export function ConnectorGrantRow({ grant, request, agentName, onResolved, onGranted }: Props): ReactElement {
@@ -58,7 +70,8 @@ export function ConnectorGrantRow({ grant, request, agentName, onResolved, onGra
   const name = connectorDisplayName(request);
   const title = connectorGrantTitle(agent, name);
 
-  const [busy, setBusy] = useState(false);
+  /** What this row is in the middle of: adding it, picking the turn up now that it is added, or a "Not now". */
+  const [doing, setDoing] = useState<'add' | 'pick-up' | 'decline' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [stall, setStall] = useState<GrantStall | null>(null);
   /** The step between Add and adding it: the key form, or the word before a shared sign-in. */
@@ -71,7 +84,7 @@ export function ConnectorGrantRow({ grant, request, agentName, onResolved, onGra
   useEffect(() => {
     if (needs === 'nothing') return;
     let gone = false;
-    workspaceApi.connectors(agentId).then(
+    readAgentConnectors(agentId).then(
       (read) => {
         if (!gone) setTeamAgent(read.shared !== false);
       },
@@ -87,30 +100,43 @@ export function ConnectorGrantRow({ grant, request, agentName, onResolved, onGra
     onResolved(grant.key);
   }
 
+  /** Lets a list read take the row away again. Set from Add on: see the file comment. */
+  const letGo = useRef<(() => void) | null>(null);
   /** The connector is on the agent. Once: a sign-in can say so twice. */
   const added = useRef(false);
-  async function pickUp(): Promise<void> {
+  /** `alreadyThere`: it was before this Add, as far as we can tell. */
+  async function pickUp(alreadyThere: boolean): Promise<void> {
     if (added.current) return;
     added.current = true;
-    setBusy(true);
+    setDoing('pick-up');
     setError(null);
     armForResolution();
-    const outcome = await pickTurnUp(grant, onGranted);
+    const outcome = await pickTurnUp(() => onGranted(grant, alreadyThere));
     if (outcome === null) leave();
     else setStall(outcome);
   }
+
+  // Leaving the page mid-answer: once the connector is on, the question must
+  // not be there to ask again on the way back.
+  const onLeavePage = useRef<() => void>(() => undefined);
+  onLeavePage.current = () => {
+    letGo.current?.();
+    if (added.current) onResolved(grant.key);
+  };
+  useEffect(() => () => onLeavePage.current(), []);
 
   const signIn = useOAuthPopup({
     connectorId,
     agentId,
     mode: 'add',
     serviceName: name,
-    onConnected: () => void pickUp(),
-    onAlreadyAdded: () => void pickUp(),
+    onConnected: () => void pickUp(false),
+    onAlreadyAdded: () => void pickUp(true),
     onSettled: () => {
-      workspaceApi.connectors(agentId).then(
+      readAgentConnectors(agentId).then(
         (read) => {
-          if (read.connectors.some((c) => c.id === connectorId)) void pickUp();
+          // The list doesn't say who added it, so it isn't claimed as this sign-in's.
+          if (read.connectors.some((c) => c.id === connectorId)) void pickUp(true);
         },
         (e: unknown) => logRequestFailure(e, 'connector-grant'),
       );
@@ -122,12 +148,15 @@ export function ConnectorGrantRow({ grant, request, agentName, onResolved, onGra
     stall !== null ? 'stalled' : message !== null ? `error:${message}` : null,
   );
 
-  /** Attach it, with its keys if it takes any. Throws the sentence to show. */
-  async function attach(keys?: AgentConnectorKey[]): Promise<void> {
+  /**
+   * Attach it, with its keys if it takes any. Answers whether the agent already
+   * had it. Throws the sentence to show.
+   */
+  async function attach(keys?: AgentConnectorKey[]): Promise<boolean> {
     try {
-      await workspaceApi.attachConnector(agentId, connectorId, keys);
+      return !(await addAgentConnector(agentId, connectorId, keys));
     } catch (e) {
-      if (isAlreadyAdded(e)) return;
+      if (isAlreadyAdded(e)) return true;
       logRequestFailure(e, 'connector-grant');
       const refusal = addRefusalCopy(e, name, agent, {
         isAdmin,
@@ -139,30 +168,34 @@ export function ConnectorGrantRow({ grant, request, agentName, onResolved, onGra
   }
 
   async function add(): Promise<void> {
+    letGo.current ??= workspaceGrantActions.answering(grant.key);
     if (needs === 'key') return setStep('key');
     if (needs === 'sign-in') return teamAgent ? setStep('consent') : signIn.start();
-    setBusy(true);
+    setDoing('add');
     setError(null);
+    let alreadyThere: boolean;
     try {
-      await attach();
+      alreadyThere = await attach();
     } catch (e) {
       setError((e as Error).message);
-      setBusy(false);
+      setDoing(null);
       return;
     }
-    await pickUp();
+    await pickUp(alreadyThere);
   }
 
   async function reject(): Promise<void> {
-    setBusy(true);
+    setDoing('decline');
     setError(null);
     try {
       await workspaceApi.declineGrant(agentId, 'connector', connectorId);
       leave();
     } catch (e) {
+      // 404: the server has no such question any more, so there is nothing to turn down.
+      if (e instanceof HttpError && e.status === 404) return leave();
       // The row stays: a "Not now" the server never heard comes straight back.
       setError(userFacingMessage(e, 'connector-grant'));
-      setBusy(false);
+      setDoing(null);
     }
   }
 
@@ -185,13 +218,19 @@ export function ConnectorGrantRow({ grant, request, agentName, onResolved, onGra
       below={
         <GrantBody grantKey={grant.key} scopeRef={rowRef}>
           <Stack gap="md">
-            {needs !== 'nothing' && (
+            <Stack gap="xs">
+              {needs !== 'nothing' && doing !== 'pick-up' && (
+                <Text role="meta" wrap="words">
+                  {needs === 'sign-in' ? 'You’ll sign in to' : 'You’ll add a key for'} <bdi>{name}</bdi> first.
+                </Text>
+              )}
               <Text role="meta" wrap="words">
-                {needs === 'sign-in' ? 'You’ll sign in to' : 'You’ll add a key for'} <bdi>{name}</bdi> first.
+                {CONNECTOR_ACCESS_IN_SHORT}
               </Text>
-            )}
-            {/* The key form says this itself, right above the key. */}
-            {needs !== 'key' && <ConnectorAccessNotice kind={needs === 'sign-in' ? 'sign-in' : 'attach'} />}
+              <Disclosure summary={CONNECTOR_ACCESS_MORE}>
+                <ConnectorAccessNotice kind={needs === 'nothing' ? 'attach' : needs} />
+              </Disclosure>
+            </Stack>
             {message !== null && (
               <Notice tone="danger" tabIndex={-1} ref={answerRef}>
                 {message}
@@ -227,7 +266,8 @@ export function ConnectorGrantRow({ grant, request, agentName, onResolved, onGra
                   <Button
                     intent="primary"
                     size="sm"
-                    disabled={busy}
+                    busy={doing === 'add' || doing === 'pick-up'}
+                    disabled={doing === 'decline'}
                     onClick={() => {
                       armForResolution();
                       void add();
@@ -238,7 +278,7 @@ export function ConnectorGrantRow({ grant, request, agentName, onResolved, onGra
                   <Button
                     intent="quiet"
                     size="sm"
-                    disabled={busy}
+                    disabled={doing !== null}
                     onClick={() => {
                       armForResolution();
                       void reject();
@@ -260,9 +300,9 @@ export function ConnectorGrantRow({ grant, request, agentName, onResolved, onGra
               isAdmin={isAdmin}
               onClose={() => setStep(null)}
               onSave={async (keys) => {
-                await attach(keys);
+                const alreadyThere = await attach(keys);
                 setStep(null);
-                void pickUp();
+                void pickUp(alreadyThere);
               }}
             />
           )}

@@ -236,6 +236,65 @@ describe('every way it can fail to resume', () => {
 });
 
 /**
+ * A connector's Add that changed nothing: somebody had already added it, and
+ * this page was still asking. The last thing said may be a finished request by
+ * now, so it is re-sent only if it is still the one the agent stopped on.
+ */
+describe('the agent already had the connector when the yes was given', () => {
+  const target = { agentId: 'a-quill', conversationId: 'cnv-1', alreadyHad: 'help-desk' };
+  const movedOn: ThreadMessage[] = [
+    ...askedThread,
+    userMsg('t3', 'never mind, what is the weather?'),
+    agentMsg('t4', 'Sunny.'),
+  ];
+  const read = (thread: ThreadMessage[], connectorAsks?: { connectorId: string; followed: boolean }[], live?: string) =>
+    vi.spyOn(workspaceApi, 'agent').mockResolvedValue({
+      ...detail(thread, live),
+      ...(connectorAsks === undefined ? {} : { connectorAsks }),
+    });
+  const sendOk = () =>
+    vi.spyOn(workspaceApi, 'sendMessage').mockResolvedValue({ conversationId: 'cnv-1', reqId: 'req-resume' });
+
+  it('re-sends when nothing was said after the ask', async () => {
+    read(askedThread, [{ connectorId: 'help-desk', followed: false }]);
+    const send = sendOk();
+    await expect(resumeParkedTurn(target)).resolves.toMatchObject({ resumed: true, text: 'file my open Linear issues' });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing when they have moved on, and does not wait for the reply they moved on to', async () => {
+    read(movedOn, [{ connectorId: 'help-desk', followed: true }], 'req-weather');
+    const send = sendOk();
+    const stream = vi.spyOn(workspaceApi, 'streamReply');
+    await expect(resumeParkedTurn(target)).resolves.toEqual({ resumed: false, reason: 'moved-on' });
+    expect(send).not.toHaveBeenCalled();
+    expect(stream).not.toHaveBeenCalled();
+    // The row has nothing left to say: the connector is on, and nobody is waiting.
+    expect(grantResumeFor('moved-on')).toBe('moved-on');
+  });
+
+  it.each([
+    ['an older host that keeps no record', undefined],
+    ['a record of other connectors only', [{ connectorId: 'calendar', followed: false }]],
+  ])('sends nothing when it can’t tell: %s', async (_name, asks) => {
+    read(movedOn, asks);
+    const send = sendOk();
+    await expect(resumeParkedTurn(target)).resolves.toEqual({ resumed: false, reason: 'thread-unreadable' });
+    expect(send).not.toHaveBeenCalled();
+    expect(grantResumeFor('thread-unreadable')).toBe(false);
+  });
+
+  it('a yes that did change something picks the turn up as ever', async () => {
+    read(movedOn, [{ connectorId: 'help-desk', followed: true }]);
+    const send = sendOk();
+    await expect(
+      resumeParkedTurn({ agentId: 'a-quill', conversationId: 'cnv-1' }),
+    ).resolves.toMatchObject({ resumed: true });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
  * TASK-1150 — Connect is live while the asking reply is still being written, so
  * the resume can land under a running turn. Re-sending then would restart the
  * session under that reply (TASK-1127 marks it; routing retires a marked

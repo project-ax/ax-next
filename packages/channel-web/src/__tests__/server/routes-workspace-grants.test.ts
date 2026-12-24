@@ -212,7 +212,9 @@ describe('GET /api/workspace/grants', () => {
 
   describe('a connector card', () => {
     /** The agents this person can use, each with what is attached and turned off. */
-    function registerConnectors(o: { attached?: string[]; resolveFails?: boolean; listFails?: boolean } = {}) {
+    function registerConnectors(
+      o: { attached?: string[]; resolveFails?: boolean; listFails?: boolean; whileListing?: () => void } = {},
+    ) {
       const asked: unknown[] = [];
       const attached = o.attached ?? [];
       bus.registerService('agents:resolve', 'agents', async (_ctx, input) => {
@@ -227,6 +229,7 @@ describe('GET /api/workspace/grants', () => {
         if (o.listFails === true) throw new Error('connectors is having a day');
         asked.push(input);
         const { attachmentIds } = input as { attachmentIds: string[] };
+        o.whileListing?.();
         return { connectors: attachmentIds.map((id) => ({ summary: { id, name: id }, source: 'attached' })) };
       });
       return { asked, attached };
@@ -271,6 +274,19 @@ describe('GET /api/workspace/grants', () => {
       const captured = await read({ id: 'u-ann' });
       expect(captured.statusCode).toBe(200);
       expect(captured.body).toEqual({ grants: [row('help-desk')] });
+    });
+
+    it('a question asked again while that was being looked up is a new one, and stays', async () => {
+      registerConnectors({
+        attached: ['help-desk'],
+        // Removed from the agent, and asked for again, after the list was read.
+        whileListing: () => {
+          clock += 1;
+          buffer.appendPermissionCard('cnv-ann', connector('help-desk'), ann);
+        },
+      });
+      buffer.appendPermissionCard('cnv-ann', connector('help-desk'), ann);
+      expect((await read({ id: 'u-ann' })).body).toEqual({ grants: [row('help-desk')] });
     });
 
     it('costs a read with only skill cards nothing', async () => {

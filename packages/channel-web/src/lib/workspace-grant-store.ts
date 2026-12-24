@@ -219,6 +219,8 @@ const initial: WorkspaceGrantState = { grants: [] };
 
 let state: WorkspaceGrantState = initial;
 const listeners = new Set<() => void>();
+/** The rows whose own answer is under way: see `answering`. */
+const underWay = new Set<string>();
 
 const subscribe = (cb: () => void): (() => void) => {
   listeners.add(cb);
@@ -314,6 +316,34 @@ export const workspaceGrantActions = {
     set({ grants: next });
   },
 
+  /**
+   * An agent has these connectors: a card still asking for one of them is
+   * answered, whoever added it and wherever. Nothing announces an add made on
+   * the Connectors page, in another tab or in Slack, so this is called from
+   * every list read and every add this page makes (`agent-connectors.ts`).
+   *
+   * A row in the middle of its own answer is left alone: see `answering`.
+   */
+  connectorsAdded(agentId: string, connectorIds: readonly string[]): void {
+    const has = new Set(connectorIds);
+    for (const { key, agentId: asker, request } of state.grants) {
+      if (request.kind !== 'connector' || asker !== agentId) continue;
+      if (has.has(request.connectorId) && !underWay.has(key)) workspaceGrantActions.resolve(key);
+    }
+  },
+
+  /**
+   * A row is answering this itself, and still has to say how that ended (did
+   * the agent start again?). Until the returned function is called, a list
+   * that has the connector by now does not take the row away.
+   */
+  answering(key: string): () => void {
+    underWay.add(key);
+    return () => {
+      underWay.delete(key);
+    };
+  },
+
   /** Back to empty. Evidence that something is waiting cannot outlive its context. */
   reset(): void {
     // Same backstop reasoning as `resolve` — nothing should still be holding
@@ -325,6 +355,7 @@ export const workspaceGrantActions = {
   /** Test seam — reset between tests. */
   resetForTest(): void {
     state = initial;
+    underWay.clear();
   },
 
   /** Test seam — subscribe without React. */

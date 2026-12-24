@@ -48,6 +48,16 @@
  * strings that use them.
  */
 
+/**
+ * The same point in one line, for the card an agent raises to ask for a
+ * connector: a question whose notice was longer than itself. The whole notice
+ * is one press away there, under the label below, and unfolded on every other
+ * surface.
+ */
+export const CONNECTOR_ACCESS_IN_SHORT =
+  'It can then read and change things there. Tools set to Allow won’t ask first.';
+export const CONNECTOR_ACCESS_MORE = 'What to know before you add it';
+
 export const CONNECTOR_ACCESS_KINDS = ['key', 'sign-in', 'attach', 'author'] as const;
 export type ConnectorAccessNoticeKind = (typeof CONNECTOR_ACCESS_KINDS)[number];
 

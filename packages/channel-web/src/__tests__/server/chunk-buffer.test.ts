@@ -636,13 +636,13 @@ describe('@ax/channel-web ChunkBuffer', () => {
     });
 
     it('evictConnectorCard drops that connector only, never a skill of the same name', () => {
-      const buf = createChunkBuffer();
+      const buf = createChunkBuffer({ now: () => 100 });
       try {
         const owner = { userId: 'u1', agentId: 'a1' };
         buf.appendPermissionCard('cnv1', skill('help-desk'), owner);
         buf.appendPermissionCard('cnv1', connector('help-desk'), owner);
         buf.appendPermissionCard('cnv1', connector('calendar'), owner);
-        buf.evictConnectorCard('cnv1', 'help-desk');
+        buf.evictConnectorCard('cnv1', 'help-desk', 100);
         expect(buf.tailPermissionCardEntries('cnv1').map((e) => e.card)).toEqual([
           skill('help-desk'),
           connector('calendar'),
@@ -654,12 +654,28 @@ describe('@ax/channel-web ChunkBuffer', () => {
           connector('calendar'),
           connector('help-desk'),
         ]);
-        buf.evictConnectorCard('cnv1', 'calendar');
-        buf.evictConnectorCard('cnv1', 'help-desk');
+        buf.evictConnectorCard('cnv1', 'calendar', 100);
+        buf.evictConnectorCard('cnv1', 'help-desk', 100);
         expect(buf.pendingGrantsForUser('u1')).toEqual([]);
         // The owner went with the last card: an ownerless one now is nobody's.
         buf.appendPermissionCard('cnv1', connector('calendar'));
         expect(buf.pendingGrantsForUser('u1')).toEqual([]);
+      } finally {
+        buf.dispose();
+      }
+    });
+
+    it('evictConnectorCard leaves a card asked again since its caller read it', () => {
+      let clock = 100;
+      const buf = createChunkBuffer({ now: () => clock });
+      try {
+        buf.appendPermissionCard('cnv1', connector('help-desk'));
+        clock = 200;
+        buf.appendPermissionCard('cnv1', connector('help-desk'));
+        buf.evictConnectorCard('cnv1', 'help-desk', 100);
+        expect(buf.tailPermissionCardEntries('cnv1')).toEqual([{ card: connector('help-desk'), raisedAt: 200 }]);
+        buf.evictConnectorCard('cnv1', 'help-desk', 200);
+        expect(buf.tailPermissionCardEntries('cnv1')).toEqual([]);
       } finally {
         buf.dispose();
       }

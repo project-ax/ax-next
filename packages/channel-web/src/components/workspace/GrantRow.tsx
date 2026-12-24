@@ -86,7 +86,7 @@ import {
 } from '@project-ax/ui';
 import { workspaceApi } from '@/lib/workspace-api';
 import type { WorkspaceGrant } from '@/lib/workspace-grant-store';
-import type { GrantResume } from '@/lib/workspace-resume';
+import type { ResumeGrant } from '@/lib/workspace-resume';
 import {
   clearGrantDraft,
   getGrantDraft,
@@ -131,7 +131,7 @@ interface Props {
    * the runner opens that turn by telling the agent the host is now allowed
    * (TASK-1199).
    */
-  onGranted: (grant: WorkspaceGrant) => Promise<GrantResume>;
+  onGranted: ResumeGrant;
 }
 
 type GrantSlot = Extract<WorkspaceGrant['request'], { kind: 'skill' }>['slots'][number];
@@ -371,7 +371,7 @@ function SkillOrHostGrantRow({
         throws, so a bug in the resume path can't land in the `catch` below and
         send the person back to re-enter a key that is already saved.
       */
-      const stall = await pickTurnUp(grant, onGranted);
+      const stall = await pickTurnUp(() => onGranted(grant));
       if (stall === null) resolveAndReturnFocus();
       else setStalled(stall);
     } catch (err) {

@@ -378,7 +378,8 @@ import {
   withoutDeclinedGrants,
   type DeclinableGrantKind,
 } from './grant-declines.js';
-import { dropAnsweredConnectorCards } from './connector-cards.js';
+import { connectorAsksIn, dropAnsweredConnectorCards } from './connector-cards.js';
+import { isConnectorId } from './connector-id.js';
 import type { PermissionRequest } from './types.js';
 import { listTeamIdsForUser, type RouteRequest, type RouteResponse } from './routes-chat.js';
 // TASK-1014 — a download streams the whole file, a range at a time, through
@@ -793,9 +794,10 @@ interface ConversationsGetInput {
  *
  * Narrowed to what this surface draws: `turn-error` (TASK-498).
  * `permission-card` rides the same array and is deliberately
- * NOT read here — the in-thread approval card is already built from the
+ * NOT drawn from here — the in-thread approval card is already built from the
  * decisions queue (`approvalMessages` below), and a second producer for one
- * row is exactly the drift invariant 4 forbids.
+ * row is exactly the drift invariant 4 forbids. A connector's card is read for
+ * WHEN it was asked, and nothing else (`connectorAsksIn`).
  *
  * `payload` is opaque and UNTRUSTED (it is the host's own frame body, which
  * for a turn-error carries model/provider vocabulary). Every field is checked
@@ -1372,6 +1374,13 @@ export interface AgentDetail {
   /** Reconstructed from that conversation's turns. */
   thread: ThreadMessage[];
   /**
+   * The connectors the agent asked to use in that conversation, and whether
+   * the person has said anything since (`connectorAsksIn`). A card answered
+   * somewhere else reads it before it picks the turn back up. Ids only: the
+   * cards themselves come from `GET /api/workspace/grants`.
+   */
+  connectorAsks: { connectorId: string; followed: boolean }[];
+  /**
    * How the approval read behind `thread` went — the read that decides whether
    * the thread carries approval cards at all.
    *
@@ -1714,13 +1723,6 @@ interface McpOauthRemoveSharedSignInOutput {
 }
 
 const AGENT_CONNECTOR_SOURCES: readonly AgentConnectorSource[] = ['attached', 'legacy-owned'];
-
-/** Same slug rule @ax/connectors and @ax/agents enforce; checked here so a
- *  malformed id is a 400 before any hook runs. */
-const CONNECTOR_ID_RE = /^[a-z0-9][a-z0-9_-]*$/;
-function isConnectorId(v: unknown): v is string {
-  return typeof v === 'string' && v.length > 0 && v.length <= 128 && CONNECTOR_ID_RE.test(v);
-}
 
 /**
  * TASK-761 — does this agent's runner give the model connector tools at all?
@@ -8547,6 +8549,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
       let threadConversationId: string | null = null;
       let liveReqId: string | null = null;
       let threadOrigin: string | null = null;
+      let connectorAsks: AgentDetail['connectorAsks'] = [];
       let decisionsRead: WorkspaceReadStatus = 'ok';
       // Read whether or not there is a thread yet: the live panel needs it for
       // the first turn too (TASK-744).
@@ -8599,6 +8602,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
           liveReqId = got.conversation.activeReqId ?? null;
           const origin = got.conversation.origin;
           threadOrigin = typeof origin === 'string' ? origin : null;
+          connectorAsks = connectorAsksIn(got.turns ?? [], got.displayEvents ?? []);
           /*
             The still-open decisions raised in THIS conversation, as cards at
             the end of the thread. They go last because that is where they
@@ -8667,6 +8671,7 @@ export function makeWorkspaceHandlers(deps: WorkspaceHandlerDeps) {
         liveReqId,
         origin: threadOrigin,
         thread,
+        connectorAsks,
         decisions: { status: decisionsRead },
         past,
         latest,

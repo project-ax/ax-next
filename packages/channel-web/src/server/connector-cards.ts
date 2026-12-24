@@ -1,6 +1,7 @@
 import { makeAgentContext, PluginError, type AgentContext, type HookBus } from '@ax/core';
 import { fenceLine } from '../lib/fence-line.js';
 import type { ChunkBuffer } from './chunk-buffer.js';
+import { isConnectorId } from './connector-id.js';
 import type { PermissionRequest } from './types.js';
 
 // ---------------------------------------------------------------------------
@@ -12,8 +13,6 @@ import type { PermissionRequest } from './types.js';
 export type ConnectorCard = Extract<PermissionRequest, { kind: 'connector' }>;
 
 const NEEDS: readonly unknown[] = ['nothing', 'sign-in', 'key'] satisfies ConnectorCard['needs'][];
-/** The id rule @ax/connectors and @ax/agents enforce. */
-const CONNECTOR_ID_RE = /^[a-z0-9][a-z0-9_-]{0,127}$/;
 const NAME_MAX_CHARS = 60;
 
 /**
@@ -26,7 +25,7 @@ export function readConnectorCard(payload: unknown): ConnectorCard | null {
   if (typeof payload !== 'object' || payload === null) return null;
   const { kind, connectorId, name, needs } = payload as Record<string, unknown>;
   if (kind !== 'connector') return null;
-  if (typeof connectorId !== 'string' || !CONNECTOR_ID_RE.test(connectorId)) return null;
+  if (!isConnectorId(connectorId)) return null;
   if (!NEEDS.includes(needs)) return null;
   return {
     kind: 'connector',
@@ -34,6 +33,29 @@ export function readConnectorCard(payload: unknown): ConnectorCard | null {
     name: fenceLine(typeof name === 'string' ? name : null, NAME_MAX_CHARS) ?? connectorId,
     needs: needs as ConnectorCard['needs'],
   };
+}
+
+/**
+ * For each connector asked for in a conversation: has the person said anything
+ * since? A card already answered elsewhere can still be open in some page, and
+ * an Add there must not re-send a request that was finished long ago
+ * (`resumeParkedTurn`).
+ *
+ * Read off the conversation's own log, whose cards and turns are dated by one
+ * clock, and which outlives the pending-card buffer. A turn it can't date
+ * counts as one: when unsure, nothing is re-sent.
+ */
+export function connectorAsksIn(
+  turns: readonly { role: string; createdAt: string }[],
+  events: readonly { kind: string; payload: Record<string, unknown>; createdAt: string }[],
+): { connectorId: string; followed: boolean }[] {
+  const said = turns.filter((t) => t.role === 'user').map((t) => Date.parse(t.createdAt));
+  return events.flatMap((event) => {
+    const card = event.kind === 'permission-card' ? readConnectorCard(event.payload) : null;
+    const askedAt = Date.parse(event.createdAt);
+    if (card === null || Number.isNaN(askedAt)) return [];
+    return [{ connectorId: card.connectorId, followed: said.some((at) => !(at <= askedAt)) }];
+  });
 }
 
 // Structural mirrors of @ax/agents' and @ax/connectors' answers (no import,
@@ -55,16 +77,18 @@ interface ConnectorsListEffectiveOutput {
  * again: the same list `request_connector` checks before it asks.
  *
  * Asks nothing when `cards` holds no connector card. A read that fails keeps
- * the card: a question shown twice beats one nobody can see.
+ * the card: a question shown twice beats one nobody can see. A card asked again
+ * while the list was being read is a newer question than that list, and is kept
+ * too (`raisedAt`).
  */
 export async function dropAnsweredConnectorCards(
   deps: { bus: HookBus; initCtx: AgentContext; buffer: ChunkBuffer },
   userId: string,
-  cards: readonly { conversationId: string; agentId: string; card: PermissionRequest }[],
+  cards: readonly { conversationId: string; agentId: string; card: PermissionRequest; raisedAt: number }[],
 ): Promise<void> {
   const { bus, initCtx, buffer } = deps;
-  const asked = cards.flatMap(({ conversationId, agentId, card }) =>
-    card.kind === 'connector' ? [{ conversationId, agentId, connectorId: card.connectorId }] : [],
+  const asked = cards.flatMap(({ conversationId, agentId, card, raisedAt }) =>
+    card.kind === 'connector' ? [{ conversationId, agentId, connectorId: card.connectorId, raisedAt }] : [],
   );
   if (asked.length === 0) return;
   if (!bus.hasService('agents:resolve') || !bus.hasService('connectors:list-effective')) return;
@@ -89,7 +113,7 @@ export async function dropAnsweredConnectorCards(
         const has = new Set(connectors.map((c) => c.summary.id));
         for (const a of asked) {
           if (a.agentId === agentId && has.has(a.connectorId)) {
-            buffer.evictConnectorCard(a.conversationId, a.connectorId);
+            buffer.evictConnectorCard(a.conversationId, a.connectorId, a.raisedAt);
           }
         }
       } catch (err) {

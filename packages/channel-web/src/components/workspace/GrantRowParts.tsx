@@ -13,7 +13,6 @@ import {
   GRANT_NOT_RESUMED_DISMISS,
   GRANT_NOT_RESUMED_ELSEWHERE,
 } from '@/lib/grant-copy';
-import type { WorkspaceGrant } from '@/lib/workspace-grant-store';
 import type { GrantResume } from '@/lib/workspace-resume';
 
 /**
@@ -42,23 +41,23 @@ export function GrantBody({
 export type GrantStall = 'here' | 'elsewhere' | 'busy';
 
 /**
- * Pick the stopped agent back up. `null` when it did start again: the row can go.
+ * Pick the stopped agent back up. `null` when the row can go: it did start
+ * again, or there was nothing left to pick up.
  *
  * `onGranted` must not reject (its own doc says so) and this catches anyway —
  * because the alternative is that a bug in the resume path tells the person
  * their yes failed when it is the one thing that definitely worked.
  */
 export async function pickTurnUp(
-  grant: WorkspaceGrant,
-  onGranted: (grant: WorkspaceGrant) => Promise<GrantResume>,
+  onGranted: () => Promise<GrantResume>,
 ): Promise<GrantStall | null> {
   let resumed: GrantResume = false;
   try {
-    resumed = await onGranted(grant);
+    resumed = await onGranted();
   } catch (e) {
     console.warn('[workspace] the resume after a grant threw', e);
   }
-  if (resumed === true) return null;
+  if (resumed === true || resumed === 'moved-on') return null;
   if (resumed === 'reply-elsewhere') return 'elsewhere';
   return resumed === 'reply-when-done' ? 'busy' : 'here';
 }

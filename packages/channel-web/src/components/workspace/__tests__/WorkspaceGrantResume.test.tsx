@@ -16,7 +16,7 @@
  * `resumeAfterGrant` — reddens this file and nothing else in the suite.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { workspaceApi, type AgentDetail, type ThreadMessage } from '@/lib/workspace-api';
 import { UserProvider } from '@/lib/user-context';
@@ -56,6 +56,7 @@ vi.mock('@/lib/workspace-api', async () => {
       tasks: vi.fn(async () => ({ tasks: [], unavailableAgents: [] })),
       rail: vi.fn(async () => railFixture()),
       revokeGrant: vi.fn(),
+      attachConnector: vi.fn(),
       sendMessage: vi.fn(),
       streamReply: vi.fn(),
     },
@@ -454,6 +455,52 @@ describe('a grant answered while the asking reply is still running', () => {
       expect(toastSpy).toHaveBeenCalledWith({ title: grantResumedTitle('Quill') }),
     );
     expect(streamMock).not.toHaveBeenCalledWith('req-resume', expect.anything());
+  });
+});
+
+/**
+ * A connector's card in a page that has been open a while. The connector was
+ * added in another tab (or from Slack), where the request was picked up and
+ * finished; this page never heard.
+ */
+describe('a connector card whose connector was added somewhere else', () => {
+  async function addOnToday(followed: boolean, thread: ThreadMessage[]) {
+    threads['cnv-2'] = thread;
+    agentMock.mockImplementation(async (_id: string, conversationId?: string) => ({
+      ...detailFor(SCOUT, conversationId ?? 'cnv-2', threads['cnv-2'] ?? []),
+      connectorAsks: [{ connectorId: 'help-desk', followed }],
+    }));
+    vi.mocked(workspaceApi.attachConnector).mockResolvedValue({ attached: true, changed: false });
+    grantsMock.mockResolvedValue({
+      grants: [
+        {
+          conversationId: 'cnv-2',
+          agentId: 'a-scout',
+          request: { kind: 'connector', connectorId: 'help-desk', name: 'Help desk', needs: 'nothing' },
+        },
+      ],
+    });
+    renderAt('/workspace');
+    const row = await screen.findByTestId('grant-connector:a-scout:help-desk');
+    fireEvent.click(within(row).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(getWorkspaceGrantSnapshot().grants).toHaveLength(0));
+  }
+
+  it('Add there re-sends nothing once the conversation has moved on', async () => {
+    await addOnToday(true, [
+      ...stoppedThread(),
+      { kind: 'user', id: 't3', text: ASK },
+      { kind: 'agent', id: 't4', text: ANSWER, at: '2026-09-17T10:06:00.000Z' },
+    ]);
+    expect(sendMock).not.toHaveBeenCalled();
+    expect(toastSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText(GRANT_NOT_RESUMED)).toBeNull();
+  });
+
+  it('Add there still picks the turn up when the agent is waiting on it', async () => {
+    sendMock.mockResolvedValueOnce({ conversationId: 'cnv-2', reqId: 'req-scout' });
+    await addOnToday(false, stoppedThread());
+    expect(sendMock).toHaveBeenCalledWith({ agentId: 'a-scout', conversationId: 'cnv-2', text: ASK });
   });
 });
 

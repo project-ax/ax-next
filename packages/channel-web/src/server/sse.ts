@@ -262,7 +262,7 @@ export function createSseHandler(deps: SseHandlerDeps) {
     await dropAnsweredConnectorCards(
       deps,
       userId,
-      pendingAtOpen.map((e) => ({ conversationId, agentId, card: e.card })),
+      pendingAtOpen.map((e) => ({ conversationId, agentId, ...e })),
     );
     let grantDeclines: ReadonlyMap<string, StoredDecline> = new Map();
     if (pendingAtOpen.length > 0 && deps.bus.hasService('storage:list-prefix')) {

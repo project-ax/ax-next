@@ -764,7 +764,7 @@ function Inner({
    * the route this callback closed over.
    */
   const resumeAfterGrant = useCallback(
-    async (grant: WorkspaceGrant): Promise<GrantResume> => {
+    async (grant: WorkspaceGrant, alreadyThere = false): Promise<GrantResume> => {
       /*
         Unreachable from the shipped row — `GrantRow` disables Connect and says
         `GRANT_NO_CONVERSATION` when there is no conversation — but the type
@@ -774,6 +774,9 @@ function Inner({
       const result = await resumeParkedTurn({
         agentId: grant.agentId,
         conversationId: grant.conversationId,
+        ...(alreadyThere && grant.request.kind === 'connector'
+          ? { alreadyHad: grant.request.connectorId }
+          : {}),
       });
       if (!result.resumed) return grantResumeFor(result.reason);
       /*

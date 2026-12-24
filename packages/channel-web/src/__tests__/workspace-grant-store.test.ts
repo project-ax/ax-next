@@ -320,6 +320,29 @@ describe('raise — a kind this build cannot draw', () => {
   });
 });
 
+describe('connectorsAdded — the question is answered, wherever the yes was given', () => {
+  const keys = () => getWorkspaceGrantSnapshot().grants.map((g) => g.key);
+
+  test('drops that agent’s cards for those connectors, and nothing else', () => {
+    workspaceGrantActions.raise(connector('help-desk'), from('a-quill'));
+    workspaceGrantActions.raise(connector('calendar'), from('a-quill'));
+    workspaceGrantActions.raise(connector('help-desk'), from('a-fern'));
+    workspaceGrantActions.raise(skill('help-desk'), from('a-quill'));
+    workspaceGrantActions.connectorsAdded('a-quill', ['help-desk', 'linear']);
+    expect(keys()).toEqual(['connector:a-quill:calendar', 'connector:a-fern:help-desk', 'skill:help-desk']);
+  });
+
+  test('leaves the card whose own answer is under way: it has more to say than "gone"', () => {
+    workspaceGrantActions.raise(connector('help-desk'), from('a-quill'));
+    const done = workspaceGrantActions.answering('connector:a-quill:help-desk');
+    workspaceGrantActions.connectorsAdded('a-quill', ['help-desk']);
+    expect(keys()).toEqual(['connector:a-quill:help-desk']);
+    done();
+    workspaceGrantActions.connectorsAdded('a-quill', ['help-desk']);
+    expect(keys()).toEqual([]);
+  });
+});
+
 describe('resolve and reset', () => {
   test('resolving removes exactly that row', () => {
     workspaceGrantActions.raise(skill('linear'), from());

@@ -45,13 +45,18 @@
  */
 import { ConversationReadOnlyError } from './conversation-read-only';
 import { workspaceApi, type ThreadMessage } from './workspace-api';
+import type { WorkspaceGrant } from './workspace-grant-store';
 
 /**
  * Why a resume did not happen. Every reason but `read-only` gets the same
  * sentence; see `grant-copy`.
  */
 export type ResumeFailure =
-  /** The conversation read failed, so we never learned what to re-send. */
+  /**
+   * The conversation read failed, so we never learned what to re-send; or the
+   * agent already had the connector, and the read can't say whether that
+   * message is still the one it stopped on.
+   */
   | 'thread-unreadable'
   /** We read it and there is no user turn in it to re-issue. */
   | 'nothing-to-resume'
@@ -75,7 +80,13 @@ export type ResumeFailure =
    * ended but a different one (a continuation) is now live. Re-sending would
    * have replaced it.
    */
-  | 'still-running';
+  | 'still-running'
+  /**
+   * The agent already had the connector, and the person has said something
+   * since it asked: that request was picked up, or dropped, somewhere else.
+   * There is nothing left to resume.
+   */
+  | 'moved-on';
 
 /**
  * What a grant's `onGranted` reports back to its row: `true` the agent picked
@@ -83,9 +94,17 @@ export type ResumeFailure =
  * it did not, and its conversation is a Slack thread that takes messages only
  * in Slack; `'reply-when-done'` it may still have been working on a reply (or we
  * couldn’t tell), so we left it alone, and a message once that reply is done
- * will pick the connection up.
+ * will pick the connection up; `'moved-on'` there was nothing to pick up, so
+ * the row has nothing to say.
  */
-export type GrantResume = boolean | 'reply-elsewhere' | 'reply-when-done';
+export type GrantResume = boolean | 'reply-elsewhere' | 'reply-when-done' | 'moved-on';
+
+/**
+ * Pick up the turn a grant stopped. `alreadyThere`: the yes changed nothing,
+ * because the agent already had it. Then the turn may have been picked up long
+ * ago, and this looks before it re-sends anything.
+ */
+export type ResumeGrant = (grant: WorkspaceGrant, alreadyThere?: boolean) => Promise<GrantResume>;
 
 /**
  * How long the resume follows a reply that is still running before it gives up
@@ -98,6 +117,7 @@ export const RESUME_WAIT_MS = 60_000;
 export function grantResumeFor(reason: ResumeFailure): GrantResume {
   if (reason === 'read-only') return 'reply-elsewhere';
   if (reason === 'still-running') return 'reply-when-done';
+  if (reason === 'moved-on') return 'moved-on';
   return false;
 }
 
@@ -221,6 +241,13 @@ async function replyStillLive(
  * and the same id is what the decision POST just used, so the capability and
  * the re-issued turn cannot end up pointing at two different threads.
  *
+ * `alreadyHad` is the connector the agent turned out to have when the person
+ * said yes. A card can outlive its answer: the connector was added in another
+ * tab, on the Connectors page or in Slack, and this page never heard. What the
+ * thread ends on is then not necessarily what the agent stopped on, so it is
+ * re-sent only if nothing was said since the ask. When the host can't tell us
+ * that, it isn't: a request run twice is worse than one the person repeats.
+ *
  * NEVER THROWS. Every caller is a click handler on a row whose grant has
  * ALREADY been applied by the time we get here — the capability landed, and the
  * only question left is whether the agent picked up again. A rejection here
@@ -230,13 +257,20 @@ async function replyStillLive(
 export async function resumeParkedTurn(target: {
   agentId: string;
   conversationId: string;
+  alreadyHad?: string;
 }): Promise<ResumeResult> {
-  const { agentId, conversationId } = target;
+  const { agentId, conversationId, alreadyHad } = target;
   let text: string | null;
   let origin: string | null | undefined;
   let liveReqId: string | null | undefined;
   try {
     const detail = await workspaceApi.agent(agentId, conversationId);
+    if (alreadyHad !== undefined) {
+      const ask = detail.connectorAsks?.find((a) => a.connectorId === alreadyHad);
+      if (ask?.followed !== false) {
+        return { resumed: false, reason: ask === undefined ? 'thread-unreadable' : 'moved-on' };
+      }
+    }
     text = lastUserText(detail.thread);
     origin = detail.origin;
     liveReqId = detail.liveReqId;

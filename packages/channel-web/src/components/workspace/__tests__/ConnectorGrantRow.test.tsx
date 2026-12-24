@@ -15,8 +15,14 @@ import { emptyCapabilities, type Connector } from '@/lib/connectors';
 import { GRANT_NOT_RESUMED, GRANT_REJECT_HINT } from '@/lib/grant-copy';
 import { OAUTH_MESSAGE_TYPE } from '@/lib/oauth-callback-bridge';
 import { UserProvider } from '@/lib/user-context';
-import { grantKey, type WorkspaceGrant } from '@/lib/workspace-grant-store';
-import type { GrantResume } from '@/lib/workspace-resume';
+import {
+  getWorkspaceGrantSnapshot,
+  grantKey,
+  useWorkspaceGrants,
+  workspaceGrantActions,
+  type WorkspaceGrant,
+} from '@/lib/workspace-grant-store';
+import type { GrantResume, ResumeGrant } from '@/lib/workspace-resume';
 import type { PermissionRequest } from '@/server/types';
 
 type ConnectorRequest = Extract<PermissionRequest, { kind: 'connector' }>;
@@ -137,26 +143,42 @@ const signedIn = (oauth: 'success' | 'error', reason?: string) =>
   });
 
 describe('what it asks', () => {
-  it('names the agent and the connector, with Add and Not now', () => {
+  const ACCESS = 'It can then read and change things there. Tools set to Allow won’t ask first.';
+  const MORE = 'What to know before you add it';
+
+  it('names the agent and the connector, says what a yes means in one line, with Add and Not now', () => {
     show();
     expect(screen.getByText(TITLE)).toBeInTheDocument();
-    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Add', 'Not now']);
+    expect(screen.getByText(ACCESS)).toBeInTheDocument();
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([MORE, 'Add', 'Not now']);
     expect(screen.getByText(GRANT_REJECT_HINT)).toBeInTheDocument();
-    expect(screen.getByTestId('connector-access-notice')).toHaveTextContent(connectorAccessCopy('attach').headline);
   });
 
-  it('says what comes first when it takes a sign-in or a key, the name kept apart from our words', () => {
+  it.each([
+    ['nothing', 'attach'],
+    ['sign-in', 'sign-in'],
+    ['key', 'key'],
+  ] as const)('the full notice is one press away, word for word (%s)', (needs, kind) => {
+    show(card({ needs }));
+    expect(screen.queryByTestId('connector-access-notice')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: MORE }));
+    const notice = screen.getByTestId('connector-access-notice');
+    expect(notice).toHaveTextContent(connectorAccessCopy(kind).headline);
+    expect(notice).toHaveTextContent(connectorAccessCopy(kind).details);
+  });
+
+  it('says what comes first when it takes a sign-in or a key, before what a yes means, the name kept apart from our words', () => {
     show(card({ needs: 'sign-in', name: 'عربي' }));
     const line = screen.getByText(/^You’ll sign in to/);
     expect(line).toHaveTextContent('You’ll sign in to عربي first.');
     expect(within(line).getByText('عربي').tagName).toBe('BDI');
-    expect(screen.getByTestId('connector-access-notice')).toHaveTextContent(connectorAccessCopy('sign-in').headline);
+    expect(line.compareDocumentPosition(screen.getByText(ACCESS))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
-  it('a key: said on the card, and the notice about it waits for the form that takes it', () => {
+  it('a key: said on the card too', () => {
     show(card({ needs: 'key' }));
     expect(screen.getByText(/^You’ll add a key for/)).toHaveTextContent('You’ll add a key for Help desk first.');
-    expect(screen.queryByTestId('connector-access-notice')).toBeNull();
+    expect(screen.getByText(ACCESS)).toBeInTheDocument();
   });
 
   it('names are plain text on one line: nothing in one can reorder or break the question', () => {
@@ -177,7 +199,20 @@ describe('Add, when there is nothing else to do', () => {
     add();
     await waitFor(() => expect(onResolved).toHaveBeenCalledWith(grant.key));
     expect(posts()).toEqual([{ connectorId: 'help-desk' }]);
-    expect(onGranted.mock.calls).toEqual([[grant]]);
+    expect(onGranted.mock.calls).toEqual([[grant, false]]);
+  });
+
+  it('shows it is working from the press until the turn is picked up; Not now waits', async () => {
+    let resumed: (r: GrantResume) => void = () => undefined;
+    const { onGranted, onResolved } = show(card(), { resume: () => new Promise((resolve) => (resumed = resolve)) });
+    const button = screen.getByRole('button', { name: 'Add' });
+    add();
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('button', { name: 'Not now' })).toBeDisabled();
+    await waitFor(() => expect(onGranted).toHaveBeenCalled());
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    resumed(true);
+    await waitFor(() => expect(onResolved).toHaveBeenCalled());
   });
 
   it('does not pick the turn up before the connector is on', async () => {
@@ -192,12 +227,24 @@ describe('Add, when there is nothing else to do', () => {
     expect(onGranted).toHaveBeenCalledTimes(1);
   });
 
-  it('already on the agent (409) is an Add that worked', async () => {
-    answers[`POST ${CONNECTORS}`] = [409, { error: 'already-attached' }];
-    const { onGranted, onResolved } = show();
+  // Somebody added it elsewhere, and this page was still asking: whoever picks
+  // the turn up has to know, because the request may be long finished.
+  it.each<[string, [number, unknown]]>([
+    ['409', [409, { error: 'already-attached' }]],
+    ['nothing changed', [200, { attached: true, changed: false }]],
+  ])('already on the agent (%s) is an Add that worked, and says it was there', async (_name, answer) => {
+    answers[`POST ${CONNECTORS}`] = answer;
+    const { grant, onGranted, onResolved } = show();
     add();
     await waitFor(() => expect(onResolved).toHaveBeenCalled());
-    expect(onGranted).toHaveBeenCalledTimes(1);
+    expect(onGranted.mock.calls).toEqual([[grant, true]]);
+  });
+
+  it('added, and the person has gone on since: the row just goes', async () => {
+    const { grant, onResolved } = show(card(), { resume: async () => 'moved-on' });
+    add();
+    await waitFor(() => expect(onResolved).toHaveBeenCalledWith(grant.key));
+    expect(screen.queryByText(GRANT_NOT_RESUMED)).toBeNull();
   });
 
   it.each([
@@ -289,21 +336,32 @@ describe('Add, when it takes a sign-in', () => {
   const knownAgent = () => waitFor(() => expect(sent.map((s) => s.call)).toContain(`GET ${CONNECTORS}`)).then(() => act(async () => {}));
 
   it('opens the sign-in; success picks the turn up, and nothing is attached from here', async () => {
-    const { onGranted, onResolved } = show(card({ needs: 'sign-in' }));
+    const { grant, onGranted, onResolved } = show(card({ needs: 'sign-in' }));
     await knownAgent();
     add();
     await waitFor(() => expect(window.open).toHaveBeenCalled());
     expect(posts(BEGIN)).toEqual([{ connectorId: 'help-desk', agentId: AGENT, mode: 'add' }]);
     expect(onGranted).not.toHaveBeenCalled();
     // While it waits there is one thing to do.
-    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Cancel']);
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['What to know before you add it', 'Cancel']);
     // The callback adds it before it says so: the page's word and the agent's list agree.
     answers[`GET ${CONNECTORS}`] = [200, agentConnectors(['help-desk'])];
     await signedIn('success');
     await waitFor(() => expect(onResolved).toHaveBeenCalled());
     await act(async () => {});
-    expect(onGranted).toHaveBeenCalledTimes(1);
+    expect(onGranted.mock.calls).toEqual([[grant, false]]);
     expect(posts()).toEqual([]);
+  });
+
+  it('once signed in, it stops saying a sign-in comes first, and shows it is picking up', async () => {
+    show(card({ needs: 'sign-in' }), { resume: () => new Promise(() => undefined) });
+    await knownAgent();
+    expect(screen.getByText(/^You’ll sign in to/)).toBeInTheDocument();
+    add();
+    await waitFor(() => expect(window.open).toHaveBeenCalled());
+    await signedIn('success');
+    expect(screen.queryByText(/^You’ll sign in to/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Add' })).toHaveAttribute('aria-busy', 'true');
   });
 
   it('a sign-in that fails says why and asks still', async () => {
@@ -318,23 +376,24 @@ describe('Add, when it takes a sign-in', () => {
   });
 
   it('a sign-in whose success message was lost still counts once the agent has the connector', async () => {
-    const { onGranted, onResolved } = show(card({ needs: 'sign-in' }));
+    const { grant, onGranted, onResolved } = show(card({ needs: 'sign-in' }));
     await knownAgent();
     add();
     await waitFor(() => expect(window.open).toHaveBeenCalled());
     answers[`GET ${CONNECTORS}`] = [200, agentConnectors(['help-desk'])];
     popup.closed = true;
     await waitFor(() => expect(onResolved).toHaveBeenCalled(), { timeout: 2_000 });
-    expect(onGranted).toHaveBeenCalledTimes(1);
+    // The list can't say who added it, so it isn't claimed as this sign-in's.
+    expect(onGranted.mock.calls).toEqual([[grant, true]]);
   });
 
   it('already on the agent (409) is a sign-in nobody needs', async () => {
     answers[`POST ${BEGIN}`] = [409, { error: 'already-attached' }];
-    const { onGranted, onResolved } = show(card({ needs: 'sign-in' }));
+    const { grant, onGranted, onResolved } = show(card({ needs: 'sign-in' }));
     await knownAgent();
     add();
     await waitFor(() => expect(onResolved).toHaveBeenCalled());
-    expect(onGranted).toHaveBeenCalledTimes(1);
+    expect(onGranted.mock.calls).toEqual([[grant, true]]);
     expect(window.open).not.toHaveBeenCalled();
   });
 
@@ -364,11 +423,76 @@ describe('Not now', () => {
     expect(onGranted).not.toHaveBeenCalled();
   });
 
+  it('a card that is already gone (404) is answered: no error, the row goes', async () => {
+    answers['POST /api/workspace/grants/decline'] = [404, { error: 'grant-not-pending' }];
+    const { grant, onResolved } = show();
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    await waitFor(() => expect(onResolved).toHaveBeenCalledWith(grant.key));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('stays, and says so, when we could not write it down', async () => {
     answers['POST /api/workspace/grants/decline'] = [503, { error: 'declines-unavailable' }];
     const { grant, onResolved } = show();
     fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
     expect(await screen.findByRole('alert')).toBe(grantLanding(grant.key));
     expect(onResolved).not.toHaveBeenCalled();
+  });
+});
+
+describe('in a page that has been open a while', () => {
+  /** The rows as Today draws them: off the real store. */
+  function Queue({ onGranted }: { onGranted: ResumeGrant }) {
+    return useWorkspaceGrants().grants.map((g) => (
+      <GrantRow
+        key={g.key}
+        grant={g}
+        agentName="Juniper"
+        onResolved={workspaceGrantActions.resolve}
+        onGranted={onGranted}
+      />
+    ));
+  }
+  function open(request: ConnectorRequest, resume: () => Promise<GrantResume> = async () => true) {
+    workspaceGrantActions.resetForTest();
+    workspaceGrantActions.raise(request, { agentId: AGENT, conversationId: 'cnv-1' });
+    const onGranted = vi.fn(resume);
+    return { onGranted, ...render(<Queue onGranted={onGranted} />) };
+  }
+  const waiting = () => getWorkspaceGrantSnapshot().grants.map((g) => g.key);
+
+  it('a connector the agent turns out to have is not asked about', async () => {
+    answers[`GET ${CONNECTORS}`] = [200, agentConnectors(['help-desk'])];
+    const { onGranted } = open(card({ needs: 'sign-in' }));
+    await waitFor(() => expect(waiting()).toEqual([]));
+    expect(screen.queryByText(TITLE)).toBeNull();
+    expect(onGranted).not.toHaveBeenCalled();
+  });
+
+  it('another list read does not take the row away before it has said how its own Add ended', async () => {
+    let resumed: (r: GrantResume) => void = () => undefined;
+    const { onGranted } = open(card(), () => new Promise((resolve) => (resumed = resolve)));
+    add();
+    await waitFor(() => expect(onGranted).toHaveBeenCalled());
+    act(() => workspaceGrantActions.connectorsAdded(AGENT, ['help-desk']));
+    expect(screen.getByText(TITLE)).toBeInTheDocument();
+    resumed(false);
+    expect(await screen.findByText(GRANT_NOT_RESUMED)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    await waitFor(() => expect(waiting()).toEqual([]));
+  });
+
+  it('leaving the page once it is added does not leave the question behind', async () => {
+    const { onGranted, unmount } = open(card(), () => new Promise(() => undefined));
+    add();
+    await waitFor(() => expect(onGranted).toHaveBeenCalled());
+    unmount();
+    expect(waiting()).toEqual([]);
+  });
+
+  it('leaving it unanswered leaves the question', () => {
+    const { unmount } = open(card());
+    unmount();
+    expect(waiting()).toEqual([`connector:${AGENT}:help-desk`]);
   });
 });

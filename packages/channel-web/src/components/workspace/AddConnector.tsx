@@ -71,7 +71,8 @@ import {
 import { logRequestFailure } from '@/lib/http';
 import { useOAuthPopup } from '@/lib/use-oauth-popup';
 import { useUser } from '@/lib/user-context';
-import { workspaceApi, type AgentConnectorKey } from '@/lib/workspace-api';
+import { addAgentConnector, readAgentConnectors } from '@/lib/agent-connectors';
+import type { AgentConnectorKey } from '@/lib/workspace-api';
 import { AddKeyDialog } from './AddKeyDialog';
 
 interface Props {
@@ -128,7 +129,7 @@ export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
       try {
         const [catalog, effective] = await Promise.all([
           listConnectors(base),
-          workspaceApi.connectors(agentId),
+          readAgentConnectors(agentId),
         ]);
         if (scope.current !== id) return;
         const list = availableConnectors(
@@ -184,7 +185,7 @@ export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
   const recheckAdded = useCallback(
     async (connectorId: string) => {
       try {
-        const effective = await workspaceApi.connectors(agentId);
+        const effective = await readAgentConnectors(agentId);
         if (!mounted.current) return;
         if (effective.connectors.some((c) => c.id === connectorId)) onAttached();
       } catch (e) {
@@ -208,7 +209,7 @@ export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
       setProblem(c.id, null);
       setAttaching((prev) => new Set(prev).add(c.id));
       try {
-        await workspaceApi.attachConnector(agentId, c.id);
+        await addAgentConnector(agentId, c.id);
         onAttached();
       } catch (e) {
         logRequestFailure(e, 'add-connector');
@@ -228,7 +229,7 @@ export function AddConnector({ agentId, name, onBack, onAttached }: Props) {
   const attachWithKeys = useCallback(
     async (c: Connector, keys: AgentConnectorKey[]) => {
       try {
-        await workspaceApi.attachConnector(agentId, c.id, keys);
+        await addAgentConnector(agentId, c.id, keys);
       } catch (e) {
         logRequestFailure(e, 'add-connector');
         throw new Error(addRefusalCopy(e, c.name, name, { isAdmin, withKeys: true, startOver: ADD_AGAIN }).text);

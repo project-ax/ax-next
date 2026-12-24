@@ -2151,6 +2151,74 @@ describe('channel-web agent-workspace BFF', () => {
   });
 
   /*
+    A connector card can be answered in one place and still be on screen in
+    another. Pressing Add there must not re-send a request that was already
+    finished, so the page asks whether the person has said anything since.
+  */
+  describe('connectorAsks: has the person said anything since the agent asked?', () => {
+    const said = (turnIndex: number, at: string, role: 'user' | 'assistant' = 'user') => ({
+      turnId: `t${turnIndex}`,
+      turnIndex,
+      role,
+      contentBlocks: [{ type: 'text', text: `turn ${turnIndex}` }],
+      createdAt: `2026-08-01T10:${at}.000Z`,
+    });
+    const asked = (connectorId: string, at: string, over: Record<string, unknown> = {}) => ({
+      kind: 'permission-card',
+      key: `connector:${connectorId}`,
+      payload: { kind: 'connector', connectorId, name: 'Help desk', needs: 'nothing', ...over },
+      createdAt: `2026-08-01T10:${at}.000Z`,
+    });
+    async function asksIn(turns: unknown[], events: unknown[]): Promise<unknown> {
+      registerAuth({ id: 'u1', isAdmin: false });
+      conversations = [conv({ conversationId: 'c1', agentId: 'a1' })];
+      turnsByConversation.set('c1', turns);
+      eventsByConversation.set('c1', events);
+      const { res, captured } = mkRes();
+      await makeWorkspaceHandlers({ bus, initCtx }).agentDetail(mkReq({ agentId: 'a1' }), res);
+      expect(captured.statusCode).toBe(200);
+      return (captured.body as { connectorAsks?: unknown }).connectorAsks;
+    }
+
+    it('nothing after the ask but the agent: not followed', async () => {
+      expect(
+        await asksIn([said(0, '00:00'), said(1, '00:09', 'assistant')], [asked('help-desk', '00:05')]),
+      ).toEqual([{ connectorId: 'help-desk', followed: false }]);
+    });
+
+    it('a message of theirs after it: followed, each ask on its own', async () => {
+      expect(
+        await asksIn(
+          [said(0, '00:00'), said(1, '00:09', 'assistant'), said(2, '05:00'), said(3, '05:09', 'assistant')],
+          [asked('help-desk', '00:05'), asked('calendar', '05:05')],
+        ),
+      ).toEqual([
+        { connectorId: 'help-desk', followed: true },
+        { connectorId: 'calendar', followed: false },
+      ]);
+    });
+
+    it('nothing is said about a card that is not a connector, or one it cannot date', async () => {
+      expect(
+        await asksIn(
+          [said(0, '00:00')],
+          [
+            { kind: 'permission-card', key: 'skill:linear', payload: { kind: 'skill', skillId: 'linear' }, createdAt: '2026-08-01T10:00:05.000Z' },
+            asked('../x', '00:05'),
+            { ...asked('help-desk', '00:05'), createdAt: 'yesterday' },
+          ],
+        ),
+      ).toEqual([]);
+    });
+
+    it('a turn it cannot date counts as one: when unsure, nothing is re-sent', async () => {
+      expect(
+        await asksIn([said(0, '00:00'), { ...said(1, '00:01'), createdAt: '' }], [asked('help-desk', '00:05')]),
+      ).toEqual([{ connectorId: 'help-desk', followed: true }]);
+    });
+  });
+
+  /*
     A `permission-card` rides the SAME array and must NOT become a row here.
     The in-thread approval card is built from the decisions queue
     (`approvalMessages`), and a second producer for one row is the two-sources
