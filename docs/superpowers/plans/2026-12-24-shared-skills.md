@@ -268,7 +268,8 @@ Vinay, 2026-12-24: skills and memories belong in the expandable line above a rep
   - live: `Using Friday client update…`; the agent's own words still win when it gives some.
   - a refused, failed or held skill call isn't counted as used and keeps its own marked row.
   - a reply in several stretches: a skill counts in the stretch that opened it; memories go in the reply's last line; memories with no steps line get a line of their own.
-  - `memory_use` never has a row; `memory_recall` keeps its row only when nothing was used. `PLUMBING_TOOL_NAMES` doesn't change (channel-slack has a twin).
+  - a finished reply with no steps has no line, and nor does one whose only steps were memory searches that led to nothing used; while it searches, the live line still says so.
+  - `memory_use` never has a row; `memory_recall` keeps its row only when nothing was used and the reply did something else too. `PLUMBING_TOOL_NAMES` doesn't change (channel-slack has a twin).
   - live and after a reload read the same. A skill's name is a text child only, fenced like other step words.
 - [ ] **Step 2–4:** Fail, implement, pass. Remove what only the old memory line used. Commit `feat(channel-web): the steps line counts the skills and memories a reply used`.
 

@@ -29,6 +29,7 @@ The screens are the approved prototype: Storybook, "Simpler AX / 9 Lifted with o
   "Used 2 skills and 2 memories, ran 3 commands". It starts closed. Open it for one row per count, and open a row for its
   list: each skill opens its page, each memory keeps its **Fix**. While the agent works, the line says what it's doing,
   such as "Using Friday client update…". This replaces today's separate "Used 2 memories" line.
+  A reply that used nothing has no line, and neither does one that only searched memory and used none of it.
 - **Share.** A skill you own has **Share**. An admin sees it on Today, steps included, and says yes or no.
 - **Skills page.** Yours first, then "From your team". Nothing to install, attach, switch on or browse.
 - **Long lists.** Past eight skills, the Skills page and "Use a skill" get a search field, over names, descriptions and
