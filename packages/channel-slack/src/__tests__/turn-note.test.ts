@@ -33,8 +33,10 @@ const lead = [
 const RESEND =
   "When you ask for a connector and the result says they've been asked to approve it, tell them to send their message again once they've allowed it: " +
   "allowing it doesn't pick this conversation back up on its own, whatever a tool's description or what you're told about adding connectors says.";
-const DM_LINE = `This is a private Slack DM with your owner. They can approve anything that needs approval. ${RESEND}`;
-const MEMBER_LINE = `This is a Slack channel, and the person writing is one of your people. They can approve anything that needs approval. ${RESEND}`;
+const SKILL_LINK =
+  "When you offer them a skill, a link to it comes right after your reply. That link is what to point them to, whatever a tool's description or what you're told about offering skills says.";
+const DM_LINE = `This is a private Slack DM with your owner. They can approve anything that needs approval. ${RESEND} ${SKILL_LINK}`;
+const MEMBER_LINE = `This is a Slack channel, and the person writing is one of your people. They can approve anything that needs approval. ${RESEND} ${SKILL_LINK} Only they see the link, but the whole channel reads your reply: never name the skill there or say what is in it, and if it was your own idea, don't mention it at all.`;
 const OUTSIDER_LINE =
   "This is a Slack channel, and the people writing in this thread are not among your people. They can't approve anything. " +
   'When a call you make is held for approval, it waits for your owner, the person who set you up in Slack, who answers it outside this conversation. ' +
@@ -107,6 +109,12 @@ describe('the note a Slack session reads (TASK-1131)', () => {
   it('no note names a team: a personal agent shared with other people is set up in Slack by one of its owners (TASK-1248)', () => {
     for (const mode of ['dm', 'attended', 'external'] as const) expect(slackTurnNote(mode), mode).not.toMatch(/\bteams?\b/i);
     expect(SLACK_NOTE_OUTSIDER).toContain('your owner, the person who set you up in Slack,');
+  });
+
+  it('only a channel member is told what the channel mustn’t read about a skill, and an outsider’s agent is told nothing of one', () => {
+    expect(SLACK_NOTE_MEMBER).toContain('never name the skill there');
+    expect(SLACK_NOTE_DM).not.toContain('channel');
+    expect(slackTurnNote('external')).not.toMatch(/skill/i);
   });
 
   it("only the outsider line says they can't approve, or mentions a card or a button", () => {

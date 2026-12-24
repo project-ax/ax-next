@@ -486,6 +486,24 @@ describe('createTurnRegistry', () => {
     ]);
   });
 
+  it.each([
+    ['the offer itself', 'mcp__ax-sandbox-tools__skill_propose', { path: '/files/.skill-draft/quotes', asked: true }, true],
+    ['the offer, by its plain name', 'skill_propose', {}, true],
+    ['writing it down', 'Write', { file_path: '/files/.skill-draft/quotes/SKILL.md', content: 'steps' }, true],
+    ['a script that writes it down', 'Bash', { command: 'mkdir -p "$HOME/.skill-draft/quotes"' }, true],
+    ['any other call', 'Write', { file_path: '/files/notes.md', content: 'steps' }, undefined],
+    ['a connector’s own tool of that name', 'mcp__x__skill_propose', {}, undefined],
+    ['a call that says nothing of its input', 'Write', undefined, undefined],
+  ])('a tool use says whether it is about a skill to offer, and never what is in it: %s', (_name, toolName, input, aboutSkillOffer) => {
+    const r = createTurnRegistry({ logger: QUIET });
+    const { sink, chunks } = recordingSink();
+    r.register(sink);
+    r.onStreamChunk({ reqId: REQ, kind: 'tool-use', toolCallId: 't1', toolName, input });
+    expect(chunks).toEqual([
+      { reqId: REQ, kind: 'tool-use', toolCallId: 't1', toolName, ...(aboutSkillOffer ? { aboutSkillOffer } : {}) },
+    ]);
+  });
+
   describe('a skill an agent offered', () => {
     const OFFER = '6f1d3c52-8a0e-4b57-9c1d-2f3a4b5c6d7e';
     const offered = (over: Record<string, unknown> = {}) => ({

@@ -103,7 +103,10 @@ import type { PermissionIn, SkillOfferIn, StreamChunkIn, TurnErrorIn, TurnRegist
  * A skill the agent offered the person who wrote (`skills:offered`) gets one
  * line after all of these, with a link to it in the web app (`linkToSkill`).
  * It is theirs alone: in a channel only they see the line, and in an
- * outsider's turn nobody is told.
+ * outsider's turn nobody is told. For the same reason a channel's status
+ * card doesn't say when a call writes a skill down or offers it: it reads
+ * "Working" (`hushed`), and the agent is told to keep the skill out of its
+ * reply there (turn-note.ts).
  *
  * The reply ends at the first of:
  *
@@ -653,6 +656,8 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
 
   /** Every call's tool name by id: a result finds its artifact tool here, and a step summary its plumbing call. */
   const toolNames = new Map<string, string>();
+  /** The calls about a skill to offer, in a room where other people read the status card. */
+  const hushed = new Set<string>();
   /**
    * The first call the turn held, when its writer can answer it here
    * (`asking`): whose line ends the reply waits until the turn has ended and
@@ -710,10 +715,15 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
         if (c.toolCallId !== undefined && c.toolName !== undefined) toolNames.set(c.toolCallId, c.toolName);
         if (isPlumbing(c.toolName)) return;
         said = true;
+        if (c.aboutSkillOffer === true && s.mode !== 'dm') {
+          if (c.toolCallId !== undefined) hushed.add(c.toolCallId);
+          stream.status(COPY.statusDefault);
+          return;
+        }
         stream.status(c.activityPhrase ?? COPY.statusDefault);
         return;
       case 'step-summary':
-        if (c.toolCallId !== undefined && isPlumbing(toolNames.get(c.toolCallId))) return;
+        if (c.toolCallId !== undefined && (isPlumbing(toolNames.get(c.toolCallId)) || hushed.has(c.toolCallId))) return;
         if (c.text !== undefined) {
           said = true;
           stream.status(c.text);

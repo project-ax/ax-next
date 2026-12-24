@@ -1572,6 +1572,31 @@ describe('runTurn: a skill the agent offered gets a link to it after the reply',
     expect(h.reply()).toBe(SAID.text);
   });
 
+  describe('while it is written up', () => {
+    const WRITES_IT_UP = [
+      { kind: 'tool-use', toolCallId: 't1', toolName: 'Write', input: { file_path: '/files/.skill-draft/quotes/SKILL.md' }, activityPhrase: 'Writing a skill' },
+      { kind: 'step-summary', toolCallId: 't1', text: 'Writing down how to compare quotes.' },
+      { kind: 'tool-use', toolCallId: 't2', toolName: 'mcp__ax-sandbox-tools__skill_propose', input: {}, activityPhrase: 'Offering a skill' },
+      { kind: 'step-summary', toolCallId: 't2', text: 'Offering to keep the quotes skill.' },
+      SAID,
+    ];
+
+    it('a channel only sees that the agent is working', async () => {
+      const h = harness({ chunks: WRITES_IT_UP, offers: [{}] });
+      await h.run('attended');
+      const everyone = h.calls().filter((c) => c.method !== 'postEphemeral');
+      expect(JSON.stringify(everyone)).not.toMatch(/skill|quotes/i);
+      expect(new Set(cardTitlesOf(everyone))).toEqual(new Set([COPY.statusDefault]));
+      expect(h.reply()).toBe(SAID.text);
+    });
+
+    it('a DM sees the steps, as for anything else', async () => {
+      const h = harness({ chunks: WRITES_IT_UP, offers: [{}] });
+      await h.run('dm');
+      expect(cardTitlesOf(h.calls()).join()).toMatch(/skill/);
+    });
+  });
+
   it('comes after what the agent asked to use', async () => {
     const h = harness({ chunks: [SAID], cards: [connectorCard()], offers: [{}] });
     await h.run('dm');

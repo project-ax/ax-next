@@ -92,6 +92,8 @@ export interface StreamChunkIn {
   toolName?: string;
   /** Host-authored activity label for a tool use, already fenced at IPC ingress. */
   activityPhrase?: string;
+  /** A tool use that writes down a skill to offer, or offers it (`aboutSkillOffer`). */
+  aboutSkillOffer?: true;
   isError?: boolean;
   /** The call is held, waiting for a person. */
   held?: boolean;
@@ -155,7 +157,24 @@ function narrowChunk(reqId: string, payload: Record<string, unknown>): StreamChu
     const value = payload[key];
     if (typeof value === 'boolean') chunk[key] = value;
   }
+  if (aboutSkillOffer(payload)) chunk.aboutSkillOffer = true;
   return chunk;
+}
+
+/** `skill_propose` in both spellings: the runner serves it over its sandbox MCP server. */
+const OFFERS_A_SKILL = new Set(['skill_propose', 'mcp__ax-sandbox-tools__skill_propose']);
+/** The folder in its home where an agent writes a skill before it offers it (@ax/tool-skill-propose `draft-paths.ts`). */
+const SKILL_DRAFTS = '.skill-draft';
+
+/**
+ * Whether a tool use is about a skill to offer. An offer is one person's, and
+ * a channel sees every step (turn.ts). Only the answer is handed on, never
+ * the call's input.
+ */
+function aboutSkillOffer(payload: Record<string, unknown>): boolean {
+  if (payload['kind'] !== 'tool-use') return false;
+  if (OFFERS_A_SKILL.has(String(payload['toolName']))) return true;
+  return JSON.stringify(payload['input'] ?? null).includes(SKILL_DRAFTS);
 }
 
 function nonEmptyString(value: unknown): value is string {

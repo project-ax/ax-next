@@ -95,15 +95,27 @@ export const SLACK_NOTE_CONNECTOR_RESEND =
   "When you ask for a connector and the result says they've been asked to approve it, tell them to send their message again once they've allowed it: " +
   "allowing it doesn't pick this conversation back up on its own, whatever a tool's description or what you're told about adding connectors says.";
 
+/**
+ * A skill the agent offers waits on a card in the web app, and Slack gets a
+ * link to it after the reply (turn.ts `linkToSkill`). The runner's own note
+ * says to tell them about the card, so this overrides it for a Slack session.
+ */
+export const SLACK_NOTE_SKILL_LINK =
+  "When you offer them a skill, a link to it comes right after your reply. That link is what to point them to, whatever a tool's description or what you're told about offering skills says.";
+
 /** `dm`: the owner, alone with their own personal agent. */
 export const SLACK_NOTE_DM =
   'This is a private Slack DM with your owner. They can approve anything that needs approval. ' +
-  SLACK_NOTE_CONNECTOR_RESEND;
+  `${SLACK_NOTE_CONNECTOR_RESEND} ${SLACK_NOTE_SKILL_LINK}`;
 
-/** `attended`: a channel member who can use the agent, and answer their own held calls. */
+/**
+ * `attended`: a channel member who can use the agent, and answer their own
+ * held calls. A skill offered to them is theirs alone, and the reply isn't.
+ */
 export const SLACK_NOTE_MEMBER =
   'This is a Slack channel, and the person writing is one of your people. They can approve anything that needs approval. ' +
-  SLACK_NOTE_CONNECTOR_RESEND;
+  `${SLACK_NOTE_CONNECTOR_RESEND} ${SLACK_NOTE_SKILL_LINK} ` +
+  "Only they see the link, but the whole channel reads your reply: never name the skill there or say what is in it, and if it was your own idea, don't mention it at all.";
 
 /**
  * `external`, and any mode this build doesn't know: nobody writing can
