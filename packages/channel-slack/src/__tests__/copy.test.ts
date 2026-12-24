@@ -297,8 +297,8 @@ describe("COPY: an approval prompt's lines (mrkdwn: a context line, a private re
     expect(new Set([COPY.heldAsked, COPY.heldForOwner, COPY.heldForSender(TODAY)]).size).toBe(3);
   });
 
-  it('a yes to an old question about a skill gets the words Today has for it', () => {
-    expect(COPY.decisionAskForSkillAgain).toBe('Ask your agent for this skill again. You’ll get to read it first.');
+  it('a yes to an old question about a skill says to ask again, as "me": the bot is the agent', () => {
+    expect(COPY.decisionAskForSkillAgain).toBe('Ask me for this skill again. You’ll get to read it first.');
   });
 
   it("the line for an answer past its deadline doesn't ask for another click: the prompt stays taken until that answer lands", () => {
