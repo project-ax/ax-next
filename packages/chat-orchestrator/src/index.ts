@@ -7,8 +7,6 @@ export type {
   ApplyCapabilityGrantOutput,
   AgentInterruptInput,
   AgentInterruptOutput,
-  ApplyAuthoredCapabilityGrantInput,
-  ApplyAuthoredCapabilityGrantOutput,
   ConnectorsSkippedPayload,
 } from './orchestrator.js';
 export { KNOWN_PROVIDERS, type KnownProvider } from './orchestrator.js';

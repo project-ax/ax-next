@@ -395,45 +395,6 @@ export interface AgentInterruptOutput {
   interrupted: boolean;
 }
 
-// Phase 4 PR-B — authored-grant I/O. Structurally mirrors channel-web's local
-// copy (no cross-plugin import, I2). `applied:false, reason:'not-authored'`
-// signals the channel-web route to fall back to the catalog grant path.
-//
-// `shown?` is what the card displayed. Since TASK-100 a skill declares no
-// capabilities, so this grant only flips the authored draft to active and
-// never reads `shown`. The field stays on the input so the channel-web routes
-// keep their wire shape.
-export interface ApplyAuthoredCapabilityGrantInput {
-  /**
-   * The conversation whose session this grant ends (idle) or marks to restart
-   * at its next turn (a turn in flight, TASK-1127), so the next turn
-   * re-spawns with the now-approved caps. OPTIONAL (TASK-83): the in-chat card
-   * always supplies it, but the My Skills "approve early" path has no
-   * conversation — it approves a pending cap-skill BEFORE first use. When absent,
-   * the grant still writes the approval rows + flips the skill active; it simply
-   * skips the warm-session retire / live-widen (there's nothing live to widen),
-   * and the user's next turn cold-spawns with the skill already approved.
-   */
-  conversationId?: string;
-  userId: string;
-  agentId: string;
-  skillId: string;
-  /** What the card displayed. Unread: see the note above. */
-  shown?: { hosts: string[]; slots: string[]; npm: string[]; pypi: string[] };
-}
-export type ApplyAuthoredCapabilityGrantOutput =
-  | {
-      applied: true;
-      /**
-       * True when the conversation's session was ended now or will restart at
-       * its next turn (marked now, also when ending it failed, or by a turn
-       * in flight, on the session it runs on; TASK-1127); false when there
-       * was no session and no turn in flight.
-       */
-      respawned: boolean;
-    }
-  | { applied: false; reason: 'not-authored' };
-
 // Shapes of the peer hooks we bus.call. Duplicated structurally on purpose —
 // I2 forbids cross-plugin imports. Drift would surface as a runtime shape
 // error at call time.
@@ -636,14 +597,6 @@ export interface BuiltinSkill {
   files?: { path: string; contents: string }[];
 }
 
-// agents:resolve-authored-skills — registered by @ax/agents: the skills this
-// agent drafted. Read only by the authored grant, to tell a draft from a catalog
-// skill. Duplicated structurally per I2, just the field that takes. Called
-// behind `bus.hasService`, not declared in the manifest.
-interface AgentsResolveAuthoredSkillsOutput {
-  skills: Array<{ id: string }>;
-}
-
 // host-grants:list — duplicated structurally per I2 (no @ax/host-grants
 // import). TASK-1212: an agent's allowed sites belong to the agent, so the read
 // is keyed by the agent alone. The answer has one entry per host, with the
@@ -741,20 +694,6 @@ interface HttpEgressEventLike {
     | 'tls-error'
     | 'request-body-too-large'
     | 'proxy-auth';
-}
-
-// TASK-74 — the `skills:proposed` notify, from when an agent's own draft became a
-// skill of that agent. Nothing fires it any more: an agent only offers a skill, and
-// one its person saved reaches a chat through `skills:for-turn`, asked again at
-// every message. It goes with the rest of the draft hooks. Storage-agnostic ids; the orchestrator marks the
-// PROPOSING session (read from ctx.sessionId, stamped by the IPC server from the
-// runner's bearer token) for re-spawn next turn. Re-declared here per I2 (no
-// @ax/skills import); the field shape mirrors @ax/skills' SkillsProposedEvent.
-interface SkillsProposedLike {
-  ownerUserId: string;
-  agentId: string;
-  skillId: string;
-  status: 'active' | 'pending' | 'quarantined';
 }
 
 // AgentConfig (sent through sandbox:open-session and persisted on the session
@@ -1982,12 +1921,7 @@ export function createOrchestrator(
     ctx: AgentContext,
     input: AgentInterruptInput,
   ): Promise<AgentInterruptOutput>;
-  applyAuthoredCapabilityGrant(
-    ctx: AgentContext,
-    input: ApplyAuthoredCapabilityGrantInput,
-  ): Promise<ApplyAuthoredCapabilityGrantOutput>;
   onHttpEgress(ctx: AgentContext, payload: HttpEgressEventLike): Promise<void>;
-  onSkillsProposed(ctx: AgentContext, event: SkillsProposedLike): Promise<void>;
   onSystemPromptAugmentChanged(ctx: AgentContext, payload: unknown): void;
   onAgentDeleted(ctx: AgentContext, payload: unknown): Promise<void>;
   onConnectorDeleted(ctx: AgentContext, payload: unknown): void;
@@ -2285,14 +2219,14 @@ export function createOrchestrator(
   ): Promise<void> {
     const sessionId = payload?.sessionId;
     if (typeof sessionId !== 'string' || sessionId.length === 0) return;
-    // If this session was marked to restart at its next turn (a skill proposed
-    // there, or a skill granted while a turn was in flight: TASK-1127), prune
-    // it now — the session is gone, so the entry would never be consumed and
-    // would leak indefinitely. BEFORE the waiter check below: a marked session
-    // usually goes idle, with no waiter left (the idle reaper; a grant ending
-    // it once its turn is over), and that early return would skip this. Both
-    // session stores refuse a second `session:create` for an id, so the mark
-    // of a live session is never pruned by an old session's teardown.
+    // If this session was marked to restart at its next turn (a skill granted
+    // while a turn was in flight: TASK-1127), prune it now — the session is
+    // gone, so the entry would never be consumed and would leak indefinitely.
+    // BEFORE the waiter check below: a marked session usually goes idle, with no
+    // waiter left (the idle reaper; a grant ending it once its turn is over),
+    // and that early return would skip this. Both session stores refuse a second
+    // `session:create` for an id, so the mark of a live session is never pruned
+    // by an old session's teardown.
     respawnSessions.delete(sessionId);
     // Dev services on demand — a terminated sandbox gives back its cap slot,
     // busy or idle (before the waiter check's early return, like the mark).
@@ -2368,47 +2302,6 @@ export function createOrchestrator(
         reqId,
       });
     }
-  }
-
-  // TASK-74 — skills:proposed subscriber. Nothing fires it any more (see
-  // SkillsProposedLike). The host fired this after a successful
-  // skills:propose write (the agent authored a skill THIS turn). A skill becomes
-  // visible only at the NEXT spawn (the runner freezes the projection at spawn,
-  // design §D6), so we MARK the proposing session dirty and let the next turn's
-  // routing retire it + fresh-spawn (safe between turns; a mid-turn terminate
-  // would hang the SSE — the Fault-A class bug). This REPLACES the old
-  // trigger on committed draft-skill files (TASK-74 moved skill authoring to
-  // the skills store).
-  //
-  // The proposing session is `ctx.sessionId` — the IPC server stamped the
-  // runner's bearer-resolved session onto ctx before the skill.propose handler
-  // ran, and skills:propose fires this notify on that same ctx. We mark on ANY
-  // status: an `active` free-path skill must re-spawn to load; a `pending` skill
-  // re-spawns after the approval grant, which ALSO restarts the session
-  // (belt-and-suspenders — the approval grant ends an idle session or marks a
-  // busy one, and marking here covers the case where the human approves on the
-  // SAME turn boundary). A `quarantined` skill won't project, but a harmless
-  // re-spawn is cheaper than special-casing.
-  async function onSkillsProposed(
-    ctx: AgentContext,
-    _event: SkillsProposedLike,
-  ): Promise<void> {
-    const sid = ctx.sessionId;
-    // TASK-411: the third arm used to be `sid !== 'ipc-server'`. It never
-    // matched anything — 'ipc-server' was one IPC listener's placeholder
-    // AGENT id, never a sessionId (@ax/ipc-server's pre-auth ctx carries the
-    // listener's real owning sessionId), and @ax/ipc-http's sibling literal
-    // 'ipc-http' was not covered either way. Dropped rather than "fixed":
-    // guarding a session id against an agent-id literal is the same
-    // one-transport census that let the real pooling bug through. An
-    // owner-less session is refused upstream, at the handlers that need an
-    // owner; a harmless re-spawn mark is not one of them.
-    if (sid !== undefined && sid.length > 0) {
-      respawnSessions.add(sid);
-    }
-    // TASK-100 — a proposed skill no longer fires a per-skill capability card
-    // (a skill declares no caps), so there is no proposing-conversation to
-    // remember; the re-spawn mark above is the whole effect.
   }
 
   const chatTimeoutMs = config.chatTimeoutMs ?? DEFAULT_CHAT_TIMEOUT_MS;
@@ -2792,16 +2685,15 @@ export function createOrchestrator(
     return () => clearInterval(interval);
   }
 
-  // Sessions whose skills changed must re-spawn next turn (the runner reads
-  // skills only at spawn, "frozen at spawn", design §D6). Two producers, both
-  // MARK-ONLY: the skills:proposed subscriber, for a session that proposed a
-  // skill this turn (see onSkillsProposed; TASK-74 replaced the old trigger on
-  // committed draft-skill files), and a skill grant that lands while a turn
-  // is in flight (retireOrMarkForSkillGrant, TASK-1127; a grant ends an idle
-  // session at once instead, and a turn it flagged marks the session it runs
-  // on itself: markIfSkillGrantFlagged). Consumed (terminate + fresh spawn) at
-  // the next turn's routing decision. In-memory + single-replica — same
-  // posture as the warm-session map.
+  // Sessions a skill grant marked: they must re-spawn next turn (the runner
+  // reads skills only at spawn, "frozen at spawn", design §D6). MARK-ONLY, for
+  // a grant that lands while a turn is in flight (retireOrMarkForSkillGrant,
+  // TASK-1127; a grant ends an idle session at once instead, and a turn it
+  // flagged marks the session it runs on itself: markIfSkillGrantFlagged).
+  // Consumed (terminate + fresh spawn) at the next turn's routing decision.
+  // In-memory + single-replica — same posture as the warm-session map. A skill
+  // a person saved needs no mark: every message compares the turn's skill list
+  // with the one its session opened with (changedTurnSkillsKey).
   const respawnSessions = new Set<string>();
 
   // TASK-1127 — a turn a skill grant flagged (skillGrantDuringReqIds) marks
@@ -2826,21 +2718,18 @@ export function createOrchestrator(
   // there. The user filter keeps the grant from marking anyone else's session,
   // even for a caller that skipped its ownership check (its own ACL'd read is
   // the one that failed). A session already marked is left alone, so it logs
-  // once. True when such a session is marked, now or already.
+  // once.
   function markWarmSessionsOf(
     ctx: AgentContext,
     conversationId: string,
     userId: string,
-  ): boolean {
-    let found = false;
+  ): void {
     for (const [sessionId, entry] of warmSessions) {
       if (entry.conversationId !== conversationId || entry.userId !== userId) continue;
-      found = true;
       if (respawnSessions.has(sessionId)) continue;
       respawnSessions.add(sessionId);
       ctx.logger.info('skill_grant_restart_deferred', { sessionId });
     }
-    return found;
   }
 
   // TASK-612 — the second reason a warm session is retired at its next turn:
@@ -4961,10 +4850,9 @@ export function createOrchestrator(
             }
             if (alreadyRetired || rotationFailed || connectorsChanged || skillListChanged || connectorSignedIn) {
               // B3: this session's skills changed since it spawned (the runner
-              // freezes the projection at spawn): a skill was proposed there,
-              // or (TASK-1127) granted while a turn was in flight. Retire it
-              // and fall through to a fresh spawn that re-derives the
-              // projection.
+              // freezes the projection at spawn): a skill was granted while a
+              // turn was in flight (TASK-1127). Retire it and fall through to
+              // a fresh spawn that re-derives the projection.
               //
               // This usually runs between turns, but not always. A turn routed
               // here while the session still runs another one retires it under
@@ -6629,7 +6517,7 @@ export function createOrchestrator(
       return outcome;
     }
 
-    // No upfront approval card fires here. A model-authored skill declares no
+    // No upfront approval card fires here. A skill declares no
     // capabilities (TASK-100), and an agent-proposed connector goes to the
     // workspace admins' queue, not to an in-chat card (slice 2c).
 
@@ -7066,12 +6954,7 @@ export function createOrchestrator(
     //    takes the fresh path → fresh sandbox + options.resume (it reads the
     //    now-attached skill). session:terminate clears active_session_id (not
     //    runner_session_id), so resume survives.
-    await retireOrMarkForSkillGrant(
-      ctx,
-      input.conversationId,
-      input.userId,
-      'apply_capability_grant_retire_failed',
-    );
+    await retireOrMarkForSkillGrant(ctx, input.conversationId, input.userId);
 
     return { attached };
   }
@@ -7161,8 +7044,8 @@ export function createOrchestrator(
     return { interrupted: true };
   }
 
-  // TASK-1127 — what a skill grant does to the conversation's session. Both
-  // grant hooks call this after the skill is attached (or activated).
+  // TASK-1127 — what a skill grant does to the conversation's session, once the
+  // skill is attached.
   //
   // Why: a session reads its skills only at spawn, so it must restart to pick
   // the skill up — but ending it under a running turn loses that turn. The
@@ -7171,8 +7054,8 @@ export function createOrchestrator(
   // saves into the thread), and a decision continuation's follower just waits.
   //
   // So the session is ended now only when it's idle. While a turn is in
-  // flight it is MARKED instead (`respawnSessions`, as skills:proposed does),
-  // and the routing retires it at its next turn. In flight means either:
+  // flight it is MARKED instead (`respawnSessions`), and the routing retires it
+  // at its next turn. In flight means either:
   //   - an agent:invoke for this conversation is still in runAgentInvoke
   //     (`invokeInFlightFor`): a routed turn that's running, one still being
   //     assembled or cold-spawning, or one routed but not yet bound;
@@ -7191,21 +7074,15 @@ export function createOrchestrator(
   // idle session.
   //
   // An idle session whose terminate fails is marked too (the failure is
-  // logged as `retireFailedLog`): it may have survived, still named by the
-  // row, and its next turn must not be served with the old skills. So are the
-  // conversation's warm sessions when the row can't be read at all
-  // (TASK-1150): that read is the one that tells idle from busy.
-  //
-  // 'retired': ended now. 'marked': restarts at its next turn (marked now, or
-  // by a flagged turn in flight, on the session it runs on), which covers a
-  // failed read that found a warm session of the conversation. 'none': no
-  // live session and no turn in flight.
+  // logged): it may have survived, still named by the row, and its next turn
+  // must not be served with the old skills. So are the conversation's warm
+  // sessions when the row can't be read at all (TASK-1150): that read is the
+  // one that tells idle from busy.
   async function retireOrMarkForSkillGrant(
     ctx: AgentContext,
     conversationId: string,
     userId: string,
-    retireFailedLog: 'apply_capability_grant_retire_failed' | 'authored_grant_retire_failed',
-  ): Promise<'retired' | 'marked' | 'none'> {
+  ): Promise<void> {
     // First, synchronously, before the lookup's first await: flag every turn
     // of this conversation in flight now (`skillGrantDuringReqIds`). The
     // lookup can't find a cold-spawning turn's session until it is up (warm)
@@ -7214,20 +7091,17 @@ export function createOrchestrator(
     // skills a cold spawn read may predate the attach. So a flagged turn marks
     // the session it runs on itself (markIfSkillGrantFlagged): a cold spawn
     // as soon as its session is up, any turn as it ends. Flagged before the
-    // await, a turn that ends while the lookup runs is still flagged. Both
-    // callers attach first, so a turn that starts after this reads the skill.
+    // await, a turn that ends while the lookup runs is still flagged. The
+    // caller attaches first, so a turn that starts after this reads the skill.
     // A turn flagged before its own skill read already has the skill, and its
     // mark still restarts the session at the next routed turn. A turn routed in
     // while it is still running retires it under that turn, so a spare mark
     // can cost a running turn.
     // The ownership check comes after this (the lookup), so for the flag this
-    // relies on the callers, which both read `conversations:get` as the user
+    // relies on the caller, which reads `conversations:get` as the user
     // first; a flag can only restart a session, never widen one.
-    let flagged = false;
     for (const [reqId, inFlight] of invokeConversationByReqId) {
-      if (inFlight !== conversationId) continue;
-      skillGrantDuringReqIds.add(reqId);
-      flagged = true;
+      if (inFlight === conversationId) skillGrantDuringReqIds.add(reqId);
     }
     const live = await activeAliveSession(ctx, conversationId, userId);
     // The read failed, so idle can't be told from busy: mark the
@@ -7235,24 +7109,23 @@ export function createOrchestrator(
     // flagged: a flagged turn not routed yet, or any turn routed in before a
     // flagged one ends, must find the mark, or it runs without the skill.
     if (live === 'lookup-failed') {
-      const marked = markWarmSessionsOf(ctx, conversationId, userId);
-      return marked || flagged ? 'marked' : 'none';
+      markWarmSessionsOf(ctx, conversationId, userId);
+      return;
     }
     // Nothing to end or mark now; each flagged turn marks the session it runs
     // on (markIfSkillGrantFlagged).
-    if (live === null) return flagged ? 'marked' : 'none';
+    if (live === null) return;
     // Asked AFTER the lookup's awaits, so a turn that started meanwhile counts.
     const bound = typeof live.activeReqId === 'string' && live.activeReqId.length > 0;
     if (invokeInFlightFor(conversationId) || bound) {
       respawnSessions.add(live.sessionId);
       ctx.logger.info('skill_grant_restart_deferred', { sessionId: live.sessionId });
-      return 'marked';
+      return;
     }
     try {
       await bus.call('session:terminate', ctx, { sessionId: live.sessionId });
-      return 'retired';
     } catch (err) {
-      ctx.logger.warn(retireFailedLog, {
+      ctx.logger.warn('apply_capability_grant_retire_failed', {
         conversationId,
         err: err instanceof Error ? err : new Error(String(err)),
       });
@@ -7261,15 +7134,14 @@ export function createOrchestrator(
       // retires it instead (and spawns fresh even if that terminate fails too).
       respawnSessions.add(live.sessionId);
       ctx.logger.info('skill_grant_restart_deferred', { sessionId: live.sessionId });
-      return 'marked';
     }
   }
 
   // Resolve the conversation's ACTIVE + ALIVE session id (or null), with the
-  // row's bound request (`activeReqId`) from the same read. Shared by the
-  // catalog + authored grant paths (end or mark). Null: the row names no live
-  // session (with keepAlive, none this host keeps warm), or conversations:get
-  // / session:is-alive isn't on the bus. A read that throws (the row's or
+  // row's bound request (`activeReqId`) from the same read, for the skill grant
+  // above (end or mark). Null: the row names no live session (with keepAlive,
+  // none this host keeps warm), or conversations:get / session:is-alive isn't on
+  // the bus. A read that throws (the row's or
   // is-alive's) is logged and answers 'lookup-failed' (TASK-1150): the grant
   // then marks the conversation's warm sessions, those opened for that user
   // (markWarmSessionsOf), so the next turn restarts with the skill. It used
@@ -7302,90 +7174,6 @@ export function createOrchestrator(
     }
   }
 
-  // Phase 4 PR-B — apply a user-approved authored-skill capability grant. The
-  // host re-derives authored-ness (D-B7: server-authoritative); a skillId not
-  // found in the agent's drafted skills signals not-authored → the channel-web
-  // route falls back to the catalog grant. When it IS a draft, approve its
-  // proposalDelta (hosts/slots/packages; mcp deferred — D-B2), write approval
-  // rows, then activate: credential delta → re-spawn; host/pkg-only → live widen.
-  async function applyAuthoredCapabilityGrant(
-    ctx: AgentContext,
-    input: ApplyAuthoredCapabilityGrantInput,
-  ): Promise<ApplyAuthoredCapabilityGrantOutput> {
-    // 1. Re-resolve the agent's authored drafts — the HOST is the authority on
-    //    which path runs (D-B7). A skillId that is not a draft is a catalog
-    //    skill; signal not-authored so the route falls back to the catalog grant.
-    //
-    //    FIX 2 (catalog isolation): wrap the bus.call in try/catch. If
-    //    agents:resolve-authored-skills throws (a skills-store read hiccup,
-    //    quarantine-get error, etc.) we return not-authored so the route falls
-    //    back to the independent catalog grant — catalog approvals must not be
-    //    broken by store or DB outages that are unrelated to the catalog path.
-    let drafts: AgentsResolveAuthoredSkillsOutput['skills'] = [];
-    if (bus.hasService('agents:resolve-authored-skills')) {
-      try {
-        const r = await bus.call<
-          { ownerUserId: string; agentId: string },
-          AgentsResolveAuthoredSkillsOutput
-        >('agents:resolve-authored-skills', ctx, {
-          ownerUserId: input.userId,
-          agentId: input.agentId,
-        });
-        drafts = r.skills;
-      } catch (err) {
-        // Resolve failure: treat as "not an authored skill" so the catalog grant
-        // path stays available. A store/DB hiccup here must not block
-        // catalog-skill approvals (they are independent).
-        ctx.logger.warn('authored_grant_resolve_failed', {
-          agentId: input.agentId,
-          skillId: input.skillId,
-          err: err instanceof Error ? err.message : String(err),
-        });
-        return { applied: false, reason: 'not-authored' };
-      }
-    }
-    const draft = drafts.find((s) => s.id === input.skillId);
-    if (draft === undefined) return { applied: false, reason: 'not-authored' };
-
-    // TASK-100 — a skill declares NO capabilities, so there is nothing per-skill
-    // to approve into the caps wall: "approving" an authored skill simply flips
-    // its pending draft to active. No spawn reads drafts, active or not: a turn's
-    // skills are the ones `skills:for-turn` lists.
-    //
-    // Flip the authored row pending→active (TASK-76, §D3). Status-guarded in the
-    // store (only a pending row flips; quarantined stays quarantined). Fail-loud:
-    // a flip error propagates rather than silently leaving the skill stuck
-    // pending. hasService-guarded — a preset without @ax/skills (CLI stub) no-ops.
-    if (bus.hasService('skills:authored-activate')) {
-      await bus.call('skills:authored-activate', ctx, {
-        ownerUserId: input.userId,
-        agentId: input.agentId,
-        skillId: input.skillId,
-      });
-    }
-
-    // The My Skills "approve early" path has no conversation, so the session
-    // step below is skipped when absent.
-    const convId = input.conversationId;
-
-    // A skill has no credential/host reach, so there is nothing to live-widen
-    // here. The conversation's session is ended now when it's idle, or marked to
-    // restart at its next turn when a turn is in flight there (TASK-1127,
-    // retireOrMarkForSkillGrant). Either way the next turn cold-spawns, which is
-    // what `respawned` reports.
-    let respawned = false;
-    if (convId !== undefined) {
-      respawned =
-        (await retireOrMarkForSkillGrant(
-          ctx,
-          convId,
-          input.userId,
-          'authored_grant_retire_failed',
-        )) !== 'none';
-    }
-    return { applied: true, respawned };
-  }
-
   return {
     runAgentInvoke,
     onChatEnd,
@@ -7393,9 +7181,7 @@ export function createOrchestrator(
     onSessionTerminate,
     applyCapabilityGrant,
     interruptTurn,
-    applyAuthoredCapabilityGrant,
     onHttpEgress,
-    onSkillsProposed,
     onSystemPromptAugmentChanged,
     onAgentDeleted,
     onConnectorDeleted,

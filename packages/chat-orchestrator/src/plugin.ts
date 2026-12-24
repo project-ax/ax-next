@@ -25,8 +25,6 @@ import {
   type ApplyCapabilityGrantOutput,
   type AgentInterruptInput,
   type AgentInterruptOutput,
-  type ApplyAuthoredCapabilityGrantInput,
-  type ApplyAuthoredCapabilityGrantOutput,
 } from './orchestrator.js';
 
 // ---------------------------------------------------------------------------
@@ -57,7 +55,6 @@ export function createChatOrchestratorPlugin(
         // (same convention as the conversations:* peers above), so they stay
         // OUT of `calls`.
         'agent:interrupt',
-        'agent:apply-authored-capability-grant',
         // Dev services on demand (spec §3.2) — the two host tools' executors.
         `tool:execute:${RESTART_WITH_SERVICES}`,
         `tool:execute:${STOP_SERVICES}`,
@@ -236,15 +233,6 @@ export function createChatOrchestratorPlugin(
       // the egress audit (the proxy already returned 403) and never affects the
       // allow/deny decision.
       //
-      // We listen to `skills:proposed` (TASK-74, out-of-git Part D), which nothing
-      // fires any more and which goes with the draft hooks, so a turn in
-      // which the agent proposed a skill MARKS that session dirty; the next
-      // turn's routing declines warm-reuse and re-spawns so the skill projection
-      // re-derives (a skill is visible only at spawn, design §D6). Mark-only here
-      // — the terminate happens at the next turn's routing, safely between turns.
-      // In-memory + single-replica. REPLACES the old workspace:applied
-      // draft-skills trigger (skill authoring left git long ago).
-      //
       // TASK-97 (connectors-first-class) adds the connector read to the
       // conditionally-called category — `connectors:list-effective` (TASK-739),
       // the agent's effective set. The orchestrator folds each connector's
@@ -258,7 +246,6 @@ export function createChatOrchestratorPlugin(
         'chat:turn-end',
         'session:terminate',
         'event.http-egress',
-        'skills:proposed',
         SYSTEM_PROMPT_AUGMENT_CHANGED_HOOK,
         'agents:deleted',
         // TASK-833 — fired by @ax/connectors after a delete purged the key.
@@ -346,19 +333,6 @@ export function createChatOrchestratorPlugin(
         async (ctx, input) => orch.interruptTurn(ctx, input),
       );
 
-      // Phase 4 PR-B — authored-skill approval grant. The host re-derives
-      // authored-ness (D-B7); a non-draft skillId returns not-authored so the
-      // channel-web route falls back to the catalog grant. Host-side only;
-      // NOT an IPC action. `agents:resolve-authored-skills` / `skills:approved-
-      // caps-set` / `skills:authored-activate` (TASK-76, the pending→active
-      // flip on approval) peers are bus.hasService-gated (same convention as
-      // above).
-      bus.registerService<ApplyAuthoredCapabilityGrantInput, ApplyAuthoredCapabilityGrantOutput>(
-        'agent:apply-authored-capability-grant',
-        PLUGIN_NAME,
-        async (ctx, input) => orch.applyAuthoredCapabilityGrant(ctx, input),
-      );
-
       bus.subscribe<{ outcome: AgentOutcome }>(
         'chat:end',
         PLUGIN_NAME,
@@ -397,20 +371,6 @@ export function createChatOrchestratorPlugin(
         async (ctx, payload) => {
           await orch.onHttpEgress(ctx, payload as never);
           return undefined; // observation-only; never vetoes the egress audit.
-        },
-      );
-
-      bus.subscribe<{
-        ownerUserId: string;
-        agentId: string;
-        skillId: string;
-        status: 'active' | 'pending' | 'quarantined';
-      }>(
-        'skills:proposed',
-        PLUGIN_NAME,
-        async (ctx, event) => {
-          await orch.onSkillsProposed(ctx, event);
-          return undefined; // mark-only; never vetoes/transforms.
         },
       );
 

@@ -1965,12 +1965,12 @@ describe('chat-orchestrator', () => {
   });
 
   // TASK-1091 — skill_propose and connector_propose act for the agent's people
-  // (a clean authored skill goes live with no human; a connector request lands
-  // in the admins' queue in the owner's name). An external turn, where the
-  // person present has no access to the agent, is offered neither: left out of
-  // a listed scope, hidden from a wildcard one. The host refuses both anyway;
-  // this is the catalog side. `=== 'external'` only: a routine keeps both,
-  // because the skill-reflection routine's whole job is proposing skills.
+  // (a skill offer waits for the owner; a connector request lands in the admins'
+  // queue in the owner's name). An external turn, where the person present has
+  // no access to the agent, is offered neither: left out of a listed scope,
+  // hidden from a wildcard one. The host refuses both anyway; this is the
+  // catalog side. `=== 'external'` only: a routine keeps both, because the
+  // skill-reflection routine's whole job is proposing skills.
   it('TASK-1091: an external turn of a non-wildcard agent is not offered either proposal tool, and needs nothing hidden', async () => {
     const scope = await invokeAndReadToolScope(
       { allowedTools: ['file.read'], mcpConfigIds: [] },
@@ -6569,23 +6569,17 @@ describe('sessionNeedsCredentialRotation', () => {
 });
 
 // ---------------------------------------------------------------------------
-// TASK-74 — session-dirty → next-turn re-spawn on skills:proposed.
+// A warm session that is out of date re-spawns at the next turn.
 //
-// Under keepalive a warm session reuses a frozen skill projection. When a turn
-// proposes a skill (skill_propose → skills:propose → skills:proposed), the
-// `skills:proposed` subscriber marks the PROPOSING session dirty (mark-ONLY —
-// terminating there would wedge the in-flight turn / hang the SSE, the Fault-A
-// class bug). The dirty session is retired at the NEXT turn's routing decision
-// (safely between turns), forcing a fresh spawn that re-derives the projection
-// so the freshly-active skill is visible (design §D6). A turn that proposed
-// NOTHING must NOT trigger a re-spawn — else keepalive is defeated every turn.
-//
-// We drive turns through the bus harness and fire `skills:proposed` through the
-// bus on the proposing session's ctx, exercising the real plugin.ts wiring →
-// orchestrator.onSkillsProposed → the shared dirty-set the routing reads. (This
-// replaced the old workspace:applied .ax/draft-skills trigger.)
+// Under keepalive a warm session reuses what it froze at spawn. When something
+// it froze changes, it is retired at the NEXT turn's routing decision (safely
+// between turns: terminating under a running turn would hang the SSE, the
+// Fault-A class bug) and a fresh spawn reads everything again. A turn that
+// changed NOTHING must not trigger a re-spawn, or keepalive is defeated every
+// turn. A changed skill list is turn-skills.test.ts's, and a skill grant's mark
+// is skill-grant-running-turn.test.ts's.
 // ---------------------------------------------------------------------------
-describe('chat-orchestrator session-dirty re-spawn (skills:proposed)', () => {
+describe('chat-orchestrator: an out-of-date warm session re-spawns at the next turn', () => {
   function ctxWith(o: {
     sessionId: string;
     conversationId?: string;
@@ -6734,45 +6728,6 @@ describe('chat-orchestrator session-dirty re-spawn (skills:proposed)', () => {
     });
     return { h, counters };
   }
-
-  // Fire skills:proposed on the proposing session's ctx (the host stamps the
-  // runner's session onto ctx; the orchestrator marks ctx.sessionId dirty).
-  async function fireProposed(bus: HookBus, sessionId: string) {
-    await bus.fire(
-      'skills:proposed',
-      ctxWith({ sessionId, reqId: 'sp-1' }),
-      { ownerUserId: 'test-user', agentId: 'test-agent', skillId: 'linear', status: 'active' },
-    );
-  }
-
-  it('re-spawns after a turn that proposed a skill', async () => {
-    const { h, counters } = await makeKeepaliveHarness();
-
-    // Turn 1 — fresh spawn, binds 's-1' as the conversation's active session.
-    fireTurnEnd(h.bus, 's-1', 'req-1');
-    await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      ctxWith({ sessionId: 's-1', conversationId: 'conv-1', reqId: 'req-1' }),
-      { message: { role: 'user', content: 'author a skill' } },
-    );
-    expect(counters.opens).toBe(1);
-
-    // 's-1' proposed a skill this turn → skills:proposed fires (BEFORE the next
-    // turn) on its ctx → marks 's-1' dirty.
-    await fireProposed(h.bus, 's-1');
-
-    // Turn 2 — same conversation. 's-1' is still alive, BUT it's dirty → routing
-    // must decline warm-reuse, terminate 's-1', and re-spawn (a 2nd open).
-    fireTurnEnd(h.bus, 's-1', 'req-2');
-    await h.bus.call<unknown, AgentOutcome>(
-      'agent:invoke',
-      ctxWith({ sessionId: 's-1', conversationId: 'conv-1', reqId: 'req-2' }),
-      { message: { role: 'user', content: 'use it' } },
-    );
-
-    expect(counters.opens).toBe(2); // re-spawned, did NOT reuse 's-1'
-    expect(counters.terminates).toContain('s-1'); // stale session retired
-  });
 
   // TASK-806 — a warm session that spawned with a connector SKIPPED (never
   // signed in) must pick the connector up once the person signs in: the skip
@@ -7237,7 +7192,7 @@ describe('chat-orchestrator session-dirty re-spawn (skills:proposed)', () => {
     });
   });
 
-  it('reuses the warm session when the turn proposed nothing', async () => {
+  it('reuses the warm session when nothing changed', async () => {
     const { h, counters } = await makeKeepaliveHarness();
 
     // Turn 1 — fresh spawn, binds 's-1'.
@@ -7249,7 +7204,7 @@ describe('chat-orchestrator session-dirty re-spawn (skills:proposed)', () => {
     );
     expect(counters.opens).toBe(1);
 
-    // No skills:proposed fires — 's-1' stays clean (keepalive must hold).
+    // Nothing marks 's-1' (keepalive must hold).
 
     // Turn 2 — 's-1' alive + clean → routed warm, NO second open.
     fireTurnEnd(h.bus, 's-1', 'req-2');
@@ -7349,16 +7304,12 @@ describe('chat-orchestrator session-dirty re-spawn (skills:proposed)', () => {
     await h.bus.call<unknown, AgentOutcome>(
       'agent:invoke',
       ctxWith({ sessionId: 's-1', conversationId: 'conv-1', reqId: 'req-1' }),
-      { message: { role: 'user', content: 'author a skill' } },
+      { message: { role: 'user', content: 'hi' } },
     );
     expect(counters.opens).toBe(1);
 
-    // Mark 's-1' dirty via a skills:proposed notify (the agent proposed a skill).
-    await h.bus.fire(
-      'skills:proposed',
-      ctxWith({ sessionId: 's-1', reqId: 'sp-1' }),
-      { ownerUserId: 'test-user', agentId: 'test-agent', skillId: 'linear', status: 'active' },
-    );
+    // Something the agent's prompt carries changed, so 's-1' is out of date.
+    await fireAugmentChanged(h.bus, { agentId: 'test-agent' });
 
     // Turn 2 — dirty-session retire throws. The orchestrator must NOT propagate
     // the error; it must log and fall through to a fresh spawn.

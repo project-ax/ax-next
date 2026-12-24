@@ -178,7 +178,6 @@ async function setup(opts: SetupOptions = {}) {
     services['skills:resolve'] = async () => ({ skills: [old('attached')] });
     services['skills:list-user-attachments'] = async () => ({ attachments: [{ skillId: 'mine', credentialBindings: {} }] });
     services['skills:list-defaults'] = async () => ({ skills: [old('default')] });
-    services['agents:resolve-authored-skills'] = async () => ({ skills: [{ ...old('drafted'), status: 'active' }] });
   }
 
   const h = await createTestHarness({

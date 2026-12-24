@@ -1476,7 +1476,21 @@ describe('@ax/preset-k8s wiring', () => {
     const registers = plugins.flatMap((p) => p.manifest.registers);
     expect(registers).toContain('skills:approved-caps-list');
     expect(registers).toContain('skills:approved-caps-revoke');
-    expect(registers).toContain('agent:apply-authored-capability-grant');
+  });
+
+  // An agent's own drafts are gone: it offers a skill, and only the person's yes
+  // saves one. Nothing here may answer, call or listen for what drafts used.
+  it.each([
+    'agent:apply-authored-capability-grant',
+    'skills:proposed',
+  ])('%s is gone', (hook) => {
+    for (const { manifest } of createK8sPlugins(stubConfig)) {
+      const named = [
+        ...manifest.registers, ...manifest.calls, ...manifest.subscribes,
+        ...(manifest.optionalCalls ?? []).map((c) => c.hook),
+      ];
+      expect(named, manifest.name).not.toContain(hook);
+    }
   });
 
   it('includes @ax/skill-broker and its calls are satisfied (TASK-34)', () => {
