@@ -1,0 +1,27 @@
+/**
+ * Words somebody else wrote, exactly as they are: no markup is drawn and a link is only its letters. What would push the
+ * rest out of sight is folded away under words that say what it is (`foldText`), so nothing in it goes unsaid.
+ */
+import { Disclosure, Stack, Text } from '@project-ax/ui';
+import { foldText } from '@/lib/fold-text';
+
+export function PlainText({ text, role = 'body' }: { text: string; role?: 'body' | 'code' }) {
+  return (
+    <Stack gap="xs">
+      {foldText(text).map((part, i) => {
+        const words = (
+          <Text role={role} wrap="lines">
+            <bdi>{part.text}</bdi>
+          </Text>
+        );
+        return part.fold === null ? (
+          <Stack key={i}>{words}</Stack>
+        ) : (
+          <Disclosure key={i} summary={part.fold}>
+            {words}
+          </Disclosure>
+        );
+      })}
+    </Stack>
+  );
+}

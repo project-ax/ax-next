@@ -50,6 +50,7 @@ const LOCALE_KEEPERS: Record<string, string> = {
   'components/workspace/WorkspaceShell.tsx': 'today(): the "Monday, 3 March" day heading, not a moment on a row',
   'components/admin/StorageTab.tsx': 'a count of owners (a number with thousands separators)',
   'lib/storage-copy.ts': 'counts in storage sentences',
+  'lib/fold-text.ts': 'counts of empty lines and characters',
   'lib/usage-copy.ts': 'dollar and token amounts',
   'lib/task-row-line.ts': 'Intl.DateTimeFormat in UTC: a calendar-day label for a schedule, not a moment',
   'lib/task-meta.ts': 'Intl.DateTimeFormat in UTC: a calendar-day label, not a moment',

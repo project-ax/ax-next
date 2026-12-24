@@ -135,6 +135,43 @@ describe('a skill’s page', () => {
   });
 });
 
+describe('its files', () => {
+  const FILES = [{ path: 'checklist.md', contents: '# Not a heading' }, { path: 'tone.md', contents: 'Kind' }];
+
+  it('are listed by name, and open as plain text', async () => {
+    const server = skillsServer([{ ...NOTES(), files: FILES }]);
+    open();
+    await title('Meeting notes');
+    expect(screen.getByRole('heading', { level: 2, name: 'Files' })).toBeInTheDocument();
+    expect(server.requests).toEqual(['GET /api/skills/notes']);
+    fireEvent.click(screen.getByRole('button', { name: 'checklist.md' }));
+    expect(await screen.findByText('# Not a heading')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'tone.md' }));
+    expect(screen.getByText('Kind')).toBeInTheDocument();
+    expect(server.requests).toEqual(['GET /api/skills/notes', 'GET /api/skills/notes/files']);
+  });
+
+  it('can be read by whoever can see the skill, and aren’t mentioned when there are none', async () => {
+    skillsServer([{ ...shared('triage', 'Noor', { title: 'Ticket triage' }), files: FILES }, NOTES()]);
+    open('triage');
+    await title('Ticket triage');
+    fireEvent.click(screen.getByRole('button', { name: 'tone.md' }));
+    expect(await screen.findByText('Kind')).toBeInTheDocument();
+    open('notes');
+    await title('Meeting notes');
+    expect(screen.getAllByRole('heading', { name: 'Files' })).toHaveLength(1);
+  });
+
+  it('say so when the skill was deleted meanwhile', async () => {
+    const server = skillsServer([{ ...NOTES(), files: FILES }]);
+    open();
+    await title('Meeting notes');
+    server.skills = [];
+    fireEvent.click(screen.getByRole('button', { name: 'tone.md' }));
+    expect(await screen.findByText('We couldn’t find this skill. It may have been deleted.')).toBeInTheDocument();
+  });
+});
+
 describe('editing', () => {
   it('saves what was typed, then shows it', async () => {
     const server = skillsServer([NOTES()]);

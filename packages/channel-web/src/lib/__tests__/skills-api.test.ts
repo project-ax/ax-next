@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../http';
-import { deleteSkill, readSkill, readSkills, saveSkill, SkillRefused } from '../skills-api';
+import {
+  declineOffer, deleteSkill, readOfferFiles, readSkill, readSkillFiles, readSkills, saveOffer, saveSkill, SkillRefused,
+} from '../skills-api';
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -37,7 +39,7 @@ describe('the skills requests', () => {
   it.each(['..', '.', '', 'a/b', '%2e%2e', 'offers?x=1', 'UPPER', 'a'.repeat(65)])(
     'asks for nothing when the id is %j: there is no such skill',
     async (id) => {
-      for (const call of [() => readSkill(id), () => saveSkill(id, SAVE), () => deleteSkill(id)]) {
+      for (const call of [() => readSkill(id), () => readSkillFiles(id), () => saveSkill(id, SAVE), () => deleteSkill(id)]) {
         const e = await failure(call());
         expect(e).toBeInstanceOf(HttpError);
         expect(e).toMatchObject({ status: 404 });
@@ -77,5 +79,49 @@ describe('the skills requests', () => {
   it('keeps a skill’s text out of the error when an answer can’t be read', async () => {
     fetchMock.mockImplementation(async () => new Response('{"title":"Secret plan", oops', { status: 200 }));
     expect(String(await failure(readSkill('meeting-notes')))).not.toContain('Secret');
+  });
+});
+
+describe('the requests about an offer', () => {
+  const ID = '2f1c5a52-6d0f-4c55-9d1b-0a3a5f6f7f10';
+  const EDIT = { title: 'Meeting notes', description: 'Turns a call into notes', steps: 'a\r\n' };
+
+  it('reads its files, and a skill’s', async () => {
+    fetchMock.mockImplementation(async (path) => Response.json({ files: [{ path: 'a.md', contents: String(path) }] }));
+    expect(await readOfferFiles(ID)).toEqual([{ path: 'a.md', contents: `/api/skill-offers/${ID}/files` }]);
+    expect(await readSkillFiles('meeting-notes')).toEqual([{ path: 'a.md', contents: '/api/skills/meeting-notes/files' }]);
+  });
+
+  it('sends a yes, a yes with changes and a no, with the header writes need', async () => {
+    fetchMock.mockImplementation(async () => Response.json({ status: 'saved', skillId: 'meeting-notes' }));
+    expect(await saveOffer(ID)).toBe('meeting-notes');
+    await saveOffer(ID, { edit: EDIT, anyway: true });
+    await declineOffer(ID);
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual(Array(3).fill(`/api/skill-offers/${ID}`));
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init).toMatchObject({ method: 'POST', headers: { 'content-type': 'application/json', 'x-requested-with': 'ax-admin' } });
+    }
+    expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init!.body)))).toEqual([
+      { answer: 'save' },
+      { answer: 'save', edit: EDIT, anyway: true },
+      { answer: 'no' },
+    ]);
+  });
+
+  it.each(['..', '', 'x', `${ID}/files`, `${ID}?a=1`, ID.toUpperCase(), 'meeting-notes'])(
+    'asks for nothing when the id is %j: there is no such offer',
+    async (id) => {
+      for (const call of [() => readOfferFiles(id), () => saveOffer(id), () => declineOffer(id)]) {
+        expect(await failure(call())).toMatchObject({ status: 404 });
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('says when it was answered somewhere else, and when an edit is too long', async () => {
+    fetchMock.mockImplementationOnce(async () => Response.json({ error: 'This was answered somewhere else.', code: 'already-answered' }, { status: 409 }));
+    expect(await failure(declineOffer(ID))).toMatchObject({ code: 'already-answered', message: 'This was answered somewhere else.' });
+    fetchMock.mockImplementationOnce(async () => Response.json({ error: 'body-too-large' }, { status: 413 }));
+    expect(await failure(saveOffer(ID, { edit: EDIT }))).toMatchObject({ code: 'invalid-steps' });
   });
 });

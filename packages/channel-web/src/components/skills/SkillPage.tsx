@@ -1,21 +1,22 @@
 /**
  * `/workspace/skills/:id`: one skill, with how it's done. Your own can be edited and deleted from its menu.
  *
- * The steps are somebody's markdown: `Markdown` draws them without running anything in them.
+ * The steps are somebody's markdown: `Markdown` draws them without running anything in them. Its files open as plain text.
  */
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
-import type { SkillPageData } from '@ax/skills';
+import type { SkillPageData, SkillSaveInput } from '@ax/skills';
 import {
-  AsyncState, Card, ConfirmAction, DetailPage, IconButton, Markdown, Menu, MenuItem, Stack, Text, toast, type DialogFailure,
+  AsyncState, Card, ConfirmAction, DetailPage, IconButton, Markdown, Menu, MenuItem, Section, Stack, Text, toast, type DialogFailure,
 } from '@project-ax/ui';
 import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { HttpError, HTTP_SESSION_ENDED, isSessionEnded, logRequestFailure } from '@/lib/http';
 import { readNoticeTone, type ReadOutcome } from '@/lib/read-register';
 import { linkOf, routeLinkProps } from '@/lib/route-link';
-import { deleteSkill, useSkill } from '@/lib/skills-api';
+import { deleteSkill, readSkillFiles, saveSkill, SkillRefused, useSkill } from '@/lib/skills-api';
 import type { WorkspaceRoute } from '@/lib/workspace-route';
-import { SkillEditDialog } from './SkillEditDialog';
+import { COPY_IT, SkillEditDialog } from './SkillEditDialog';
+import { SkillFiles } from './SkillFiles';
 
 const LOAD_COPY: Record<ReadOutcome, string> = {
   expired: HTTP_SESSION_ENDED,
@@ -42,6 +43,16 @@ export function SkillPage({ id, onNavigate }: Props) {
       open.current = false;
     };
   }, []);
+
+  async function save({ id, revision }: SkillPageData, changes: Omit<SkillSaveInput, 'revision'>) {
+    try {
+      await saveSkill(id, { ...changes, revision });
+    } catch (e) {
+      // It is no longer the one this page read.
+      if (e instanceof HttpError && [403, 404, 409].includes(e.status)) void reload();
+      throw e;
+    }
+  }
 
   async function remove() {
     try {
@@ -91,11 +102,29 @@ export function SkillPage({ id, onNavigate }: Props) {
             <Card>
               <Markdown text={skill.steps} />
             </Card>
+            {skill.files.length > 0 && (
+              // Read again for a new version of the skill.
+              <Section key={skill.revision} title="Files">
+                <SkillFiles files={skill.files.map((path) => ({ path }))} read={() => readSkillFiles(id)} onGone={() => void reload()} />
+              </Section>
+            )}
             {skill.worksWith.length > 0 && <WorksWith connectors={skill.worksWith} />}
           </Stack>
         )}
       </DetailPage>
-      {editing !== null && <SkillEditDialog skill={editing} onStale={reload} onClose={() => setEditing(null)} />}
+      {editing !== null && (
+        <SkillEditDialog
+          text={editing}
+          submitLabel="Save"
+          save={(draft, more) => save(editing, { ...draft, ...more })}
+          onSaved={() => {
+            toast.show({ title: 'Skill saved' });
+            return reload();
+          }}
+          failure={saveFailure}
+          onClose={() => setEditing(null)}
+        />
+      )}
       {skill !== null && (
         <ConfirmAction
           open={deleting}
@@ -109,6 +138,13 @@ export function SkillPage({ id, onNavigate }: Props) {
       )}
     </>
   );
+}
+
+function saveFailure(e: unknown): string | null {
+  if (e instanceof SkillRefused || !(e instanceof HttpError)) return null;
+  if (e.status === 404) return `This skill was deleted. ${COPY_IT}`;
+  if (e.status === 403) return `You can’t change this skill any more. ${COPY_IT}`;
+  return null;
 }
 
 function deleteFailure(e: unknown): DialogFailure {
