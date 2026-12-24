@@ -305,6 +305,9 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
     expect((await chat.turn('three', [BETA])).untouched).toBe(true);
   }, 60_000);
 
+  /** So many MiB of the CLI's notes to itself. */
+  const notes = (count: number): string[] =>
+    Array.from({ length: count }, () => JSON.stringify({ type: 'queue-operation', operation: 'dequeue', content: 'x'.repeat(1024 * 1024) }));
   /** A transcript that we don't take a list out of, by the doubt it raises. */
   const DOUBTS: Array<[string, string, (rows: string[], list: number) => string[]]> = [
     ['unreadable-line', 'a line cut off', (rows, list) => rows.toSpliced(list + 1, 0, '{"type":"assis')],
@@ -322,7 +325,8 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
     ['other-reference', 'a note about the list', (rows, list) => [...rows, JSON.stringify({ type: 'summary', summary: 'x', leafUuid: (JSON.parse(rows[list]!) as { uuid: string }).uuid })]],
     ['cannot-relink', 'parents written some other way', (rows) => rows.map((row) => row.replace('"parentUuid":', '"parentUuid": '))],
     // Over 5 MiB, where the CLI reads a transcript in another way.
-    ['too-long', 'more than the host can put back', (rows) => [...Array.from({ length: 20_000 }, () => JSON.stringify({ type: 'queue-operation', operation: 'dequeue', content: 'x'.repeat(280) })), ...rows]],
+    ['unknown-list', 'a list with a heading, in a big transcript', (rows, list) => [...notes(6), ...rows.with(list, rows[list]!.replace('"content":"', '"content":"Skills:\\n'))]],
+    ['too-long', 'more than the host takes at once', (rows) => [...notes(51), ...rows]],
   ];
   /** A first turn whose model was told of a private skill, with `damage` done to its transcript. */
   async function doubtfulChat(damage: (rows: string[], list: number) => string[] = (rows) => rows) {

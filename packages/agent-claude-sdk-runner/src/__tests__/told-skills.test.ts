@@ -250,6 +250,7 @@ describe('withoutOldLists', () => {
     const u1 = user('u1', null);
     const l1 = list('l1', 'u1', [ALPHA]);
     const a1 = reply('a1', 'l1');
+    const big = { ...note, content: 'x'.repeat(50 * 1024 * 1024) };
     const saying = (attachment: Entry) => ({ ...l1, attachment: { type: 'skill_listing', ...attachment } });
     it.each<[string, string, Buffer]>([
       ['unreadable-line', 'a line that is cut off', Buffer.concat([file(u1, l1), Buffer.from('{"type":"assis\n'), file(a1)])],
@@ -269,14 +270,15 @@ describe('withoutOldLists', () => {
       ['cannot-relink', 'a parent written some other way', Buffer.concat([file(u1, l1), Buffer.from('{"parentUuid": "l1","type":"assistant","uuid":"a1"}\n')])],
       ['cannot-relink', 'the same words further up in the line', Buffer.concat([file(u1, l1), Buffer.from('{"type":"assistant","message":{"parentUuid":"l1"},"parentUuid":"l1","uuid":"a1"}\n')])],
       ['cannot-relink', 'lists in a circle', file(u1, l1, a1, list('l2', 'l3', [ALPHA], { isSidechain: true }), list('l3', 'l2', [ALPHA], { isSidechain: true }), reply('s1', 'l3', { isSidechain: true }))],
-      ['too-long', 'more lines than the host can put back', file(u1, l1, a1, ...Array.from({ length: 20_000 }, () => note))],
+      ['too-long', 'more than the host takes at once', file(u1, l1, a1, big)],
     ])('%s: %s', (code, _what, before) => {
       expect(withoutOldLists(before, [BETA])).toBe(code);
     });
 
-    it('but a long transcript with an up-to-date list is no doubt', () => {
-      const before = file(u1, l1, a1, ...Array.from({ length: 20_000 }, () => note));
-      expect(withoutOldLists(before, [ALPHA])).toBe(before);
+    it('but a big transcript with an up-to-date list is no doubt, nor is one with many lines', () => {
+      const before = file(u1, l1, a1, big);
+      expect(withoutOldLists(before, [ALPHA]) === before).toBe(true);
+      expect(changed(file(u1, l1, a1, ...Array.from({ length: 30_000 }, () => note)), [BETA])).toHaveLength(30_002);
     });
   });
 });

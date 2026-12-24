@@ -71,12 +71,10 @@ export type Doubt =
   | 'failed';
 
 /**
- * The most we rewrite. The host takes a changed transcript only as a whole: up to
- * 21,845 lines (its database's limit for one statement) and 100 MiB (the limit of
- * one request). A longer one would be refused at the end of this turn and of every
- * later one, and the chat would lose them all. The room below that is for the turn.
+ * The most we rewrite. The host takes a changed transcript only as a whole, in one
+ * request of at most 100 MiB. It would refuse a bigger one at the end of this turn and
+ * of every later one, and the chat would lose them all. The rest is room for the turn.
  */
-const MAX_LINES = 20_000;
 const MAX_BYTES = 50 * 1024 * 1024;
 
 /**
@@ -247,7 +245,7 @@ export function withoutOldLists(bytes: Buffer, skills: readonly GivenSkill[], st
   }
   if (!isOld) return bytes;
 
-  if (lines.length > MAX_LINES || bytes.length > MAX_BYTES) return 'too-long';
+  if (bytes.length > MAX_BYTES) return 'too-long';
   return withoutLines(lines, new Map(lists.map((l) => [l.id!, l.parent!])));
 }
 
