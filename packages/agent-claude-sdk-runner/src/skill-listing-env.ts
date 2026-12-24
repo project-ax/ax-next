@@ -12,7 +12,7 @@
 // (240) AX allows, about 31,000, plus connectors and the CLI's own skills.
 // `bundled-skills-real-sdk.e2e.test.ts` checks both on the real binary.
 //
-// Ordering contract: main.ts spreads this AFTER ...proxyStartup.providerEnv, in
+// Ordering contract: session-options.ts spreads this AFTER ...providerEnv, in
 // the same floor as buildBundledSkillsEnv(). A credential slot with this name
 // would otherwise arrive there as a placeholder and shrink the listing again.
 // ---------------------------------------------------------------------------

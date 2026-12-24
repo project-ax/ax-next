@@ -19,7 +19,7 @@
 //   - With CLAUDE_CODE_DISABLE_CLAUDE_MDS=1, none of the three loads, at
 //     session start or after compaction. The switch sits in the CLI's
 //     user-context builder, and auto-memory MEMORY.md is loaded through that
-//     same list. With a custom string system prompt (main.ts always passes
+//     same list. With a custom string system prompt (session-options.ts always passes
 //     one) the CLI adds no auto-memory section of its own, so
 //     CLAUDE_CODE_DISABLE_AUTO_MEMORY is not needed as well.
 //
@@ -32,8 +32,8 @@
 // Capability minimization (invariant #5): this only removes a CLI feature. It
 // adds no reach.
 //
-// Ordering contract: main.ts spreads buildInstructionFilesEnv() right after
-// ...buildBundledSkillsEnv(), which is after ...proxyStartup.providerEnv, so
+// Ordering contract: session-options.ts spreads buildInstructionFilesEnv() right after
+// ...buildBundledSkillsEnv(), which is after ...providerEnv, so
 // it is part of the same non-negotiable FLOOR. The var is not in
 // proxy-startup's ENV_ALLOWLIST, and since TASK-894 proxy-startup also drops a
 // credential placeholder under any CLAUDE* name; the placement is the second
@@ -44,8 +44,8 @@
  * Env var that stops the CLI loading `CLAUDE.md`, `rules/*.md` and
  * auto-memory `MEMORY.md` from its config dir, at session start and after
  * compaction. Pure and constant: takes no input and returns a fresh object
- * each call. Spread right after `...buildBundledSkillsEnv()` in the main.ts
- * SDK `query()` env literal (a floor, not an overridable default).
+ * each call. Spread right after `...buildBundledSkillsEnv()` in the SDK
+ * env (session-options.ts; a floor, not an overridable default).
  */
 export function buildInstructionFilesEnv(): Record<string, string> {
   return {
