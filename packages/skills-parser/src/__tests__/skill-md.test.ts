@@ -102,6 +102,24 @@ a key nobody has thought of yet: 1
     expect(delivered(manifest)).toEqual({ name: 'n', description: 'd' });
   });
 
+  // A SKILL.md may be 32 KiB when it is stored, and a file may be 256 KiB when it
+  // reaches the sandbox.
+  it('a long list in a key we leave out adds nothing', () => {
+    const manifest = `name: n\ndescription: a --- b\nmeta: ${'['.repeat(10)}${Array(16_000).fill('a').join(',')}${']'.repeat(10)}\n`;
+    expect(manifest.length).toBeGreaterThan(32_000);
+    expect(buildSkillMd(manifest, BODY)).toBe(buildSkillMd('name: n\ndescription: a --- b\n', BODY));
+  });
+
+  // Nobody refuses a skill for its long title, and these are the characters that
+  // take the most room when written out.
+  it.each(['-', '\ufeff'])('a SKILL.md that is all title, all %j, still fits', (character) => {
+    const title = character.repeat(32 * 1024);
+    const manifest = `name: n\ndescription: d\ntitle: "${title}"\n`;
+    expect(parseSkillManifest(manifest)).toMatchObject({ ok: true });
+    expect(delivered(manifest)).toMatchObject({ title });
+    expect(buildSkillMd(manifest, BODY).length).toBeLessThan(256 * 1024);
+  });
+
   // The host checks a manifest before it stores one, so this shouldn't happen.
   // The CLI repairs some YAML that we can't read, so it must not see any of it.
   it.each(['name: [unclosed --- \nhooks: x\n', 'a: 1\na: ---- 2\nhooks: x\n', 'hooks --- text\n', '- hooks --- b\n', ''])(
