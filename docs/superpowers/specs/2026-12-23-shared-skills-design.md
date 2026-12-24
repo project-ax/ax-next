@@ -24,8 +24,10 @@ The screens are the approved prototype: Storybook, "Simpler AX / 9 Lifted with o
 - **Teach.** You show an agent how you like something done, or press **Teach a skill**. A card shows the name and the
   steps: **Save as a skill · Edit · No**.
 - **Use.** Just ask; the agent picks the skill. Or choose **+ › Use a skill**, as many as you like for one
-  message: each shows as a tag you can take off again. The reply shows a small line,
-  "Friday client update", or "Ticket triage, from Noor", that opens the skill.
+  message: each shows as a tag you can take off again.
+- **See what was used.** A finished reply that used a skill has one small icon under it. Press it for the list, such as
+  "Friday client update" and "Ticket triage, from Noor"; each opens the skill. Nothing about skills shows above a
+  message or a reply.
 - **Share.** A skill you own has **Share**. An admin sees it on Today, steps included, and says yes or no.
 - **Skills page.** Yours first, then "From your team". Nothing to install, attach, switch on or browse.
 - **Long lists.** Past eight skills, the Skills page and "Use a skill" get a search field, over names, descriptions and
@@ -219,6 +221,9 @@ stays off. It now does what it says (TASK-613).
 - Per-skill approvals of access. A skill has had no access of its own since TASK-100.
 - The Skills sections in Settings and in agent settings.
 
+There are no default skills for an agent either. Every agent has them all, and "Always use the Brand voice skill" in its
+Instructions covers chats, tasks and Slack.
+
 Admin › Skills stays as the place to add, edit and remove the company's skills, without the parts above.
 
 ## Moving what exists
@@ -273,7 +278,7 @@ in the step that replaces what it shows.
    Skills pages.
 3. **Ask before saving.** The card with the steps, changing a skill, and suggestions.
 4. **Sharing** through an admin's Today.
-5. **Using one on purpose.** "Use a skill" and the "used" line.
+5. **Using one on purpose.** "Use a skill", and the icon that lists what was used.
 
 This replaces or settles TASK-1391, TASK-834, TASK-893, TASK-1137, TASK-867, TASK-613, TASK-173 and TASK-1311. Each is
 checked against the board before it is closed.
@@ -292,6 +297,8 @@ Walked in a real browser, on both runners:
 7. Delete an agent. The skills it wrote are still there.
 8. With 100 skills totalling more than 96 KiB, a chat starts, and the agent finds the right one by its description.
 9. After the move, every agent reaches the connectors it reached before.
+10. With "Always use the Brand voice skill" in its Instructions, an agent uses it in a new chat, a task and Slack, five
+    times out of five in each.
 
 ## Calls I made
 
