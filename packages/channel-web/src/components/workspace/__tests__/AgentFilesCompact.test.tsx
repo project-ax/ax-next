@@ -115,7 +115,7 @@ describe('the Files tab below md', () => {
     renderTab();
 
     expect(await screen.findByRole('button', { name: 'notes.md' })).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Files' })).toBeTruthy();
+    expect(screen.getByRole('navigation', { name: 'Files and folders' })).toBeTruthy();
     expect(screen.queryByText(/pick a file to read it/i)).toBeNull();
   });
 
@@ -130,7 +130,7 @@ describe('the Files tab below md', () => {
     // …and the list is not on screen beside it. This is the assertion the card
     // is about: at 390px the two cannot both be on screen.
     expect(screen.queryByRole('button', { name: 'q3.csv' })).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Files' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Files and folders' })).toBeNull();
   });
 
   it('comes back to the list, at the same folder, with the file still marked', async () => {
@@ -247,7 +247,7 @@ describe('the Files tab below md', () => {
 
     expect(await screen.findByRole('button', { name: 'q3.md' })).toBeTruthy();
     // Still on the list: there is nothing to go back FROM.
-    expect(screen.getByRole('heading', { name: 'Files' })).toBeTruthy();
+    expect(screen.getByRole('navigation', { name: 'Files and folders' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
     expect(screen.queryByText('the inbox body')).toBeNull();
   });
@@ -294,7 +294,6 @@ describe('the Files tab below md', () => {
     // Not the viewer's sentence, and not the viewer at all.
     expect(screen.queryByText(/could not open that file/i)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
-    expect(screen.getByRole('heading', { name: 'Files' })).toBeTruthy();
   });
 
   it('keeps the way out on a viewer that could not open the file', async () => {

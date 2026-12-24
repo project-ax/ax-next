@@ -1,5 +1,5 @@
 /**
- * The Files tab (plan task AW-12): one section, the agent's own files.
+ * The Files tab (plan task AW-12): one list, the agent's own files.
  *
  * What is under test is almost entirely HONESTY. There are four different
  * reasons the list can be empty, and only ONE of them is a statement about
@@ -77,8 +77,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('AgentFiles: one section', () => {
-  it('shows one Files section for the agent home and no Agent workspace section', async () => {
+describe('AgentFiles: one list', () => {
+  it('shows one list for the agent home, with no title of its own (the panel is titled Files) and no Agent workspace section', async () => {
     durableTree({
       '': {
         kind: 'dir',
@@ -90,8 +90,10 @@ describe('AgentFiles: one section', () => {
     });
     renderTab();
     expect(await screen.findByText('q3.csv')).toBeTruthy();
-    // Exactly one section label, and the git-backed one's words are gone.
-    expect(screen.getAllByText('Files')).toHaveLength(1);
+    // The panel around this list carries the title and the count; a second "Files" under it said it twice.
+    expect(screen.queryByText('Files')).toBeNull();
+    expect(screen.queryByRole('heading')).toBeNull();
+    // The git-backed section's words are gone.
     expect(screen.queryByText(/agent workspace/i)).toBeNull();
     expect(screen.queryByText(/has not written anything yet/i)).toBeNull();
     // And only the one read happened: the files route, never a second listing.
