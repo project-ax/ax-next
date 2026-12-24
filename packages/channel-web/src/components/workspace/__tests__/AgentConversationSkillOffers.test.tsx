@@ -163,6 +163,30 @@ describe('a skill offered in this chat', () => {
       expect(composerAnnouncer().textContent).toBe('');
     });
 
+    it('says it once, whatever else is said after it', async () => {
+      const { server, rerender } = await show([], { thread: THREAD, busy: true, onStop: vi.fn() });
+      await arrives(server, offer());
+      expect(composerAnnouncer().textContent).toBe(QUESTION);
+      rerender(view({ thread: THREAD, busy: true, onStop: vi.fn(), stopping: true }));
+      expect(composerAnnouncer().textContent).toBe('Stopping.');
+      rerender(view({ thread: THREAD }));
+      expect(composerAnnouncer().textContent).toBe('');
+      // The next one is news, and the first isn't when that has its answer.
+      const next = offer({ offerId: '00000000-0000-4000-8000-000000000002', title: 'Weekly numbers' });
+      await arrives(server, next, offer());
+      expect(composerAnnouncer().textContent).toBe('Save “Weekly numbers” as a skill?');
+      await arrives(server, offer());
+      expect(composerAnnouncer().textContent).toBe('');
+    });
+
+    it('says it when what was being said is over', async () => {
+      const { server, rerender } = await show([], { thread: THREAD, busy: true, onStop: vi.fn(), stopping: true });
+      await arrives(server, offer());
+      expect(composerAnnouncer().textContent).toBe('Stopping.');
+      rerender(view({ thread: THREAD }));
+      expect(composerAnnouncer().textContent).toBe(QUESTION);
+    });
+
     it('lets a Stop speak first', async () => {
       const { server, rerender } = await show([], { thread: THREAD, busy: true, onStop: vi.fn() });
       await arrives(server, offer());

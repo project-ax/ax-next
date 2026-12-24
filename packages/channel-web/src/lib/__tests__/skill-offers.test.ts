@@ -122,7 +122,7 @@ describe('the offers that wait', () => {
 describe('useNewSkillOffer', () => {
   const inChat = (o: typeof ONE, conversationId: string | null) => ({ ...o, conversationId });
   const news = (conversationId: string | null) =>
-    renderHook((p: { chat: string | null }) => useNewSkillOffer(p.chat)?.title ?? null, { initialProps: { chat: conversationId } });
+    renderHook((p: { chat: string | null }) => useNewSkillOffer(p.chat, true)?.title ?? null, { initialProps: { chat: conversationId } });
   const list = async (...offers: unknown[]) => {
     answer(...offers);
     await act(refreshSkillOffers);
