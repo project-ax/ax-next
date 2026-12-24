@@ -24,6 +24,7 @@ import type { Kysely } from 'kysely';
 import type { AgentContext } from '@ax/core';
 import { buildSkillManifestYaml } from '@ax/skills-parser';
 import type { SkillsDatabase } from './migrations.js';
+import { lockPersonsSkills } from './user-store.js';
 
 // Shape of the legacy `capabilities:` block, extracted from the stored YAML only
 // to tell whether it carried any reach (for the dropped-reach log line).
@@ -165,12 +166,16 @@ export async function migrateSkillCapabilitiesToConnectors(
         .where('skill_id', '=', row.skill_id)
         .execute();
     } else {
-      await db
-        .updateTable('skills_v1_user_skills')
-        .set({ manifest_yaml: result.manifestYaml, updated_at: new Date() })
-        .where('owner_user_id', '=', ownerUserId)
-        .where('skill_id', '=', row.skill_id)
-        .execute();
+      await db.transaction().execute(async (tx) => {
+        await lockPersonsSkills(tx, ownerUserId);
+        await tx
+          .updateTable('skills_v1_user_skills')
+          .set({ manifest_yaml: result.manifestYaml, updated_at: new Date() })
+          .where('owner_user_id', '=', ownerUserId)
+          .where('skill_id', '=', row.skill_id)
+          .where('manifest_yaml', '=', row.manifest_yaml)
+          .execute();
+      });
     }
     migrated++;
   }

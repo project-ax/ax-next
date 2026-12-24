@@ -105,9 +105,12 @@ function companyId(id: string, taken: ReadonlySet<string>): string {
   return free;
 }
 
-/** Titles that read the same are the same. */
+/**
+ * Titles that read the same are the same, whatever their capitals, spaces and
+ * letter forms: a page shows `Meeting  notes` and `Meeting notes` alike.
+ */
 export function titleKey(title: string): string {
-  return title.trim().toLowerCase();
+  return title.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
 /** However long the owner's name is, this much of the skill's own title stays. */

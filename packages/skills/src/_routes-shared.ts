@@ -1,6 +1,7 @@
-import { PluginError, answerRequireUserFailure, type AgentContext, type HookBus } from '@ax/core';
+import { PluginError, answerRequireUserFailure, makeAgentContext, type AgentContext, type HookBus } from '@ax/core';
 import { MANIFEST_CODES } from '@ax/skills-parser';
 import { z } from 'zod';
+import { STEPS_MAX } from './skill-text.js';
 
 // ---------------------------------------------------------------------------
 // Shared route plumbing for @ax/skills HTTP route modules.
@@ -195,3 +196,55 @@ export const upsertBodySchema = z
 // ---------------------------------------------------------------------------
 
 export { splitSkillMd } from '@ax/skills-parser';
+
+// ---------------------------------------------------------------------------
+// For a person's own skills: the Skills page and the cards for offers
+// ---------------------------------------------------------------------------
+
+export type Handler = (req: RouteRequest, res: RouteResponse) => Promise<void>;
+
+/**
+ * Room for the longest steps in any script: no character takes more than three
+ * bytes for each unit of `length`, and JSON writes a quote or a new line in two.
+ * The rest is for the title, the description and the keys. The web server turns
+ * away anything longer before we see it.
+ */
+export const SKILL_BODY_MAX_BYTES = 3 * STEPS_MAX + 4096;
+
+/** Who is asking, or null once a 401 has been sent. */
+export async function signedIn(
+  bus: HookBus,
+  req: RouteRequest,
+  res: RouteResponse,
+): Promise<{ ctx: AgentContext; userId: string } | null> {
+  const ctx = (userId: string) => makeAgentContext({ sessionId: 'skills', agentId: '@ax/skills', userId });
+  const user = await requireAuthenticated(bus, ctx('system'), req, res);
+  return user === null ? null : { ctx: ctx(user.id), userId: user.id };
+}
+
+/** The body, or null once a refusal has been sent. */
+export function readBody<T>(req: RouteRequest, res: RouteResponse, schema: z.ZodType<T>): T | null {
+  const unreadable = 'We couldn’t read that. Please try again.';
+  const raw = parseRequestBody(req.body, SKILL_BODY_MAX_BYTES);
+  if (!raw.ok) {
+    refuse(res, raw.status, raw.message, unreadable);
+    return null;
+  }
+  const input = schema.safeParse(raw.value);
+  if (input.success) return input.data;
+  refuse(res, 400, 'invalid-payload', unreadable);
+  return null;
+}
+
+export function notFound(res: RouteResponse): void {
+  res.status(404).json({ error: 'not-found' });
+}
+
+export function forbidden(res: RouteResponse): void {
+  res.status(403).json({ error: 'forbidden' });
+}
+
+/** `error` is what the person reads, `code` what the page acts on. */
+export function refuse(res: RouteResponse, status: number, code: string, error: string): void {
+  res.status(status).json({ error, code });
+}

@@ -7,13 +7,12 @@ import {
   type TestHarness,
 } from '@ax/test-harness';
 import { createDatabasePostgresPlugin } from '@ax/database-postgres';
-import { PluginError, type Plugin, type ServiceHandler } from '@ax/core';
+import type { Plugin, ServiceHandler } from '@ax/core';
 import { createValidatorSkillPlugin } from '@ax/validator-skill';
 import type { Kysely } from 'kysely';
 import { createBlobBundleStore } from '../blob-bundle-store.js';
 import type { SkillsDatabase } from '../migrations.js';
 import { createSkillsPlugin } from '../plugin.js';
-import type { RouteRequest, RouteResponse } from '../_routes-shared.js';
 import { createSkillsStore, type SkillsStore } from '../store.js';
 import { createUserSkillsStore, type UserSkillsStore } from '../user-store.js';
 import type {
@@ -24,6 +23,7 @@ import type {
   SkillsScanOutput,
 } from '../types.js';
 import { blobStoreFakeServices } from './_blob-fake.js';
+import { createFakeWeb, type Answer } from './_fake-web.js';
 
 // The routes behind the Skills page: /api/skills and /api/skills/:id.
 
@@ -54,11 +54,6 @@ const database = (h: TestHarness) =>
   h.bus.call<unknown, { db: Kysely<SkillsDatabase> }>('database:get-instance', h.ctx(), {});
 
 type Method = 'GET' | 'PUT' | 'DELETE';
-type Handler = (req: RouteRequest, res: RouteResponse) => Promise<void>;
-interface Answer<T = unknown> {
-  status: number;
-  body: T;
-}
 
 const PEOPLE: Record<string, { id: string; displayName: string | null }> = {
   dana: { id: 'dana', displayName: 'Dana' },
@@ -81,26 +76,12 @@ interface BootOptions {
   plugins?: Plugin[];
 }
 
-/** What the web server reads for a route that doesn't say (`MAX_BODY_BYTES` in @ax/http-server). */
-const DEFAULT_BODY_MAX = 1024 * 1024;
-
 async function boot({ allowUserInstalledSkills = true, services = {}, plugins = [] }: BootOptions = {}): Promise<Fixture> {
-  const routes = new Map<string, { handler: Handler; maxBodyBytes?: number }>();
-  let signedIn: string | null = null;
+  const web = createFakeWeb();
   const h = await createTestHarness({
     services: {
       ...blobStoreFakeServices(),
-      'http:register-route': async (_ctx: unknown, input: unknown) => {
-        const route = input as { method: string; path: string; handler: Handler; maxBodyBytes?: number };
-        routes.set(`${route.method} ${route.path}`, route);
-        return { unregister: () => {} };
-      },
-      'auth:require-user': async () => {
-        if (signedIn === null) {
-          throw new PluginError({ code: 'unauthenticated', plugin: 'test', message: 'no session' });
-        }
-        return { user: { id: signedIn, isAdmin: false } };
-      },
+      ...web.services,
       'auth:get-user': async (_ctx: unknown, input: unknown) =>
         PEOPLE[(input as { userId: string }).userId] ?? null,
       ...services,
@@ -115,33 +96,8 @@ async function boot({ allowUserInstalledSkills = true, services = {}, plugins = 
   const { db } = await database(h);
   const files = createBlobBundleStore(h.bus, h.ctx());
 
-  const as: Fixture['as'] = async (who, method, id, body) => {
-    signedIn = who;
-    const route = routes.get(`${method} /api/skills${id === undefined ? '' : '/:id'}`);
-    if (route === undefined) throw new Error('no such route');
-    const sent = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body));
-    // The web server turns these away itself, and the route never hears of them.
-    if (sent.length > (route.maxBodyBytes ?? DEFAULT_BODY_MAX)) return TOO_LARGE;
-    const answer: Answer = { status: 200, body: undefined };
-    const res: RouteResponse = {
-      status: (n) => ((answer.status = n), res),
-      json: (v) => void (answer.body = JSON.parse(JSON.stringify(v))),
-      text: (v) => void (answer.body = v),
-      end: () => {},
-    };
-    await route.handler(
-      {
-        headers: {},
-        body: sent,
-        cookies: {},
-        query: {},
-        params: id === undefined ? {} : { id },
-        signedCookie: () => null,
-      },
-      res,
-    );
-    return answer;
-  };
+  const as: Fixture['as'] = (who, method, id, body) =>
+    web.send(who, method, `/api/skills${id === undefined ? '' : `/${encodeURIComponent(id)}`}`, body);
 
   return {
     h,
@@ -166,7 +122,6 @@ function skill(id: string, bodyMd = `Steps for ${id}\n`, extra = '') {
 }
 
 const NOT_FOUND = { status: 404, body: { error: 'not-found' } };
-const TOO_LARGE = { status: 413, body: { error: 'body-too-large' } };
 
 /** What the page sends: everything it showed, with the changes. */
 async function edited(f: Fixture, who: string, id: string, changes: Partial<SkillPageData>) {

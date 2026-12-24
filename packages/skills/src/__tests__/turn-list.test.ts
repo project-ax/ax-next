@@ -18,7 +18,7 @@ import { createBlobBundleStore } from '../blob-bundle-store.js';
 import type { SkillsDatabase } from '../migrations.js';
 import { createSkillsStore, type SkillsStore } from '../store.js';
 import { createUserSkillsStore, type UserSkillsStore } from '../user-store.js';
-import { buildTurnList, type StoredSkill } from '../turn-list.js';
+import { buildTurnList, titleKey, type StoredSkill } from '../turn-list.js';
 import type {
   BundleFile,
   SkillsForTurnInput,
@@ -107,6 +107,12 @@ describe('buildTurnList', () => {
       const [, company] = list([stored(id)], [stored(id)]);
       expect(company!.id).toBe('skill-company');
     }
+  });
+
+  it('takes titles that look the same for the same', () => {
+    const same = ['Meeting notes', ' meeting  NOTES ', 'Meeting\u00A0notes', 'Ｍeeting notes'];
+    expect(new Set(same.map(titleKey)).size).toBe(1);
+    expect(titleKey('Meeting note')).not.toBe(titleKey('Meeting notes'));
   });
 
   describe('two skills with the same title', () => {

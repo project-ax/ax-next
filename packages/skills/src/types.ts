@@ -653,6 +653,13 @@ export const SkillsApprovedCapsRevokeOutputSchema = z.object({
   cleared: z.boolean(),
 }) as unknown as ZodType<SkillsApprovedCapsRevokeOutput>;
 
+/** What a person can change in a skill. */
+export interface SkillText {
+  title: string;
+  description: string;
+  steps: string;
+}
+
 // ---- skill_propose chokepoint (TASK-74, out-of-git Part D) -----------------
 //
 // `skills:propose` is the single write chokepoint for agent-authored skills.

@@ -833,6 +833,19 @@ describe('running it again', () => {
     expect(await move([agent('fern')])).toMatchObject({ skillsMoved: 0, failed: 0 });
   });
 
+  it('never gives a draft a name its person took after the plan was made', async () => {
+    await draft('dana', 'fern', 'notes', { title: 'Meeting notes', body: 'draft' });
+    const plan = await planMove(db, [agent('fern')]);
+    await personal('dana', 'other', { title: 'meeting  notes', body: 'taken' });
+    expect(await applyMove(db, logger, plan)).toEqual({ skillsMoved: 0, failed: 1 });
+    expect(await statuses()).toEqual({ 'fern/notes': 'active' });
+    await move([agent('fern')]);
+    expect(await skillsOf('dana')).toEqual([
+      ['notes', 'Meeting notes (Fern)', 'draft'],
+      ['other', 'meeting  notes', 'taken'],
+    ]);
+  });
+
   it('never renames over an edit made after the plan', async () => {
     await company('review', { title: 'Old' });
     await personal('dana', 'review', { title: 'Old' });

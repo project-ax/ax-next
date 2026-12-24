@@ -10,8 +10,8 @@
  *     and is marked `adopted`, as when that person takes a draft themselves.
  *   - A stored skill whose id AX keeps for itself gets another one.
  *
- * Each write is one statement, and changes nothing when what it was planned for
- * has changed. So nothing is lost between the two steps, and a run that died
+ * Each write is one transaction with the person's skills locked, and changes
+ * nothing when what it was planned for has changed. So nothing is lost between the two steps, and a run that died
  * halfway is finished by the next.
  */
 import { faultLogFields, PluginError, type Logger } from '@ax/core';
@@ -30,6 +30,7 @@ import { parseSkillManifest } from './manifest.js';
 import type { SkillsDatabase } from './migrations.js';
 import { titleKey, titleWithOwner } from './turn-list.js';
 import type { SkillsMoveToSharedInput, SkillsMoveToSharedOutput } from './types.js';
+import { findByTitle, lockPersonsSkills, readPersonsSkills } from './user-store.js';
 
 type MovingAgent = SkillsMoveToSharedInput['agents'][number];
 
@@ -68,7 +69,7 @@ export interface DraftMove {
   newSkillId: string;
   /** The skill it becomes, or the one its person has that says the same already. */
   becomes:
-    | { create: { manifest_yaml: string; description: string; version: number; source_url: string | null } }
+    | { create: { title: string; manifest_yaml: string; description: string; version: number; source_url: string | null } }
     | { twin: Content };
 }
 
@@ -317,7 +318,7 @@ function planDraft(plan: SkillPlan, draft: OldSkills['drafts'][number], has: Has
     content: { ...draft, manifest_yaml: manifestYaml },
   });
   const { description } = parsed.value;
-  const create = { manifest_yaml: manifestYaml, description, ...manifestColumns(parsed.value) };
+  const create = { title, manifest_yaml: manifestYaml, description, ...manifestColumns(parsed.value) };
   plan.drafts.push({ ...step, newSkillId, becomes: { create } });
 }
 
@@ -401,27 +402,32 @@ const changedSincePlanned = (): PluginError =>
 /** False when the skill isn't the one that was planned for. */
 async function applyRename(db: Kysely<SkillsDatabase>, rename: Rename): Promise<boolean> {
   const { ownerUserId, skillId, newSkillId, manifestYaml, newManifestYaml } = rename;
-  const { numUpdatedRows } =
-    ownerUserId === null
-      ? await db
-          .updateTable('skills_v1_skills')
-          .set({ skill_id: newSkillId, manifest_yaml: newManifestYaml })
-          .where('skill_id', '=', skillId)
-          .where('manifest_yaml', '=', manifestYaml)
-          .executeTakeFirst()
-      : await db
-          .updateTable('skills_v1_user_skills')
-          .set({ skill_id: newSkillId, manifest_yaml: newManifestYaml, renamed_from: skillId })
-          .where('owner_user_id', '=', ownerUserId)
-          .where('skill_id', '=', skillId)
-          .where('manifest_yaml', '=', manifestYaml)
-          .executeTakeFirst();
-  return numUpdatedRows === 1n;
+  if (ownerUserId === null) {
+    const { numUpdatedRows } = await db
+      .updateTable('skills_v1_skills')
+      .set({ skill_id: newSkillId, manifest_yaml: newManifestYaml })
+      .where('skill_id', '=', skillId)
+      .where('manifest_yaml', '=', manifestYaml)
+      .executeTakeFirst();
+    return numUpdatedRows === 1n;
+  }
+  return db.transaction().execute(async (tx) => {
+    await lockPersonsSkills(tx, ownerUserId);
+    const { numUpdatedRows } = await tx
+      .updateTable('skills_v1_user_skills')
+      .set({ skill_id: newSkillId, manifest_yaml: newManifestYaml, renamed_from: skillId })
+      .where('owner_user_id', '=', ownerUserId)
+      .where('skill_id', '=', skillId)
+      .where('manifest_yaml', '=', manifestYaml)
+      .executeTakeFirst();
+    return numUpdatedRows === 1n;
+  });
 }
 
 /**
  * Mark a draft, and in the same statement make the skill it becomes. False when
- * the draft, or its twin, isn't the one that was planned for.
+ * the draft, or its twin, isn't the one that was planned for, or when its person
+ * has another skill with that title by now.
  */
 async function applyDraft(db: Kysely<SkillsDatabase>, draft: DraftMove): Promise<boolean> {
   const { ownerUserId, agentId, skillId, newSkillId, becomes, content } = draft;
@@ -453,8 +459,14 @@ async function applyDraft(db: Kysely<SkillsDatabase>, draft: DraftMove): Promise
             WHERE owner_user_id = ${ownerUserId} AND skill_id = ${newSkillId} AND ${stillSays(becomes.twin)}
           )
         `;
-  const { numAffectedRows } = await write.execute(db);
-  return numAffectedRows === 1n;
+  return db.transaction().execute(async (tx) => {
+    await lockPersonsSkills(tx, ownerUserId);
+    if ('create' in becomes && findByTitle(await readPersonsSkills(tx, ownerUserId), becomes.create.title) !== undefined) {
+      return false;
+    }
+    const { numAffectedRows } = await write.execute(tx);
+    return numAffectedRows === 1n;
+  });
 }
 
 const stillSays = (c: Content) => sql`(
