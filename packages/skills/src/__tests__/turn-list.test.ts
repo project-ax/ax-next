@@ -113,6 +113,9 @@ describe('buildTurnList', () => {
     const same = ['Meeting notes', ' meeting  NOTES ', 'Meeting\u00A0notes', 'Ｍeeting notes'];
     expect(new Set(same.map(titleKey)).size).toBe(1);
     expect(titleKey('Meeting note')).not.toBe(titleKey('Meeting notes'));
+    // Nobody sees these, and a skill saved before we looked for them may have one.
+    const alike = ['Meet\uFFFCing notes', 'Meeting\u070F notes', 'Meet\u00ADing notes', 'Meeting\u2800notes', 'Meeting \u200B notes', 'Meeting notes\uFFFC'];
+    for (const title of alike) expect(titleKey(title), JSON.stringify(title)).toBe('meeting notes');
   });
 
   describe('two skills with the same title', () => {

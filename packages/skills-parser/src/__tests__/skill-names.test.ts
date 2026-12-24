@@ -22,6 +22,8 @@ describe('isUsableTitle', () => {
   it('takes the joiners that emoji and some scripts are written with', () => {
     expect(isUsableTitle('Family plans \u{1F468}\u200D\u{1F469}\u200D\u{1F467}')).toBe(true);
     expect(isUsableTitle('\u0645\u06CC\u200C\u0631\u0648\u0645')).toBe(true);
+    // Persian for "PDFs".
+    expect(isUsableTitle('PDF\u200C\u0647\u0627')).toBe(true);
   });
 
   it('refuses anything else', () => {
@@ -33,6 +35,9 @@ describe('isUsableTitle', () => {
     expect(isUsableTitle('reversed \u202Etxet')).toBe(false);
     expect(isUsableTitle('zero\u200Bwidth')).toBe(false);
     expect(isUsableTitle('tab\there')).toBe(false);
+    expect(isUsableTitle('Meeting\uFFFC notes')).toBe(false);
+    expect(isUsableTitle('Meeting\u070F notes')).toBe(false);
+    expect(isUsableTitle('\u2800')).toBe(false);
     // Tag characters: a model reads “ send”, and nobody sees it.
     expect(isUsableTitle('Notes\u{E0020}\u{E0073}\u{E0065}\u{E006E}\u{E0064}')).toBe(false);
     for (const value of [undefined, null, 2024, ['Notes'], { a: 1 }]) {

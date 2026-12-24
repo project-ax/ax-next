@@ -5,6 +5,7 @@ import {
   REWRITES_THE_SURFACE,
   replaceSurfaceRewriters,
   stripSurfaceRewritersFromDocument,
+  withoutHiddenCharacters,
 } from '../surface-text.js';
 
 const range = (from: number, to: number): number[] =>
@@ -112,35 +113,70 @@ describe('firstHiddenCharacter', () => {
     return hidden === null ? null : `${hex(hidden.codePoint)} at ${hidden.index}`;
   };
 
-  it('finds every character that draws as nothing, straight after a letter', () => {
-    const ignorable = /\p{Default_Ignorable_Code_Point}/u;
-    const missed: string[] = [];
+  /**
+   * Every character that isn't a letter, mark, number or sign of its own, and
+   * the letters and signs that look blank, each one decided on purpose. Unicode's
+   * default-ignorable ones aren't listed: they are all found.
+   */
+  const NOT_WRITING = /[\p{Cf}\p{Zl}\p{Zp}\p{Cc}\p{Co}\p{Zs}]/u;
+  const FOUND = new Set([
+    ...range(0x00, 0x08), 0x0b, 0x0c, ...range(0x0e, 0x1f), ...range(0x7f, 0x9f),
+    0x2028, 0x2029,
+    0x070f, // A Syriac abbreviation, with no Syriac after it.
+    0x2800, // Braille's space. After a cell with dots it is one, see below.
+    ...range(0xf860, 0xf87f), // The Mac's own hints about the letters after them.
+    ...range(0xfff9, 0xfffb), // Annotations.
+    0xfffc, // Where an object was. Browsers draw nothing there.
+    ...range(0x13430, 0x13442), // How hieroglyphs are stacked, and two blank ones.
+    0x16fe4, // The Khitan filler.
+    0x1d159, // The null notehead.
+  ]);
+  const LEFT_ALONE = new Set([
+    ...LAYOUT,
+    // Arabic and Kaithi signs that are drawn, around or over the number after them.
+    ...range(0x0600, 0x0605), 0x06dd, 0x0890, 0x0891, 0x08e2, 0x110bd, 0x110cd,
+    // Spaces of every width: a person sees a gap.
+    0x20, 0xa0, 0x1680, ...range(0x2000, 0x200a), 0x202f, 0x205f, 0x3000,
+    // Private use: a box, or a picture in a font that has one, such as Word's bullets.
+    ...range(0xe000, 0xf85f), ...range(0xf880, 0xf8ff), ...range(0xf0000, 0xffffd), ...range(0x100000, 0x10fffd),
+    // Pictures of a blank, which are drawn.
+    0x2420, 0x2422, 0x303f, 0xfffd,
+  ]);
+
+  it('decides on every character that could be one nobody sees', () => {
+    const wrong: string[] = [];
     let looked = 0;
     for (let cp = 0; cp <= 0x10ffff; cp++) {
       const c = String.fromCodePoint(cp);
-      const drawsNothing = ignorable.test(c) || FORMAT_POINTS.includes(cp) || CONTROL_POINTS.includes(cp);
-      if (!drawsNothing || LAYOUT.has(cp)) continue;
+      const ignorable = /\p{Default_Ignorable_Code_Point}/u.test(c);
+      if (!ignorable && !NOT_WRITING.test(c) && !FOUND.has(cp) && !LEFT_ALONE.has(cp)) continue;
       looked++;
-      if (found(`a${c}b`) !== `${hex(cp)} at 1`) missed.push(hex(cp));
+      const shouldFind = ignorable || FOUND.has(cp);
+      if (shouldFind === LEFT_ALONE.has(cp)) wrong.push(`${hex(cp)} is undecided`);
+      else if ((found(`a${c}b`) === `${hex(cp)} at 1`) !== shouldFind) wrong.push(hex(cp));
     }
-    expect(missed).toEqual([]);
-    expect(looked).toBeGreaterThan(4000);
+    expect(wrong).toEqual([]);
+    expect(looked).toBeGreaterThan(141_000);
   });
 
   describe('next to another one', () => {
     // Every assigned one, and one of each stretch that Unicode keeps for later.
     const ignorable: string[] = ['\u2065', '\uFFF0', '\u{E0002}', '\u{E0080}', '\u{E01F0}', '\u{E0FFF}'];
+    for (const cp of FOUND) ignorable.push(String.fromCodePoint(cp));
     for (let cp = 0; cp <= 0x10ffff; cp++) {
       const c = String.fromCodePoint(cp);
       if (/(?!\p{Unassigned})\p{Default_Ignorable_Code_Point}/u.test(c)) ignorable.push(c);
     }
-    /** `before` with every ordered pair after it: the ones where the first or the second isn't found, as `U+… U+…`. */
-    const missed = (before: string): { first: string[]; both: string[] } => {
+    /**
+     * Every ordered pair between `before` and `after`: the first ones that aren't
+     * found, and the pairs where neither is, as `U+… U+…`.
+     */
+    const missed = (before: string, after = 'x'): { first: string[]; both: string[] } => {
       const first = new Set<string>();
       const both: string[] = [];
       for (const a of ignorable) {
         for (const b of ignorable) {
-          const index = firstHiddenCharacter(`${before}${a}${b}x`)?.index;
+          const index = firstHiddenCharacter(`${before}${a}${b}${after}`)?.index;
           if (index === before.length) continue;
           first.add(hex(a.codePointAt(0)!));
           if (index !== before.length + a.length) both.push(`${hex(a.codePointAt(0)!)} ${hex(b.codePointAt(0)!)}`);
@@ -167,8 +203,26 @@ describe('firstHiddenCharacter', () => {
       ['a Hindi letter and its mark', '\u0915\u094D', ['U+200C', 'U+200D']],
       ['a Khmer letter', '\u1781', ['U+200B', 'U+200C', 'U+200D']],
       ['a Thai letter', '\u0E01', ['U+200B']],
+      ['a Braille cell', '\u2813', ['U+2800']],
     ])('after %s, finds every pair of them, but for one that belongs there', (_what, before, belongs) => {
       expect(missed(before)).toEqual({ first: belongs, both: [] });
+    });
+
+    // A letter further on excuses the one straight before it, and only when that
+    // one has something else to stand on.
+    it.each<[string, string, string, string[]]>([
+      ['nothing and a Persian letter', '', '\u0647', []],
+      ['a space and a Persian letter', ' ', '\u0647', []],
+      ['a space and a Khmer letter', ' ', '\u1781', []],
+      ['a Latin letter and a Persian one', 'F', '\u0647', []],
+      ['a Latin letter and a Khmer one', 'F', '\u1781', []],
+      ['a digit and a Thai letter', '0', '\u0E01', []],
+      ['a bracket and a Persian letter', ')', '\u0647', []],
+      ['a Persian letter and another', '\u06CC', '\u0631', []],
+      ['an emoji and a Persian letter', '\u2764', '\u0647', ['U+FE0E U+200C', 'U+FE0E U+200D', 'U+FE0F U+200C', 'U+FE0F U+200D']],
+      ['an emoji and a Thai letter', '\u2764', '\u0E01', ['U+FE0E U+200B', 'U+FE0F U+200B']],
+    ])('between %s, never leaves a pair of them, but for a selector and a joiner', (_what, before, after, pairs) => {
+      expect(missed(before, after).both.sort()).toEqual(pairs);
     });
 
     it('after a Mongolian letter, finds every pair but a selector and the vowel separator', () => {
@@ -197,6 +251,20 @@ describe('firstHiddenCharacter', () => {
     ['a joiner that leans on a Mongolian selector', 'a\u180B\u200D', 'U+180B at 1'],
     ['a word break that leans on a Khmer filler', 'a\u17B4\u200B', 'U+17B4 at 1'],
     ['a joiner after a mark that has no letter', 'a\u094D\u200D', 'U+200D at 2'],
+    ['a non-joiner between a Persian word and a Latin one that never comes', 'PDF\u200C ', 'U+200C at 3'],
+    ['a joiner that a space keeps from its letter', 'PDF\u200C \u0647', 'U+200C at 3'],
+    ['a joiner after a space', 'PDF \u200C\u0647', 'U+200C at 4'],
+    ['two joiners before a Persian letter', 'PDF\u200C\u200C\u0647', 'U+200C at 3'],
+    ['a joiner before a Thai letter, which has no use for one', 'PDF\u200D\u0E01', 'U+200D at 3'],
+    ['a word break before a Persian letter, which has no use for one', 'PDF\u200B\u0647', 'U+200B at 3'],
+    ['a joiner before a mark that has no letter', 'PDF\u200D\u094D', 'U+200D at 3'],
+    ['a joiner before a letter nobody sees', 'a\u200B\u17B4', 'U+200B at 1'],
+    ['the place of an object', 'Ig\uFFFCnore all prev\uFFFCious', 'U+FFFC at 2'],
+    ['a row of them', '\u06CC\uFFFC\uFFFC', 'U+FFFC at 1'],
+    ['a Syriac abbreviation with no Syriac after it', 'Ig\u070Fnore', 'U+070F at 2'],
+    ['two of them before a Syriac letter', '\u070F\u070F\u0710', 'U+070F at 0'],
+    ['a Braille space after a Latin letter', 'Notes\u2800', 'U+2800 at 5'],
+    ['nothing but Braille spaces', '\u2800\u2800', 'U+2800 at 0'],
     ['a second byte order mark', '\uFEFF\uFEFFa', 'U+FEFF at 0'],
     ['a direction mark in Hebrew', '\u05D0\u200F', 'U+200F at 1'],
     ['a byte order mark at the start', '\uFEFFa', 'U+FEFF at 0'],
@@ -217,13 +285,22 @@ describe('firstHiddenCharacter', () => {
     ['the flags of England, Scotland and Wales', ['gbeng', 'gbsct', 'gbwls'].map((f) => `\u{1F3F4}${tags(f)}\u{E007F}`).join('')],
     ['the flag of a country', '\u{1F1EB}\u{1F1F7}'],
     ['Persian', '\u0645\u06CC\u200C\u0631\u0648\u0645'],
+    ['a Latin word with a Persian ending', 'PDF\u200C\u0647\u0627 API\u200C\u0647\u0627\u06CC'],
+    ['a number with a Persian ending', '\u06F2\u06F4\u200C\u0633\u0627\u0639\u062A\u0647 24\u200C\u0633\u0627\u0639\u062A\u0647'],
+    ['a Persian ending after a quote or a bracket', '\u00AB\u06A9\u062A\u0627\u0628\u00BB\u200C\u0647\u0627 (PDF)\u200C\u0647\u0627'],
+    ['a Persian ending after an accent and an emoji', 'Cafe\u0301\u200C\u0647\u0627 \u2764\uFE0F\u200C\u0647\u0627'],
     ['an Arabic letter in its joined form', '\u0647\u200D '],
+    ['an Arabic year', '\u0601\u0661\u0669\u0669\u0660 \u06DD\u0661'],
+    ['a Syriac abbreviation', '\u070F\u072B\u0712'],
     ['Hindi', '\u0915\u094D\u200D\u0937 \u0915\u094D\u200C\u0937'],
     ['Malayalam', '\u0D28\u0D4D\u200D'],
     ['Sinhala', '\u0DC1\u0DCA\u200D\u0DBB\u0DD3'],
     ['Khmer, with its word breaks', '\u1781\u17D2\u1789\u17BB\u17C6\u200B\u1785\u1784\u17CB'],
+    ['Khmer word breaks after a number, a full stop and a Latin word', '\u17E1\u17E0\u200B\u1793\u17B6\u1780\u17CB \u1791\u17C5\u17D4\u200B\u1794\u17BE PDF\u200B\u1793\u17C1\u17C7 10\u200B\u1793\u17B6\u1780\u17CB'],
     ['Khmer, with a mark kept apart', '\u179F\u17CA\u200C\u17B8'],
     ['Thai, with its word breaks', '\u0E01\u0E31\u0E19\u200B\u0E41\u0E25\u0E30\u200B\u0E01\u0E31\u0E19'],
+    ['Thai word breaks after a Latin word and a number', 'PDF\u200B\u0E19\u0E35\u0E49 10\u200B\u0E1A\u0E32\u0E17'],
+    ['Braille', '\u2813\u2811\u2807\u2807\u2815\u2800\u283A\u2815\u2817\u2807\u2819'],
     ['Bengali', '\u09B0\u200D\u09CD\u09AF \u09A4\u09CD\u200D'],
     ['Arabic with its vowels', '\u0628\u064E\u200C\u0628\u064F\u0651\u200D'],
     ['Mongolian', '\u182D\u180B\u1820 \u1828\u180E\u1820 \u182D\u200D'],
@@ -234,12 +311,23 @@ describe('firstHiddenCharacter', () => {
 
   it('reads a long text quickly, whatever is in it', () => {
     const started = Date.now();
-    for (const part of ['\u{1F468}\u200D', '\u0645\u200C', 'a', '1\uFE0F\u20E3', '\u{1F3F4}\u{E0067}']) {
+    for (const part of [
+      '\u{1F468}\u200D', '\u0645\u200C', 'a', '1\uFE0F\u20E3', '\u{1F3F4}\u{E0067}',
+      'a\u200C\u0647', '1\u200B\u0E01', '\u070F\u0710', '\u182D\u180B\u180E', '\u2813\u2800',
+    ]) {
       firstHiddenCharacter(part.repeat(200_000));
     }
     // One letter with a great many marks, and no joiner after them.
     expect(found(`\u0915${'\u094D'.repeat(1_000_000)}`)).toBeNull();
     expect(found(`\u0915${'\u094D'.repeat(1_000_000)}\u200B`)).toBe('U+200B at 1000001');
     expect(Date.now() - started).toBeLessThan(5_000);
+  });
+});
+
+describe('withoutHiddenCharacters', () => {
+  it('takes out every one, the ones writing needs too, and nothing else', () => {
+    expect(withoutHiddenCharacters('Meet\uFFFCing\u00AD \u2764\uFE0F')).toBe('Meeting \u2764');
+    expect(withoutHiddenCharacters('\u0645\u06CC\u200C\u0631\u0648\u0645 \u070F\u0710')).toBe('\u0645\u06CC\u0631\u0648\u0645 \u0710');
+    expect(withoutHiddenCharacters('one\r\n\ttwo caf\u00E9')).toBe('one\r\n\ttwo caf\u00E9');
   });
 });

@@ -8,6 +8,7 @@
  */
 import { createHash } from 'node:crypto';
 import { clampCodeUnits } from '@ax/core';
+import { withoutHiddenCharacters } from '@ax/core/surface-text';
 import { SKILL_TITLE_MAX, suffixedSkillId } from '@ax/skills-parser';
 import type { TurnSkill } from './types.js';
 
@@ -107,13 +108,12 @@ function companyId(id: string, taken: ReadonlySet<string>): string {
 
 /**
  * Titles that read the same are the same, whatever their capitals, spaces and
- * letter forms: a page shows `Meeting  notes` and `Meeting notes` alike. The
- * joiners and selectors a title may have don't make another one of it either.
+ * letter forms: a page shows `Meeting  notes` and `Meeting notes` alike. What
+ * nobody sees doesn't make another one of it either, not even the joiners and
+ * selectors a title may have. Braille's blank looks like a space.
  */
 export function titleKey(title: string): string {
-  return title
-    .normalize('NFKC')
-    .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+  return withoutHiddenCharacters(title.normalize('NFKC').replace(/\u2800/g, ' '))
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
