@@ -1569,6 +1569,7 @@ describe('runTurn: a skill the agent offered gets a link to it after the reply',
     const h = harness({ chunks: [SAID], offers: [over] });
     await h.run(mode);
     expect(linked(h.calls())).toEqual([]);
+    expect(h.logged('slack_reply_failed')).toEqual([]);
     expect(h.reply()).toBe(SAID.text);
   });
 
