@@ -5,7 +5,6 @@ import { promises as fs, existsSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createInterruptProcesses } from '../interrupt-processes.js';
-import { buildOrganizationSettingsEnv } from '../organization-settings-env.js';
 import { query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { stripClaudeCodeEnv } from './real-sdk-env.js';
 
@@ -219,7 +218,6 @@ function openQuery(withMcp = false) {
         DISABLE_TELEMETRY: '1',
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
         DISABLE_AUTOUPDATER: '1',
-        ...buildOrganizationSettingsEnv(),
       },
       permissionMode: 'bypassPermissions',
       allowDangerouslySkipPermissions: true,

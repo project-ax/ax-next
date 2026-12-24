@@ -74,10 +74,15 @@ export type ScriptedServer = {
   agentCalls(): Call[];
   /** How often the CLI asked for its organization's settings, so far. */
   settingsRequests(): number;
+  /** Everything the CLI asked Anthropic for that isn't a model call, in order. */
+  otherRequests: string[];
   close(): Promise<void>;
 };
 
 const ANTHROPIC = 'api.anthropic.com';
+
+/** The key a session gets: a placeholder. In production the credential proxy swaps it for the real one. */
+export const KEY_PLACEHOLDER = `ax-cred:${'0'.repeat(32)}`;
 
 /**
  * A proxy that plays Anthropic. It lets nothing through to anywhere else.
@@ -96,6 +101,7 @@ export async function startScriptedServer(
   ], { stdio: 'pipe' });
   const secureContext = tls.createSecureContext({ key: readFileSync(keyFile), cert: readFileSync(caFile) });
   let settingsRequests = 0;
+  const otherRequests: string[] = [];
   let script: Step[] = [];
   const calls: Call[] = [];
   let toolSeq = 0;
@@ -104,6 +110,7 @@ export async function startScriptedServer(
     req.on('data', (c: Buffer) => (body += c.toString('utf8')));
     req.on('end', () => {
       const url = req.url ?? '/';
+      if (!url.startsWith('/v1/messages')) otherRequests.push(`${req.method} ${url}`);
       if (url.startsWith('/api/claude_code/settings')) {
         settingsRequests += 1;
         onSettingsRequest(res);
@@ -179,6 +186,7 @@ export async function startScriptedServer(
     calls,
     agentCalls: () => calls.filter((c) => c.agentLoop),
     settingsRequests: () => settingsRequests,
+    otherRequests,
     close: async () => {
       const closed = new Promise<void>((r) => server.close(() => r()));
       for (const t of tunnels) t.destroy();
@@ -203,10 +211,17 @@ export type SessionOptions = {
   /** For a control: names the runner sets in the CLI's env, left out. */
   withoutEnv?: string[];
   /**
-   * `false` leaves out the runner's policy settings. They keep out every hook but
-   * ours, so a test of what else keeps a planted hook out runs without them.
+   * `false` leaves out the runner's policy settings, except how the CLI gets its key.
+   * They keep out every hook but ours, so a test of what else keeps a planted hook
+   * out runs without them.
    */
   withPolicy?: boolean;
+  /** For a control: the key is in the CLI's env and there is no helper to print it. */
+  keyInEnv?: boolean;
+  /** The command that prints the key, in place of the runner's own. */
+  apiKeyHelper?: string;
+  /** The id of the session to resume. Its transcript is in `cfg`. */
+  resume?: string;
 };
 
 export type TurnResult = {
@@ -220,6 +235,8 @@ export type Session = {
   messages: Array<{ t: number; m: SDKMessage }>;
   /** Send one turn and resolve on its `result` (hard cap `timeoutMs`). */
   send(content: unknown, timeoutMs?: number): Promise<TurnResult>;
+  /** What the runner does when a person presses Stop. */
+  stop(): Promise<void>;
   /** Make the CLI read all its settings again, as its hourly check can. */
   rereadSettings(): Promise<void>;
   /** The `system/init` messages seen so far. */
@@ -266,12 +283,13 @@ export async function openSession(opts: SessionOptions): Promise<Session> {
       NO_PROXY: '',
       NODE_EXTRA_CA_CERTS: opts.server.caFile,
       SSL_CERT_FILE: opts.server.caFile,
-      ANTHROPIC_API_KEY: `ax-cred:${'0'.repeat(32)}`,
+      ANTHROPIC_API_KEY: KEY_PLACEHOLDER,
     },
+    apiKeyPlaceholder: KEY_PLACEHOLDER,
     pythonVenvReady: false,
     homeDir: opts.files,
     systemPrompt: 'You are an AX agent.',
-    resumeSessionId: null,
+    resumeSessionId: opts.resume ?? null,
     modelId: 'claude-sonnet-4-5',
     connectorServers: {},
     hostMcpServer: createHostMcpServer({ client, tools: [] }),
@@ -288,7 +306,13 @@ export async function openSession(opts: SessionOptions): Promise<Session> {
     },
   });
   for (const name of opts.withoutEnv ?? []) delete options.env?.[name];
-  if (opts.withPolicy === false) delete options.managedSettings;
+  const { apiKeyHelper, ...policy } = options.managedSettings ?? {};
+  const helper = opts.apiKeyHelper ?? apiKeyHelper;
+  options.managedSettings = {
+    ...(opts.withPolicy === false ? {} : policy),
+    ...(helper === undefined || opts.keyInEnv === true ? {} : { apiKeyHelper: helper }),
+  };
+  if (opts.keyInEnv === true) options.env = { ...options.env, ANTHROPIC_API_KEY: KEY_PLACEHOLDER };
   options.hooks = { ...options.hooks, ...opts.hooks };
   const q = query({ prompt: prompt(), options });
   let waiter: ((r: TurnResult) => void) | undefined;
@@ -326,6 +350,7 @@ export async function openSession(opts: SessionOptions): Promise<Session> {
         pending.push(content);
         wake?.();
       }),
+    stop: () => processes.stop(() => q.interrupt()),
     rereadSettings: () => q.applyFlagSettings({ cleanupPeriodDays: 29 }),
     inits: () =>
       messages

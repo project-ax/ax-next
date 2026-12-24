@@ -63,9 +63,9 @@
 //      reads USER skills only from $CLAUDE_CONFIG_DIR/skills/ (the host's
 //      read-only projection). The CLI also ships its own BUNDLED skills
 //      (`loop`, `update-config`, `simplify`, `init`, …) inside the binary,
-//      and the same `Skill` tool would open them (TASK-1207). All but its
-//      built-in prompts (`init`, `review`, …) are switched off at the source
-//      (organization-settings-env.ts, bundled-skills-env.ts), and pre-tool-use.ts
+//      and the same `Skill` tool would open them (TASK-1207). `loop` and
+//      `claude-api` are switched off at the source (`buildBundledSkillsEnv()`,
+//      bundled-skills-env.ts); nothing switches off the rest, so pre-tool-use.ts
 //      refuses a `Skill` call for any name that is not a folder in the
 //      projection (projected-skills.ts). `settingSources` is `['user']`, so nothing
 //      the agent writes in its home (`.claude/skills/`, `.claude/settings.json`,

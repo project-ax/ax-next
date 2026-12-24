@@ -6,7 +6,6 @@ import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { query, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { buildOrganizationSettingsEnv } from '../organization-settings-env.js';
 import { stripClaudeCodeEnv } from './real-sdk-env.js';
 
 // ---------------------------------------------------------------------------
@@ -150,7 +149,6 @@ function openQuery(replay: boolean) {
         DISABLE_TELEMETRY: '1',
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
         DISABLE_AUTOUPDATER: '1',
-        ...buildOrganizationSettingsEnv(),
       },
       stderr: () => {},
       permissionMode: 'bypassPermissions',

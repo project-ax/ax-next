@@ -605,7 +605,6 @@ describe('main()', () => {
         systemPrompt: string;
         env: {
           ANTHROPIC_BASE_URL?: string;
-          ANTHROPIC_API_KEY: string;
           HOME?: string;
           PATH?: string;
           TERM?: string;
@@ -621,7 +620,6 @@ describe('main()', () => {
           CLAUDE_CODE_DISABLE_CLAUDE_MDS?: string;
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS?: string;
           CLAUDE_CODE_ENTRYPOINT?: string;
-          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB?: string;
         };
       };
     };
@@ -657,8 +655,11 @@ describe('main()', () => {
     // projection and its quarantine gate.
     expect(queryArg.options.settingSources).toEqual(['user']);
     // Opening a skill must not run a command in its text or a hook in its
-    // frontmatter: the host would never see it.
+    // frontmatter: the host would never see it. And the CLI gets the key's
+    // placeholder from a command, not from its env: with the name in its env it
+    // asks Anthropic for its organization's settings (api-key-helper.ts).
     expect(queryArg.options.managedSettings).toEqual({
+      apiKeyHelper: `echo ${COMPLETE_ENV.ANTHROPIC_API_KEY}`,
       disableSkillShellExecution: true,
       strictPluginOnlyCustomization: ['hooks'],
     });
@@ -677,9 +678,7 @@ describe('main()', () => {
     expect(queryArg.options.systemPrompt).toContain('/uploads/`');
     expect(queryArg.options.systemPrompt).not.toContain('.ax/');
     expect(queryArg.options.env.ANTHROPIC_BASE_URL).toBeUndefined();
-    expect(queryArg.options.env.ANTHROPIC_API_KEY).toBe(
-      COMPLETE_ENV.ANTHROPIC_API_KEY,
-    );
+    expect(queryArg.options.env).not.toHaveProperty('ANTHROPIC_API_KEY');
 
     // TASK-19: the SDK subprocess runs with HOME = the agent's home, and
     // `$HOME/bin` (in the durable home, so binaries the agent installs there
@@ -758,11 +757,8 @@ describe('main()', () => {
     expect(queryArg.options.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe('1');
     expect(queryArg.options.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe('1');
 
-    // The CLI doesn't ask Anthropic for its organization's settings, nor read its
-    // copy of them, which the agent's shell can write. Credential placeholders
-    // still reach Bash.
-    expect(queryArg.options.env.CLAUDE_CODE_ENTRYPOINT).toBe('local-agent');
-    expect(queryArg.options.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBe('0');
+    // The CLI goes to Anthropic under its own name, which the SDK fills in.
+    expect(queryArg.options.env.CLAUDE_CODE_ENTRYPOINT).toBeUndefined();
 
     // Room in the skill listing for 100 skills with full descriptions. With the
     // CLI's own, smaller default the model sees some skills by name only.
@@ -3950,7 +3946,7 @@ describe('main()', () => {
       expect(env['API_TIMEOUT_MS']).toBeUndefined();
     });
 
-    it('happy path: SDK env.HOME is the agent home and ANTHROPIC_API_KEY is preserved', async () => {
+    it('happy path: SDK env.HOME is the agent home', async () => {
       setEnv(COMPLETE_ENV);
       fakeClient = buildFakeClient();
       fakeClient.call.mockImplementation(async (action: string) => {
@@ -3994,19 +3990,13 @@ describe('main()', () => {
       expect(queryMock).toHaveBeenCalledTimes(1);
       const queryArg = queryMock.mock.calls[0]?.[0] as {
         options: {
-          env: { HOME?: string; ANTHROPIC_API_KEY?: string };
+          env: { HOME?: string };
         };
       };
       // HOME is the agent's home. Skill discovery's `'user'` root and the
       // SDK's own state are the separately-forwarded CLAUDE_CONFIG_DIR — see
       // the I-P0-1 test below — which must NOT collapse onto this HOME path.
       expect(queryArg.options.env.HOME).toBe(COMPLETE_ENV.AX_USERFILES_ROOT);
-      // ANTHROPIC_API_KEY is preserved through the spread — the
-      // proxyStartup.providerEnv merge intent is documented here so
-      // a future refactor that drops the spread still trips this test.
-      expect(queryArg.options.env.ANTHROPIC_API_KEY).toBe(
-        COMPLETE_ENV.ANTHROPIC_API_KEY,
-      );
     });
 
     // TASK-1207: buildBundledSkillsEnv() is a floor, spread AFTER

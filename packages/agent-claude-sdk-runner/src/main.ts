@@ -64,8 +64,8 @@ import { createConnectorAuthReporter } from './connector-auth-report.js';
 //
 // The runner holds NO LLM credentials (invariant I5). The vendored
 // @anthropic-ai/claude-agent-sdk calls api.anthropic.com through the
-// host-side credential-proxy (see proxy-startup.ts); the SDK's outbound
-// x-api-key carries an `ax-cred:<hex>` placeholder that the proxy
+// host-side credential-proxy (see proxy-startup.ts); as its key the SDK
+// sends an `ax-cred:<hex>` placeholder (api-key-helper.ts) that the proxy
 // substitutes for the real Anthropic key mid-flight. If the sandbox is
 // compromised, the real key never entered this process.
 //
@@ -314,7 +314,9 @@ export function createClaudeSdkLoop(deps: RunnerDeps): Loop {
       // asserting one value and forwarding another is how a real key sneaks
       // through. The shape is the `ax-cred:<32-hex>` the credential-proxy
       // registry mints; a non-empty check would let a regressed wiring
-      // forward a real `sk-ant-...` key upstream silently.
+      // forward a real `sk-ant-...` key upstream silently. The value also
+      // becomes part of a shell command (api-key-helper.ts), and this shape
+      // has nothing in it for a shell to act on.
       const apiKeyPlaceholder = proxyStartup.providerEnv.ANTHROPIC_API_KEY;
       if (
         typeof apiKeyPlaceholder !== 'string' ||
@@ -343,6 +345,7 @@ export function createClaudeSdkLoop(deps: RunnerDeps): Loop {
           env,
           agentConfig,
           providerEnv: proxyStartup.providerEnv,
+          apiKeyPlaceholder,
           pythonVenvReady,
           homeDir: sdkHome,
           systemPrompt,

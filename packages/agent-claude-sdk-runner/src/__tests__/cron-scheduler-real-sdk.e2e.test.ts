@@ -9,7 +9,6 @@ import { buildBackgroundTasksEnv } from '../background-tasks-env.js';
 import { buildBundledSkillsEnv } from '../bundled-skills-env.js';
 import { buildInstructionFilesEnv } from '../instruction-files-env.js';
 import { createInterruptProcesses } from '../interrupt-processes.js';
-import { buildOrganizationSettingsEnv } from '../organization-settings-env.js';
 import { buildTelemetryEnv } from '../telemetry-env.js';
 import { ALLOWED_SDK_BUILTINS, DENIED_SDK_BUILTINS } from '../tool-names.js';
 import { stripClaudeCodeEnv } from './real-sdk-env.js';
@@ -159,7 +158,7 @@ async function waitFor(cond: () => boolean, ms: number): Promise<void> {
  * `userMessages()` likewise never returns until the session ends). `ready` resolves with the time
  * the CLI answered `initialize`, which it sends after starting its scheduler.
  * `likeMain` adds main.ts's env floor (`buildBundledSkillsEnv()` and the
- * instruction-files, background-tasks and organization-settings switches after it); without it the
+ * instruction-files and background-tasks switches after it); without it the
  * CLI runs with its defaults.
  */
 function openIdleSession(likeMain: boolean): {
@@ -199,7 +198,7 @@ function openIdleSession(likeMain: boolean): {
         ...buildTelemetryEnv(),
         DISABLE_AUTOUPDATER: '1',
         ...(likeMain
-          ? { ...buildBundledSkillsEnv(), ...buildInstructionFilesEnv(), ...buildBackgroundTasksEnv(), ...buildOrganizationSettingsEnv() }
+          ? { ...buildBundledSkillsEnv(), ...buildInstructionFilesEnv(), ...buildBackgroundTasksEnv() }
           : {}),
       },
       tools: [...ALLOWED_SDK_BUILTINS],

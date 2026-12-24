@@ -113,9 +113,9 @@ export function createPreToolUseHook(
 
     if (input.tool_name === 'Skill') {
       // TASK-1207. Unlike the branch above, this is the enforcement path: the
-      // `Skill` tool is allowed, and the CLI offers prompts of its own
-      // through it next to AX's skills. Some of those cannot be switched off
-      // (projected-skills.ts), so a call for any name outside AX's
+      // `Skill` tool is allowed, and the CLI offers its own bundled skills
+      // through it next to AX's. Most of those cannot be switched off
+      // (bundled-skills-env.ts), so a call for any name outside AX's
       // projection is refused here, before the host is asked. So is a
       // projected name the CLI has a command of its own for (TASK-1217,
       // `CLI_COMMAND_NAMES`): the CLI's would run instead. Measured on CLI

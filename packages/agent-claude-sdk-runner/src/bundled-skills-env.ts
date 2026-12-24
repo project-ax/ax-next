@@ -35,17 +35,19 @@
 //     true. KEEP IT even if a future CLI drops the `loop` skill.
 //   - CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL=1 takes `claude-api` out.
 //
-// The other bundled skills (update-config, simplify, …) go with the entrypoint
-// that organization-settings-env.ts sets for another reason, and so would `loop`
-// and `claude-api`. The built-in prompts stay (init, review, security-review).
-// That is why pre-tool-use.ts refuses any `Skill` call whose name is not a folder
-// in AX's projection (projected-skills.ts); it also covers what a future CLI adds.
+// Nothing switches off the rest (update-config, simplify, init, …). That is
+// why pre-tool-use.ts refuses any `Skill` call whose name is not a folder in
+// AX's projection (projected-skills.ts): those two layers together are the
+// fix, and the allowlist also covers bundled skills a future CLI adds.
 //
 // Dead ends, measured so nobody re-tries them:
 //   - `settings.skillOverrides: { loop: 'off' }` changes nothing; the CLI's
 //     resolver is compiled to `return "on"`.
 //   - The session `skills` allowlist exists only on the control-protocol
 //     initialize request, and `query()` in SDK 0.2.119 never sends it.
+//   - CLAUDE_CODE_ENTRYPOINT=local-agent drops every bundled skill, but it
+//     also switches on the CLI's subprocess env scrub and MCP env allowlist,
+//     and gives Anthropic another client's name.
 //   - Bare mode (CLAUDE_CODE_SIMPLE=1) drops AX's own skills too.
 //
 // Capability minimization (invariant #5): this only removes CLI features. It

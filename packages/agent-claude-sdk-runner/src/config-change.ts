@@ -31,8 +31,8 @@
 // It hears only what the CLI's file watchers find. `policy_settings` changes can't
 // be blocked, by the CLI's design; the machine's policy files are root-owned, so
 // the agent can't write them. And the CLI reads every settings file again, asking
-// nobody, when it hears from Anthropic about its organization's settings:
-// organization-settings-env.ts stops it from asking.
+// nobody, when it hears from Anthropic about its organization's settings. It never
+// asks for those, because of how we give it its API key: api-key-helper.ts.
 //
 // The runner's name allowlist (projected-skills.ts) stays: it stops a planted
 // folder from launching even if this hook ever regressed.

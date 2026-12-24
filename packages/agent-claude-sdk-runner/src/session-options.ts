@@ -22,7 +22,6 @@ import { createCanUseTool } from './can-use-tool.js';
 import { buildPolicySettings } from './cli-policy-settings.js';
 import { createConfigChangeHook } from './config-change.js';
 import { buildInstructionFilesEnv } from './instruction-files-env.js';
-import { buildOrganizationSettingsEnv } from './organization-settings-env.js';
 import { createPostToolUseHook } from './post-tool-use.js';
 import { createPreToolUseHook } from './pre-tool-use.js';
 import type { ProjectedSkills } from './projected-skills.js';
@@ -42,6 +41,8 @@ export interface SessionOptionsInput
   agentConfig: Pick<RunnerDeps['agentConfig'], 'allowedTools' | 'disallowedTools'>;
   /** What `setupProxy()` lets through to the CLI: the proxy, its CA, the credential placeholders. */
   providerEnv: Record<string, string>;
+  /** What the CLI sends as its API key. The caller has checked it is a placeholder (api-key-helper.ts). */
+  apiKeyPlaceholder: string;
   /** The Anthropic model id, without the `anthropic/` of the agent's model ref. */
   modelId: string;
   /** The connectors' MCP servers, by tool namespace. */
@@ -64,7 +65,6 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
     client,
     env,
     agentConfig,
-    providerEnv,
     pythonVenvReady,
     homeDir,
     systemPrompt,
@@ -73,6 +73,10 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
     projectedSkills,
     holdLatch,
   } = input;
+
+  // With this name in its env, the CLI asks Anthropic for its organization's
+  // settings and skips our helper. See api-key-helper.ts.
+  const { ANTHROPIC_API_KEY: _, ...providerEnv } = input.providerEnv;
 
   // Python venv PATH layer, computed up front so the $HOME/bin layer below can
   // read the venv-adjusted PATH and append AFTER it (the env literal can't
@@ -99,9 +103,9 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
     // the host's bound id unless the shell's F2a guard demoted it to null
     // (bound id with no resumable transcript → start fresh).
     ...(resumeSessionId !== null ? { resume: resumeSessionId } : {}),
-    // ANTHROPIC_API_KEY is the `ax-cred:<hex>` placeholder (substituted
-    // by the credential-proxy mid-flight); no ANTHROPIC_BASE_URL — SDK
-    // calls api.anthropic.com directly through HTTPS_PROXY.
+    // No ANTHROPIC_API_KEY (the policy settings below have a helper that
+    // prints its placeholder) and no ANTHROPIC_BASE_URL — SDK calls
+    // api.anthropic.com directly through HTTPS_PROXY.
     //
     // The env literal here partitions into two distinct concerns that
     // happen to share the same SDK subprocess env namespace:
@@ -191,10 +195,6 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
       // the model for a turn nobody asked for, and one past its timeout is
       // killed, not backgrounded. Same floor; see background-tasks-env.ts.
       ...buildBackgroundTasksEnv(),
-      // The CLI never asks Anthropic for its organization's settings, and never
-      // reads its copy of them, which the agent's shell can write. Same floor;
-      // see organization-settings-env.ts.
-      ...buildOrganizationSettingsEnv(),
       // Long tool calls (spec §6.3): the SDK's Bash tool may run as long
       // as the turn does, and one model request may take 30 minutes.
       // Only these two names, only when the host sent a turn limit; the
@@ -392,8 +392,9 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
     // Phase 3: the read-only `user` projection ($CLAUDE_CONFIG_DIR/skills/,
     // chmod 0555, written by @ax/installed-skills) is the SOLE USER
     // skill-discovery path. The CLI's bundled skills ship in the binary:
-    // the env above switches them off, and the PreToolUse hook refuses
-    // whatever is left and isn't in the projection (TASK-1207). 'project' is NOT a source: it would load
+    // `buildBundledSkillsEnv()` switches off the two it allows, and the
+    // PreToolUse hook refuses every other skill outside the projection
+    // (TASK-1207). 'project' is NOT a source: it would load
     // `<cwd>/.claude/**` (settings hooks, skills), `<cwd>/CLAUDE.md` and
     // `<cwd>/.mcp.json` from the agent's home, which the agent writes
     // freely — `.claude/skills/evil/SKILL.md` would be discovered directly,
@@ -408,9 +409,10 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
     // I-P0-1 in docs/plans/2026-05-17-skill-install-phase-0-impl.md.
     settingSources: ['user'],
     // Opening a skill doesn't run its commands or its hooks: the host would
-    // never be asked. See cli-policy-settings.ts, and organization-settings-env.ts
-    // for what keeps the agent from undoing it.
-    managedSettings: buildPolicySettings(),
+    // never be asked. See cli-policy-settings.ts. The command that prints the
+    // API key's placeholder is in here too, and keeps the agent from undoing
+    // the rest: see api-key-helper.ts.
+    managedSettings: buildPolicySettings(input.apiKeyPlaceholder),
     // TASK-708: echo each user message back (`isReplay`) as the CLI
     // consumes it. That echo is the ONLY observable sign that a message
     // which arrived mid-turn was folded into the running turn (the CLI's

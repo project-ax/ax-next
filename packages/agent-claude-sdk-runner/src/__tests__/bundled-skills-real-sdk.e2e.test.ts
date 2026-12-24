@@ -6,7 +6,6 @@ import { buildSkillManifestYaml, buildSkillMd } from '@ax/skills-parser';
 import { buildBackgroundTasksEnv } from '../background-tasks-env.js';
 import { buildBundledSkillsEnv } from '../bundled-skills-env.js';
 import { buildInstructionFilesEnv } from '../instruction-files-env.js';
-import { buildOrganizationSettingsEnv } from '../organization-settings-env.js';
 import { CLI_COMMAND_NAMES } from '../projected-skills.js';
 import { buildSkillListingEnv } from '../skill-listing-env.js';
 import { stripClaudeCodeEnv } from './real-sdk-env.js';
@@ -28,14 +27,12 @@ import {
 // The CLI ships skills inside the binary (`loop`, `update-config`, `claude-api`,
 // ...) next to the ones AX installs under $CLAUDE_CONFIG_DIR/skills/. `loop`
 // says "Call CronCreate"; `update-config` writes a settings file nothing loads.
-// Three layers keep them out, and this file pins each on the real binary:
+// Two layers keep them out, and this file pins both on the real binary:
 //
-//   1. `buildOrganizationSettingsEnv()` has another job, and removes them all on
-//      the way (the CLI then says "Unknown skill" before any hook runs). The
-//      CLI's built-in prompts (`init`, `review`, `security-review`) stay.
-//   2. `buildBundledSkillsEnv()` removes `loop` and `claude-api` on its own.
-//   3. `createPreToolUseHook({ projectedSkills })` refuses every `Skill` call
-//      whose name is not a folder AX installed.
+//   1. `buildBundledSkillsEnv()` removes `loop` and `claude-api` (the CLI then
+//      says "Unknown skill" before any hook runs).
+//   2. `createPreToolUseHook({ projectedSkills })` refuses every other `Skill`
+//      call whose name is not a folder AX installed.
 //
 // TASK-1217 adds two things (item 2): the CLI also answers to 16 command names
 // of its own (`CLI_COMMAND_NAMES`), not only the ones in the model's listing.
@@ -79,17 +76,14 @@ afterEach(async () => {
  * One turn through the real CLI, configured like main.ts (`openSession`). `without`
  * leaves something out, mostly for a control:
  *   - `everything`: all that this file is about, so the CLI runs with its defaults;
- *   - `organization-settings`: `buildOrganizationSettingsEnv`, so the CLI has its
- *     bundled skills;
  *   - `hook`: the PreToolUse hook that refuses any `Skill` call outside AX's projection;
  *   - `listing-room`: the room for the skill listing;
  *   - `policy`: the policy settings.
  */
 async function runOneTurn(
-  ...without: Array<'everything' | 'organization-settings' | 'hook' | 'listing-room' | 'policy'>
+  ...without: Array<'everything' | 'hook' | 'listing-room' | 'policy'>
 ): Promise<{ seen: SDKMessage[]; asked: string[] }> {
   const all = without.includes('everything');
-  const organization = Object.keys(buildOrganizationSettingsEnv());
   const room = Object.keys(buildSkillListingEnv());
   const others = Object.keys({ ...buildBundledSkillsEnv(), ...buildInstructionFilesEnv(), ...buildBackgroundTasksEnv() });
   const { client, asked } = stubIpcClient();
@@ -99,7 +93,6 @@ async function runOneTurn(
     server, cfg, files, client,
     env: stripClaudeCodeEnv(),
     withoutEnv: [
-      ...(all || without.includes('organization-settings') ? organization : []),
       ...(all || without.includes('listing-room') ? room : []),
       ...(all ? others : []),
     ],
@@ -188,15 +181,8 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
     return [...union].sort();
   }
 
-  it('FIX: configured like main.ts, the session has the installed skill and none of the CLI\'s', async () => {
+  it('FIX: configured like main.ts, the session has the installed skill and neither loop nor claude-api, and DRIFT: we know every name the CLI answers to', async () => {
     const { seen } = await runOneTurn();
-    expect(initSkills(seen)).toEqual(['weekly-report']);
-    // What is left are commands, and every one is a name we refuse.
-    expect(cliNames(seen).filter((name) => !CLI_COMMAND_NAMES.has(name))).toEqual([]);
-  }, 60_000);
-
-  it('FIX: with its bundled skills, the CLI has neither loop nor claude-api, and DRIFT: we know every name it answers to', async () => {
-    const { seen } = await runOneTurn('organization-settings');
     const skills = initSkills(seen);
     expect(skills).toContain('weekly-report');
     expect(skills).not.toContain('loop');
@@ -209,12 +195,9 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
     ).toEqual([...CLI_COMMAND_NAMES].sort());
   }, 60_000);
 
-  it('FIX: update-config is unknown to the CLI, and refused by the runner if it ever is known', async () => {
+  it('FIX: update-config is refused by the runner', async () => {
     skillCall = 'update-config';
-    await runOneTurn();
-    expect(skillResult()).toMatchObject({ isError: true, text: expect.stringContaining('Unknown skill: update-config') });
-
-    const { asked } = await runOneTurn('organization-settings');
+    const { asked } = await runOneTurn();
     const r = skillResult();
     expect(r.isError).toBe(true);
     expect(r.text).toContain("not one of this agent's skills");
@@ -263,9 +246,9 @@ describe.skipIf(!HAVE_BINARY)('bundled skills on the real claude-sdk binary (TAS
   }
   const CLI_SIMPLIFY = 'Launch Three Review Agents in Parallel';
 
-  it('collision CONTROL: without the hook a CLI that has its bundled skills launches ITS simplify, not the AX one (the TASK-1207 hole, re-pinned)', async () => {
+  it('collision CONTROL: without the hook the CLI launches ITS simplify, not the AX one (the TASK-1207 hole, re-pinned)', async () => {
     await projectShadowedSimplify();
-    await runOneTurn('organization-settings', 'hook');
+    await runOneTurn('hook');
     const r = skillResult();
     expect(r.isError).toBe(false);
     expect(r.text).toContain('Launching skill: simplify');

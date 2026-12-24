@@ -41,7 +41,7 @@ import {
 //     re-read after compaction. `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`
 //     (buildInstructionFilesEnv) stops it at start and after compaction.
 //   - remote-settings.json, and the reload no `ConfigChange` hook can block:
-//     organization-settings-real-sdk.e2e.test.ts.
+//     api-key-helper-real-sdk.e2e.test.ts.
 //
 // Every CONTROL shows the plant is live on this binary; every FIX uses the
 // PRODUCTION control (createConfigChangeHook, buildInstructionFilesEnv, the

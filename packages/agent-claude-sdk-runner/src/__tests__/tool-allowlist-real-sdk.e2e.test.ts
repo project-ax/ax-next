@@ -13,7 +13,6 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { createInterruptProcesses } from '../interrupt-processes.js';
-import { buildOrganizationSettingsEnv } from '../organization-settings-env.js';
 import {
   ALLOWED_SDK_BUILTINS,
   DENIED_SDK_BUILTINS,
@@ -184,7 +183,6 @@ async function runOneTurn(runner: boolean | 'tools-only'): Promise<SDKMessage[]>
         DISABLE_TELEMETRY: '1',
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
         DISABLE_AUTOUPDATER: '1',
-        ...buildOrganizationSettingsEnv(),
       },
       allowedTools: ['Skill'],
       canUseTool: async (_name: string, input: Record<string, unknown>) =>

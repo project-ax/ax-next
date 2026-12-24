@@ -7,10 +7,10 @@
 // session started with (k8s: runner-core's materializer, from
 // AX_INSTALLED_SKILLS_JSON; subprocess: the host's open-session). A person's and
 // the company's skills are fetched from the host while the runner starts
-// (runner-core's fetched-skills.ts). But the same tool also opens what the CLI
-// ships inside its binary. Its bundled skills are switched off
-// (organization-settings-env.ts, bundled-skills-env.ts); its built-in prompts
-// (init, review, security-review) can't be, and a future CLI may add more.
+// (runner-core's fetched-skills.ts). But the same tool also opens the skills the
+// CLI ships inside its binary (update-config, simplify, init, …), and only two of
+// those can be switched off (bundled-skills-env.ts). `update-config`, for one, has
+// the model set up hooks in a settings file nothing loads and then say done.
 //
 // So the PreToolUse hook (pre-tool-use.ts) refuses any `Skill` call whose name
 // is not a folder in the projection. Two pieces live here:
@@ -102,8 +102,8 @@ const ECHOABLE_SKILL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,63}$/;
 const SCHEDULING_SKILL_NAMES: ReadonlySet<string> = new Set(['loop', 'schedule', 'cron']);
 
 /**
- * Every name the pinned CLI answers to itself, bundled skills included. An AX
- * skill with one of these names never runs. The list lives in @ax/skills-parser (`RESERVED_SKILL_IDS`),
+ * Every name the pinned CLI answers to itself. An AX skill with one of these
+ * names never runs. The list lives in @ax/skills-parser (`RESERVED_SKILL_IDS`),
  * so that saving a skill avoids the same names this file refuses;
  * `bundled-skills-real-sdk.e2e.test.ts` (DRIFT) checks it on every CLI bump.
  *
@@ -142,9 +142,8 @@ export function skillRefusal(
     );
   }
   // TASK-1217: an installed skill the CLI shadows. The allowlist alone would
-  // let it through, and a CLI with its bundled skills would then run its own of
-  // that name (measured with `simplify`). Ours has none
-  // (organization-settings-env.ts); this holds if that ever changes.
+  // let it through, and the CLI would then run its own command of that name
+  // (measured with `simplify`).
   if (name !== '' && projected.names.has(name) && CLI_COMMAND_NAMES.has(name)) {
     return (
       `${label} can't be opened here, because the agent's toolkit has a built-in command ` +

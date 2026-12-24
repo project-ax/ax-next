@@ -1,5 +1,6 @@
 // ---------------------------------------------------------------------------
-// Opening a skill doesn't run its commands or its hooks.
+// The CLI's policy: opening a skill doesn't run its commands or its hooks, and the
+// API key comes from our helper (api-key-helper.ts).
 //
 // The CLI runs a command written in a skill's text (`` !`command` `` or a block
 // fenced with ```` ```! ````) as it opens the skill. That is not a Bash call, so
@@ -24,16 +25,22 @@
 // the CLI writes those to a file in /tmp, and a hook the agent added there ran.
 //
 // Only the CLI's highest policy counts, and the settings its organization has at
-// Anthropic rank above ours. organization-settings-env.ts keeps those out.
+// Anthropic rank above ours. The helper keeps those out: with it the CLI never asks
+// for them.
 //
-// Measured on CLI 2.1.119. `bundled-skills-real-sdk.e2e.test.ts` checks both
+// Measured on CLI 2.1.119. `bundled-skills-real-sdk.e2e.test.ts` checks both skill
 // settings on the real binary, and `config-dir-mid-session-real-sdk.e2e.test.ts`
 // that our own hooks still run.
 // ---------------------------------------------------------------------------
 
 import type { Settings } from '@anthropic-ai/claude-agent-sdk';
+import { buildApiKeyHelper } from './api-key-helper.js';
 
 /** The CLI's policy for this session (`query()`'s `managedSettings`). */
-export function buildPolicySettings(): Settings {
-  return { disableSkillShellExecution: true, strictPluginOnlyCustomization: ['hooks'] };
+export function buildPolicySettings(apiKeyPlaceholder: string): Settings {
+  return {
+    apiKeyHelper: buildApiKeyHelper(apiKeyPlaceholder),
+    disableSkillShellExecution: true,
+    strictPluginOnlyCustomization: ['hooks'],
+  };
 }
