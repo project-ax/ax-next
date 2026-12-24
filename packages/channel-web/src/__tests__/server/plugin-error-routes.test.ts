@@ -204,13 +204,13 @@ const SITES: Site[] = [
     codes: { 'not-found': NOT_FOUND_CONV, forbidden: NOT_FOUND_CONV },
   },
   {
-    name: 'connections GET / agents:resolve (resolveAgentOr404)',
+    name: 'allowed-sites GET / agents:resolve (resolveAgentOr404)',
     hook: 'agents:resolve',
     event: 'connections_agent_resolve_failed',
     run: async (bus) => {
       const h = makeConnectionsHandlers({ bus, initCtx });
       const { res, captured } = fakeRes();
-      await h.get(fakeReq(undefined, { agentId: 'agt_test' }), res);
+      await h.listAllowedSites(fakeReq(undefined, { agentId: 'agt_test' }), res);
       return captured;
     },
     codes: {

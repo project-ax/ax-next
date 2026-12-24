@@ -1,6 +1,6 @@
-// Pure SKILL.md (de)serialization re-exported on the browser-safe subpath:
-// parse + build are the single round-trip authority the form-first skill editor
-// (TASK-133) leans on, `splitSkillMd` slices the frontmatter fence so the editor
+// Pure SKILL.md reading and editing, re-exported on the browser-safe subpath:
+// the company skill editor (channel-web's `SkillForm`) checks and edits a manifest
+// with what the server uses, and `splitSkillMd` slices the frontmatter fence so it
 // doesn't re-implement the regex.
-export { parseSkillManifest, buildSkillManifestYaml, splitSkillMd } from '@ax/skills-parser';
+export { parseSkillManifest, editSkillManifest, splitSkillMd } from '@ax/skills-parser';
 export type { ManifestCode, ParsedManifest, ParseResult } from '@ax/skills-parser';

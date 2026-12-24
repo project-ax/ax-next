@@ -53,11 +53,11 @@ vi.mock('../AgentSelfImprovementSection', () => ({
   AgentDefaultControls: () => null,
 }));
 vi.mock('@/components/admin/DefaultRoutinesSection', () => ({ DefaultRoutinesSection: () => null }));
-// Settings opens on Skills, whose app store has its own data layer and tests: only its body is stubbed.
-vi.mock('@/components/settings/SkillsTab', async () => {
+// Settings opens on Sites, whose lists have their own data layer and tests: only its body is stubbed.
+vi.mock('@/components/settings/SitesTab', async () => {
   const { ListPage } = await import('@project-ax/ui');
   const { useAdminPage } = await import('@/components/admin/admin-page');
-  return { SkillsTab: () => <ListPage {...useAdminPage('skills')}><div /></ListPage> };
+  return { SitesTab: () => <ListPage {...useAdminPage('sites')}><div /></ListPage> };
 });
 
 const LIST = '/workspace/settings/routines';
@@ -336,7 +336,7 @@ describe('closing Settings after an editor', () => {
     fireEvent.pointerDown(trigger, new PointerEvent('pointerdown', { bubbles: true }));
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByRole('menuitem', { name: /Settings/i }));
-    await heading('Skills');
+    await heading('Sites');
     fireEvent.click(screen.getByRole('button', { name: /^Routines$/ }));
     await heading('Routines');
     fireEvent.click(await screen.findByRole('button', { name: `Edit ${row.name}` }));
@@ -354,8 +354,8 @@ describe('closing Settings after an editor', () => {
 
   it('a tab reached from the editor, then close: back on Tasks', async () => {
     await openRoutinesFromTasks();
-    fireEvent.click(screen.getByRole('button', { name: /^Skills$/ }));
-    await heading('Skills');
+    fireEvent.click(screen.getByRole('button', { name: /^Sites$/ }));
+    await heading('Sites');
     fireEvent.click(screen.getByRole('button', { name: /^Back to workspace$/i }));
     await heading('Tasks');
     expect(currentPath()).toBe('/workspace/tasks');

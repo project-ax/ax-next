@@ -1,8 +1,6 @@
-import type { AuthoredSkillListing, SkillSummary } from '@ax/skills';
 import type { AgentAppsRead } from '@ax/apps-bridge-contract';
 import type { AdminAgent } from '@/lib/admin';
 import type { } from '@/lib/agent-slack';
-import type { CatalogSkillListing, ConnectionsResponse } from '@/lib/connections';
 import type { AgentDefaultState, RoutineConsent, RoutineListPage } from '@/lib/routines';
 import type { AgentDetail } from '@/lib/workspace-api';
 import type {
@@ -25,7 +23,6 @@ const juniper: AdminAgent = {
   allowedTools: [],
   mcpConfigIds: [],
   model: 'default',
-  skillAttachments: [],
   connectorAttachments: ['calendar', 'mail', 'tracker'],
   shared: true,
   isOwner: true,
@@ -215,73 +212,6 @@ export const memoryAnswers: Answers = {
     degraded: [],
     visibility: 'personal',
   } satisfies FactMemoryPage,
-};
-
-export const skillsAnswers: Answers = {
-  [`GET /api/chat/connections/${JUNIPER}`]: {
-    agentId: JUNIPER,
-    skills: [
-      {
-        skillId: 'customer-email',
-        description: 'Write customer email in our voice, and check the list before sending.',
-        source: 'agent',
-        removable: true,
-      },
-      {
-        skillId: 'meeting-notes',
-        description: 'Turn rough notes into decisions, owners and dates.',
-        source: 'default',
-        removable: false,
-      },
-      {
-        skillId: 'quarterly-report-for-the-whole-company',
-        description:
-          'Pull the numbers from the shared sheet, compare them with last quarter, explain anything that moved by more than a tenth, and lay it all out on two pages.',
-        source: 'user',
-        removable: true,
-      },
-    ],
-  } satisfies ConnectionsResponse,
-  'GET /api/chat/catalog-skills': {
-    skills: [
-      {
-        skillId: 'invoice-check',
-        description: 'Match invoices to payments and list what is missing.',
-        defaultAttached: false,
-        connectors: [],
-      },
-      {
-        skillId: 'travel-plans',
-        description: 'Compare trains, flights and hotels for a trip.',
-        defaultAttached: false,
-        connectors: ['calendar'],
-      },
-    ] satisfies CatalogSkillListing[],
-  },
-  'GET /settings/skills': {
-    skills: [
-      {
-        id: 'quarterly-report-for-the-whole-company',
-        description: 'Pull the numbers from the shared sheet and lay them out on two pages.',
-        version: 3,
-        connectors: [],
-        defaultAttached: false,
-        updatedAt: ago(8 * DAY),
-        scope: 'user',
-        ownerUserId: PEOPLE.admin.id,
-      },
-    ] satisfies SkillSummary[],
-  },
-  'GET /settings/skills/authored': {
-    skills: [
-      {
-        skillId: 'launch-checklist',
-        agentId: JUNIPER,
-        description: 'Walk through everything that has to be ready before a launch.',
-        status: 'active',
-      },
-    ] satisfies AuthoredSkillListing[],
-  },
 };
 
 export const housekeepingAnswers: Answers = {

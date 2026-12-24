@@ -52,7 +52,7 @@ import {
   refocusNewAgentViewWhenReady,
 } from './lib/new-agent-return-focus';
 import { AdminShell } from './components/admin/AdminShell';
-import type { AdminTabId } from './components/admin/AdminSidebar';
+import { FIRST_SETTINGS_TAB, type AdminTabId } from './components/admin/AdminSidebar';
 import { currentPath, pushPath, readOpenedFrom, readReturnTo, replacePath, useAppPath } from './lib/app-history';
 import {
   allowedSettingsRoute,
@@ -352,11 +352,12 @@ const AppContent = ({
   // A non-admin on an admin-only page sees the nearest page they may open, and the address is replaced to match below.
   const path = useAppPath();
   const parsedSettings = parseSettingsRoute(path);
-  const settingsRoute: SettingsRoute | null =
-    parsedSettings === null ? null : allowedSettingsRoute(parsedSettings, user.role === 'admin');
+  const allowedSettings = parsedSettings === null ? null : allowedSettingsRoute(parsedSettings, user.role === 'admin');
+  const settingsPath = allowedSettings === null ? null : settingsRoutePath(allowedSettings);
+  // An old skill address is the workspace's Skills page, so the workspace draws it.
+  const settingsRoute = allowedSettings?.kind === 'moved-to-skills' ? null : allowedSettings;
   const settingsOpen = settingsRoute !== null;
-  const settingsPath = settingsRoute === null ? null : settingsRoutePath(settingsRoute);
-  // One spelling per page (`/workspace/settings` is Skills), and the admin-only rule above, in the address too. The
+  // One spelling per page (`/workspace/settings` is its first tab), and the two rules above, in the address too. The
   // entry's `returnTo` rides along, so closing still goes back to where Settings was opened from.
   useEffect(() => {
     if (settingsPath !== null && settingsPath !== path) replacePath(settingsPath, carriedReturnTo());
@@ -436,7 +437,7 @@ const AppContent = ({
   // after tab clicks would only step back one tab — or to the workspace when there is none (a reload, a link).
   // An editor inside Settings remembers the TAB it was opened from, so closing from it (or from a tab reached after
   // it) goes to where Settings itself was opened from: `readOpenedFrom`, the start of the chain, which opening names.
-  const openSettings = useCallback((tab: AdminTabId = 'skills') => {
+  const openSettings = useCallback((tab: AdminTabId = FIRST_SETTINGS_TAB) => {
     leaveThen(() => {
       const from = currentPath();
       pushPath(settingsRoutePath({ kind: 'settings', tab }), { returnTo: from, openedFrom: from });

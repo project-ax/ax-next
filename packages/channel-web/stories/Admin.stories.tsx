@@ -3,10 +3,13 @@ import { userEvent, within } from 'storybook/test';
 import { screen } from './lib/screen';
 import {
   branded,
+  companySkills,
   connectorAnswers,
+  editCompanySkill,
   editConnector,
   modelAnswers,
   modelKeys,
+  noCompanySkills,
   noConnectors,
   signInMethods,
   teamAnswers,
@@ -15,6 +18,16 @@ import {
 import { slackConnected, slackNotSetUp } from './data/slack';
 
 export default { title: 'Admin' } satisfies Meta;
+
+export const Skills = screen({ path: '/workspace/settings/skills', heading: 'Skills', answers: companySkills });
+
+export const SkillsEmpty = screen({ path: '/workspace/settings/skills', heading: 'Skills', answers: noCompanySkills });
+
+export const SkillEditor = screen({
+  path: '/workspace/settings/skills/workspace/ticket-triage/edit',
+  heading: 'Edit skill: ticket-triage',
+  answers: editCompanySkill,
+});
 
 export const Connectors = screen({
   path: '/workspace/settings/connectors',

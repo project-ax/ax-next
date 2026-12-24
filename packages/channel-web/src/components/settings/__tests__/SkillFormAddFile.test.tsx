@@ -4,26 +4,20 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { SkillForm, type SkillEditorApi } from '../SkillForm';
+import { getSkill } from '@/lib/skills';
+import type { SkillDetail } from '@ax/skills';
+import { SkillForm } from '../SkillForm';
 
 vi.mock('@/lib/connectors', () => ({ listConnectors: vi.fn(async () => []) }));
-
-function apiWithFiles(n: number): SkillEditorApi {
-  const files = Array.from({ length: n }, (_, i) => ({ path: `f${i}.txt`, contents: 'x' }));
-  return {
-    getSkill: vi.fn(async () => ({
-      manifestYaml: 'name: demo\ndescription: Demo skill.\nversion: 1\n',
-      bodyMd: 'Body.',
-      files,
-      defaultAttached: false,
-    })) as unknown as SkillEditorApi['getSkill'],
-    upsertSkill: vi.fn(),
-    updateSkill: vi.fn(),
-  };
-}
+vi.mock('@/lib/skills', () => ({ getSkill: vi.fn(), upsertSkill: vi.fn(), updateSkill: vi.fn() }));
 
 async function addFileButton(n: number): Promise<HTMLElement> {
-  render(<SkillForm skillId="demo" api={apiWithFiles(n)} onSaved={vi.fn()} onCancel={vi.fn()} />);
+  vi.mocked(getSkill).mockResolvedValue({
+    manifestYaml: 'name: demo\ndescription: Demo skill.\nversion: 1\n',
+    bodyMd: 'Body.',
+    files: Array.from({ length: n }, (_, i) => ({ path: `f${i}.txt`, contents: 'x' })),
+  } as unknown as SkillDetail);
+  render(<SkillForm skillId="demo" onSaved={vi.fn()} onCancel={vi.fn()} />);
   fireEvent.click(await screen.findByRole('button', { name: /Advanced/ }));
   return screen.findByRole('button', { name: 'Add file' });
 }

@@ -49,7 +49,6 @@ export interface AdminAgent {
   mcpConfigIds: string[];
   model: string;
   requestedModel?: string;
-  skillAttachments: Array<{ skillId: string; credentialBindings: Record<string, string> }>;
   /** TASK-107 — the connector ids attached to this agent (the first-class
    *  per-agent connector-attachment store, replacing TASK-98's mcpConfigIds
    *  stopgap). Written by the workspace rail's attach/detach (TASK-799). */
@@ -247,27 +246,6 @@ export async function deleteAgent(id: string): Promise<void> {
   if (!res.ok) throw new Error(`delete agent: ${res.status}`);
 }
 
-export async function patchAgentSkillAttachments(
-  agentId: string,
-  skillAttachments: Array<{ skillId: string; credentialBindings: Record<string, string> }>,
-): Promise<AdminAgent> {
-  const res = await fetch(
-    `/admin/agents/${encodeURIComponent(agentId)}/skill-attachments`,
-    {
-      method: 'PATCH',
-      headers: writeHeaders,
-      credentials: 'include',
-      body: JSON.stringify({ skillAttachments }),
-    },
-  );
-  if (!res.ok) {
-    const excerpt = await res.text().catch(() => '');
-    throw new Error(`patch skill attachments: ${res.status} ${excerpt.slice(0, 200)}`);
-  }
-  const out = (await res.json()) as { agent: AdminAgent };
-  return out.agent;
-}
-
 // MCP servers ------------------------------------------------------------
 // TASK-98 collapsed the standalone admin MCP-server surface into the
 // connector registry (invariant #4 — one source of truth). The client
@@ -277,92 +255,6 @@ export async function patchAgentSkillAttachments(
 // is non-empty, managed via `lib/connectors.ts` + `/admin/connectors`.
 // Connectors reach an agent through `agent.connectorAttachments` (above),
 // written by the workspace rail — not through `mcpConfigIds`.
-
-// Authored skills --------------------------------------------------------
-// E3: list the skills an agent has written in its workspace and promote
-// one to an installed skill with admin-chosen capability grants.
-
-/**
- * The Error an authored-skills call throws on a non-2xx. A 5xx is the host's
- * fault, so it is an `HttpError`: its message is the shared sentence for that
- * status (TASK-1028: promote used to show a bare "internal"), the status
- * stays on it for logs, and the body is never rendered. Anything
- * else carries the server's `{ error }`, which for a 400 is the caller's to
- * fix (a manifest refusal, a bad grant).
- */
-async function authoredSkillsError(res: Response, label: string): Promise<Error> {
-  if (res.status >= 500) return new HttpError(label, res.status);
-  const excerpt = await res.text().catch(() => '');
-  const msg = (() => {
-    try {
-      return (JSON.parse(excerpt) as { error?: string }).error ?? excerpt;
-    } catch {
-      return excerpt;
-    }
-  })();
-  return new Error(msg || `${label}: ${res.status}`);
-}
-
-export interface AuthoredSkill {
-  id: string;
-  description: string;
-  version: number;
-  bodyMd: string;
-  hasForbiddenCapabilities: boolean;
-}
-
-export async function listAuthoredSkills(agentId: string): Promise<AuthoredSkill[]> {
-  const res = await fetch(
-    `/admin/agents/${encodeURIComponent(agentId)}/authored-skills`,
-    { credentials: 'include' },
-  );
-  if (!res.ok) throw await authoredSkillsError(res, 'list authored-skills');
-  const body = (await res.json()) as { skills: AuthoredSkill[] };
-  return body.skills;
-}
-
-export interface PromoteGrants {
-  allowedHosts: string[];
-  credentials: Array<{ slot: string; kind: 'api-key' }>;
-  mcpServers: never[];
-}
-
-export async function promoteAuthoredSkill(
-  agentId: string,
-  body: { skillId: string; targetScope: 'global' | 'user'; grants: PromoteGrants },
-): Promise<{ promoted: true; skillId: string; targetScope: string }> {
-  const res = await fetch(
-    `/admin/agents/${encodeURIComponent(agentId)}/authored-skills/promote`,
-    {
-      method: 'POST',
-      headers: writeHeaders,
-      credentials: 'include',
-      body: JSON.stringify(body),
-    },
-  );
-  if (!res.ok) throw await authoredSkillsError(res, 'promote authored-skill');
-  return res.json() as Promise<{ promoted: true; skillId: string; targetScope: string }>;
-}
-
-/**
- * Delete an agent-authored draft (the Delete affordance on AuthoredSkillsSection).
- * Admin-only on the server; the server resolves the agent's owner and removes the
- * draft via @ax/skills' delete-authored hook. 204 on success (idempotent).
- */
-export async function deleteAuthoredSkill(
-  agentId: string,
-  skillId: string,
-): Promise<void> {
-  const res = await fetch(
-    `/admin/agents/${encodeURIComponent(agentId)}/authored-skills/${encodeURIComponent(skillId)}`,
-    {
-      method: 'DELETE',
-      headers: { 'x-requested-with': 'ax-admin' },
-      credentials: 'include',
-    },
-  );
-  if (!res.ok) throw await authoredSkillsError(res, 'delete authored-skill');
-}
 
 // Teams ------------------------------------------------------------------
 // Listing is all the SPA does today: TeamList shows the caller's teams and

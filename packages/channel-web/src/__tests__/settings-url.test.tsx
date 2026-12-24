@@ -51,10 +51,10 @@ vi.mock('../lib/workspace-api', async (importOriginal) => {
 });
 
 // Each tab this file visits: its real page frame (title, focus target), a stub inside.
-vi.mock('../components/settings/SkillsTab', async () => {
+vi.mock('../components/settings/CompanySkillsTab', async () => {
   const { ListPage } = await import('@project-ax/ui');
   const { useAdminPage } = await import('../components/admin/admin-page');
-  return { SkillsTab: () => <ListPage {...useAdminPage('skills')}><div /></ListPage> };
+  return { CompanySkillsTab: () => <ListPage {...useAdminPage('skills')}><div>The company’s</div></ListPage> };
 });
 vi.mock('../components/settings/SitesTab', async () => {
   const { ListPage } = await import('@project-ax/ui');
@@ -97,7 +97,8 @@ function installShellFetch(): void {
         json: async () => [{ agentId: 'a1', displayName: 'Scout', visibility: 'personal' }],
       };
     }
-    return { ok: true, status: 200, json: async () => ({}) };
+    const body = url.endsWith('/api/skills') ? { skills: [], canTeach: false } : {};
+    return { ok: true, status: 200, json: async () => body };
   }) as unknown as typeof fetch;
 }
 
@@ -123,7 +124,7 @@ async function openSettingsFromWorkspace(): Promise<void> {
   fireEvent.pointerDown(trigger, new PointerEvent('pointerdown', { bubbles: true }));
   fireEvent.click(trigger);
   fireEvent.click(await waitFor(() => screen.getByRole('menuitem', { name: /Settings/i })));
-  await screen.findByRole('heading', { level: 1, name: 'Skills' });
+  await screen.findByRole('heading', { level: 1, name: 'Sites' });
 }
 
 const heading = (name: string) => screen.findByRole('heading', { level: 1, name });
@@ -134,11 +135,11 @@ async function expectFocusOnOpener(): Promise<void> {
 }
 
 describe('Settings URLs (S6b-3a)', () => {
-  it('opening Settings from the user menu goes to /workspace/settings/skills and focuses its title', async () => {
+  it('opening Settings from the user menu goes to its first tab and focuses the title', async () => {
     render(<App />);
     await openSettingsFromWorkspace();
-    expect(window.location.pathname).toBe('/workspace/settings/skills');
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Skills' })));
+    expect(window.location.pathname).toBe('/workspace/settings/sites');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Sites' })));
   });
 
   it('a tab click pushes its path; browser Back returns to the previous tab', async () => {
@@ -146,18 +147,18 @@ describe('Settings URLs (S6b-3a)', () => {
     await openSettingsFromWorkspace();
     const before = window.history.length;
 
-    const sites = screen.getByRole('button', { name: /^Sites$/ });
-    sites.focus();
-    fireEvent.click(sites);
-    await heading('Sites');
-    expect(window.location.pathname).toBe('/workspace/settings/sites');
+    const storage = screen.getByRole('button', { name: /^Storage$/ });
+    storage.focus();
+    fireEvent.click(storage);
+    await heading('Storage');
+    expect(window.location.pathname).toBe('/workspace/settings/storage');
     expect(window.history.length).toBe(before + 1);
     // A tab click doesn't move focus: it stays on the nav item the person chose.
-    expect(document.activeElement).toBe(sites);
+    expect(document.activeElement).toBe(storage);
 
     window.history.back();
-    await heading('Skills');
-    expect(window.location.pathname).toBe('/workspace/settings/skills');
+    await heading('Sites');
+    expect(window.location.pathname).toBe('/workspace/settings/sites');
   });
 
   it('a reload on /workspace/settings/branding opens Branding', async () => {
@@ -185,8 +186,8 @@ describe('Settings URLs (S6b-3a)', () => {
     render(<App />);
     await openSettingsFromWorkspace();
 
-    fireEvent.click(screen.getByRole('button', { name: /^Sites$/ }));
-    await heading('Sites');
+    fireEvent.click(screen.getByRole('button', { name: /^Routines$/ }));
+    await heading('Routines');
     fireEvent.click(screen.getByRole('button', { name: /^Storage$/ }));
     await heading('Storage');
     fireEvent.click(screen.getByRole('button', { name: /^Back to workspace$/i }));
@@ -215,14 +216,14 @@ describe('Settings URLs (S6b-3a)', () => {
 
     await waitFor(() => expect(window.location.pathname).toBe('/workspace/tasks'));
     await expectFocusOnOpener();
-    expect(screen.queryByRole('heading', { level: 1, name: 'Skills' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Sites' })).toBeNull();
   });
 
-  it('a non-admin on /workspace/settings/connectors lands on Skills and the URL says so', async () => {
+  it('a non-admin on /workspace/settings/connectors lands on the first tab and the URL says so', async () => {
     window.history.replaceState(null, '', '/workspace/settings/connectors');
     render(<App />);
-    await heading('Skills');
-    await waitFor(() => expect(window.location.pathname).toBe('/workspace/settings/skills'));
+    await heading('Sites');
+    await waitFor(() => expect(window.location.pathname).toBe('/workspace/settings/sites'));
     expect(screen.queryByRole('heading', { level: 1, name: 'Connectors' })).toBeNull();
   });
 
@@ -233,11 +234,12 @@ describe('Settings URLs (S6b-3a)', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/workspace/settings/routines'));
   });
 
-  it('a non-canonical Settings path is replaced with its one spelling', async () => {
+  it.each([ALICE, ALICE_ADMIN])('/workspace/settings opens the first tab, and the address says so (%#)', async (session) => {
+    vi.mocked(getSession).mockResolvedValue(session);
     window.history.replaceState(null, '', '/workspace/settings');
     render(<App />);
-    await heading('Skills');
-    await waitFor(() => expect(window.location.pathname).toBe('/workspace/settings/skills'));
+    await heading('Sites');
+    await waitFor(() => expect(window.location.pathname).toBe('/workspace/settings/sites'));
   });
 
   it('an admin back from Slack lands on /workspace/settings/slack', async () => {
@@ -247,5 +249,70 @@ describe('Settings URLs (S6b-3a)', () => {
     await heading('Slack');
     expect(window.location.pathname).toBe('/workspace/settings/slack');
     expect(window.location.search).toBe('');
+  });
+});
+
+/** Skills used to be installed in Settings, per person and per agent. They have one page now, in the workspace. */
+describe('where the old skill addresses lead', () => {
+  const OLD = [
+    '/workspace/settings/skills/new',
+    '/workspace/settings/skills/weekly-report/edit',
+    '/workspace/settings/skills/agents/a1/new',
+    '/workspace/settings/agents/a1/authored/weekly-report/promote',
+    '/workspace/agents/a1/settings/skills',
+  ];
+  const ADMINS = ['/workspace/settings/skills', '/workspace/settings/skills/workspace/new', '/workspace/settings/skills/workspace/weekly-report/edit'];
+
+  /** The Skills page itself: under the workspace's own sidebar, not Settings'. */
+  async function onSkillsPage(): Promise<void> {
+    await heading('Skills');
+    await waitFor(() => expect(window.location.pathname).toBe('/workspace/skills'));
+    expect(userMenuTrigger()).toBeVisible();
+    expect(screen.queryByRole('button', { name: /^Back to workspace$/i })).toBeNull();
+  }
+
+  it.each([
+    ...OLD.flatMap((path) => [[path, 'anyone', ALICE], [path, 'an admin', ALICE_ADMIN]] as const),
+    ...ADMINS.map((path) => [path, 'anyone but an admin', ALICE] as const),
+  ])('%s is the Skills page for %s, and Back doesn’t return to it', async (path, _who, session) => {
+    vi.mocked(getSession).mockResolvedValue(session);
+    window.history.pushState(null, '', '/workspace/tasks');
+    window.history.pushState(null, '', path);
+    const steps = window.history.length;
+    render(<App />);
+    await onSkillsPage();
+    expect(window.history.length).toBe(steps);
+
+    window.history.back();
+    await waitFor(() => expect(window.location.pathname).toBe('/workspace/tasks'));
+    await heading('Tasks');
+  });
+
+  // A tab that was open before the release still has these in its history.
+  it.each(['/workspace/settings/skills/new', '/workspace/agents/a1/settings/skills'])(
+    'Back to %s lands on the Skills page, address and all',
+    async (path) => {
+      window.history.pushState(null, '', path);
+      window.history.pushState(null, '', '/workspace/tasks');
+      render(<App />);
+      await heading('Tasks');
+      window.history.back();
+      await onSkillsPage();
+    },
+  );
+
+  it('Admin › Skills keeps its address, for an admin', async () => {
+    vi.mocked(getSession).mockResolvedValue(ALICE_ADMIN);
+    window.history.replaceState(null, '', '/workspace/settings/skills');
+    render(<App />);
+    expect(await screen.findByText('The company’s')).toBeVisible();
+    expect(window.location.pathname).toBe('/workspace/settings/skills');
+    expect(screen.getByRole('button', { name: /^Skills$/ })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('nobody else sees Skills in the Settings nav', async () => {
+    render(<App />);
+    await openSettingsFromWorkspace();
+    expect(screen.queryByRole('button', { name: /^Skills$/ })).toBeNull();
   });
 });

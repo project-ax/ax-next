@@ -1,3 +1,4 @@
+import type { SkillDetail, SkillSummary } from '@ax/skills';
 import type { AuthProviderEntry } from '@/lib/auth-providers';
 import type { Branding } from '@/lib/branding';
 import type { DirectoryEntry, DirectoryPage } from '@/lib/connector-directory';
@@ -301,4 +302,42 @@ export const usage: Answers = {
     ],
     fleetBlocked: false,
   } satisfies UsageReport,
+};
+
+function skill(id: string, description: string, days: number, connectors: string[] = []): SkillSummary {
+  return { id, description, version: 1, connectors, defaultAttached: false, updatedAt: ago(days * DAY), scope: 'global' };
+}
+
+const ticketTriage = skill('ticket-triage', 'Sort new support tickets by urgency and suggest a first reply.', 6, ['help-desk']);
+
+export const companySkills: Answers = {
+  'GET /admin/skills': {
+    skills: [
+      skill('brand-voice', 'Write in our voice: short sentences, plain words, no exclamation marks.', 30),
+      skill('expense-check', 'Check a receipt against the travel policy before it is filed.', 9),
+      skill(
+        'quarterly-business-review-slides-and-talking-points',
+        'Build the quarterly review from the shared numbers: one slide per team, a page of talking points, and a list of the questions people are likely to ask.',
+        14,
+      ),
+      ticketTriage,
+    ],
+  },
+};
+
+export const noCompanySkills: Answers = { 'GET /admin/skills': { skills: [] } };
+
+export const editCompanySkill: Answers = {
+  'GET /settings/connectors': { connectors },
+  'GET /admin/skills/ticket-triage': {
+    ...ticketTriage,
+    manifestYaml: `name: ticket-triage\ndescription: ${ticketTriage.description}\nversion: 1\nconnectors:\n  - help-desk\n`,
+    bodyMd: [
+      '1. Read the whole thread, not only the last message.',
+      '2. Put outages first, whoever wrote.',
+      '3. Then anyone who has waited more than four hours.',
+      '4. Draft a first reply. Never send it yourself.',
+    ].join('\n'),
+    files: [{ path: 'references/first-reply.md', contents: 'Thanks for flagging this. We’re looking into it, and we’ll write again by 3 PM today.' }],
+  } satisfies SkillDetail,
 };

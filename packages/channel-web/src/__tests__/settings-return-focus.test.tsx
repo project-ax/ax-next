@@ -74,16 +74,16 @@ vi.mock('../lib/workspace-api', async (importOriginal) => {
 
 // `AdminShell` is real — its back button is what calls `onClose`, and that
 // wiring is half the subject. Only its DEFAULT TAB's body is stubbed: the
-// skills app-store has its own data layer and its own tests, and mounting it
-// here trips the workspace error boundary on an unmocked catalog fetch, which
+// site lists have their own data layer and their own tests, and mounting them
+// here trips the workspace error boundary on an unmocked fetch, which
 // would replace the shell (back button included) with a fallback. The tab
 // renders its own page (S5b), and the page's `h1` is what Settings focuses, so
 // the stub keeps the real page frame and stubs only what is inside it.
-vi.mock('../components/settings/SkillsTab', async () => {
+vi.mock('../components/settings/SitesTab', async () => {
   const { ListPage } = await import('@project-ax/ui');
   const { useAdminPage } = await import('../components/admin/admin-page');
   return {
-    SkillsTab: () => <ListPage {...useAdminPage('skills')}><div data-testid="skills-tab-stub" /></ListPage>,
+    SitesTab: () => <ListPage {...useAdminPage('sites')}><div data-testid="sites-tab-stub" /></ListPage>,
   };
 });
 // Same reason, for the tab the TASK-510 tab-switch case moves to.
@@ -157,7 +157,7 @@ async function openSettingsFromWorkspace(): Promise<void> {
   );
   fireEvent.click(entry);
   // AdminShell's back button names where you came from.
-  await screen.findByRole('heading', { level: 1, name: 'Skills' });
+  await screen.findByRole('heading', { level: 1, name: 'Sites' });
 }
 
 describe('closing Settings from the workspace (TASK-443)', () => {
@@ -258,7 +258,7 @@ describe('closing Settings on a compact viewport (TASK-474)', () => {
  */
 describe('opening Settings moves focus into it (TASK-510)', () => {
   function settingsHeading(): HTMLElement {
-    return screen.getByRole('heading', { level: 1, name: 'Skills' });
+    return screen.getByRole('heading', { level: 1, name: 'Sites' });
   }
 
   async function expectHeadingHoldsFocus(): Promise<void> {
@@ -322,7 +322,7 @@ describe('Escape leaves Settings open (TASK-475)', () => {
     render(<App />);
     await openSettingsFromWorkspace();
     const heading = await waitFor(() =>
-      screen.getByRole('heading', { level: 1, name: 'Skills' }),
+      screen.getByRole('heading', { level: 1, name: 'Sites' }),
     );
     await waitFor(() => expect(document.activeElement).toBe(heading));
 
@@ -332,7 +332,7 @@ describe('Escape leaves Settings open (TASK-475)', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(screen.getByRole('heading', { level: 1, name: 'Skills' })).toBe(heading);
+    expect(screen.getByRole('heading', { level: 1, name: 'Sites' })).toBe(heading);
     screen.getByRole('button', { name: /^Back to workspace$/i }); // throws if gone
     // The workspace's user menu is what comes back when Settings closes.
     expect(screen.queryByRole('button', { name: /Alice/ })).toBeNull();

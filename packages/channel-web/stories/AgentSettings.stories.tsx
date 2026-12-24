@@ -7,7 +7,6 @@ import {
   instructionsAnswers,
   memoryAnswers,
   sharingAnswers,
-  skillsAnswers,
 } from './data/agent-settings';
 import { FERN, JUNIPER } from './data/base';
 import { fernInSlack } from './data/slack';
@@ -26,5 +25,4 @@ export const Connectors = section('connectors', 'Connectors', connectorsAnswers)
 export const Slack = section('slack', 'Slack', fernInSlack, FERN);
 export const Apps = section('apps', 'Apps', appsAnswers);
 export const Memory = section('memory', 'Memory', memoryAnswers);
-export const Skills = section('skills', 'Skills', skillsAnswers);
 export const Housekeeping = section('routines', 'Housekeeping', housekeepingAnswers);

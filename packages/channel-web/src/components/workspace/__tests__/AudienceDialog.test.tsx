@@ -68,7 +68,6 @@ function agentNow(audience: SharingView['audience']): AdminAgent {
     allowedTools: [],
     mcpConfigIds: [],
     model: 'x/y',
-    skillAttachments: [],
     connectorAttachments: [],
     shared: audience.kind !== 'just-me',
     isOwner: true,

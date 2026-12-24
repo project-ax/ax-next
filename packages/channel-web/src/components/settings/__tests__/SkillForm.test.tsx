@@ -127,7 +127,7 @@ describe('SkillForm (form-first)', () => {
     expect(skillMd).toContain('name: my-skill');
     expect(skillMd).toContain('description: Does something useful.');
     expect(skillMd).toContain('Do the thing.');
-    expect(opts).toEqual({ defaultAttached: false, files: [] });
+    expect(opts).toEqual({ files: [] });
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
@@ -300,7 +300,7 @@ describe('SkillForm (form-first)', () => {
     });
     render(<SkillForm skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
 
-    // Load into the FORM (license is not a form field — it lives in `extra`).
+    // Load into the FORM (license is not a form field).
     await waitFor(() => {
       expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('github-api');
     });
@@ -322,6 +322,22 @@ describe('SkillForm (form-first)', () => {
     expect(skillMd).toContain('title: GitHub helper');
   });
 
+  it('leaves every number and date it has no field for as it was written, in the form and through raw', async () => {
+    // Read and written back plainly, these become `1`, `12345678901234567000` and a UTC timestamp.
+    const rest = 'spec: 1.0\nsheetId: 12345678901234567890\nsince: 2024-01-01\nversion: 1\n';
+    const manifest = (description: string) => `name: github-api\ndescription: ${description}\n${rest}`;
+    mockGetSkill.mockResolvedValueOnce({ ...DETAIL, connectors: [], manifestYaml: manifest('Old.') });
+    render(<SkillForm skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.change(await screen.findByLabelText('Description'), { target: { value: 'New.' } });
+    await openOptions();
+    fireEvent.click(screen.getByLabelText(/Advanced — edit raw/i));
+    const written = `---\n${manifest('New.')}---\n${DETAIL.bodyMd}`;
+    expect(await screen.findByLabelText('Raw SKILL.md')).toHaveValue(written);
+    fireEvent.click(screen.getByLabelText(/Advanced — edit raw/i));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockUpdateSkill).toHaveBeenCalledWith('github-api', written, { files: [] }));
+  });
+
   it('surfaces a server-side error in the alert', async () => {
     mockUpsertSkill.mockRejectedValueOnce(new Error('name mismatch'));
     render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
@@ -332,32 +348,6 @@ describe('SkillForm (form-first)', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Create skill' }));
     await waitFor(() => expect(screen.getByText('name mismatch')).toBeTruthy());
-  });
-
-  // ── default-attached checkbox (preserved behaviour) ──────────────────────
-
-  it('saves the default-attached flag through upsertSkill', async () => {
-    render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
-    await fillValidForm('greeter', 'A skill.');
-
-    await openOptions();
-    const checkbox = await screen.findByLabelText(/Available to all my agents by default/i);
-    expect(checkbox).not.toBeDisabled();
-    fireEvent.click(checkbox);
-    fireEvent.click(screen.getByRole('button', { name: 'Create skill' }));
-
-    await waitFor(() => expect(mockUpsertSkill).toHaveBeenCalled());
-    const [, opts] = mockUpsertSkill.mock.calls[0]!;
-    expect(opts).toEqual({ defaultAttached: true, files: [] });
-  });
-
-  it('loads existing defaultAttached state on edit', async () => {
-    mockGetSkill.mockResolvedValueOnce({ ...DETAIL, defaultAttached: true });
-    render(<SkillForm skillId="github-api" onSaved={vi.fn()} onCancel={vi.fn()} />);
-    await openOptions();
-    const checkbox = await screen.findByLabelText(/Available to all my agents by default/i);
-    await waitFor(() => expect(checkbox).toBeChecked());
-    expect(screen.queryByText('Unsaved changes')).toBeNull();
   });
 
   // ── Additional files (preserved behaviour) ───────────────────────────────
@@ -406,7 +396,6 @@ describe('SkillForm (form-first)', () => {
     await waitFor(() => expect(mockUpsertSkill).toHaveBeenCalled());
     const [, opts] = mockUpsertSkill.mock.calls[0]!;
     expect(opts).toEqual({
-      defaultAttached: false,
       files: [{ path: 'scripts/run.py', contents: 'print(1)\n' }],
     });
   });
@@ -430,7 +419,6 @@ describe('SkillForm (form-first)', () => {
     await waitFor(() => expect(mockUpdateSkill).toHaveBeenCalled());
     const [, , opts] = mockUpdateSkill.mock.calls[0]!;
     expect(opts).toEqual({
-      defaultAttached: false,
       files: [{ path: 'helper.md', contents: 'help\n' }],
     });
   });
@@ -486,7 +474,7 @@ describe('SkillForm (form-first)', () => {
 
     await waitFor(() => expect(mockUpdateSkill).toHaveBeenCalled());
     const [, , opts] = mockUpdateSkill.mock.calls[0]!;
-    expect(opts).toEqual({ defaultAttached: false, files: [{ path: 'b.md', contents: 'b\n' }] });
+    expect(opts).toEqual({ files: [{ path: 'b.md', contents: 'b\n' }] });
   });
 
   it('falls back to raw mode when the stored manifest does not parse', async () => {
@@ -549,7 +537,7 @@ describe('SkillForm (form-first)', () => {
     expect(screen.getByRole('button', { name: 'Create skill' })).toBeDisabled();
   });
 
-  it('loads connector suggestions from /settings/connectors (non-admins get 403 from /admin/connectors)', async () => {
+  it('loads connector suggestions', async () => {
     render(<SkillForm onSaved={vi.fn()} onCancel={vi.fn()} />);
     await screen.findByLabelText('Name');
     await waitFor(() => expect(mockListConnectors).toHaveBeenCalled());

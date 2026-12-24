@@ -25,8 +25,9 @@
  * h2, and drilling out to the row of the section just left (the h1 if that row
  * is somehow missing). Opening the page, or a deep link, moves nothing.
  *
- * Skills and Routines use the existing services, scoped to this agent.
- * Model selection remains a workspace-default empty state.
+ * Routines use the existing services, scoped to this agent. Model selection
+ * remains a workspace-default empty state. Skills aren't here: every agent has
+ * all of them, so they have a page of their own (`/workspace/skills`).
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -37,19 +38,20 @@ import {
   MessageSquare,
   Plug,
   ScrollText,
-  Sparkles,
   Users,
   type LucideIcon,
 } from 'lucide-react';
 import { Card, EmptyState, List, ListRow, NavItem, NavSection, Section, SettingsPage } from '@project-ax/ui';
 import { useUser } from '@/lib/user-context';
-import { SkillsAppStore } from '@/components/settings/SkillsAppStore';
 import { RoutinesTab } from '@/components/routines/RoutinesTab';
 import { useAgentRail } from '@/lib/workspace-rail';
 import { SHARING_COPY } from '@/lib/sharing-copy';
 import type { AgentDetail } from '@/lib/workspace-api';
+import { pushPath } from '@/lib/app-history';
+import { leaveThen } from '@/lib/leave-guard';
 import {
   AGENT_SETTINGS_SECTIONS,
+  workspaceRoutePath,
   type AgentSettingsSection,
 } from '@/lib/workspace-route';
 import { useGrantRevoke } from './AgentRail';
@@ -114,12 +116,6 @@ export const SETTINGS_SECTIONS: Record<AgentSettingsSection, SectionCopy> = {
     Icon: Brain,
     description: (name) => `What ${name} remembers across all your conversations. If something's wrong or out of date, fix it or forget it.`,
     summary: (name) => `What ${name} remembers`,
-  },
-  skills: {
-    label: 'Skills',
-    Icon: Sparkles,
-    description: () => null,
-    summary: () => 'Instructions this agent can reuse',
   },
   routines: {
     label: 'Housekeeping',
@@ -272,12 +268,16 @@ function SectionBody({ agent, section, busy, instructions, memory, onSection }: 
           description={`Picking a model just for ${agent.name} isn't here yet. Until it is, ${agent.name} uses whatever model your admin set for the whole workspace.`}
         />
       );
-    case 'skills':
-      return <SkillsAppStore key={agent.id} isAdmin={isAdmin} agentId={agent.id} agentName={agent.name} />;
     case 'routines':
       return (
         <>
-          <RoutinesTab key={agent.id} isAdmin={isAdmin} agentId={agent.id} agentName={agent.name} onViewSkills={() => onSection('skills')} />
+          <RoutinesTab
+            key={agent.id}
+            isAdmin={isAdmin}
+            agentId={agent.id}
+            agentName={agent.name}
+            onViewSkills={() => leaveThen(() => pushPath(workspaceRoutePath({ kind: 'skills' })))}
+          />
           <AgentAdvancedLimits key={`limits-${agent.id}`} agentId={agent.id} agentName={agent.name} />
         </>
       );

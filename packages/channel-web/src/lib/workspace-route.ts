@@ -42,7 +42,6 @@ export const AGENT_SETTINGS_SECTIONS = [
   'slack',
   'apps',
   'memory',
-  'skills',
   'routines',
 ] as const;
 
@@ -157,11 +156,15 @@ export function parseWorkspaceRoute(pathname: string): WorkspaceRoute {
     const id = third === undefined ? null : parseIdSegment(third);
     return id === null ? { kind: 'skills' } : { kind: 'skill', id };
   }
+  // `App` draws Settings itself. It leaves us only the old skill addresses (`moved-to-skills`).
+  if (section === 'settings') return { kind: 'skills' };
   if (section !== 'agents' || third === undefined) return TODAY;
 
   const id = parseIdSegment(third);
   if (id === null) return TODAY;
 
+  // Every agent has every skill now, so the section became a page.
+  if (fourth === 'settings' && fifth === 'skills') return { kind: 'skills' };
   if (fourth === 'settings') {
     const settingsSection =
       fifth !== undefined && isSettingsSection(fifth) ? fifth : DEFAULT_SETTINGS_SECTION;

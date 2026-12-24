@@ -89,6 +89,19 @@ function today(): string {
 
 const TEACH_TEXT = 'I want to teach you a skill.';
 
+/**
+ * Give the address its one spelling. REPLACE, never push: a push here would
+ * insert a phantom entry between the visitor and wherever they came from, so
+ * their first Back would land on us again. Search and hash are carried over —
+ * they are not ours to drop, and a link with a `?ref=` on it is the ordinary
+ * case.
+ */
+function canonicalizeAddress(): void {
+  const { pathname, search, hash } = window.location;
+  const canonical = workspaceRoutePath(parseWorkspaceRoute(pathname));
+  if (pathname !== canonical) window.history.replaceState(null, '', canonical + search + hash);
+}
+
 /** A filter option's label: "Needs you 2", never "Needs you 0". */
 function countLabel(label: string, count: number): string {
   return count > 0 ? `${label} ${count}` : label;
@@ -259,7 +272,7 @@ function Inner({
    * only when the address names a different one.
    *
    * A Settings path (S6b-3a) is not ours: `App.tsx` is about to swap this shell
-   * out for Settings, and read as a workspace path it would mean Today.
+   * out for Settings, or to replace an old skill address with the Skills page's.
    */
   useEffect(
     () =>
@@ -267,36 +280,22 @@ function Inner({
         if (parseSettingsRoute(path) !== null) return;
         const next = parseWorkspaceRoute(path);
         if (workspaceRoutePath(next) !== workspaceRoutePath(routeNow.current)) setRoute(next);
+        // Back to an entry an older version of us wrote: an agent's Skills section is the Skills page now.
+        canonicalizeAddress();
       }),
     [setRoute],
   );
 
   /**
-   * Canonicalize whatever we were opened with, once.
+   * Canonicalize whatever we were opened with.
    *
    * `/` is a real entry point — App renders the workspace there when the
    * flag is on — and so are the non-canonical spellings of a view
    * (`/workspace/agents/x/chat`, a trailing slash, an unknown tab). Left
    * alone, the same view would have several addresses and "copy the URL"
    * would be a coin flip.
-   *
-   * REPLACE, never push: a push here would insert a phantom entry between the
-   * visitor and wherever they came from, so their first Back would land on us
-   * again. Search and hash are carried over — they are not ours to drop, and
-   * a link with a `?ref=` on it is the ordinary case.
    */
-  useEffect(() => {
-    const canonical = workspaceRoutePath(
-      parseWorkspaceRoute(window.location.pathname),
-    );
-    if (window.location.pathname !== canonical) {
-      window.history.replaceState(
-        null,
-        '',
-        canonical + window.location.search + window.location.hash,
-      );
-    }
-  }, []);
+  useEffect(canonicalizeAddress, []);
 
   /*
     The tasks read (TASK-933), the one Today, the sidebar badge and the Tasks

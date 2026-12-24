@@ -231,6 +231,17 @@ label: '1.10'
     expect(renameSkillManifest(src('Old'), 'notes-fern')).toBe(src('Old').replace('notes', 'notes-fern'));
   });
 
+  it('changes which connectors a skill names, and nothing else', () => {
+    const src = `name: notes\ndescription: d\n${AS_WRITTEN}connectors:\n  - mail\n`;
+    const bare = src.replace('connectors:\n  - mail\n', '');
+    expect(editSkillManifest(src, { connectors: ['mail', 'drive'] })).toBe(`${src}  - drive\n`);
+    expect(editSkillManifest(bare, { connectors: ['mail'] })).toBe(src);
+    expect(editSkillManifest(src, { connectors: [] })).toBe(bare);
+    // The same ones: the same text, however it is laid out.
+    expect(editSkillManifest('connectors: [mail]  # kept', { connectors: ['mail'] })).toBe('connectors: [mail]  # kept');
+    expect(editSkillManifest(`# kept\n${bare}`, { connectors: [] })).toBe(`# kept\n${bare}`);
+  });
+
   it('leaves the keys as they were written, but for quotes', () => {
     const src = 'name: notes\ndescription: d\nchanges:\n  2024-01-02: first\n  1.10: second\n';
     expect(editSkillManifest(src, { description: 'e' })).toBe(

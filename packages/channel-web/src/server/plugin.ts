@@ -216,20 +216,6 @@ export function createChannelWebServerPlugin(
         // only two callers — the untrusted runner can't reach this hook over
         // IPC).
         'proxy:add-host',
-        // TASK-42 — the Settings "Connections" surface composes a per-(user,
-        // agent) merged skills read here (the BFF — it can't live in @ax/skills
-        // without forming a @ax/skills → agents:resolve boot cycle). channel-web
-        // always co-deploys with @ax/skills in presets/k8s, so these are hard
-        // deps. detach-for-user is host-internal: this CSRF-gated route is its
-        // only caller (the untrusted runner can't reach it over IPC).
-        'skills:list',
-        'skills:list-user-attachments',
-        'skills:detach-for-user',
-        // TASK-126 — the same surface's self-install (POST
-        // /api/chat/connections/:agentId/skills). Called ungated, like
-        // its detach sibling, and host-internal for the same reason. Was
-        // undeclared until TASK-770's guard found it.
-        'skills:attach-for-user',
       ],
       optionalCalls: [
         { hook: 'agents:can-manage-routines', degradation: 'standing routine approval is unavailable; decisions remain once-only' },
@@ -1009,17 +995,11 @@ export function createChannelWebServerPlugin(
         unregisterRoutes.push(route.unregister);
       }
 
-      // TASK-42 — the Settings "Connections" surface. GET returns the per-(user,
-      // agent) merged skills list (default + agent-global + per-user); DELETE
-      // detaches one user-added skill. Both derive identity from the auth cookie
-      // (server-forced) and gate the agent via agents:resolve (ACL → 404, no
-      // existence leak). Ships with its consumer (the ConnectionsTab) in the
-      // same PR (I3 — no half-wired surface).
       // TASK-54 — the Settings "Allowed sites" panel (host-grants list/revoke,
-      // the durable twin of the reactive wall — design P3/P6) rides on the
-      // Connections-surface BFF handlers + ctx, shipping with its consumer (the
-      // ConnectorsTab Allowed-sites section) in the same PR (I3 — no half-wired
-      // surface).
+      // the durable twin of the reactive wall — design P3/P6). Identity comes
+      // from the auth cookie (server-forced) and agents:resolve gates the agent
+      // (ACL → 404, no existence leak). Ships with its consumer in the same PR
+      // (I3 — no half-wired surface).
       // TASK-406 — the Settings "Remembered sites" panel: the tool-policy
       // web_extract allowlist (deliberately NOT the allowed-sites /
       // host-grants surface above — approving a page read must not also
@@ -1029,7 +1009,6 @@ export function createChannelWebServerPlugin(
 
       const connections = makeConnectionsHandlers({ bus, initCtx });
       for (const route of [
-        { method: 'GET' as const, path: '/api/chat/connections/:agentId', handler: connections.get },
         // Exact route, registered before any pattern route that could
         // shadow it (same reasoning as /api/chat/allowed-sites below).
         {
@@ -1041,25 +1020,6 @@ export function createChannelWebServerPlugin(
           method: 'DELETE' as const,
           path: '/api/chat/remembered-sites/:host',
           handler: rememberedSites.revoke,
-        },
-        // TASK-126 — Skills app-store: the every-user global-catalog read (the
-        // "Not installed" shelf) + the self-install attach route. Both ship with
-        // their consumer (SkillsAppStore) in the same PR (I3 — no half-wired
-        // surface).
-        {
-          method: 'GET' as const,
-          path: '/api/chat/catalog-skills',
-          handler: connections.listCatalog,
-        },
-        {
-          method: 'POST' as const,
-          path: '/api/chat/connections/:agentId/skills',
-          handler: connections.attach,
-        },
-        {
-          method: 'DELETE' as const,
-          path: '/api/chat/connections/:agentId/skills/:skillId',
-          handler: connections.detach,
         },
         // The flat, all-agents view (the Settings one-list panel): every grant the
         // user owns across all their agents. Registered as an EXACT route, so it

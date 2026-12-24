@@ -49,7 +49,6 @@ const HAND_FORMATTED_MOMENT =
 const LOCALE_KEEPERS: Record<string, string> = {
   'components/workspace/WorkspaceShell.tsx': 'today(): the "Monday, 3 March" day heading, not a moment on a row',
   'components/admin/StorageTab.tsx': 'a count of owners (a number with thousands separators)',
-  'components/admin/BundleDiffView.tsx': 'a count of hidden diff lines',
   'lib/storage-copy.ts': 'counts in storage sentences',
   'lib/usage-copy.ts': 'dollar and token amounts',
   'lib/task-row-line.ts': 'Intl.DateTimeFormat in UTC: a calendar-day label for a schedule, not a moment',

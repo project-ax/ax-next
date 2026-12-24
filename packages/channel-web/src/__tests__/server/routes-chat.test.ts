@@ -281,9 +281,14 @@ function chatRunMockPlugin(
   };
 }
 
-/** The two hooks that once gave an agent a skill from a card. Nothing here may reach them. */
+/** The hooks that gave an agent a skill, or took one away. Nothing here may reach them. */
 function retiredSkillGrantPlugin(called: string[]): Plugin {
-  const hooks = ['agent:apply-capability-grant', 'agent:apply-authored-capability-grant'];
+  const hooks = [
+    'agent:apply-capability-grant',
+    'agent:apply-authored-capability-grant',
+    'skills:attach-for-user',
+    'skills:detach-for-user',
+  ];
   return {
     manifest: { name: 'mock-grant', version: '0.0.0', registers: hooks, calls: [], subscribes: [] },
     init({ bus }) {
@@ -489,40 +494,6 @@ function attachmentsStubPlugin(): Plugin {
   };
 }
 
-/**
- * Channel-web declares the Settings Connections skills hooks as hard calls
- * (TASK-42). These chat-route cases don't drive the connections surface, so
- * no-op registrations satisfy the bootstrap verifyCalls walk.
- */
-function skillsStubPlugin(): Plugin {
-  return {
-    manifest: {
-      name: 'mock-skills-stub',
-      version: '0.0.0',
-      registers: [
-        'skills:list',
-        'skills:list-user-attachments',
-        'skills:detach-for-user',
-        'skills:attach-for-user',
-      ],
-      calls: [],
-      subscribes: [],
-    },
-    init({ bus }) {
-      bus.registerService('skills:list', 'mock-skills-stub', async () => ({ skills: [] }));
-      bus.registerService('skills:list-user-attachments', 'mock-skills-stub', async () => ({
-        attachments: [],
-      }));
-      bus.registerService('skills:detach-for-user', 'mock-skills-stub', async () => ({
-        removed: false,
-      }));
-      bus.registerService('skills:attach-for-user', 'mock-skills-stub', async () => ({
-        created: false,
-      }));
-    },
-  };
-}
-
 async function boot(args: BootArgs): Promise<BootResult> {
   process.env.AX_HTTP_ALLOW_NO_ORIGINS = '1';
   const http = createHttpServerPlugin({
@@ -559,7 +530,6 @@ async function boot(args: BootArgs): Promise<BootResult> {
     // registered for those hooks.
     plugins.push(attachmentsStubPlugin());
   }
-  plugins.push(skillsStubPlugin());
   if (args.includeDecisions) {
     plugins.push(createDecisionsPlugin({ sweepIntervalMs: 0 }), {
       manifest: {
@@ -1730,26 +1700,35 @@ async function createConversation(port: number): Promise<string> {
 }
 
 // ---------------------------------------------------------------------------
-// The two routes that gave one agent a skill. Every agent has its people's
-// skills now, and `/api/skills` is the one way to change one.
+// The routes that gave one agent a skill, took it away, or listed what there
+// was to install. Every agent has its people's skills now, and `/api/skills` is
+// the one way to change one.
 // ---------------------------------------------------------------------------
 
 describe('the routes that gave an agent a skill are gone', () => {
   it.each([
-    ['/api/chat/permission-decision', { conversationId: 'cnv-1', skillId: 'linear' }],
-    ['/api/chat/approve-authored-skill', { agentId: 'agt_test', skillId: 'linear' }],
-  ])('POST %s answers 404 to a signed-in person and grants nothing', async (path, body) => {
+    ['POST', '/api/chat/permission-decision', { conversationId: 'cnv-1', skillId: 'linear' }],
+    ['POST', '/api/chat/approve-authored-skill', { agentId: 'agt_test', skillId: 'linear' }],
+    ['GET', '/api/chat/connections/agt_test', undefined],
+    ['POST', '/api/chat/connections/agt_test/skills', { skillId: 'linear' }],
+    ['DELETE', '/api/chat/connections/agt_test/skills/linear', undefined],
+    ['GET', '/api/chat/catalog-skills', undefined],
+  ])('%s %s answers 404 to a signed-in person and changes nothing', async (method, path, body) => {
     const booted = await boot({
       user: { id: 'userA', isAdmin: false },
       allowedFor: new Set(['userA']),
     });
     harnesses.push(booted.harness);
     const r = await fetch(`http://127.0.0.1:${booted.port}${path}`, {
-      method: 'POST',
+      method,
       headers: HEADERS_OK,
-      body: JSON.stringify(body),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-    expect(r.status).toBe(404);
+    // The web server's own answer for an address nobody has, not a handler's.
+    expect({ status: r.status, body: await r.text() }).toEqual({
+      status: 404,
+      body: '{"error":"not-found"}',
+    });
     expect(booted.skillGrants).toEqual([]);
   });
 });

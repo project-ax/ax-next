@@ -10,14 +10,13 @@ import { ModelConfigTab } from './ModelConfigTab';
 import { AuthProvidersTab } from './AuthProvidersTab';
 import { AgentForm } from './AgentForm';
 import { AgentEditorPage } from './AgentEditorPage';
-import { PromoteSkillPage } from './PromoteSkillPage';
 import { TeamList } from './TeamList';
 import { BrandingTab } from './BrandingTab';
 import { SlackTab } from './SlackTab';
 import { UsageTab } from './UsageTab';
 import { StorageTab } from './StorageTab';
-import { SkillsTab } from '../settings/SkillsTab';
-import { SkillEditorPage } from '../settings/SkillEditorPage';
+import { CompanySkillsTab } from '../settings/CompanySkillsTab';
+import { CompanySkillEditorPage } from '../settings/CompanySkillEditorPage';
 import { ConnectorsTab } from '../settings/ConnectorsTab';
 import { ConnectorEditorPage } from '../settings/ConnectorEditorPage';
 import { SitesTab } from '../settings/SitesTab';
@@ -27,11 +26,11 @@ import { DefaultRoutineEditorPage } from './DefaultRoutineEditorPage';
 
 export interface AdminShellProps {
   /**
-   * Admins get the full set of admin tabs (Connectors among them — only admins
-   * define connectors); every user gets the Settings tabs (Skills, Sites,
-   * Agents, …). The admin-only tabs are gated here AND on the
-   * server — every /admin/* route enforces role === 'admin' regardless of what
-   * the in-shell nav shows, so hiding the tabs is a UX nicety, not the boundary.
+   * Admins get the full set of admin tabs (Connectors and the company's Skills
+   * among them); every user gets the Settings tabs (Sites, Agents, …). The
+   * admin-only tabs are gated here AND on the server — every /admin/* route
+   * enforces role === 'admin' regardless of what the in-shell nav shows, so
+   * hiding the tabs is a UX nicety, not the boundary.
    */
   isAdmin: boolean;
   onClose: () => void;
@@ -97,9 +96,9 @@ export function AdminShell({
   );
 
   const body = <>
-    {tab === 'skills' && <SkillsTab isAdmin={isAdmin} />}
-    {(shown.kind === 'skill-new' || shown.kind === 'skill-edit' || shown.kind === 'workspace-skill-new' || shown.kind === 'workspace-skill-edit') && (
-      <SkillEditorPage key={settingsRoutePath(shown)} route={shown} />
+    {tab === 'skills' && <CompanySkillsTab />}
+    {(shown.kind === 'workspace-skill-new' || shown.kind === 'workspace-skill-edit') && (
+      <CompanySkillEditorPage key={settingsRoutePath(shown)} route={shown} />
     )}
     {tab === 'sites' && <SitesTab />}
     {/* The list and the directory are one mounted tab (a route each), so moving between them keeps what it loaded. */}
@@ -115,9 +114,8 @@ export function AdminShell({
     {tab === 'auth-providers' && <AuthProvidersTab />}
     {tab === 'agents' && <AgentForm />}
     {(shown.kind === 'agent-new' || shown.kind === 'agent-edit') && (
-      <AgentEditorPage key={settingsRoutePath(shown)} route={shown} isAdmin={isAdmin} />
+      <AgentEditorPage key={settingsRoutePath(shown)} route={shown} />
     )}
-    {shown.kind === 'skill-promote' && <PromoteSkillPage key={settingsRoutePath(shown)} route={shown} />}
     {(shown.kind === 'routine-new' || shown.kind === 'routine-edit') && <RoutineEditorPage key={settingsRoutePath(shown)} route={shown} />}
     {(shown.kind === 'default-routine-new' || shown.kind === 'default-routine-edit') && <DefaultRoutineEditorPage key={settingsRoutePath(shown)} route={shown} />}
     {tab === 'routines' && (

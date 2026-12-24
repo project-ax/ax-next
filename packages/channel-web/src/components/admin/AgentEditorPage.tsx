@@ -13,8 +13,7 @@
  *
  * The edit page saves through a `SaveBar` (Discard puts back what loaded); the create page ends with Save and Cancel.
  * A landed write leaves, to where the editor was opened from (the agents list, which reads again as it mounts) or for
- * a pasted link to the list. Leaving with edits, or mid-save, asks first. The edit page also carries the agent's
- * Skills (with their own bar, and their own question before leaving) and, for admins, its authored skill drafts.
+ * a pasted link to the list. Leaving with edits, or mid-save, asks first.
  */
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -51,8 +50,6 @@ import { movedNotice } from '@/lib/models-copy';
 import { settingsRoutePath, type SettingsRoute } from '@/lib/settings-route';
 import { EditorPage, useEditorExit } from '@/components/editor/EditorPage';
 import { AgentToolPicker } from './AgentToolPicker';
-import { AuthoredSkillsSection } from './AuthoredSkillsSection';
-import { SkillAttachmentsSection } from './SkillAttachmentsSection';
 import { effectiveModelId } from './AgentForm';
 
 export type AgentEditorRoute = Extract<SettingsRoute, { kind: 'agent-new' | 'agent-edit' }>;
@@ -222,9 +219,9 @@ function AgentEditor({ agent, initial, onPatched }: AgentEditorProps) {
 
   // TASK-1214 — read the tool list each time the page OPENS, so "leave and
   // reopen this form" really retries a failed read. Keyed on the page being
-  // mounted, not on the agent: a skill-attachment save swaps in a new agent
-  // object, and re-reading then would blank the picker to "Loading…" under the
-  // person's hands. A reply that lands after the page closed is dropped, and
+  // mounted, not on the agent: a save swaps in a new agent object, and
+  // re-reading then would blank the picker to "Loading…" under the person's
+  // hands. A reply that lands after the page closed is dropped, and
   // closing resets to `loading`, so the next open never shows an old read.
   useEffect(() => {
     let cancelled = false;
@@ -247,7 +244,7 @@ function AgentEditor({ agent, initial, onPatched }: AgentEditorProps) {
   // agent. A new agent has none yet (its first save writes them), so we skip
   // the fetch for a new one. The `cancelled` guard drops a stale resolve if the
   // page goes before it lands. Keyed on the agent's id, not the object: a
-  // skill-attachment save must not read it again over the person's edits.
+  // save must not read it again over the person's edits.
   useEffect(() => {
     if (agentId === null) return;
     let cancelled = false;
@@ -415,7 +412,7 @@ function AgentEditor({ agent, initial, onPatched }: AgentEditorProps) {
       if (sameForm(formRef.current, saving, identityFieldsLocked)) guard.release();
       setBaseline(saving);
       if (patch !== null) onPatched?.(patch);
-      // Leave for the opener. Only edits still unsaved elsewhere on the page (the agent's Skills) ask first.
+      // Leave for the opener. Only what was typed while the save was out asks first.
       leaveThen(() => exit.done());
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -586,8 +583,8 @@ interface Loaded {
   form: FormState;
 }
 
-/** The edit page's body: the agent, read by id, then its form, its Skills and (admins) its authored drafts. */
-function EditAgent({ agentId, isAdmin, onLoaded }: { agentId: string; isAdmin: boolean; onLoaded: (agent: AdminAgent) => void }) {
+/** The edit page's body: the agent, read by id, then its form. */
+function EditAgent({ agentId, onLoaded }: { agentId: string; onLoaded: (agent: AdminAgent) => void }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [tick, setTick] = useState(0);
@@ -615,9 +612,6 @@ function EditAgent({ agentId, isAdmin, onLoaded }: { agentId: string; isAdmin: b
     if (agent !== undefined) onLoaded(agent);
   }, [agent, onLoaded]);
 
-  const update = (next: (agent: AdminAgent) => AdminAgent) =>
-    setLoaded((current) => (current === null ? current : { ...current, agent: next(current.agent) }));
-
   if (loadFailed) {
     return (
       <Notice tone="danger" action={{ label: 'Try again', onClick: () => setTick((n) => n + 1) }}>
@@ -627,25 +621,15 @@ function EditAgent({ agentId, isAdmin, onLoaded }: { agentId: string; isAdmin: b
   }
   if (loaded === null) return <AsyncState status="loading" skeleton="lines" loadingLabel="Loading agent" />;
   return (
-    <>
-      <AgentEditor agent={loaded.agent} initial={loaded.form} onPatched={(patch) => update((a) => withPatch(a, patch))} />
-      {/* Skill attachments: a saved list goes onto the loaded agent; the form's draft is left as it is. */}
-      <SkillAttachmentsSection
-        agentId={loaded.agent.id}
-        initialAttachments={loaded.agent.skillAttachments ?? []}
-        isAdmin={isAdmin}
-        onSaved={(next) => update((a) => ({ ...a, skillAttachments: next }))}
-      />
-      {/* Authored skills — the agent's model-proposed skill DRAFTS + approval.
-          A distinct capability-grant flow whose routes stay admin-only for now
-          (its owner-scoped opening is a tracked follow-up), so it's hidden for
-          non-admins. */}
-      {isAdmin && <AuthoredSkillsSection agentId={loaded.agent.id} />}
-    </>
+    <AgentEditor
+      agent={loaded.agent}
+      initial={loaded.form}
+      onPatched={(patch) => setLoaded({ ...loaded, agent: withPatch(loaded.agent, patch) })}
+    />
   );
 }
 
-export function AgentEditorPage({ route, isAdmin }: { route: AgentEditorRoute; isAdmin: boolean }) {
+export function AgentEditorPage({ route }: { route: AgentEditorRoute }) {
   // The saved name, once the agent has loaded (and after a rename lands, if the page stays).
   const [name, setName] = useState<string | null>(null);
   const onLoaded = useRef((agent: AdminAgent) => setName(agent.displayName)).current;
@@ -655,7 +639,7 @@ export function AgentEditorPage({ route, isAdmin }: { route: AgentEditorRoute; i
       {route.kind === 'agent-new' ? (
         <AgentEditor agent={null} initial={emptyForm()} />
       ) : (
-        <EditAgent agentId={route.agentId} isAdmin={isAdmin} onLoaded={onLoaded} />
+        <EditAgent agentId={route.agentId} onLoaded={onLoaded} />
       )}
     </EditorPage>
   );

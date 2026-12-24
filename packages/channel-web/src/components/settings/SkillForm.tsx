@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
-// `@ax/skills/manifest` is a pure-function SKILL.md (de)serializer (yaml + shape
-// validation) exported via a subpath so the heavy bits of @ax/skills (kysely db,
-// http routes, node:crypto via @ax/core) stay out of the browser bundle. The
-// parser/build pair IS the single round-trip authority (TASK-133): the form
-// edits typed fields; toggling to raw serializes them; toggling back re-parses.
+// `@ax/skills/manifest` reads and edits a SKILL.md, exported via a subpath so the
+// heavy bits of @ax/skills (kysely db, http routes, node:crypto via @ax/core) stay
+// out of the browser bundle. The form edits a manifest's own text
+// (`editSkillManifest`), so a key it has no field for keeps its value to the letter.
 // Disable applies to THIS LINE ONLY; component-level eslint posture is unchanged.
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import {
   parseSkillManifest,
-  buildSkillManifestYaml,
+  editSkillManifest,
   splitSkillMd,
 } from '@ax/skills/manifest';
 import { getSkill, upsertSkill, updateSkill } from '@/lib/skills';
@@ -38,20 +37,6 @@ import {
   TextField,
 } from '@project-ax/ui';
 import type { BundleFile, SkillDetail } from '@ax/skills';
-
-/** Minimal API surface the editor needs — injectable for user vs admin routes. */
-export interface SkillEditorApi {
-  getSkill: (skillId: string) => Promise<SkillDetail>;
-  upsertSkill: (
-    skillMd: string,
-    opts?: { defaultAttached?: boolean; files?: BundleFile[] },
-  ) => Promise<{ skillId: string; created: boolean }>;
-  updateSkill: (
-    skillId: string,
-    skillMd: string,
-    opts?: { defaultAttached?: boolean; files?: BundleFile[] },
-  ) => Promise<{ skillId: string; created: boolean }>;
-}
 
 // Client-side bundle-file path hints — a UX mirror of the server's
 // validateBundleFiles rules (path-safety + reserved-name veto). The SERVER
@@ -90,8 +75,6 @@ function bundlePathHint(path: string): string | null {
   return null;
 }
 
-const defaultApi: SkillEditorApi = { getSkill, upsertSkill, updateSkill };
-
 /** The structured form state — the single source of truth the editor edits. */
 interface SkillFormState {
   name: string;
@@ -100,13 +83,8 @@ interface SkillFormState {
   connectors: string[];
   /** The SKILL.md body (markdown after the frontmatter fence). */
   body: string;
-  /**
-   * Server-managed version + any unknown frontmatter keys the form doesn't
-   * surface. Carried through so the form ⇄ raw round-trip preserves them
-   * (TASK-133). `sourceUrl` and `title`, when present, are folded in here too.
-   */
-  version: number;
-  extra: Record<string, unknown>;
+  /** The manifest these fields were read from. What the form has no field for (a title, a license) stays as it is here. */
+  manifestYaml: string;
 }
 
 const EMPTY_FORM: SkillFormState = {
@@ -114,72 +92,51 @@ const EMPTY_FORM: SkillFormState = {
   description: '',
   connectors: [],
   body: '',
-  version: 0,
-  extra: {},
+  manifestYaml: "name: ''\ndescription: ''\nversion: 0\n",
 };
 
-/**
- * Fold a parsed manifest into the editor's structured form state. `sourceUrl`
- * and `title` (modeled parse fields) are tucked back into `extra` so a later
- * `buildSkillManifestYaml({ ...extra })` re-emits them — the form has no control
- * for either, but they must survive the round-trip.
- */
 function formFromParsed(
-  parsed: { id: string; title?: string; description: string; version: number; connectors: string[]; sourceUrl?: string; extra: Record<string, unknown> },
+  parsed: { id: string; description: string; connectors: string[] },
+  manifestYaml: string,
   body: string,
 ): SkillFormState {
-  const extra: Record<string, unknown> = { ...parsed.extra };
-  if (parsed.sourceUrl !== undefined) extra.sourceUrl = parsed.sourceUrl;
-  if (parsed.title !== undefined) extra.title = parsed.title;
   return {
     name: parsed.id,
     description: parsed.description,
     connectors: parsed.connectors,
     body,
-    version: parsed.version,
-    extra,
+    manifestYaml,
   };
 }
 
-/** Serialize the structured form state into a full SKILL.md string. */
-function assembleSkillMd(form: SkillFormState): string {
-  const manifestYaml = buildSkillManifestYaml({
-    id: form.name,
-    description: form.description,
-    version: form.version,
-    connectors: form.connectors,
-    extra: form.extra,
-  });
-  return (
-    '---\n' +
-    manifestYaml +
-    (manifestYaml.endsWith('\n') ? '' : '\n') +
-    '---\n' +
-    form.body
-  );
+/** A SKILL.md with its fences. */
+function skillMdOf(manifestYaml: string, body: string): string {
+  return '---\n' + manifestYaml + (manifestYaml.endsWith('\n') ? '' : '\n') + '---\n' + body;
+}
+
+/** The form as a full SKILL.md string. */
+function assembleSkillMd({ manifestYaml, name, description, connectors, body }: SkillFormState): string {
+  return skillMdOf(editSkillManifest(manifestYaml, { name, description, connectors }), body);
 }
 
 export interface SkillFormProps {
   skillId?: string;
   onSaved: () => void;
   onCancel: () => void;
-  /** Override the API client (defaults to admin `/admin/skills*` functions). */
-  api?: SkillEditorApi;
 }
 
 /**
- * Everything the editor holds that Discard puts back: the form, the files, default-attached, and the raw buffer with
- * whether it is the surface in use.
+ * Everything the editor holds that Discard puts back: the form, the files, and the raw buffer with whether it is the
+ * surface in use.
  */
 interface SkillDraft {
   form: SkillFormState;
   files: BundleFile[];
-  defaultAttached: boolean;
   advanced: boolean;
   rawText: string;
 }
 
-const EMPTY_DRAFT: SkillDraft = { form: EMPTY_FORM, files: [], defaultAttached: false, advanced: false, rawText: '' };
+const EMPTY_DRAFT: SkillDraft = { form: EMPTY_FORM, files: [], advanced: false, rawText: '' };
 
 /** The SKILL.md the editor would send: whichever surface is active. */
 function activeSkillMdOf(draft: Pick<SkillDraft, 'advanced' | 'rawText' | 'form'>): string {
@@ -199,7 +156,6 @@ function writeOf(draft: SkillDraft): string {
   return JSON.stringify({
     skillMd: activeSkillMdOf(draft),
     files: filesPayloadOf(draft.files),
-    defaultAttached: draft.defaultAttached,
   });
 }
 
@@ -210,21 +166,15 @@ function draftFromDetail(detail: SkillDetail): SkillDraft {
   const files = detail.files.map((f) => ({ path: f.path, contents: f.contents }));
   const parsed = parseSkillManifest(detail.manifestYaml);
   if (parsed.ok) {
-    return { form: formFromParsed(parsed.value, detail.bodyMd), files, defaultAttached: detail.defaultAttached, advanced: false, rawText: '' };
+    return { form: formFromParsed(parsed.value, detail.manifestYaml, detail.bodyMd), files, advanced: false, rawText: '' };
   }
   // The stored manifest doesn't parse (shouldn't happen — the server validated it on write — but be defensive): open
   // straight into the raw editor so the author can fix it, seeded from the stored bytes.
   return {
     form: { ...EMPTY_FORM, body: detail.bodyMd },
     files,
-    defaultAttached: detail.defaultAttached,
     advanced: true,
-    rawText:
-      '---\n' +
-      detail.manifestYaml +
-      (detail.manifestYaml.endsWith('\n') ? '' : '\n') +
-      '---\n' +
-      detail.bodyMd,
+    rawText: skillMdOf(detail.manifestYaml, detail.bodyMd),
   };
 }
 
@@ -233,7 +183,7 @@ export function SkillForm(props: SkillFormProps) {
   return <SkillFormBody key={props.skillId ?? 'new'} {...props} />;
 }
 
-function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFormProps) {
+function SkillFormBody({ skillId, onSaved, onCancel }: SkillFormProps) {
   // What loaded (the empty form on a create page): Discard puts it back, and the draft is dirty when it differs.
   const [loaded, setLoaded] = useState<SkillDraft>(EMPTY_DRAFT);
   const [form, setForm] = useState<SkillFormState>(EMPTY_FORM);
@@ -245,7 +195,6 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
   // Set the moment a save starts: a second press (or Enter) before `saving` renders sends nothing.
   const inFlight = useRef(false);
   const [serverError, setServerError] = useState<string | null>(null);
-  const [defaultAttached, setDefaultAttached] = useState<boolean>(false);
 
   // Advanced raw-markdown escape hatch. `advanced` toggles the raw textarea;
   // `rawText` is its buffer (authoritative only while advanced is on).
@@ -260,9 +209,6 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
 
   useEffect(() => {
     let cancelled = false;
-    // Always the owner-scoped `/settings/connectors` bundle: this editor serves
-    // admins AND regular users, and `/admin/connectors` 403s for non-admins. The
-    // list is owner-scoped either way, so both bundles return the same rows.
     listConnectors('/settings/connectors')
       .then((cs) => {
         if (!cancelled) setConnectorOptions(cs.map((c) => c.id));
@@ -279,7 +225,6 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
   function show(draft: SkillDraft) {
     setForm(draft.form);
     setFiles(draft.files);
-    setDefaultAttached(draft.defaultAttached);
     setAdvanced(draft.advanced);
     setRawText(draft.rawText);
   }
@@ -298,7 +243,7 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
     let cancelled = false;
     void (async () => {
       try {
-        const detail = await api.getSkill(skillId);
+        const detail = await getSkill(skillId);
         if (cancelled) return;
         const draft = draftFromDetail(detail);
         setLoaded(draft);
@@ -313,17 +258,13 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
     return () => {
       cancelled = true;
     };
-    // `api` is an object reference and is correctly listed as a dep below;
-    // callers are expected to pass a stable value so this effect doesn't re-run
-    // every render (the admin default is a module-level constant, and the
-    // editor page memoizes the user api).
-  }, [skillId, api, loadAttempt]);
+  }, [skillId, loadAttempt]);
 
   // ── Live parse of whatever surface is active ─────────────────────────────
   // In form mode we assemble + parse the form; in raw mode we split + parse the
   // raw text. The parser is the single authority for both, so the validity gate
   // (and the Save payload) are computed the same way.
-  const draft: SkillDraft = { form, files, defaultAttached, advanced, rawText };
+  const draft: SkillDraft = { form, files, advanced, rawText };
   const activeSkillMd = activeSkillMdOf(draft);
   const loadedWrite = useMemo(() => writeOf(loaded), [loaded]);
   const dirty = writeOf(draft) !== loadedWrite;
@@ -341,11 +282,6 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
     }
     return parseSkillManifest(split.manifestYaml);
   }, [activeSkillMd]);
-
-  // TASK-100 — a skill manifest declares no capabilities (its reach is the
-  // connectors it references), so a skill is always instruction-only and can
-  // always be default-attached once it parses.
-  const canBeDefault = parsedResult.ok;
 
   // ── Connector multi-select helpers ───────────────────────────────────────
   const addConnector = (id: string) => {
@@ -401,7 +337,7 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
     if (split === null) return; // parsedResult already shows the no-fence error
     const parsed = parseSkillManifest(split.manifestYaml);
     if (!parsed.ok) return; // parsedResult already shows the manifest error
-    setForm(formFromParsed(parsed.value, split.bodyMd));
+    setForm(formFromParsed(parsed.value, split.manifestYaml, split.bodyMd));
     setAdvanced(false);
   }
   function toggleAdvanced(next: boolean) {
@@ -432,12 +368,9 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
     const skillMd = activeSkillMd;
     try {
       if (skillId === undefined) {
-        await api.upsertSkill(skillMd, { defaultAttached, files: filesPayload });
+        await upsertSkill(skillMd, { files: filesPayload });
       } else {
-        await api.updateSkill(skillId, skillMd, {
-          defaultAttached,
-          files: filesPayload,
-        });
+        await updateSkill(skillId, skillMd, { files: filesPayload });
       }
       onSaved();
     } catch (err) {
@@ -491,15 +424,6 @@ function SkillFormBody({ skillId, onSaved, onCancel, api = defaultApi }: SkillFo
             description="Edit the underlying file directly. Changes stay in sync with the form."
             checked={advanced}
             onChange={toggleAdvanced}
-          />
-
-          <Checkbox
-            id="default-attached"
-            label="Available to all my agents by default"
-            description="Adds this skill to every agent at session start, without per-agent setup."
-            checked={defaultAttached}
-            disabled={!canBeDefault}
-            onChange={setDefaultAttached}
           />
 
           <Divider />

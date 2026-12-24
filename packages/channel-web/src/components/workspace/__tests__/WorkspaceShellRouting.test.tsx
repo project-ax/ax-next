@@ -513,11 +513,12 @@ describe('agent settings page (TASK-888)', () => {
     expect(navItem('Housekeeping')).toHaveAttribute('aria-current', 'page');
   });
 
-  it('opens this agent\'s Skills section from routine self-improvement', async () => {
+  it('opens the Skills page from routine self-improvement', async () => {
     const open = vi.fn();
     renderAt('/workspace/agents/a-quill/settings/routines', open);
     fireEvent.click(await screen.findByRole('button', {name:'View skills'}));
-    await waitFor(() => expect(window.location.pathname).toBe('/workspace/agents/a-quill/settings/skills'));
+    await waitFor(() => expect(window.location.pathname).toBe('/workspace/skills'));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Skills' })).toBeInTheDocument();
     expect(open).not.toHaveBeenCalled();
   });
 

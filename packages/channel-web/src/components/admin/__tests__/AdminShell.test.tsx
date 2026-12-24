@@ -38,7 +38,7 @@ const ADMIN_STORAGE = {
 // unhandled promise rejections.
 const fetchMock = vi.fn();
 function emptyResponse(url: string): Response {
-  // ProvidersPanel (default tab) calls adminCredentials.list() which hits
+  // ProvidersPanel calls adminCredentials.list() which hits
   // /admin/credentials (no trailing path) and expects { credentials: [] }.
   // ModelConfigTab calls listProviders() → /admin/credentials/providers → { providers: [] }.
   if (/\/admin\/credentials(\?|$)/.test(url) || /\/settings\/credentials(\?|$)/.test(url)) {
@@ -47,39 +47,16 @@ function emptyResponse(url: string): Response {
       headers: { 'content-type': 'application/json' },
     });
   }
-  // SkillsTab (the default tab) → SkillsAppStore calls, on mount:
-  //   listUserSkills()      → GET /settings/skills            → { skills: [] }
-  //   listAuthoredSkills()  → GET /settings/skills/authored   → { skills: [] }
-  //   listCatalogSkills()   → GET /api/chat/catalog-skills    → { skills: [] }
-  //   listChatAgents()      → GET /api/chat/agents            → []
-  //   getConnections(id)    → GET /api/chat/connections/:id   → { agentId, skills:[] }
-  // (an admin also calls listCatalogRequests() → /admin/catalog/requests.)
-  if (/\/settings\/skills\/authored(\?|$)/.test(url)) {
+  // Sites (the default tab) reads the person's two site lists.
+  if (/\/api\/chat\/(allowed|remembered)-sites(\?|$)/.test(url)) {
+    return new Response(JSON.stringify({ grants: [], sites: [] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+  // Admin › Skills reads the company's.
+  if (/\/admin\/skills(\?|$)/.test(url)) {
     return new Response(JSON.stringify({ skills: [] }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-  }
-  if (/\/settings\/skills(\?|$)/.test(url)) {
-    return new Response(JSON.stringify({ skills: [] }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-  }
-  if (/\/api\/chat\/catalog-skills(\?|$)/.test(url)) {
-    return new Response(JSON.stringify({ skills: [] }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-  }
-  if (/\/admin\/catalog\/requests(\?|$)/.test(url)) {
-    return new Response(JSON.stringify({ requests: [] }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-  }
-  if (/\/api\/chat\/connections\//.test(url)) {
-    return new Response(JSON.stringify({ agentId: 'a1', skills: [] }), {
       status: 200,
       headers: { 'content-type': 'application/json' },
     });
@@ -155,11 +132,10 @@ function renderShell(onClose = vi.fn(), isAdmin = true) {
 }
 
 describe('AdminShell', () => {
-  it('renders the user Settings tabs plus admin tabs, with Skills active by default', () => {
+  it('renders the user Settings tabs plus admin tabs, with Sites active by default', () => {
     renderShell();
     // The agent-centric Settings tabs (every user). No separate Credentials tab —
     // each connector owns its own key(s) (credentials-into-connectors).
-    expect(screen.getByRole('button', { name: 'Skills' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sites' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Credentials' })).toBeNull();
     // Agents is a USER Settings tab now (owner-scoped — every user manages their
@@ -169,25 +145,27 @@ describe('AdminShell', () => {
     // keys / model / sign-in / teams / branding / usage; the duplicate Catalog /
     // Connector-catalog surfaces are gone.
     // Slice 2a: only admins define connectors, so Connectors is an Admin tab.
+    // Skills is the company's skills, so it is one too.
     expect(screen.getByRole('button', { name: 'Connectors' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Skills' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'AI model keys' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Helper model' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Teams' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Branding' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Usage' })).toBeTruthy();
-    // Skills is the default active tab for everyone.
+    // Sites is the default active tab for everyone.
     expect(
-      screen.getByRole('button', { name: 'Skills' }).getAttribute('aria-current'),
+      screen.getByRole('button', { name: 'Sites' }).getAttribute('aria-current'),
     ).toBe('page');
   });
 
   it('hides admin tabs when isAdmin is false — but keeps the user Agents tab', () => {
     renderShell(vi.fn(), false);
-    expect(screen.getByRole('button', { name: 'Skills' })).toBeTruthy();
     // Agents is owner-scoped → a user Settings tab, shown even to non-admins.
     expect(screen.getByRole('button', { name: 'Agents' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sites' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Connectors' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Skills' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'AI model keys' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Teams' })).toBeNull();
     // Usage is money and a pause switch: an admin's tab, never offered to a user.
@@ -255,7 +233,7 @@ describe('AdminShell', () => {
       screen.getByRole('button', { name: 'Helper model' }).getAttribute('aria-current'),
     ).toBe('page');
     expect(
-      screen.getByRole('button', { name: 'Skills' }).getAttribute('aria-current'),
+      screen.getByRole('button', { name: 'Sites' }).getAttribute('aria-current'),
     ).toBeNull();
   });
 
@@ -267,9 +245,8 @@ describe('AdminShell', () => {
   });
 
   it('does not render the folded Catalog / Skills-awaiting-review / Connector-catalog nav items, even for admins', () => {
-    // settings-unified epic: these admin surfaces were folded out of the nav;
-    // their curation moves inline into the user Skills/Connectors tabs. No nav
-    // entry — and therefore no orphaned tab route — remains.
+    // settings-unified epic: these admin surfaces were folded out of the nav. No
+    // nav entry — and therefore no orphaned tab route — remains.
     renderShell();
     expect(screen.queryByRole('button', { name: 'Catalog' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Skills awaiting review' })).toBeNull();
@@ -289,7 +266,7 @@ describe('AdminShell — initialTab (TASK-627)', () => {
       </UserProvider>,
     );
     expect(active('AI model keys')).toBe(true);
-    expect(active('Skills')).toBe(false);
+    expect(active('Sites')).toBe(false);
   });
 
   it('on an editor path the owning nav item is current and its tab\'s body is not drawn', async () => {
@@ -299,7 +276,7 @@ describe('AdminShell — initialTab (TASK-627)', () => {
       </UserProvider>,
     );
     expect(active('Agents')).toBe(true);
-    expect(active('Skills')).toBe(false);
+    expect(active('Sites')).toBe(false);
     // The editor page is drawn instead (its title says so while the agent loads, or if it can't), and the list isn't.
     expect(await screen.findByRole('heading', { level: 1, name: /^Edit / })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'New agent' })).toBeNull();
@@ -335,7 +312,7 @@ describe('AdminShell — initialTab (TASK-627)', () => {
     const current = (name: string) =>
       screen.getByRole('button', { name }).getAttribute('aria-current') === 'page';
     expect(current('Connectors')).toBe(true);
-    expect(current('Skills')).toBe(false);
+    expect(current('Sites')).toBe(false);
     expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 1, name: 'Connectors' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'New connector' })).toBeNull();
@@ -350,7 +327,7 @@ describe('AdminShell — initialTab (TASK-627)', () => {
         <ControlledShell isAdmin={false} onClose={vi.fn()} route={{ kind: 'connector-directory' }} onNavigate={vi.fn()} />
       </UserProvider>,
     );
-    expect(active('Skills')).toBe(true);
+    expect(active('Sites')).toBe(true);
     expect(screen.queryByRole('heading', { name: 'Find a connector' })).toBeNull();
     expect(
       fetchMock.mock.calls.some(([url]) => String(url).startsWith('/admin/connectors')),
@@ -373,7 +350,7 @@ describe('AdminShell — initialTab (TASK-627)', () => {
         <AdminShell isAdmin={false} onClose={vi.fn()} initialTab="usage" />
       </UserProvider>,
     );
-    expect(active('Skills')).toBe(true);
+    expect(active('Sites')).toBe(true);
     expect(screen.queryByRole('button', { name: 'Usage' })).toBeNull();
     expect(
       fetchMock.mock.calls.some(([url]) => /\/admin\/usage/.test(String(url))),
@@ -400,7 +377,7 @@ describe('AdminShell — initialTab (TASK-627)', () => {
         <AdminShell isAdmin={false} onClose={vi.fn()} initialTab="providers" />
       </UserProvider>,
     );
-    expect(active('Skills')).toBe(true);
+    expect(active('Sites')).toBe(true);
     expect(screen.queryByRole('button', { name: 'AI model keys' })).toBeNull();
   });
 
@@ -410,9 +387,9 @@ describe('AdminShell — initialTab (TASK-627)', () => {
         <AdminShell isAdmin={false} onClose={vi.fn()} initialTab="connectors" />
       </UserProvider>,
     );
-    expect(active('Skills')).toBe(true);
+    expect(active('Sites')).toBe(true);
     expect(screen.queryByRole('button', { name: 'Connectors' })).toBeNull();
-    expect(screen.getByRole('heading', { level: 1, name: 'Skills' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Sites' })).toBeTruthy();
     expect(
       fetchMock.mock.calls.some(([url]) => /\/admin\/connectors/.test(String(url))),
     ).toBe(false);
@@ -433,7 +410,7 @@ describe('AdminShell — initialTab (TASK-627)', () => {
   it.each([
     ['an admin', true],
     ['someone who is not an admin', false],
-  ])('falls back to Skills for the retired connectors-user id, for %s', (_who, isAdmin) => {
+  ])('falls back to Sites for the retired connectors-user id, for %s', (_who, isAdmin) => {
     render(
       <UserProvider value={isAdmin ? fakeUser : { ...fakeUser, role: 'user' }}>
         <AdminShell
@@ -443,8 +420,21 @@ describe('AdminShell — initialTab (TASK-627)', () => {
         />
       </UserProvider>,
     );
+    expect(active('Sites')).toBe(true);
+    expect(screen.getByRole('heading', { level: 1, name: 'Sites' })).toBeTruthy();
+  });
+
+  it('opens Admin › Skills when an admin asks for it, and reads only the company’s skills', async () => {
+    render(
+      <UserProvider value={fakeUser}>
+        <AdminShell isAdmin onClose={vi.fn()} initialTab="skills" />
+      </UserProvider>,
+    );
     expect(active('Skills')).toBe(true);
     expect(screen.getByRole('heading', { level: 1, name: 'Skills' })).toBeTruthy();
+    expect(await screen.findByText('No skills yet')).toBeTruthy();
+    const read = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => /skills/.test(url));
+    expect(read).toEqual(['/admin/skills']);
   });
 
   it('opens Sites for someone who is not an admin', () => {
@@ -503,9 +493,9 @@ it('on a phone, Cancel on the leave question after a drawer pick puts focus on "
     render(<Guarded />);
     fireEvent.click(screen.getByRole('button', { name: 'Open settings navigation' }));
     const sheet = await screen.findByRole('dialog', { name: 'Settings navigation' });
-    const skills = within(sheet).getByRole('button', { name: 'Skills' });
-    skills.focus();
-    fireEvent.click(skills);
+    const sites = within(sheet).getByRole('button', { name: 'Sites' });
+    sites.focus();
+    fireEvent.click(sites);
     const question = await screen.findByRole('dialog', { name: 'Discard unsaved changes?' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings navigation' })).toBeNull());
     fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
@@ -563,19 +553,19 @@ describe('AdminShell — the way back out', () => {
 describe('AdminShell — the workspace scope marker', () => {
   const MARKER = 'Workspace setting — applies to everyone';
 
-  it('marks Teams as a workspace setting', () => {
+  it.each(['teams', 'skills'] as const)('marks %s as a workspace setting', (tab) => {
     render(
       <UserProvider value={fakeUser}>
-        <AdminShell isAdmin onClose={vi.fn()} initialTab="teams" />
+        <AdminShell isAdmin onClose={vi.fn()} initialTab={tab} />
       </UserProvider>,
     );
     expect(screen.getByText(MARKER)).toBeInTheDocument();
   });
 
-  it('does not mark Skills', () => {
+  it('does not mark Sites', () => {
     renderShell();
-    // The Skills page is the one on screen, so the missing marker means something.
-    expect(screen.getByRole('heading', { level: 1, name: 'Skills' })).toBeInTheDocument();
+    // The Sites page is the one on screen, so the missing marker means something.
+    expect(screen.getByRole('heading', { level: 1, name: 'Sites' })).toBeInTheDocument();
     expect(screen.queryByText(MARKER)).toBeNull();
   });
 });

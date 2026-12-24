@@ -395,42 +395,6 @@ function agentsMockPlugin(args: {
 }
 
 /**
- * Stub for `skills:list` / `skills:list-user-attachments` /
- * `skills:detach-for-user`. Channel-web declares all three as hard calls
- * (TASK-42, the Settings Connections BFF). This SSE-wire-shape suite doesn't
- * drive the connections routes, so no-op registrations satisfy the bootstrap
- * verifyCalls walk.
- */
-function skillsMockPlugin(): Plugin {
-  return {
-    manifest: {
-      name: 'mock-skills',
-      version: '0.0.0',
-      registers: [
-        'skills:list',
-        'skills:list-user-attachments',
-        'skills:detach-for-user',
-        'skills:attach-for-user',
-      ],
-      calls: [],
-      subscribes: [],
-    },
-    init({ bus }) {
-      bus.registerService('skills:list', 'mock-skills', async () => ({ skills: [] }));
-      bus.registerService('skills:list-user-attachments', 'mock-skills', async () => ({
-        attachments: [],
-      }));
-      bus.registerService('skills:detach-for-user', 'mock-skills', async () => ({
-        removed: false,
-      }));
-      bus.registerService('skills:attach-for-user', 'mock-skills', async () => ({
-        created: false,
-      }));
-    },
-  };
-}
-
-/**
  * The Memory tab's facts hooks (@ax/memory), in memory.
  *
  * Deliberately records the CTX each call arrives on: the hooks route by
@@ -596,7 +560,6 @@ async function boot(args: BootArgs = {}): Promise<{
       }),
       chatRunMockPlugin(),
       attachmentsMockPlugin(),
-      skillsMockPlugin(),
       ...(args.memory === undefined ? [] : [memoryMockPlugin(args.memory)]),
       createChannelWebServerPlugin(args.webConfig),
     ],
@@ -768,10 +731,6 @@ describe('@ax/channel-web server plugin (integration)', () => {
         'artifacts:mint-view-token',
         'artifacts:resolve-share-code',
         'proxy:add-host',
-        'skills:list',
-        'skills:list-user-attachments',
-        'skills:detach-for-user',
-        'skills:attach-for-user',
       ],
       optionalCalls: [
         { hook: 'agents:can-manage-routines', degradation: 'standing routine approval is unavailable; decisions remain once-only' },
@@ -1131,25 +1090,6 @@ describe('@ax/channel-web server plugin (integration)', () => {
         },
       ],
       subscribes: ['chat:stream-chunk', 'chat:phase', 'chat:turn-end', 'chat:turn-error', 'chat:permission-request', 'memory:conversation-activity'],
-    });
-  });
-
-  describe('connections routes (TASK-42)', () => {
-    it('declares the Settings Connections skills hooks in manifest.calls', () => {
-      const plugin = createChannelWebServerPlugin();
-      expect(plugin.manifest.calls).toContain('skills:list');
-      expect(plugin.manifest.calls).toContain('skills:list-user-attachments');
-      expect(plugin.manifest.calls).toContain('skills:detach-for-user');
-    });
-
-    it('registers GET /api/chat/connections/:agentId at boot (401, not 404)', async () => {
-      const booted = await boot({ user: null });
-      harness = booted.harness;
-      // user=null → auth throws → 401 (a 404 would mean the route is missing).
-      const r = await fetch(
-        `http://127.0.0.1:${booted.port}/api/chat/connections/agt_test`,
-      );
-      expect(r.status).toBe(401);
     });
   });
 

@@ -356,8 +356,8 @@ describe('backLabelFor', () => {
     expect(backLabelFor('/workspace/settings/storage')).toBe('Storage');
     expect(backLabelFor('/workspace/settings/routines/defaults/new')).toBe('Routines');
     expect(backLabelFor('/workspace/settings/agents/a1/edit')).toBe('Edit agent');
-    expect(backLabelFor('/workspace/settings/skills/s1/edit')).toBe('Skills');
-    expect(backLabelFor('/workspace/settings/agents/a1/authored/d1/promote')).toBe('Agents');
+    expect(backLabelFor('/workspace/settings/skills')).toBe('Skills');
+    expect(backLabelFor('/workspace/settings/skills/workspace/s1/edit')).toBe('Skills');
     expect(backLabelFor('/workspace/settings/connectors/directory')).toBe('Directory');
     expect(backLabelFor('/workspace/settings/connectors/c1/edit')).toBe('Connectors');
     expect(backLabelFor('/workspace/settings/connectors')).toBe('Connectors');

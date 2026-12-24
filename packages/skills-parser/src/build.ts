@@ -64,11 +64,23 @@ export function buildSkillManifestYaml(input: {
  */
 export function editSkillManifest(
   manifestYaml: string,
-  changes: { name?: string; title?: string; description?: string },
+  changes: { name?: string; title?: string; description?: string; connectors?: readonly string[] },
 ): string {
   const doc = loadAsWritten(manifestYaml) as Record<string, unknown>;
-  const same = Object.entries(changes).every(([key, value]) => doc[key] === value);
-  return same ? manifestYaml : dumpAsWritten({ ...doc, ...changes });
+  const { connectors, ...rest } = changes;
+  const sameConnectors = connectors === undefined || sameList(doc['connectors'] ?? [], connectors);
+  if (sameConnectors && Object.entries(rest).every(([key, value]) => doc[key] === value)) return manifestYaml;
+  const edited: Record<string, unknown> = { ...doc, ...rest };
+  if (!sameConnectors) {
+    // A skill that names none leaves the key out, as `buildSkillManifestYaml` does.
+    delete edited['connectors'];
+    if (connectors.length > 0) edited['connectors'] = [...connectors];
+  }
+  return dumpAsWritten(edited);
+}
+
+function sameList(value: unknown, list: readonly string[]): boolean {
+  return Array.isArray(value) && value.length === list.length && list.every((item, i) => value[i] === item);
 }
 
 /** {@link editSkillManifest} for another `name:`, and another `title:` if you give one. */

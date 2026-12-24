@@ -5,26 +5,25 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { SkillForm, type SkillEditorApi } from '../SkillForm';
+import { SkillForm } from '../SkillForm';
 
 vi.mock('@/lib/connectors', () => ({ listConnectors: vi.fn(async () => []) }));
 
-const LONG = 'a-very-long-connector-identifier-that-would-push-the-remove-button-out-of-view';
+const LONG = vi.hoisted(() => 'a-very-long-connector-identifier-that-would-push-the-remove-button-out-of-view');
 
-const api: SkillEditorApi = {
+vi.mock('@/lib/skills', () => ({
   getSkill: vi.fn(async () => ({
     manifestYaml: `name: demo\ndescription: Demo skill.\nversion: 1\nconnectors:\n  - ${LONG}\n  - brave\n`,
     bodyMd: 'Body.',
     files: [],
-    defaultAttached: false,
-  })) as unknown as SkillEditorApi['getSkill'],
+  })),
   upsertSkill: vi.fn(),
   updateSkill: vi.fn(),
-};
+}));
 
 describe('SkillForm connector chips', () => {
   it('keeps each Remove button outside its badge, with its accessible name', async () => {
-    render(<SkillForm skillId="demo" api={api} onSaved={vi.fn()} onCancel={vi.fn()} />);
+    render(<SkillForm skillId="demo" onSaved={vi.fn()} onCancel={vi.fn()} />);
     for (const id of [LONG, 'brave']) {
       const remove = await screen.findByRole('button', { name: `Remove connector ${id}` });
       const badgeText = screen.getByText(id);

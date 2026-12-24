@@ -9,7 +9,7 @@
  *
  *   - NO `h1`, anywhere, on any tab. The pane title — the one piece of text
  *     that says which of the nine surfaces you are on — was a `<span>`.
- *   - The two tabs everyone sees first (Skills, Connectors) opened at `h3`,
+ *   - The two tabs everyone saw first (Skills, Connectors) opened at `h3`,
  *     skipping two levels before they began.
  *
  * So this file asserts the whole outline per tab rather than "an h1 exists":
@@ -70,11 +70,8 @@ function emptyResponse(url: string): Response {
   ) {
     return json({ credentials: [] });
   }
-  if (/\/settings\/skills\/authored(\?|$)/.test(url)) return json({ skills: [] });
-  if (/\/settings\/skills(\?|$)/.test(url)) return json({ skills: [] });
-  if (/\/api\/chat\/catalog-skills(\?|$)/.test(url)) return json({ skills: [] });
-  if (/\/admin\/catalog\/requests(\?|$)/.test(url)) return json({ requests: [] });
-  if (/\/api\/chat\/connections\//.test(url)) return json({ agentId: 'a1', skills: [] });
+  if (/\/admin\/skills(\?|$)/.test(url)) return json({ skills: [] });
+  if (/\/api\/chat\/(allowed|remembered)-sites(\?|$)/.test(url)) return json({ grants: [], sites: [] });
   if (/\/api\/chat\/agents(\?|$)/.test(url)) return json([]);
   // UsageTab (TASK-692) reads a usage report; an empty day is a valid one.
   if (/\/admin\/usage(\?|$)/.test(url)) {
@@ -164,8 +161,8 @@ function renderShell() {
  * `SitesTab.test.tsx` carries its outline.
  */
 const TABS: ReadonlyArray<readonly [nav: string, title: string]> = [
-  ['Skills', 'Skills'],
   ['Agents', 'Agents'],
+  ['Skills', 'Skills'],
   ['AI model keys', 'AI model keys'],
   ['Models', 'Available models'],
   ['Helper model', 'Helper model'],
@@ -195,20 +192,19 @@ describe('AdminShell heading outline', () => {
   }
 
   /*
-    THE DEFAULT TAB, spelled out. Skills is what everyone lands on, and it is
-    one of the two that used to open at `h3`: its two shelves were `h3`s under
-    no `h1` at all. Pinning the exact outline (rather than "problems === []")
-    is what stops a future edit from satisfying the generic guard by DELETING
-    the shelf headings instead of levelling them.
+    THE DEFAULT TAB, spelled out. Sites is what everyone lands on, with two
+    panels under the page title. Pinning the exact outline (rather than
+    "problems === []") is what stops a future edit from satisfying the generic
+    guard by DELETING the panel headings instead of levelling them.
   */
-  it('opens Skills at the pane title and steps down one level to the shelves', async () => {
+  it('opens Sites at the pane title and steps down one level to its panels', async () => {
     renderShell();
 
     await waitFor(() =>
       expect(headingOutline()).toEqual([
-        'h1: Skills',
-        'h2: Installed',
-        'h2: Not installed · available in your workspace',
+        'h1: Sites',
+        'h2: Allowed sites',
+        'h2: Sites we read without asking',
       ]),
     );
   });
@@ -380,7 +376,7 @@ describe('AdminShell heading outline', () => {
     renderShell();
 
     await waitFor(() => expect(headingOutlineProblems()).toEqual([]));
-    expect(headingOutline()[0]).toBe('h1: Skills');
+    expect(headingOutline()[0]).toBe('h1: Sites');
     expect(headingOutline()).not.toContain('h2: Settings');
     expect(headingOutline()).not.toContain('h2: Admin');
   });

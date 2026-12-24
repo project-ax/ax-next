@@ -79,6 +79,15 @@ describe('parseWorkspaceRoute', () => {
     expect(parseWorkspaceRoute('/workspace/tasks/%E0%A4%A/t1')).toEqual({ kind: 'tasks' });
   });
 
+  it('reads an agent’s old Skills section as the Skills page', () => {
+    expect(parseWorkspaceRoute('/workspace/agents/a1/settings/skills')).toEqual({ kind: 'skills' });
+    expect(parseWorkspaceRoute('/workspace/agents/a%2F1/settings/skills/x')).toEqual({ kind: 'skills' });
+  });
+
+  it('reads a Settings path as the Skills page: App only leaves us the old skill addresses', () => {
+    expect(parseWorkspaceRoute('/workspace/settings/skills/new')).toEqual({ kind: 'skills' });
+  });
+
   it('reads the Skills paths, and drops a tail', () => {
     expect(parseWorkspaceRoute('/workspace/skills')).toEqual({ kind: 'skills' });
     expect(parseWorkspaceRoute('/workspace/skills/')).toEqual({ kind: 'skills' });
