@@ -98,7 +98,7 @@ describe('an offer', () => {
     const heard: unknown[] = [];
     f.h.bus.subscribe('skills:offered', 'test', async (_ctx, payload) => void heard.push(payload));
     const offerId = await f.offered({ asked: false });
-    const alone = await f.offered({ title: 'Other' }, { conversationId: null, source: 'routine' });
+    const alone = await f.offered({ title: 'Other', steps: 'Other.' }, { conversationId: null, source: 'routine' });
     await f.propose({ title: '' });
     expect(heard).toEqual([
       { offerId, ownerUserId: 'noor', agentId: 'juniper', conversationId: 'chat-1', kind: 'offered' },
@@ -292,8 +292,8 @@ describe('the safety scan', () => {
 describe('who started it', () => {
   it('is the host’s to say: a routine’s offer is always a suggestion', async () => {
     const f = await boot();
-    await f.offered({ title: 'One', asked: true }, { source: 'routine' });
-    await f.offered({ title: 'Two', asked: false }, { source: 'routine' });
+    await f.offered({ title: 'One', steps: 'One.', asked: true }, { source: 'routine' });
+    await f.offered({ title: 'Two', steps: 'Two.', asked: false }, { source: 'routine' });
     await f.offered({ title: 'Three', asked: true }, { source: 'user', conversationId: 'chat-2' });
     await f.offered({ title: 'Four', asked: false }, { conversationId: 'chat-2' });
     expect((await f.offers()).map((o) => [o.title, o.kind]).sort()).toEqual([
@@ -336,7 +336,7 @@ describe('who started it', () => {
 
   it('has the same limits outside a chat, for each agent', async () => {
     const f = await boot();
-    const NO_CHAT = { conversationId: null, source: 'routine' } as const;
+    const NO_CHAT = { conversationId: null } as const;
     for (const title of ['One', 'Two', 'Three', 'Four', 'Five']) await f.offered({ title }, NO_CHAT);
     expect((await f.propose({ title: 'Six' }, NO_CHAT)).status).toBe('refused');
     await f.offered({ title: 'Six' }, { ...NO_CHAT, agentId: 'fern' });
@@ -880,7 +880,7 @@ describe('answering', () => {
     const f = await boot();
     const asked = await f.offered({ title: 'Asked' });
     const offered = await f.offered({ title: 'Offered', asked: false });
-    const suggested = await f.offered({ title: 'Suggested' }, { source: 'routine' });
+    const suggested = await f.offered({ title: 'Suggested', steps: 'Suggested.' }, { source: 'routine' });
     for (const id of [asked, offered, suggested]) await age(f, id, 29);
     expect(await f.offers()).toHaveLength(3);
     for (const id of [asked, offered, suggested]) await age(f, id, 31);
@@ -901,7 +901,7 @@ describe('answering', () => {
     const text = { description: 'Old', files: [{ path: 'a.md', contents: 'a' }] };
     const old = await f.offered({ ...text, title: 'Old', asked: false });
     const asked = await f.offered({ ...text, title: 'Asked' });
-    const recent = await f.offered({ ...text, title: 'Recent' }, { source: 'routine' });
+    const recent = await f.offered({ ...text, title: 'Recent', steps: 'Recent.' }, { source: 'routine' });
     for (const id of [old, asked]) await age(f, id, 31);
     await age(f, recent, 29);
     await next(f);

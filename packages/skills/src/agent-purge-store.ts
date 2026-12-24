@@ -10,8 +10,11 @@
  *   - skills_v1_quarantine       — old drafts the scan stopped
  *   - skills_v1_authored         — old drafts, from before agents had to offer
  *   - skills_v1_approved_caps    — old per-(user, agent, subject) grants
- *   - skills_v1_offers           — skills it offered people, answered or not. The
- *                                  ones they saved are theirs, and stay
+ *   - skills_v1_offers           — skills it offered people that still wait. What
+ *                                  they answered stays, with nothing in it that
+ *                                  says which agent or chat it came from: a no is
+ *                                  the person's, and holds for all their agents.
+ *                                  The skills they saved are theirs, and stay
  *
  * The other skills tables (`skills_v1_skills`, `skills_v1_user_skills`,
  * `skills_v1_catalog_requests`, `skills_v1_skill_files`) have no agent column:
@@ -24,12 +27,13 @@
  * it needs a reference authority this plugin does not have.
  */
 import { PluginError } from '@ax/core';
-import type { Kysely } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import type { SkillsDatabase } from './migrations.js';
+import { DROP_CONTENT, stillWaiting } from './offers-store.js';
 
 const PLUGIN_NAME = '@ax/skills';
 
-/** Rows removed per table by one {@link AgentPurgeStore.deleteAllForAgent}. */
+/** Rows removed per table by one {@link AgentPurgeStore.deleteAllForAgent}. Of the offers, those that waited. */
 export interface AgentPurgeCounts {
   userAttachments: number;
   quarantine: number;
@@ -43,8 +47,8 @@ export interface AgentPurgeStore {
    * Delete every row in the five agent-keyed tables whose `agent_id` is
    * `agentId`, for ALL owner users, in ONE transaction: either every table is
    * emptied for the agent or none is, so a failed purge leaves nothing half
-   * done and a retry starts clean. Idempotent — an agent with no rows yields
-   * all-zero counts.
+   * done and a retry starts clean. An answered offer isn't deleted, it only
+   * loses the agent. Idempotent — an agent with no rows yields all-zero counts.
    *
    * Throws on an empty `agentId` BEFORE any statement runs: an empty key must
    * never reach a `DELETE`.
@@ -90,7 +94,14 @@ export function createAgentPurgeStore(db: Kysely<SkillsDatabase>): AgentPurgeSto
         const offers = await trx
           .deleteFrom('skills_v1_offers')
           .where('agent_id', '=', agentId)
+          .where((eb) => eb.or([stillWaiting, eb('status', '=', 'replaced')]))
           .executeTakeFirst();
+        // One that ran out counts as answered, whether or not its text is gone yet.
+        await trx
+          .updateTable('skills_v1_offers')
+          .set({ agent_id: '', conversation_id: null, ...DROP_CONTENT, status: sql`CASE WHEN status = 'waiting' THEN 'expired' ELSE status END` })
+          .where('agent_id', '=', agentId)
+          .execute();
         return {
           userAttachments: Number(userAttachments.numDeletedRows),
           quarantine: Number(quarantine.numDeletedRows),

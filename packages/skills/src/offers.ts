@@ -83,6 +83,9 @@ const LIMITS: Record<OfferLimit, string> = {
   once: 'You already offered a skill in this chat.',
   full: 'Five skills are already waiting for an answer in this chat.',
   crossed: 'Another version of this skill was offered just now. Offer yours again.',
+  enough: 'Three suggestions are already waiting for this person. Stop for this time: don’t suggest anything else.',
+  repeat:
+    'This person was already offered this skill, or one with the same steps. Leave it, and don’t offer it again under another name.',
 };
 const TEXT_PROBLEMS = {
   'invalid-title':
@@ -172,7 +175,7 @@ export function createOffers(deps: OffersDeps): Offers {
     const replaces = target === null ? null : { skillId: target.skill.id, contentKey: target.skill.contentKey };
     const place = { ownerUserId, agentId, conversationId, kind, title: text.title, replaces } as const;
     // Now, so that nobody rewords a draft there is no room for. `add` looks again.
-    const limit = await offers.limitFor(place);
+    const limit = await offers.limitFor({ ...place, steps: text.steps });
     if (limit !== null) return refused(LIMITS[limit]);
 
     const mentions = privateMention(text, brought);

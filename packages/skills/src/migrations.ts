@@ -287,7 +287,8 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
   // version takes its place ('replaced') or it runs out ('expired', the next time
   // anyone's offers are read or written). Then the text and files are dropped and
   // the row stays, because an agent may offer only one skill of its own accord in
-  // a chat, answered or not.
+  // a chat, answered or not, and may not suggest one again that the person has
+  // answered.
   //
   // `files` is the card's list (`OfferFile[]`), and `bundle_tree_sha` holds every
   // extra file the skill will have, which is what a yes saves. `replaces_id`
@@ -295,7 +296,8 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
   // skill it was made against (`StoredSkill.contentKey`).
   //
   // `agent_id` and `conversation_id` are opaque, with no foreign key. When the
-  // agent is deleted its offers go too (agent-purge-store.ts).
+  // agent is deleted its waiting offers go too, and the answered ones lose both
+  // (agent-purge-store.ts).
   await sql`
     CREATE TABLE IF NOT EXISTS skills_v1_offers (
       offer_id        TEXT PRIMARY KEY,
@@ -318,6 +320,9 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
     CREATE INDEX IF NOT EXISTS skills_v1_offers_owner_idx
       ON skills_v1_offers (owner_user_id, status)
   `.execute(db);
+  // A fingerprint of the steps (`stepsKey`), for not suggesting them twice. It stays
+  // when the text goes. Null: from before there was one, or no words to take it from.
+  await sql`ALTER TABLE skills_v1_offers ADD COLUMN IF NOT EXISTS steps_key TEXT NULL`.execute(db);
   // For finding the ones that ran out, whoever they belong to.
   await sql`
     CREATE INDEX IF NOT EXISTS skills_v1_offers_waiting_idx
@@ -499,6 +504,7 @@ export interface OfferRow {
   /** Both set, or neither. */
   replaces_id: string | null;
   replaces_key: string | null;
+  steps_key: string | null;
   created_at: Generated<Date>;
 }
 

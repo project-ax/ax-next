@@ -170,8 +170,15 @@ describe('skills agent-purge store (TASK-718)', () => {
       quarantine: 6,
       authored: 6,
       approvedCaps: 12,
-      offers: 12,
+      offers: 6,
     });
+    // What they answered stays theirs, and says nothing of the agent.
+    const { rows } = await sql`
+      SELECT DISTINCT status, agent_id, conversation_id, title, body_md FROM skills_v1_offers ORDER BY title
+    `.execute(db);
+    expect(rows).toEqual(
+      ['github', 'linear'].map((title) => ({ status: 'saved', agent_id: '', conversation_id: null, title, body_md: '' })),
+    );
   });
 
   it("leaves other agents' rows and the non-agent tables untouched", async () => {

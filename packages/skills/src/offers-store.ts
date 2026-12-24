@@ -5,6 +5,8 @@
  * A row's text never changes. The same skill offered again is a new row that
  * takes the old one's place, so a yes always saves the text the person read.
  */
+import { createHash } from 'node:crypto';
+import { withoutHiddenCharacters } from '@ax/core/surface-text';
 import { sql, type Kysely, type Selectable, type Transaction } from 'kysely';
 import type { OfferRow, SkillsDatabase } from './migrations.js';
 import { titleKey } from './turn-list.js';
@@ -14,6 +16,9 @@ import { lockPersonsSkills, readPersonsSkills } from './user-store.js';
 /** How many offers may wait in one chat. `asked` is only the agent's word, so it counts too. */
 const WAITING_MAX = 5;
 
+/** How many suggestions may wait for one person, over all their agents. */
+const SUGGESTED_MAX = 3;
+
 /**
  * An offer the agent came up with itself runs out after 30 days. One the person
  * asked for stays until they answer it.
@@ -21,8 +26,22 @@ const WAITING_MAX = 5;
 const ranOut = sql<boolean>`(kind <> 'asked' AND created_at <= now() - interval '30 days')`;
 export const stillWaiting = sql<boolean>`(status = 'waiting' AND NOT ${ranOut})`;
 
+/**
+ * Steps that read the same are the same, whatever their capitals, list marks and
+ * spaces: the words and numbers in their order, as a fingerprint, so that it can
+ * stay when the text goes. Null when there are none.
+ */
+export function stepsKey(steps: string): string | null {
+  const words = withoutHiddenCharacters(steps.normalize('NFKC'))
+    .toLowerCase()
+    .replace(/^[ \t]*\d+[.)][ \t]/gm, '')
+    // Marks too: in some scripts they are the vowels.
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
+  return words === '' ? null : createHash('sha256').update(words).digest('hex');
+}
+
 /** The text and files go once an offer stops waiting. The title stays, as in the row's own comment. */
-const DROP_CONTENT = { description: '', body_md: '', files: '[]', bundle_tree_sha: null };
+export const DROP_CONTENT = { description: '', body_md: '', files: '[]', bundle_tree_sha: null };
 
 export interface NewOffer {
   offerId: string;
@@ -49,9 +68,11 @@ export interface WaitingOffer extends NewOffer {
 /**
  * `once`: this chat has had its one offer of the agent's own accord. `full`: too
  * many are waiting in it. `crossed`: it adds a skill, but would take the place of
- * a card that changes one ({@link OffersStore.changedByCard}).
+ * a card that changes one ({@link OffersStore.changedByCard}). The other two are
+ * only about suggestions. `enough`: three wait for this person already. `repeat`:
+ * they were offered this one before, or one that waits is about the same skill.
  */
-export type OfferLimit = 'once' | 'full' | 'crossed';
+export type OfferLimit = 'once' | 'full' | 'crossed' | 'enough' | 'repeat';
 
 type Place = Pick<NewOffer, 'ownerUserId' | 'agentId' | 'conversationId' | 'title'>;
 
@@ -65,7 +86,7 @@ export interface OffersStore {
    */
   changedByCard(place: Place): Promise<string | null>;
   /** Whether there is room for it. {@link add} looks again, with the lock. */
-  limitFor(offer: Place & Pick<NewOffer, 'kind' | 'replaces'>): Promise<OfferLimit | null>;
+  limitFor(offer: Place & Pick<NewOffer, 'kind' | 'replaces' | 'steps'>): Promise<OfferLimit | null>;
   /**
    * Make it wait, in the place of an older version if there is one. A card the
    * person asked for stays one, so `kind` is what this offer became.
@@ -106,6 +127,41 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
     return there ? changes : null;
   }
 
+  /**
+   * Why an agent may not suggest this, or null. Over all the person's agents and
+   * chats, because the answer they gave to one is an answer to all of them. What
+   * they were offered in a chat, or asked for, counts as offered before too.
+   */
+  async function suggestionLimit(
+    q: Kysely<SkillsDatabase>,
+    offer: Parameters<OffersStore['limitFor']>[0],
+    takesPlaceOf: string[],
+  ): Promise<'enough' | 'repeat' | null> {
+    const theirs = await q
+      .selectFrom('skills_v1_offers')
+      .select(['offer_id', 'title', 'steps_key', 'replaces_id', 'kind', 'status', stillWaiting.as('waiting')])
+      .where('owner_user_id', '=', offer.ownerUserId)
+      // The newer version is the one they saw.
+      .where('status', '<>', 'replaced')
+      .execute();
+    const others = theirs.filter((o) => !takesPlaceOf.includes(o.offer_id));
+    if (others.filter((o) => o.waiting && o.kind === 'suggested').length >= SUGGESTED_MAX) return 'enough';
+
+    const { title, steps, replaces } = offer;
+    const key = stepsKey(steps);
+    const sameTitle = (o: { title: string }) => titleKey(o.title) === titleKey(title);
+    const sameSteps = (o: { steps_key: string | null }) => key !== null && o.steps_key === key;
+    const before =
+      replaces === null
+        ? others.some((o) => sameTitle(o) || sameSteps(o))
+        : // A skill they have may be changed more than once, just not in a way they
+          // didn't want, nor while they still have a card about it to answer.
+          others.some(
+            (o) => (o.status !== 'saved' && sameSteps(o)) || (o.waiting && (sameTitle(o) || o.replaces_id === replaces.skillId)),
+          );
+    return before ? 'repeat' : null;
+  }
+
   /** The waiting offers this one takes the place of, or the limit it would pass. */
   async function room(
     q: Kysely<SkillsDatabase>,
@@ -123,9 +179,12 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
       if (kind === 'offered' && all.some((o) => o.kind === 'offered')) return { limit: 'once' };
       if (waiting.length >= WAITING_MAX) return { limit: 'full' };
     }
+    const takesPlaceOf = same.map((o) => o.offer_id);
+    const limit = kind === 'suggested' ? await suggestionLimit(q, offer, takesPlaceOf) : null;
+    if (limit !== null) return { limit };
     return {
       limit: null,
-      takesPlaceOf: same.map((o) => o.offer_id),
+      takesPlaceOf,
       kind: same.some((o) => o.kind === 'asked') ? 'asked' : kind,
     };
   }
@@ -190,6 +249,7 @@ export function createOffersStore(db: Kysely<SkillsDatabase>): OffersStore {
             bundle_tree_sha: offer.filesRef,
             replaces_id: offer.replaces?.skillId ?? null,
             replaces_key: offer.replaces?.contentKey ?? null,
+            steps_key: stepsKey(offer.steps),
           })
           .execute();
         return { limit: null, kind: found.kind };
