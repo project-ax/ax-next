@@ -43,6 +43,8 @@ export type {
   AuthoredSkillProjection,
   AuthoredSkillListing,
   SettingsAuthoredSkillsOutput,
+  SkillsMoveToSharedInput,
+  SkillsMoveToSharedOutput,
   SkillsScanInput,
   SkillsScanOutput,
   SkillsProposedEvent,

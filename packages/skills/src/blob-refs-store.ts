@@ -10,6 +10,7 @@
  *   skills_v1_skills           admin-managed, system-wide   -> nobody in particular
  *   skills_v1_user_skills      a user's own editable copy   -> owner_user_id
  *   skills_v1_authored         an agent-authored draft      -> owner_user_id
+ *                              (not a `moved` one: the skill it became has them)
  *   skills_v1_catalog_requests a share snapshot             -> source_owner_user_id
  *                                                              when set, else nobody
  *
@@ -47,23 +48,26 @@ export async function collectBundleRefs(
     if (r.bundle_tree_sha !== null) refs.push({ sha256: r.bundle_tree_sha, userIds: [] });
   }
 
+  // Drafts before the skills they become (move-to-shared.ts): one that moves
+  // between these two reads is then seen twice, never missed.
+  const authored = await db
+    .selectFrom('skills_v1_authored')
+    .select(['bundle_tree_sha', 'owner_user_id'])
+    .where(sql<boolean>`bundle_tree_sha = ANY(${shas}::text[])`)
+    .where('status', '!=', 'moved')
+    .execute();
+  for (const r of authored) {
+    if (r.bundle_tree_sha !== null) {
+      refs.push({ sha256: r.bundle_tree_sha, userIds: [r.owner_user_id] });
+    }
+  }
+
   const userScoped = await db
     .selectFrom('skills_v1_user_skills')
     .select(['bundle_tree_sha', 'owner_user_id'])
     .where(sql<boolean>`bundle_tree_sha = ANY(${shas}::text[])`)
     .execute();
   for (const r of userScoped) {
-    if (r.bundle_tree_sha !== null) {
-      refs.push({ sha256: r.bundle_tree_sha, userIds: [r.owner_user_id] });
-    }
-  }
-
-  const authored = await db
-    .selectFrom('skills_v1_authored')
-    .select(['bundle_tree_sha', 'owner_user_id'])
-    .where(sql<boolean>`bundle_tree_sha = ANY(${shas}::text[])`)
-    .execute();
-  for (const r of authored) {
     if (r.bundle_tree_sha !== null) {
       refs.push({ sha256: r.bundle_tree_sha, userIds: [r.owner_user_id] });
     }

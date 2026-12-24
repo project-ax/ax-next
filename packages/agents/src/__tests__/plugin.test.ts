@@ -179,9 +179,21 @@ describe('@ax/agents plugin manifest + lifecycle', () => {
           degradation: 'authored-skill discovery is skipped (no skills store)',
         },
         {
+          // The one-time move to shared skills (shared-skills-move.ts).
+          hook: 'skills:move-to-shared',
+          degradation:
+            'skills and connectors from before shared skills are not moved (nothing to move without @ax/skills)',
+        },
+        {
+          // Asked only during that move, before it adds a shared-key connector.
+          hook: 'credentials:has',
+          degradation:
+            'without a credential store there are no shared keys, so an agent is not given a shared-key connector a skill brought it',
+        },
+        {
           hook: 'connectors:resolve',
           degradation:
-            "a newly attached connector cannot copy its per-tool defaults",
+            "a newly attached connector cannot copy its per-tool defaults, and an agent keeps none of the connectors a skill brought it",
         },
         {
           hook: 'tool-policy:snapshot-connector-for-agent',

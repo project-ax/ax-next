@@ -23,9 +23,9 @@
 import type { AuthoredStatus, AuthoredOrigin } from './authored-store.js';
 
 // The gate only ever produces a propose-time verdict — never 'adopted' (that's a
-// later user action, TASK-134). Narrow the return so it stays assignable to the
+// later user action, TASK-134) or 'moved' (the one-time move to shared skills). Narrow the return so it stays assignable to the
 // projection / propose-output `status` unions even though AuthoredStatus is wider.
-export type ProposeVerdict = Exclude<AuthoredStatus, 'adopted'>;
+export type ProposeVerdict = Exclude<AuthoredStatus, 'adopted' | 'moved'>;
 
 export function classifyProposal(args: {
   origin: AuthoredOrigin;

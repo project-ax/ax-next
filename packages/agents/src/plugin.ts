@@ -15,6 +15,7 @@ import {
   makeConnectorDeletedHandler,
 } from './connector-cleanup.js';
 import { convertLegacyConnectorDefaults } from './legacy-default-conversion.js';
+import { runSharedSkillsMove } from './shared-skills-move.js';
 import { listAuthoredSkills } from './authored-skills.js';
 import { projectAuthoredBundle } from './authored-caps.js';
 import { registerAdminAgentRoutes } from './admin-routes.js';
@@ -212,9 +213,21 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
           degradation: 'authored-skill discovery is skipped (no skills store)',
         },
         {
+          // The one-time move to shared skills (shared-skills-move.ts).
+          hook: 'skills:move-to-shared',
+          degradation:
+            'skills and connectors from before shared skills are not moved (nothing to move without @ax/skills)',
+        },
+        {
+          // Asked only during that move, before it adds a shared-key connector.
+          hook: 'credentials:has',
+          degradation:
+            'without a credential store there are no shared keys, so an agent is not given a shared-key connector a skill brought it',
+        },
+        {
           hook: 'connectors:resolve',
           degradation:
-            "a newly attached connector cannot copy its per-tool defaults",
+            "a newly attached connector cannot copy its per-tool defaults, and an agent keeps none of the connectors a skill brought it",
         },
         // TASK-809 — the attach-time seed for an OAuth connector's tools asks
         // `connectors:describe-tools` (@ax/mcp-client). That hook is deliberately
@@ -868,8 +881,17 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
         });
       }
 
+      // The one-time move to shared skills. After the conversion above, whose
+      // connectors the agents then have already. Never throws.
+      await runSharedSkillsMove({
+        bus,
+        store: localStore,
+        listOwners: sharing.listOwners,
+        logger: initCtx.logger,
+      });
+
       // Slice 2b — boot sweep for ids whose `connectors:deleted` was missed.
-      // After the conversion above (which may attach). Never throws.
+      // After the two above (which may attach). Never throws.
       await dropDanglingConnectorIds({
         bus,
         ctx: initCtx,

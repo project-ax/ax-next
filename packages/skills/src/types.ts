@@ -729,6 +729,41 @@ export interface SettingsAuthoredSkillsOutput {
   skills: AuthoredSkillListing[];
 }
 
+// `skills:move-to-shared` — the one-time move from skills an agent had to skills
+// people and the company have. Host-only: @ax/agents calls it at the end of its
+// start, with what only it knows about each agent. Alternate impl: the same move
+// into a company's own document store.
+export interface SkillsMoveToSharedInput {
+  agents: Array<{
+    agentId: string;
+    /** The one person it belongs to. Null when a team does. */
+    ownerUserId: string | null;
+    /** Anyone but that person can use it. Only a clear `false` means nobody else can. */
+    usedByOthers: boolean;
+    /** Told apart by this when one person has two different skills with the same name. */
+    displayName: string;
+    /** The skills attached to the agent itself. */
+    skillIds: string[];
+  }>;
+}
+export interface SkillsMoveToSharedOutput {
+  /** The connectors each agent had only because a skill of its names them. Running it again gives the same ones. */
+  connectors: Array<{ agentId: string; connectorId: string }>;
+  /** Drafts that became their person's skill this time. */
+  skillsMoved: number;
+  /** Skills that can't be moved or renamed, now or later: nobody can read their manifest. */
+  skipped: number;
+  /** Writes that failed. Not done until a run says 0. */
+  failed: number;
+}
+
+export const SkillsMoveToSharedOutputSchema = z.object({
+  connectors: z.array(z.object({ agentId: z.string(), connectorId: z.string() })),
+  skillsMoved: z.number(),
+  skipped: z.number(),
+  failed: z.number(),
+}) as unknown as ZodType<SkillsMoveToSharedOutput>;
+
 // `skills:scan` — the subscriber-hook home of the validator-skill veto/scan
 // (TASK-74). Fired by `skills:propose` BEFORE the gate classifies. A subscriber
 // (e.g. @ax/validator-skill) inspects the untrusted bundle text and returns a

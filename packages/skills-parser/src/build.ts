@@ -53,14 +53,17 @@ export function buildSkillManifestYaml(input: {
 }
 
 /**
- * The same manifest under another `name:`. Every other key is kept, whether we
- * model it or not, but YAML comments are dropped, because the text is written
- * out afresh. It comes back untouched when the name already matches.
+ * The same manifest under another `name:`, and another `title:` if you give one.
+ * Every other key is kept, whether we model it or not, but YAML comments are
+ * dropped, because the text is written out afresh. It comes back untouched when
+ * the names already match.
  *
  * YAML aliases stay aliases (no `noRefs`, unlike above). Skill text is
  * untrusted, and written out in full a few nested aliases are gigabytes.
  */
-export function renameSkillManifest(manifestYaml: string, id: string): string {
+export function renameSkillManifest(manifestYaml: string, id: string, title?: string): string {
   const doc = yamlLoad(manifestYaml) as Record<string, unknown>;
-  return doc['name'] === id ? manifestYaml : yamlDump({ ...doc, name: id });
+  const names = { name: id, ...(title === undefined ? {} : { title }) };
+  const same = Object.entries(names).every(([key, value]) => doc[key] === value);
+  return same ? manifestYaml : yamlDump({ ...doc, ...names });
 }

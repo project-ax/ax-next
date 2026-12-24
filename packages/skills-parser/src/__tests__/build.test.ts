@@ -158,6 +158,18 @@ describe('renameSkillManifest', () => {
     expect(renameSkillManifest(src, 'notes')).toBe(src);
   });
 
+  it('changes the title too when given one, or adds it', () => {
+    const names = { name: 'other', title: 'Meeting notes (Fern)' };
+    for (const src of [SRC, SRC.replace('title: Meeting notes\n', '')]) {
+      expect(yamlLoad(renameSkillManifest(src, names.name, names.title))).toEqual({
+        ...(yamlLoad(src) as object),
+        ...names,
+      });
+    }
+    expect(yamlLoad(renameSkillManifest(SRC, 'notes', 'Notes'))).toMatchObject({ title: 'Notes' });
+    expect(renameSkillManifest(`# kept\n${SRC}`, 'notes', 'Meeting notes')).toBe(`# kept\n${SRC}`);
+  });
+
   it('finds the name however it is written', () => {
     for (const src of ['{description: "name: x", name: "notes"}', '"name": >-\n  notes\ndescription: d\n']) {
       expect(parseSkillManifest(renameSkillManifest(src, 'other'))).toMatchObject({

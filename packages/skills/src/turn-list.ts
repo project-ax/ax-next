@@ -48,11 +48,13 @@ export function buildTurnList(
   // The author of a shared skill keeps using their own copy, which may be newer.
   const theirs = company.filter((s) => !(s.authorUserId === viewer.userId && myIds.has(s.id)));
 
-  const myTitles = new Set(mine.map(titleKey));
+  const myTitles = new Set(mine.map((s) => titleKey(s.title)));
   /** Two skills nobody could tell apart: one of yours, or another author's, has this title too. */
   const sharesTitle = (s: StoredSkill): boolean =>
-    myTitles.has(titleKey(s)) ||
-    theirs.some((other) => titleKey(other) === titleKey(s) && other.authorUserId !== s.authorUserId);
+    myTitles.has(titleKey(s.title)) ||
+    theirs.some(
+      (other) => titleKey(other.title) === titleKey(s.title) && other.authorUserId !== s.authorUserId,
+    );
 
   const taken = new Set([...myIds, ...theirs.map((s) => s.id)]);
   // By id, so that a skill keeps the same number from one turn to the next.
@@ -104,15 +106,15 @@ function companyId(id: string, taken: ReadonlySet<string>): string {
 }
 
 /** Titles that read the same are the same. */
-function titleKey(s: StoredSkill): string {
-  return s.title.trim().toLowerCase();
+export function titleKey(title: string): string {
+  return title.trim().toLowerCase();
 }
 
 /** However long the owner's name is, this much of the skill's own title stays. */
 const TITLE_KEPT = 10;
 
 /** `Meeting notes (Dana)`. The skill's part gives way first, then the name. */
-function titleWithOwner(title: string, owner: string): string {
+export function titleWithOwner(title: string, owner: string): string {
   const room = SKILL_TITLE_MAX - ' ()'.length;
   const name = shorten(owner, room - Math.min(title.length, TITLE_KEPT));
   return `${shorten(title, room - name.length)} (${name})`;

@@ -165,6 +165,7 @@ describe('@ax/skills plugin manifest + lifecycle', () => {
         'skills:authored-activate',
         'skills:adopt-authored',
         'skills:delete-authored',
+        'skills:move-to-shared',
       ],
       calls: [
         'database:get-instance',

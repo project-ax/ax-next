@@ -762,6 +762,28 @@ export interface AgentStore {
    */
   attachConnector(agentId: string, connectorId: string): Promise<ConnectorEditResult>;
   /**
+   * `attachConnector` for a one-time move ({@link runMove}), which leaves alone
+   * what people decided: nothing marked as removed on this agent (`excluded`),
+   * and nothing removed since an earlier try of the same move (`removed`). Same
+   * lock, same errors.
+   */
+  attachConnectorInMove(
+    move: string,
+    agentId: string,
+    connectorId: string,
+  ): Promise<'attached' | 'present' | 'excluded' | 'removed'>;
+  /**
+   * Run a one-time move of old data, unless it is done or another host is at it.
+   * `run` answers whether it finished: only then is it marked done. The lock is
+   * tried, never waited for, so a second host starts without delay. It is there
+   * to save work, not for safety: a lost connection drops it mid-move, so every
+   * step `run` takes must stand being repeated.
+   */
+  runMove(
+    move: string,
+    run: () => Promise<boolean>,
+  ): Promise<'finished' | 'unfinished' | 'done-before' | 'running-elsewhere'>;
+  /**
    * TASK-739 — detach ONE connector: drop it from connector_attachments; when
    * `exclude`, also add it to connector_exclusions if absent (max 100 →
    * invalid-payload). Same row-locked transaction + `changed` semantics as
@@ -1156,19 +1178,68 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
     },
 
     async attachConnector(agentId, connectorId) {
-      return editConnectorLists(db, agentId, (attachments, exclusions) => {
-        const nextAttachments = attachments.includes(connectorId)
-          ? attachments
-          : [...attachments, connectorId];
-        if (nextAttachments.length > CONNECTOR_ATTACHMENTS_MAX) {
-          throw invalid(
-            `connectorAttachments must have at most ${CONNECTOR_ATTACHMENTS_MAX} entries`,
-          );
+      return editConnectorLists(db, agentId, (attachments, exclusions) => ({
+        attachments: withConnector(attachments, connectorId),
+        exclusions: exclusions.filter((id) => id !== connectorId),
+      }));
+    },
+
+    async attachConnectorInMove(move, agentId, connectorId) {
+      const note = `${move}:${agentId}:${connectorId}`;
+      let outcome: 'attached' | 'present' | 'excluded' | 'removed' = 'attached';
+      await editConnectorLists(db, agentId, async (attachments, exclusions, trx) => {
+        const unchanged = { attachments, exclusions };
+        if (exclusions.includes(connectorId)) {
+          outcome = 'excluded';
+          return unchanged;
         }
-        return {
-          attachments: nextAttachments,
-          exclusions: exclusions.filter((id) => id !== connectorId),
-        };
+        const { numInsertedOrUpdatedRows } = await trx
+          .insertInto('agents_v1_moves')
+          .values({ name: note, done_at: new Date() })
+          .onConflict((oc) => oc.column('name').doNothing())
+          .executeTakeFirstOrThrow();
+        if (attachments.includes(connectorId)) {
+          outcome = 'present';
+          return unchanged;
+        }
+        if (numInsertedOrUpdatedRows !== 1n) {
+          outcome = 'removed';
+          return unchanged;
+        }
+        return { attachments: withConnector(attachments, connectorId), exclusions };
+      });
+      return outcome;
+    },
+
+    async runMove(move, run) {
+      // The lock belongs to one connection, so take and release it on the same
+      // one. What `run` does goes through the pool as usual.
+      return db.connection().execute(async (conn) => {
+        const key = sql`hashtext(${`ax:agents:move:${move}`})`;
+        const { rows } = await sql<{ locked: boolean }>`
+          SELECT pg_try_advisory_lock(${key}) AS locked
+        `.execute(conn);
+        if (rows[0]?.locked !== true) return 'running-elsewhere';
+        try {
+          const done = await conn
+            .selectFrom('agents_v1_moves')
+            .select('name')
+            .where('name', '=', move)
+            .executeTakeFirst();
+          if (done !== undefined) return 'done-before';
+          if (!(await run())) return 'unfinished';
+          await conn.transaction().execute(async (trx) => {
+            await trx.insertInto('agents_v1_moves').values({ name: move, done_at: new Date() }).execute();
+            // The notes attachConnectorInMove made have done their work.
+            await trx
+              .deleteFrom('agents_v1_moves')
+              .where(sql<boolean>`starts_with(name, ${`${move}:`})`)
+              .execute();
+          });
+          return 'finished';
+        } finally {
+          await sql`SELECT pg_advisory_unlock(${key})`.execute(conn);
+        }
       });
     },
 
@@ -1192,6 +1263,19 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
   };
 }
 
+interface ConnectorLists {
+  attachments: string[];
+  exclusions: string[];
+}
+
+function withConnector(attachments: string[], connectorId: string): string[] {
+  if (attachments.includes(connectorId)) return attachments;
+  if (attachments.length >= CONNECTOR_ATTACHMENTS_MAX) {
+    throw invalid(`connectorAttachments must have at most ${CONNECTOR_ATTACHMENTS_MAX} entries`);
+  }
+  return [...attachments, connectorId];
+}
+
 /**
  * TASK-739 — the one read-modify-write path for the two connector id lists.
  * `SELECT … FOR UPDATE` inside a transaction holds the row lock until commit,
@@ -1205,7 +1289,8 @@ async function editConnectorLists(
   compute: (
     attachments: string[],
     exclusions: string[],
-  ) => { attachments: string[]; exclusions: string[] },
+    trx: Transaction<AgentsDatabase>,
+  ) => ConnectorLists | Promise<ConnectorLists>,
 ): Promise<ConnectorEditResult> {
   return db.transaction().execute(async (trx) => {
     const row = await trx
@@ -1222,7 +1307,7 @@ async function editConnectorLists(
       });
     }
     const current = rowToAgent(row);
-    const next = compute(current.connectorAttachments, current.connectorExclusions);
+    const next = await compute(current.connectorAttachments, current.connectorExclusions, trx);
     const changed =
       !sameList(next.attachments, current.connectorAttachments) ||
       !sameList(next.exclusions, current.connectorExclusions);

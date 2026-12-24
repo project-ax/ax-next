@@ -17,6 +17,7 @@ import { sql, type Generated, type Kysely } from 'kysely';
  *   agents_v1_owners    — a personal agent's owners, creator first (TASK-1246).
  *   agents_v1_audience_members
  *                       — the people a `list` audience names (TASK-1246).
+ *   agents_v1_moves     — which one-time moves of old data are done.
  *
  * No FK to auth_better_v1_users / teams_v1_teams. Cross-plugin FKs would
  * require shared schema migrations, which violates I4 (no shared rows).
@@ -317,6 +318,18 @@ export async function runAgentsMigration<DB>(db: Kysely<DB>): Promise<void> {
        AND NOT EXISTS (SELECT 1 FROM agents_v1_owners o WHERE o.agent_id = a.agent_id)
     ON CONFLICT DO NOTHING
   `.execute(db);
+
+  // One row per finished one-time move (AgentStore.runMove). While a move is
+  // unfinished it also has a row per connector it saw or put on an agent, named
+  // `<move>:<agent>:<connector>`, so that trying again brings back nothing a
+  // person removed. `bootstrap:reset-cleanup` leaves this table alone: a move is
+  // for data older than a release, and a reset doesn't make any.
+  await sql`
+    CREATE TABLE IF NOT EXISTS agents_v1_moves (
+      name    TEXT PRIMARY KEY,
+      done_at TIMESTAMPTZ NOT NULL
+    )
+  `.execute(db);
 }
 
 /**
@@ -388,9 +401,16 @@ export interface AgentsAudienceMemberRow {
   created_at: Generated<Date>;
 }
 
+/** `agents_v1_moves` row: see the migration. */
+export interface AgentsMoveRow {
+  name: string;
+  done_at: Date;
+}
+
 export interface AgentsDatabase {
   agents_v1_agents: AgentsRow;
   agents_v1_identity: AgentsIdentityRow;
   agents_v1_owners: AgentsOwnerRow;
   agents_v1_audience_members: AgentsAudienceMemberRow;
+  agents_v1_moves: AgentsMoveRow;
 }

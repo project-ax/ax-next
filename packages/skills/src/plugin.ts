@@ -29,6 +29,7 @@ import { validateAttachmentBindings } from './attachment-validation.js';
 import { mergeUserWins, compareById } from './_merge.js';
 import { lookUpAuthors } from './author-names.js';
 import { buildTurnList, type TurnListEntry } from './turn-list.js';
+import { applyMove, planMove } from './move-to-shared.js';
 import { registerAdminSkillsRoutes } from './admin-routes.js';
 import { registerSettingsSkillsRoutes } from './settings-routes.js';
 import { registerCatalogRoutes } from './catalog-routes.js';
@@ -60,6 +61,7 @@ import {
   SkillsAuthoredActivateOutputSchema,
   SkillsAdoptAuthoredOutputSchema,
   SkillsDeleteAuthoredOutputSchema,
+  SkillsMoveToSharedOutputSchema,
 } from './types.js';
 import type {
   SkillsCheckForUpdatesInput,
@@ -121,6 +123,8 @@ import type {
   SkillsAdoptAuthoredOutput,
   SkillsDeleteAuthoredInput,
   SkillsDeleteAuthoredOutput,
+  SkillsMoveToSharedInput,
+  SkillsMoveToSharedOutput,
 } from './types.js';
 
 const PLUGIN_NAME = '@ax/skills';
@@ -263,6 +267,8 @@ export function createSkillsPlugin(_config: SkillsPluginConfig = {}): Plugin {
         // user-scope skills:delete — called by the DELETE
         // /settings/skills/authored/:agentId/:skillId route.
         'skills:delete-authored',
+        // The one-time move to shared skills. Host-only.
+        'skills:move-to-shared',
       ],
       calls: [
         'database:get-instance',
@@ -1242,9 +1248,10 @@ export function createSkillsPlugin(_config: SkillsPluginConfig = {}): Plugin {
             // runtime (nor to the user-facing authored listing): drop it here.
             // This narrows the row's wide AuthoredStatus to the projection's
             // three-value `status` union for the rows that remain.
+            // (The store leaves out `moved` ones.)
             .filter(
               (r): r is typeof r & { status: AuthoredSkillProjection['status'] } =>
-                r.status !== 'adopted',
+                r.status !== 'adopted' && r.status !== 'moved',
             )
             .map((r) => ({
               skillId: r.skillId,
@@ -1384,6 +1391,20 @@ export function createSkillsPlugin(_config: SkillsPluginConfig = {}): Plugin {
             input.skillId,
           ),
         { returns: SkillsDeleteAuthoredOutputSchema },
+      );
+
+      const movable = db;
+      bus.registerService<SkillsMoveToSharedInput, SkillsMoveToSharedOutput>(
+        'skills:move-to-shared',
+        PLUGIN_NAME,
+        async (ctx, input) => {
+          const plan = await planMove(movable, input.agents);
+          const { skillsMoved, failed } = await applyMove(movable, ctx.logger, plan);
+          const counts = { skillsMoved, skipped: plan.skipped.length, failed };
+          ctx.logger.info('skills_move_done', { ...counts, renamed: plan.renames.length });
+          return { connectors: plan.connectors, ...counts };
+        },
+        { returns: SkillsMoveToSharedOutputSchema },
       );
 
       // Register admin + settings HTTP routes. Both batches are pushed into

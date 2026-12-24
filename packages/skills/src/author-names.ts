@@ -55,8 +55,8 @@ export async function lookUpAuthors(
   return new Map(names);
 }
 
-/** People choose their own names, so: one line, nothing hidden, and '' when nothing is left. */
-function cleanName(raw: unknown): string {
+/** People choose their own names, and their agents', so: one line, nothing hidden, and '' when nothing is left. */
+export function cleanName(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   return toWellFormedText(replaceSurfaceRewriters(raw)).replace(/\s+/g, ' ').trim();
 }
