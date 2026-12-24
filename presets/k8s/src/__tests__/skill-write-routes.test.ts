@@ -16,9 +16,10 @@ import { createDatabasePostgresPlugin } from '@ax/database-postgres';
 import { createHttpServerPlugin } from '@ax/http-server';
 import { createSkillsPlugin } from '@ax/skills';
 import { createAgentsPlugin, type CreateOutput } from '@ax/agents';
+import { createChannelWebServerPlugin } from '@ax/channel-web/server';
 
-// Who can change a skill over HTTP, with the real web server and both plugins
-// that ever wrote one. A person changes their own through /api/skills, which
+// Who can change a skill over HTTP, with the real web server and the three
+// plugins that ever wrote one or could. A person changes their own through /api/skills, which
 // asks whether they may (`canTeach`) and scans the text first. An admin changes
 // the company's through /admin/skills. The addresses that used to do either
 // without those checks answer 404.
@@ -29,7 +30,7 @@ let container: StartedPostgreSqlContainer;
 let h: TestHarness;
 let base: string;
 let agentId: string;
-/** Every route the two plugins registered, as `METHOD /path`. */
+/** Every route the three plugins registered, as `METHOD /path`. */
 const routes: string[] = [];
 
 beforeAll(async () => {
@@ -41,8 +42,17 @@ beforeAll(async () => {
     cookieKey: randomBytes(32),
     allowedOrigins: [],
   });
+  const skills = createSkillsPlugin({ allowUserInstalledSkills: true });
+  const agents = createAgentsPlugin();
+  const web = createChannelWebServerPlugin();
+  // The web app needs these to start. No route here gets as far as calling one.
+  const registered = new Set([http, skills, agents].flatMap((plugin) => plugin.manifest.registers));
+  const elsewhere = web.manifest.calls
+    .filter((hook) => !registered.has(hook))
+    .map((hook) => [hook, async () => Promise.reject(new Error(`${hook} is not part of this test`))]);
   h = await createTestHarness({
     services: {
+      ...Object.fromEntries(elsewhere),
       ...mockBlobStoreServices(),
       'auth:require-user': async (_ctx: unknown, input: unknown) => {
         const who = (input as { req: { headers: Record<string, string> } }).req.headers['x-test-user'];
@@ -68,8 +78,9 @@ beforeAll(async () => {
           });
         },
       },
-      createSkillsPlugin({ allowUserInstalledSkills: true }),
-      createAgentsPlugin(),
+      skills,
+      agents,
+      web,
     ],
   });
   base = `http://127.0.0.1:${http.boundPort()}`;
@@ -157,23 +168,78 @@ describe('the old ways to change a skill are gone', () => {
   });
 });
 
+const WRITES_A_SKILL = [
+  'DELETE /admin/skills/:id',
+  'DELETE /api/skills/:id',
+  // An admin's answer to an old request to share. Yes writes the company's copy
+  // and deletes the asker's own. No screen has it until sharing gets its new one.
+  'POST /admin/catalog/requests/:id/decision',
+  'POST /admin/skills',
+  'PUT /admin/skills/:id',
+  'PUT /api/skills/:id',
+];
+
+/**
+ * Every other address that takes a write. A new one, whatever it is called,
+ * fails the test below until someone has looked at it. If it can write, share
+ * or delete a skill it goes in the list above, with the checks those have.
+ */
+const WRITES_SOMETHING_ELSE = [
+  'DELETE /admin/agents/:id',
+  'DELETE /api/chat/allowed-sites/:agentId/:host',
+  'DELETE /api/chat/conversations/:id',
+  'DELETE /api/chat/remembered-sites/:host',
+  'DELETE /api/workspace/agents/:agentId/connectors/:connectorId',
+  'DELETE /api/workspace/artifacts/:artifactId',
+  'DELETE /api/workspace/tasks/:agentId/:routineId/notes',
+  'PATCH /admin/agents/:id',
+  'PATCH /api/chat/conversations/:id',
+  'PATCH /api/workspace/artifacts/:artifactId',
+  'POST /admin/agents',
+  'POST /admin/agents/models/impact',
+  'POST /api/agents/bootstrap',
+  'POST /api/attachments',
+  'POST /api/chat/allow-host',
+  'POST /api/chat/allowed-sites/:agentId',
+  'POST /api/chat/conversations/:id/interrupt',
+  'POST /api/chat/messages',
+  'POST /api/shared/:code/token',
+  'POST /api/workspace/agents/:agentId/connectors',
+  'POST /api/workspace/agents/:agentId/grants/revoke',
+  'POST /api/workspace/agents/:agentId/memory/correct',
+  'POST /api/workspace/agents/:agentId/memory/forget',
+  'POST /api/workspace/agents/:agentId/memory/recall',
+  'POST /api/workspace/agents/:agentId/memory/remember',
+  'POST /api/workspace/agents/:agentId/memory/uncorrect',
+  'POST /api/workspace/agents/:agentId/memory/unforget',
+  'POST /api/workspace/artifacts/:artifactId/link',
+  'POST /api/workspace/artifacts/:artifactId/restore',
+  'POST /api/workspace/artifacts/:artifactId/versions/:version/token',
+  'POST /api/workspace/decisions/:decisionId/approve',
+  'POST /api/workspace/decisions/:decisionId/dismiss',
+  'POST /api/workspace/decisions/:decisionId/undo',
+  'POST /api/workspace/grants/decline',
+  'POST /api/workspace/route',
+  'POST /api/workspace/tasks/:agentId/:routineId/complete',
+  'POST /api/workspace/tasks/:agentId/:routineId/duplicate',
+  'POST /api/workspace/tasks/:agentId/:routineId/reopen',
+  'POST /api/workspace/tasks/:agentId/:routineId/replies',
+  'POST /api/workspace/tasks/:agentId/:routineId/steps',
+  'PUT /admin/agents/:id/audience',
+  'PUT /admin/agents/:id/identity',
+  'PUT /admin/agents/:id/owners',
+  'PUT /api/workspace/agents/:agentId/abilities',
+  'PUT /api/workspace/agents/:agentId/connectors/:connectorId/key',
+  'PUT /api/workspace/agents/:agentId/connectors/:connectorId/tool-verdicts',
+  'PUT /api/workspace/agents/:agentId/memory/rules',
+  'PUT /api/workspace/tasks/:agentId/:routineId/finish-by',
+];
+
 describe('the ways that are left', () => {
-  it('are these, and a new one has to be added here on purpose', () => {
-    expect(routes.length).toBeGreaterThan(10);
-    expect(
-      routes
-        .filter((route) => /skill|catalog/.test(route) && !route.startsWith('GET '))
-        .sort(),
-    ).toEqual([
-      'DELETE /admin/skills/:id',
-      'DELETE /api/skills/:id',
-      // An admin's answer to an old request to share. It writes the company's
-      // copy only, and has no screen until sharing gets its new one.
-      'POST /admin/catalog/requests/:id/decision',
-      'POST /admin/skills',
-      'PUT /admin/skills/:id',
-      'PUT /api/skills/:id',
-    ]);
+  it('are these, out of every address the three plugins take a write at', () => {
+    expect(routes.filter((route) => !route.startsWith('GET ')).sort()).toEqual(
+      [...WRITES_A_SKILL, ...WRITES_SOMETHING_ELSE].sort(),
+    );
   });
 
   it("a person can't use the admin's", async () => {
