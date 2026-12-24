@@ -5,6 +5,7 @@ import {
   createTurnRegistry,
   subscribeTurnEvents,
   type PermissionIn,
+  type SkillOfferIn,
   type StreamChunkIn,
   type TurnErrorIn,
   type TurnSink,
@@ -26,6 +27,7 @@ function recordingSink(over: Partial<TurnSink> = {}) {
   const seen: string[] = [];
   const chunks: StreamChunkIn[] = [];
   const permissions: PermissionIn[] = [];
+  const offers: SkillOfferIn[] = [];
   const sink: TurnSink = {
     reqId: REQ,
     conversationId: CONVERSATION,
@@ -40,9 +42,13 @@ function recordingSink(over: Partial<TurnSink> = {}) {
       permissions.push(p);
       seen.push(`permission ${p.kind}`);
     },
+    skillOffer: (o) => {
+      offers.push(o);
+      seen.push('skill offer');
+    },
     ...over,
   };
-  return { sink, seen, chunks, permissions };
+  return { sink, seen, chunks, permissions, offers };
 }
 
 const ctxFor = (conversationId?: string) =>
@@ -480,7 +486,58 @@ describe('createTurnRegistry', () => {
     ]);
   });
 
-  it('subscribeTurnEvents wires the four hooks on the bus, and its undo removes them', async () => {
+  describe('a skill an agent offered', () => {
+    const OFFER = '6f1d3c52-8a0e-4b57-9c1d-2f3a4b5c6d7e';
+    const offered = (over: Record<string, unknown> = {}) => ({
+      offerId: OFFER,
+      ownerUserId: 'usr_alice',
+      agentId: 'agt_alice',
+      conversationId: CONVERSATION,
+      kind: 'asked',
+      ...over,
+    });
+
+    it('goes to the turns of its own conversation, as its id and its owner and nothing else', () => {
+      const r = createTurnRegistry({ logger: QUIET });
+      const here = recordingSink();
+      const elsewhere = recordingSink({ reqId: 'req-bbbbbbbbbbbb', conversationId: 'conv_other' });
+      r.register(here.sink);
+      r.register(elsewhere.sink);
+      r.onSkillOffered(offered());
+      expect(here.offers).toEqual([{ offerId: OFFER, ownerUserId: 'usr_alice' }]);
+      expect(elsewhere.offers).toEqual([]);
+    });
+
+    it.each([
+      ['no conversation', offered({ conversationId: null })],
+      ['no owner', offered({ ownerUserId: undefined })],
+      ['an id that is not one', offered({ offerId: `../${OFFER}` })],
+      ['an id that is not a string', offered({ offerId: 7 })],
+      ['no payload', undefined],
+    ])('with %s goes nowhere', (_name, payload) => {
+      const r = createTurnRegistry({ logger: QUIET });
+      const { sink, offers } = recordingSink();
+      r.register(sink);
+      r.onSkillOffered(payload);
+      expect(offers).toEqual([]);
+    });
+
+    it('a sink that throws on one is logged by its stage, and breaks nothing', () => {
+      const { lines, logger } = recordingLogger();
+      const r = createTurnRegistry({ logger });
+      r.register(
+        recordingSink({
+          skillOffer: () => {
+            throw new PluginError({ code: 'sink-broke', plugin: 'test', message: OFFER });
+          },
+        }).sink,
+      );
+      r.onSkillOffered(offered());
+      expect(lines).toEqual([{ msg: 'slack_turn_sink_failed', fields: { stage: 'skill-offer', code: 'sink-broke' } }]);
+    });
+  });
+
+  it('subscribeTurnEvents wires the five hooks on the bus, and its undo removes them', async () => {
     const bus = new HookBus();
     const r = createTurnRegistry({ logger: QUIET });
     const { sink, seen } = recordingSink();
@@ -491,6 +548,7 @@ describe('createTurnRegistry', () => {
       'chat:turn-end',
       'chat:turn-error',
       'chat:permission-request',
+      'skills:offered',
     ]);
     await bus.fire('chat:stream-chunk', ctxFor(CONVERSATION), { reqId: REQ, kind: 'text', text: 'hi' });
     await bus.fire('chat:turn-error', ctxFor(CONVERSATION), { reqId: REQ });
@@ -501,7 +559,12 @@ describe('createTurnRegistry', () => {
       sessionId: 'sess_1',
       reqId: REQ,
     });
-    expect(seen).toEqual(['chunk text', 'error', 'end', 'permission host']);
+    await bus.fire('skills:offered', ctxFor(CONVERSATION), {
+      offerId: '6f1d3c52-8a0e-4b57-9c1d-2f3a4b5c6d7e',
+      ownerUserId: 'usr_alice',
+      conversationId: CONVERSATION,
+    });
+    expect(seen).toEqual(['chunk text', 'error', 'end', 'permission host', 'skill offer']);
     undo();
     for (const hook of TURN_EVENT_HOOKS) expect(bus.unsubscribe(hook, '@ax/channel-slack/turns')).toBe(0);
   });

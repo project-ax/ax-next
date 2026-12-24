@@ -72,6 +72,7 @@ type Method =
   | 'stopStream'
   | 'postMessage'
   | 'postBlocks'
+  | 'postEphemeral'
   | 'updateMessage'
   | 'addReaction'
   | 'removeReaction';
@@ -86,7 +87,7 @@ interface SlackCall {
 const PROMPT_TS = '1763040000.000900';
 
 function fakeSlack(
-  o: { postBlocksFails?: boolean; updateMessageFails?: boolean; postMessageFails?: boolean; postMessageRateLimitedOnce?: boolean } = {},
+  o: { postEphemeralFails?: boolean; postBlocksFails?: boolean; updateMessageFails?: boolean; postMessageFails?: boolean; postMessageRateLimitedOnce?: boolean } = {},
 ) {
   let rateLimited = false;
   const calls: SlackCall[] = [];
@@ -108,7 +109,11 @@ function fakeSlack(
     usersLookupByEmail: notHere,
     postDirect: notHere,
     postToChannel: notHere,
-    postEphemeral: notHere,
+    // Only a skill's link, for the one person it's for (its tests' exact call lists show nothing else posts one).
+    async postEphemeral(token, a) {
+      record('postEphemeral', a, token);
+      if (o.postEphemeralFails === true) throw new SlackApiError('chat.postEphemeral', 'user_not_in_channel');
+    },
     async postBlocks(token, a) {
       record('postBlocks', a, token);
       if (o.postBlocksFails === true) throw new SlackApiError('chat.postMessage', 'invalid_blocks');
@@ -169,6 +174,15 @@ function replyOf(calls: readonly SlackCall[]): string {
 
 // ── The fake orchestrator: agent:invoke fires the turn's events on the bus ─
 
+/** What `skills:offered` says of a skill Alice's agent wrote up in the turn's conversation. */
+const OFFERED = {
+  offerId: '6f1d3c52-8a0e-4b57-9c1d-2f3a4b5c6d7e',
+  ownerUserId: 'usr_alice',
+  agentId: 'agt_support',
+  conversationId: 'conv_support_thread',
+  kind: 'asked',
+};
+
 interface Script {
   /**
    * Before anything of its own, another turn in the conversation ends dark
@@ -195,6 +209,12 @@ interface Script {
    * whose conversation is the turn's, and no reqId at all.
    */
   cards?: Array<Record<string, unknown>>;
+  /**
+   * Then the skills offered, in order, as @ax/skills fires them: under the
+   * tool call's ctx, everything they say in the payload. Alice's, in the
+   * turn's conversation, unless one says otherwise.
+   */
+  offers?: Array<Record<string, unknown>>;
   /** How the turn ends: its turn-end (the default), its turn-error, or nothing fired at all. */
   end?: 'turn-end' | 'turn-error' | 'none';
   /** The turn-error's payload, merged over `{ reqId, reason: 'chat-run-timeout' }`. */
@@ -227,6 +247,8 @@ interface HarnessOptions {
   lookupFails?: boolean;
   /** Slack refuses a prompt's post. */
   postBlocksFails?: boolean;
+  /** Slack refuses a private message. */
+  postEphemeralFails?: boolean;
   /** Slack refuses a plain message's post. */
   postMessageFails?: boolean;
   /** Slack says `ratelimited` (Retry-After 1ms) to the first plain message, then takes them. */
@@ -345,6 +367,9 @@ function harness(script: Script = {}, o: HarnessOptions = {}) {
         if (card['kind'] !== 'host') await bus.fire('chat:permission-request', ipcCtx, card);
         else await bus.fire('chat:permission-request', egressCtx, { reqId: ctx.reqId, ...card });
       }
+      for (const offer of script.offers ?? []) {
+        await bus.fire('skills:offered', ipcCtx, { ...OFFERED, ...offer });
+      }
       if (script.end === 'turn-error') {
         const turnError = { reqId: ctx.reqId, reason: 'chat-run-timeout', ...script.turnError };
         if (script.turnErrorAfterOutcome === true) {
@@ -362,6 +387,7 @@ function harness(script: Script = {}, o: HarnessOptions = {}) {
   );
   const slack = fakeSlack({
     ...(o.postBlocksFails === true ? { postBlocksFails: true } : {}),
+    ...(o.postEphemeralFails === true ? { postEphemeralFails: true } : {}),
     ...(o.postMessageFails === true ? { postMessageFails: true } : {}),
     ...(o.postMessageRateLimitedOnce === true ? { postMessageRateLimitedOnce: true } : {}),
   });
@@ -1488,6 +1514,95 @@ interface LogLine {
   fields: Record<string, unknown> | undefined;
 }
 
+describe('runTurn: a skill the agent offered gets a link to it after the reply', () => {
+  const SAID = { kind: 'text', text: 'Next time I can do it that way.' };
+  const CHANNEL = 'C07SUPPORT1';
+  const THREAD = '1763035200.000100';
+  const page = (offerId: string) => `https://ax.example/workspace/skill-offers/${offerId}`;
+  const linked = (calls: readonly SlackCall[]) => calls.filter((c) => c.method === 'postMessage' || c.method === 'postEphemeral');
+
+  it('in a DM: one message in the thread, once the reply has ended', async () => {
+    const h = harness({ chunks: [SAID], offers: [{}] });
+    await h.run('dm');
+    expect(h.streamed()).toBe(SAID.text);
+    expect(h.calls().at(-1)).toEqual({
+      method: 'postMessage',
+      token: BOT_TOKEN,
+      args: { channel: CHANNEL, threadTs: THREAD, markdownText: COPY.skillOffer(page(OFFERED.offerId)) },
+    });
+    expect(linked(h.calls())).toHaveLength(1);
+  });
+
+  it('in a channel: only the person it is for can see it, in the thread', async () => {
+    const h = harness({ chunks: [SAID], offers: [{}] });
+    await h.run('attended');
+    expect(linked(h.calls())).toEqual([
+      {
+        method: 'postEphemeral',
+        token: BOT_TOKEN,
+        args: { channel: CHANNEL, threadTs: THREAD, user: SENDER, text: COPY.skillOfferPrivate(page(OFFERED.offerId)) },
+      },
+    ]);
+    // Nothing the whole channel can read says there is one.
+    const everyone = JSON.stringify(h.calls().filter((c) => c.method !== 'postEphemeral'));
+    expect(everyone).not.toMatch(/skill/i);
+  });
+
+  it('several: one link, to Today, where they all wait', async () => {
+    const h = harness({ chunks: [SAID], offers: [{}, { offerId: '0b7c1d2e-3f40-4a51-8b62-c73d84e95fa6' }] });
+    await h.run('dm');
+    expect(linked(h.calls()).map((c) => c.args['markdownText'])).toEqual([COPY.skillOffer(TODAY)]);
+  });
+
+  it('the same one twice is one', async () => {
+    const h = harness({ chunks: [SAID], offers: [{}, {}] });
+    await h.run('dm');
+    expect(linked(h.calls()).map((c) => c.args['markdownText'])).toEqual([COPY.skillOffer(page(OFFERED.offerId))]);
+  });
+
+  it.each([
+    ['somebody else’s', 'attended', { ownerUserId: 'usr_bob' }],
+    ['one from another conversation', 'dm', { conversationId: 'conv_other' }],
+    // The turn runs as the bot's requester, who isn't the person reading.
+    ['one in an outsider’s turn', 'external', {}],
+  ] as const)('%s: nothing at all', async (_name, mode, over) => {
+    const h = harness({ chunks: [SAID], offers: [over] });
+    await h.run(mode);
+    expect(linked(h.calls())).toEqual([]);
+    expect(h.reply()).toBe(SAID.text);
+  });
+
+  it('comes after what the agent asked to use', async () => {
+    const h = harness({ chunks: [SAID], cards: [connectorCard()], offers: [{}] });
+    await h.run('dm');
+    expect(h.calls().map((c) => c.method).slice(-2)).toEqual(['postBlocks', 'postMessage']);
+  });
+
+  it('a turn that failed after offering it still says where it is', async () => {
+    const h = harness({ chunks: [SAID], offers: [{}], end: 'turn-error' });
+    await h.run('dm');
+    expect(linked(h.calls()).at(-1)!.args['markdownText']).toBe(COPY.skillOffer(page(OFFERED.offerId)));
+  });
+
+  it('waits out a rate limit', async () => {
+    const h = harness({ chunks: [SAID], offers: [{}] }, { postMessageRateLimitedOnce: true });
+    await h.run('dm');
+    expect(linked(h.calls())).toHaveLength(2);
+    expect(h.logged('slack_reply_failed')).toEqual([]);
+  });
+
+  it.each([
+    ['dm', { postMessageFails: true }, 'channel_not_found'],
+    ['attended', { postEphemeralFails: true }, 'user_not_in_channel'],
+  ] as const)('one Slack won’t post, in a %s turn: logged by code, never by the offer, and the turn ends as it would', async (mode, o, code) => {
+    const h = harness({ chunks: [SAID], offers: [{}] }, o);
+    await h.run(mode);
+    expect(h.streamed()).toBe(SAID.text);
+    expect(h.logged('slack_reply_failed')).toEqual([{ installId: INSTALL.installId, stage: 'skill-offer', code }]);
+    expect(JSON.stringify(h.lines)).not.toContain(OFFERED.offerId);
+  });
+});
+
 describe("followContinuation: after Allow, the agent's next turn is followed into the prompt's thread (TASK-1095)", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -1607,6 +1722,7 @@ describe("followContinuation: after Allow, the agent's next turn is followed int
       error: () => bus.fire('chat:turn-error', ipcCtx, { reqId: CONTINUATION, reason: 'chat-run-timeout' }),
       /** A card as @ax/skill-broker fires request_connector's: under the runner's IPC ctx, the conversation's, no reqId. */
       card: (c: Record<string, unknown>) => bus.fire('chat:permission-request', ipcCtx, c),
+      offer: () => bus.fire('skills:offered', ipcCtx, OFFERED),
     };
   }
 
@@ -1635,6 +1751,17 @@ describe("followContinuation: after Allow, the agent's next turn is followed int
     expect(h.reply()).toBe('Sent it to Bob.');
     expect(h.registry.size()).toBe(0);
     expect(h.lines).toEqual([]);
+  });
+
+  it('a skill the woken turn offered is linked too, even when it said nothing else', async () => {
+    const h = follower({ mode: 'dm' });
+    const done = h.follow(inTenSeconds());
+    await h.offer();
+    await h.end();
+    await done;
+    expect(h.all().map((c) => c.args['markdownText'])).toEqual([
+      COPY.skillOffer('https://ax.example/workspace/skill-offers/6f1d3c52-8a0e-4b57-9c1d-2f3a4b5c6d7e'),
+    ]);
   });
 
   it('the sink is registered by the time the call returns, before anything is awaited', async () => {

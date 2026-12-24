@@ -10,6 +10,8 @@ const LINK = 'https://canopyworks.ai/workspace/agents/agt_123';
 const CONNECTORS = 'https://canopyworks.ai/workspace/agents/agt_123/settings/connectors';
 /** Today in the web app. */
 const TODAY = 'https://canopyworks.ai/workspace';
+/** One skill an agent offered, on its own page in the web app. */
+const OFFER = 'https://canopyworks.ai/workspace/skill-offers/6f1d3c52-8a0e-4b57-9c1d-2f3a4b5c6d7e';
 /** A name from outside (an agent's, a channel's) that tries to ping, link and break the escaping. */
 const HOSTILE = '<!channel> & <@U1> @here';
 /** A bare broadcast word as Slack could read it: an `@` after no letter or digit, the word followed by none. */
@@ -49,6 +51,8 @@ const ARGS: Record<string, unknown[][]> = {
   connectorNeedsWeb: [[TODAY], [HOSTILE]],
   connectorFailed: [[TODAY], [HOSTILE]],
   moreInToday: [[1, TODAY], [2, TODAY]],
+  skillOffer: [[OFFER]],
+  skillOfferPrivate: [[OFFER], [HOSTILE]],
   // A bot request's DMs (TASK-1170). The subject is plain_text: benign args only (its hostile case is in blocks.test.ts).
   botRequestSubject: [
     [{ requester: 'Sam', botName: 'Support Bot', agentName: 'Support' }],
@@ -125,6 +129,8 @@ describe('COPY: everything the bot says in Slack', () => {
         'connectorNeedsWeb',
         'connectorFailed',
         'moreInToday',
+        'skillOffer',
+        'skillOfferPrivate',
         'noAgent',
         'agentsShared',
         'notMapped',
@@ -199,6 +205,16 @@ describe('COPY: everything the bot says in Slack', () => {
     expect(COPY.moreInToday(2, TODAY)).toContain('2 more things');
     expect(COPY.moreInToday(1, TODAY)).not.toBe(COPY.moreInToday(2, TODAY));
     expect(COPY.moreInToday).toHaveLength(2);
+  });
+
+  it('a skill offered in the turn: the same words in a DM and privately in a channel, with nothing but the link', () => {
+    const said = "I've written it up as a skill. Have a look and save it here: ";
+    expect(COPY.skillOffer(OFFER)).toBe(`${said}[Open it](${OFFER})`);
+    // Only a Markdown post reads `[…](…)` as a link: the private one is mrkdwn, so it is the bare URL.
+    expect(COPY.skillOfferPrivate(OFFER)).toBe(`${said}${OFFER}`);
+    // Neither has room for the skill's name.
+    expect(COPY.skillOffer).toHaveLength(1);
+    expect(COPY.skillOfferPrivate).toHaveLength(1);
   });
 
   it("a held call's lines can't name the tool, its connector or the owner: they take nothing but Today's link", () => {

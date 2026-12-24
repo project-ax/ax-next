@@ -39,7 +39,8 @@ import { SlackApiError, type SlackApi } from './slack-api.js';
  * web app (blocks.ts `linkOnlyBlocks`), nothing to click, and nothing opened.
  *
  * `postPrompt` and `postLinkOnly` never reject. `postLine` (a plain line
- * after the prompts) throws what its last try threw, for its caller to log.
+ * after the prompts) and `postPrivateLine` (the same, for one person only)
+ * throw what their last try threw, for the caller to log.
  */
 
 export interface PromptPostDeps {
@@ -134,6 +135,17 @@ export async function postLine(
   markdownText: string,
 ): Promise<void> {
   await retryRateLimited(d.clock, () => d.api.postMessage(d.botToken, { channel: c.channel, threadTs: c.threadTs, markdownText }));
+}
+
+/** As `postLine`, but only `askerSlackId` sees it (`chat.postEphemeral`), and `text` is mrkdwn. */
+export async function postPrivateLine(
+  d: Pick<PromptPostDeps, 'api' | 'botToken' | 'clock'>,
+  c: Pick<PromptContext, 'channel' | 'threadTs' | 'askerSlackId'>,
+  text: string,
+): Promise<void> {
+  await retryRateLimited(d.clock, () =>
+    d.api.postEphemeral(d.botToken, { channel: c.channel, threadTs: c.threadTs, user: c.askerSlackId, text }),
+  );
 }
 
 /** A post that didn't land: `slack_reply_failed`, stage `prompt`, by code. */

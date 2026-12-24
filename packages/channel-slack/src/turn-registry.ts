@@ -28,6 +28,10 @@ import type { TurnMode } from './turn.js';
  *     fresh reqId, the real conversation), to every sink in it. Any other
  *     `kind` is dropped. channel-web's `sse.ts` does the same.
  *
+ *   - `skills:offered` (the agent offered the turn's person a skill): the
+ *     payload's own conversation, to every sink in it. A sink gets the offer's
+ *     id and whose it is, and checks the owner itself (turn.ts).
+ *
  * That last condition is ours, not channel-web's. A dark turn-end before a
  * turn has begun is another turn's: a warm agent's reaction to a Deny runs
  * dark (decisions:dismiss wakes it with no continuation id), and the
@@ -40,19 +44,20 @@ import type { TurnMode } from './turn.js';
  * Payloads are runner output: every field is checked with typeof, and a
  * chunk is handed on with only the fields named in StreamChunkIn, a
  * turn-error with only those in TurnErrorIn. A sink that throws never breaks
- * the registry or the bus. Its end, error or permission throwing is logged
+ * the registry or the bus. Its end, error, permission or skill offer throwing is logged
  * (`slack_turn_sink_failed`, the stage and the error's code only: never its
  * message, the card or an id). A chunk's is logged once per sink: the
  * busiest path must leave a trace when a reply is lost, but one broken sink
  * would log once per streamed piece.
  */
 
-/** The chat events the registry needs, in the order it subscribes to them. */
+/** The events the registry needs, in the order it subscribes to them. */
 export const TURN_EVENT_HOOKS = [
   'chat:stream-chunk',
   'chat:turn-end',
   'chat:turn-error',
   'chat:permission-request',
+  'skills:offered',
 ] as const;
 
 /**
@@ -66,6 +71,12 @@ export const TURN_EVENT_HOOKS = [
 export type PermissionIn =
   | { kind: 'host'; host: string; sessionId: string }
   | { kind: 'connector'; connectorId: string; name: string; needs: 'nothing' | 'sign-in' | 'key' };
+
+/** A skill an agent offered: where it is and whose it is. What it says stays in the web app. */
+export interface SkillOfferIn {
+  offerId: string;
+  ownerUserId: string;
+}
 
 /**
  * A `chat:stream-chunk` payload as channel-slack reads it: a structural
@@ -109,6 +120,8 @@ export interface TurnSink {
   error(e: TurnErrorIn): void;
   /** A card asking for the person's OK, for this turn (host) or conversation (connector). */
   permission?(p: PermissionIn): void;
+  /** The agent offered someone a skill in this turn's conversation. */
+  skillOffer?(o: SkillOfferIn): void;
 }
 
 export interface TurnRegistry {
@@ -118,6 +131,7 @@ export interface TurnRegistry {
   onTurnEnd(ctx: Pick<AgentContext, 'conversationId'>, payload: unknown): void;
   onTurnError(payload: unknown): void;
   onPermissionRequest(ctx: Pick<AgentContext, 'conversationId'>, payload: unknown): void;
+  onSkillOffered(payload: unknown): void;
   /** The mode of the turn registered under `reqId`, only when it is `conversationId`'s; else null. */
   modeOf(reqId: string, conversationId: string | undefined): TurnMode | null;
   /** Sinks registered now. 0 once every turn has ended: each one unregisters however it ends. */
@@ -163,11 +177,14 @@ function narrowPermission(payload: Record<string, unknown>): PermissionIn | null
   return null;
 }
 
+/** An offer's id goes in a link, so it is one or it is nothing. */
+const OFFER_ID_RE = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+
 /** Where a sink threw: the registry call that handed it something. */
-type SinkStage = 'chunk' | 'end' | 'error' | 'permission';
+type SinkStage = 'chunk' | 'end' | 'error' | 'permission' | 'skill-offer';
 
 export interface TurnRegistryDeps {
-  /** Hears a sink's end, error or permission throwing, and its FIRST chunk throw, by stage and code. */
+  /** Hears a sink's end, error, permission or skill offer throwing, and its FIRST chunk throw, by stage and code. */
   logger: Pick<Logger, 'warn'>;
 }
 
@@ -281,6 +298,17 @@ export function createTurnRegistry(d: TurnRegistryDeps): TurnRegistry {
       }
     },
 
+    onSkillOffered(payload) {
+      if (!isRecord(payload)) return;
+      const { offerId, ownerUserId, conversationId } = payload;
+      if (typeof offerId !== 'string' || !OFFER_ID_RE.test(offerId) || !nonEmptyString(ownerUserId)) return;
+      for (const { sink } of [...byReqId.values()]) {
+        if (sink.conversationId !== conversationId || sink.skillOffer === undefined) continue;
+        const deliver = sink.skillOffer.bind(sink);
+        safely('skill-offer', () => deliver({ offerId, ownerUserId }));
+      }
+    },
+
     size() {
       return byReqId.size;
     },
@@ -288,7 +316,7 @@ export function createTurnRegistry(d: TurnRegistryDeps): TurnRegistry {
 }
 
 /**
- * Subscribe `registry` to the four chat events under `key` (the subscriber's
+ * Subscribe `registry` to the five events under `key` (the subscriber's
  * name on the bus). Returns the undo. Each subscriber only buffers into a
  * sink and returns: chunk subscribers are fired without being awaited by
  * their producers, so nothing here waits on Slack.
@@ -308,6 +336,10 @@ export function subscribeTurnEvents(bus: HookBus, registry: TurnRegistry, key: s
   });
   bus.subscribe<unknown>('chat:permission-request', key, async (ctx, payload) => {
     registry.onPermissionRequest(ctx, payload);
+    return undefined;
+  });
+  bus.subscribe<unknown>('skills:offered', key, async (_ctx, payload) => {
+    registry.onSkillOffered(payload);
     return undefined;
   });
   return () => {

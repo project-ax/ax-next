@@ -22,14 +22,14 @@ import {
 } from './limits.js';
 import { logCode } from './log-code.js';
 import { ADD_HOST, connectorPromptFor, hostSubject } from './permission-prompts.js';
-import { postLine, postLinkOnly, postPrompt } from './prompt-post.js';
+import { postLine, postLinkOnly, postPrivateLine, postPrompt } from './prompt-post.js';
 import type { Prompt, PromptContext, PromptRegistry, PromptSubject } from './prompts.js';
 import { createReplyStream, type ReplyClock, type ReplyOutcome } from './reply-stream.js';
 import type { SlackApi } from './slack-api.js';
 import type { InstallRow } from './store.js';
 import { turnFailureLine } from './turn-error-line.js';
 import { SLACK_NOT_REMEMBERED_LINE } from './turn-note.js';
-import type { PermissionIn, StreamChunkIn, TurnErrorIn, TurnRegistry } from './turn-registry.js';
+import type { PermissionIn, SkillOfferIn, StreamChunkIn, TurnErrorIn, TurnRegistry } from './turn-registry.js';
 
 /**
  * One Slack turn: a person's message to an agent, the reply streamed back
@@ -99,6 +99,11 @@ import type { PermissionIn, StreamChunkIn, TurnErrorIn, TurnRegistry } from './t
  * cards asked for it). A woken turn's cards are asked about even when it
  * said nothing else, or never began: a card is all some continuations have
  * to say.
+ *
+ * A skill the agent offered the person who wrote (`skills:offered`) gets one
+ * line after all of these, with a link to it in the web app (`linkToSkill`).
+ * It is theirs alone: in a channel only they see the line, and in an
+ * outsider's turn nobody is told.
  *
  * The reply ends at the first of:
  *
@@ -825,6 +830,35 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
     }
   };
 
+  /** The skills the agent offered the person who wrote while the turn ran. */
+  const skillOffers = new Set<string>();
+  const onSkillOffer = (o: SkillOfferIn): void => {
+    if (asking !== null && o.ownerUserId === s.userId) skillOffers.add(o.offerId);
+  };
+  /**
+   * Where to read it and save it. Never its name or its steps: Slack isn't
+   * where it is answered. A second one may have taken the first one's place
+   * (it says so nowhere here), so for several the link is Today, which shows
+   * the ones that still wait.
+   */
+  const linkToSkill = async (): Promise<void> => {
+    const [offerId] = skillOffers;
+    if (asking === null || offerId === undefined) return;
+    const link = skillOffers.size === 1 ? `${todayLink}/skill-offers/${offerId}` : todayLink;
+    const posting = { api: d.api, botToken: s.botToken, clock: d.clock };
+    try {
+      if (s.mode === 'dm') await postLine(posting, asking.context, COPY.skillOffer(link));
+      else await postPrivateLine(posting, asking.context, COPY.skillOfferPrivate(link));
+    } catch (err) {
+      quietly(() => d.logger.warn('slack_reply_failed', { installId, stage: 'skill-offer', code: logCode(err) }));
+    }
+  };
+  /** What the turn leaves for the person who wrote, once its reply is out. */
+  const askTheRest = async (): Promise<void> => {
+    await askPermissions();
+    await linkToSkill();
+  };
+
   // Registered before agent:invoke: a fast turn's first chunk can beat the
   // call's return. And before this function's first await: a woken turn's
   // follower is started without being awaited.
@@ -837,6 +871,7 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
     end: () => decide(terminated === null ? { outcome: 'complete' } : endTerminated(terminated)),
     error: (e) => decide({ outcome: 'error', fail: { reason: 'turn-error' }, turnError: e }),
     permission: onPermission,
+    skillOffer: onSkillOffer,
   });
   // 👀 on the sender's message while a cold runner starts, not a blank thread
   // (walk on kind, 2026-11-13); it comes off once the reply shows. A woken
@@ -966,7 +1001,7 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
   if (notStarted === true) {
     quietly(() => d.logger.info('slack_continuation_missed', { installId, reason: 'not-started' }));
     if (start.kind === 'woken') await start.missed(ctx);
-    await askPermissions();
+    await askTheRest();
     return;
   }
   if (fail !== undefined) {
@@ -982,8 +1017,8 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
     quietly(() => d.logger.info('slack_continuation_missed', { installId, reason: 'said-nothing' }));
     await start.missed(ctx);
     // A continuation whose only output was a card (a connector the woken
-    // agent asked for): no reply to put it after, so it is asked about on its own.
-    await askPermissions();
+    // agent asked for) or a skill: no reply to put it after, so it is asked about on its own.
+    await askTheRest();
     return;
   }
   /*
@@ -1019,8 +1054,8 @@ async function followReply(d: TurnDeps, s: ReplySpec): Promise<void> {
         todayLink,
       );
     }
-    // Then the cards', in the order they came.
-    await askPermissions();
+    // Then the cards', in the order they came, and a skill it offered.
+    await askTheRest();
   } finally {
     // The sender has their reply; the lane waits for the stop (see `interrupting`).
     if (interrupting !== null) await interrupting;

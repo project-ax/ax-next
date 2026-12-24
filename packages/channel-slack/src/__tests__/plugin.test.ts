@@ -846,6 +846,7 @@ describe('@ax/channel-slack plugin', () => {
         'chat:turn-end',
         'chat:turn-error',
         'chat:permission-request',
+        'skills:offered',
       ],
     });
   });

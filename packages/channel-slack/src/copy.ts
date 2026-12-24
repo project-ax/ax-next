@@ -234,6 +234,17 @@ export const COPY = {
       ? `I also asked for one more thing that I couldn't show here. It's waiting for you in [Today](${todayLink}).`
       : `I also asked for ${count} more things that I couldn't show here. They're waiting for you in [Today](${todayLink}).`,
 
+  // ── A skill the agent offered (turn.ts) ───────────────────────────────────
+  /*
+    After the reply: where the person reads it and says yes. Neither line can
+    say what the skill is called or does, because each takes the link alone.
+    In a DM it is a message (markdown_text). In a channel only the person it
+    is for sees it (mrkdwn, so a bare URL): nobody else there is told that
+    there is one.
+  */
+  skillOffer: (link: string) => `I've written it up as a skill. Have a look and save it here: [Open it](${link})`,
+  skillOfferPrivate: (link: string) => `I've written it up as a skill. Have a look and save it here: ${shown(link)}`,
+
   // ── A channel mention's private lines (mrkdwn, shown only to its sender) ──
   /*
     A mention of the shared bot in a channel (TASK-1186; design §4b.1): the
