@@ -1,7 +1,7 @@
 /**
  * @ax/skills agent-purge store (TASK-718).
  *
- * Deleting an agent must take the skills rows keyed on it with it. Four
+ * Deleting an agent must take the skills rows keyed on it with it. Five
  * `skills_v1_*` tables carry an `agent_id` column and, by design, no FK to the
  * agents table (cross-plugin FKs are banned — invariant I4), so nothing but the
  * `agents:deleted` subscriber ever removes them:
@@ -10,6 +10,8 @@
  *   - skills_v1_quarantine       — per-(user, agent, skill) draft scan verdict
  *   - skills_v1_authored         — agent-authored skill drafts
  *   - skills_v1_approved_caps    — per-(user, agent, subject) capability grants
+ *   - skills_v1_offers           — skills it offered people, answered or not. The
+ *                                  ones they saved are theirs, and stay
  *
  * The other skills tables (`skills_v1_skills`, `skills_v1_user_skills`,
  * `skills_v1_catalog_requests`, `skills_v1_skill_files`) have no agent column:
@@ -17,7 +19,7 @@
  *
  * Every delete is keyed on `agent_id` ALONE. A team agent has rows for several
  * owner users; scoping by owner would strand the rest. The content-addressed
- * bundle bytes behind `skills_v1_authored.bundle_tree_sha` are NOT touched —
+ * bundle bytes behind a `bundle_tree_sha` are NOT touched —
  * the blob store dedups across skills, so a blob may be shared and reclaiming
  * it needs a reference authority this plugin does not have.
  */
@@ -33,11 +35,12 @@ export interface AgentPurgeCounts {
   quarantine: number;
   authored: number;
   approvedCaps: number;
+  offers: number;
 }
 
 export interface AgentPurgeStore {
   /**
-   * Delete every row in the four agent-keyed tables whose `agent_id` is
+   * Delete every row in the five agent-keyed tables whose `agent_id` is
    * `agentId`, for ALL owner users, in ONE transaction: either every table is
    * emptied for the agent or none is, so a failed purge leaves nothing half
    * done and a retry starts clean. Idempotent — an agent with no rows yields
@@ -76,11 +79,18 @@ export function createAgentPurgeStore(db: Kysely<SkillsDatabase>): AgentPurgeSto
           .deleteFrom('skills_v1_approved_caps')
           .where('agent_id', '=', agentId)
           .executeTakeFirst();
+        // Without the lock on each person's skills: a yes that got there first has
+        // saved the skill, and one that comes later finds no offer.
+        const offers = await trx
+          .deleteFrom('skills_v1_offers')
+          .where('agent_id', '=', agentId)
+          .executeTakeFirst();
         return {
           userAttachments: Number(userAttachments.numDeletedRows),
           quarantine: Number(quarantine.numDeletedRows),
           authored: Number(authored.numDeletedRows),
           approvedCaps: Number(approvedCaps.numDeletedRows),
+          offers: Number(offers.numDeletedRows),
         };
       });
     },

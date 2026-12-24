@@ -300,8 +300,8 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
   // is the skill of theirs it changes, and `replaces_key` the version of that
   // skill it was made against (`StoredSkill.contentKey`).
   //
-  // `agent_id` and `conversation_id` are opaque, with no foreign key. An offer
-  // outlives its agent, so `agents:deleted` leaves this table alone.
+  // `agent_id` and `conversation_id` are opaque, with no foreign key. When the
+  // agent is deleted its offers go too (agent-purge-store.ts).
   await sql`
     CREATE TABLE IF NOT EXISTS skills_v1_offers (
       offer_id        TEXT PRIMARY KEY,

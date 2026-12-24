@@ -292,7 +292,7 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         },
       ],
       // TASK-718 — `@ax/agents` fires `agents:deleted` after the agent row is
-      // gone. The four agent-keyed tables have no FK to it, so this plugin
+      // gone. The five agent-keyed tables have no FK to it, so this plugin
       // deletes its own rows keyed on the agent.
       // TASK-776 — five of our tables store a blob sha (`bundle_tree_sha`), so we
       // are a `blob:collect-refs` holder. If we did not answer, a sweep would read

@@ -671,12 +671,15 @@ describe('answering', () => {
     expect(await f.answer(offerId, 'save')).toMatchObject({ status: 'saved' });
   });
 
-  it('works after the agent is gone', async () => {
+  it('is over once the agent is deleted. What they saved before stays', async () => {
     const f = await boot();
-    const offerId = await f.offered({ files: [{ path: 'a.md', contents: 'a' }] });
+    await f.answer(await f.offered({ title: 'Saved' }), 'save');
+    const offerId = await f.offered();
+    const other = await f.offered({}, { agentId: 'fern' });
     await f.h.bus.fire('agents:deleted', f.h.ctx(), { agentId: 'juniper', ownerId: 'noor', ownerType: 'user' });
-    expect(await f.answer(offerId, 'save')).toEqual({ status: 'saved', skillId: 'compare-quotes' });
-    expect((await f.personal.get('noor', 'compare-quotes'))?.files).toEqual([{ path: 'a.md', contents: 'a' }]);
+    expect((await f.offers()).map((o) => o.offerId)).toEqual([other]);
+    await expect(f.answer(offerId, 'save')).rejects.toMatchObject(NOT_THERE);
+    expect(await f.titles()).toEqual(['Saved']);
   });
 
   it('works when their storage filled up after the offer: its files already count', async () => {
