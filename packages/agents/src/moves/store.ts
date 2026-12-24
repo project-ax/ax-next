@@ -1,9 +1,8 @@
 import { PluginError } from '@ax/core';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { AgentsDatabase } from '../migrations.js';
-import { createSharingStore } from '../sharing/store.js';
+import { createSharingStore, isOnlyUsedBy } from '../sharing/store.js';
 import { CONNECTOR_ATTACHMENTS_MAX, editConnectorLists } from '../store.js';
-import type { Agent } from '../types.js';
 
 // ---------------------------------------------------------------------------
 // The queries behind a one-time move of old data that gives agents connectors
@@ -26,10 +25,6 @@ export interface PlannedPair extends MovePair {
   /** Whose own skills alone brought it. The agent gets it only while nobody else uses that agent. */
   onlyForUserId: string | null;
 }
-
-/** Nobody but this person can use the agent, now that it has these owners. */
-export const isOnlyUsedBy = (userId: string, agent: Agent, owners: readonly string[]): boolean =>
-  !agent.shared && owners.length === 1 && owners[0] === userId;
 
 /** What became of a connector that was to be added. */
 export type AddOutcome =

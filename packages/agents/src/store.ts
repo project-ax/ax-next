@@ -515,6 +515,9 @@ function isStringRecord(value: unknown): value is Record<string, string> {
   return true;
 }
 
+/** Whether a personal agent's audience reaches past its owners. A value nobody knows does. */
+const isShared = (audience: string): boolean => audience !== 'just-me';
+
 function rowToAgent(row: AgentsRow): Agent {
   // JSONB columns return parsed JS values from `pg`'s default casts —
   // narrow them defensively. A row that fails this cast is corrupt.
@@ -580,7 +583,7 @@ function rowToAgent(row: AgentsRow): Agent {
       });
     }
     const audience = row.audience as AudienceKind;
-    sharing = { audience, shared: audience !== 'just-me' };
+    sharing = { audience, shared: isShared(audience) };
   }
   const skillAttachmentsRaw = row.skill_attachments;
   if (
@@ -803,10 +806,11 @@ export interface AgentStore {
   listAll(onSkip?: (agentId: string, err: PluginError) => void): Promise<Agent[]>;
   /**
    * Personal-agent (owner_type='user') ids paired with their owner user
-   * ids. Backs `agents:list-personal-owners` — same trust posture as
-   * listAllIds (background-loop caller, no ACL). Excludes team agents.
+   * ids, and whether the audience is wider than "just me". Backs
+   * `agents:list-personal-owners` — same trust posture as listAllIds
+   * (background-loop caller, no ACL). Excludes team agents.
    */
-  listPersonalAgentOwners(): Promise<Array<{ agentId: string; ownerUserId: string }>>;
+  listPersonalAgentOwners(): Promise<Array<{ agentId: string; ownerUserId: string; shared: boolean }>>;
 }
 
 /** The agent row's INSERT, on whichever executor `create` hands it. */
@@ -1135,11 +1139,11 @@ export function createAgentStore(db: Kysely<AgentsDatabase>): AgentStore {
     async listPersonalAgentOwners() {
       const rows = await db
         .selectFrom('agents_v1_agents')
-        .select(['agent_id', 'owner_id'])
+        .select(['agent_id', 'owner_id', 'audience'])
         .where('owner_type', '=', 'user')
         .orderBy('agent_id')
         .execute();
-      return rows.map((r) => ({ agentId: r.agent_id, ownerUserId: r.owner_id }));
+      return rows.map((r) => ({ agentId: r.agent_id, ownerUserId: r.owner_id, shared: isShared(r.audience) }));
     },
 
     async setSkillAttachments(agentId, attachments) {

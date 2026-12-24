@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { faultLogFields, makeAgentContext, PluginError, type HookBus, type Logger } from '@ax/core';
-import { isOnlyUsedBy, type MovePair, type MoveStore, type PlannedPair } from './moves/store.js';
-import type { SharingStore } from './sharing/store.js';
+import type { MovePair, MoveStore, PlannedPair } from './moves/store.js';
+import { isOnlyUsedBy, type SharingStore } from './sharing/store.js';
 import type { AgentStore } from './store.js';
 import type { Agent } from './types.js';
 

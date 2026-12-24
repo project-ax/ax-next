@@ -32,7 +32,7 @@ import { createIdentityService } from './identity/service.js';
 import { createIdentityStore } from './identity/store.js';
 import { registerIdentityTools } from './identity/tools.js';
 import { createSharingService } from './sharing/service.js';
-import { createSharingStore } from './sharing/store.js';
+import { createSharingStore, isOnlyUsedBy } from './sharing/store.js';
 import {
   AGENTS_IDENTITY_COMPLETE_BOOTSTRAP_HOOK,
   AGENTS_IDENTITY_GET_HOOK,
@@ -486,10 +486,23 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
       // so that `agents:resolve` (called from fire.ts) finds a real
       // user. Team agents are deliberately excluded; routing a default
       // fire under a team is a policy question, not a lookup.
+      //
+      // `usedByOthers` is read fresh on every call: a sharing change counts
+      // from the next one.
       bus.registerService<ListPersonalOwnersInput, ListPersonalOwnersOutput>(
         'agents:list-personal-owners',
         PLUGIN_NAME,
-        async () => ({ agents: await localStore.listPersonalAgentOwners() }),
+        async () => {
+          const agents = await localStore.listPersonalAgentOwners();
+          const ownersOf = await sharing.listAllOwners();
+          return {
+            agents: agents.map(({ agentId, ownerUserId, shared }) => ({
+              agentId,
+              ownerUserId,
+              usedByOthers: !isOnlyUsedBy(ownerUserId, { shared }, ownersOf.get(agentId) ?? []),
+            })),
+          };
+        },
       );
 
       bus.registerService<

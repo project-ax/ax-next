@@ -11,7 +11,9 @@ import {
 } from '@ax/test-harness';
 import { createDatabasePostgresPlugin } from '@ax/database-postgres';
 import { PluginError } from '@ax/core';
+import type { AgentsDatabase } from '../migrations.js';
 import { createAgentsPlugin } from '../plugin.js';
+import { createSharingStore } from '../sharing/store.js';
 import type {
   AgentInput,
   AgentsConfig,
@@ -22,6 +24,7 @@ import type {
   DeleteInput,
   ListForUserInput,
   ListForUserOutput,
+  ListPersonalOwnersOutput,
   ResolveInput,
   ResolveOutput,
   UpdateInput,
@@ -859,10 +862,41 @@ describe('@ax/agents service hooks (round trip)', () => {
     >('agents:list-personal-owners', h.ctx(), {});
     expect(r.agents.sort((x, y) => x.agentId.localeCompare(y.agentId))).toEqual(
       [
-        { agentId: personalA.agent.id, ownerUserId: 'u_alice' },
-        { agentId: personalB.agent.id, ownerUserId: 'u_bob' },
+        { agentId: personalA.agent.id, ownerUserId: 'u_alice', usedByOthers: false },
+        { agentId: personalB.agent.id, ownerUserId: 'u_bob', usedByOthers: false },
       ].sort((x, y) => x.agentId.localeCompare(y.agentId)),
     );
+  });
+
+  // The routines tick starts the weekly look-back only for an agent nobody else can use, and asks each time.
+  it('agents:list-personal-owners says whether anybody else can use the agent, as it is right now', async () => {
+    const h = await makeHarness();
+    const { agent } = await h.bus.call<CreateInput, CreateOutput>('agents:create', h.ctx(), {
+      actor: { userId: 'u_alice', isAdmin: false },
+      input: makeInput(),
+    });
+    const { db } = await h.bus.call<unknown, { db: import('kysely').Kysely<AgentsDatabase> }>('database:get-instance', h.ctx(), {});
+    const sharing = createSharingStore(db);
+    const usedByOthers = async () => {
+      const { agents } = await h.bus.call<Record<string, never>, ListPersonalOwnersOutput>('agents:list-personal-owners', h.ctx(), {});
+      return agents.find((a) => a.agentId === agent.id)?.usedByOthers;
+    };
+
+    expect(await usedByOthers()).toBe(false);
+    await sharing.setAudience(agent.id, { kind: 'everyone' });
+    expect(await usedByOthers()).toBe(true);
+    await sharing.setAudience(agent.id, { kind: 'list', members: [{ type: 'user', id: 'u_bob' }] });
+    expect(await usedByOthers()).toBe(true);
+    await sharing.setAudience(agent.id, { kind: 'just-me' });
+    expect(await usedByOthers()).toBe(false);
+    // "Just me", but there are two of them.
+    await sharing.setOwners(agent.id, ['u_alice', 'u_bob']);
+    expect(await usedByOthers()).toBe(true);
+    // One owner, who isn't the person it belongs to.
+    await sharing.setOwners(agent.id, ['u_bob']);
+    expect(await usedByOthers()).toBe(true);
+    await sharing.setOwners(agent.id, ['u_alice']);
+    expect(await usedByOthers()).toBe(false);
   });
 
   it('agents:any-attached-to-skill returns false when an agent has a DIFFERENT skill attached', async () => {

@@ -459,7 +459,16 @@ export interface EnsureWebhookTokenOutput {
  */
 export type ListPersonalOwnersInput = Record<string, never>;
 export interface ListPersonalOwnersOutput {
-  agents: Array<{ agentId: string; ownerUserId: string }>;
+  agents: Array<{
+    agentId: string;
+    ownerUserId: string;
+    /**
+     * Whether anybody but `ownerUserId` can use the agent right now: its
+     * audience is wider than "just me", or it has another owner. A caller that
+     * finds the field missing has to take it as `true`.
+     */
+    usedByOthers: boolean;
+  }>;
 }
 
 // --- agents:attach-connector / agents:detach-connector (TASK-739) -----------

@@ -1,7 +1,7 @@
 import { PluginError } from '@ax/core';
 import type { Kysely, Transaction } from 'kysely';
 import type { AgentsDatabase } from '../migrations.js';
-import type { AgentAudience, AudienceMember, CallerFacts } from '../types.js';
+import type { Agent, AgentAudience, AudienceMember, CallerFacts } from '../types.js';
 
 // ---------------------------------------------------------------------------
 // TASK-1246 — the queries on `agents_v1_owners` and `agents_v1_audience_members`
@@ -16,6 +16,14 @@ import type { AgentAudience, AudienceMember, CallerFacts } from '../types.js';
 // ---------------------------------------------------------------------------
 
 const PLUGIN_NAME = '@ax/agents';
+
+/**
+ * Nobody but this person can use the agent, now that it has these owners. The
+ * one place that decides it: `shared` alone misses a second owner of an agent
+ * whose audience is still "just me".
+ */
+export const isOnlyUsedBy = (userId: string, agent: Pick<Agent, 'shared'>, owners: readonly string[]): boolean =>
+  !agent.shared && owners.length === 1 && owners[0] === userId;
 
 export interface SharingStore {
   /**
