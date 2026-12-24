@@ -97,6 +97,11 @@ a key nobody has thought of yet: 1
     expect(delivered(manifest)).toEqual({ name: 'n' });
   });
 
+  it('delivers a number as it was written', () => {
+    const skillMd = buildSkillMd('name: n\ntitle: 1.10\ndescription: "1.10"\nversion: 1.0\n', BODY);
+    expect(skillMd).toBe(`---\nname: "n"\ntitle: 1.10\ndescription: "1.10"\nversion: 1.0\n---\n${BODY}`);
+  });
+
   it('goes by what a key means, not by how it is written', () => {
     const manifest = 'base: &b {description: d, hooks: {}}\n<<: *b\n"na\\u006de": n\n? "ho\\u006fks"\n: {}\n';
     expect(delivered(manifest)).toEqual({ name: 'n', description: 'd' });

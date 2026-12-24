@@ -1,4 +1,5 @@
-import { dump as yamlDump, load as yamlLoad } from 'js-yaml';
+import { dump as yamlDump } from 'js-yaml';
+import { dumpAsWritten, loadAsWritten } from './as-written.js';
 
 /**
  * Serialize a skill manifest (the YAML that goes BETWEEN the --- fences).
@@ -54,8 +55,9 @@ export function buildSkillManifestYaml(input: {
 
 /**
  * The same manifest with these keys changed. Every other key is kept, whether we
- * model it or not, but YAML comments are dropped, because the text is written out
- * afresh. It comes back untouched when nothing changes.
+ * model it or not, and so is its value, down to `1.0` and long numbers. YAML
+ * comments are dropped, because the text is written out afresh. It comes back
+ * untouched when nothing changes.
  *
  * YAML aliases stay aliases (no `noRefs`, unlike above). Skill text is
  * untrusted, and written out in full a few nested aliases are gigabytes.
@@ -64,9 +66,9 @@ export function editSkillManifest(
   manifestYaml: string,
   changes: { name?: string; title?: string; description?: string },
 ): string {
-  const doc = yamlLoad(manifestYaml) as Record<string, unknown>;
+  const doc = loadAsWritten(manifestYaml) as Record<string, unknown>;
   const same = Object.entries(changes).every(([key, value]) => doc[key] === value);
-  return same ? manifestYaml : yamlDump({ ...doc, ...changes });
+  return same ? manifestYaml : dumpAsWritten({ ...doc, ...changes });
 }
 
 /** {@link editSkillManifest} for another `name:`, and another `title:` if you give one. */

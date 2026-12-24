@@ -530,6 +530,27 @@ describe('a live draft', () => {
       expect(await statuses()).toEqual({ 'fern/notes': 'adopted' });
     });
 
+    it('is kept beside it when only a long number differs, however close', async () => {
+      await personal('dana', 'notes', { title: 'Notes', extra: 'sheetId: 12345678901234567890' });
+      await draft('dana', 'fern', 'notes', { title: 'Notes', extra: 'sheetId: 12345678901234567891' });
+      await move([agent('fern')]);
+      expect((await skillsOf('dana')).map(([id]) => id)).toEqual(['notes', 'notes-fern']);
+      expect((await personalRows('dana')).map((r) => /sheetId: (\d+)/.exec(r.manifest_yaml)?.[1])).toEqual([
+        '12345678901234567890',
+        '12345678901234567891',
+      ]);
+    });
+
+    // One pass plans the move for everyone, so a draft it can't write out would stop it for the whole company.
+    it('is kept beside it when its YAML merges in bytes, and nobody else is held up', async () => {
+      await personal('dana', 'notes', { title: 'Notes' });
+      await draft('dana', 'fern', 'notes', { title: 'Notes', extra: '<<: !!binary aGk=' });
+      await draft('noor', 'sage', 'other', { title: 'Other' });
+      await move([agent('fern'), agent('sage', { ownerUserId: 'noor' })]);
+      expect((await skillsOf('dana')).map(([id]) => id)).toEqual(['notes', 'notes-fern']);
+      expect((await skillsOf('noor')).map(([id]) => id)).toEqual(['other']);
+    });
+
     it.each<[string, SkillText]>([
       ['the body', { body: 'other' }],
       ['the manifest', { extra: 'license: MIT' }],

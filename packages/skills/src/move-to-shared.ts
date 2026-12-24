@@ -16,12 +16,13 @@
  */
 import { faultLogFields, PluginError, type Logger } from '@ax/core';
 import {
+  dumpAsWritten,
+  loadAsWritten,
   RESERVED_SKILL_IDS,
   renameSkillManifest,
   skillIdFromTitle,
   titleOf,
 } from '@ax/skills-parser';
-import { dump as yamlDump, load as yamlLoad } from 'js-yaml';
 import { sql, type Kysely } from 'kysely';
 import { bodyDigest, manifestColumns } from './_row-mappers.js';
 import { cleanName } from './author-names.js';
@@ -340,10 +341,10 @@ function saysTheSame(a: Content, b: Content): boolean {
 }
 
 function withoutNames(manifestYaml: string): string {
-  const { name: _name, title: _title, ...rest } = yamlLoad(manifestYaml) as Record<string, unknown>;
+  const { name: _name, title: _title, ...rest } = loadAsWritten(manifestYaml) as Record<string, unknown>;
   // Aliases stay aliases (no `noRefs`): this is untrusted text, and written out
   // in full a few nested ones are gigabytes.
-  return yamlDump(rest, { sortKeys: true });
+  return dumpAsWritten(rest, { sortKeys: true });
 }
 
 // ---------------------------------------------------------------------------

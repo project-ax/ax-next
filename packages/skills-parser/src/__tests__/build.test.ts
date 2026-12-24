@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { load as yamlLoad } from 'js-yaml';
 import { buildSkillManifestYaml, editSkillManifest, renameSkillManifest } from '../build.js';
 import { parseSkillManifest } from '../manifest.js';
+import { buildSkillMd } from '../skill-md.js';
 
 describe('buildSkillManifestYaml', () => {
   it('never emits a capabilities: key (skills carry no capability block — TASK-100)', () => {
@@ -206,6 +207,46 @@ describe('editSkillManifest', () => {
       description: 'e: "f" --- #g\nh',
     });
     expect(yamlLoad(editSkillManifest(SRC, { title: 'Notes' }))).toEqual({ ...src, title: 'Notes' });
+  });
+
+  // Compared as text: read back, `1.0` and `1` are the same number.
+  const AS_WRITTEN = `version: 1.0
+spec: 1.10
+sheetId: 12345678901234567890
+since: 2024-01-01
+at: 2024-01-01 09:30:00 +01:00
+limits:
+  - 0x1F
+  - 1e3
+  - +0.50
+code: '007'
+label: '1.10'
+`;
+
+  it('leaves the other values as they were written', () => {
+    const src = (title: string) => `name: notes\ntitle: ${title}\ndescription: d\n${AS_WRITTEN}`;
+    expect(editSkillManifest(src('Old'), { title: 'New' })).toBe(src('New'));
+    // What a person types is text, even when it looks like a number.
+    expect(editSkillManifest(src('Old'), { title: '1.10' })).toBe(src("'1.10'"));
+    expect(renameSkillManifest(src('Old'), 'notes-fern')).toBe(src('Old').replace('notes', 'notes-fern'));
+  });
+
+  it('leaves the keys as they were written, but for quotes', () => {
+    const src = 'name: notes\ndescription: d\nchanges:\n  2024-01-02: first\n  1.10: second\n';
+    expect(editSkillManifest(src, { description: 'e' })).toBe(
+      "name: notes\ndescription: e\nchanges:\n  '2024-01-02': first\n  '1.10': second\n",
+    );
+  });
+
+  // js-yaml takes these, so a stored manifest can have them.
+  it.each([
+    ['two keys that differ only in their quotes', '"3.50": a\n3.50: b\n'],
+    ['a date where a mapping goes', '<<: 2024-01-01\n'],
+    ['bytes where a mapping goes', '<<: !!binary aGk=\n'],
+  ])('manages %s', (_what, extra) => {
+    const src = `name: notes\ndescription: d\n${extra}`;
+    expect(yamlLoad(editSkillManifest(src, { description: 'e' }))).toEqual({ ...(yamlLoad(src) as object), description: 'e' });
+    expect(buildSkillMd(src, 'body')).toBe('---\nname: "notes"\ndescription: "d"\n---\nbody');
   });
 
   it('returns the same text, comments and all, when nothing changes', () => {

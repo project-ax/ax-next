@@ -1,4 +1,4 @@
-import { dump as yamlDump, load as yamlLoad } from 'js-yaml';
+import { dumpAsWritten, loadAsWritten, WrittenNumber } from './as-written.js';
 
 /**
  * The manifest keys an agent gets. An allow-list, because an agent CLI acts on
@@ -23,29 +23,29 @@ const DELIVERED_KEYS = ['name', 'title', 'description', 'version'];
  * contains `---`.
  */
 export function buildSkillMd(manifestYaml: string, bodyMd: string): string {
-  const manifest = yamlDump(deliveredKeys(manifestYaml), {
+  const manifest = dumpAsWritten(deliveredKeys(manifestYaml), {
     forceQuotes: true,
     quotingType: '"',
     lineWidth: -1,
   });
-  // Every `--` is inside double quotes, where `\u002d` is a dash.
+  // Every `--` is inside double quotes, where `\u002d` is a dash. A number has none.
   return `---\n${manifest.replace(/--/g, '-\\u002d')}---\n${bodyMd}`;
 }
 
-function deliveredKeys(manifestYaml: string): Record<string, string | number> {
+function deliveredKeys(manifestYaml: string): Record<string, string | WrittenNumber> {
   let doc: unknown;
   try {
-    doc = yamlLoad(manifestYaml);
+    doc = loadAsWritten(manifestYaml);
   } catch {
     // We check a manifest before storing it, so this one was broken some other
     // way. The CLI repairs some YAML that we can't read, so it gets none of it.
     return {};
   }
   if (typeof doc !== 'object' || doc === null) return {};
-  const delivered: Record<string, string | number> = {};
+  const delivered: Record<string, string | WrittenNumber> = {};
   for (const key of DELIVERED_KEYS) {
     const value = (doc as Record<string, unknown>)[key];
-    if (typeof value === 'string' || typeof value === 'number') delivered[key] = value;
+    if (typeof value === 'string' || value instanceof WrittenNumber) delivered[key] = value;
   }
   return delivered;
 }
