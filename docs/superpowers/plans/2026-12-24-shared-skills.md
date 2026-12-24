@@ -254,14 +254,14 @@ for wording and flow, not for code or styling).
 
 ### Task 12b: Skills in the steps above a reply
 
-Vinay, 2026-12-24: each skill has its own row in the opened steps. The closed line says "Used 2 skills" only when skills are all the reply used. Memories leave the steps (Task 12c shows them).
+Vinay, 2026-12-24: each skill has its own row in the opened steps. The closed line counts them first: "Used 2 skills, ran 3 commands". Memories leave the steps (Task 12c shows them).
 
 **Files:** Modify `packages/channel-web/src/lib/workspace-steps.ts`, `lib/reply-groups.ts`, `composites/ActivitySteps.tsx`, `components/workspace/AgentConversation.tsx`, tests, stories.
 
 **Interfaces:** Consumes the skill list from Task 7's `/api/skills`. `ActivitySteps` stays a composite and imports nothing from `components/`.
 
 - [ ] **Step 1: Failing tests:**
-  - closed title: as today for everything else, with no word about skills or memory: `Ran 3 commands`. Only skills: `Used a skill`, `Used 4 skills`. A hold still adds `, 1 waiting for you`.
+  - closed title: skills first, then the rest as today: `Used 2 skills, ran 3 commands`, `Used a skill, ran a command`. Only skills: `Used a skill`, `Used 4 skills`. No word about memory. A skill counts once however often it was opened. A hold still adds `, 1 waiting for you`.
   - opened: one row per skill, `Used Ticket triage, from Noor` (no author for your own), in the place it was first used, never folded into a run or into the agent's own summary row. The name links to its page; one the reader can't open, or that was deleted, is plain text. Every other row keeps its order and its folding.
   - more than three different skills in one line: one closed row, `Used 5 skills`, in the place of the first, opening to their names in the order used. Three stay separate. When skills are the only rows, the closed line opens straight to their names, without `Used` and never folded again.
   - live: `Using Friday client update…` and `Searching memory…`; the agent's own words still win when it gives some.

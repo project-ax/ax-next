@@ -25,10 +25,10 @@ The screens are the approved prototype: Storybook, "Simpler AX / 9 Lifted with o
   steps: **Save as a skill · Edit · No**.
 - **Use.** Just ask; the agent picks the skill. Or choose **+ › Use a skill**, as many as you like for one
   message: each shows as a tag you can take off again.
-- **See which skills were used.** Open the grey line above a reply ("Ran 3 commands"): each skill has its own row where
+- **See which skills were used.** The grey line above a reply says so: "Used 2 skills, ran 3 commands". Open it: each skill has its own row where
   it was used, "Used Ticket triage, from Noor", and its name opens its page. More than three share one row, "Used 5 skills",
-  that opens to the list. The closed line doesn't mention skills or
-  memories, unless skills were all the reply used: then it says "Used 2 skills" and opens straight to their names. While the agent works, it says what it's doing, such as
+  that opens to the list. If skills were all the reply used, the line
+  says "Used 2 skills" and opens straight to their names. It never mentions memories. While the agent works, it says what it's doing, such as
   "Using Friday client update…". A reply that did nothing has no line.
 - **Under a reply.** A quiet row of small icons once it's finished: **Copy**, and a brain when it used memories. The brain
   opens the list, each memory with its **Fix**. This replaces today's "Used 2 memories" line.
@@ -303,7 +303,7 @@ Walked in a real browser, on both runners:
 9. After the move, every agent reaches the connectors it reached before.
 10. With "Always use the Brand voice skill" in its Instructions, an agent uses it in a new chat, a task and Slack, five
     times out of five in each.
-11. A reply that used two skills, two memories and three commands says "Ran 3 commands". Opened, each skill has a row
+11. A reply that used two skills, two memories and three commands says "Used 2 skills, ran 3 commands". Opened, each skill has a row
     that opens its page. The brain under the reply lists the memories, Fix works there, and Copy copies the reply.
     It reads the same after a reload.
 
