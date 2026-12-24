@@ -364,7 +364,7 @@ describe('why the set is off, or kept for a turn: one line per cause (TASK-1267)
     }
   });
 
-  it('the read-failed lines and notes say only that the set isn\'t on: a skill-referenced connector may still fold', () => {
+  it('the read-failed lines and notes say only that the set isn\'t on, nothing about which services run', () => {
     for (const cause of READ_FAILED_CAUSES)
       for (const text of [...bothTenses(cause), NOTES[cause]]) {
         expect(text, cause).not.toMatch(/none of its services|none of the|doesn't have/);

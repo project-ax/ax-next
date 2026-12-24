@@ -2,9 +2,9 @@
  * Projection helper for the self-authored skill resolution (Phase 4, narrowed by
  * TASK-100).
  *
- * TASK-100 — a skill manifest no longer declares capabilities at all: its only
- * declared reach is the `connectors` it references (resolved into sandbox caps by
- * the orchestrator's skill→connector bridge). A model-authored skill is therefore
+ * TASK-100 — a skill manifest no longer declares capabilities at all. It can
+ * name `connectors`, but a name brings nothing with it: an agent's connectors
+ * are its own (TASK-1391). A model-authored skill is therefore
  * always zero-reach instruction scaffolding — there is no per-skill capability
  * proposal to intersect with an approved set, and no per-skill capability
  * approval card. A connector's reach is gated at `connectors:resolve`, which

@@ -30,21 +30,17 @@ import {
   type ToolCall,
 } from '@ax/core';
 // Shared `sandbox:open-session` contract. The orchestrator CONSTRUCTS the
-// payload (it doesn't validate — trust comes from skills:resolve / agents:resolve
-// having parsed upstream), so it imports the inferred TYPES only. Type-only
+// payload (it doesn't validate — trust comes from the peer hooks having parsed
+// upstream), so it imports the inferred TYPES only. Type-only
 // imports across plugins are allowed (erased at compile time); this keeps the
 // orchestrator's `AgentConfig` / `ProxyConfig` shapes pinned to the same
 // definition the sandbox backends validate against. See @ax/sandbox-protocol.
 import { formatServiceDiagnosis } from '@ax/sandbox-protocol';
 import type { AgentConfig, ProxyConfig, ServiceDescriptorParsed } from '@ax/sandbox-protocol';
 import { buildSkillMd } from '@ax/skills-parser';
-import {
-  skillCredentialEnvName,
-  projectEnvMapToBareNames,
-} from './credential-namespace.js';
+import { projectEnvMapToBareNames } from './credential-namespace.js';
 import {
   resolveEffectiveConnectors,
-  resolveSkillReferencedConnectors,
   copyConnectorDefaultsForSession,
   partitionConnectorsBySignIn,
   skipConnectorsNeedingReconnect,
@@ -335,9 +331,10 @@ export interface ChatOrchestratorConfig {
    * number ≥ 0 (0 never holds); anything else is refused at init.
    */
   reapHoldMaxMs?: number;
-  /** System/built-in skills materialized into every session at LOWEST precedence
-   *  (an explicit or default-attached skill of the same id wins). Empty by default. */
-  builtinSkills?: ResolvedSkillForOrch[];
+  /** The skills AX itself ships, put into every sandbox when it opens. Empty by
+   *  default. A person's and the company's skills are not here: the runner lists
+   *  those itself. */
+  builtinSkills?: BuiltinSkill[];
   /**
    * Dev services on demand (spec §3). `enabled` (default FALSE: a preset
    * turns them on only when its sandbox backend can run a set): on-demand
@@ -370,10 +367,10 @@ export interface AgentInvokeInput {
 
 // JIT (design §7/§11.5) — apply a user-approved capability grant. All fields
 // are domain identifiers (a `skillId` is a catalog id); NO backend vocabulary
-// (sha/pod/socket/bucket/generation/session-row) and NO secret. The grant
-// widens only the user's OWN sandbox by exactly the vetted skill's declared
-// hosts/slots (decision #3); the secret lives in the host credential store
-// (TASK-35) and never enters this payload, the model, the transcript, or SSE.
+// (sha/pod/socket/bucket/generation/session-row) and NO secret: that lives in
+// the host credential store (TASK-35) and never enters this payload, the model,
+// the transcript, or SSE. The grant widens nothing: a skill has no hosts or
+// slots.
 export interface ApplyCapabilityGrantInput {
   conversationId: string;
   userId: string;
@@ -551,18 +548,6 @@ interface AgentRecord extends AgentLimitSettings {
    */
   requiredCredentials?: Record<string, { ref: string; kind: string }>;
   /**
-   * Phase 1 (skill-install) — admin-managed skills attached to this agent.
-   * The orchestrator resolves each via `skills:resolve` before
-   * `proxy:open-session` and unions their allowedHosts + merges
-   * credentialBindings into the proxy call. Empty/absent means no
-   * installed skills (back-compat for older agent rows that pre-date
-   * the skill_attachments column).
-   */
-  skillAttachments?: Array<{
-    skillId: string;
-    credentialBindings: Record<string, string>;
-  }>;
-  /**
    * TASK-107 — the connector ids this agent is attached to (the agent row's
    * `connector_attachments` store, replacing TASK-98's `mcpConfigIds` stopgap).
    * Forwarded to `connectors:list-effective`, which resolves each; the
@@ -618,18 +603,21 @@ function parseIdentityAtSpawn(raw: unknown): AgentIdentityAtSpawn | null {
   return { identity, soul, instructions, bootstrap: state };
 }
 
-// skills:resolve — registered by @ax/skills. Duplicated structurally per I2
-// (no @ax/skills import). The orchestrator calls this when the agent has
-// skillAttachments and the service is registered.
-interface SkillsResolveInput {
-  skillIds: string[];
-  /** When provided, user-scoped skills for this user override same-id globals. */
-  ownerUserId?: string;
+// skills:for-turn — registered by @ax/skills: the skills of the person a turn
+// runs for plus the company's, or only the company's when an outsider asked.
+// The runner lists them itself; here only a change matters, so the mirror (I2,
+// no @ax/skills import) has just the two fields that show one.
+interface SkillsForTurnInput {
+  userId: string;
+  outsider: boolean;
 }
-// Structural mirror of @ax/skills McpServerSpec (I2 — no cross-plugin imports).
-// The orchestrator does NOT re-validate; trust comes from skills:resolve having
-// already parsed the manifest. The sandbox schemas (k8s + subprocess) do the
-// boundary re-validation downstream.
+interface SkillsForTurnOutput {
+  skills: Array<{ id: string; revision: string }>;
+}
+
+// Structural mirror of the shared MCP server spec (I2 — no cross-plugin
+// imports). The orchestrator does NOT re-validate; the sandbox schemas (k8s +
+// subprocess) do the boundary re-validation downstream.
 interface McpServerSpecForOrch {
   name: string;
   transport: 'http';
@@ -638,65 +626,22 @@ interface McpServerSpecForOrch {
   credentials: Array<{ slot: string; kind: string; description?: string; account?: string }>;
   headers?: Record<string, string>;
 }
-export interface ResolvedSkillForOrch {
+
+/** A skill AX itself ships (`ChatOrchestratorConfig.builtinSkills`). */
+export interface BuiltinSkill {
   id: string;
   bodyMd: string;
   manifestYaml: string;
-  // JIT Phase 1a — extra (non-SKILL.md) bundle files from skills:resolve.
-  // Optional + `?? []` at the construction site for back-compat with a
-  // skills:resolve impl that predates the bundle field.
+  /** Its other files, besides SKILL.md. */
   files?: { path: string; contents: string }[];
-  // TASK-92 / TASK-111 — the skill's top-level `connectors[]` soft-dependency
-  // reference list (a flat list of opaque connector-id slugs). @ax/skills'
-  // `skills:resolve` returns this (ResolvedSkill.connectors); the mirror surfaces
-  // it so the orchestrator resolves each referenced connector into sandbox caps
-  // via `connectors:resolve` (the skill→connector cap-resolution bridge — see
-  // resolveSkillReferencedConnectors). TASK-100 — this is the ONLY reach a skill
-  // declares now (the capability block was removed). Optional + `?? []` at the
-  // read site for back-compat with a projection that predates the field. NEVER
-  // carries backing-mechanism vocab (just connector-id slugs).
-  connectors?: string[];
-}
-interface SkillsResolveOutput {
-  skills: ResolvedSkillForOrch[];
 }
 
-// agents:resolve-authored-skills — registered by @ax/agents (Phase 3 A2).
-// Returns the agent's own self-authored draft skills (quarantine-filtered).
-// Duplicated structurally per I2 (no @ax/agents import). Conditionally called via
-// bus.hasService — NOT declared in the manifest, same convention as
-// skills:resolve / skills:list-defaults.
-/** Authored-draft projection mirror (structurally mirrors @ax/agents'
- * AuthoredResolvedSkill — NOT an import, per invariant #2). Adds `description`
- * (used for context/logging).
- *
- * TASK-100 — a skill declares no capabilities, so there is no per-skill
- * `proposalDelta` and no per-skill capability approval card: a model-authored
- * skill is zero-reach instruction scaffolding, and its connectors' reach is
- * an admin defines when it creates the connector. The skill's connectors[] (inherited from
- * ResolvedSkillForOrch) feed the skill→connector bridge. */
-export interface AuthoredResolvedSkillForOrch extends ResolvedSkillForOrch {
-  description: string;
-  /** Gate verdict (TASK-76, §D3). Only `active` skills materialize their bytes
-   * into the spawn union; a `pending` skill projects NOTHING (no body, no
-   * name/description in context). Optional for back-compat with an agents
-   * projection that predates the field (defaults to `active`). */
-  status?: 'active' | 'pending';
-}
+// agents:resolve-authored-skills — registered by @ax/agents: the skills this
+// agent drafted. Read only by the authored grant, to tell a draft from a catalog
+// skill. Duplicated structurally per I2, just the field that takes. Called
+// behind `bus.hasService`, not declared in the manifest.
 interface AgentsResolveAuthoredSkillsOutput {
-  skills: AuthoredResolvedSkillForOrch[];
-}
-
-// skills:list-user-attachments — registered by @ax/skills (TASK-33).
-// Duplicated structurally per I2 (no @ax/skills import). Conditionally called
-// via bus.hasService — NOT declared in the manifest, same convention as
-// skills:resolve / skills:list-defaults.
-interface SkillsListUserAttachmentsInput {
-  userId: string;
-  agentId: string;
-}
-interface SkillsListUserAttachmentsOutput {
-  attachments: Array<{ skillId: string; credentialBindings: Record<string, string> }>;
+  skills: Array<{ id: string }>;
 }
 
 // host-grants:list — duplicated structurally per I2 (no @ax/host-grants
@@ -1126,7 +1071,7 @@ interface InstalledSkillForSandbox {
    * JIT Phase 1a — the skill bundle as a FILE TREE. The first file is the
    * `SKILL.md`, made from the manifest and body by `buildSkillMd`, which leaves
    * out every manifest key an agent CLI could act on. Any extra (non-SKILL.md)
-   * files resolved from the store ride after it.
+   * files ride after it.
    * Replaces the former single `skillMd` string so a skill can carry scripts /
    * data / templates, not just instructions.
    */
@@ -1149,9 +1094,9 @@ interface InstalledSkillForSandbox {
    * the proxy bails with "could not read Username" because git — unlike the
    * model's explicit `$SLOT` curl usage — never sends the placeholder. Only the
    * opaque placeholder is wired (real secrets stay host-side, I1); the rewrite
-   * is scoped to the declared hosts only (I5). The orchestrator already has
-   * both arrays from `skills:resolve`; threading them avoids re-parsing the
-   * SKILL.md YAML at the runner's trust boundary.
+   * is scoped to the declared hosts only (I5). Only a connector's entry has
+   * any; threading them avoids re-parsing the SKILL.md YAML at the runner's
+   * trust boundary.
    */
   allowedHosts: string[];
   /**
@@ -1216,11 +1161,12 @@ interface OpenSessionInput {
    */
   proxyConfig: ProxyConfig;
   /**
-   * Phase 1 (skill-install) — installed-skill SKILL.md files to materialize
-   * inside the sandbox at $CLAUDE_CONFIG_DIR/skills/<id>/SKILL.md. The
-   * sandbox plugin writes them BEFORE spawning the runner; the SDK's
-   * 'user' source discovers them at boot. Empty/absent means no skills
-   * to materialize (Phase 0's empty skills/ dir is left as-is).
+   * SKILL.md files to materialize inside the sandbox at
+   * $CLAUDE_CONFIG_DIR/skills/<id>/SKILL.md: AX's built-in skills, and one per
+   * connector. The sandbox plugin writes them BEFORE spawning the runner; the
+   * SDK's 'user' source discovers them at boot. Empty/absent means none. A
+   * person's and the company's skills don't come this way: the runner lists
+   * those itself.
    */
   installedSkills?: InstalledSkillForSandbox[];
   /**
@@ -2380,6 +2326,7 @@ export function createOrchestrator(
     skippedConnectorsBySession.delete(sessionId);
     rotationFailedSessions.delete(sessionId);
     forgetSessionConnectors(sessionId);
+    turnSkillsBySession.delete(sessionId);
   }
 
   // Reactive egress wall (TASK-37) — turn an allowlist-MISS 403 into the
@@ -3050,11 +2997,9 @@ export function createOrchestrator(
   // TASK-833 — the row cannot see a connector DELETED, its capabilities EDITED,
   // or the owner's legacy-owned set changing. So the session also records a
   // fingerprint of the connectors it actually FOLDED at spawn, and a routed
-  // turn re-resolves the same set (the row's attachments / exclusions plus the
-  // skill-referenced ids it folded) and compares — one `connectors:list-
-  // effective` read per warm turn, asked only when nothing cheaper already
-  // retires the session. A failed skill `connectors:resolve` yields fewer
-  // connectors, so it reads as "changed" and costs one extra re-spawn.
+  // turn resolves the row's attachments / exclusions again and compares — one
+  // `connectors:list-effective` read per warm turn, asked only when nothing
+  // cheaper already retires the session.
   // TASK-1266 — a `connectors:list-effective` read that throws is "unknown",
   // not "changed": a session whose spawn listed connectors keeps them for that
   // one turn, unverified, and is retired if the next routed read throws too.
@@ -3067,12 +3012,8 @@ export function createOrchestrator(
     selectionKey: string;
     /** TASK-833 — `connectorSetFingerprint` of every connector resolved at spawn. */
     fingerprint: string;
-    /** Skill-referenced connector ids the spawn resolved (re-resolved per turn). */
-    skillConnectorIds: string[];
     /** Connector id → its tool namespaces, for matching `connectors:deleted`. */
     connectors: Map<string, Set<string>>;
-    /** TASK-1266 — the spawn's `connectors:list-effective` listed at least one connector (false: none, or the read threw). */
-    listedAtSpawn: boolean;
     /** TASK-1266 — the last routed read threw and the session was kept, unverified. */
     keptOverFailedRead: boolean;
   }
@@ -3102,8 +3043,6 @@ export function createOrchestrator(
     sessionId: string,
     agent: AgentRecord,
     connectors: readonly ResolvedConnectorForOrch[],
-    skillConnectorIds: Iterable<string>,
-    listedAtSpawn: boolean,
   ): void {
     const byId = new Map<string, Set<string>>();
     for (const c of connectors) {
@@ -3116,9 +3055,7 @@ export function createOrchestrator(
     connectorStateBySession.set(sessionId, {
       selectionKey: connectorSelectionKey(agent),
       fingerprint: connectorSetFingerprint(connectors),
-      skillConnectorIds: [...new Set(skillConnectorIds)],
       connectors: byId,
-      listedAtSpawn,
       keptOverFailedRead: false,
     });
   }
@@ -3145,16 +3082,13 @@ export function createOrchestrator(
    * A read that works clears the mark and compares as usual, so a change made
    * while the read was failing is caught then.
    *
-   * When the spawn listed nothing (its read threw, or the agent had none), a
-   * failed read resolves exactly what the spawn resolved: the skill-referenced
-   * connectors, deduped against nothing. So it is compared as before. That
-   * still checks everything the sandbox holds, and costs no cold start.
+   * When the spawn listed nothing (its read threw, or the agent had none), the
+   * sandbox holds no connector to be unsure about, and a failed read compares
+   * equal to it. So the session stays, at no cold start.
    *
-   * Only a thrown list read is "unknown": a failed skill `connectors:resolve`
-   * still yields fewer connectors and reads as changed (TASK-1234). Whatever
-   * the read does, a kept turn still gets the other checks: `connectors:deleted`,
-   * the agent row's selection (`connectorSelectionChanged`) and the TASK-860
-   * credential re-resolve.
+   * Whatever the read does, a kept turn still gets the other checks:
+   * `connectors:deleted`, the agent row's selection (`connectorSelectionChanged`)
+   * and the TASK-860 credential re-resolve.
    */
   async function foldedConnectorsChanged(
     ctx: AgentContext,
@@ -3172,22 +3106,93 @@ export function createOrchestrator(
       agent.connectorExclusions ?? [],
       () => { read.failed = true; },
     );
-    if (read.failed && atSpawn.listedAtSpawn) {
-      // Unknown. No skill-referenced resolve: against a spawn that deduped the
-      // listed ids, its result can't be compared. Marked before the log line.
+    if (read.failed && atSpawn.connectors.size > 0) {
+      // Unknown. Marked before the log line.
       const retired = atSpawn.keptOverFailedRead;
       atSpawn.keptOverFailedRead = true;
       ctx.logger.warn('connectors_routing_read_failed', { sessionId, retired });
       return retired;
     }
     if (!read.failed) atSpawn.keptOverFailedRead = false;
-    const skillReferenced = await resolveSkillReferencedConnectors(
-      bus,
-      ctx,
-      atSpawn.skillConnectorIds,
-      new Set(effective.map((c) => c.id)),
-    );
-    return connectorSetFingerprint([...effective, ...skillReferenced]) !== atSpawn.fingerprint;
+    return connectorSetFingerprint(effective) !== atSpawn.fingerprint;
+  }
+
+  // Skills are read when a sandbox opens: the runner lists the turn's skills
+  // once, as it starts. So one that is added, edited or removed later reaches
+  // the agent only in a new sandbox. Each session keeps the key of the list it
+  // opened with, and a routed turn reads the list again and compares.
+  //
+  // The runner reads its list a moment after we read ours. A skill saved in
+  // between leaves the older list on record here, so the next message opens one
+  // sandbox more than it needed to. That is the safe way round: the other one
+  // would leave an agent with an old list, and us sure it had the new one.
+  interface SessionTurnSkills {
+    /** `readTurnSkillsKey` when the session opened. */
+    key: string | null;
+    /** `resumeSeq` at that point: the continuations after it run in this session. */
+    resumeSeq: number;
+  }
+  // Same lifetime as `connectorStateBySession`.
+  const turnSkillsBySession = new Map<string, SessionTurnSkills>();
+
+  /**
+   * One string for the skills of this turn: their ids and revisions, in no
+   * particular order. Null when we can't tell, which is not the same as no
+   * skills: the read failed, or nothing here has skills at all (a preset
+   * without @ax/skills). It never throws: a chat runs either way.
+   */
+  async function readTurnSkillsKey(ctx: AgentContext): Promise<string | null> {
+    if (!bus.hasService('skills:for-turn')) return null;
+    try {
+      const { skills } = await bus.call<SkillsForTurnInput, SkillsForTurnOutput>('skills:for-turn', ctx, {
+        userId: ctx.userId,
+        outsider: isOutsiderTurn(ctx),
+      });
+      return JSON.stringify(skills.map((s) => JSON.stringify([s.id, s.revision])).sort());
+    } catch (err) {
+      // Name and code only: a message could carry somebody's skill text.
+      ctx.logger.warn('turn_skills_read_failed', { ...errorLogFields(err) });
+      return null;
+    }
+  }
+
+  /**
+   * True while a reply is being written in this session: one of our requests
+   * waits for it (`sessionBusy`), or the agent carries on after an approval,
+   * which no request waits for (`resumedContinuations`). An approval whose
+   * reply never ran here keeps this true until the session closes, which only
+   * means that a changed skill waits that long.
+   */
+  function replyRunning(ctx: AgentContext, sessionId: string, openedAtResumeSeq: number): boolean {
+    if (sessionBusy(sessionId)) return true;
+    for (const c of resumedContinuations.values()) {
+      if (c.conversationId === ctx.conversationId && c.agentId === ctx.agentId && c.seq > openedAtResumeSeq) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The key of the turn's skills when they are not the ones this session opened
+   * with, else null.
+   *
+   * A list we can't read changes nothing: the session keeps the skills it has.
+   * A session that opened while the list couldn't be read has no key, so the
+   * first read that works counts as a change. The caller opens the next
+   * sandbox with the key this returns, so that happens once, not at every
+   * message.
+   *
+   * We never cut a reply for this. The message then queues behind it, and the
+   * one after compares again. Asked after the read, because a reply can start
+   * while we read.
+   */
+  async function changedTurnSkillsKey(ctx: AgentContext, sessionId: string): Promise<string | null> {
+    const opened = turnSkillsBySession.get(sessionId);
+    if (opened === undefined) return null;
+    const key = await readTurnSkillsKey(ctx);
+    if (key === null || key === opened.key || replyRunning(ctx, sessionId, opened.resumeSeq)) return null;
+    return key;
   }
 
   // TASK-877 — revoke a connector-deleted session's credentials the moment it
@@ -4027,6 +4032,7 @@ export function createOrchestrator(
     skippedConnectorsBySession.delete(oldSessionId);
     rotationFailedSessions.delete(oldSessionId);
     forgetSessionConnectors(oldSessionId);
+    turnSkillsBySession.delete(oldSessionId);
     forgetSessionServices(oldSessionId);
     const oldCtx: AgentContext = { ...ctx, sessionId: oldSessionId };
     const revoke = async (): Promise<void> => {
@@ -4779,6 +4785,9 @@ export function createOrchestrator(
     // with the row below (a restart passes the one it just recorded). Null
     // when the row can't be read, or on-demand sets are off on this host.
     let conversationServiceSet: string | null = restart?.serviceSet ?? null;
+    // The skills list that retired this conversation's session, for the sandbox
+    // that replaces it. Null when that isn't why, or nothing was retired.
+    let changedSkillsKey: string | null = null;
     if (restart === undefined && ctx.conversationId !== undefined && conversationsLoaded) {
       // Look up the conversation row. If it's gone or foreign, fall through
       // to the fresh-sandbox path; the channel-web layer's get-or-create
@@ -4877,6 +4886,15 @@ export function createOrchestrator(
             // TASK-806 — asked only when nothing else already retires it, and
             // only for a session that skipped a connector at spawn.
             let rotationFailed = rotationFailedSessions.has(candidate);
+            const alreadyRetired =
+              modeChanged ||
+              routineRetire ||
+              lifetimeShort ||
+              serviceSetChanged ||
+              skillsDirty ||
+              augmentStale ||
+              hostSessionMissing ||
+              rotationFailed;
             // TASK-811 — a connector attached / detached since this session
             // spawned. TASK-833 — or one it folded was deleted (marked by
             // `connectors:deleted`), or no longer resolves to what it folded
@@ -4886,62 +4904,27 @@ export function createOrchestrator(
             const connectorsChanged =
               connectorDeletedSessions.has(candidate) ||
               connectorSelectionChanged(candidate, agent) ||
-              (!(
-                modeChanged ||
-                routineRetire ||
-                lifetimeShort ||
-                serviceSetChanged ||
-                skillsDirty ||
-                augmentStale ||
-                hostSessionMissing ||
-                rotationFailed
-              ) &&
-                (await foldedConnectorsChanged(ctx, candidate, agent)));
+              (!alreadyRetired && (await foldedConnectorsChanged(ctx, candidate, agent)));
+            // The turn's skills aren't the ones this session opened with. Also a
+            // store read, so asked only of a session that is staying so far.
+            if (!alreadyRetired && !connectorsChanged) {
+              changedSkillsKey = await changedTurnSkillsKey(ctx, candidate);
+            }
+            const skillListChanged = changedSkillsKey !== null;
             const connectorSignedIn =
-              !(
-                modeChanged ||
-                routineRetire ||
-                lifetimeShort ||
-                serviceSetChanged ||
-                skillsDirty ||
-                augmentStale ||
-                hostSessionMissing ||
-                rotationFailed ||
-                connectorsChanged
-              ) && (await skippedConnectorSignedIn(ctx, candidate));
+              !(alreadyRetired || connectorsChanged || skillListChanged) &&
+              (await skippedConnectorSignedIn(ctx, candidate));
             // TASK-860 — the session is staying: re-resolve its credentials so
             // a key replaced since the last turn is the one this turn injects.
             // Last, because a session retired for any reason above closes its
             // proxy session anyway. A failure retires it (secure direction).
             if (
-              !(
-                modeChanged ||
-                routineRetire ||
-                lifetimeShort ||
-                serviceSetChanged ||
-                skillsDirty ||
-                augmentStale ||
-                hostSessionMissing ||
-                rotationFailed ||
-                connectorsChanged ||
-                connectorSignedIn
-              ) &&
+              !(alreadyRetired || connectorsChanged || skillListChanged || connectorSignedIn) &&
               !(await refreshWarmSessionCredentials(ctx, candidate))
             ) {
               rotationFailed = true;
             }
-            if (
-              modeChanged ||
-              routineRetire ||
-              lifetimeShort ||
-              serviceSetChanged ||
-              skillsDirty ||
-              augmentStale ||
-              hostSessionMissing ||
-              rotationFailed ||
-              connectorsChanged ||
-              connectorSignedIn
-            ) {
+            if (alreadyRetired || rotationFailed || connectorsChanged || skillListChanged || connectorSignedIn) {
               // B3: this session's skills changed since it spawned (the runner
               // freezes the projection at spawn): a skill was proposed there,
               // or (TASK-1127) granted while a turn was in flight. Retire it
@@ -4986,6 +4969,10 @@ export function createOrchestrator(
               // TASK-1266: and when its connectors couldn't be read at two
               // routed turns in a row. One failed read alone keeps it.
               //
+              // And when a skill was added, edited or removed, for this person
+              // or the company, and no reply is running here (see
+              // changedTurnSkillsKey). The fresh sandbox lists them again.
+              //
               // §6.4(5): and when it is idle and too near its lifetime ceiling
               // for this turn's limit (see lifetimeShort above).
               //
@@ -5015,7 +5002,9 @@ export function createOrchestrator(
                                 ? 'credential-rotation-failed'
                                 : connectorsChanged
                                   ? 'connectors-changed'
-                                  : 'connector-signed-in',
+                                  : skillListChanged
+                                    ? 'skill-list-changed'
+                                    : 'connector-signed-in',
               });
               // The channel has already bound this request to the conversation.
               // Move that binding before terminating the old session: its
@@ -5041,6 +5030,7 @@ export function createOrchestrator(
               skippedConnectorsBySession.delete(candidate);
               rotationFailedSessions.delete(candidate);
               forgetSessionConnectors(candidate);
+              turnSkillsBySession.delete(candidate);
               forgetSessionServices(candidate);
               // TASK-871 — revoke the retired session's credentials HERE, not
               // via terminate. A warm session's proxy close is otherwise
@@ -5765,92 +5755,6 @@ export function createOrchestrator(
       };
     }
 
-    // Phase 1 (skill-install): resolve installed skills attached to this agent
-    // and union their declared allowedHosts + credentialBindings into the
-    // proxy open-session call. Skills are the v1 primary path by which an
-    // agent gains access to a new credentialed host; see
-    // docs/plans/2026-05-17-skill-install-workflow-design.md.
-    let resolvedSkills: ResolvedSkillForOrch[] = [];
-
-    // TASK-33 — per-user skill attachments: a self-serve layer above the
-    // admin-managed agent-global attachments, fetched per (user, agent).
-    // Union precedence is per-user > agent-global > default-attached. Gated by
-    // hasService (same convention as skills:resolve / skills:list-defaults —
-    // conditionally called, NOT declared in the manifest): stripped presets
-    // without @ax/skills no-op.
-    //
-    // This read is CREDENTIAL-BEARING: it decides which credential refs reach
-    // proxy:open-session and the per-user > agent-global precedence on slot
-    // collision. So a throw FAILS CLOSED (terminate the turn), matching the
-    // skills:resolve precedent below — NOT the skills:list-defaults fail-open
-    // path (defaults are instruction-only and can't carry credentials). Failing
-    // open here could silently spawn the session with the agent-global ref for a
-    // slot the user activated a per-user override on — a credential the user
-    // never chose for their session. (Codex P1.)
-    let userAttachments: Array<{
-      skillId: string;
-      credentialBindings: Record<string, string>;
-    }> = [];
-    if (bus.hasService('skills:list-user-attachments')) {
-      try {
-        const r = await bus.call<
-          SkillsListUserAttachmentsInput,
-          SkillsListUserAttachmentsOutput
-        >('skills:list-user-attachments', ctx, {
-          userId: ctx.userId,
-          agentId: agent.id,
-        });
-        userAttachments = r.attachments;
-      } catch (err) {
-        const outcome: AgentOutcome = {
-          kind: 'terminated',
-          reason: 'user-attachments-failed',
-          error: err,
-        };
-        // TASK-22 — pre-waiter early-return: surface on the SSE so the client
-        // doesn't hang (coarse `reason` only; the raw `err` stays on the audit
-        // chat:end outcome — same pattern as skill-resolve-failed below).
-        await fireTurnError(ctx, ctx.reqId, outcome.reason);
-        await fireChatEvent('chat:end', ctx, { outcome });
-        return outcome;
-      }
-    }
-
-    // Per-user wins over agent-global on skill-id collision: drop any
-    // agent-global attachment whose skillId a per-user attachment already
-    // covers, then list per-user FIRST so the credential/host merge loop below
-    // resolves it as the slot owner. The downstream resolve + credential loop +
-    // defaults filter all key off this single `attachments` list unchanged, so
-    // the three-source union and per-user-binding-wins precedence fall out here.
-    const userAttachedSkillIds = new Set(userAttachments.map((a) => a.skillId));
-    const attachments = [
-      ...userAttachments,
-      ...(agent.skillAttachments ?? []).filter(
-        (a) => !userAttachedSkillIds.has(a.skillId),
-      ),
-    ];
-    if (attachments.length > 0 && bus.hasService('skills:resolve')) {
-      try {
-        const r = await bus.call<SkillsResolveInput, SkillsResolveOutput>(
-          'skills:resolve', ctx, { skillIds: attachments.map((a) => a.skillId), ownerUserId: ctx.userId },
-        );
-        resolvedSkills = r.skills;
-      } catch (err) {
-        const outcome: AgentOutcome = {
-          kind: 'terminated',
-          reason: 'skill-resolve-failed',
-          error: err,
-        };
-        // TASK-22 — pre-waiter early-return: surface on the SSE so the client
-        // doesn't hang (see the proxy-hooks-misconfigured note above). Only the
-        // coarse `reason` crosses to the client; the raw `err` stays on the
-        // audit chat:end outcome.
-        await fireTurnError(ctx, ctx.reqId, outcome.reason);
-        await fireChatEvent('chat:end', ctx, { outcome });
-        return outcome;
-      }
-    }
-
     // Build the union allowlist + credentials, starting from agent defaults.
     // PR 4 — `providerDefaults` is set iff `useProviderDefaults` (both agent-row
     // fields absent); the unknown-provider return above guarantees it is
@@ -5878,12 +5782,12 @@ export function createOrchestrator(
           );
 
     // TASK-86 — the bare env-var names a TRUSTED source owns (agent defaults).
-    // These ALWAYS win the sandbox flat-env stamp; a skill can never overwrite
-    // them. Skill slots are namespaced (`skill:<id>:<slot>`) so they coexist in
-    // the host-side credential map instead of fatally colliding.
+    // These ALWAYS win the sandbox flat-env stamp; a connector can never
+    // overwrite them. Connector slots are namespaced (`connector:<id>:<slot>`) so
+    // they coexist in the host-side credential map instead of fatally colliding.
     const trustedBareNames = new Set<string>(Object.keys(baseCreds));
 
-    // Track slot ownership (now keyed by the NAMESPACED env name for skill slots,
+    // Track slot ownership (keyed by the NAMESPACED env name for connector slots,
     // the bare name for trusted base creds) — diagnostic / idempotence, and
     // (TASK-783) how a failed proxy:open-session is attributed to the
     // connector that owns the credential it failed on.
@@ -5891,126 +5795,29 @@ export function createOrchestrator(
       [...trustedBareNames].map((slot) => [slot, AGENT_SLOT_OWNER]),
     );
 
-    // TASK-86 — ordered (highest precedence first) skill-slot descriptors driving
-    // the namespaced→bare env projection. Connector slots (folded below) append
-    // after the agent defaults, so the FIRST writer of a shared bare name wins
-    // the flat-env stamp.
-    //
-    // TASK-100 — a skill manifest declares NO capabilities (hosts / credentials /
-    // mcp / packages), so an attachment no longer folds any reach here: a skill's
-    // reach is the connectors it references, folded through foldConnectorCaps
-    // below (the skill→connector bridge). The attachment still records WHICH skill
-    // is materialized (the union below); it carries no credential bindings.
-    const skillSlotEnvNames: Array<{ envName: string; bareSlot: string }> = [];
-
     const unionedCreds = baseCreds;
 
-    // 2026-05-19 defaults — union admin-curated default skills into the
-    // installedSkills set. Soft-coupled via hasService: stripped presets
-    // without @ax/skills no-op (I-S6). Throws are non-fatal (I-S5) — log
-    // + treat as empty; the session still opens. Explicit attachments win
-    // on id collision (I-S4) — we filter defaults by ids already present
-    // in resolvedSkills.
-    //
-    // Phase 3 — self-authored workspace drafts are the highest-precedence
-    // discovery source (the agent's own current authoring wins over a stale
-    // catalog/default of the same id). Instruction-only here (empty caps; lazy
-    // approval is Phase 4), so a throw FAILS OPEN — fewer skills, never wider
-    // reach (same posture as skills:list-defaults below).
-    let authoredDraftSkills: AuthoredResolvedSkillForOrch[] = [];
-    if (bus.hasService('agents:resolve-authored-skills')) {
-      try {
-        const r = await bus.call<
-          { ownerUserId: string; agentId: string },
-          AgentsResolveAuthoredSkillsOutput
-        >('agents:resolve-authored-skills', ctx, { ownerUserId: ctx.userId, agentId: agent.id });
-        authoredDraftSkills = r.skills;
-      } catch (err) {
-        ctx.logger.warn('resolve_authored_skills_failed', {
-          error: err instanceof Error ? err.message : String(err),
-        });
-        authoredDraftSkills = [];
-      }
-    }
+    // The skills this sandbox opens with, read before it opens (see
+    // turnSkillsBySession). When they are what retired the last one, use that
+    // read: reading again could fail, and a session with no key is retired at
+    // the next message.
+    const turnSkillsAtSpawn: SessionTurnSkills = {
+      key: changedSkillsKey ?? (await readTurnSkillsKey(ctx)),
+      resumeSeq,
+    };
 
-    // §D3 "no bytes project, no caps inject" (TASK-76). A `pending` authored
-    // skill — one whose declared caps a human hasn't approved yet — must
-    // contribute NOTHING to this spawn: not its SKILL.md body, not its
-    // name/description in context. Only `active` skills materialize. A projection
-    // that predates the `status` field (back-compat) defaults to active.
-    //
-    // TASK-100 — a skill declares no capabilities, so there is no per-skill cap
-    // fold or per-skill slot append here: an authored skill's reach is the
-    // connectors it references, folded through the SINGLE foldConnectorCaps path
-    // below (the skill→connector bridge) like every other skill's connectors.
-    const activeAuthoredDraftSkills = authoredDraftSkills.filter(
-      (s) => (s.status ?? 'active') === 'active',
-    );
-
-    let defaultSkillsForUnion: ResolvedSkillForOrch[] = [];
-    if (bus.hasService('skills:list-defaults')) {
-      try {
-        const r = await bus.call<
-          { ownerUserId?: string },
-          { skills: ResolvedSkillForOrch[] }
-        >('skills:list-defaults', ctx, { ownerUserId: ctx.userId });
-        defaultSkillsForUnion = r.skills;
-      } catch (err) {
-        // Matches the existing `ctx.logger.warn(event, fields)` convention in
-        // this file (see e.g. proxy_close_session_failed).
-        ctx.logger.warn('skills_list_defaults_failed', {
-          error: err instanceof Error ? err.message : String(err),
-        });
-        defaultSkillsForUnion = [];
-      }
-    }
-    // §D3 (TASK-76): only ACTIVE authored skills enter the union (and therefore
-    // shadow same-id attachments). A `pending` draft must project nothing — and
-    // it must NOT suppress an explicit/default skill of the same id either (else
-    // an unapproved draft would blank out a real attachment), so the shadow set
-    // is the ACTIVE ids, not the full authored list.
-    const authoredIds = new Set(activeAuthoredDraftSkills.map((s) => s.id));
-    // Union construction order: authored drafts (highest) → explicit
-    // attachments → defaults → builtins (lowest). De-duped by id so the
-    // higher-precedence entry wins.
-    //
-    // M2 — shadowed-id caps note: when an authored draft shares an id with
-    // an explicit/global attachment, the DRAFT wins this union (the model
-    // reads the draft's SKILL.md body) but creds/hosts are still wired from
-    // the attachment's resolved capabilities (the credential loop above keys
-    // off `resolvedSkills` / `attachments`, independent of `unionedSkills`).
-    // So this union decides only which instruction BODY the model sees
-    // (precedence). Egress hosts/creds are separate: an authored draft's
-    // APPROVED caps were already folded into baseAllowSet/baseCreds by
-    // foldAuthoredSkillCaps (PC-1, just above), so its egress is live
-    // regardless of what shadows its body here.
-    const withAuthored = [
-      ...activeAuthoredDraftSkills,
-      ...resolvedSkills.filter((s) => !authoredIds.has(s.id)),
-    ];
-    const explicitIds = new Set(withAuthored.map((s) => s.id));
-    const withDefaults = [
-      ...withAuthored,
-      ...defaultSkillsForUnion.filter((s) => !explicitIds.has(s.id)),
-    ];
-    const presentIds = new Set(withDefaults.map((s) => s.id));
-    const unionedSkills = [
-      ...withDefaults,
-      ...(config.builtinSkills ?? []).filter((s) => !presentIds.has(s.id)),
-    ];
-
-    // TASK-97/107/739 — CONNECTOR union. Resolve the agent's effective connector
-    // set via connectors:list-effective (the agent's per-agent ATTACHMENTS ∪
-    // the owner's legacy connectors, minus the agent's EXCLUSIONS) and fold each
-    // connector's Capabilities through the SAME materialization path skills use: hosts → baseAllowSet, credential slots →
-    // baseCreds (namespaced `connector:<id>:<slot>`), packages → the registry
-    // auto-allow below, mcpServers → installed-skill entries (synthetic SKILL.md +
-    // per-dir `.mcp.json`). Deduped against skill caps: hosts via the shared Set,
-    // slots via the per-subject namespace. NON-FATAL throughout — a connector
-    // resolve failure yields fewer connectors, never terminates (connectors are
+    // TASK-97/107/739 — an agent's connectors are its own: the ones attached to
+    // it plus the owner's legacy ones, minus the agent's EXCLUSIONS
+    // (`connectors:list-effective`). Nothing else brings one. A skill may name a
+    // connector, and that is only text (TASK-1391).
+    // Each one's Capabilities are folded into the session: hosts → baseAllowSet,
+    // credential slots → baseCreds (namespaced `connector:<id>:<slot>`), packages
+    // → the registry auto-allow below, mcpServers → installed-skill entries
+    // (synthetic SKILL.md + per-dir `.mcp.json`). NON-FATAL throughout — a
+    // failed read yields fewer connectors, never terminates (connectors are
     // additive reach). TASK-107 — the per-agent attachment ids (the agent row's
-    // `connector_attachments` store, replacing TASK-98's `mcpConfigIds` stopgap)
-    // and exclusions are forwarded; an agent row predating a column reads [].
+    // `connector_attachments` store) and exclusions are forwarded; an agent row
+    // predating a column reads [].
     // TASK-1234 — a holder object, not a `let`, so the closure's write isn't narrowed away.
     const connectorRead = { failed: false };
     const effectiveConnectors = await resolveEffectiveConnectors(
@@ -6021,41 +5828,13 @@ export function createOrchestrator(
       () => { connectorRead.failed = true; },
     );
 
-    // TASK-111 — the skill→connector cap-resolution bridge. A skill declares the
-    // connectors it uses via its top-level `connectors[]` reference list (TASK-92);
-    // until now that list was parsed + stored but never resolved into reach
-    // ("dead-on-arrival"). Collect every materialized skill's references (the FULL
-    // spawn union: attachments + defaults + builtins + ACTIVE authored drafts —
-    // every skill the model can see), resolve the ones the agent effective set
-    // didn't already fold, and append them so the SINGLE foldConnectorCaps call
-    // below folds skill-referenced connectors through the EXACT SAME path. No
-    // second materialization path (invariant #4). Deduped by id against the
-    // effective set. NON-FATAL (a resolve failure skips that connector).
-    //
-    // The skill's OWN `capabilities` block stays authoritative + materializes in
-    // parallel during the half-wired window (TASK-100 closes it) — both paths
-    // work this card (invariant #3 — no half-wired).
-    const skillConnectorIds = new Set<string>();
-    for (const skill of unionedSkills) {
-      for (const cid of skill.connectors ?? []) skillConnectorIds.add(cid);
-    }
-    const alreadyResolvedConnectorIds = new Set(effectiveConnectors.map((c) => c.id));
-    const skillReferencedConnectors = await resolveSkillReferencedConnectors(
-      bus,
-      ctx,
-      skillConnectorIds,
-      alreadyResolvedConnectorIds,
-    );
-    const allConnectors = [...effectiveConnectors, ...skillReferencedConnectors];
-
     // TASK-754 — a connector that reached this agent without an attach (a
-    // skill-referenced connector or a legacy-owned row) copies its per-tool
-    // defaults now, on first sight; attached ones were copied at attach and
-    // are a cached no-op here.
+    // legacy-owned row) copies its per-tool defaults now, on first sight;
+    // attached ones were copied at attach and are a cached no-op here.
     // NON-FATAL (see the helper). Runs over EVERY connector, skipped ones
     // included: the copy is about the agent getting the connector, not about
     // this caller's sign-in.
-    await copyConnectorDefaultsForSession(bus, ctx, allConnectors);
+    await copyConnectorDefaultsForSession(bus, ctx, effectiveConnectors);
 
     // TASK-806 (owner decision A) — a connector this caller has never signed
     // in to / added a key for is SKIPPED for this session instead of failing
@@ -6076,7 +5855,7 @@ export function createOrchestrator(
     // error is what tells the person to sign in again. (@ax/decisions' replay
     // also stamps source:'routine', but it calls `tool:execute:<name>` directly
     // and never reaches agent:invoke, so it never gets here.)
-    let connectorSignIn = await partitionConnectorsBySignIn(bus, ctx, allConnectors);
+    let connectorSignIn = await partitionConnectorsBySignIn(bus, ctx, effectiveConnectors);
     if (!isAttendedTurn(ctx)) {
       connectorSignIn = await skipConnectorsNeedingReconnect(
         bus,
@@ -6135,8 +5914,8 @@ export function createOrchestrator(
     // `terminated` outcome (NOT an uncaught throw — runAgentInvoke must always
     // return an AgentOutcome; an uncaught throw here would hang the SSE, the same
     // failure mode TASK-22 fixed for proxy-open). I8 — only ADMIN-APPROVED
-    // connectors reach `allConnectors`: `connectors:resolve` reads only the LIVE
-    // owner-scoped table, so a pending/unapproved connector resolves to nothing
+    // connectors get here: `connectors:list-effective` reads only the LIVE
+    // owner-scoped table, so a pending/unapproved connector isn't on the list
     // and contributes zero services.
     // Dev services on demand (§3.1–§3.4) — which on-demand set this sandbox
     // folds: the conversation's, when one of the kept connectors still offers
@@ -6344,20 +6123,9 @@ export function createOrchestrator(
           : serviceSetFailureLine;
     }
 
-    // Append connector slots AFTER the skill slots so the bare-env projection's
-    // first-writer-wins keeps SKILL precedence on a shared bare name (a connector
-    // and a skill both reading `LINEAR_API_KEY` → the skill wins the flat-env
-    // stamp; the connector's own credential still reaches the proxy under its
-    // namespaced placeholder).
-    for (const slot of connectorFold.connectorSlotEnvNames) {
-      skillSlotEnvNames.push(slot);
-    }
-
     // D: auto-allowlist public package registries when a CONNECTOR in the union
     // declares npm/pypi packages. Specific hosts only, gated on installation (I5 —
-    // no blanket egress). TASK-100 — a SKILL declares no packages of its own (its
-    // reach is the connectors it references), so only the connector fold drives
-    // the registry auto-allow now.
+    // no blanket egress).
     const needsNpmRegistry = connectorFold.needsNpmRegistry;
     const needsPypiRegistry = connectorFold.needsPypiRegistry;
     if (needsNpmRegistry) baseAllowSet.add('registry.npmjs.org');
@@ -6373,9 +6141,8 @@ export function createOrchestrator(
     // an outsider's turn (run as the bot's requester) and a routine run load the
     // same list. On a personal agent only its owners add to it, and on a
     // shared personal agent anyone who can use it does (TASK-1248). Gated by
-    // hasService (conditionally called, NOT declared in the manifest — same
-    // convention as skills:list-user-attachments above): stripped presets without
-    // @ax/host-grants no-op. CREDENTIAL-FREE (hosts only), so a throw still FAILS
+    // hasService (conditionally called, NOT declared in the manifest): stripped
+    // presets without @ax/host-grants no-op. CREDENTIAL-FREE (hosts only), so a throw still FAILS
     // OPEN (log + empty) — an empty result yields FEWER hosts (the person re-hits
     // the wall), never more, so it can't widen egress.
     //
@@ -6415,36 +6182,23 @@ export function createOrchestrator(
     }
     const unionedAllowlist = [...baseAllowSet];
 
-    const installedSkillsForSandbox: InstalledSkillForSandbox[] = unionedSkills.map((s) => ({
+    // A skill has no reach of its own (TASK-100), so its entry is only its files.
+    const builtinSkillEntries: InstalledSkillForSandbox[] = (config.builtinSkills ?? []).map((s) => ({
       id: s.id,
-      // JIT Phase 1a — the bundle as a file tree: SKILL.md (reconstructed from
-      // the manifest columns) first, then any extra files resolved from the
-      // store, verbatim. `?? []` is the back-compat defense for a skills:resolve
-      // that predates the `files` field.
       files: [
-        {
-          path: 'SKILL.md',
-          contents: buildSkillMd(s.manifestYaml, s.bodyMd),
-        },
+        { path: 'SKILL.md', contents: buildSkillMd(s.manifestYaml, s.bodyMd) },
         ...(s.files ?? []).map((f) => ({ path: f.path, contents: f.contents })),
       ],
-      // TASK-100 — a skill declares NO MCP servers / hosts / credentials of its
-      // own: all of a skill's reach is the connectors it references, materialized
-      // as CONNECTOR installed-entries below (synthetic SKILL.md + per-dir
-      // `.mcp.json`, namespaced `connector:<id>:<slot>` credentials). A skill's
-      // own sandbox entry is just its SKILL.md + bundle files (instruction
-      // content), so these are empty.
       mcpServers: [],
       allowedHosts: [],
       credentials: [],
     }));
 
     // TASK-97 — connector installed-skill entries (synthetic SKILL.md +
-    // mcpServers) from the connector fold. Kept SEPARATE from the skill entries
-    // because a connector entry's credential placeholders key off
-    // `connector:<connectorId>:<slot>` (not `skill:<id>:<slot>`), so they need
-    // their own stamping loop below. The entry `id` is the sandbox-safe derived
-    // dir id; `connectorId` is the original id used for the namespaced lookup.
+    // mcpServers) from the connector fold. Kept SEPARATE from the built-in
+    // skills because a connector entry's credentials get their placeholders
+    // stamped below. The entry `id` is the sandbox-safe derived dir id;
+    // `connectorId` is the original id used for the namespaced lookup.
     const connectorInstalledEntries: Array<
       InstalledSkillForSandbox & { connectorId: string; headerBindings?: Array<{ server: string; name: string; slot: string; bearer: boolean }> }
     > = connectorFold.installedEntries.map((e) => ({
@@ -6486,19 +6240,10 @@ export function createOrchestrator(
       // unrecognized scheme, and we still owe the proxy a close in that
       // case (the session was minted before the throw).
       proxyOpened = true;
-      // TASK-86 — stamp each skill's OWN placeholder onto its sandbox credential
-      // entry (looked up by the skill's namespaced env name), so per-skill git
-      // wiring resolves the right credential regardless of the flat-env winner.
-      for (const skill of installedSkillsForSandbox) {
-        for (const cred of skill.credentials) {
-          const ph = opened.envMap[skillCredentialEnvName(skill.id, cred.slot)];
-          if (typeof ph === 'string') cred.placeholder = ph;
-        }
-      }
-      // TASK-97 — connector twin of the above: stamp each connector's OWN
-      // placeholder (keyed `connector:<connectorId>:<slot>`) onto its sandbox
-      // credential entry, so connector git HTTP-Basic wiring resolves the right
-      // credential regardless of which subject won the flat-env stamp.
+      // TASK-97 — stamp each connector's OWN placeholder (keyed
+      // `connector:<connectorId>:<slot>`) onto its sandbox credential entry, so
+      // connector git HTTP-Basic wiring resolves the right credential regardless
+      // of which connector won the flat-env stamp.
       for (const entry of connectorInstalledEntries) {
         stampConnectorHeaders(entry, opened.envMap);
         for (const cred of entry.credentials) {
@@ -6507,9 +6252,9 @@ export function createOrchestrator(
         }
       }
       // TASK-86 — project the proxy's NAMESPACED envMap back to BARE env-var
-      // names for the flat sandbox env (the skill reads `$LINEAR_API_KEY`, not
-      // `$skill:linear:LINEAR_API_KEY`). Trusted base names win; among skills
-      // sharing a bare name the first writer wins (catalog > authored). The proxy
+      // names for the flat sandbox env (a script reads `$LINEAR_API_KEY`, not
+      // `$connector:linear:LINEAR_API_KEY`). Trusted base names win; among
+      // connectors sharing a bare name the first one folded wins. The proxy
       // substitution is value-based, so the env-var NAME is only a placeholder
       // vehicle — the dropped duplicates' credentials still reach the proxy.
       //
@@ -6522,7 +6267,7 @@ export function createOrchestrator(
       const bareEnvMap = projectEnvMapToBareNames({
         namespacedEnvMap: opened.envMap,
         trustedBareNames,
-        skillSlots: skillSlotEnvNames,
+        connectorSlots: connectorFold.connectorSlotEnvNames,
         onReservedSlot: ({ envName, bareSlot }) => {
           reservedSlots.push(
             bareSlot.length <= 64 ? envName : `${envName.slice(0, -bareSlot.length)}<name over 64 characters>`,
@@ -6627,11 +6372,11 @@ export function createOrchestrator(
     //    returns here — it flows only into the child env (I9).
     let handle: OpenSessionHandle;
     try {
-      // TASK-97 — the sandbox materializes skill AND connector entries through
+      // TASK-97 — the sandbox materializes built-in skills AND connectors through
       // the same `installedSkills` field. Strip the connector entries' internal
       // `connectorId` (a stamping-loop join key, not part of the wire shape).
       const allInstalledSkills: InstalledSkillForSandbox[] = [
-        ...installedSkillsForSandbox,
+        ...builtinSkillEntries,
         ...connectorInstalledEntries.map(({ connectorId: _cid, headerBindings: _headers, ...e }) => e),
       ];
       const sandboxInput: OpenSessionInput = {
@@ -6712,7 +6457,8 @@ export function createOrchestrator(
       if (serviceSet !== null) serviceRestarts.transfer(ctx.reqId, sessionId);
       // TASK-811/833 — every connector resolved for this spawn, skipped ones
       // included (a skipped connector's edit or delete matters as much).
-      recordSessionConnectors(sessionId, agent, allConnectors, skillConnectorIds, effectiveConnectors.length > 0);
+      recordSessionConnectors(sessionId, agent, effectiveConnectors);
+      turnSkillsBySession.set(sessionId, turnSkillsAtSpawn);
       // Only not-signed-in skips carry refs: a needs-reconnect skip (unattended
       // turns, slice 6) has a row, so re-asking presence would answer yes and
       // retire the session on every turn. Harmless: only an unattended turn
@@ -6766,6 +6512,7 @@ export function createOrchestrator(
             skippedConnectorsBySession.delete(sessionId);
             rotationFailedSessions.delete(sessionId);
             forgetSessionConnectors(sessionId);
+            turnSkillsBySession.delete(sessionId);
             forgetSessionServices(sessionId);
             // And its restart mark (TASK-1127). The session:terminate
             // subscriber prunes it too, but only when that event arrives: a
@@ -7110,6 +6857,7 @@ export function createOrchestrator(
         skippedConnectorsBySession.delete(ctx.sessionId);
         rotationFailedSessions.delete(ctx.sessionId);
         forgetSessionConnectors(ctx.sessionId);
+        turnSkillsBySession.delete(ctx.sessionId);
         forgetSessionServices(ctx.sessionId);
       }
     }
@@ -7249,11 +6997,11 @@ export function createOrchestrator(
     ctx: AgentContext,
     input: ApplyCapabilityGrantInput,
   ): Promise<ApplyCapabilityGrantOutput> {
-    // TASK-100 — a catalog skill declares NO credential slots (its reach is the
-    // connectors it references), so the attachment carries no credential
-    // bindings: "granting" a skill simply attaches it for the user (the skill's
-    // body materializes next spawn). A referenced connector's credentials are
-    // bound by the connector connect/approval flow, not here.
+    // TASK-100 — a catalog skill declares NO credential slots, so the attachment
+    // carries no credential bindings: "granting" a skill simply attaches it for
+    // the user. No spawn reads the attachment: a turn's skills are the ones
+    // `skills:for-turn` lists. A connector the skill names is attached to the
+    // agent, and its credentials bound, by the connector flow, not here.
     const credentialBindings: Record<string, string> = {};
 
     // 3. Attach for the user (TASK-33). Errors propagate as PluginError — the
@@ -7537,7 +7285,7 @@ export function createOrchestrator(
     //    quarantine-get error, etc.) we return not-authored so the route falls
     //    back to the independent catalog grant — catalog approvals must not be
     //    broken by store or DB outages that are unrelated to the catalog path.
-    let drafts: AuthoredResolvedSkillForOrch[] = [];
+    let drafts: AgentsResolveAuthoredSkillsOutput['skills'] = [];
     if (bus.hasService('agents:resolve-authored-skills')) {
       try {
         const r = await bus.call<
@@ -7565,9 +7313,8 @@ export function createOrchestrator(
 
     // TASK-100 — a skill declares NO capabilities, so there is nothing per-skill
     // to approve into the caps wall: "approving" an authored skill simply flips
-    // its pending draft to active so its instruction body materializes next
-    // spawn. (A skill's connector reach comes from the connectors it references,
-    // which an admin defines — not from here.)
+    // its pending draft to active. No spawn reads drafts, active or not: a turn's
+    // skills are the ones `skills:for-turn` lists.
     //
     // Flip the authored row pending→active (TASK-76, §D3). Status-guarded in the
     // store (only a pending row flips; quarantined stays quarantined). Fail-loud:
@@ -7585,14 +7332,11 @@ export function createOrchestrator(
     // step below is skipped when absent.
     const convId = input.conversationId;
 
-    // A freshly-active instruction-only skill has no credential/host reach of
-    // its own, so there is nothing to live-widen here: the skill's body
-    // materializes on the next turn's spawn. (Its referenced connectors' reach
-    // is wired by the skill→connector bridge.) So the conversation's session
-    // is ended now when it's idle, or marked to restart at its next turn when
-    // a turn is in flight there (TASK-1127, retireOrMarkForSkillGrant). Either
-    // way the next turn cold-spawns with the now-active skill's body in the
-    // union, which is what `respawned` reports.
+    // A skill has no credential/host reach, so there is nothing to live-widen
+    // here. The conversation's session is ended now when it's idle, or marked to
+    // restart at its next turn when a turn is in flight there (TASK-1127,
+    // retireOrMarkForSkillGrant). Either way the next turn cold-spawns, which is
+    // what `respawned` reports.
     let respawned = false;
     if (convId !== undefined) {
       respawned =

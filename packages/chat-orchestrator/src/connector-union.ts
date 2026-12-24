@@ -2,39 +2,29 @@ import { createHash } from 'node:crypto';
 
 // ---------------------------------------------------------------------------
 // connector-union — resolve an agent's effective connector set and fold each
-// connector's Capabilities into the session the SAME way skills do (TASK-97,
-// connectors-first-class design Phasing step 4).
-//
-// THE PARALLEL TO SKILLS. The orchestrator already unions skills (attachments +
-// defaults + builtins + authored drafts) and materializes their declared reach
-// — allowedHosts → the proxy egress allowlist, credential slots → the proxy
-// credential map, packages → registry auto-allow, mcpServers → a per-skill
-// `.mcp.json` in the sandbox. A connector is the SAME `Capabilities` shape lifted
-// out of the skill (design: "Connector = access… the existing SkillCapabilities
-// shape, lifted out of the skill"), so it folds through the SAME path.
+// connector's Capabilities into the session (TASK-97, connectors-first-class
+// design Phasing step 4): allowedHosts → the proxy egress allowlist, credential
+// slots → the proxy credential map, packages → registry auto-allow, mcpServers →
+// a per-connector `.mcp.json` in the sandbox.
 //
 // EFFECTIVE SET. The effective set = manager-added per-agent attachments + the
-// owner's legacy items, minus the agent's exclusions. ONE implementation owns that union: `connectors:list-effective`
-// (@ax/connectors, TASK-739), which the agent connector list UI reads too, so
-// what the person sees on the agent and what the sandbox gets cannot drift.
-// The orchestrator only forwards the agent row's `connector_attachments` +
-// `connector_exclusions` and folds the result. New definitions require an
-// explicit attachment; other owners' definitions never attach implicitly — both
-// enforced store-side by the hook.
+// owner's legacy items, minus the agent's exclusions. That is every connector a
+// session can have: a skill that names one brings nothing (TASK-1391). ONE
+// implementation owns that union: `connectors:list-effective` (@ax/connectors,
+// TASK-739), which the agent connector list UI reads too, so what the person sees
+// on the agent and what the sandbox gets cannot drift. The orchestrator only
+// forwards the agent row's `connector_attachments` + `connector_exclusions` and
+// folds the result. New definitions require an explicit attachment; other owners'
+// definitions never attach implicitly — both enforced store-side by the hook.
 //
-// NON-FATAL. Connectors are ADDITIVE reach. Every resolve here fails OPEN (log +
-// skip): a throwing/absent `connectors:list-effective` or a per-connector
-// resolve failure yields FEWER connectors, never wider reach, and NEVER
-// terminates the session (same posture as `skills:list-defaults` /
+// NON-FATAL. Connectors are ADDITIVE reach. The resolve fails OPEN (log + skip):
+// a throwing/absent `connectors:list-effective` yields FEWER connectors, never
+// wider reach, and NEVER terminates the session (same posture as
 // `host-grants:list`).
 //
-// APPROVAL. Connectors are admin-CURATED, so their
-// caps flow into the sandbox directly — the SAME trust posture as catalog/default
-// SKILL caps (which `skills:resolve` / `skills:list-defaults` return ungated). The
-// approved-caps wall (TASK-93) gates MODEL-AUTHORED declarations at their resolver
-// (like authored skills are gated inside @ax/agents); there is no
-// authored-connector resolver yet, so this card folds only curated connectors and
-// preserves that pattern.
+// APPROVAL. Connectors are admin-CURATED, so their caps flow into the sandbox
+// directly. An agent can only propose one; it reaches a session once an admin
+// has set it up.
 //
 // I2 — no cross-plugin import. The connector hook shapes are duplicated
 // structurally here (the orchestrator mirrors EVERY peer hook this way); the
@@ -71,7 +61,7 @@ export interface ConnectorMcpServerSpec {
 // (`server`, `scopes`, …) are carried so an oauth slot type-checks through the
 // fold, but the fold itself doesn't consume them (the OAuth callback + the
 // `credentials:resolve:mcp-oauth` resolver own them store-side). Drift surfaces as
-// a runtime shape error at the connectors:resolve bus call site.
+// a runtime shape error at the bus call site.
 export type ConnectorCredentialSlot =
   | { slot: string; kind: 'api-key'; description?: string; account?: string; headerName?: string; server?: string }
   | {
@@ -130,13 +120,13 @@ export const CONNECTOR_TOOL_NAMESPACE_RE = /^c[0-9a-f]{10}$/;
 /** TASK-797 — the slot a connector's OAuth CLIENT secret is stored under; never proxy-injected. */
 const OAUTH_CLIENT_SECRET_SLOT = 'OAUTH_CLIENT_SECRET';
 
-// Structural mirror of @ax/connectors' ResolveOutput / list-effective connector
-// (I2 — no @ax/connectors import). Only the fields the union folds.
+// Structural mirror of @ax/connectors' list-effective connector (I2 — no
+// @ax/connectors import). Only the fields the union folds.
 export interface ResolvedConnectorForOrch {
   id: string;
   /** TASK-806 — the connector's display name (admin/user-authored, UNTRUSTED),
    *  used only to tell the agent which connectors were skipped this turn.
-   *  Optional: `connectors:resolve` does not carry it (the id stands in). */
+   *  Optional: the id stands in. */
   name?: string;
   capabilities: ConnectorCapabilities;
   /** Light "how to use me" blurb — becomes the synthetic SKILL.md body so the
@@ -158,24 +148,6 @@ interface ConnectorsListEffectiveOutput {
     capabilities: ConnectorCapabilities;
     toolNamespaces?: ConnectorToolNamespace[];
   }>;
-}
-// connectors:resolve — the mechanism-agnostic spec descriptor. Structural mirror.
-interface ConnectorsResolveOutput {
-  id: string;
-  capabilities: ConnectorCapabilities;
-  usageNote?: string;
-  toolNamespaces?: ConnectorToolNamespace[];
-}
-
-/** Project a resolve result onto the orchestrator's connector shape, carrying
- *  the optional fields only when present. */
-function toResolvedConnector(c: ConnectorsResolveOutput): ResolvedConnectorForOrch {
-  return {
-    id: c.id,
-    capabilities: c.capabilities,
-    ...(c.usageNote !== undefined ? { usageNote: c.usageNote } : {}),
-    ...(c.toolNamespaces !== undefined ? { toolNamespaces: c.toolNamespaces } : {}),
-  };
 }
 
 /**
@@ -222,7 +194,7 @@ export async function resolveEffectiveConnectors(
     }));
   } catch (err) {
     onReadFailed?.();
-    // Same convention as skills_list_defaults_failed — non-fatal, additive reach.
+    // Non-fatal, additive reach.
     ctx.logger.warn('connectors_list_effective_failed', {
       error: err instanceof Error ? err.message : String(err),
     });
@@ -232,7 +204,7 @@ export async function resolveEffectiveConnectors(
 
 /**
  * TASK-754 — "copy on attach" for connectors that reach the agent WITHOUT an
- * attach (a skill-referenced connector, a legacy-owned row). Design decision
+ * attach (a legacy-owned row). Design decision
  * 2 says an agent copies the connector's per-tool defaults when it gets the
  * connector, so an editor LOOSENING one later does not loosen agents already
  * using it. An attach copies through `@ax/agents`; a connector that arrives
@@ -279,67 +251,6 @@ export async function copyConnectorDefaultsForSession(
   }
 }
 
-/**
- * Resolve the connectors a SKILL declares via its top-level `connectors[]`
- * reference list (TASK-92) into the SAME `ResolvedConnectorForOrch` shape the
- * agent effective set uses, so the caller can fold them through the EXISTING
- * `foldConnectorCaps` path (TASK-111 — the skill→connector cap-resolution
- * bridge). This is the skill-driven twin of `resolveEffectiveConnectors`: the
- * agent path resolves the agent's effective set (connectors:list-effective),
- * THIS path resolves the connectors a skill in the spawn union references.
- *
- * `connectorIds` is the union of every materialized skill's `connectors[]`;
- * `alreadyResolved` is the id set the agent effective resolution already
- * produced, so an id reachable BOTH ways is folded exactly once (dedup by id,
- * matching `resolveEffectiveConnectors`'s own dedup). Duplicate ids within the
- * skill reference list itself are also collapsed (a Set drives the loop).
- *
- * NON-FATAL, same posture as the agent path: a per-id `connectors:resolve`
- * failure logs (`skill_connector_resolve_failed`) + skips THAT connector, never
- * terminates the session (connectors are additive reach — a failure yields fewer
- * connectors, never wider reach). A stripped preset without `connectors:resolve`
- * yields [].
- *
- * ZERO-REACH for unapproved/pending connectors comes for free: `connectors:resolve`
- * reads ONLY the LIVE connectors table (TASK-94), so a pending authored draft a
- * skill references is never resolved here — an unapproved connector grants no
- * reach even when a skill names it.
- */
-export async function resolveSkillReferencedConnectors(
-  bus: HookBus,
-  ctx: AgentContext,
-  connectorIds: Iterable<string>,
-  alreadyResolved: Set<string>,
-): Promise<ResolvedConnectorForOrch[]> {
-  if (!bus.hasService('connectors:resolve')) return [];
-
-  // Collapse duplicate references AND drop any id the agent effective set already
-  // folded, so each remaining id is resolved exactly once.
-  const toResolve = new Set<string>();
-  for (const id of connectorIds) {
-    if (!alreadyResolved.has(id)) toResolve.add(id);
-  }
-  if (toResolve.size === 0) return [];
-
-  const out: ResolvedConnectorForOrch[] = [];
-  for (const connectorId of toResolve) {
-    try {
-      const resolved = await bus.call<
-        { userId: string; connectorId: string },
-        ConnectorsResolveOutput
-      >('connectors:resolve', ctx, { userId: ctx.userId, connectorId });
-      out.push(toResolvedConnector(resolved));
-    } catch (err) {
-      // Same convention as connector_resolve_failed — non-fatal, additive reach.
-      ctx.logger.warn('skill_connector_resolve_failed', {
-        connectorId,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-  return out;
-}
-
 /** JSON with every object's keys sorted, so two reads of the same row compare equal. */
 function canonicalJson(value: unknown): string {
   return JSON.stringify(value, (_key, v: unknown) => {
@@ -372,12 +283,11 @@ export function connectorSetFingerprint(connectors: readonly ResolvedConnectorFo
 }
 
 /**
- * Per-connector credential env-name scheme — the connector twin of
- * `skillCredentialEnvName`. `connector:<id>:<slot>`. Namespacing connector slots
- * keeps them from colliding with a skill's same-named slot OR a trusted base
- * credential: two subjects' `LINEAR_API_KEY` become two distinct keys → two
- * distinct proxy placeholders → they COEXIST. The bare env-var name the
- * connector reads is restored later by `projectEnvMapToBareNames`.
+ * Per-connector credential env-name scheme: `connector:<id>:<slot>`. Namespacing
+ * connector slots keeps them from colliding with each other OR a trusted base
+ * credential: two connectors' `LINEAR_API_KEY` become two distinct keys → two
+ * distinct proxy placeholders → they COEXIST. The bare env-var name a script
+ * reads is restored later by `projectEnvMapToBareNames`.
  */
 export function connectorCredentialEnvName(connectorId: string, slot: string): string {
   return `connector:${connectorId}:${slot}`;
@@ -442,8 +352,7 @@ export class ConnectorServiceCollisionError extends Error {
   }
 }
 
-/** What `foldConnectorCaps` mutates / returns — the same objects the skill union
- *  built, plus the connector-specific outputs the orchestrator threads onward. */
+/** What `foldConnectorCaps` returns: the outputs the orchestrator threads onward. */
 export interface FoldConnectorResult {
   /** Sandbox installed-skill entries carrying each connector's synthetic SKILL.md
    *  (usageNote body) + its mcpServers, so the EXISTING materialization writes the
@@ -879,17 +788,15 @@ function connectorServicesLine(declared: readonly ServiceDescriptorParsed[], run
 
 /**
  * Fold each effective connector's Capabilities into the session, mutating the
- * SAME `baseAllowSet` / `baseCreds` / `slotOwners` the skill union built (deduped
- * by construction — hosts are a Set, slots are namespaced per-connector). Returns
+ * agent's own `baseAllowSet` / `baseCreds` / `slotOwners` (deduped by
+ * construction — hosts are a Set, slots are namespaced per-connector). Returns
  * the connector installed-entries + slot env-names + registry-need flags for the
  * orchestrator to thread into the sandbox call.
  *
- * Dedup against skill caps: hosts land in the shared `baseAllowSet` (idempotent).
  * Credential slot env-NAMES are keyed `connector:<id>:<slot>` so they never
- * collide with a skill's `skill:<id>:<slot>` or a trusted bare name; the bare-env
- * projection's trusted-name-wins + first-writer-wins rules (connectors appended
- * AFTER skills) keep skill precedence on a shared bare name. The credential REF
- * is the `account:<service>` vault key (matching @ax/connectors' connect flow).
+ * collide with a trusted bare name; in the bare-env projection a trusted name
+ * wins, then the first connector folded. The credential REF is the
+ * `account:<service>` vault key (matching @ax/connectors' connect flow).
  */
 export function foldConnectorCaps(
   connectors: ResolvedConnectorForOrch[],
@@ -911,11 +818,11 @@ export function foldConnectorCaps(
   const droppedMcpServers: FoldConnectorResult['droppedMcpServers'] = [];
 
   for (const c of connectors) {
-    // Hosts → shared egress allowlist (idempotent dedup vs skill hosts).
+    // Hosts → the session's egress allowlist.
     for (const host of c.capabilities.allowedHosts) baseAllowSet.add(host);
 
     // Credential slots → namespaced host-side credential map. The env-NAME key
-    // stays per-connector (`connector:<id>:<slot>`) so two subjects' same-named
+    // stays per-connector (`connector:<id>:<slot>`) so two connectors' same-named
     // slots coexist and the env projection can restore the bare name; but the
     // REF is the `account:<service>[:<slot>]` vault key TASK-96's connect flow
     // WRITES, so the orchestrator resolves the SAME row the user's connect stored.
@@ -928,14 +835,12 @@ export function foldConnectorCaps(
     // `account:<service>:<slot>` per slot for a ≥2-slot connector. The
     // `slotDef.account ?? c.id` below is VESTIGIAL for connectors — the connectors
     // store strips `account` from a connector's slots on read, so it is always
-    // `c.id` here — but it's retained because a SKILL slot (foldAuthoredSkillCaps,
-    // which DOES carry `account`) flows through the same shape elsewhere. Re-derived
-    // locally (I2 — no @ax/connectors runtime import). `connector-union.test.ts`
-    // pins the shape, and @ax/channel-web's `connector-credential-refs-contract.test.ts`
-    // runs this derivation against @ax/connectors' plan and the rail's copy over
-    // one fixture table (TASK-807); a drift here would silently address an
-    // empty/colliding row, or leave the rail saying "signed in" for a connector
-    // the turn skips.
+    // `c.id` here. Re-derived locally (I2 — no @ax/connectors runtime import).
+    // `connector-union.test.ts` pins the shape, and @ax/channel-web's
+    // `connector-credential-refs-contract.test.ts` runs this derivation against
+    // @ax/connectors' plan and the rail's copy over one fixture table (TASK-807);
+    // a drift here would silently address an empty/colliding row, or leave the
+    // rail saying "signed in" for a connector the turn skips.
     // The ref derivation (and the TASK-797 client-secret exclusion) lives in
     // `connectorCredentialSlots`, shared with the TASK-806 presence check.
     for (const { slotDef, ref } of connectorCredentialSlots(c)) {
@@ -970,7 +875,7 @@ export function foldConnectorCaps(
     }
 
     // Packages → registry auto-allow detection (the orchestrator adds the
-    // registry hosts to baseAllowSet alongside the skill detection).
+    // registry hosts to baseAllowSet).
     const pkgs = c.capabilities.packages;
     if (pkgs?.npm?.length) needsNpmRegistry = true;
     if (pkgs?.pypi?.length) needsPypiRegistry = true;

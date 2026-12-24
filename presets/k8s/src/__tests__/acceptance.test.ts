@@ -224,8 +224,8 @@ const PLUGINS_TO_DROP = new Set<string>([
   // http:register-route + auth:require-user (both dropped above). The
   // static hook wiring is pinned in preset.test.ts; drop here so these
   // sub-tests don't need a postgres testcontainer. The chat-orchestrator
-  // soft-couples via bus.hasService('skills:resolve') and degrades to
-  // no-skill-unioning when @ax/skills is absent — exactly what we want.
+  // soft-couples to `skills:for-turn` and keeps its warm sessions as they are
+  // when @ax/skills is absent — exactly what we want.
   '@ax/skills',
   // Skill broker (TASK-34): hard-declares calls:['skills:search-catalog',
   // 'skills:get'] satisfied only by @ax/skills, which we just dropped. Drop

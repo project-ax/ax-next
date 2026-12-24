@@ -2221,9 +2221,8 @@ interface InventoryStatusBatchOutput {
  * read under the caller, in the order the session folds it — so the rail can
  * say so before a session even starts. It is a mirror, not a second decision:
  * the orchestrator's fold stays the enforcement, and keeping this in step is
- * pinned on both sides (connector-union.ts names this function). Skill-referenced
- * connectors fold AFTER this list, so they can never take a namespace from a
- * connector on it.
+ * pinned on both sides (connector-union.ts names this function). This list is
+ * every connector a session can have.
  */
 function connectorsNotLoaded(out: ConnectorsListEffectiveOutput): Set<string> {
   const notLoaded = new Set<string>();

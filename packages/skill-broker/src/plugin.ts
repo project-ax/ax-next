@@ -12,10 +12,8 @@ const PLUGIN_NAME = '@ax/skill-broker';
 const PLUGIN_VERSION = '0.0.0';
 
 /**
- * @ax/skill-broker construction config. Currently empty — agent-authored
- * skills are now discovered via the read-only host projection
- * (`agents:resolve-authored-skills`, unioned by the orchestrator), so there
- * is no open-mode install tool to gate.
+ * @ax/skill-broker construction config. Currently empty — an agent proposes its
+ * own skills with another tool, so there is no open-mode install tool to gate.
  */
 export type SkillBrokerConfig = Record<string, never>;
 

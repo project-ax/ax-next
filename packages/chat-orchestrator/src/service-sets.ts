@@ -107,10 +107,7 @@ export const SERVICE_SET_UNAVAILABLE_NOTE =
  * read, so the next sandbox tries to start it again. It's a try, not a promise:
  * a second failed read turns the set off, and a busy host or the agent's cap
  * can too. It says only that the set isn't on in this sandbox, nothing about
- * which services it runs: the connectors a skill references are resolved
- * apart from the failed list read, so one of them (a copy of the set's
- * connector switched to always-on, say) may still fold, with its services
- * (TASK-1267).
+ * which services it runs (TASK-1267).
  */
 export const SERVICE_SET_READ_FAILED_NOTE =
   "You're in a new sandbox, but the agent's connectors couldn't be read just now, so it may be " +

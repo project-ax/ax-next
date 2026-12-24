@@ -42,10 +42,9 @@ export interface ParsedManifest {
    * absent. This is a DECLARED REFERENCE only — the connector definitions
    * (allowedHosts / credentials / mcpServers / packages) live in the
    * @ax/connectors store, NOT here. A skill no longer carries a capability
-   * block at all (TASK-100 closed the half-wired window); ALL of a skill's
-   * reach flows from the connectors it references, resolved through
-   * `connectors:resolve` (the human-approved/curated table — a pending connector
-   * grants ZERO reach). Backing-mechanism vocab never appears in this list — it
+   * block at all (TASK-100 closed the half-wired window), and naming a connector
+   * doesn't bring it: an agent's connectors are its own (TASK-1391).
+   * Backing-mechanism vocab never appears in this list — it
    * is a flat list of opaque connector-id slugs.
    */
   connectors: string[];
@@ -131,7 +130,7 @@ const CONNECTORS_MAX = 64;
 
 // Capability keys that USED to live under the (now-removed) `capabilities:`
 // mapping. After TASK-100 a skill manifest carries NO capability block: reach
-// lives only on the connectors a skill references. These keys are REJECTED
+// lives only on connectors, attached to an agent. These keys are REJECTED
 // (hard fail) wherever they appear — both at the top level and nested under a
 // stray `capabilities:` mapping — so an author who still writes them gets a
 // structural error instead of silently-stranded reach (invariant #4, one source
@@ -192,7 +191,7 @@ export function parseSkillManifest(yaml: string): ParseResult {
   const doc = parsed as Record<string, unknown>;
 
   // Step 2.5 (TASK-100, SECURITY): a skill manifest carries NO capability block.
-  // Reach lives only on the connectors a skill references (resolved through the
+  // Reach lives only on connectors, attached to an agent (the
   // human-approved/curated connectors table). REJECT any leftover `capabilities:`
   // mapping AND any of the capability keys at the top level — fail loud, never
   // silently drop. The human scope decision was REJECT (not ignore-with-warning):
@@ -281,10 +280,9 @@ export function parseSkillManifest(yaml: string): ParseResult {
   // Step 7: top-level `connectors` reference list (connectors-first-class
   // design). Additive + storage-agnostic: a soft-dependency list of opaque
   // connector-id slugs, parsed from the manifest YAML (the source of truth).
-  // Defaults to [] when absent so a pre-connector skill loads unchanged. This is
-  // the ONLY way a skill declares reach now — the connectors it names are
-  // resolved into sandbox caps by the orchestrator (the skill→connector bridge,
-  // TASK-111) and the human-approved/curated table is the source of truth.
+  // Defaults to [] when absent so a pre-connector skill loads unchanged. Names
+  // only: an agent whose skill names a connector it lacks doesn't get it
+  // (TASK-1391).
   const connectorsResult = parseConnectors(doc['connectors']);
   if (!connectorsResult.ok) return err(connectorsResult.code, connectorsResult.message);
   const connectors = connectorsResult.value;

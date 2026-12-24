@@ -700,14 +700,13 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
       );
 
       // Authored-skill discovery projection (TASK-74 re-backing). The source is
-      // the @ax/skills DB store (skills:list-authored). The shape returned feeds
-      // the orchestrator union.
+      // the @ax/skills DB store (skills:list-authored).
       //
-      // TASK-100 — a skill manifest carries NO capability block; its only
-      // declared reach is the `connectors` it references (resolved into sandbox
-      // caps by the orchestrator's skill→connector bridge; a connector exists only
+      // TASK-100 — a skill manifest carries NO capability block. It can name
+      // `connectors`, but a name brings nothing with it: an agent's connectors
+      // are its own (TASK-1391), and a connector exists only
       // once an admin creates it — an agent's request is a held tool call that
-      // an admin approves by creating the connector). So there is no per-skill
+      // an admin approves by creating the connector. So there is no per-skill
       // capability proposal to intersect with an approved set, no
       // proposalDelta, and no per-skill capability approval card — we project
       // the skill's connector references verbatim.

@@ -23,9 +23,8 @@ export interface SkillSummary {
    * skill that declares none. A DECLARED REFERENCE only — the connector
    * definitions (allowedHosts / credentials / mcpServers / packages) live in
    * @ax/connectors. A skill no longer carries a capability block at all
-   * (TASK-100 closed the half-wired window): ALL of a skill's reach flows from
-   * the connectors it references, resolved through `connectors:resolve` (the
-   * human-approved/curated table — a pending connector grants ZERO reach).
+   * (TASK-100 closed the half-wired window), and naming a connector doesn't
+   * bring it: an agent's connectors are its own (TASK-1391).
    * Derived from the manifest YAML (one source of truth) on read — never a
    * stored column.
    */
@@ -56,9 +55,8 @@ export interface ResolvedSkill {
   id: string;
   /**
    * Soft-dependency connector-id reference list (see {@link SkillSummary}).
-   * Always present; defaults to `[]`. Derived from the manifest on read. A skill
-   * carries no capability block (TASK-100); its reach flows from these
-   * connectors, resolved by the orchestrator (the skill→connector bridge).
+   * Always present; defaults to `[]`. Derived from the manifest on read. Names
+   * only: a skill carries no capability block (TASK-100) and brings no connector.
    */
   connectors: string[];
   bodyMd: string;

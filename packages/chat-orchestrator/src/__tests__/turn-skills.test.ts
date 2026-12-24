@@ -1,0 +1,423 @@
+/**
+ * What a skill does to a chat, seen from the orchestrator: it can bring a fresh
+ * sandbox (the list the agent holds has changed), and it never brings a
+ * connector.
+ */
+import { describe, it, expect, vi } from 'vitest';
+import {
+  makeAgentContext, createLogger,
+  type AgentContextSource, type AgentOutcome, type ServiceHandler,
+} from '@ax/core';
+import { createTestHarness } from '@ax/test-harness';
+import { createChatOrchestratorPlugin } from '../index.js';
+
+const AGENT = {
+  id: 'agent-1', ownerId: 'user-1', ownerType: 'user' as const,
+  visibility: 'personal' as const, displayName: 'Test',
+  allowedTools: ['file.read'], mcpConfigIds: [], model: 'anthropic/claude-sonnet-4-7',
+  runner: 'claude-sdk',
+};
+
+/** What `skills:for-turn` answers for one skill, as far as these tests need it. */
+interface ListedSkill {
+  id: string;
+  title: string;
+  description: string;
+  from: 'person' | 'company';
+  connectors: string[];
+  revision: string;
+}
+const skill = (id: string, revision: string, connectors: string[] = []): ListedSkill =>
+  ({ id, title: id, description: `use ${id}`, from: 'person', connectors, revision });
+
+/** A connector that adds one of everything a connector can add. */
+const LINEAR = {
+  summary: { id: 'linear', name: 'Linear' },
+  capabilities: {
+    allowedHosts: ['mcp.linear.app'],
+    credentials: [{ slot: 'LINEAR_API_KEY', kind: 'api-key' }],
+    mcpServers: [{
+      name: 'linear', transport: 'http', url: 'https://mcp.linear.app/mcp', allowedHosts: ['mcp.linear.app'],
+      credentials: [{ slot: 'LINEAR_API_KEY', kind: 'api-key' }],
+    }],
+    packages: { npm: ['@linear/cli'], pypi: ['linear-sdk'] },
+    services: [{
+      name: 'postgres', image: `postgres@sha256:${'a'.repeat(64)}`, ports: [5432],
+      env: { POSTGRES_PASSWORD: 'devsecret' }, writablePaths: [],
+    }],
+  },
+  toolNamespaces: [{ server: 'linear', toolNamespace: 'c0123456789' }],
+};
+
+interface Opened {
+  sessionId: string;
+  allowlist: string[];
+  credentials: string[];
+  installed: Array<{ id: string; mcpServers: unknown[] }>;
+  services: unknown;
+}
+
+interface SetupOptions {
+  /** False: a preset without @ax/skills. */
+  skillsLoaded?: boolean;
+  attachments?: string[];
+  /** Every place a skill used to reach a session from names this connector. */
+  oldSourcesName?: string;
+}
+
+async function setup(opts: SetupOptions = {}) {
+  const list = {
+    skills: [skill('a', 'a1'), skill('b', 'b1')],
+    /** How many more reads work. The ones after that fail. */
+    worksFor: Infinity,
+    /** The next read waits for this, then answers with the list as it is by then. */
+    holdNext: null as Promise<void> | null,
+  };
+  const asked: Array<{ userId: string; outsider: boolean }> = [];
+  const agentRow = {
+    ...AGENT,
+    connectorAttachments: [...(opts.attachments ?? [])],
+    ...(opts.oldSourcesName !== undefined ? { skillAttachments: [{ skillId: 'old', credentialBindings: {} }] } : {}),
+  };
+  const row = { activeSessionId: null as string | null };
+  const live = new Set<string>();
+  const exits: Array<() => void> = [];
+  const opened: Opened[] = [];
+  const queued: Array<{ sessionId: string; reqId: string }> = [];
+  const terminated: string[] = [];
+  const resolvedConnectors: string[] = [];
+  const turnErrors: unknown[] = [];
+  const logs: Array<Record<string, unknown>> = [];
+
+  const services: Record<string, ServiceHandler> = {
+    'agents:resolve': async () => ({ agent: structuredClone(agentRow) }),
+    'connectors:list-effective': async (_c, input) => ({
+      connectors: (input as { attachmentIds: string[] }).attachmentIds
+        .filter((id) => id === 'linear').map(() => structuredClone(LINEAR)),
+    }),
+    'connectors:resolve': async (_c, input) => {
+      const { connectorId } = input as { connectorId: string };
+      resolvedConnectors.push(connectorId);
+      return { id: connectorId, capabilities: structuredClone(LINEAR.capabilities), toolNamespaces: LINEAR.toolNamespaces };
+    },
+    'session:queue-work': async (_c, input) => {
+      const { sessionId, entry } = input as { sessionId: string; entry: { type: string; reqId: string } };
+      if (entry.type === 'user-message') queued.push({ sessionId, reqId: entry.reqId });
+      return { cursor: 0 };
+    },
+    'session:terminate': async (_c, input) => {
+      const { sessionId } = input as { sessionId: string };
+      terminated.push(sessionId);
+      live.delete(sessionId);
+      return {};
+    },
+    'session:is-alive': async (_c, input) => ({ alive: live.has((input as { sessionId: string }).sessionId) }),
+    'conversations:get': async (_c, input) => ({
+      conversation: { ...(input as object), agentId: AGENT.id, activeSessionId: row.activeSessionId, activeReqId: null },
+    }),
+    'conversations:bind-session': async (_c, input) => {
+      row.activeSessionId = (input as { sessionId: string }).sessionId;
+      live.add(row.activeSessionId);
+      return undefined;
+    },
+    'proxy:open-session': async (_c, input) => {
+      const i = input as { sessionId: string; allowlist: string[]; credentials: Record<string, unknown> };
+      opened.push({
+        sessionId: i.sessionId, allowlist: i.allowlist, credentials: Object.keys(i.credentials),
+        installed: [], services: undefined,
+      });
+      return { proxyEndpoint: 'tcp://127.0.0.1:1', caCertPem: 'CA', envMap: {}, proxyAuthToken: 'a'.repeat(32) };
+    },
+    'proxy:close-session': async () => ({}),
+    'sandbox:open-session': async (_c, input) => {
+      const i = input as { installedSkills?: Opened['installed']; services?: unknown };
+      const last = opened.at(-1)!;
+      last.installed = i.installedSkills ?? [];
+      last.services = i.services;
+      const exited = new Promise<{ code: number; signal: null }>((resolve) => {
+        exits.push(() => resolve({ code: 0, signal: null }));
+      });
+      return { runnerEndpoint: 'unix:///tmp/x.sock', handle: { kill: async () => undefined, exited } };
+    },
+  };
+  if (opts.skillsLoaded !== false) {
+    services['skills:for-turn'] = async (_c, input) => {
+      asked.push(input as { userId: string; outsider: boolean });
+      const hold = list.holdNext;
+      list.holdNext = null;
+      if (hold !== null) await hold;
+      if (list.worksFor <= 0) throw new Error('could not read the skill "payroll secrets"');
+      list.worksFor -= 1;
+      return { skills: structuredClone(list.skills) };
+    };
+  }
+  if (opts.oldSourcesName !== undefined) {
+    const old = (id: string) => ({
+      id, connectors: [opts.oldSourcesName!], bodyMd: 'body', manifestYaml: `name: ${id}\ndescription: ${id}\n`,
+    });
+    services['skills:resolve'] = async () => ({ skills: [old('attached')] });
+    services['skills:list-user-attachments'] = async () => ({ attachments: [{ skillId: 'mine', credentialBindings: {} }] });
+    services['skills:list-defaults'] = async () => ({ skills: [old('default')] });
+    services['agents:resolve-authored-skills'] = async () => ({ skills: [{ ...old('drafted'), status: 'active' }] });
+  }
+
+  const h = await createTestHarness({
+    services,
+    plugins: [createChatOrchestratorPlugin({
+      runnerBinaries: { 'claude-sdk': '/irrelevant' }, chatTimeoutMs: 5_000, keepAlive: true, idleWindowMs: 60_000,
+    })],
+  });
+  h.bus.subscribe('chat:turn-error', 'test/turn-errors', async (_c, payload) => {
+    turnErrors.push(payload);
+    return undefined;
+  });
+
+  const ctxFor = (o: { sessionId: string; reqId: string; source?: AgentContextSource; userId?: string }) =>
+    makeAgentContext({
+      agentId: AGENT.id, userId: AGENT.ownerId, conversationId: 'conv-1', ...o,
+      logger: createLogger({
+        reqId: o.reqId,
+        writer: (line) => { logs.push(JSON.parse(line) as Record<string, unknown>); },
+      }),
+    });
+  const endTurn = (sessionId: string, reqId: string) =>
+    h.bus.fire('chat:turn-end', ctxFor({ sessionId, reqId: 'ipc' }), { reason: 'user-message-wait', reqId });
+
+  let n = 0;
+  return {
+    list, asked, agentRow, opened, queued, terminated, resolvedConnectors, turnErrors, logs, endTurn, h,
+    /** Send the next message. It would open a sandbox called `s-<n>`, and its request is `req-<n>`. */
+    send(o: { source?: AgentContextSource; userId?: string } = {}) {
+      n += 1;
+      const reqId = `req-${n}`;
+      const outcome = h.bus.call<unknown, AgentOutcome>(
+        'agent:invoke', ctxFor({ sessionId: `s-${n}`, reqId, ...o }), { message: { role: 'user', content: 'hi' } },
+      );
+      return { reqId, outcome };
+    },
+    /** The sandbox a message went to, once it is there. */
+    async sandboxOf(reqId: string): Promise<string> {
+      return vi.waitFor(() => {
+        const q = queued.find((e) => e.reqId === reqId);
+        if (q === undefined) throw new Error(`${reqId} is not queued yet`);
+        return q.sessionId;
+      });
+    },
+    /** Send a message, let the runner answer it, and say which sandbox did. */
+    async turn(o: { source?: AgentContextSource; userId?: string } = {}): Promise<string> {
+      const { reqId, outcome } = this.send(o);
+      const sessionId = await this.sandboxOf(reqId);
+      await endTurn(sessionId, reqId);
+      expect(await outcome).toEqual({ kind: 'complete', messages: [] });
+      return sessionId;
+    },
+    respawnReasons: () => logs.filter((l) => l.msg === 'stale_session_respawn').map((l) => l.reason),
+    close: () => { for (const exit of exits) exit(); },
+  };
+}
+
+describe("a changed skill list reaches the agent at its next message", () => {
+  it('the same list, in another order, keeps the sandbox', async () => {
+    const t = await setup();
+    expect(await t.turn()).toBe('s-1');
+    t.list.skills = [skill('b', 'b1'), skill('a', 'a1')];
+    expect(await t.turn()).toBe('s-1');
+    expect(t.opened).toHaveLength(1);
+    expect(t.terminated).toEqual([]);
+    t.close();
+  });
+
+  it.each([
+    ['a skill was edited', [skill('a', 'a2'), skill('b', 'b1')]],
+    ['a skill was added', [skill('a', 'a1'), skill('b', 'b1'), skill('c', 'c1')]],
+    ['a skill was removed', [skill('a', 'a1')]],
+    ['the last skill was removed', []],
+  ])('%s: the next message gets a fresh sandbox, and the one after stays in it', async (_why, next) => {
+    const t = await setup();
+    expect(await t.turn()).toBe('s-1');
+    t.list.skills = next;
+    expect(await t.turn()).toBe('s-2');
+    expect(t.terminated).toEqual(['s-1']);
+    expect(t.respawnReasons()).toEqual(['skill-list-changed']);
+    expect(await t.turn()).toBe('s-2');
+    expect(t.opened).toHaveLength(2);
+    t.close();
+  });
+
+  it('a change made while a reply is running does not cut it: that reply finishes, and the next message gets the fresh sandbox', async () => {
+    const t = await setup();
+    await t.turn();
+    const running = t.send();
+    expect(await t.sandboxOf(running.reqId)).toBe('s-1');
+    t.list.skills = [skill('a', 'a2')];
+    const joins = t.send();
+    expect(await t.sandboxOf(joins.reqId)).toBe('s-1'); // queued behind it, as today
+    expect(t.terminated).toEqual([]);
+    await t.endTurn('s-1', running.reqId);
+    await t.endTurn('s-1', joins.reqId);
+    expect(await running.outcome).toEqual({ kind: 'complete', messages: [] });
+    expect(await joins.outcome).toEqual({ kind: 'complete', messages: [] });
+    expect(t.turnErrors).toEqual([]);
+    expect(await t.turn()).toBe('s-4');
+    expect(t.terminated).toEqual(['s-1']);
+    t.close();
+  });
+
+  // An approved decision wakes the agent without a message, so no request of
+  // ours waits for that reply. It is still a reply somebody is reading.
+  it('a change made while the agent carries on after an approval does not cut that reply either', async () => {
+    const t = await setup();
+    await t.turn();
+    await t.h.bus.fire(
+      'chat:resume',
+      makeAgentContext({
+        sessionId: 'decision-1', agentId: AGENT.id, userId: AGENT.ownerId, conversationId: 'conv-1',
+        reqId: 'cont-1', source: 'routine',
+      }),
+      { decisionId: 'dec-1', outcome: 'approved', streamed: true },
+    );
+    t.list.skills = [skill('a', 'a2')];
+    const joins = t.send();
+    expect(await t.sandboxOf(joins.reqId)).toBe('s-1');
+    expect(t.terminated).toEqual([]);
+    await t.endTurn('s-1', 'cont-1');
+    await t.endTurn('s-1', joins.reqId);
+    await joins.outcome;
+    expect(await t.turn()).toBe('s-3');
+    t.close();
+  });
+
+  it('a reply that starts while the list is being read is not cut either', async () => {
+    const t = await setup();
+    await t.turn();
+    let release!: () => void;
+    t.list.holdNext = new Promise((resolve) => { release = resolve; });
+    const slow = t.send(); // its read is on the way ...
+    await vi.waitFor(() => expect(t.list.holdNext).toBeNull());
+    const running = t.send(); // ... while this one reads the unchanged list and starts
+    expect(await t.sandboxOf(running.reqId)).toBe('s-1');
+    t.list.skills = [skill('a', 'a2')];
+    release();
+    expect(await t.sandboxOf(slow.reqId)).toBe('s-1');
+    expect(t.terminated).toEqual([]);
+    await t.endTurn('s-1', running.reqId);
+    await t.endTurn('s-1', slow.reqId);
+    await Promise.all([running.outcome, slow.outcome]);
+    expect(await t.turn()).toBe('s-4');
+    t.close();
+  });
+
+  it('a list that cannot be read keeps the sandbox, and a change is caught by the next read that works', async () => {
+    const t = await setup();
+    await t.turn();
+    t.list.skills = [skill('a', 'a2')];
+    t.list.worksFor = 0;
+    expect(await t.turn()).toBe('s-1');
+    expect(await t.turn()).toBe('s-1');
+    expect(t.terminated).toEqual([]);
+    t.list.worksFor = Infinity;
+    expect(await t.turn()).toBe('s-4');
+    t.close();
+  });
+
+  it('a list that cannot be read when the sandbox opens: the chat still starts, and one fresh sandbox follows once it can be read', async () => {
+    const t = await setup();
+    t.list.worksFor = 0;
+    expect(await t.turn()).toBe('s-1');
+    expect(await t.turn()).toBe('s-1');
+    t.list.worksFor = Infinity;
+    expect(await t.turn()).toBe('s-3');
+    expect(await t.turn()).toBe('s-3');
+    expect(await t.turn()).toBe('s-3');
+    expect(t.opened).toHaveLength(2);
+    t.close();
+  });
+
+  it('a list that can be read once, when the change is noticed, is enough: one fresh sandbox, not one more after it', async () => {
+    const t = await setup();
+    await t.turn();
+    t.list.skills = [skill('a', 'a2')];
+    t.list.worksFor = 1;
+    expect(await t.turn()).toBe('s-2');
+    t.list.worksFor = Infinity;
+    expect(await t.turn()).toBe('s-2');
+    expect(t.opened).toHaveLength(2);
+    t.close();
+  });
+
+  it('a failed read says so in the log, without what the error said', async () => {
+    const t = await setup();
+    t.list.worksFor = 0;
+    await t.turn();
+    const line = t.logs.find((l) => l.msg === 'turn_skills_read_failed');
+    expect(line).toMatchObject({ name: expect.any(String) });
+    expect(JSON.stringify(t.logs)).not.toContain('payroll');
+    t.close();
+  });
+
+  it('without @ax/skills the sandbox is kept from one message to the next', async () => {
+    const t = await setup({ skillsLoaded: false });
+    expect(await t.turn()).toBe('s-1');
+    expect(await t.turn()).toBe('s-1');
+    expect(t.opened).toHaveLength(1);
+    t.close();
+  });
+
+  it.each([
+    [undefined, false],
+    ['external' as const, true],
+    ['unrecognized' as const, true],
+  ])("a turn whose source is %s asks for the list with outsider: %s", async (source, outsider) => {
+    const t = await setup();
+    const from = { userId: 'user-9', ...(source !== undefined ? { source } : {}) };
+    await t.turn(from);
+    await t.turn(from);
+    expect(t.asked.length).toBeGreaterThanOrEqual(2); // at the spawn, and at the second message
+    for (const input of t.asked) expect(input).toEqual({ userId: 'user-9', outsider });
+    t.close();
+  });
+});
+
+// TASK-1391 — a skill used to pull in every connector it names, so detaching
+// one from the agent took nothing away while a skill still named it.
+describe('a skill never brings a connector', () => {
+  const nothingOfLinear = (o: Opened) => {
+    expect(o.allowlist.filter((host) => /linear|npmjs|pypi|pythonhosted/.test(host))).toEqual([]);
+    expect(o.credentials.filter((name) => /linear/i.test(name))).toEqual([]);
+    expect(o.installed.flatMap((e) => e.mcpServers)).toEqual([]);
+    expect(o.installed.filter((e) => e.id.startsWith('cx-'))).toEqual([]);
+    expect(o.services).toBeUndefined();
+  };
+
+  it('a skill naming a connector the agent does not have adds no host, credential, MCP server, package or service', async () => {
+    const t = await setup({ oldSourcesName: 'linear' });
+    t.list.skills = [skill('triage', 't1', ['linear'])];
+    await t.turn();
+    nothingOfLinear(t.opened[0]!);
+    expect(t.resolvedConnectors).toEqual([]);
+    t.close();
+  });
+
+  it('detaching a connector a skill names takes it away at the next message, and it stays away', async () => {
+    const t = await setup({ oldSourcesName: 'linear', attachments: ['linear'] });
+    t.list.skills = [skill('triage', 't1', ['linear'])];
+    await t.turn();
+    // Attached, it brings everything: the checks above look for the right things.
+    expect(t.opened[0]).toMatchObject({
+      allowlist: expect.arrayContaining(['mcp.linear.app', 'registry.npmjs.org', 'pypi.org']),
+      credentials: expect.arrayContaining(['connector:linear:LINEAR_API_KEY']),
+      installed: expect.arrayContaining([
+        expect.objectContaining({ id: expect.stringMatching(/^cx-linear-/), mcpServers: [expect.anything()] }),
+      ]),
+      services: [expect.objectContaining({ name: 'postgres' })],
+    });
+
+    t.agentRow.connectorAttachments = [];
+    expect(await t.turn()).toBe('s-2');
+    expect(t.respawnReasons()).toEqual(['connectors-changed']);
+    nothingOfLinear(t.opened[1]!);
+    expect(await t.turn()).toBe('s-2');
+    expect(t.resolvedConnectors).toEqual([]);
+    t.close();
+  });
+});

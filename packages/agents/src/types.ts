@@ -906,8 +906,8 @@ export interface AgentsDeletedEvent {
  * TASK-100 — a skill manifest can no longer declare capabilities: the parser
  * REJECTS any capabilities block, so a cap-bearing draft never parses and is
  * skipped. `hasForbiddenCapabilities` is therefore always `false` (kept for the
- * promote UI's gate, which can no longer trip). A skill's reach is the
- * `connectors` it references, carried here so a promoted skill preserves them.
+ * promote UI's gate, which can no longer trip). The `connectors` it references
+ * are carried here so a promoted skill preserves them.
  */
 export interface AuthoredSkillSummary {
   id: string;
@@ -935,12 +935,12 @@ export interface AgentsListAuthoredSkillsOutput {
 // capability proposal. No @ax/skills import (invariant #2) — the shape is
 // defined structurally here.
 
-/** Resolved-skill projection shape (structurally mirrors the orchestrator's
- * ResolvedSkillForOrch — NOT an @ax/skills import, per invariant #2).
+/** Resolved-skill projection shape (structural — NOT an @ax/skills import, per
+ * invariant #2).
  *
- * TASK-100 — a skill carries no capability block; its only declared reach is the
- * `connectors` it references (resolved into sandbox caps by the orchestrator's
- * skill→connector bridge). A model-authored skill is therefore always zero-
+ * TASK-100 — a skill carries no capability block. It can name `connectors`, but
+ * a name brings nothing with it: an agent's connectors are its own (TASK-1391).
+ * A model-authored skill is therefore always zero-
  * reach instruction scaffolding — there is no per-skill capability proposal or
  * delta, and so no per-skill capability approval card (a connector's reach is
  * gated instead by the held `connector_propose` call plus an admin creating the
@@ -950,17 +950,14 @@ export interface AgentsListAuthoredSkillsOutput {
 export interface AuthoredResolvedSkill {
   id: string;
   description: string;
-  /** The connector ids this authored skill references (TASK-92). A NAME only —
-   * a pending/unapproved connector grants ZERO reach (connectors:resolve reads
-   * the live human-approved/curated table). */
+  /** The connector ids this authored skill references (TASK-92). Names only:
+   * they bring no connector with them. */
   connectors: string[];
   bodyMd: string;
   manifestYaml: string;
   files: Array<{ path: string; contents: string }>;
   /** The gate verdict (TASK-76, §D3). `quarantined` is already omitted upstream;
-   * the orchestrator consumes this to MATERIALIZE only `active` skills' bytes
-   * into the spawn (a `pending` skill projects nothing until a human action
-   * flips it to `active`). */
+   * a `pending` skill waits for a human action to flip it to `active`. */
   status: 'active' | 'pending';
 }
 

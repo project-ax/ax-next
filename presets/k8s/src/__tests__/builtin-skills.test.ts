@@ -11,19 +11,16 @@ import { loadBuiltinSkills } from '../builtin-skills/index.js';
 describe.each([['ax-skill-creator'], ['ax-connector-creator']])(
   'builtin skill %s',
   (id) => {
-    it('loads cap-free, with no files, and surfaces its connectors[]', () => {
+    it('loads as text only: no capabilities, no connectors, no files', () => {
       const skills = loadBuiltinSkills();
       const s = skills.find((x) => x.id === id);
       expect(s).toBeDefined();
       // TASK-100 — the loader no longer carries a capabilities field at all.
       expect('capabilities' in s!).toBe(false);
-      expect(s!.files).toEqual([]);
+      expect(s!.files ?? []).toEqual([]);
       expect(s!.bodyMd.length).toBeGreaterThan(0);
-      // The loader surfaces the manifest's connectors[] (the shipped builtins
-      // reference none, so []). The field must be present (not dropped) so a
-      // builtin that ever references a connector folds its reach via the
-      // skill→connector bridge.
-      expect(s!.connectors).toEqual([]);
+      // A skill brings no connector, so the loader hands on none.
+      expect('connectors' in s!).toBe(false);
     });
   },
 );

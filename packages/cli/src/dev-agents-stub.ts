@@ -138,13 +138,12 @@ export function createDevAgentsStubPlugin(
         },
       );
 
-      // Register agents:resolve-authored-skills so the orchestrator's
-      // bus.hasService('agents:resolve-authored-skills') guard is satisfied.
+      // Register agents:resolve-authored-skills, which the orchestrator asks
+      // before it approves an agent's own draft.
       // TASK-74: authored skills live in the @ax/skills DB store. The single-tenant
       // CLI dev loop has NO @ax/skills store, so there are no authored skills to
       // discover — return [] (skill authoring requires the production k8s path's
-      // skill_propose host hook + skills store). The service still EXISTS so the
-      // orchestrator guard passes; it just yields no authored skills.
+      // skill_propose host hook + skills store).
       bus.registerService(
         'agents:resolve-authored-skills',
         PLUGIN_NAME,

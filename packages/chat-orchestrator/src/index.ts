@@ -1,7 +1,7 @@
 export { createChatOrchestratorPlugin } from './plugin.js';
 export type {
   ChatOrchestratorConfig,
-  ResolvedSkillForOrch,
+  BuiltinSkill,
   AgentInvokeInput,
   ApplyCapabilityGrantInput,
   ApplyCapabilityGrantOutput,

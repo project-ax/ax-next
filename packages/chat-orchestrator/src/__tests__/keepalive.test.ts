@@ -1088,49 +1088,6 @@ describe('TASK-833: connector delete / edit mid-chat reaches the warm session', 
       for (const hk of t.handles) hk.forceExit();
     });
 
-    // "Listed at spawn" counts only what `connectors:list-effective` returned.
-    // A session whose connectors all came from a skill's `connectors[]` (read
-    // through `connectors:resolve`, which still works during a list hiccup)
-    // listed nothing, so a failed list read still re-checks every connector it
-    // holds: no turn runs on an unverified one.
-    it('T9 (pin): a session holding only a skill-referenced connector still checks it when the list read fails, so an edit is caught at once', async () => {
-      const t = await setup();
-      t.state.effective = [];
-      let notionUrl = 'https://mcp.notion.com/mcp';
-      t.h.bus.registerService('skills:list-defaults', 'test', async () => ({
-        skills: [{
-          id: 'notes', bodyMd: '# notes\n', manifestYaml: 'name: notes\ndescription: notes\n',
-          connectors: ['notion'],
-        }],
-      }));
-      t.h.bus.registerService('connectors:resolve', 'test', async () => ({
-        id: 'notion',
-        keyMode: 'personal',
-        capabilities: {
-          allowedHosts: ['mcp.notion.com'],
-          credentials: [{ slot: 'NOTION_API_KEY', kind: 'api-key' }],
-          mcpServers: [{
-            name: 'notion', transport: 'http', url: notionUrl, allowedHosts: ['mcp.notion.com'],
-            credentials: [{ slot: 'NOTION_API_KEY', kind: 'api-key' }],
-          }],
-          packages: { npm: [], pypi: [] },
-          services: [],
-        },
-        credentialPlan: [],
-      }));
-      await t.turn('s-1', 'req-1');
-      expect(t.proxyOpens[0]!.credentialKeys.some((k) => k.includes('notion'))).toBe(true); // s-1 holds it
-      t.state.readFails = true;
-      notionUrl = 'https://mcp.notion.com/v2/mcp'; // edited while the list read fails
-      await t.turn('s-2', 'req-2');
-      expect(t.logs.some((l) => l.msg === 'connectors_list_effective_failed')).toBe(true); // the read really threw
-      expect(t.opens).toBe(2);
-      expect(t.terminated).toEqual(['s-1']);
-      expect(respawn(t)).toMatchObject({ sessionId: 's-1', reason: 'connectors-changed' });
-      expect(readFailedLines(t)).toEqual([]);
-      for (const hk of t.handles) hk.forceExit();
-    });
-
     // The kept turn is unverified only for the connector list: the TASK-860
     // credential re-resolve still runs on it, and a failure there retires it.
     it('T10: a kept turn still re-resolves its credentials at routing (TASK-860)', async () => {

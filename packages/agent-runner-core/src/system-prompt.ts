@@ -283,6 +283,16 @@ export function capabilityHandoffNote(): string {
 }
 
 /**
+ * Who wins when a skill and the people's Instructions disagree. A skill can be
+ * written by anyone in the company, and Instructions are what this agent's own
+ * people told it, so they come first. Always present, also on an outsider's
+ * turn, which has the company's skills too.
+ */
+export function skillPrecedenceNote(): string {
+  return 'If a skill and your Instructions disagree, follow your Instructions.';
+}
+
+/**
  * Skill-authoring note (TASK-74, design §D6; filestore-user-files Phase 3 /
  * TASK-165) — tells the agent WHERE to author drafts and the spawn-time-discovery
  * constraint. A skill the agent proposes via `skill_propose` is discovered only
@@ -342,7 +352,8 @@ export function memoryExportNote(root: string): string {
 /**
  * Assemble the runner-authored operational notes block, in order:
  *   files → keeping-files → output → scratch → (python-venv?) → (memory?) →
- *   capability-handoff → skill-authoring → clarifying-questions.
+ *   capability-handoff → skill-precedence → skill-authoring →
+ *   clarifying-questions.
  *
  * With `filesReadOnly` (AX_USERFILES_READONLY) the files, keeping-files and
  * output notes become one `readOnlyFilesNote` and skill-authoring is dropped.
@@ -352,10 +363,10 @@ export function memoryExportNote(root: string): string {
  * output notes follow the files note IMMEDIATELY: all three describe the home,
  * and splitting them made the block introduce it twice with an unrelated
  * paragraph in between. The python-venv and memory notes are conditional on
- * the venv being ready / a memory export being mounted. The capability-handoff
- * and skill-authoring notes are always present (harmless when the
- * corresponding tools aren't wired). Returns a single string joined by blank
- * lines — always non-empty.
+ * the venv being ready / a memory export being mounted. The capability-handoff,
+ * skill-precedence and skill-authoring notes are always present (harmless when
+ * there are no skills or the corresponding tools aren't wired). Returns a single
+ * string joined by blank lines — always non-empty.
  *
  * Consumed by the prompt-engine's normal mode (`prompt-engine.ts`), so the
  * operational notes are assembled in exactly one place.
@@ -380,12 +391,14 @@ export function operationalNotes(
   if (pythonVenvActive) notes.push(pythonVenvNote());
   if (memoryRoot !== undefined) notes.push(memoryExportNote(memoryRoot));
   // Always-present tail: the JIT capability-handoff note (design §7) so the
-  // agent doesn't narrate a mid-conversation connect/approval handoff, the
-  // skill-authoring spawn-time-discovery constraint (TASK-74 §D6), and the
+  // agent doesn't narrate a mid-conversation connect/approval handoff, who wins
+  // when a skill and the Instructions disagree, the skill-authoring
+  // spawn-time-discovery constraint (TASK-74 §D6), and the
   // clarifying-questions note (which replaces the disabled AskUserQuestion
   // tool — see clarifyingQuestionsNote / DISABLED_BUILTINS). All harmless when
   // the corresponding tools aren't wired.
   notes.push(capabilityHandoffNote());
+  notes.push(skillPrecedenceNote());
   // TASK-165: drafts stage under the home, the same root the skill_propose
   // executor reads, so the model is told the exact path the tool accepts.
   // A read-only home has nowhere to stage a draft, so the note is dropped.

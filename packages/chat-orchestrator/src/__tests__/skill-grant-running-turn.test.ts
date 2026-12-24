@@ -14,7 +14,11 @@ import { createChatOrchestratorPlugin } from '../index.js';
 // `agent:apply-authored-capability-grant` given a conversation) must never end
 // the conversation's session under a turn that is still running there. It ends
 // the session at once only when it's idle; otherwise it marks it, the running
-// turn finishes, and the next turn restarts the session with the skill.
+// turn finishes, and the next turn restarts the session.
+//
+// What the sandbox holds is not this file's business: no spawn reads what a
+// grant writes. A test asks what was granted by the time a sandbox opened
+// (`grantedBefore`), which is what the restart is for.
 //
 // A keepAlive harness modeled on orchestrator.test.ts's makeKeepaliveHarness,
 // plus what a running-turn test needs:
@@ -35,12 +39,12 @@ import { createChatOrchestratorPlugin } from '../index.js';
 //   - a session that is alive from its `sandbox:open-session` on (the
 //     providers call `session:create` inside the open), with a runner a test
 //     can make exit (`exitRunner`), as one does once its session is ended;
-//   - user skill attachments a grant writes and the next spawn reads, and one
-//     authored draft that starts `pending`;
+//   - the skill attachments a grant writes, and one authored draft that starts
+//     `pending`;
 //   - an optional hold on one reqId's bind, so a turn can be parked between
 //     its routing decision (or its sandbox open) and its bind;
 //   - an optional hold on the first sandbox open, so a cold-spawning turn can
-//     be parked after it read its skills and before its session is up;
+//     be parked before its session is up;
 //   - an optional hold on a grant's first row read, AFTER the read: it answers
 //     with the row as it was when read, so a turn can end while the grant is
 //     still looking;
@@ -62,14 +66,11 @@ const TEST_AGENT = {
   runner: 'claude-sdk',
 };
 
-/** The part of a `sandbox:open-session` input these tests read. */
-interface OpenInput {
+/** One `sandbox:open-session`. */
+interface Open {
   sessionId: string;
-  installedSkills?: Array<{ id: string }>;
-}
-
-function installedIds(i: OpenInput): string[] {
-  return (i.installedSkills ?? []).map((s) => s.id);
+  /** The skills granted by then: the attached ones, and the draft once it is active. */
+  grantedBefore: string[];
 }
 
 const harnesses: TestHarness[] = [];
@@ -94,7 +95,7 @@ async function makeHarness(
   const counters = {
     opens: 0,
     terminates: [] as string[],
-    openInputs: [] as OpenInput[],
+    openInputs: [] as Open[],
   };
   const turnErrors: Array<{ reqId: string; reason: string }> = [];
   const logs: Array<Record<string, unknown>> = [];
@@ -230,14 +231,17 @@ async function makeHarness(
       return undefined;
     },
     'sandbox:open-session': async (_c, input: unknown) => {
-      const i = input as OpenInput;
+      const { sessionId } = input as { sessionId: string };
       counters.opens += 1;
-      counters.openInputs.push(i);
-      live.add(i.sessionId); // session:create, inside the open
-      const handle = makeHandle(i.sessionId);
-      // The first open can be held. By now the turn has read its skills and
-      // registered its waiter. Its session isn't up (warm) until the open
-      // returns, and its bind (the row write) comes after that.
+      counters.openInputs.push({
+        sessionId,
+        grantedBefore: [...attached, ...(draftStatus === 'active' ? ['my-draft'] : [])],
+      });
+      live.add(sessionId); // session:create, inside the open
+      const handle = makeHandle(sessionId);
+      // The first open can be held. By now the turn has registered its waiter.
+      // Its session isn't up (warm) until the open returns, and its bind (the
+      // row write) comes after that.
       if (opts.holdFirstOpen !== undefined && counters.opens === 1) {
         resolveEnteredOpen();
         await opts.holdFirstOpen;
@@ -257,33 +261,7 @@ async function makeHarness(
       if (created) attached.push(skillId);
       return { created };
     },
-    'skills:list-user-attachments': async () => ({
-      attachments: attached.map((skillId) => ({ skillId, credentialBindings: {} })),
-    }),
-    'skills:resolve': async (_c, input: unknown) => {
-      const { skillIds } = input as { skillIds: string[] };
-      return {
-        skills: skillIds.map((id) => ({
-          id,
-          manifestYaml: `name: ${id}\n`,
-          bodyMd: 'b',
-          connectors: [],
-        })),
-      };
-    },
-    'agents:resolve-authored-skills': async () => ({
-      skills: [
-        {
-          id: 'my-draft',
-          description: 'd',
-          connectors: [],
-          bodyMd: 'b',
-          manifestYaml: 'name: my-draft\n',
-          files: [],
-          status: draftStatus,
-        },
-      ],
-    }),
+    'agents:resolve-authored-skills': async () => ({ skills: [{ id: 'my-draft' }] }),
     'skills:authored-activate': async () => {
       draftStatus = 'active';
       return { activated: true };
@@ -414,8 +392,8 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     await x.invoke('s-3', 'req-3');
     expect(counters.terminates).toEqual(['s-1']);
     expect(counters.opens).toBe(2);
-    expect(installedIds(counters.openInputs[0]!)).not.toContain('notes');
-    expect(installedIds(counters.openInputs[1]!)).toContain('notes');
+    expect(counters.openInputs[0]!.grantedBefore).not.toContain('notes');
+    expect(counters.openInputs[1]!.grantedBefore).toContain('notes');
     // One grant, one trace: the turn it marked under doesn't mark again as it ends.
     expect(logs.filter((l) => l.msg === 'skill_grant_restart_deferred')).toEqual([
       expect.objectContaining({ sessionId: 's-1' }),
@@ -443,7 +421,7 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     x.endTurnSoon('s-2', 'req-2');
     await x.invoke('s-2', 'req-2');
     expect(counters.opens).toBe(2);
-    expect(installedIds(counters.openInputs[1]!)).toContain('notes');
+    expect(counters.openInputs[1]!.grantedBefore).toContain('notes');
   });
 
   it.each([
@@ -466,7 +444,7 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
       await x.invoke('s-2', 'req-2');
       expect(counters.terminates).toEqual(['s-1']);
       expect(counters.opens).toBe(2);
-      expect(installedIds(counters.openInputs[1]!)).toContain(skillId);
+      expect(counters.openInputs[1]!.grantedBefore).toContain(skillId);
     },
   );
 
@@ -491,7 +469,7 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     x.endTurnSoon('s-3', 'req-3');
     await x.invoke('s-3', 'req-3');
     expect(counters.terminates).toEqual(['s-1']);
-    expect(installedIds(counters.openInputs[1]!)).toContain('notes');
+    expect(counters.openInputs[1]!.grantedBefore).toContain('notes');
   });
 
   it('a request bound to the conversation without an agent:invoke (a decision continuation) counts as running', async () => {
@@ -507,7 +485,7 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     x.endTurnSoon('s-2', 'req-2');
     await x.invoke('s-2', 'req-2');
     expect(counters.terminates).toEqual(['s-1']);
-    expect(installedIds(counters.openInputs[1]!)).toContain('notes');
+    expect(counters.openInputs[1]!.grantedBefore).toContain('notes');
   });
 
   it('the authored grant marks a busy session too, and reports that it will restart', async () => {
@@ -525,8 +503,8 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     x.endTurnSoon('s-3', 'req-3');
     await x.invoke('s-3', 'req-3');
     expect(counters.terminates).toEqual(['s-1']);
-    expect(installedIds(counters.openInputs[0]!)).not.toContain('my-draft');
-    expect(installedIds(counters.openInputs[1]!)).toContain('my-draft');
+    expect(counters.openInputs[0]!.grantedBefore).not.toContain('my-draft');
+    expect(counters.openInputs[1]!.grantedBefore).toContain('my-draft');
   });
 
   it('a grant while the turn is still starting its sandbox: the turn finishes, the next one restarts with the skill', async () => {
@@ -538,7 +516,7 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     const { counters, logs, turnErrors } = x;
 
     const t1 = x.invoke('s-1', 'req-1');
-    await x.entered.open; // skills read, sandbox opening
+    await x.entered.open; // sandbox opening
     expect(x.conv).toEqual({ activeSessionId: null, activeReqId: null }); // the row names no session
     expect(await x.grant('notes')).toEqual({ attached: true });
     expect(counters.terminates).toEqual([]);
@@ -547,13 +525,13 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     await x.endTurn('s-1', 'req-1');
     expect(await t1).toEqual({ kind: 'complete', messages: [] });
     expect(turnErrors).toEqual([]);
-    expect(installedIds(counters.openInputs[0]!)).not.toContain('notes'); // read before the attach
+    expect(counters.openInputs[0]!.grantedBefore).not.toContain('notes'); // it opened before the grant
 
     x.endTurnSoon('s-2', 'req-2');
     await x.invoke('s-2', 'req-2');
     expect(counters.opens).toBe(2);
     expect(counters.terminates).toEqual(['s-1']);
-    expect(installedIds(counters.openInputs[1]!)).toContain('notes');
+    expect(counters.openInputs[1]!.grantedBefore).toContain('notes');
     expect(logs.find((l) => l.msg === 'skill_grant_restart_deferred')).toMatchObject({
       sessionId: 's-1',
     });
@@ -572,7 +550,7 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     const { counters } = x;
 
     const t1 = x.invoke('s-1', 'req-1');
-    await x.entered.open; // skills read, sandbox opening
+    await x.entered.open; // sandbox opening
     const g = x.grant('notes');
     await x.entered.grantLookup; // the grant read the row: no session yet
     releaseOpen();
@@ -587,7 +565,7 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     await x.invoke('s-2', 'req-2');
     expect(counters.opens).toBe(2);
     expect(counters.terminates).toEqual(['s-1']);
-    expect(installedIds(counters.openInputs[1]!)).toContain('notes');
+    expect(counters.openInputs[1]!.grantedBefore).toContain('notes');
   });
 
   it('the authored grant during a cold spawn reports that the session will restart, and the next turn has the draft', async () => {
@@ -599,7 +577,7 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     const { counters } = x;
 
     const t1 = x.invoke('s-1', 'req-1');
-    await x.entered.open; // skills read, sandbox opening, the row names no session
+    await x.entered.open; // sandbox opening, the row names no session
     expect(await x.grantAuthored('my-draft')).toEqual({ applied: true, respawned: true });
     expect(counters.terminates).toEqual([]);
     releaseOpen();
@@ -611,8 +589,8 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     await x.invoke('s-2', 'req-2');
     expect(counters.opens).toBe(2);
     expect(counters.terminates).toEqual(['s-1']);
-    expect(installedIds(counters.openInputs[0]!)).not.toContain('my-draft');
-    expect(installedIds(counters.openInputs[1]!)).toContain('my-draft');
+    expect(counters.openInputs[0]!.grantedBefore).not.toContain('my-draft');
+    expect(counters.openInputs[1]!.grantedBefore).toContain('my-draft');
   });
 
   it("a grant flags only its own conversation's turns: a cold spawn in another one is left alone", async () => {
@@ -624,7 +602,7 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     const { counters } = x;
 
     const t1 = x.invoke('s-1', 'req-1'); // in conv-1
-    await x.entered.open; // skills read, sandbox opening
+    await x.entered.open; // sandbox opening
     expect(await x.grant('notes', 'conv-2')).toEqual({ attached: true });
     releaseOpen();
     await x.queued('req-1');
@@ -653,7 +631,7 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     x.conv.activeSessionId = 's-1';
     x.conv.activeReqId = 'req-1';
     const t1 = x.invoke('s-1', 'req-1');
-    await x.entered.open; // skills read, sandbox opening
+    await x.entered.open; // sandbox opening
     expect(await x.grant('notes')).toEqual({ attached: true });
     expect(counters.terminates).toEqual([]);
     releaseOpen();
@@ -663,8 +641,8 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     x.endTurnSoon('s-2', 'req-2');
     expect(await x.invoke('s-2', 'req-2')).toEqual({ kind: 'complete', messages: [] });
     expect(counters.opens).toBe(2);
-    expect(installedIds(counters.openInputs[0]!)).not.toContain('notes');
-    expect(installedIds(counters.openInputs[1]!)).toContain('notes');
+    expect(counters.openInputs[0]!.grantedBefore).not.toContain('notes');
+    expect(counters.openInputs[1]!.grantedBefore).toContain('notes');
     expect(counters.terminates).toEqual(['s-1']);
     expect(logs.find((l) => l.msg === 'stale_session_respawn')).toMatchObject({
       sessionId: 's-1',
@@ -697,7 +675,7 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     await x.invoke('s-3', 'req-3');
     expect(counters.opens).toBe(2);
     expect(counters.terminates).toEqual(['s-1']);
-    expect(installedIds(counters.openInputs[1]!)).toContain('my-draft');
+    expect(counters.openInputs[1]!.grantedBefore).toContain('my-draft');
   });
 
   it("a grant that can't read the conversation while a cold-spawned turn runs: that turn marks its session as it ends", async () => {
@@ -715,7 +693,7 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     await x.invoke('s-2', 'req-2');
     expect(counters.opens).toBe(2);
     expect(counters.terminates).toEqual(['s-1']);
-    expect(installedIds(counters.openInputs[1]!)).toContain('notes');
+    expect(counters.openInputs[1]!.grantedBefore).toContain('notes');
   });
 
   it("a session's restart mark goes with the session, even when no turn is waiting on it", async () => {
@@ -774,7 +752,7 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
       await x.invoke('s-2', 'req-2');
       expect(counters.terminates).toEqual(['s-1']);
       expect(counters.opens).toBe(2);
-      expect(installedIds(counters.openInputs[1]!)).toContain(skillId);
+      expect(counters.openInputs[1]!.grantedBefore).toContain(skillId);
       expect(logs.find((l) => l.msg === 'stale_session_respawn')).toMatchObject({
         sessionId: 's-1',
         reason: 'skills-changed',
@@ -827,7 +805,7 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     x.endTurnSoon('s-2', 'req-2');
     await x.invoke('s-2', 'req-2');
     expect(counters.terminates).toEqual(['s-1']);
-    expect(installedIds(counters.openInputs[1]!)).toContain('notes');
+    expect(counters.openInputs[1]!.grantedBefore).toContain('notes');
   });
 
   it("G4: a grant that can't read the row, on a session already marked: it still reports the restart, and marks it only once", async () => {
@@ -845,7 +823,7 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     await x.invoke('s-2', 'req-2');
     expect(counters.terminates).toEqual(['s-1']);
     expect(counters.opens).toBe(2);
-    expect(installedIds(counters.openInputs[1]!)).toEqual(
+    expect(counters.openInputs[1]!.grantedBefore).toEqual(
       expect.arrayContaining(['notes', 'my-draft']),
     );
   });
@@ -885,6 +863,6 @@ describe('TASK-1127: a skill grant never ends a turn that is running', () => {
     expect(await t2).toEqual({ kind: 'complete', messages: [] });
     expect(counters.terminates).toEqual(['s-1']);
     expect(counters.opens).toBe(2);
-    expect(installedIds(counters.openInputs[1]!)).toContain('notes');
+    expect(counters.openInputs[1]!.grantedBefore).toContain('notes');
   });
 });

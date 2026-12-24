@@ -175,9 +175,8 @@ const PLUGINS_TO_DROP = new Set<string>([
   // caller is harmless.)
   // Skills: postgres-backed (database:get-instance) + depends on
   // http:register-route + auth:require-user (both dropped). Chat-orchestrator
-  // soft-couples via bus.hasService('skills:resolve'); when absent, the
-  // skill-union step is skipped — exactly the degraded path the multi-tenant
-  // ACL canary actually wants.
+  // soft-couples to `skills:for-turn`; when absent, a changed skill list isn't
+  // noticed — exactly the degraded path the multi-tenant ACL canary wants.
   '@ax/skills',
   // Skill broker (TASK-34): hard-declares calls:['skills:search-catalog',
   // 'skills:get'] satisfied only by @ax/skills, which we just dropped — drop

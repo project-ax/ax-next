@@ -7,7 +7,6 @@ import {
 } from '@ax/core';
 import {
   resolveEffectiveConnectors,
-  resolveSkillReferencedConnectors,
   copyConnectorDefaultsForSession,
   foldConnectorCaps,
   stampConnectorHeaders,
@@ -246,106 +245,6 @@ describe('resolveEffectiveConnectors (TASK-739 — connectors:list-effective onl
     const failing = busWith({ 'connectors:list-effective': async () => { throw new Error('boom'); } });
     expect(await resolveEffectiveConnectors(failing, ctx(), ['att'], [], onReadFailed)).toEqual([]);
     expect(told).toBe(1);
-  });
-});
-
-describe('resolveSkillReferencedConnectors (TASK-111)', () => {
-  it('resolves a skill-referenced connector id not already in the effective set', async () => {
-    const bus = busWith({
-      'connectors:resolve': async (_c, input) => {
-        const id = (input as { connectorId: string }).connectorId;
-        return { id, capabilities: CAPS(), usageNote: `${id} note` };
-      },
-    });
-    const out = await resolveSkillReferencedConnectors(
-      bus,
-      ctx(),
-      ['linear'],
-      new Set(),
-    );
-    expect(out.map((c) => c.id)).toEqual(['linear']);
-    expect(out[0]!.usageNote).toBe('linear note');
-    expect(out[0]!.capabilities.allowedHosts).toEqual(['api.example.com']);
-  });
-
-  it('dedups: an id already in the effective set is NOT re-resolved', async () => {
-    const resolved: string[] = [];
-    const bus = busWith({
-      'connectors:resolve': async (_c, input) => {
-        const id = (input as { connectorId: string }).connectorId;
-        resolved.push(id);
-        return { id, capabilities: CAPS() };
-      },
-    });
-    const out = await resolveSkillReferencedConnectors(
-      bus,
-      ctx(),
-      ['shared', 'mine'],
-      new Set(['shared']), // already in the agent effective set
-    );
-    // Only 'mine' is resolved; 'shared' is skipped (already folded).
-    expect(out.map((c) => c.id)).toEqual(['mine']);
-    expect(resolved).toEqual(['mine']);
-  });
-
-  it('dedups duplicate ids within the skill reference list (resolve once)', async () => {
-    const resolved: string[] = [];
-    const bus = busWith({
-      'connectors:resolve': async (_c, input) => {
-        const id = (input as { connectorId: string }).connectorId;
-        resolved.push(id);
-        return { id, capabilities: CAPS() };
-      },
-    });
-    const out = await resolveSkillReferencedConnectors(
-      bus,
-      ctx(),
-      ['linear', 'linear', 'gh'],
-      new Set(),
-    );
-    expect(out.map((c) => c.id).sort()).toEqual(['gh', 'linear']);
-    // 'linear' resolved exactly once despite the duplicate reference.
-    expect(resolved.sort()).toEqual(['gh', 'linear']);
-  });
-
-  it('is NON-FATAL: a per-id resolve failure skips just that connector', async () => {
-    const bus = busWith({
-      'connectors:resolve': async (_c, input) => {
-        const id = (input as { connectorId: string }).connectorId;
-        if (id === 'bad') throw new Error('not found');
-        return { id, capabilities: CAPS() };
-      },
-    });
-    const out = await resolveSkillReferencedConnectors(
-      bus,
-      ctx(),
-      ['ok', 'bad'],
-      new Set(),
-    );
-    expect(out.map((c) => c.id)).toEqual(['ok']);
-  });
-
-  it('returns [] when connectors:resolve is unregistered (stripped preset)', async () => {
-    const out = await resolveSkillReferencedConnectors(
-      busWith({}),
-      ctx(),
-      ['linear'],
-      new Set(),
-    );
-    expect(out).toEqual([]);
-  });
-
-  it('returns [] for an empty id list (no resolve calls)', async () => {
-    let called = false;
-    const bus = busWith({
-      'connectors:resolve': async () => {
-        called = true;
-        return { id: 'x', capabilities: CAPS() };
-      },
-    });
-    const out = await resolveSkillReferencedConnectors(bus, ctx(), [], new Set());
-    expect(out).toEqual([]);
-    expect(called).toBe(false);
   });
 });
 
@@ -1159,22 +1058,11 @@ describe('toolNamespace keys (TASK-734)', () => {
       owned: NS('owned', 'c0000000000'),
     });
   });
-
-  it('resolveSkillReferencedConnectors carries toolNamespaces', async () => {
-    const bus = busWith({
-      'connectors:resolve': async (_c, input) => {
-        const id = (input as { connectorId: string }).connectorId;
-        return { id, capabilities: CAPS(), toolNamespaces: NS(id, 'ceeeeeeeeee') };
-      },
-    });
-    const out = await resolveSkillReferencedConnectors(bus, ctx(), ['sk'], new Set());
-    expect(out[0]!.toolNamespaces).toEqual(NS('sk', 'ceeeeeeeeee'));
-  });
 });
 
 // ---------------------------------------------------------------------------
-// TASK-754 — a connector that reached the agent without an attach (skill-
-// referenced, legacy-owned) copies its per-tool defaults at session open.
+// TASK-754 — a connector that reached the agent without an attach
+// (legacy-owned) copies its per-tool defaults at session open.
 // ---------------------------------------------------------------------------
 describe('copyConnectorDefaultsForSession (TASK-754)', () => {
   const connector = (id: string, namespaces: unknown[]): ResolvedConnectorForOrch => ({

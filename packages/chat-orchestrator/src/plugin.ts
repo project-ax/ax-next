@@ -93,11 +93,21 @@ export function createChatOrchestratorPlugin(
         },
         {
           // TASK-754 — a connector that reaches the agent without an attach
-          // (skill-referenced, legacy-owned) copies its per-tool defaults on
-          // the agent's first session.
+          // (legacy-owned) copies its per-tool defaults on the agent's first
+          // session.
           hook: 'tool-policy:snapshot-connector-for-agent',
           degradation:
-            "a connector that reaches the agent without an attach (skill-referenced or legacy-owned) is not copied, so the agent follows the connector's live per-tool defaults — a later loosening by its editor applies to it too",
+            "a connector that reaches the agent without an attach (legacy-owned) is not copied, so the agent follows the connector's live per-tool defaults — a later loosening by its editor applies to it too",
+        },
+        {
+          // The skills of a turn. The runner lists them itself, when it starts;
+          // here the list is read when a sandbox opens and again at every
+          // message, so a change starts a fresh one. A failed read keeps the
+          // sandbox (see readTurnSkillsKey in orchestrator.ts).
+          // No cycle: @ax/skills calls nothing this plugin registers.
+          hook: 'skills:for-turn',
+          degradation:
+            'a skill added, edited or removed during a conversation reaches the agent only when its sandbox is replaced for another reason; no preset without @ax/skills has skills to change',
         },
         {
           // TASK-806 — before proxy:open-session, a presence read over each
@@ -234,14 +244,14 @@ export function createChatOrchestratorPlugin(
       // In-memory + single-replica. REPLACES the old workspace:applied
       // draft-skills trigger (skill authoring left git long ago).
       //
-      // TASK-97 (connectors-first-class) adds the connector reads to the
-      // conditionally-called category — `connectors:list-effective` (TASK-739,
-      // the agent's effective set) and `connectors:resolve` (skill-referenced connectors). The orchestrator
-      // folds each connector's Capabilities into the sandbox the same way
-      // skills do. Both are `bus.hasService(...)`-gated and NON-FATAL
-      // (a throw/absent yields fewer connectors, never terminates the session),
-      // so they stay OUT of `calls`: a preset without @ax/connectors (the CLI
-      // canary, single-tenant) drives the orchestrator with zero connectors.
+      // TASK-97 (connectors-first-class) adds the connector read to the
+      // conditionally-called category — `connectors:list-effective` (TASK-739),
+      // the agent's effective set. The orchestrator folds each connector's
+      // Capabilities into the sandbox. It is `bus.hasService(...)`-gated and
+      // NON-FATAL (a throw/absent yields fewer connectors, never terminates the
+      // session), so it stays OUT of `calls`: a preset without @ax/connectors
+      // (the CLI canary, single-tenant) drives the orchestrator with zero
+      // connectors.
       subscribes: [
         'chat:end',
         'chat:turn-end',
@@ -293,7 +303,7 @@ export function createChatOrchestratorPlugin(
           // exit that builds a `terminated` outcome MUST call fireTurnError
           // before it fires chat:end, or that turn is invisible to the
           // browser forever. `turn-error-discipline.test.ts` enforces that
-          // over all seventeen of them, rather than leaving it to be noticed.
+          // over all of them, rather than leaving it to be noticed.
           //
           // See AGENT_INVOKE_TIMEOUT_MS — the orchestrator
           // bounds every phase of a turn itself and fires `chat:turn-error` on
@@ -312,10 +322,10 @@ export function createChatOrchestratorPlugin(
       // session when idle, or mark it to restart at its next turn while a turn
       // is in flight (TASK-1127), so the next turn re-spawns and resumes.
       // Host-side only (channel-web → orchestrator); NOT an IPC action (the
-      // agent/runner can't reach it). Its `skills:resolve` /
-      // `skills:attach-for-user` peers are bus.hasService-gated (present only
-      // where @ax/skills is wired — the k8s preset), same convention as the
-      // conversations:* peers above, so they stay OUT of `calls`.
+      // agent/runner can't reach it). Its `skills:attach-for-user` peer is
+      // bus.hasService-gated (present only where @ax/skills is wired — the k8s
+      // preset), same convention as the conversations:* peers above, so it stays
+      // OUT of `calls`.
       bus.registerService<ApplyCapabilityGrantInput, ApplyCapabilityGrantOutput>(
         'agent:apply-capability-grant',
         PLUGIN_NAME,

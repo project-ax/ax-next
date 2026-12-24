@@ -44,10 +44,8 @@ function logCorruptManifest(skillId: string, manifestYaml: string, code: string)
  * manifest degrades to `[]` (logged once so a bad row never breaks list/resolve).
  * A manifest with no `connectors:` parses to `[]`.
  *
- * TASK-100 — this is the ONLY reach a skill declares now (the capability block
- * was removed): the connectors a skill names are resolved into sandbox caps by
- * the orchestrator (the skill→connector bridge). The manifest YAML stays the
- * single source of truth, re-parsed on read (no stored column).
+ * Names only: an agent whose skill names a connector it lacks doesn't get it
+ * (TASK-1391).
  */
 export function parseConnectors(
   manifestYaml: string,

@@ -570,8 +570,8 @@ export interface K8sPresetConfig {
   credentialsAdmin?: boolean;
   /**
    * JIT open-mode gate (design decision #5, §10). When `true`, the deployment
-   * loads the built-in starter skills into the chat orchestrator (lowest-
-   * precedence materialization). OFF by default — opt-in per deployment.
+   * loads the built-in starter skills into the chat orchestrator. OFF by
+   * default — opt-in per deployment.
    *
    * Set by `loadK8sConfigFromEnv` from `AX_ALLOW_USER_INSTALLED_SKILLS`
    * (the chart's `skills.allowUserInstalled=true`).
@@ -1188,12 +1188,9 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   // ----- 8a. skills ------------------------------------------------------
   // @ax/skills registers skills:* service hooks (list/get/upsert/delete/
   // resolve) backed by the skills_v1_skills table + mounts /admin/skills*
-  // HTTP CRUD. The chat-orchestrator (loaded above) soft-couples via
-  // bus.hasService('skills:resolve') so an admin can install skills and
-  // attach them to agents; session-open will then union the skill's
-  // allowedHosts + merge credentialBindings into proxy:open-session, and
-  // the sandbox plugin will materialize SKILL.md files under
-  // $CLAUDE_CONFIG_DIR/skills/<id>/ before the runner spawns.
+  // HTTP CRUD. `skills:for-turn` is the list of skills a turn has: the runner
+  // reads it over IPC, and the chat-orchestrator (loaded above, soft-coupled)
+  // reads it to start a fresh sandbox when it changes.
   //
   // skills:delete soft-couples to agents:any-attached-to-skill (registered
   // by @ax/agents above) so a delete that would orphan an attachment 409s.
