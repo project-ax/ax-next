@@ -3,9 +3,10 @@
  * Per-(owner_user_id, agent_id, SUBJECT, cap_kind, cap_value) record of what a
  * person once approved for a skill or connector an agent had written. Nothing
  * writes these any more, and a row gives an agent nothing: they can be listed and
- * taken back. The SUBJECT is exactly one of {skill, connector}. Every query is scoped to the full compound key — user A's
- * rows MUST NEVER touch user B's, and a skill grant never collides with a
- * connector grant of the same id. Owns `skills_v1_approved_caps` only.
+ * taken back. The SUBJECT is exactly one of {skill, connector}. Every query is
+ * scoped to the full compound key — user A's rows MUST NEVER touch user B's, and a
+ * skill grant never collides with a connector grant of the same id. Owns
+ * `skills_v1_approved_caps` only.
  */
 import type { Kysely } from 'kysely';
 import type { SkillsDatabase } from './migrations.js';

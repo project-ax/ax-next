@@ -128,17 +128,23 @@ const seenOf = (kind: '\\p{L}' | '\\p{M}' | '\\P{M}', scripts: readonly string[]
   `(?![${UNSEEN}])(?=${kind})[${scripts.map((s) => `\\p{Script_Extensions=${s}}`).join('')}]`;
 const letterOf = (scripts: readonly string[]): string => seenOf('\\p{L}', scripts);
 const marksOf = (scripts: readonly string[]): string => `(?:${seenOf('\\p{M}', scripts)})*`;
-/** Digits and signs too: Khmer breaks a line between a year and the full stop. Not a mark, which needs a letter. */
-const UNSPACED = seenOf('\\P{M}', UNSPACED_SCRIPTS);
+/**
+ * Digits and signs too: Khmer breaks a line between a year and the full stop. Not a mark, which needs a letter.
+ * The baht and the kip sign are of no script in Unicode, and stand beside a price like Khmer's own riel sign.
+ */
+const UNSPACED = `(?:${seenOf('\\P{M}', UNSPACED_SCRIPTS)}|[\\u0E3F\\u20AD])`;
+/** What may stand between such a character and a break: brackets, quotes, a full stop, or Markdown's bold italics. */
+const SIGNS = '\\p{P}{0,3}';
 
 /**
  * A joiner before a letter that uses them, or a word break before something of a
  * script that has them. It may follow anything a person sees: Persian writes PDF,
  * a non-joiner and then its plural ending, and Khmer and Thai break words after a
- * number or a Latin word. One bracket or other sign may come first, as in (บาท).
+ * number or a Latin word. Up to three brackets or other signs may come first, as in
+ * (บาท) or **บาท**. A second break among them has no letter of its own, and is found.
  */
 const BEFORE_A_WORD =
-  `(?:[\\u200C\\u200D](?=${letterOf(JOINING_SCRIPTS)})|\\u200B(?=\\p{P}?${UNSPACED}))`;
+  `(?:[\\u200C\\u200D](?=${letterOf(JOINING_SCRIPTS)})|\\u200B(?=${SIGNS}${UNSPACED}))`;
 
 const EMOJI = '\\p{Extended_Pictographic}[\\uFE0E\\uFE0F]?\\p{Emoji_Modifier}?';
 const PICTURE = [
@@ -158,7 +164,7 @@ const PICTURE = [
 const WRITTEN = [
   `(?:${PICTURE})${BEFORE_A_WORD}?`,
   `${letterOf(JOINING_SCRIPTS)}${marksOf(JOINING_SCRIPTS)}[\\u200C\\u200D]`,
-  `${UNSPACED}${marksOf(UNSPACED_SCRIPTS)}\\p{P}?\\u200B`,
+  `${UNSPACED}${marksOf(UNSPACED_SCRIPTS)}${SIGNS}\\u200B`,
   // Mongolian picks a letter's form with a selector, and sets off a last vowel.
   '[\\u1820-\\u1878\\u1880-\\u18AA][\\u180B-\\u180D\\u180F]?\\u180E?',
   `[^\\s${UNSEEN}]${BEFORE_A_WORD}`,

@@ -110,8 +110,8 @@ ACTIONS.set('/conversation.store-runner-session', {
 ACTIONS.set('/blob.get', { method: 'POST', handler: blobGetHandler });
 ACTIONS.set('/artifact.publish', { method: 'POST', handler: artifactPublishHandler });
 ACTIONS.set('/attachments.list', { method: 'POST', handler: attachmentsListHandler });
-// TASK-74 (out-of-git Part D): the skill authoring chokepoint. Small JSON
-// request (the validated bundle), small JSON response (the gate verdict).
+// The agent offers the skill it drafted to the person it talks to. Small JSON
+// request (the skill and its files), small JSON response (whether the offer was made).
 ACTIONS.set('/skill.propose', { method: 'POST', handler: skillProposeHandler });
 // The runner fetches its turn's skills at startup: the list, then each skill's
 // text files. JSON both ways: a skill has at most 512 KiB of extra files.

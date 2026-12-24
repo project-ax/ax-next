@@ -379,8 +379,10 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
         'skills:upsert',
         PLUGIN_NAME,
         async (_ctx, input) => {
-          // A person's skill is written only by their yes to an offer, or by their
-          // own edit. Whoever still asks for one here must not get the company's.
+          // A person's skill is written only by their yes to an offer, by their own
+          // edit, by the one-time move (`move-to-shared.ts`) and by the start-up rewrite of
+          // old frontmatter (`cap-migration.ts`). Whoever still asks for one here must
+          // not get the company's.
           const { scope = 'global', ownerUserId } = input as { scope?: unknown; ownerUserId?: unknown };
           if (scope !== 'global' || ownerUserId !== undefined) {
             throw new PluginError({

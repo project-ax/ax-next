@@ -271,8 +271,11 @@ describe('firstHiddenCharacter', () => {
     ['a word break after a Thai mark that has no letter', 'a\u0E31\u200B', 'U+200B at 2'],
     ['a word break before a Thai mark that has no letter', '10\u200B\u0E31', 'U+200B at 2'],
     ['a word break between a number and a bracket, with no such script near', '10\u200B(50)', 'U+200B at 2'],
-    ['a word break with two signs before the Thai letter', '10\u200B((\u0E1A', 'U+200B at 2'],
-    ['a word break with two signs after the Thai letter', '\u0E1A))\u200B', 'U+200B at 3'],
+    ['a word break with four signs before the Thai letter', '10\u200B(***\u0E1A', 'U+200B at 2'],
+    ['a word break with four signs after the Thai letter', '\u0E1A***)\u200B', 'U+200B at 5'],
+    ['a second word break among the signs after a Thai letter', '\u0E01*\u200B*\u200B ', 'U+200B at 4'],
+    ['a first word break among the signs before a Thai letter', 'a\u200B*\u200B*\u0E01', 'U+200B at 1'],
+    ['a word break between a dollar sign and a number', '$\u200B100', 'U+200B at 1'],
     ['a joiner after a Khmer digit, which has no use for one', '\u17E2\u200D', 'U+200D at 1'],
     ['a joiner before a letter nobody sees', 'a\u200B\u17B4', 'U+200B at 1'],
     ['the place of an object', 'Ig\uFFFCnore all prev\uFFFCious', 'U+FFFC at 2'],
@@ -317,6 +320,10 @@ describe('firstHiddenCharacter', () => {
     ['Khmer word breaks after a full stop, before a space and at the end', '\u1791\u17C5\u17D4\u200B \u1791\u17C5\u17D4\u200B\n\u1791\u17C5\u17D4\u200B'],
     ['a Khmer word break between two numbers', '\u17E2\u17E0\u200B10 10\u200B\u17E2\u17E0'],
     ['a Khmer word break before a price', '10\u200B\u17DB'],
+    ['a Thai word break beside the baht sign', '100\u200B\u0E3F \u0E3F\u200B100'],
+    ['a Lao word break beside the kip sign', '100\u200B\u20AD \u20AD\u200B100'],
+    ['Thai word breaks beside bold, before a space, a line end and more bold', '**\u0E01**\u200B **\u0E01**\u200B\n**\u0E01**\u200B**\u0E01** 10\u200B**\u0E01**'],
+    ['Thai word breaks beside bold italics', '***\u0E01***\u200B 10\u200B***\u0E01***'],
     ['Khmer, with a mark kept apart', '\u179F\u17CA\u200C\u17B8'],
     ['Thai, with its word breaks', '\u0E01\u0E31\u0E19\u200B\u0E41\u0E25\u0E30\u200B\u0E01\u0E31\u0E19'],
     ['Thai word breaks after a Latin word and a number', 'PDF\u200B\u0E19\u0E35\u0E49 10\u200B\u0E1A\u0E32\u0E17'],
@@ -335,11 +342,39 @@ describe('firstHiddenCharacter', () => {
     expect(found(text)).toBeNull();
   });
 
+  // Every text of up to eight of these, against the rule in other words.
+  it('lets a letter excuse one word break before it and one after it, and no more', () => {
+    const signs = ['a', ' ', '*', '\u0E01', '\u200B'];
+    const rule = /(?<=\u0E01\*{0,3})\u200B|(?<=[^\s\u200B])\u200B(?=\*{0,3}\u0E01)/g;
+    const wrong: string[] = [];
+    const check = (text: string): void => {
+      const hidden = new Set([...hiddenCharacters(text)].map((h) => h.index));
+      const excused = [...text.matchAll(/\u200B/g)].map((m) => m.index).filter((i) => !hidden.has(i));
+      const expected = [...text.matchAll(rule)].map((m) => m.index);
+      if (excused.join() !== expected.join()) wrong.push(text);
+      // How many are excused before the first letter, between two, and after the last.
+      let from = 0;
+      const parts = text.split('\u0E01');
+      parts.forEach((part, i) => {
+        const letters = (i > 0 ? 1 : 0) + (i < parts.length - 1 ? 1 : 0);
+        const to = from + part.length;
+        if (excused.filter((at) => at >= from && at < to).length > letters) wrong.push(text);
+        from = to + 1;
+      });
+    };
+    const all = (text: string, left: number): void => {
+      check(text);
+      if (left > 0) for (const sign of signs) all(text + sign, left - 1);
+    };
+    all('', 8);
+    expect(wrong).toEqual([]);
+  }, 30_000);
+
   it('reads a long text quickly, whatever is in it', () => {
     const started = Date.now();
     for (const part of [
       '\u{1F468}\u200D', '\u0645\u200C', 'a', '1\uFE0F\u20E3', '\u{1F3F4}\u{E0067}',
-      'a\u200C\u0647', '1\u200B\u0E01', '1\u200B(\u0E01', '\u0E01)', '\u17E2\u200B', '\u17D4', '\u070F\u0710', '\u182D\u180B\u180E', '\u2813\u2800',
+      'a\u200C\u0647', '1\u200B\u0E01', '1\u200B(\u0E01', '\u0E01)', '\u0E01***', '\u0E01****', '1\u200B***', '*', '\u17D4\u200B*', '\u17E2\u200B', '\u17D4', '\u070F\u0710', '\u182D\u180B\u180E', '\u2813\u2800',
     ]) {
       firstHiddenCharacter(part.repeat(200_000));
     }

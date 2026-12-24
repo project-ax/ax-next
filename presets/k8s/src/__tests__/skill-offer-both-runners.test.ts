@@ -142,6 +142,7 @@ it.for([
   const early = await say(open, 'write up the call', useIt);
   expect(early).toHaveLength(2);
   expect(early.join()).not.toContain(STEPS);
+  expect(early.join()).not.toContain(TOLD);
 
   expect(
     await bus.call<unknown, SkillsAnswerOfferOutput>('skills:answer-offer', setup, { ownerUserId, offerId: offers[0]!.offerId, answer: 'save' }),
