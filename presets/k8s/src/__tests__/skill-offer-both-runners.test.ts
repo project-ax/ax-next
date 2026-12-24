@@ -148,9 +148,15 @@ it.for([
   ).toEqual({ status: 'saved', skillId: 'weekly-call' });
 
   const next = await say(open, 'now write it up', useIt);
+  expect(next[0]).toContain(TOLD);
   expect(next.at(-1)).toContain(STEPS);
-  // The claude CLI lists skills once per chat, so there an open chat can use the
-  // new skill but isn't told of it. A new chat is, on both.
-  if (runner === 'aisdk') expect(next[0]).toContain(TOLD);
+
+  // The host kept the whole chat, and the agent isn't told twice.
+  const [last] = await say(open, 'thanks', [{ text: 'Bye.' }]);
+  const order = ['make that a skill', 'The card is there.', 'write up the call', 'now write it up', 'thanks'].map((said) => last!.indexOf(said));
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  expect(order).not.toContain(-1);
+  expect(last!.split(TOLD)).toHaveLength(2);
+
   expect((await say(await chat(), 'hello', [{ text: 'Hi.' }]))[0]).toContain(TOLD);
 });

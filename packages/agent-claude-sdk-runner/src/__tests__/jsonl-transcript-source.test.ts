@@ -56,6 +56,19 @@ describe('createJsonlTranscriptSource', () => {
     expect(roundTripped?.equals(bytes)).toBe(true);
   });
 
+  it('writes what `restored` made of a transcript, and asks it nothing about another runner’s', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'jsonl-src-'));
+    const asked: string[] = [];
+    const source = createJsonlTranscriptSource(join(root, 'transcripts'), root, async (bytes) => {
+      asked.push(bytes.toString('utf8'));
+      return Buffer.from('shorter\n');
+    });
+    await expect(source.write('sess', Buffer.from('as it came\n'))).resolves.toBe('accepted');
+    expect((await source.read('sess'))?.toString('utf8')).toBe('shorter\n');
+    await expect(source.write('other', Buffer.from('{"v":1,"runner":"aisdk"}\n'))).resolves.toBe('unusable');
+    expect(asked).toEqual(['as it came\n']);
+  });
+
   it('write keys the project dir on the SDK cwd, not on the transcript directory', async () => {
     // The SDK reads `projects/<slug(cwd)>/<sid>.jsonl`, where cwd is the dir it
     // runs in (the agent home, /files), NOT the transcript directory. A restore

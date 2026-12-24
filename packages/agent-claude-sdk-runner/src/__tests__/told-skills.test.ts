@@ -1,0 +1,291 @@
+import { promises as fs } from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildSkillManifestYaml, buildSkillMd } from '@ax/skills-parser';
+import { keepSkillListCurrent, readGivenSkills, withoutOldLists, type GivenSkill } from '../told-skills.js';
+
+// The forms a transcript can have, one by one. What the real CLI writes and does with
+// the result is in told-skills-real-sdk.e2e.test.ts.
+
+const ALPHA: GivenSkill = { name: 'alpha-one', description: 'Alpha words.' };
+const BETA: GivenSkill = { name: 'beta-two', description: 'Beta words.' };
+
+type Entry = Record<string, unknown>;
+
+const user = (uuid: string, parentUuid: string | null, more: Entry = {}): Entry => ({
+  parentUuid, isSidechain: false, type: 'user', message: { role: 'user', content: `said ${uuid}` }, uuid, ...more,
+});
+const reply = (uuid: string, parentUuid: string | null, more: Entry = {}): Entry => ({
+  parentUuid, isSidechain: false, type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `reply ${uuid}` }] }, uuid, ...more,
+});
+const list = (uuid: string, parentUuid: string | null, skills: GivenSkill[], more: Entry = {}): Entry => ({
+  parentUuid,
+  isSidechain: false,
+  attachment: {
+    type: 'skill_listing',
+    content: ['- init: Initialize a file', ...skills.map((s) => `- ${s.name}: ${s.description}`)].join('\n'),
+    skillCount: skills.length + 1,
+    isInitial: true,
+  },
+  type: 'attachment',
+  uuid,
+  ...more,
+});
+const boundary = (uuid: string, logicalParentUuid: string, compactMetadata: Entry = {}): Entry => ({
+  parentUuid: null, logicalParentUuid, isSidechain: false, type: 'system', subtype: 'compact_boundary', compactMetadata, uuid,
+});
+const note: Entry = { type: 'queue-operation', operation: 'dequeue' };
+
+const file = (...entries: Entry[]): Buffer => Buffer.from(entries.map((e) => `${JSON.stringify(e)}\n`).join(''));
+
+/** What came out, as entries. Fails on a doubt and on a transcript that was left alone. */
+function changed(before: Buffer, skills: GivenSkill[]): Entry[] {
+  const after = withoutOldLists(before, skills);
+  if (typeof after === 'string') throw new Error(after);
+  expect(after).not.toBe(before);
+  return after.toString().split('\n').slice(0, -1).map((l) => JSON.parse(l) as Entry);
+}
+
+describe('withoutOldLists', () => {
+  it('leaves a transcript alone when its list says what the skills say', () => {
+    const before = file(note, user('u1', null), list('l1', 'u1', [ALPHA, BETA]), reply('a1', 'l1'));
+    expect(withoutOldLists(before, [BETA, ALPHA])).toBe(before);
+  });
+
+  it("tells our skill from the CLI's own of the same name: it lists both", () => {
+    const init = { name: 'init', description: 'Ours.' };
+    const withList = (skills: GivenSkill[]) => file(user('u1', null), list('l1', 'u1', skills), reply('a1', 'l1'));
+    const both = withList([init, ALPHA]);
+    expect(withoutOldLists(both, [ALPHA, init])).toBe(both);
+    expect(changed(both, [ALPHA])).toHaveLength(2);
+    expect(changed(both, [ALPHA, { ...init, description: 'Other.' }])).toHaveLength(2);
+    expect(changed(withList([ALPHA]), [ALPHA, init])).toHaveLength(2);
+    // `compact` is a command the CLI answers to, and doesn't list.
+    expect(changed(withList([ALPHA, { name: 'compact', description: 'Ours.' }]), [ALPHA])).toHaveLength(2);
+  });
+
+  it.each([
+    ['a new skill', [ALPHA, BETA, { name: 'gamma', description: 'New.' }]],
+    ['a skill gone', [ALPHA]],
+    ['no skills left', []],
+    ['another description', [ALPHA, { ...BETA, description: 'Beta words!' }]],
+    ['another name', [ALPHA, { ...BETA, name: 'beta-three' }]],
+  ])('takes the list out for %s, and changes nothing else', (_what, skills) => {
+    const others = [note, user('u1', null), reply('a1', 'u1'), user('u2', 'a1')];
+    const before = file(note, user('u1', null), list('l1', 'u1', [ALPHA, BETA]), reply('a1', 'l1'), user('u2', 'a1'));
+    expect(changed(before, skills)).toEqual(others);
+  });
+
+  it('keeps every other line as it was written, to the byte', () => {
+    const odd = '{"type":"user", "uuid":"u1","parentUuid":null,"message":{"content":[{"input":{"10":1.0,"2":1e3,"id":12345678901234567890,"s":"\\u00e9é"}}]}}\n';
+    const child = '{"parentUuid":"l1","type":"assistant","message":{"content":[{"input":{"parentUuid":"l1","10":1.0,"2":"\\u00e9"}}]},"uuid":"a1"}\n';
+    const before = Buffer.concat([Buffer.from(odd), file(list('l1', 'u1', [BETA])), Buffer.from(child)]);
+    expect(withoutOldLists(before, [ALPHA])).toEqual(Buffer.from(odd + child.replace('"l1"', '"u1"')));
+    // A last line that hasn't ended yet stays that way.
+    expect(withoutOldLists(before.subarray(0, -1), [ALPHA])).toEqual(Buffer.from((odd + child.replace('"l1"', '"u1"')).slice(0, -1)));
+  });
+
+  it('knows a skill whose description the CLI cut, or left out', () => {
+    const long = { name: 'long', description: 'x'.repeat(1537) };
+    const said = (text: string) => file(user('u1', null), list('l1', 'u1', [], { attachment: { type: 'skill_listing', content: text } }), reply('a1', 'l1'));
+    for (const text of [`- long: ${'x'.repeat(1535)}…`, `- long: ${'x'.repeat(40)}…`, '- long']) {
+      const before = said(text);
+      expect(withoutOldLists(before, [long])).toBe(before);
+    }
+    // Ours without a description we can read: its name is all there is to go by.
+    const before = said('- long: Steps of long.');
+    expect(withoutOldLists(before, [{ name: 'long' }])).toBe(before);
+    expect(changed(before, [long])).toHaveLength(2);
+  });
+
+  it('takes lines of a description for what they are', () => {
+    const tricky = { name: 'tricky', description: 'One.\n- other: not a skill\n- init: nor this' };
+    const before = file(user('u1', null), list('l1', 'u1', [tricky, ALPHA]), reply('a1', 'l1'));
+    expect(withoutOldLists(before, [tricky, ALPHA])).toBe(before);
+    expect(changed(before, [ALPHA])).toHaveLength(2);
+  });
+
+  it('adds up a list and a later one with only the new skills', () => {
+    const before = file(
+      user('u1', null), list('l1', 'u1', [ALPHA]), reply('a1', 'l1'),
+      user('u2', 'a1'), list('l2', 'u2', [BETA]), reply('a2', 'l2'),
+    );
+    expect(withoutOldLists(before, [ALPHA, BETA])).toBe(before);
+    expect(changed(before, [ALPHA])).toEqual([user('u1', null), reply('a1', 'u1'), user('u2', 'a1'), reply('a2', 'u2')]);
+  });
+
+  it('counts only the lists the model is shown', () => {
+    // The person went back to `a1` and asked something else. Only the other branch heard of beta.
+    const branch = file(
+      user('u1', null), list('l1', 'u1', [ALPHA]), reply('a1', 'l1'),
+      user('u2', 'a1'), list('l2', 'u2', [BETA]), reply('a2', 'l2'),
+      user('u3', 'a1'), reply('a3', 'u3'),
+    );
+    expect(changed(branch, [ALPHA, BETA])).toHaveLength(6);
+    expect(withoutOldLists(branch, [ALPHA])).not.toBe(branch);
+
+    // A helper was told of beta, in a conversation of its own.
+    const side = { isSidechain: true };
+    const helper = [user('s1', null, side), list('sl', 's1', [ALPHA, BETA], side), reply('s2', 'sl', side)];
+    const main = [user('u1', null), list('l1', 'u1', [ALPHA]), reply('a1', 'l1')];
+    expect(changed(file(...main, ...helper), [ALPHA, BETA])).toEqual([
+      user('u1', null), reply('a1', 'u1'), user('s1', null, side), reply('s2', 's1', side),
+    ]);
+    const both = file(user('u1', null), list('l1', 'u1', [ALPHA, BETA]), reply('a1', 'l1'), ...helper);
+    expect(withoutOldLists(both, [ALPHA, BETA])).toBe(both);
+  });
+
+  it("takes out a list nobody answered, and one that isn't the model's any more, only when it is out of date", () => {
+    const unanswered = file(user('u1', null), list('l1', 'u1', [ALPHA]));
+    expect(withoutOldLists(unanswered, [ALPHA, BETA])).toBe(unanswered);
+    expect(changed(unanswered, [BETA])).toEqual([user('u1', null)]);
+
+    const summarized = file(
+      user('u1', null), list('l1', 'u1', [ALPHA]), reply('a1', 'l1'),
+      boundary('b1', 'l1'), user('u2', 'b1'), reply('a2', 'u2'),
+    );
+    expect(withoutOldLists(summarized, [ALPHA, BETA])).toBe(summarized);
+    expect(changed(summarized, [BETA])).toEqual([
+      user('u1', null), reply('a1', 'u1'), boundary('b1', 'u1'), user('u2', 'b1'), reply('a2', 'u2'),
+    ]);
+  });
+
+  it('counts a list that a summary kept', () => {
+    const kept = (first: string) => file(
+      user('u1', null), list('l1', 'u1', [ALPHA]), reply('a1', 'l1'),
+      boundary('b1', 'a1', { preservedSegment: { headUuid: first, anchorUuid: 's1', tailUuid: 'a1' } }),
+      user('s1', 'b1', { isCompactSummary: true }), user('u2', 's1'), reply('a2', 'u2'),
+    );
+    expect(changed(kept('u1'), [ALPHA, BETA])).toHaveLength(6);
+    expect(withoutOldLists(kept('u1'), [ALPHA])).toEqual(kept('u1'));
+    // Without the list in what it kept, the CLI writes a new one anyway.
+    const without = kept('a1');
+    expect(withoutOldLists(without, [ALPHA, BETA])).toBe(without);
+    expect(withoutOldLists(kept('l1'), [BETA])).toBe('other-reference');
+  });
+
+  it('takes out both copies of a part the CLI wrote twice', () => {
+    const part = [user('u1', null), list('l1', 'u1', [ALPHA]), reply('a1', 'l1')];
+    const before = file(...part, ...part, boundary('b1', 'a1'), user('u2', 'b1'), reply('a2', 'u2'));
+    const once = [user('u1', null), reply('a1', 'u1')];
+    expect(changed(before, [BETA])).toEqual([...once, ...once, boundary('b1', 'a1'), user('u2', 'b1'), reply('a2', 'u2')]);
+  });
+
+  it('relinks past several lists, and up to nothing', () => {
+    const before = file(list('l1', null, [ALPHA]), list('l2', 'l1', [BETA]), user('u1', 'l2'), reply('a1', 'u1'));
+    expect(changed(before, [ALPHA])).toEqual([user('u1', null), reply('a1', 'u1')]);
+  });
+
+  it('works where the host dropped the last reply', () => {
+    // `a2` is gone, and the note the CLI had put after it is still there.
+    const stray = { ...user('n1', 'a2'), type: 'system', subtype: 'turn_duration' };
+    const before = file(user('u1', null), list('l1', 'u1', [ALPHA]), reply('a1', 'l1'), user('u2', 'a1'), stray);
+    expect(withoutOldLists(before, [ALPHA])).toBe(before);
+    const without = [user('u1', null), reply('a1', 'u1'), user('u2', 'a1'), stray];
+    expect(changed(before, [BETA])).toEqual(without);
+    expect(changed(before, [ALPHA, BETA])).toEqual(without);
+  });
+
+  it('takes an id in what somebody said for text', () => {
+    const quote = user('u2', 'a1', { message: { role: 'user', content: 'l1' }, toolUseResult: { id: 'l1' } });
+    const before = file(user('u1', null), list('l1', 'u1', [ALPHA]), reply('a1', 'l1'), quote);
+    expect(changed(before, [BETA])).toEqual([user('u1', null), reply('a1', 'u1'), quote]);
+  });
+
+  describe('leaves alone what it does not know for sure', () => {
+    const u1 = user('u1', null);
+    const l1 = list('l1', 'u1', [ALPHA]);
+    const a1 = reply('a1', 'l1');
+    const saying = (attachment: Entry) => ({ ...l1, attachment: { type: 'skill_listing', ...attachment } });
+    it.each<[string, string, Buffer]>([
+      ['unreadable-line', 'a line that is cut off', Buffer.concat([file(u1, l1), Buffer.from('{"type":"assis\n'), file(a1)])],
+      ['unreadable-line', 'a line that is not an entry', Buffer.concat([file(u1, l1), Buffer.from('[1]\n'), file(a1)])],
+      ['unreadable-line', 'an empty line', Buffer.concat([file(u1, l1), Buffer.from('\n'), file(a1)])],
+      ['unknown-list', 'a list that is no text', file(u1, saying({ content: [{ name: 'alpha-one' }] }), a1)],
+      ['unknown-list', 'a list with a heading', file(u1, saying({ content: 'Skills:\n- alpha-one: Alpha words.' }), a1)],
+      ['unknown-list', 'a list with no text', file(u1, saying({ names: ['alpha-one'] }), a1)],
+      ['unknown-list', 'a list without an id', file(u1, { ...l1, uuid: undefined }, a1)],
+      ['unknown-list', 'a list without a parent', file(u1, { ...l1, parentUuid: undefined }, a1)],
+      ['two-starts', 'two conversations', file(u1, l1, a1, user('u2', null), reply('a2', 'u2'))],
+      ['broken-chain', 'a message whose parent is missing', file(u1, l1, reply('a1', 'gone'), user('u2', 'a1'))],
+      ['broken-chain', 'entries in a circle', file(u1, l1, a1, user('u2', 'a2'), reply('a2', 'u2'))],
+      ['broken-chain', 'a kept part that is missing', file(u1, l1, a1, boundary('b1', 'a1', { preservedSegment: { headUuid: 'u1', tailUuid: 'gone' } }), user('u2', 'b1'))],
+      ['other-reference', 'another entry that needs the list', file(u1, l1, a1, { type: 'summary', leafUuid: 'l1' })],
+      ['other-reference', "an earlier entry with the list's id", file(u1, user('l1', 'u1'), l1, a1)],
+      ['cannot-relink', 'a parent written some other way', Buffer.concat([file(u1, l1), Buffer.from('{"parentUuid": "l1","type":"assistant","uuid":"a1"}\n')])],
+      ['cannot-relink', 'the same words further up in the line', Buffer.concat([file(u1, l1), Buffer.from('{"type":"assistant","message":{"parentUuid":"l1"},"parentUuid":"l1","uuid":"a1"}\n')])],
+      ['cannot-relink', 'lists in a circle', file(u1, l1, a1, list('l2', 'l3', [ALPHA], { isSidechain: true }), list('l3', 'l2', [ALPHA], { isSidechain: true }), reply('s1', 'l3', { isSidechain: true }))],
+      ['too-long', 'more lines than the host can put back', file(u1, l1, a1, ...Array.from({ length: 20_000 }, () => note))],
+    ])('%s: %s', (code, _what, before) => {
+      expect(withoutOldLists(before, [BETA])).toBe(code);
+    });
+
+    it('but a long transcript with an up-to-date list is no doubt', () => {
+      const before = file(u1, l1, a1, ...Array.from({ length: 20_000 }, () => note));
+      expect(withoutOldLists(before, [ALPHA])).toBe(before);
+    });
+  });
+});
+
+describe('the skills of a turn', () => {
+  let cfg: string;
+  let written: string[];
+  beforeEach(async () => {
+    cfg = await fs.mkdtemp(path.join(os.tmpdir(), 'ax-told-'));
+    written = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation((text) => written.push(String(text)) > 0);
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await fs.rm(cfg, { recursive: true, force: true });
+  });
+  const put = async (id: string, skillMd: string): Promise<void> => {
+    await fs.mkdir(path.join(cfg, 'skills', id), { recursive: true });
+    await fs.writeFile(path.join(cfg, 'skills', id, 'SKILL.md'), skillMd);
+  };
+  const before = file(user('u1', null), list('l1', 'u1', [ALPHA]), reply('a1', 'l1'));
+
+  it('reads what the CLI will list', async () => {
+    const description = ' Notes --- "quoted": \\ é\nand more ';
+    await put('alpha-one', buildSkillMd(buildSkillManifestYaml({ id: 'alpha-one', description, version: 1 }), 'Steps.'));
+    await put('bare', 'Steps only.');
+    await put('empty', buildSkillMd('', 'Steps.'));
+    await put('number', '---\ndescription: 1.50\n---\nSteps.');
+    await fs.mkdir(path.join(cfg, 'skills', 'nothing-in-it'));
+    await fs.symlink(path.join(cfg, 'skills', 'bare'), path.join(cfg, 'skills', 'link'));
+    expect((await readGivenSkills(cfg)).sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+      { name: 'alpha-one', description: description.trim() }, { name: 'bare' }, { name: 'empty' }, { name: 'number' },
+    ]);
+    expect(await readGivenSkills(path.join(cfg, 'no-such-folder'))).toEqual([]);
+  });
+
+  it('says nothing when it leaves a list that is right, or takes out one that is not', async () => {
+    await put('alpha-one', buildSkillMd(buildSkillManifestYaml({ id: 'alpha-one', description: 'Alpha words.', version: 1 }), 'Steps.'));
+    expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: false })).toBe(before);
+    await put('beta-two', buildSkillMd(buildSkillManifestYaml({ id: 'beta-two', description: 'Beta words.', version: 1 }), 'Steps.'));
+    expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: false })).toEqual(file(user('u1', null), reply('a1', 'u1')));
+    const without = file(user('u1', null), reply('a1', 'u1'));
+    expect(await keepSkillListCurrent(without, { configDir: cfg, outsider: true })).toBe(without);
+    expect(written).toEqual([]);
+  });
+
+  it('gives the transcript back when something nobody thought of goes wrong', async () => {
+    vi.spyOn(Buffer, 'concat').mockImplementation(() => {
+      throw new Error('Alpha words.');
+    });
+    expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: false })).toBe(before);
+    expect(written).toEqual(['{"event":"old_skill_list_kept","code":"failed","outsider":false}\n']);
+  });
+
+  it('logs a code, never a word of a skill, and says when the turn is an outsider\'s', async () => {
+    const damaged = Buffer.concat([before, Buffer.from('{"cut\n')]);
+    expect(await keepSkillListCurrent(damaged, { configDir: cfg, outsider: false })).toBe(damaged);
+    await fs.writeFile(path.join(cfg, 'skills'), 'not a folder');
+    expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: true })).toBe(before);
+    expect(written).toEqual([
+      '{"event":"old_skill_list_kept","code":"unreadable-line","outsider":false}\n',
+      '{"event":"old_skill_list_kept","code":"skills-unreadable","outsider":true}\n',
+    ]);
+  });
+});

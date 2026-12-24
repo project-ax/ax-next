@@ -158,13 +158,18 @@ vi.mock('@ax/agent-runner-core/internal/transcript-delta.js', async (importOrigi
 // Wraps the real factory (harmless — its output is never invoked here) so we
 // can assert what root main() actually passed.
 const createJsonlTranscriptSourceSpy = vi.fn();
+/** What main() does with a transcript on its way back in. */
+let restoredSeam: ((bytes: Buffer) => Promise<Buffer>) | undefined;
 vi.mock('../jsonl-transcript-source.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../jsonl-transcript-source.js')>();
   return {
     ...actual,
-    createJsonlTranscriptSource: (transcriptDir: string, sdkCwd: string) => {
+    createJsonlTranscriptSource: (
+      ...[transcriptDir, sdkCwd, restored]: Parameters<typeof actual.createJsonlTranscriptSource>
+    ) => {
       createJsonlTranscriptSourceSpy(transcriptDir, sdkCwd);
-      return actual.createJsonlTranscriptSource(transcriptDir, sdkCwd);
+      restoredSeam = restored;
+      return actual.createJsonlTranscriptSource(transcriptDir, sdkCwd, restored);
     },
   };
 });
@@ -3540,6 +3545,39 @@ describe('main()', () => {
   // ---------------------------------------------------------------------
 
   describe('Phase C: SDK resume(sessionId)', () => {
+    it("checks a transcript's list of skills against the skills folder, and knows an outsider's turn", async () => {
+      setEnv({ ...COMPLETE_ENV, AX_USERFILES_READONLY: '1' });
+      fakeClient = buildFakeClient();
+      fakeClient.call.mockImplementation(async (action: string) =>
+        action === 'session.get-config'
+          ? {
+              userId: 'u-test',
+              agentId: 'a-test',
+              agentConfig: { allowedTools: [], mcpConfigIds: [], model: 'anthropic/claude-sonnet-4-7', runner: 'claude-sdk' },
+              conversationId: null,
+              runnerSessionId: null,
+            }
+          : { tools: [], files: [], hosts: [] },
+      );
+      fakeInbox = buildFakeInbox([cancelEntry]);
+      queryMock.mockImplementation(async function* () {});
+      const { main } = await import('../main.js');
+      expect(await main()).toBe(0);
+
+      const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      onTestFinished(() => stderrSpy.mockRestore());
+      const message = '{"parentUuid":"l1","type":"user","message":{"content":"hi"},"uuid":"u1"}\n';
+      const list =
+        '{"parentUuid":null,"attachment":{"type":"skill_listing","content":"- gone: Words."},"type":"attachment","uuid":"l1"}\n';
+      expect((await restoredSeam!(Buffer.from(list + message))).toString()).toBe(message.replace('"l1"', 'null'));
+      expect(stderrSpy).not.toHaveBeenCalled();
+      const damaged = Buffer.from(`${list}{"cut\n${message}`);
+      expect(await restoredSeam!(damaged)).toBe(damaged);
+      expect(stderrSpy.mock.calls.map((c) => c[0])).toEqual([
+        '{"event":"old_skill_list_kept","code":"unreadable-line","outsider":true}\n',
+      ]);
+    });
+
     it('runnerSessionId set on session.get-config: passes options.resume to query()', async () => {
       setEnv(COMPLETE_ENV);
       fakeClient = buildFakeClient();

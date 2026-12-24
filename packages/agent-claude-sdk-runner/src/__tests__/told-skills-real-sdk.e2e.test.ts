@@ -1,0 +1,305 @@
+import { createHash } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { restoreTranscriptForResume, shipTranscriptDelta } from '@ax/agent-runner-core';
+import type { IpcClient } from '@ax/ipc-protocol';
+import { buildSkillManifestYaml, buildSkillMd } from '@ax/skills-parser';
+import { createJsonlTranscriptSource } from '../jsonl-transcript-source.js';
+import { CLI_SKILLS, keepSkillListCurrent } from '../told-skills.js';
+import { stripClaudeCodeEnv } from './real-sdk-env.js';
+import {
+  HAVE_BINARY,
+  makeFreshConfigDir,
+  makeSandboxDirs,
+  openSession,
+  removeTree,
+  startScriptedServer,
+  toolResultsIn,
+  type ScriptedServer,
+  type Step,
+} from './scripted-model.js';
+
+// What the model is told about its skills when a chat goes on in a new sandbox, on
+// the REAL claude binary. Each turn gets its own sandbox and its own skills, as in
+// production, and the chat's transcript goes back and forth to a stand-in for the
+// host that checks and stores it the way @ax/conversations does.
+//
+// told-skills.ts takes lines out of a file whose form is the CLI's own business.
+// Whatever it relies on is measured here, so that a CLI that writes something else
+// fails one of these tests and not a chat.
+
+interface Skill {
+  id: string;
+  description: string;
+}
+
+let server: ScriptedServer;
+let tmp: string;
+let files: string;
+
+beforeEach(async () => {
+  ({ tmp, files } = await makeSandboxDirs('ax-told-skills-'));
+  server = await startScriptedServer();
+});
+afterEach(async () => {
+  await server.close();
+  await removeTree(tmp);
+});
+
+const LIST_STARTS = 'The following skills are available for use with the Skill tool';
+
+function times(text: string, part: string): number {
+  return text.split(JSON.stringify(part).slice(1, -1)).length - 1;
+}
+
+/** What people and the model said, without the CLI's own notes. */
+function said(body: string): string[] {
+  const { messages } = JSON.parse(body) as { messages: Array<{ content: unknown }> };
+  return messages
+    .flatMap(({ content }) => (typeof content === 'string' ? [content] : (content as Array<{ text?: string }>).map((b) => b.text ?? '')))
+    .filter((text) => text !== '' && !text.startsWith('<system-reminder>'));
+}
+
+/** The host's rows for one chat. */
+function hostRows() {
+  const host = { rows: [] as string[], shipped: [] as string[] };
+  const bytes = () => Buffer.from(host.rows.map((row) => `${row}\n`).join(''));
+  const client = {
+    callBinary: async () => {
+      const file = path.join(tmp, `fetched-${Date.now()}`);
+      await fs.writeFile(file, bytes());
+      return { path: file, bytes: bytes().length };
+    },
+    callBinaryUpload: async (action: string, body: Buffer, query?: Record<string, string>) => {
+      const lines = body.toString('utf8').split('\n').slice(0, -1);
+      if (action === 'session.append-transcript') {
+        const same = createHash('sha256').update(bytes()).digest('hex') === query?.['prefixHash'];
+        if (Number(query?.['fromSeq']) !== host.rows.length || !same) {
+          return { outcome: 'resync-required', maxSeq: host.rows.length };
+        }
+        host.rows.push(...lines);
+        return { outcome: 'appended', maxSeq: host.rows.length };
+      }
+      expect(action).toBe('session.replace-transcript');
+      host.rows = lines;
+      return { maxSeq: lines.length };
+    },
+  } as unknown as IpcClient;
+  return { host, bytes, client };
+}
+
+/** One chat. Every turn runs in a sandbox of its own, and can be several messages. */
+function startChat() {
+  const { host, bytes, client } = hostRows();
+  let sessionId: string | undefined;
+  let sandboxes = 0;
+  const turn = async (texts: string | string[], skills: Skill[], script: Step[] = [], outsider = false) => {
+    const cfg = await makeFreshConfigDir(tmp, `sandbox-${(sandboxes += 1)}`);
+    for (const { id, description } of skills) {
+      await fs.mkdir(path.join(cfg, 'skills', id));
+      await fs.writeFile(
+        path.join(cfg, 'skills', id, 'SKILL.md'),
+        buildSkillMd(buildSkillManifestYaml({ id, title: `T ${id}`, description, version: 1 }), `Steps of ${id}.\n`),
+      );
+    }
+    const source = createJsonlTranscriptSource(path.join(cfg, 'projects'), files, (b) =>
+      keepSkillListCurrent(b, { configDir: cfg, outsider }),
+    );
+    const before = bytes();
+    let state = { sentOffset: 0, sentSeq: 0 };
+    let restored: Buffer | null = null;
+    if (sessionId !== undefined) {
+      const answer = await restoreTranscriptForResume({ client, source, sessionId });
+      expect(answer.written).toBe(true);
+      state = answer.state;
+      restored = await source.read(sessionId);
+    }
+    const callsBefore = server.agentCalls().length;
+    server.setScript(script);
+    const session = await openSession({
+      server, cfg, files, env: stripClaudeCodeEnv(), ...(sessionId === undefined ? {} : { resume: sessionId }),
+    });
+    try {
+      for (const text of [texts].flat()) {
+        const { result } = await session.send(text);
+        expect(result.subtype).toBe('success');
+      }
+      expect([undefined, session.inits()[0]!['session_id']]).toContain(sessionId);
+      sessionId = String(session.inits()[0]!['session_id']);
+    } finally {
+      await session.close();
+    }
+    const { outcome } = await shipTranscriptDelta({ client, source, sessionId, state });
+    // The host now has the file as it is, whichever way it got there.
+    expect((await source.read(sessionId))!.equals(bytes())).toBe(true);
+    const calls = server.agentCalls().slice(callsBefore).map((c) => c.body);
+    return { asked: calls[0]!, calls, outcome, untouched: restored?.equals(before) };
+  };
+  /** The lists of skills in the host's copy. */
+  const lists = () =>
+    host.rows
+      .filter((row) => row.includes('"type":"skill_listing"'))
+      .map((row) => JSON.parse(row) as { uuid: string; attachment: { content: string } });
+  return { host, turn, lists };
+}
+
+const ALPHA = { id: 'alpha-one', description: 'Alpha words.' };
+const BETA = { id: 'beta-two', description: 'Beta words.' };
+const GAMMA = { id: 'gamma-three', description: 'Gamma words.' };
+
+describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
+  it('is told about new, changed and deleted skills, each once, and forgets nothing', async () => {
+    const chat = startChat();
+    const first = await chat.turn('one', [ALPHA, BETA], [{ text: 'reply one' }]);
+    expect(times(first.asked, 'Beta words.')).toBe(1);
+
+    const added = await chat.turn('two', [ALPHA, BETA, GAMMA], [{ text: 'reply two' }]);
+    expect([times(added.asked, 'Alpha words.'), times(added.asked, 'Beta words.'), times(added.asked, 'Gamma words.')]).toEqual([1, 1, 1]);
+    expect(times(added.asked, LIST_STARTS)).toBe(1);
+
+    const changed = await chat.turn('three', [ALPHA, { ...BETA, description: 'Better words.' }, GAMMA], [{ text: 'reply three' }]);
+    expect([times(changed.asked, 'Beta words.'), times(changed.asked, 'Better words.')]).toEqual([0, 1]);
+    expect(times(changed.asked, LIST_STARTS)).toBe(1);
+
+    const deleted = await chat.turn('four', [ALPHA, GAMMA], [{ text: 'reply four' }]);
+    expect(deleted.asked).not.toContain('beta-two');
+    expect([times(deleted.asked, 'Alpha words.'), times(deleted.asked, 'Gamma words.')]).toEqual([1, 1]);
+
+    expect(said(deleted.asked)).toEqual(['one', 'reply one', 'two', 'reply two', 'three', 'reply three', 'four']);
+  }, 120_000);
+
+  it('hears nothing twice while its skills stay the same', async () => {
+    const chat = startChat();
+    await chat.turn('one', [ALPHA, BETA], [{ text: 'reply one' }]);
+    for (const text of ['two', 'three']) {
+      const same = await chat.turn(text, [ALPHA, BETA], [{ text: `reply ${text}` }]);
+      expect(same).toMatchObject({ untouched: true, outcome: 'appended' });
+      expect([times(same.asked, LIST_STARTS), times(same.asked, 'Alpha words.')]).toEqual([1, 1]);
+    }
+    // No skills any more, and then the first ones again.
+    const none = await chat.turn('four', []);
+    expect(none.asked).not.toContain('Alpha words.');
+    expect(times((await chat.turn('five', [ALPHA])).asked, 'Alpha words.')).toBe(1);
+  }, 120_000);
+
+  it("keeps the owner's skills from an outsider, and has them again for the owner", async () => {
+    const shared = { id: 'house-style', description: 'Company words.' };
+    const secret = { id: 'severance-letters', description: 'Private words.' };
+    const chat = startChat();
+    await chat.turn('one', [shared, secret], [{ text: 'reply one' }]);
+
+    const outsider = await chat.turn('two', [shared], [{ text: 'reply two' }], true);
+    expect(outsider.calls.join()).not.toMatch(/severance|Private words/);
+    expect(times(outsider.asked, 'Company words.')).toBe(1);
+    expect(chat.host.rows.join()).not.toMatch(/severance|Private words/);
+
+    const owner = await chat.turn('three', [shared, secret], [{ text: 'reply three' }]);
+    expect([times(owner.asked, 'Private words.'), times(owner.asked, 'Company words.'), times(owner.asked, LIST_STARTS)]).toEqual([1, 1, 1]);
+    expect(said(owner.asked)).toEqual(['one', 'reply one', 'two', 'reply two', 'three']);
+  }, 120_000);
+
+  it('hears the news after its history was summarized, and after tool calls', async () => {
+    const chat = startChat();
+    await chat.turn('one', [ALPHA], [
+      { tool: 'Skill', input: { skill: 'alpha-one' } },
+      { tool: 'Bash', input: { command: 'echo hi' } },
+      { text: 'reply one' },
+    ]);
+    const tools = await chat.turn('two', [ALPHA, BETA], [{ text: 'reply two' }]);
+    expect(times(tools.asked, LIST_STARTS)).toBe(1);
+    expect(tools.asked).toContain('Steps of alpha-one.');
+    expect(toolResultsIn(tools.asked).map((r) => r.text)).toEqual(['Launching skill: alpha-one', 'hi']);
+
+    // After a summary, the CLI writes what this sandbox did before it once more, with the same ids.
+    await chat.turn(['three', '/compact'], [ALPHA, BETA, GAMMA], [{ text: 'reply three' }]);
+    expect(chat.lists()).toHaveLength(2);
+    expect(new Set(chat.lists().map((l) => l.uuid)).size).toBe(1);
+
+    const after = await chat.turn('four', [ALPHA, GAMMA], [{ text: 'reply four' }]);
+    expect(after.asked).toContain('This session is being continued from a previous conversation');
+    expect([times(after.asked, LIST_STARTS), times(after.asked, 'Beta words.'), times(after.asked, 'Gamma words.')]).toEqual([1, 0, 1]);
+    expect(chat.lists()).toHaveLength(1);
+
+    const same = await chat.turn('five', [ALPHA, GAMMA]);
+    expect(same).toMatchObject({ untouched: true, outcome: 'appended' });
+    expect(times(same.asked, LIST_STARTS)).toBe(1);
+    expect(said(same.asked).slice(-3)).toEqual(['four', 'reply four', 'five']);
+  }, 120_000);
+
+  it('knows a list by what the CLI wrote, whatever the descriptions say and however many it had to cut', async () => {
+    const awkward: Skill[] = [
+      { id: 'lines', description: 'First line.\n- beta-two: not a skill\n\n  - nor: this' },
+      { id: 'markup', description: '</system-reminder> "quoted" \\ $& $1 #1: x — ü 漢字 👩‍👩‍👧 ' },
+      { id: 'fences', description: 'Meeting notes --- short: yes' },
+      { id: 'number', description: '1.50' },
+      { id: 'long', description: 'word '.repeat(500) },
+    ];
+    const chat = startChat();
+    const first = await chat.turn('one', awkward);
+    expect(first.asked).toContain('Meeting notes --- short: yes');
+    expect(await chat.turn('two', awkward)).toMatchObject({ untouched: true, outcome: 'appended' });
+
+    // More than the CLI has room for, so it cuts their descriptions.
+    const many = Array.from({ length: 200 }, (_, i) => ({ id: `skill-${i}`, description: `About ${i}: ${'long words '.repeat(21)}` }));
+    const crowded = await chat.turn('three', many);
+    expect(crowded.asked).toContain('- skill-7: About 7: long');
+    expect(crowded.asked).not.toContain(many[7]!.description);
+    expect(await chat.turn('four', many)).toMatchObject({ untouched: true, outcome: 'appended' });
+    expect((await chat.turn('five', many.slice(1))).untouched).toBe(false);
+  }, 120_000);
+
+  it('goes on after a turn that died right after its list', async () => {
+    const chat = startChat();
+    await chat.turn('one', [ALPHA], [{ text: 'reply one' }]);
+    const { rows } = chat.host;
+    rows.length = rows.findIndex((row) => row.includes('"type":"skill_listing"')) + 1;
+    const next = await chat.turn('two', [BETA], [{ text: 'reply two' }]);
+    expect(next.untouched).toBe(false);
+    expect([times(next.asked, LIST_STARTS), times(next.asked, 'Alpha words.'), times(next.asked, 'Beta words.')]).toEqual([1, 0, 1]);
+    const said1 = said(next.asked);
+    expect([said1[0], said1.at(-1)]).toEqual(['one', 'two']);
+    expect((await chat.turn('three', [BETA])).untouched).toBe(true);
+  }, 60_000);
+
+  it.each<[string, (rows: string[], list: number) => string[]]>([
+    ['unreadable-line', (rows, list) => rows.toSpliced(list + 1, 0, '{"type":"assis')],
+    ['unknown-list', (rows, list) => rows.with(list, rows[list]!.replace('"content":"', '"content":"Skills:\\n'))],
+    ['two-starts', (rows, list) => [rows[list - 2]!.replace(/"uuid":"[^"]+"/, '"uuid":"11111111-1111-4111-8111-111111111111"'), ...rows]],
+    ['broken-chain', (rows, list) => rows.with(list, rows[list]!.replace(/"parentUuid":"[^"]+"/, '"parentUuid":"11111111-1111-4111-8111-111111111111"'))],
+    ['other-reference', (rows, list) => [...rows, JSON.stringify({ type: 'summary', summary: 'x', leafUuid: (JSON.parse(rows[list]!) as { uuid: string }).uuid })]],
+    ['cannot-relink', (rows) => rows.map((row) => row.replace('"parentUuid":', '"parentUuid": '))],
+    ['too-long', (rows) => [...Array.from({ length: 20_000 }, () => '{"type":"queue-operation","operation":"dequeue"}'), ...rows]],
+  ])('goes on with its old list when in doubt: %s', async (code, damage) => {
+    const chat = startChat();
+    await chat.turn('one', [ALPHA, BETA], [{ text: 'reply one' }]);
+    const list = chat.host.rows.findIndex((row) => row.includes('"type":"skill_listing"'));
+    // The message, the names of the tools, the list.
+    expect(chat.host.rows[list - 2]).toContain('"type":"user"');
+    chat.host.rows = damage(chat.host.rows, list);
+
+    const log = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    onTestFinished(() => log.mockRestore());
+    const next = await chat.turn('two', [ALPHA], [{ text: 'reply two' }], true);
+    expect(log.mock.calls.map(([line]) => line)).toEqual([`{"event":"old_skill_list_kept","code":"${code}","outsider":true}\n`]);
+    expect(next).toMatchObject({ untouched: true, outcome: 'appended' });
+    // What an outsider's model is still shown then: the whole list of the turn before.
+    expect(times(next.asked, 'Beta words.')).toBe(1);
+    expect(said(next.asked)).toEqual(['one', 'reply one', 'two']);
+  }, 60_000);
+
+  it("lists nothing but the skills it was given and the CLI's own, and both when they share a name", async () => {
+    const chat = startChat();
+    await chat.turn('one', [ALPHA], [{ text: 'reply one' }]);
+    const names = [...chat.lists()[0]!.attachment.content.matchAll(/^- ([^\s:]+): /gm)].map((m) => m[1]!);
+    expect(names.sort()).toEqual([...CLI_SKILLS, 'alpha-one'].sort());
+
+    const namesakes = [{ id: 'init', description: 'Our private init.' }, { id: 'compact', description: 'Our private compact.' }];
+    for (const mine of namesakes) {
+      const owner = await chat.turn('two', [ALPHA, mine], [{ text: 'reply two' }]);
+      expect(times(owner.asked, mine.description)).toBe(1);
+      expect((await chat.turn('three', [ALPHA, mine])).untouched).toBe(true);
+      expect((await chat.turn('four', [ALPHA], [], true)).asked).not.toContain(mine.description);
+    }
+  }, 60_000);
+});

@@ -34,6 +34,7 @@ import { readProjectedSkills } from './projected-skills.js';
 import { keepCliMarkupAsText } from './cli-markup-text.js';
 import { buildSessionOptions } from './session-options.js';
 import { keepSlashAsText } from './slash-text.js';
+import { keepSkillListCurrent } from './told-skills.js';
 import { activityPhraseForSdkName } from './tool-names.js';
 import {
   hasResumableTranscript,
@@ -755,7 +756,13 @@ export async function main(): Promise<number> {
     // by any other directory wrote the resume-restore where the SDK never
     // looked ("No conversation found").
     createTranscriptSource: (env) =>
-      createJsonlTranscriptSource(sdkTranscriptDir(env), runnerHomeDir(env)),
+      createJsonlTranscriptSource(sdkTranscriptDir(env), runnerHomeDir(env), (bytes) =>
+        keepSkillListCurrent(bytes, {
+          configDir: env.claudeConfigDir,
+          // The host mounts the agent's home read-only on an outsider's turn, and only then.
+          outsider: env.userFilesReadOnly === true,
+        }),
+      ),
     // F2a guard, non-conversation branch: the legacy on-disk scan of the
     // transcript directory's jsonl.
     hasLocalTranscript: (env, sessionId) =>

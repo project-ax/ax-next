@@ -131,6 +131,7 @@ async function writeJsonl(
   sdkCwd: string,
   sessionId: string,
   bytes: Buffer,
+  restored: (bytes: Buffer) => Promise<Buffer>,
 ): Promise<TranscriptWriteOutcome> {
   // Refuse BEFORE writing: adopting the bytes and then reporting 'unusable'
   // would leave a foreign jsonl sitting at the path the SDK reads, so a later
@@ -152,7 +153,7 @@ async function writeJsonl(
   const dir = join(transcriptDir, slug);
   await mkdir(dir, { recursive: true, mode: 0o755 });
   const jsonlPath = join(dir, `${sessionId}.jsonl`);
-  await writeFile(jsonlPath, bytes);
+  await writeFile(jsonlPath, await restored(bytes));
   return 'accepted';
 }
 
@@ -163,10 +164,15 @@ async function writeJsonl(
  *
  * `transcriptDir` directly holds the slug dirs; `sdkCwd` is the directory the
  * SDK subprocess runs in (what `write` slugs).
+ *
+ * `restored` may change a transcript of our own on its way to that file. The next
+ * ship then finds that the file no longer starts with the host's lines, and
+ * replaces them all (`shipTranscriptDelta`), as it does when the SDK rewrites a line.
  */
 export function createJsonlTranscriptSource(
   transcriptDir: string,
   sdkCwd: string,
+  restored: (bytes: Buffer) => Promise<Buffer> = async (bytes) => bytes,
 ): TranscriptSource {
   return {
     // The seam is BYTES, not a path (see TranscriptSource in
@@ -178,6 +184,6 @@ export function createJsonlTranscriptSource(
       return readFile(jsonlPath);
     },
     write: (sessionId: string, bytes: Buffer) =>
-      writeJsonl(transcriptDir, sdkCwd, sessionId, bytes),
+      writeJsonl(transcriptDir, sdkCwd, sessionId, bytes, restored),
   };
 }
