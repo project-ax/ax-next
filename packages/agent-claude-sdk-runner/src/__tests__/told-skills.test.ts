@@ -86,13 +86,19 @@ describe('withoutOldLists', () => {
     expect(withoutOldLists(before.subarray(0, -1), [ALPHA])).toEqual(Buffer.from((odd + child.replace('"l1"', '"u1"')).slice(0, -1)));
   });
 
+  const said = (text: string) => file(user('u1', null), list('l1', 'u1', [], { attachment: { type: 'skill_listing', content: text } }), reply('a1', 'l1'));
+
   it('knows a skill whose description the CLI cut, or left out', () => {
     const long = { name: 'long', description: 'x'.repeat(1537) };
-    const said = (text: string) => file(user('u1', null), list('l1', 'u1', [], { attachment: { type: 'skill_listing', content: text } }), reply('a1', 'l1'));
-    for (const text of [`- long: ${'x'.repeat(1535)}…`, `- long: ${'x'.repeat(40)}…`, '- long']) {
+    for (const text of [`- long: ${'x'.repeat(1535)}…`, '- long']) {
       const before = said(text);
       expect(withoutOldLists(before, [long])).toBe(before);
     }
+    // Too many for the CLI's room: it cuts them all shorter.
+    const many = Array.from({ length: 14 }, (_, i) => ({ name: `long-${i}`, description: `${i} ${'x'.repeat(1500)}` }));
+    const cut = said(many.map((s) => `- ${s.name}: ${s.description.slice(0, 40)}…`).join('\n'));
+    expect(withoutOldLists(cut, many)).toBe(cut);
+    expect(changed(cut, many.with(3, { name: 'long-3', description: `other ${'x'.repeat(1500)}` }))).toHaveLength(2);
     // Ours without a description we can read: its name is all there is to go by.
     const before = said('- long: Steps of long.');
     expect(withoutOldLists(before, [{ name: 'long' }])).toBe(before);
@@ -104,6 +110,53 @@ describe('withoutOldLists', () => {
     const before = file(user('u1', null), list('l1', 'u1', [tricky, ALPHA]), reply('a1', 'l1'));
     expect(withoutOldLists(before, [tricky, ALPHA])).toBe(before);
     expect(changed(before, [ALPHA])).toHaveLength(2);
+  });
+
+  it('knows that a description which ends in dots of its own was not cut', () => {
+    const before = file(user('u1', null), list('l1', 'u1', [{ name: 'notes', description: 'Writes notes…' }, ALPHA]), reply('a1', 'l1'));
+    expect(changed(before, [{ name: 'notes', description: 'Writes notes for clients, in French.' }, ALPHA])).toHaveLength(2);
+    expect(withoutOldLists(before, [{ name: 'notes', description: 'Writes notes…' }, ALPHA])).toBe(before);
+  });
+
+  it.each([
+    ['its first line', 'Writes notes.\nUse it after calls.', 'Writes notes.'],
+    ['its first line, when the second was a point of a list', 'Writes notes.\n- after calls', 'Writes notes.'],
+    ['its first line, when the second looked like a skill', 'Writes notes.\n- calls: after them', 'Writes notes.'],
+    ['its first line, when the second looked like a skill without a description', 'Writes notes.\n- calls\nand so on', 'Writes notes.'],
+    ['its first two', 'Writes notes.\n\nUse it after calls.', 'Writes notes.\n'],
+    ['another text, when it had one-word points', 'For:\n- one\nand\n- two', 'For one and two.'],
+  ])('takes the list out for a description brought back to %s', (_what, old, now) => {
+    for (const after of [[], [BETA]]) {
+      const before = file(user('u1', null), list('l1', 'u1', [ALPHA, { name: 'notes', description: old }, ...after]), reply('a1', 'l1'));
+      expect(changed(before, [ALPHA, { name: 'notes', description: now }, ...after])).toEqual([user('u1', null), reply('a1', 'u1')]);
+    }
+  });
+
+  it('can tell for any list the CLI wrote whether it still says the same', () => {
+    // As the CLI writes them, for descriptions of up to five lines of every kind.
+    const LINES = ['', 'Writes notes.', 'Use it: after calls.', '- one', '- b c', '- two: more', '- beta-two: other', '- init: other', '-', '- ', ' - in', '- a:', 'Ends…', '- cut…'];
+    let seed = 8;
+    const upTo = (n: number): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31;
+      return Math.floor((seed / 2 ** 31) * n);
+    };
+    const describe = (): string => Array.from({ length: 1 + upTo(5) }, () => LINES[upTo(LINES.length)]).join('\n').trim() || 'None.';
+    const outcomes = { same: 0, other: 0 };
+    for (let round = 0; round < 20_000; round += 1) {
+      const old = ['alpha-one', 'beta-two', 'init'].map((name) => ({ name, description: describe() }));
+      // One of them changes, often by losing or gaining lines at the end.
+      const at = upTo(3);
+      const lines = old[at]!.description.split('\n');
+      const other = [describe(), lines.slice(0, 1 + upTo(lines.length)).join('\n').trim(), `${old[at]!.description}\n${describe()}`][upTo(3)]!;
+      const now = old.with(at, { name: old[at]!.name, description: other || 'None.' });
+      const before = file(user('u1', null), list('l1', 'u1', old), reply('a1', 'l1'));
+      const after = withoutOldLists(before, now);
+      const isSame = old[at]!.description === now[at]!.description;
+      outcomes[isSame ? 'same' : 'other'] += 1;
+      const what = typeof after === 'string' ? after : after === before ? 'same' : 'other';
+      if (what !== (isSame ? 'same' : 'other')) expect({ what, old, now }).toBeUndefined();
+    }
+    expect(Math.min(outcomes.same, outcomes.other)).toBeGreaterThan(1000);
   });
 
   it('adds up a list and a later one with only the new skills', () => {

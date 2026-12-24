@@ -39,6 +39,7 @@ import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { loadAsWritten, splitSkillMd } from '@ax/skills-parser';
 import type { Restored } from './jsonl-transcript-source.js';
+import { buildSkillListingEnv } from './skill-listing-env.js';
 
 /** A skill this turn has. Without a description when we can't tell which one the CLI will show. */
 export interface GivenSkill {
@@ -225,7 +226,7 @@ export function withoutOldLists(bytes: Buffer, skills: readonly GivenSkill[], st
   for (const line of lists) {
     const entries = typeof line.id === 'string' && line.parent !== undefined ? entriesIn(line.list, skills) : undefined;
     if (entries === undefined) return 'unknown-list';
-    const current = entries.filter(({ name, text }) => saysTheSame(text, given.get(name), strict));
+    const current = upToDate(entries, given, strict);
     told.set(line, current.map((e) => e.name));
     const others = entries.filter((e) => !current.includes(e)).map((e) => e.name);
     // One entry of each of these names is the CLI's own. A second one was ours.
@@ -309,22 +310,29 @@ interface ListEntry {
   text: string | undefined;
 }
 
-const NEXT_ENTRY = /^- (\S+?)(?:: ([\s\S]*?))?(?=\n- \S+?(?:: |\n|$)|$)/;
+/** The rest of an entry: up to the next line that can start one. */
+const REST_OF_ENTRY = /^[^\n]*(?:\n(?!- \S+?(?:: |\n|$))[^\n]*)*/;
 
-/** A list's entries, or undefined if it isn't in the form we know. */
+/**
+ * A list's entries, or undefined if it isn't in the form we know.
+ *
+ * A line of a description can look like the next entry. So one of ours is taken as a
+ * whole where it stands as it is today. An older one may come out in parts, or with
+ * too much: either way it says something else than today's, which is what counts.
+ */
 function entriesIn(list: unknown, skills: readonly GivenSkill[]): ListEntry[] | undefined {
   if (typeof list !== 'string') return undefined;
-  // Ours first, as a whole: a line of a description can look like the next entry.
-  const ours = skills
-    .filter((s) => s.description !== undefined)
-    .map((s) => [`- ${s.name}: ${shown(s)}`, s.name, shown(s)] as const);
+  const ours = skills.filter((s) => s.description !== undefined).map((s) => [`- ${s.name}: ${shown(s)}`, s.name] as const);
   const entries: ListEntry[] = [];
   for (let rest = list; rest !== ''; ) {
-    const [whole, name, text] =
-      ours.find(([entry]) => rest === entry || rest.startsWith(`${entry}\n`)) ?? NEXT_ENTRY.exec(rest) ?? [];
-    if (whole === undefined || name === undefined) return undefined;
-    entries.push({ name, text });
-    rest = rest.slice(whole.length + 1);
+    const [start, name] =
+      ours.find(([entry]) => rest === entry || rest.startsWith(`${entry}\n`)) ?? /^- (\S+?)(?=: |\n|$)/.exec(rest) ?? [];
+    if (start === undefined || name === undefined) return undefined;
+    // Today's description can be the first lines of the older one. Then more follows here.
+    const length = start.length + REST_OF_ENTRY.exec(rest.slice(start.length))![0].length;
+    const text = rest.slice(`- ${name}: `.length, length);
+    entries.push({ name, text: length === `- ${name}`.length ? undefined : text });
+    rest = rest.slice(length + 1);
   }
   return entries;
 }
@@ -334,13 +342,23 @@ function shown({ description }: GivenSkill): string | undefined {
   return description !== undefined && description.length > 1536 ? `${description.slice(0, 1535)}…` : description;
 }
 
-function saysTheSame(text: string | undefined, skill: GivenSkill | undefined, strict: boolean): boolean {
-  if (skill === undefined) return false;
-  const now = shown(skill);
-  if (text === undefined || text === now) return true;
-  if (now === undefined) return !strict;
-  // In a list that is too long for its room, the CLI cuts the descriptions shorter.
-  return text.endsWith('…') && now.startsWith(text.slice(0, -1));
+/**
+ * The CLI cuts descriptions shorter when the list is too long for its room. It counts in
+ * columns, of which a character takes two at most, so it never cuts a list of this length.
+ */
+const NEVER_CUT = Number(buildSkillListingEnv()['SLASH_COMMAND_TOOL_CHAR_BUDGET']) / 2;
+
+/** The entries of a list that say what the skill says now. */
+function upToDate(entries: ListEntry[], given: Map<string, GivenSkill>, strict: boolean): ListEntry[] {
+  const now = (name: string): string | undefined => shown(given.get(name) ?? { name });
+  const length = entries.reduce((sum, { name, text }) => sum + `- ${name}: ${now(name) ?? text ?? ''}\n`.length, 0);
+  return entries.filter(({ name, text }) => {
+    if (!given.has(name)) return false;
+    const description = now(name);
+    if (text === undefined || text === description) return true;
+    if (description === undefined) return !strict;
+    return length > NEVER_CUT && text.endsWith('…') && description.startsWith(text.slice(0, -1));
+  });
 }
 
 /** The transcript without the entries in `gone`, which has the parent of each. */

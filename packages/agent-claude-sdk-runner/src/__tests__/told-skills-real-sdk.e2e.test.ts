@@ -272,6 +272,21 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
     expect((await chat.turn('five', many.slice(1))).untouched).toBe(false);
   }, 120_000);
 
+  it.each([
+    ['ended in a sentence', 'Writes notes.\nUse it after calls.', 'Writes notes.'],
+    ['ended in a point of a list', 'Writes notes.\n- after calls', 'Writes notes.'],
+    ['ended in dots', 'Writes notes…', 'Writes notes for clients, in French.'],
+  ])('hears of a changed description when the old one %s, and of the skills after that', async (_what, old, now) => {
+    const chat = startChat();
+    await chat.turn('one', [{ id: 'notes', description: old }, ALPHA], [{ text: 'reply one' }]);
+    const changed = await chat.turn('two', [{ id: 'notes', description: now }, ALPHA], [{ text: 'reply two' }]);
+    expect(changed.asked).toContain(JSON.stringify(`- notes: ${now}\n- `).slice(1, -1));
+    expect([times(changed.asked, LIST_STARTS), times(changed.asked, old)]).toEqual([1, 0]);
+    const added = await chat.turn('three', [{ id: 'notes', description: now }, ALPHA, BETA], [{ text: 'reply three' }]);
+    expect([times(added.asked, LIST_STARTS), times(added.asked, 'Beta words.')]).toEqual([1, 1]);
+    expect(said(added.asked)).toEqual(['one', 'reply one', 'two', 'reply two', 'three']);
+  }, 60_000);
+
   it('goes on after a turn that died right after its list', async () => {
     const chat = startChat();
     await chat.turn('one', [ALPHA], [{ text: 'reply one' }]);
