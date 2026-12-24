@@ -45,12 +45,13 @@ export function SkillFiles({ files, read, onGone }: Props) {
     <Disclosure
       key={path}
       summary={
-        <>
+        // One run of text, so the word keeps its place after a name that wraps.
+        <Text role="meta" inline>
           <Text role="code" inline>
             <bdi>{path}</bdi>
           </Text>
           {(change === 'new' || change === 'changed') && ` ${change}`}
-        </>
+        </Text>
       }
     >
       <FileText path={path} contents={contents} load={load} />

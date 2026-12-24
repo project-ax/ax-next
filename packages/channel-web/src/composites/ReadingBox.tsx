@@ -5,6 +5,9 @@
  * It is a named group, and a Tab stop only while there is more in it than it shows: then the keyboard has to reach it to
  * scroll it. Some systems hide the scrollbar until something moves, so a line under the box says there is more.
  *
+ * A box that scrolls cuts off what sticks out of it, so it is a little wider than its text: room for the ring around what
+ * the keyboard is on.
+ *
  * It grows to the height a composer grows to, like the other boxes here that scroll (`TaskProseBox` says why it is that
  * one; Tailwind scans this comment too, so the classes are described here, not named).
  */
@@ -35,7 +38,7 @@ export const ReadingBox = defineComposite({
             role="group"
             aria-label={label}
             tabIndex={overflows ? 0 : -1}
-            className="ax-max-h-composer ax-overflow-y-auto focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring"
+            className="-ax-m-xs ax-max-h-composer ax-overflow-y-auto ax-p-xs focus-visible:ax-outline focus-visible:ax-outline-2 focus-visible:ax-outline-offset-2 focus-visible:ax-outline-line-ring"
           >
             {/* Watched as well as the box: opening something in it makes this taller, and not always the box. */}
             <div>{children}</div>
