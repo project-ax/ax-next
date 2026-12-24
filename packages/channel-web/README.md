@@ -37,8 +37,10 @@ Tests cover: design tokens, mock store + auth + sessions + completions + admin e
 ## App screens in Storybook
 
 ```bash
-pnpm --filter @ax/channel-web storybook
+pnpm storybook
 ```
+
+Run it from the repo root and open http://localhost:6008. It builds what it needs, then shows the app's screens and, under "Building blocks", every `@project-ax/ui` part. They're two Storybooks sharing a sidebar, so ports 6006 and 6008 both need to be free. For the app's screens alone, use `pnpm --filter @ax/channel-web storybook`.
 
 Every main screen, with made-up data and no backend. Each story is the whole app at one address. Use the toolbar to switch between phone, tablet and desktop, and between light and dark.
 

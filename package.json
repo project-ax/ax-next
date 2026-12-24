@@ -20,6 +20,7 @@
     "lint:ui:suppress": "eslint packages/channel-web/src --suppress-rule ax-ui/no-arbitrary-values --suppress-rule ax-ui/no-style-prop --suppress-rule ax-ui/no-classname --suppress-rule ax-ui/no-raw-elements --suppress-rule ax-ui/no-internal-imports --suppress-rule ax-ui/composites-only-preset",
     "lint:ui:prune": "eslint . --prune-suppressions",
     "typecheck": "tsc --build && pnpm -r --if-present run typecheck",
+    "storybook": "pnpm --workspace-concurrency=1 --filter '@ax/channel-web^...' build && STORYBOOK_WITH_PARTS=1 pnpm --parallel --filter @project-ax/ui --filter @ax/channel-web run storybook --exact-port --no-open",
     "changeset": "changeset",
     "version-packages": "changeset version",
     "release": "pnpm build && changeset publish"
