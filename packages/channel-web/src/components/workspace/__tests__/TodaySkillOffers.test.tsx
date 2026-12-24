@@ -79,6 +79,14 @@ describe('the skills agents offered', () => {
     expect(screen.getByText('Nothing is waiting on you.')).toBeInTheDocument();
   });
 
+  // An empty box between two blocks of the page is a blank band in it.
+  it('leave no empty place on Today when there are none', () => {
+    const { rerender } = render(view({ skillOffers: offers([]) }));
+    expect(screen.queryByRole('group', { name: 'While you were away' })).toBeNull();
+    rerender(view({ skillOffers: offers([ASKED]) }));
+    expect(screen.queryByRole('group', { name: 'While you were away' })).toBeNull();
+  });
+
   it('stop counting once answered, and the card still says how that went', () => {
     render(view({ skillOffers: offers([ASKED], 'ready', []) }));
     expect(queue()).toBeInTheDocument();

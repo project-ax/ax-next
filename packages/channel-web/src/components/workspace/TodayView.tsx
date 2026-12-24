@@ -31,7 +31,7 @@
  * the description under it, after the date; the filter is the header's action
  * and the home composer its footer, which never scrolls.
  */
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { Card, CustomSection, EmptyState, Icon, Inline, List, ListRow, Notice, Section, Stack, StatusMark, Text, WorkspacePage } from '@project-ax/ui';
 import { ConsentRegion } from '@/composites/ConsentRegion';
@@ -288,6 +288,9 @@ export function TodayView({
   const waiting = waitingOnYou({ decisions: readDecisions, grants, tasks, offers: skillOffers.waiting });
   const askedFor = skillOffers.shown.filter((o) => o.kind === 'asked');
   const ideas = skillOffers.shown.filter((o) => o.kind !== 'asked');
+  // Once there has been one, its place stays: that is where the keyboard goes when the last one does.
+  const [hadIdeas, setHadIdeas] = useState(false);
+  if (ideas.length > 0 && !hadIdeas) setHadIdeas(true);
   const offersUnknown = skillOffers.read === 'failed' || skillOffers.read === 'expired';
   const signedOut = error?.kind === 'expired' || grantsError === 'expired' || tasksError === 'expired';
 
@@ -691,20 +694,22 @@ export function TodayView({
         {hint !== null && <Text role="meta">{hint}</Text>}
       </Stack>
 
-      {/* Its own consent region, outside the gate, for the reason "Your queue" is. */}
-      <CustomSection reason="No package part marks the box a consent answer hands focus back to: a named group that code can focus, drawn outside the gate so it outlives its rows.">
-        <ConsentRegion label={AWAY}>
-          {ideas.length > 0 && (
-            <Section title={AWAY} description="Ideas from your agents. They can wait.">
-              <Card flush>
-                <List label={AWAY}>
-                  {ideas.map((o) => <SkillOfferRow key={o.offerId} offer={o} agentName={agentFor(o.agentId)?.name} />)}
-                </List>
-              </Card>
-            </Section>
-          )}
-        </ConsentRegion>
-      </CustomSection>
+      {/* Its own consent region, for the reason "Your queue" is. */}
+      {(ideas.length > 0 || hadIdeas) && (
+        <CustomSection reason="No package part marks the box a consent answer hands focus back to: a named group that code can focus, which outlives its rows.">
+          <ConsentRegion label={AWAY}>
+            {ideas.length > 0 && (
+              <Section title={AWAY} description="Ideas from your agents. They can wait.">
+                <Card flush>
+                  <List label={AWAY}>
+                    {ideas.map((o) => <SkillOfferRow key={o.offerId} offer={o} agentName={agentFor(o.agentId)?.name} />)}
+                  </List>
+                </Card>
+              </Section>
+            )}
+          </ConsentRegion>
+        </CustomSection>
+      )}
 
       {/*
         TASK-990 — an FYI, not a row in the queue. Last child, outside the

@@ -71,6 +71,19 @@ describe('a skill offered in this chat', () => {
     expect(order('Any time', QUESTION, 'Here is the table', 'Thanks')).toEqual(['Here is the table', QUESTION, 'Thanks', 'Any time']);
   });
 
+  it('sits under its own reply when there are more, the older one first, though the list has the newest first', async () => {
+    const made = (n: number, title: string, time: string) => offer({ offerId: `00000000-0000-4000-8000-00000000000${n}`, title, createdAt: at(time) });
+    await show([made(3, 'Third', '10:00:04'), made(2, 'Second', '10:00:03'), made(1, 'First', '08:59:59')], { thread: THREAD });
+    expect(order('Any time', 'Third', 'Here is the table', 'Second', 'First', 'Hi there')).toEqual([
+      'Hi there',
+      'First',
+      'Here is the table',
+      'Second',
+      'Third',
+      'Any time',
+    ]);
+  });
+
   it('is there while the reply is still coming in, and stays the same card once it has', async () => {
     const live = [...THREAD.slice(0, 3), said('live', 'Here is', '')];
     const { rerender } = await show([offer()], { thread: live, busy: true });

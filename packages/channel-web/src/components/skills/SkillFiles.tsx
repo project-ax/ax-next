@@ -45,11 +45,10 @@ export function SkillFiles({ files, read, onGone }: Props) {
     <Disclosure
       key={path}
       summary={
-        // One run of text, so the word keeps its place after a name that wraps.
+        // One run of plain text: the word keeps its place after a name that wraps, and a name with nowhere to break
+        // still wraps. `code` would keep it whole, and wider than a phone.
         <Text role="meta" inline>
-          <Text role="code" inline>
-            <bdi>{path}</bdi>
-          </Text>
+          <bdi>{path}</bdi>
           {(change === 'new' || change === 'changed') && ` ${change}`}
         </Text>
       }
