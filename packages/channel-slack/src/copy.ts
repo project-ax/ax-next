@@ -153,6 +153,8 @@ export const COPY = {
   decisionAllowed: "Allowed. I'll pick it up in a moment.",
   decisionDone: 'Allowed, and done.',
   decisionAllowedNextTime: "Allowed. Ask me again and I'll do it.",
+  // From before agents offered skills on a card to read: that yes saves nothing. The words Today has for it.
+  decisionAskForSkillAgain: 'Ask your agent for this skill again. You’ll get to read it first.',
   decisionDenied: "Denied. I won't do it.",
   decisionExpired: 'This request expired, so nothing happened.',
   decisionChanged: (todayLink: string) =>

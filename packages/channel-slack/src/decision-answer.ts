@@ -143,6 +143,19 @@ function failedLine(decision: Record<string, unknown>, todayLink: string): strin
 }
 
 /**
+ * The line for a yes that waits for the agent's next ask. Nothing waits when
+ * the call is `skill_propose`: agents offer a skill on a card now, so every
+ * held one is from before, and a yes to it saves nothing (channel-web's
+ * `oldSkillQuestion`, its twin).
+ */
+function nextTimeLine(decision: Record<string, unknown>): string {
+  const call = decision['call'];
+  return isRecord(call) && call['name'] === 'skill_propose'
+    ? COPY.decisionAskForSkillAgain
+    : COPY.decisionAllowedNextTime;
+}
+
+/**
  * The line a prompt shows once decisions has answered an Allow or a Deny,
  * from `out` (decisions:approve's or decisions:dismiss's answer), and
  * whether the agent's next turn is to be followed. In this order:
@@ -161,7 +174,7 @@ function failedLine(decision: Record<string, unknown>, todayLink: string): strin
  *   executed, made by the host (`executed`)    → decisionDone
  *   executed, any other way (a replay after
  *   the undo window, an earlier answer)        → decisionAllowed
- *   approved-pending-agent                     → decisionAllowedNextTime
+ *   approved-pending-agent                     → nextTimeLine
  *   dismissed                                  → decisionDenied
  *   expired                                    → decisionExpired
  *   stale                                      → decisionChanged
@@ -188,7 +201,7 @@ export function decisionOutcome(out: unknown, todayLink: string): DecisionOutcom
       if (out['path'] === 'host-replays' && out['executed'] === true) return shows(COPY.decisionDone);
       return shows(COPY.decisionAllowed);
     case 'approved-pending-agent':
-      return shows(COPY.decisionAllowedNextTime);
+      return shows(nextTimeLine(out['decision']));
     case 'dismissed':
       return shows(COPY.decisionDenied);
     case 'expired':
@@ -226,7 +239,7 @@ export function decisionOutcome(out: unknown, todayLink: string): DecisionOutcom
  *   or markers that can't be read              → null
  *   approved-pending-agent, or executed with
  *   nothing holding it: the yes waits for the
- *   agent's next ask                           → decisionAllowedNextTime
+ *   agent's next ask                           → nextTimeLine
  *   any other status: the Allow's own table
  *   (dismissed, expired, stale, pending)       → decisionOutcome's line
  *
@@ -245,10 +258,10 @@ export function lineAfterMiss(out: unknown, todayLink: string): string | null {
       ? decision['routineOutcome'] === 'succeeded'
       : typeof decision['replayedAt'] === 'string' || typeof decision['consumedAt'] === 'string';
     if (made) return COPY.decisionDone;
-    if (status === 'approved-pending-agent') return COPY.decisionAllowedNextTime;
+    if (status === 'approved-pending-agent') return nextTimeLine(decision);
     // Nobody on the host side holds it: the yes stands at the gate.
     return decision['replayDueAt'] === null && decision['replayClaimedAt'] === null
-      ? COPY.decisionAllowedNextTime
+      ? nextTimeLine(decision)
       : null;
   }
   return decisionOutcome({ decision }, todayLink).line;

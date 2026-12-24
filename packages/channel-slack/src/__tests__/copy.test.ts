@@ -104,6 +104,7 @@ describe('COPY: everything the bot says in Slack', () => {
         'decisionAllowed',
         'decisionDone',
         'decisionAllowedNextTime',
+        'decisionAskForSkillAgain',
         'decisionDenied',
         'decisionExpired',
         'decisionChanged',
@@ -236,6 +237,7 @@ describe("COPY: an approval prompt's lines (mrkdwn: a context line, a private re
     ['decisionAllowed', COPY.decisionAllowed],
     ['decisionDone', COPY.decisionDone],
     ['decisionAllowedNextTime', COPY.decisionAllowedNextTime],
+    ['decisionAskForSkillAgain', COPY.decisionAskForSkillAgain],
     ['decisionDenied', COPY.decisionDenied],
     ['decisionExpired', COPY.decisionExpired],
     ['decisionChanged', COPY.decisionChanged(link)],
@@ -293,6 +295,10 @@ describe("COPY: an approval prompt's lines (mrkdwn: a context line, a private re
   it("the line that ends the asking reply links nothing: the prompt under it carries Today's link", () => {
     expect(COPY.heldAsked).not.toMatch(/\]\(|https?:/);
     expect(new Set([COPY.heldAsked, COPY.heldForOwner, COPY.heldForSender(TODAY)]).size).toBe(3);
+  });
+
+  it('a yes to an old question about a skill gets the words Today has for it', () => {
+    expect(COPY.decisionAskForSkillAgain).toBe('Ask your agent for this skill again. You’ll get to read it first.');
   });
 
   it("the line for an answer past its deadline doesn't ask for another click: the prompt stays taken until that answer lands", () => {
@@ -367,7 +373,7 @@ describe("COPY: an approval prompt's lines (mrkdwn: a context line, a private re
     const outcomes = PROMPT_LINES(TODAY).filter(
       ([key]) => key.startsWith('decision') || key.startsWith('host') || key === 'promptClosed',
     );
-    expect(outcomes).toHaveLength(16);
+    expect(outcomes).toHaveLength(17);
     expect(new Set(outcomes.map(([, line]) => line)).size).toBe(outcomes.length);
     const connector = PROMPT_LINES(TODAY).filter(([key]) => key.startsWith('connector'));
     expect(connector).toHaveLength(5);
