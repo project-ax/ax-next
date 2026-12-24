@@ -54,7 +54,8 @@ export function buildSkillManifestYaml(input: {
 
 /**
  * The same manifest under another `name:`. Every other key is kept, whether we
- * model it or not. The text comes back untouched when the name already matches.
+ * model it or not, but YAML comments are dropped, because the text is written
+ * out afresh. It comes back untouched when the name already matches.
  *
  * YAML aliases stay aliases (no `noRefs`, unlike above). Skill text is
  * untrusted, and written out in full a few nested aliases are gigabytes.

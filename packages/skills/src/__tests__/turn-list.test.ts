@@ -102,6 +102,67 @@ describe('buildTurnList', () => {
     for (const id of Object.values(first)) expect(id).toMatch(/^[a-z][a-z0-9-]{0,63}$/);
   });
 
+  it('never lists a clashing skill under a name AX keeps for itself', () => {
+    for (const id of ['ax', 'cx', 'ax-']) {
+      const [, company] = list([stored(id)], [stored(id)]);
+      expect(company!.id).toBe('skill-company');
+    }
+  });
+
+  describe('two skills with the same title', () => {
+    const NAMED = new Map<string, string | null>([['dana', 'Dana'], ['sam', 'Sam']]);
+    const shown = (personal: StoredSkill[], company: StoredSkill[]) =>
+      Object.fromEntries(list(personal, company, NAMED).map((s) => [s.id, s.title]));
+
+    it("names the company one's author when it matches one of yours, and keeps its id", () => {
+      expect(
+        shown(
+          [stored('tax-forms', { title: ' Tax forms ' })],
+          [
+            stored('tax-forms-2', { title: 'tax FORMS', authorUserId: 'dana' }),
+            stored('taxes', { title: 'Taxes', authorUserId: 'dana' }),
+          ],
+        ),
+      ).toEqual({ 'tax-forms': ' Tax forms ', 'tax-forms-2': 'tax FORMS (Dana)', taxes: 'Taxes' });
+    });
+
+    it('names both when two of the company’s have different authors', () => {
+      expect(
+        shown([], [
+          stored('tax-forms', { title: 'Tax forms', authorUserId: 'dana' }),
+          stored('tax-forms-2', { title: 'Tax Forms', authorUserId: 'sam' }),
+        ]),
+      ).toEqual({ 'tax-forms': 'Tax forms (Dana)', 'tax-forms-2': 'Tax Forms (Sam)' });
+      expect(
+        shown([], [
+          stored('tax-forms', { title: 'Tax forms', authorUserId: 'dana' }),
+          stored('tax-forms-2', { title: 'Tax forms' }),
+        ]),
+      ).toEqual({ 'tax-forms': 'Tax forms (Dana)', 'tax-forms-2': 'Tax forms (company)' });
+    });
+
+    it('adds nothing when both have the same author, since the name would not help', () => {
+      expect(
+        shown([], [
+          stored('tax-forms', { title: 'Tax forms', authorUserId: 'dana' }),
+          stored('tax-forms-2', { title: 'Tax forms', authorUserId: 'dana' }),
+        ]),
+      ).toEqual({ 'tax-forms': 'Tax forms', 'tax-forms-2': 'Tax forms' });
+    });
+
+    it("does not count the author's own shared copy, which they don't see", () => {
+      expect(
+        shown(
+          [stored('tax-forms', { title: 'Tax forms 2027' })],
+          [
+            stored('tax-forms', { title: 'Tax forms', authorUserId: 'noor' }),
+            stored('tax-forms-2', { title: 'Tax forms', authorUserId: 'dana' }),
+          ],
+        ),
+      ).toEqual({ 'tax-forms': 'Tax forms 2027', 'tax-forms-2': 'Tax forms' });
+    });
+  });
+
   describe('a clashing title', () => {
     const titled = (title: string, name: string) =>
       list(
@@ -161,6 +222,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   while (harnesses.length > 0) {
     const h = harnesses.pop()!;
@@ -178,9 +240,9 @@ afterAll(async () => {
 const database = (h: TestHarness) =>
   h.bus.call<unknown, { db: Kysely<SkillsDatabase> }>('database:get-instance', h.ctx(), {});
 
-const PEOPLE: Record<string, { displayName: string | null }> = {
-  dana: { displayName: 'Dana' },
-  noor: { displayName: 'Noor' },
+const PEOPLE: Record<string, { id: string; displayName: string | null }> = {
+  dana: { id: 'dana', displayName: 'Dana' },
+  noor: { id: 'noor', displayName: 'Noor' },
 };
 const getUser = (people: Record<string, unknown> = PEOPLE): ServiceHandler =>
   vi.fn(async (_ctx: unknown, input: unknown) => people[(input as { userId: string }).userId] ?? null);
@@ -375,6 +437,30 @@ describe('skills:for-turn', () => {
     expect(lines).not.toContain('Private Words');
     await expect(f.open('noor', 'broken')).rejects.toMatchObject({ code: 'not-found' });
   });
+
+  it('logs a corrupt skill once, not on every turn, and never its text', async () => {
+    const f = await boot();
+    await f.company.upsert(skill('spoiled', null, 'x'));
+    await f.personal.upsert({ ownerUserId: 'sam', ...skill('spoiled', null, 'x') });
+    const { db } = await database(f.h);
+    const spoil = (table: 'skills_v1_skills' | 'skills_v1_user_skills', manifest_yaml: string) =>
+      db.updateTable(table).set({ manifest_yaml }).where('skill_id', '=', 'spoiled').execute();
+    const log = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const lines = () => log.mock.calls.map(([line]) => String(line)).filter((l) => l.includes('corrupt_manifest'));
+
+    await spoil('skills_v1_skills', 'name: Secret Plan\ndescription: d\n');
+    // The older reads log through the same line.
+    await f.h.bus.call('skills:list', f.h.ctx(), {});
+    await f.forTurn('noor');
+    await f.forTurn('noor');
+    await f.open('noor', 'spoiled').catch(() => {});
+    expect(lines()).toEqual(['[@ax/skills/store] corrupt_manifest skillId="spoiled" code=invalid-name\n']);
+
+    // Sam's own skill has the same id, but it is another skill.
+    await spoil('skills_v1_user_skills', 'name: spoiled\n');
+    await f.forTurn('sam');
+    expect(lines()).toHaveLength(2);
+  });
 });
 
 describe("a company skill's author", () => {
@@ -411,9 +497,46 @@ describe("a company skill's author", () => {
     for (const s of skills) expect(s).not.toHaveProperty('authorUserId');
   });
 
+  it('is kept, but not named, when auth answers about someone else', async () => {
+    const skills = await clash({ 'auth:get-user': async () => ({ id: 'sam', displayName: 'Sam' }) });
+    expect(skills[0]).toMatchObject({ title: 'Meeting notes (company)', authorUserId: 'dana' });
+  });
+
+  it('does not hold up the list when one lookup never answers', async () => {
+    let asked!: () => void;
+    const bothAsked = new Promise<void>((resolve) => (asked = resolve));
+    const f = await boot({
+      'auth:get-user': async (_ctx, input) => {
+        if ((input as { userId: string }).userId === 'dana') return PEOPLE['dana'];
+        asked();
+        return new Promise(() => {});
+      },
+    });
+    for (const [id, title, authorUserId] of [['notes', 'Notes', 'dana'], ['report', 'Report', 'sam']] as const) {
+      await f.personal.upsert({ ownerUserId: 'noor', ...skill(id, title, 'mine') });
+      await f.company.upsert({ ...skill(id, title, 'theirs'), authorUserId });
+    }
+
+    const log = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const listed = f.forTurn('noor');
+    await bothAsked;
+    await vi.advanceTimersByTimeAsync(2_000);
+    vi.useRealTimers();
+
+    // The name that came back is used; the other author is one we couldn't ask about.
+    expect((await listed).filter((s) => s.from === 'company')).toMatchObject([
+      { title: 'Notes (Dana)', authorUserId: 'dana' },
+      { title: 'Report (company)', authorUserId: 'sam' },
+    ]);
+    const warned = log.mock.calls.map(([line]) => String(line)).filter((l) => l.includes('skills_author_lookup_failed'));
+    expect(warned).toHaveLength(1);
+    expect(JSON.parse(warned[0]!)).toMatchObject({ code: 'timeout', hookName: 'auth:get-user' });
+  }, 10_000);
+
   it('has their name cleaned before it is shown', async () => {
     const title = async (displayName: unknown) =>
-      (await clash({ 'auth:get-user': getUser({ dana: { displayName } }) }))[0]!.title;
+      (await clash({ 'auth:get-user': getUser({ dana: { id: 'dana', displayName } }) }))[0]!.title;
     expect(await title('  Dana\u202E\n Okonkwo ')).toBe('Meeting notes (Dana Okonkwo)');
     expect(await title('\u200B')).toBe('Meeting notes (company)');
     expect(await title(null)).toBe('Meeting notes (company)');

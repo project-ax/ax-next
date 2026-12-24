@@ -21,6 +21,22 @@ import type {
   SkillSummary,
 } from './types.js';
 
+const loggedCorrupt = new Set<string>();
+
+/**
+ * Log a corrupt manifest by id and code only: the parser's message can quote the
+ * skill's text. Once per process, because these rows are read on every turn. The
+ * manifest is part of the key because two people's skills can share an id.
+ */
+function logCorruptManifest(skillId: string, manifestYaml: string, code: string): void {
+  const key = createHash('sha256').update(JSON.stringify([skillId, manifestYaml])).digest('hex');
+  if (loggedCorrupt.has(key)) return;
+  loggedCorrupt.add(key);
+  process.stderr.write(
+    `[@ax/skills/store] corrupt_manifest skillId=${JSON.stringify(skillId)} code=${code}\n`,
+  );
+}
+
 /**
  * Derive the skill's connector-id reference list from its manifest YAML
  * (connectors-first-class design). The manifest YAML is the single source of
@@ -39,9 +55,7 @@ export function parseConnectors(
 ): string[] {
   const result = parseSkillManifest(manifestYaml);
   if (!result.ok) {
-    process.stderr.write(
-      `[@ax/skills/store] corrupt_manifest skillId=${JSON.stringify(skillId)} code=${result.code} message=${JSON.stringify(result.message)}\n`,
-    );
+    logCorruptManifest(skillId, manifestYaml, result.code);
     return [];
   }
   return result.value.connectors;
@@ -80,17 +94,12 @@ export interface TurnSkillRow {
   author_user_id?: string | null;
 }
 
-/**
- * The rows a turn can use. One with a corrupt manifest is left out and logged,
- * by id and code only: the parser's message can quote the skill's text.
- */
+/** The rows a turn can use. One with a corrupt manifest is left out and logged. */
 export function rowsToStoredSkills(rows: readonly TurnSkillRow[]): StoredSkill[] {
   return rows.flatMap((row) => {
     const parsed = parseSkillManifest(row.manifest_yaml);
     if (!parsed.ok) {
-      process.stderr.write(
-        `[@ax/skills/store] corrupt_manifest skillId=${JSON.stringify(row.skill_id)} code=${parsed.code}\n`,
-      );
+      logCorruptManifest(row.skill_id, row.manifest_yaml, parsed.code);
       return [];
     }
     return [{

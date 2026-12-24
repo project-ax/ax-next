@@ -48,15 +48,22 @@ export function buildTurnList(
   // The author of a shared skill keeps using their own copy, which may be newer.
   const theirs = company.filter((s) => !(s.authorUserId === viewer.userId && myIds.has(s.id)));
 
+  const myTitles = new Set(mine.map(titleKey));
+  /** Two skills nobody could tell apart: one of yours, or another author's, has this title too. */
+  const sharesTitle = (s: StoredSkill): boolean =>
+    myTitles.has(titleKey(s)) ||
+    theirs.some((other) => titleKey(other) === titleKey(s) && other.authorUserId !== s.authorUserId);
+
   const taken = new Set([...myIds, ...theirs.map((s) => s.id)]);
   // By id, so that a skill keeps the same number from one turn to the next.
   const fromCompany = [...theirs].sort((a, b) => compare(a.id, b.id)).map((s) => {
     const name = s.authorUserId === undefined ? undefined : names.get(s.authorUserId);
     const author = s.authorUserId !== undefined && name !== null ? { authorUserId: s.authorUserId } : {};
-    if (!myIds.has(s.id)) return entry(s, 'company', s.id, s.title, author);
-    const id = companyId(s.id, taken);
+    const clash = myIds.has(s.id);
+    const id = clash ? companyId(s.id, taken) : s.id;
     taken.add(id);
-    return entry(s, 'company', id, titleWithOwner(s.title, name ?? 'company'), author);
+    const title = clash || sharesTitle(s) ? titleWithOwner(s.title, name ?? 'company') : s.title;
+    return entry(s, 'company', id, title, author);
   });
 
   return [
@@ -88,9 +95,17 @@ function entry(
 
 /** `notes-company`, then `notes-company-2`, `notes-company-3`… */
 function companyId(id: string, taken: ReadonlySet<string>): string {
-  let free = suffixedSkillId(id, '-company');
-  for (let n = 2; taken.has(free); n++) free = suffixedSkillId(id, `-company-${n}`);
+  // `ax-` and `cx-` belong to AX's own skills and to connectors, so a skill
+  // called just `ax` or `cx` can't have the suffix put on it.
+  const base = /^[ac]x-*$/.test(id) ? 'skill' : id;
+  let free = suffixedSkillId(base, '-company');
+  for (let n = 2; taken.has(free); n++) free = suffixedSkillId(base, `-company-${n}`);
   return free;
+}
+
+/** Titles that read the same are the same. */
+function titleKey(s: StoredSkill): string {
+  return s.title.trim().toLowerCase();
 }
 
 /** However long the owner's name is, this much of the skill's own title stays. */
