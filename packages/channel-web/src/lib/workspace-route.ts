@@ -14,7 +14,7 @@
  * Parsing is deliberately lenient — the deepest prefix we understand wins,
  * and a tail we don't understand is dropped. A link with a typo in the tab
  * should still open the right agent. The one thing it is strict about is the
- * agent and routine ids: see `parseIdSegment`.
+ * agent, routine and skill ids: see `parseIdSegment`.
  */
 
 /** The tabs an agent view offers, in the order they appear. */
@@ -59,6 +59,8 @@ export const DEFAULT_SETTINGS_SECTION: AgentSettingsSection = 'instructions';
 export type WorkspaceRoute =
   | { kind: 'today' }
   | { kind: 'tasks' }
+  | { kind: 'skills' }
+  | { kind: 'skill'; id: string }
   | { kind: 'task'; agentId: string; routineId: string }
   // S6b-3a: the task editor on a page, for a new task and for one that's saved.
   | { kind: 'task-new' }
@@ -92,8 +94,8 @@ function isAgentTab(segment: string): segment is AgentTab {
 }
 
 /**
- * Decode one path segment into an agent id or a routine id (it guards both),
- * or `null` if it can't be one.
+ * Decode one path segment into an agent, routine or skill id (it guards them
+ * all), or `null` if it can't be one.
  *
  * Two refusals, both about a link someone else wrote:
  *
@@ -151,6 +153,10 @@ export function parseWorkspaceRoute(pathname: string): WorkspaceRoute {
     return { kind: 'tasks' };
   }
   if (section === 'activity') return { kind: 'tasks' };
+  if (section === 'skills') {
+    const id = third === undefined ? null : parseIdSegment(third);
+    return id === null ? { kind: 'skills' } : { kind: 'skill', id };
+  }
   if (section !== 'agents' || third === undefined) return TODAY;
 
   const id = parseIdSegment(third);
@@ -184,6 +190,10 @@ export function workspaceRoutePath(route: WorkspaceRoute): string {
       return WORKSPACE_ROOT_PATH;
     case 'tasks':
       return `${WORKSPACE_ROOT_PATH}/tasks`;
+    case 'skills':
+      return `${WORKSPACE_ROOT_PATH}/skills`;
+    case 'skill':
+      return `${WORKSPACE_ROOT_PATH}/skills/${encodeURIComponent(route.id)}`;
     case 'task':
       return `${WORKSPACE_ROOT_PATH}/tasks/${encodeURIComponent(route.agentId)}/${encodeURIComponent(route.routineId)}`;
     case 'task-new':

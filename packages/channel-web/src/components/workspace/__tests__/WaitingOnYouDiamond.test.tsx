@@ -53,6 +53,7 @@ describe('waiting on you is the warning diamond on every surface (rule 8)', () =
           collapsed={collapsed}
           onToday={vi.fn()}
           onTasks={vi.fn()}
+          onSkills={vi.fn()}
           onAgent={vi.fn()}
           chats={null}
           chatsError={false}

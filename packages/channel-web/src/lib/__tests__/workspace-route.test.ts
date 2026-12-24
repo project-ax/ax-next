@@ -79,6 +79,17 @@ describe('parseWorkspaceRoute', () => {
     expect(parseWorkspaceRoute('/workspace/tasks/%E0%A4%A/t1')).toEqual({ kind: 'tasks' });
   });
 
+  it('reads the Skills paths, and drops a tail', () => {
+    expect(parseWorkspaceRoute('/workspace/skills')).toEqual({ kind: 'skills' });
+    expect(parseWorkspaceRoute('/workspace/skills/')).toEqual({ kind: 'skills' });
+    expect(parseWorkspaceRoute('/workspace/skills/meeting-notes')).toEqual({ kind: 'skill', id: 'meeting-notes' });
+    expect(parseWorkspaceRoute('/workspace/skills/meeting-notes/x')).toEqual({ kind: 'skill', id: 'meeting-notes' });
+  });
+
+  it.each(['..', '.', '%2E%2E', '%2e', '%E0%A4%A'])('reads %s for a skill’s id as the list', (segment) => {
+    expect(parseWorkspaceRoute(`/workspace/skills/${segment}`)).toEqual({ kind: 'skills' });
+  });
+
   it('reads New task’s path (S6b-3a)', () => {
     expect(parseWorkspaceRoute('/workspace/tasks/new')).toEqual({ kind: 'task-new' });
     expect(parseWorkspaceRoute('/workspace/tasks/new/')).toEqual({ kind: 'task-new' });
@@ -267,6 +278,9 @@ describe('the two halves agree', () => {
   const ROUTES: readonly WorkspaceRoute[] = [
     { kind: 'today' },
     { kind: 'tasks' },
+    { kind: 'skills' },
+    { kind: 'skill', id: 'meeting-notes' },
+    { kind: 'skill', id: 'a/1' },
     { kind: 'task', agentId: 'a/1', routineId: 't 1' },
     { kind: 'task-checkin', agentId: 'a/1', routineId: 't 1', conversationId: 'c/1' },
     { kind: 'task-new' },

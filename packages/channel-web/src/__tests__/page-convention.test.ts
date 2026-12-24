@@ -57,7 +57,7 @@ const MUST_SWEEP = [
   'TasksPage', 'EditorPage', 'SkillsAppStore', 'SitesTab', 'ConnectorsTab', 'AgentForm', 'RoutinesTab', 'TeamList',
   'ProvidersPanel', 'AuthProvidersTab', 'ModelsTab', 'ModelConfigTab', 'SlackTab', 'BrandingTab', 'UsageTab',
   'StorageTab', 'TodayView', 'TaskPage', 'TaskCheckinPage',
-  'AgentView', 'AgentSettings',
+  'AgentView', 'AgentSettings', 'SkillsPage', 'SkillPage',
 ];
 
 const pageFiles = sources().filter(({ src }) => PAGE_TYPE.test(src));

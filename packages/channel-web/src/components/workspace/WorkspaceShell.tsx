@@ -40,6 +40,7 @@ import { waitingOnYou } from '@/lib/today-queue';
 import { continuationActions } from '@/lib/continuation-actions';
 import { grantResumeFor, resumeParkedTurn, type GrantResume } from '@/lib/workspace-resume';
 import type { SendableAttachment } from '@/lib/workspace-attachments';
+import { getDraft, setDraft } from '@/lib/workspace-draft-store';
 import {
   useWorkspaceGrants,
   workspaceGrantActions,
@@ -63,6 +64,8 @@ import {
   workspaceRoutePath,
   type WorkspaceRoute,
 } from '@/lib/workspace-route';
+import { SkillPage } from '../skills/SkillPage';
+import { SkillsPage } from '../skills/SkillsPage';
 import { TaskCheckinPage } from './TaskCheckinPage';
 import { TaskEditorPage } from './TaskEditorPage';
 import { TaskPage } from './TaskPage';
@@ -83,6 +86,8 @@ function today(): string {
     month: 'long',
   });
 }
+
+const TEACH_TEXT = 'I want to teach you a skill.';
 
 /** A filter option's label: "Needs you 2", never "Needs you 0". */
 function countLabel(label: string, count: number): string {
@@ -667,6 +672,16 @@ function Inner({
     sendChatCommand({ kind: 'new', agentId: selectedAgentId });
   };
   /*
+    Teach a skill: a new chat with these words typed and not sent. The chat's
+    box reads its draft as it opens. A message already begun there stays, after
+    them.
+  */
+  const teachSkill = (agentId: string) => {
+    const begun = getDraft(agentId);
+    if (!begun.startsWith(TEACH_TEXT)) setDraft(agentId, begun === '' ? TEACH_TEXT : `${TEACH_TEXT}\n\n${begun}`);
+    sendChatCommand({ kind: 'new', agentId });
+  };
+  /*
     Generic "Agent settings" from the sidebar opens the phone section list,
     like the old rail button did. Cleared once the settings page is left, so a
     later deep link (Connectors from a failure card) still drills straight in.
@@ -931,11 +946,14 @@ function Inner({
             route.kind === 'task-new' ||
             route.kind === 'task-edit'
           ? 'tasks'
-          : route.kind,
+          : route.kind === 'skill'
+            ? 'skills'
+            : route.kind,
     selectedAgentId,
     pendingCount: pending,
     onToday: () => navigate({ kind: 'today' }),
     onTasks: () => navigate({ kind: 'tasks' }),
+    onSkills: () => navigate({ kind: 'skills' }),
     onAgent: openAgent,
     onOpenAdminSettings,
     // The create-agent flow replaces the workspace, so an open editor with edits asks first.
@@ -1101,6 +1119,14 @@ function Inner({
           onRetryDecisions={() => void queue.refresh()}
         />
       )}
+
+      {route.kind === 'skills' && (
+        <SkillsPage
+          onNavigate={navigate}
+          onTeach={selectedAgentId === null ? undefined : () => teachSkill(selectedAgentId)}
+        />
+      )}
+      {route.kind === 'skill' && <SkillPage key={route.id} id={route.id} onNavigate={navigate} />}
 
       {(route.kind === 'agent' || route.kind === 'agent-settings') && (
         <AgentView

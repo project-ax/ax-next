@@ -31,6 +31,8 @@ const WORKSPACE_LABELS: Record<WorkspaceRoute['kind'], string> = {
   'task-new': 'New task',
   'task-edit': 'Edit task',
   'task-checkin': 'Check-in',
+  skills: 'Skills',
+  skill: 'Skill',
   agent: 'Chat',
   'agent-settings': 'Agent settings',
 };

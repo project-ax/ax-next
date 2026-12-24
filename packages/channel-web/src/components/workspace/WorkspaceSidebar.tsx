@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Inbox, ListChecks, Plus, Search } from 'lucide-react';
+import { Inbox, ListChecks, Plus, Search, Sparkles } from 'lucide-react';
 import { BrandMark } from '@/components/BrandMark';
 import { UserMenu } from '@/components/UserMenu';
 import { Divider, NavItem, NavSection, Sidebar } from '@project-ax/ui';
@@ -13,7 +13,7 @@ import { SidebarChats } from './SidebarChats';
 
 interface Props {
   agents: WorkspaceAgent[];
-  route: 'today' | 'tasks' | 'agent';
+  route: 'today' | 'tasks' | 'skills' | 'agent';
   /**
    * The agent the switcher shows and whose chats are listed: the open one on
    * an agent route, otherwise the last one opened. `null` only with no agents.
@@ -22,6 +22,7 @@ interface Props {
   pendingCount: number;
   onToday: () => void;
   onTasks: () => void;
+  onSkills: () => void;
   onAgent: (id: string) => void;
   onOpenAdminSettings?: (() => void) | undefined;
   onCreateAgent?: (() => void) | undefined;
@@ -49,6 +50,7 @@ export function WorkspaceSidebarNav({
   pendingCount,
   onToday,
   onTasks,
+  onSkills,
   onAgent,
   onOpenAdminSettings,
   onCreateAgent,
@@ -79,7 +81,7 @@ export function WorkspaceSidebarNav({
     onNavigate?.();
   };
   /*
-    Today and Tasks span every agent, so they sit ABOVE the switcher on
+    Today, Tasks and Skills span every agent, so they sit ABOVE the switcher on
     purpose: anything below it reads as belonging to the one picked. Today
     says how many wait on you; its name starts with what the row shows
     ("Today 2"), the same in the rail and the column.
@@ -98,6 +100,7 @@ export function WorkspaceSidebarNav({
         onSelect={go(onToday)}
       />
       <NavItem label="Tasks" icon={ListChecks} current={route === 'tasks'} onSelect={go(onTasks)} />
+      <NavItem label="Skills" icon={Sparkles} current={route === 'skills'} onSelect={go(onSkills)} />
     </NavSection>
   );
   return (
