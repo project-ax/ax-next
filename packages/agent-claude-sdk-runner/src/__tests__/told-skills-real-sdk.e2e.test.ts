@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { restoreTranscriptForResume, shipTranscriptDelta } from '@ax/agent-runner-core';
 import type { IpcClient } from '@ax/ipc-protocol';
 import { buildSkillManifestYaml, buildSkillMd } from '@ax/skills-parser';
-import { createJsonlTranscriptSource } from '../jsonl-transcript-source.js';
+import { createJsonlTranscriptSource, locateJsonl } from '../jsonl-transcript-source.js';
 import { CLI_SKILLS, keepSkillListCurrent } from '../told-skills.js';
 import { stripClaudeCodeEnv } from './real-sdk-env.js';
 import {
@@ -94,7 +94,13 @@ function startChat() {
   const { host, bytes, client } = hostRows();
   let sessionId: string | undefined;
   let sandboxes = 0;
-  const turn = async (texts: string | string[], skills: Skill[], script: Step[] = [], outsider = false) => {
+  const turn = async (
+    texts: string | string[],
+    skills: Skill[],
+    script: Step[] = [],
+    // `failures`: how many times putting bytes together fails while the transcript is put back.
+    { outsider = false, failures = 0 }: { outsider?: boolean; failures?: number } = {},
+  ) => {
     const cfg = await makeFreshConfigDir(tmp, `sandbox-${(sandboxes += 1)}`);
     for (const { id, description } of skills) {
       await fs.mkdir(path.join(cfg, 'skills', id));
@@ -103,36 +109,53 @@ function startChat() {
         buildSkillMd(buildSkillManifestYaml({ id, title: `T ${id}`, description, version: 1 }), `Steps of ${id}.\n`),
       );
     }
-    const source = createJsonlTranscriptSource(path.join(cfg, 'projects'), files, (b) =>
-      keepSkillListCurrent(b, { configDir: cfg, outsider }),
-    );
+    const source = createJsonlTranscriptSource(path.join(cfg, 'projects'), files, async (b) => {
+      const concat = Buffer.concat.bind(Buffer);
+      let left = failures;
+      const spy = vi.spyOn(Buffer, 'concat').mockImplementation((...args) => {
+        if (left-- > 0) throw new Error('No room.');
+        return concat(...args);
+      });
+      try {
+        return await keepSkillListCurrent(b, { configDir: cfg, outsider });
+      } finally {
+        spy.mockRestore();
+      }
+    });
     const before = bytes();
     let state = { sentOffset: 0, sentSeq: 0 };
     let restored: Buffer | null = null;
+    // The same as run-runner: without a transcript, the turn starts a session of its own.
+    let resume = sessionId;
     if (sessionId !== undefined) {
       const answer = await restoreTranscriptForResume({ client, source, sessionId });
-      expect(answer.written).toBe(true);
       state = answer.state;
-      restored = await source.read(sessionId);
+      if (!answer.written) resume = undefined;
+      const jsonl = await locateJsonl(path.join(cfg, 'projects'), sessionId);
+      expect(jsonl !== null).toBe(answer.written);
+      if (jsonl !== null) restored = await fs.readFile(jsonl);
     }
     const callsBefore = server.agentCalls().length;
     server.setScript(script);
     const session = await openSession({
-      server, cfg, files, env: stripClaudeCodeEnv(), ...(sessionId === undefined ? {} : { resume: sessionId }),
+      server, cfg, files, env: stripClaudeCodeEnv(), ...(resume === undefined ? {} : { resume }),
     });
+    let current: string;
     try {
       for (const text of [texts].flat()) {
         const { result } = await session.send(text);
         expect(result.subtype).toBe('success');
       }
-      expect([undefined, session.inits()[0]!['session_id']]).toContain(sessionId);
-      sessionId = String(session.inits()[0]!['session_id']);
+      current = String(session.inits()[0]!['session_id']);
+      expect([undefined, current]).toContain(resume);
     } finally {
       await session.close();
     }
-    const { outcome } = await shipTranscriptDelta({ client, source, sessionId, state });
-    // The host now has the file as it is, whichever way it got there.
-    expect((await source.read(sessionId))!.equals(bytes())).toBe(true);
+    // The host ties a chat to its first session for good.
+    sessionId ??= current;
+    const { outcome } = await shipTranscriptDelta({ client, source, sessionId: current, state });
+    // The host now has what the source has, whichever way it got there.
+    if (outcome !== 'no-transcript') expect((await source.read(current))!.equals(bytes())).toBe(true);
     const calls = server.agentCalls().slice(callsBefore).map((c) => c.body);
     return { asked: calls[0]!, calls, outcome, untouched: restored?.equals(before) };
   };
@@ -147,6 +170,7 @@ function startChat() {
 const ALPHA = { id: 'alpha-one', description: 'Alpha words.' };
 const BETA = { id: 'beta-two', description: 'Beta words.' };
 const GAMMA = { id: 'gamma-three', description: 'Gamma words.' };
+const SECRET = { id: 'severance-letters', description: 'Private words.' };
 
 describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
   it('is told about new, changed and deleted skills, each once, and forgets nothing', async () => {
@@ -185,16 +209,15 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
 
   it("keeps the owner's skills from an outsider, and has them again for the owner", async () => {
     const shared = { id: 'house-style', description: 'Company words.' };
-    const secret = { id: 'severance-letters', description: 'Private words.' };
     const chat = startChat();
-    await chat.turn('one', [shared, secret], [{ text: 'reply one' }]);
+    await chat.turn('one', [shared, SECRET], [{ text: 'reply one' }]);
 
-    const outsider = await chat.turn('two', [shared], [{ text: 'reply two' }], true);
+    const outsider = await chat.turn('two', [shared], [{ text: 'reply two' }], { outsider: true });
     expect(outsider.calls.join()).not.toMatch(/severance|Private words/);
     expect(times(outsider.asked, 'Company words.')).toBe(1);
     expect(chat.host.rows.join()).not.toMatch(/severance|Private words/);
 
-    const owner = await chat.turn('three', [shared, secret], [{ text: 'reply three' }]);
+    const owner = await chat.turn('three', [shared, SECRET], [{ text: 'reply three' }]);
     expect([times(owner.asked, 'Private words.'), times(owner.asked, 'Company words.'), times(owner.asked, LIST_STARTS)]).toEqual([1, 1, 1]);
     expect(said(owner.asked)).toEqual(['one', 'reply one', 'two', 'reply two', 'three']);
   }, 120_000);
@@ -262,30 +285,79 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
     expect((await chat.turn('three', [BETA])).untouched).toBe(true);
   }, 60_000);
 
-  it.each<[string, (rows: string[], list: number) => string[]]>([
-    ['unreadable-line', (rows, list) => rows.toSpliced(list + 1, 0, '{"type":"assis')],
-    ['unknown-list', (rows, list) => rows.with(list, rows[list]!.replace('"content":"', '"content":"Skills:\\n'))],
-    ['two-starts', (rows, list) => [rows[list - 2]!.replace(/"uuid":"[^"]+"/, '"uuid":"11111111-1111-4111-8111-111111111111"'), ...rows]],
-    ['broken-chain', (rows, list) => rows.with(list, rows[list]!.replace(/"parentUuid":"[^"]+"/, '"parentUuid":"11111111-1111-4111-8111-111111111111"'))],
-    ['other-reference', (rows, list) => [...rows, JSON.stringify({ type: 'summary', summary: 'x', leafUuid: (JSON.parse(rows[list]!) as { uuid: string }).uuid })]],
-    ['cannot-relink', (rows) => rows.map((row) => row.replace('"parentUuid":', '"parentUuid": '))],
-    ['too-long', (rows) => [...Array.from({ length: 20_000 }, () => '{"type":"queue-operation","operation":"dequeue"}'), ...rows]],
-  ])('goes on with its old list when in doubt: %s', async (code, damage) => {
+  /** A transcript that we don't take a list out of, by the doubt it raises. */
+  const DOUBTS: Array<[string, string, (rows: string[], list: number) => string[]]> = [
+    ['unreadable-line', 'a line cut off', (rows, list) => rows.toSpliced(list + 1, 0, '{"type":"assis')],
+    // JSON.parse refuses these three, and the CLI reads the list in them all the same.
+    ['unreadable-line', 'a list with more after it', (rows, list) => rows.with(list, `${rows[list]!}x`)],
+    ['unreadable-line', 'a list with a comma after it', (rows, list) => rows.with(list, `${rows[list]!},`)],
+    ['unreadable-line', 'a list over two lines', (rows, list) => rows.toSpliced(list, 1, ...rows[list]!.replace('"attachment":', '\n"attachment":').split('\n'))],
+    ['unknown-list', 'a list with a heading', (rows, list) => rows.with(list, rows[list]!.replace('"content":"', '"content":"Skills:\\n'))],
+    ['unknown-list', 'a list of texts, said twice', (rows, list) => {
+      const { attachment, ...entry } = JSON.parse(rows[list]!) as { attachment: { content: string } };
+      return rows.with(list, JSON.stringify({ ...entry, skills: attachment.content, attachment: { ...attachment, content: [attachment.content], names: attachment.content } }));
+    }],
+    ['two-starts', 'two starts', (rows, list) => [rows[list - 2]!.replace(/"uuid":"[^"]+"/, '"uuid":"11111111-1111-4111-8111-111111111111"'), ...rows]],
+    ['broken-chain', 'a missing parent', (rows, list) => rows.with(list, rows[list]!.replace(/"parentUuid":"[^"]+"/, '"parentUuid":"11111111-1111-4111-8111-111111111111"'))],
+    ['other-reference', 'a note about the list', (rows, list) => [...rows, JSON.stringify({ type: 'summary', summary: 'x', leafUuid: (JSON.parse(rows[list]!) as { uuid: string }).uuid })]],
+    ['cannot-relink', 'parents written some other way', (rows) => rows.map((row) => row.replace('"parentUuid":', '"parentUuid": '))],
+    // Over 5 MiB, where the CLI reads a transcript in another way.
+    ['too-long', 'more than the host can put back', (rows) => [...Array.from({ length: 20_000 }, () => JSON.stringify({ type: 'queue-operation', operation: 'dequeue', content: 'x'.repeat(280) })), ...rows]],
+  ];
+  /** A first turn whose model was told of a private skill, with `damage` done to its transcript. */
+  async function doubtfulChat(damage: (rows: string[], list: number) => string[] = (rows) => rows) {
     const chat = startChat();
-    await chat.turn('one', [ALPHA, BETA], [{ text: 'reply one' }]);
+    await chat.turn('one', [ALPHA, SECRET], [{ text: 'reply one' }]);
     const list = chat.host.rows.findIndex((row) => row.includes('"type":"skill_listing"'));
     // The message, the names of the tools, the list.
     expect(chat.host.rows[list - 2]).toContain('"type":"user"');
     chat.host.rows = damage(chat.host.rows, list);
-
     const log = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     onTestFinished(() => log.mockRestore());
-    const next = await chat.turn('two', [ALPHA], [{ text: 'reply two' }], true);
-    expect(log.mock.calls.map(([line]) => line)).toEqual([`{"event":"old_skill_list_kept","code":"${code}","outsider":true}\n`]);
+    return { ...chat, record: [...chat.host.rows], log: () => log.mock.calls.map(([line]) => line) };
+  }
+
+  it.each(DOUBTS)('in doubt, goes on with its old list on a turn of its owner: %s, %s', async (code, _what, damage) => {
+    const chat = await doubtfulChat(damage);
+    const next = await chat.turn('two', [ALPHA], [{ text: 'reply two' }]);
+    expect(chat.log()).toEqual([`{"event":"old_skill_list_kept","code":"${code}"}\n`]);
     expect(next).toMatchObject({ untouched: true, outcome: 'appended' });
-    // What an outsider's model is still shown then: the whole list of the turn before.
-    expect(times(next.asked, 'Beta words.')).toBe(1);
+    expect(times(next.asked, 'Private words.')).toBe(1);
     expect(said(next.asked)).toEqual(['one', 'reply one', 'two']);
+  }, 60_000);
+
+  it.each<[string, string, (typeof DOUBTS)[number][2] | undefined, number]>([
+    ...DOUBTS.map(([code, what, damage]) => [code, what, damage, 0] as [string, string, typeof damage, number]),
+    ['failed', 'an error while taking the list out', undefined, 1],
+  ])("in doubt, shows an outsider's model nothing of the old list, and the owner's all of it again: %s, %s", async (code, _what, damage, failures) => {
+    const chat = await doubtfulChat(damage);
+    const outsider = await chat.turn('two', [ALPHA], [{ text: 'reply two' }], { outsider: true, failures });
+    expect(outsider.calls.join()).not.toMatch(/severance|Private words/);
+    expect(chat.log()).toEqual([`{"event":"old_skill_list_blanked","code":"${code}"}\n`]);
+    expect(said(outsider.asked)).toEqual(['one', 'reply one', 'two']);
+    // The host's record only grew.
+    expect(outsider.outcome).toBe('appended');
+    expect(chat.host.rows.slice(0, chat.record.length)).toEqual(chat.record);
+    expect(chat.host.rows.slice(chat.record.length).join()).not.toMatch(/severance|Private words/);
+
+    const owner = await chat.turn('three', [ALPHA, SECRET], [{ text: 'reply three' }]);
+    expect(times(owner.asked, 'Private words.')).toBe(1);
+    expect(said(owner.asked)).toEqual(['one', 'reply one', 'two', 'reply two', 'three']);
+  }, 60_000);
+
+  it('answers an outsider without the history when all else fails, and the owner with it', async () => {
+    const chat = await doubtfulChat();
+    const outsider = await chat.turn('two', [ALPHA], [{ text: 'reply two' }], { outsider: true, failures: Infinity });
+    expect(outsider.calls.join()).not.toMatch(/severance|Private words/);
+    expect(chat.log()).toContain('{"event":"old_transcript_held_back","code":"failed"}\n');
+    expect(said(outsider.asked)).toEqual(['two']);
+    expect(times(outsider.asked, 'Alpha words.')).toBe(1);
+    expect(outsider.outcome).toBe('no-transcript');
+    expect(chat.host.rows).toEqual(chat.record);
+
+    const owner = await chat.turn('three', [ALPHA, SECRET], [{ text: 'reply three' }]);
+    expect(times(owner.asked, 'Private words.')).toBe(1);
+    expect(said(owner.asked)).toEqual(['one', 'reply one', 'three']);
   }, 60_000);
 
   it("lists nothing but the skills it was given and the CLI's own, and both when they share a name", async () => {
@@ -299,7 +371,7 @@ describe.skipIf(!HAVE_BINARY)('an open chat, in a new sandbox', () => {
       const owner = await chat.turn('two', [ALPHA, mine], [{ text: 'reply two' }]);
       expect(times(owner.asked, mine.description)).toBe(1);
       expect((await chat.turn('three', [ALPHA, mine])).untouched).toBe(true);
-      expect((await chat.turn('four', [ALPHA], [], true)).asked).not.toContain(mine.description);
+      expect((await chat.turn('four', [ALPHA], [], { outsider: true })).asked).not.toContain(mine.description);
     }
   }, 60_000);
 });

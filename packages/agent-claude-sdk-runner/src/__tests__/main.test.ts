@@ -22,6 +22,7 @@ import {
   type Mock,
 } from 'vitest';
 import { HELD_TOOL_RESULT_TEXT } from '../held-calls.js';
+import type { Restored } from '../jsonl-transcript-source.js';
 
 // What `@ax/decisions` writes for the MODEL when it holds a call, and what the
 // CLI therefore hands back as the tool_result content. Kept verbatim-ish here
@@ -159,7 +160,7 @@ vi.mock('@ax/agent-runner-core/internal/transcript-delta.js', async (importOrigi
 // can assert what root main() actually passed.
 const createJsonlTranscriptSourceSpy = vi.fn();
 /** What main() does with a transcript on its way back in. */
-let restoredSeam: ((bytes: Buffer) => Promise<Buffer>) | undefined;
+let restoredSeam: ((bytes: Buffer) => Promise<Restored>) | undefined;
 vi.mock('../jsonl-transcript-source.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../jsonl-transcript-source.js')>();
   return {
@@ -3569,12 +3570,11 @@ describe('main()', () => {
       const message = '{"parentUuid":"l1","type":"user","message":{"content":"hi"},"uuid":"u1"}\n';
       const list =
         '{"parentUuid":null,"attachment":{"type":"skill_listing","content":"- gone: Words."},"type":"attachment","uuid":"l1"}\n';
-      expect((await restoredSeam!(Buffer.from(list + message))).toString()).toBe(message.replace('"l1"', 'null'));
+      expect(await restoredSeam!(Buffer.from(list + message))).toEqual({ transcript: Buffer.from(message.replace('"l1"', 'null')) });
       expect(stderrSpy).not.toHaveBeenCalled();
-      const damaged = Buffer.from(`${list}{"cut\n${message}`);
-      expect(await restoredSeam!(damaged)).toBe(damaged);
+      expect(await restoredSeam!(Buffer.from(`${list}{"cut\n${message}`))).toHaveProperty('standIn');
       expect(stderrSpy.mock.calls.map((c) => c[0])).toEqual([
-        '{"event":"old_skill_list_kept","code":"unreadable-line","outsider":true}\n',
+        '{"event":"old_skill_list_blanked","code":"unreadable-line"}\n',
       ]);
     });
 

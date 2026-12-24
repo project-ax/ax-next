@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSkillManifestYaml, buildSkillMd } from '@ax/skills-parser';
-import { keepSkillListCurrent, readGivenSkills, withoutOldLists, type GivenSkill } from '../told-skills.js';
+import { keepSkillListCurrent, readGivenSkills, withEmptyLists, withoutOldLists, type GivenSkill } from '../told-skills.js';
 
 // The forms a transcript can have, one by one. What the real CLI writes and does with
 // the result is in told-skills-real-sdk.e2e.test.ts.
@@ -228,6 +228,36 @@ describe('withoutOldLists', () => {
   });
 });
 
+describe('withEmptyLists', () => {
+  const lines = (bytes: Buffer): string[] => bytes.toString().split('\n');
+
+  it('leaves a list nothing but its place, whatever it had, and every other line as it was', () => {
+    const l1 = list('l1', 'u1', [ALPHA], {
+      logicalParentUuid: null, agentId: 'g1', timestamp: '2026-01-01T00:00:00.000Z', sessionId: 's1', skills: ['alpha-one'], slug: 'alpha-one',
+    });
+    const more = { ...l1, uuid: 'l2', attachment: { type: 'skill_listing', content: [{ name: 'alpha-one' }], names: { a: 'alpha-one' }, isInitial: 'Alpha words.' } };
+    const before = lines(file(note, user('u1', null), l1, more, reply('a1', 'l2')));
+    const after = lines(withEmptyLists(Buffer.from(before.join('\n'))));
+    expect(after.toSpliced(2, 2)).toEqual(before.toSpliced(2, 2));
+    const empty = '"isSidechain":false,"attachment":{"type":"skill_listing","content":""},"type":"attachment"';
+    const rest = '"logicalParentUuid":null,"agentId":"g1","timestamp":"2026-01-01T00:00:00.000Z","sessionId":"s1"}';
+    expect(after.slice(2, 4)).toEqual([
+      `{"parentUuid":"u1",${empty},"uuid":"l1",${rest}`,
+      `{"parentUuid":"u1",${empty},"uuid":"l2",${rest}`,
+    ]);
+  });
+
+  it('empties a line it cannot read, and adds no line break', () => {
+    const listed = JSON.stringify(list('l1', 'u1', [ALPHA]));
+    const before = `\n[1]\n${listed}x\n\uFEFF${listed}\r\n{"type":"assis\n${listed}`;
+    const after = lines(withEmptyLists(Buffer.from(before)));
+    expect(after.slice(0, 5)).toEqual(['{}', '{}', '{}', '{}', '{}']);
+    expect(after).toHaveLength(6);
+    expect(after[5]).toContain('"content":""');
+    expect(after.join()).not.toMatch(/alpha/i);
+  });
+});
+
 describe('the skills of a turn', () => {
   let cfg: string;
   let written: string[];
@@ -262,30 +292,57 @@ describe('the skills of a turn', () => {
 
   it('says nothing when it leaves a list that is right, or takes out one that is not', async () => {
     await put('alpha-one', buildSkillMd(buildSkillManifestYaml({ id: 'alpha-one', description: 'Alpha words.', version: 1 }), 'Steps.'));
-    expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: false })).toBe(before);
+    for (const outsider of [false, true]) {
+      expect(await keepSkillListCurrent(before, { configDir: cfg, outsider })).toEqual({ transcript: before });
+    }
     await put('beta-two', buildSkillMd(buildSkillManifestYaml({ id: 'beta-two', description: 'Beta words.', version: 1 }), 'Steps.'));
-    expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: false })).toEqual(file(user('u1', null), reply('a1', 'u1')));
     const without = file(user('u1', null), reply('a1', 'u1'));
-    expect(await keepSkillListCurrent(without, { configDir: cfg, outsider: true })).toBe(without);
+    for (const outsider of [false, true]) {
+      expect(await keepSkillListCurrent(before, { configDir: cfg, outsider })).toEqual({ transcript: without });
+      expect(await keepSkillListCurrent(without, { configDir: cfg, outsider })).toEqual({ transcript: without });
+    }
     expect(written).toEqual([]);
   });
 
-  it('gives the transcript back when something nobody thought of goes wrong', async () => {
+  it("takes a description we can't compare for the same, but not on an outsider's turn", async () => {
+    await put('alpha-one', 'Steps only.');
+    expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: false })).toEqual({ transcript: before });
+    expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: true })).toEqual({
+      transcript: file(user('u1', null), reply('a1', 'u1')),
+    });
+    expect(written).toEqual([]);
+  });
+
+  // Each step on the way that can fail, and what an owner and an outsider get then. The log
+  // has a code, never a word of a skill.
+  describe.each<[string, string, () => Promise<void> | void]>([
+    ["the skills can't be read", 'skills-unreadable', () => fs.writeFile(path.join(cfg, 'skills'), 'not a folder')],
+    ["the list can't be taken out", 'failed', () => {
+      vi.spyOn(Buffer, 'concat').mockImplementationOnce(() => {
+        throw new Error('Alpha words.');
+      });
+    }],
+  ])('when %s', (_what, code, goWrong) => {
+    beforeEach(goWrong);
+    it('leaves the owner the transcript as it was', async () => {
+      expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: false })).toEqual({ transcript: before });
+      expect(written).toEqual([`{"event":"old_skill_list_kept","code":"${code}"}\n`]);
+    });
+    it('hands an outsider a stand-in with the list emptied', async () => {
+      expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: true })).toEqual({ standIn: withEmptyLists(before) });
+      expect(written).toEqual([`{"event":"old_skill_list_blanked","code":"${code}"}\n`]);
+    });
+  });
+
+  it('hands an outsider nothing when the lists cannot be emptied either', async () => {
     vi.spyOn(Buffer, 'concat').mockImplementation(() => {
       throw new Error('Alpha words.');
     });
-    expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: false })).toBe(before);
-    expect(written).toEqual(['{"event":"old_skill_list_kept","code":"failed","outsider":false}\n']);
-  });
-
-  it('logs a code, never a word of a skill, and says when the turn is an outsider\'s', async () => {
-    const damaged = Buffer.concat([before, Buffer.from('{"cut\n')]);
-    expect(await keepSkillListCurrent(damaged, { configDir: cfg, outsider: false })).toBe(damaged);
-    await fs.writeFile(path.join(cfg, 'skills'), 'not a folder');
-    expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: true })).toBe(before);
+    expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: true })).toEqual({ standIn: null });
+    expect(await keepSkillListCurrent(before, { configDir: cfg, outsider: false })).toEqual({ transcript: before });
     expect(written).toEqual([
-      '{"event":"old_skill_list_kept","code":"unreadable-line","outsider":false}\n',
-      '{"event":"old_skill_list_kept","code":"skills-unreadable","outsider":true}\n',
+      '{"event":"old_transcript_held_back","code":"failed"}\n',
+      '{"event":"old_skill_list_kept","code":"failed"}\n',
     ]);
   });
 });

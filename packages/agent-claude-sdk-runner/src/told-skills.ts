@@ -25,13 +25,20 @@
 // why, in a code: never a name or a description. What we do rely on is measured on
 // the real binary in `told-skills-real-sdk.e2e.test.ts`.
 //
+// On an outsider's turn, privacy comes before that: no list from an earlier turn
+// may reach their model, whatever goes wrong. In doubt the CLI gets a stand-in, the
+// same transcript with every list emptied where it is, and the model hears of no
+// skills in that turn. If even that fails, the turn starts without a history. The
+// record stays as it was either way (`Restored`), so the owner finds all of it again.
+//
 // Only the lists are taken out. A skill the agent opened earlier in the chat is
-// part of the conversation, and stays in it.
+// part of the conversation, and stays in it, on an outsider's turn too.
 // ---------------------------------------------------------------------------
 
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { loadAsWritten, splitSkillMd } from '@ax/skills-parser';
+import type { Restored } from './jsonl-transcript-source.js';
 
 /** A skill this turn has. Without a description when we can't tell which one the CLI will show. */
 export interface GivenSkill {
@@ -50,7 +57,7 @@ export const CLI_SKILLS: ReadonlySet<string> = new Set([
   'update-config',
 ]);
 
-/** Why a transcript was left alone. */
+/** Why no list could be taken out. */
 export type Doubt =
   | 'skills-unreadable'
   | 'unreadable-line'
@@ -78,24 +85,34 @@ const MAX_BYTES = 50 * 1024 * 1024;
 export async function keepSkillListCurrent(
   bytes: Buffer,
   turn: { configDir: string; outsider: boolean },
-): Promise<Buffer> {
+): Promise<Restored> {
   let doubt: Doubt;
   try {
     // Most of the work is for a transcript that has a list.
-    if (!bytes.includes('"skill_listing"')) return bytes;
+    if (!bytes.includes('"skill_listing"')) return { transcript: bytes };
     const skills = await readGivenSkills(turn.configDir).catch(() => undefined);
-    const answer = skills === undefined ? 'skills-unreadable' : withoutOldLists(bytes, skills);
-    if (typeof answer !== 'string') return answer;
+    const answer = skills === undefined ? 'skills-unreadable' : withoutOldLists(bytes, skills, turn.outsider);
+    if (typeof answer !== 'string') return { transcript: answer };
     doubt = answer;
   } catch {
     doubt = 'failed';
   }
-  // On an outsider's turn this also means that their model is still shown the names and
-  // descriptions of skills that aren't theirs, if the last turn's list had any.
-  process.stderr.write(
-    `${JSON.stringify({ event: 'old_skill_list_kept', code: doubt, outsider: turn.outsider })}\n`,
-  );
-  return bytes;
+  if (!turn.outsider) {
+    log('old_skill_list_kept', doubt);
+    return { transcript: bytes };
+  }
+  let standIn: Buffer | null = null;
+  try {
+    standIn = withEmptyLists(bytes);
+  } catch {
+    // Then without a history. Never with the bytes as they are.
+  }
+  log(standIn === null ? 'old_transcript_held_back' : 'old_skill_list_blanked', doubt);
+  return { standIn };
+}
+
+function log(event: string, code: Doubt): void {
+  process.stderr.write(`${JSON.stringify({ event, code })}\n`);
 }
 
 /** The skills in `<configDir>/skills`, as the CLI will list them. Throws if the folder can't be read. */
@@ -149,19 +166,54 @@ interface Line {
   list: unknown;
 }
 
-/**
- * The transcript without its lists of skills, or `bytes` itself when they say what
- * `skills` says, or why we can't tell.
- */
-export function withoutOldLists(bytes: Buffer, skills: readonly GivenSkill[]): Buffer | Doubt {
-  const lines: Line[] = [];
+/** Each line of the transcript, with its line break. */
+function* linesOf(bytes: Buffer): Generator<Buffer, void, undefined> {
   for (let start = 0; start < bytes.length; ) {
     const newline = bytes.indexOf(0x0a, start);
     const end = newline === -1 ? bytes.length : newline + 1;
-    const line = readLine(bytes.subarray(start, end));
+    yield bytes.subarray(start, end);
+    start = end;
+  }
+}
+
+/** What an entry needs to keep its place in the conversation. None of it reaches the model. */
+const PLACE = new Set(['parentUuid', 'logicalParentUuid', 'isSidechain', 'agentId', 'type', 'uuid', 'timestamp', 'sessionId']);
+
+/**
+ * The transcript line for line, with nothing in a list but its place. A line we
+ * can't read is emptied too: the CLI can find a list in one that JSON.parse refuses,
+ * such as an entry with something after it, or one over two lines.
+ *
+ * The CLI shows nothing for a list without text, and lists no skills beside it.
+ */
+export function withEmptyLists(bytes: Buffer): Buffer {
+  const lines: Buffer[] = [];
+  for (const raw of linesOf(bytes)) {
+    const line = readLine(raw);
+    if (line !== undefined && !line.isList) {
+      lines.push(raw);
+      continue;
+    }
+    const entry = line === undefined ? {} : (JSON.parse(raw.toString('utf8')) as Record<string, unknown>);
+    const place = Object.entries(entry).flatMap(([key, value]) =>
+      key === 'attachment' ? [[key, { type: 'skill_listing', content: '' }]] : PLACE.has(key) ? [[key, value]] : [],
+    );
+    lines.push(Buffer.from(JSON.stringify(Object.fromEntries(place)) + (raw.at(-1) === 0x0a ? '\n' : '')));
+  }
+  return Buffer.concat(lines);
+}
+
+/**
+ * The transcript without its lists of skills, or `bytes` itself when they say what
+ * `skills` says, or why we can't tell. With `strict`, a list only says the same if
+ * we know that it does.
+ */
+export function withoutOldLists(bytes: Buffer, skills: readonly GivenSkill[], strict = false): Buffer | Doubt {
+  const lines: Line[] = [];
+  for (const raw of linesOf(bytes)) {
+    const line = readLine(raw);
     if (line === undefined) return 'unreadable-line';
     lines.push(line);
-    start = end;
   }
   const lists = lines.filter((l) => l.isList);
   if (lists.length === 0) return bytes;
@@ -173,7 +225,7 @@ export function withoutOldLists(bytes: Buffer, skills: readonly GivenSkill[]): B
   for (const line of lists) {
     const entries = typeof line.id === 'string' && line.parent !== undefined ? entriesIn(line.list, skills) : undefined;
     if (entries === undefined) return 'unknown-list';
-    const current = entries.filter(({ name, text }) => saysTheSame(text, given.get(name)));
+    const current = entries.filter(({ name, text }) => saysTheSame(text, given.get(name), strict));
     told.set(line, current.map((e) => e.name));
     const others = entries.filter((e) => !current.includes(e)).map((e) => e.name);
     // One entry of each of these names is the CLI's own. A second one was ours.
@@ -282,10 +334,11 @@ function shown({ description }: GivenSkill): string | undefined {
   return description !== undefined && description.length > 1536 ? `${description.slice(0, 1535)}…` : description;
 }
 
-function saysTheSame(text: string | undefined, skill: GivenSkill | undefined): boolean {
+function saysTheSame(text: string | undefined, skill: GivenSkill | undefined, strict: boolean): boolean {
   if (skill === undefined) return false;
   const now = shown(skill);
-  if (text === undefined || now === undefined || text === now) return true;
+  if (text === undefined || text === now) return true;
+  if (now === undefined) return !strict;
   // In a list that is too long for its room, the CLI cuts the descriptions shorter.
   return text.endsWith('…') && now.startsWith(text.slice(0, -1));
 }
