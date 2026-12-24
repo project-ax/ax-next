@@ -78,12 +78,17 @@ export function takeResolutionFocus(el: HTMLElement | null | undefined): void {
 }
 
 /**
- * Hand focus back to the consent region containing `from`, for a resolution
- * that removes the card outright.
- *
- * The region is the nearest ancestor that is either a marked consent region or
- * a conversation's `Thread`, so a marked region inside a thread wins over the
- * thread around it.
+ * The consent region around a node, or null: the nearest ancestor that is either
+ * a marked consent region or a conversation's `Thread`, so a marked region inside
+ * a thread wins over the thread around it.
+ */
+export function consentRegionOf(from: HTMLElement | null | undefined): HTMLElement | null {
+  return from?.closest<HTMLElement>(`[${CONSENT_REGION_ATTR}], [${THREAD_ATTR}]`) ?? null;
+}
+
+/**
+ * Hand focus back to the consent region containing `from`
+ * ({@link consentRegionOf}), for a resolution that removes the card outright.
  *
  * Call it BEFORE the state change that unmounts the card, while `from` is still
  * in the document: `closest` cannot find anything from a detached node. The
@@ -95,8 +100,7 @@ export function takeResolutionFocus(el: HTMLElement | null | undefined): void {
 export function returnFocusToConsentRegion(
   from: HTMLElement | null | undefined,
 ): boolean {
-  const region =
-    from?.closest<HTMLElement>(`[${CONSENT_REGION_ATTR}], [${THREAD_ATTR}]`) ?? null;
+  const region = consentRegionOf(from);
   if (region === null) return false;
   takeResolutionFocus(region);
   return true;

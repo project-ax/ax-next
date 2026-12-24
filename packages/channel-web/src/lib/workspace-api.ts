@@ -1227,6 +1227,11 @@ export interface StreamHandlers {
    * neither the model nor the transcript.
    */
   onPermissionRequest?: (request: PermissionRequest) => void;
+  /**
+   * The agent offered this person a skill. NON-TERMINAL. Only the offer's id: what it
+   * says is read over HTTP (`refreshSkillOffers`), so none of its words ride this wire.
+   */
+  onSkillOffer?: (offerId: string) => void;
   signal?: AbortSignal;
   /**
    * How long to wait before each same-reqId reconnect (TASK-27), and so how
@@ -2402,6 +2407,7 @@ async function streamReply(
     onPhase,
     onDecisionRaised,
     onPermissionRequest,
+    onSkillOffer,
     signal,
     reconnectDelaysMs = STREAM_RECONNECT_DELAYS_MS,
     resume = false,
@@ -2598,6 +2604,10 @@ async function streamReply(
       if (typeof decisionId === 'string' && typeof summary === 'string') {
         onDecisionRaised({ decisionId, summary });
       }
+      return 'continue';
+    }
+    if (onSkillOffer && 'skillOffer' in frame && typeof frame.skillOffer?.offerId === 'string') {
+      onSkillOffer(frame.skillOffer.offerId);
     }
     return 'continue';
   };
