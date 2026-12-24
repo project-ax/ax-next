@@ -12,6 +12,7 @@ import {
   noCompanySkills,
   noConnectors,
   signInMethods,
+  skillNameTaken,
   teamAnswers,
   usage,
 } from './data/admin';
@@ -27,6 +28,21 @@ export const SkillEditor = screen({
   path: '/workspace/settings/skills/workspace/ticket-triage/edit',
   heading: 'Edit skill: ticket-triage',
   answers: editCompanySkill,
+});
+
+export const SkillNameTaken = screen({
+  path: '/workspace/settings/skills/workspace/new',
+  heading: 'Add a skill',
+  answers: [companySkills, skillNameTaken],
+  showsFailure: true,
+  play: async () => {
+    const page = within(document.body);
+    await userEvent.type(await page.findByLabelText('Name'), 'ticket-triage');
+    await userEvent.type(page.getByLabelText('Description'), 'Sort new tickets.');
+    await userEvent.type(page.getByLabelText('Instructions'), 'Put outages first.');
+    await userEvent.click(page.getByRole('button', { name: 'Create skill' }));
+    await page.findByText(/There is already a skill/);
+  },
 });
 
 export const Connectors = screen({

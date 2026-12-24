@@ -592,7 +592,7 @@ function FormFields({
         readOnly={readOnlyName}
         ref={nameRef}
         error={nameError}
-        description={readOnlyName ? 'The name identifies this skill and cannot be changed.' : 'Lowercase letters, numbers, and dashes.'}
+        description={readOnlyName ? 'The name identifies this skill and cannot be changed.' : 'Lowercase letters, numbers and dashes, starting with a letter.'}
         onChange={(v) => setForm((f) => ({ ...f, name: v }))}
       />
 

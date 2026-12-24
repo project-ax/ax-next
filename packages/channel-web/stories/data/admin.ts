@@ -9,7 +9,7 @@ import type { CredentialMeta } from '@/lib/credentials';
 import type { Team } from '@/lib/admin';
 import type { CatalogProvider, ModelPolicy } from '@/lib/models-admin';
 import type { UsageReport, UsageUser } from '@/lib/usage-admin';
-import type { Answers, SampleRequest } from '../lib/answers';
+import { status, type Answers, type SampleRequest } from '../lib/answers';
 import { ago, DAY, HOUR } from '../lib/clock';
 import { PEOPLE } from './base';
 
@@ -326,6 +326,11 @@ export const companySkills: Answers = {
 };
 
 export const noCompanySkills: Answers = { 'GET /admin/skills': { skills: [] } };
+
+export const skillNameTaken: Answers = {
+  'GET /settings/connectors': { connectors },
+  'POST /admin/skills': status(409, { error: "the company already has a skill 'ticket-triage'", code: 'skill-exists' }),
+};
 
 export const editCompanySkill: Answers = {
   'GET /settings/connectors': { connectors },
