@@ -18,7 +18,7 @@ export function PlainText({ text, role = 'body' }: { text: string; role?: 'body'
           <Stack key={i}>{words}</Stack>
         ) : (
           <Disclosure key={i} summary={part.fold}>
-            {words}
+            {part.isRest ? <PlainText text={part.text} role={role} /> : words}
           </Disclosure>
         );
       })}

@@ -10,22 +10,25 @@ export interface TextPart {
   text: string;
   /** What is folded away here, in words. Null for text that shows. */
   fold: string | null;
+  /** This fold is all that was left after enough folds. What is in it has yet to be cut the same way. */
+  isRest?: true;
 }
 
 /** More empty lines than this in a row are folded. */
 const EMPTY_LINES_SHOWN = 4;
 /**
- * So are more spaces than this, on one line or over several. Together with the empty lines they stay shorter than the
- * box they are read in, on a small phone too, where the widest space there is takes 15 to a line.
+ * So are spaces that take more room than this many, on one line or over several. Together with the empty lines they
+ * stay shorter than the box they are read in, on a small phone too, where the widest ones can take a line for every 8.
  */
-const SPACES_SHOWN = 40;
+const SPACES_SHOWN = 24;
+const WIDEST_IN_A_LINE = 15;
 /** A longer line is folded after its start. */
 const LINE_MAX = 2_000;
 const LINE_START = 500;
 const FOLDS_MAX = 40;
 
-/** Whatever leaves a place on the page empty, some of which a browser breaks a line at and some of which it doesn't. */
-const BLANK = /[\s\u2800\p{Default_Ignorable_Code_Point}]+/gu;
+/** Whatever leaves a place on the page empty, in one browser or another. */
+const BLANK = /[\s\u2800\uFFF9-\uFFFB\p{Cc}\p{Default_Ignorable_Code_Point}]+/gu;
 
 interface Fold {
   from: number;
@@ -48,9 +51,10 @@ export function foldText(text: string): TextPart[] {
   for (const { from, to, words } of foldsIn(whole)) {
     add(from, null);
     if (left === 0) {
-      const lines = whole.slice(from).split('\n').length;
-      add(whole.length, lines === 1 ? `The rest, ${count(whole.length - from)} characters` : `The rest, ${count(lines)} lines`);
-      return parts;
+      const rest = whole.slice(from);
+      const lines = rest.split('\n').length;
+      const fold = lines === 1 ? `The rest, ${count(rest.length)} characters` : `The rest, ${count(lines)} lines`;
+      return [...parts, { text: rest, fold, isRest: true }];
     }
     left -= 1;
     add(to, words);
@@ -75,15 +79,30 @@ function* gapsIn(text: string): Generator<Fold> {
     const lastBreak = blank.lastIndexOf('\n');
     // The spaces before the next words belong to their line: they set it in.
     const setIn = lastBreak === -1 || isLast ? 0 : blank.length - lastBreak - 1;
-    const gap = setIn > SPACES_SHOWN ? blank : blank.slice(0, blank.length - setIn);
+    const before = blank.slice(0, blank.length - setIn);
+    const gap = roomOf(blank.slice(before.length)) > SPACES_SHOWN ? blank : before;
     const breaks = gap.split('\n').length - 1;
     // Between two lines with words there is one break more than there are empty lines.
     const emptyLines = breaks - 1 + (from === 0 ? 1 : 0) + (isLast ? 1 : 0);
-    const spaces = gap.length - breaks;
     const to = from + gap.length;
     if (emptyLines > EMPTY_LINES_SHOWN) yield { from, to, words: `${count(emptyLines)} empty lines` };
-    else if (spaces > SPACES_SHOWN) yield { from, to, words: `${count(spaces)} spaces in a row` };
+    else if (roomOf(gap) > SPACES_SHOWN) yield { from, to, words: `${count(gap.length - breaks)} spaces in a row` };
   }
+}
+
+/**
+ * How much room a gap takes, in spaces, its line breaks aside. No browser goes on to the next line with ordinary spaces:
+ * a row of them ends where its line does, however long it is. So it takes a line at most, and only when another kind of
+ * space comes after it. A tab is as wide as a few.
+ */
+function roomOf(gap: string): number {
+  let room = 0;
+  for (const { 0: row, index } of gap.matchAll(/ +|\t+|[^ \t\n]+/g)) {
+    const next = gap[index + row.length];
+    if (row[0] !== ' ') room += row[0] === '\t' ? 2 * row.length : row.length;
+    else if (next !== undefined && next !== '\n') room += Math.min(row.length, WIDEST_IN_A_LINE);
+  }
+  return room;
 }
 
 function* longLinesIn(text: string, from: number, to: number): Generator<Fold> {

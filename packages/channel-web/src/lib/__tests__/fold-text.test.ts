@@ -24,8 +24,9 @@ describe('foldText', () => {
     ['ideographic spaces', '\u3000'],
     ['em spaces', '\u2003'],
     ['tabs', '\t'],
-    ['ordinary spaces', ' '],
     ['empty Braille cells', '\u2800'],
+    ['control characters', '\u0081'],
+    ['marks for notes', '\uFFF9'],
     ['a mixture', ' \u00A0\t\u3000'],
   ])('says how much of a line is only %s', (_what, blank) => {
     const gap = blank.repeat(1_900 / blank.length);
@@ -44,9 +45,31 @@ describe('foldText', () => {
     expect(foldText(`a\n${wide}`).map((p) => p.fold ?? p.text)).toEqual(['a', '1,999 spaces in a row']);
   });
 
+  it('leaves ordinary spaces where they are, however many: a row of them never takes more than the end of a line', () => {
+    const code = [
+      'if a:',
+      `${' '.repeat(300)}b = 1${' '.repeat(120)}# as wide as they like`,
+      `| Name${' '.repeat(90)}| Price${' '.repeat(90)}|`,
+      `${' '.repeat(200)}`,
+      `\t\t${' '.repeat(100)}c`,
+      'Read the quotes.',
+    ].join('\n');
+    const text = `${code}${' '.repeat(1_500)}Then stop.`;
+    expect(foldText(text)).toEqual([shown(text)]);
+  });
+
+  it('counts them between other kinds of space, where each row of them can take a line', () => {
+    const gap = `${' '.repeat(60)}\u00A0`.repeat(4);
+    expect(foldText(`a${gap}b`).map((p) => p.fold ?? p.text)).toEqual(['a', '244 spaces in a row', 'b']);
+    const few = `a${`${' '.repeat(5)}\u00A0`.repeat(4)}b`;
+    expect(foldText(few)).toEqual([shown(few)]);
+    expect(foldText(`a\n${gap}b`).map((p) => p.fold ?? p.text)).toEqual(['a', '244 spaces in a row', 'b']);
+  });
+
   it('leaves the spaces that set a line in where they are', () => {
-    const deep = `if a:\n${' '.repeat(40)}b`;
+    const deep = `if a:\n${'\t'.repeat(12)}b`;
     expect(foldText(deep)).toEqual([shown(deep)]);
+    expect(foldText(`if a:\n${'\t'.repeat(13)}b`).map((p) => p.fold ?? p.text)).toEqual(['if a:', '13 spaces in a row', 'b']);
     expect(foldText(`a\n${lines(9)}\n    b`).map((p) => p.fold ?? p.text)).toEqual(['a', '9 empty lines', '    b']);
   });
 
@@ -104,9 +127,19 @@ describe('foldText', () => {
     expect(parts.at(-1)!.text.endsWith('a\n\n\n\n\n\n')).toBe(true);
   });
 
+  it('says which fold is the rest, so that it can be cut the same way', () => {
+    const parts = foldText(`a\n${lines(6)}\n`.repeat(100));
+    expect(parts.filter((p) => p.isRest)).toEqual([parts.at(-1)]);
+    const more = foldText(parts.at(-1)!.text);
+    expect(more.filter((p) => p.fold?.endsWith('empty lines'))).toHaveLength(40);
+    expect(more.at(-1)!.isRest).toBe(true);
+    expect(foldText(more.at(-1)!.text).at(-1)!.isRest).toBeUndefined();
+  });
+
   it.each([
     ['gaps in one line', `a${'\u00A0'.repeat(41)}`, /^The rest, [\d,]+ characters$/],
     ['short gaps', 'a \n\t b', null],
+    ['ordinary spaces and one other', `${' '.repeat(255_999)}\u00A0`, '512,000 spaces in a row'],
     ['one endless gap', '\u00A0', '512,000 spaces in a row'],
   ])('is as quick with %s', (_what, piece, last) => {
     const text = piece.repeat(Math.floor(512_000 / piece.length));
