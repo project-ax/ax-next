@@ -708,7 +708,7 @@ Source: `src/components/InsetBlock.tsx`. Stories (`Components/InsetBlock`): Quot
 List owns the dividers: divide-y is a sibling selector (`> * ~ *`), so rows 2..n get a top border and the last row
 never has one after it. role="list" because Safari/VoiceOver drops list semantics from a ul with list-style none.
 
-Source: `src/components/List.tsx`. Stories (`Components/List`): Basic, WithLeadingAvatar, WithStatusMark, Openable, OpenableWithTrailingSwitch, Expandable, Compact, LongTitle, WithBelowNotice.
+Source: `src/components/List.tsx`. Stories (`Components/List`): Basic, WithLeadingAvatar, WithStatusMark, Openable, OpenableWithTrailingSwitch, Expandable, Compact, LongTitle, LongTitleWideTrailing, LongTitleSmallTrailing, WithBelowNotice.
 
 | Prop | Required | Type | Description |
 |---|---|---|---|

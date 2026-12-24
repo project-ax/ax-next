@@ -341,8 +341,14 @@
 .ax-shrink-0 {
     flex-shrink: 0
 }
+.ax-grow {
+    flex-grow: 1
+}
 .ax-basis-full {
     flex-basis: 100%
+}
+.ax-basis-row-words {
+    flex-basis: 128px
 }
 .ax-border-collapse {
     border-collapse: collapse
@@ -476,6 +482,18 @@
 }
 .ax-gap-xs {
     gap: var(--ax-space-xs)
+}
+.ax-gap-x-md {
+    column-gap: var(--ax-space-md)
+}
+.ax-gap-x-sm {
+    column-gap: var(--ax-space-sm)
+}
+.ax-gap-y-sm {
+    row-gap: var(--ax-space-sm)
+}
+.ax-gap-y-xs {
+    row-gap: var(--ax-space-xs)
 }
 .ax-divide-y > :not([hidden]) ~ :not([hidden]) {
     --tw-divide-y-reverse: 0;

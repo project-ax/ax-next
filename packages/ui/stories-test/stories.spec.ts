@@ -81,6 +81,51 @@ test('components-list--long-title stays inside its 390px box', async ({ page }) 
   expect(remove.width).toBeGreaterThanOrEqual(36);
 });
 
+// The switch follows the row's own width: the window stays at 1200px and only the box around the list changes.
+test('components-list: controls that leave the name no room go under it, small ones stay beside it', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 });
+  const look = async (story: string, list: string, width: number) => {
+    await page.goto(`/iframe.html?id=components-list--${story}&viewMode=story`);
+    await page.getByRole('list', { name: list }).waitFor();
+    return page.locator('#storybook-root > div').first().evaluate((box, w) => {
+      box.style.width = `${w}px`;
+      return {
+        sideways: box.scrollWidth - box.clientWidth,
+        rows: [...box.querySelectorAll('li')].map((li) => {
+          const trailing = li.querySelector('[data-part="trailing"]')!;
+          const t = trailing.getBoundingClientRect();
+          const words = trailing.previousElementSibling!.getBoundingClientRect();
+          const button = [...trailing.children].at(-1)!.getBoundingClientRect();
+          const chevron = li.querySelector('[data-part="indicator"]')?.parentElement;
+          return {
+            place: t.top >= words.bottom ? 'below' : t.left >= words.right ? 'beside' : 'overlapping',
+            // How far the last control ends from the row's own end padding (or its chevron), and how much width the words have.
+            fromEnd: Math.round((chevron ? chevron.getBoundingClientRect().left - 12 : li.getBoundingClientRect().right - 8) - button.right),
+            words: Math.round(words.width),
+          };
+        }),
+      };
+    }, width);
+  };
+  for (const width of [280, 320, 390]) {
+    const { sideways, rows } = await look('long-title-wide-trailing', 'Wide controls', width);
+    expect.soft(sideways, `wide controls at ${width}`).toBeLessThanOrEqual(0);
+    expect.soft(rows.map((r) => r.place), `wide controls at ${width}`).toEqual(['below', 'below', 'below', 'below']);
+    expect.soft(rows.map((r) => r.fromEnd), `wide controls at ${width}`).toEqual([0, 0, 0, 0]);
+  }
+  for (const width of [560, 640, 800, 1100]) {
+    const { sideways, rows } = await look('long-title-wide-trailing', 'Wide controls', width);
+    expect.soft(sideways, `wide controls at ${width}`).toBeLessThanOrEqual(0);
+    expect.soft(rows.map((r) => r.place), `wide controls at ${width}`).toEqual(['beside', 'beside', 'beside', 'beside']);
+  }
+  for (const width of [360, 390, 640, 1100]) {
+    const { sideways, rows } = await look('long-title-small-trailing', 'Small controls', width);
+    expect.soft(sideways, `small controls at ${width}`).toBeLessThanOrEqual(0);
+    expect.soft(rows.map((r) => r.place), `small controls at ${width}`).toEqual(['beside', 'beside', 'beside']);
+    for (const r of rows) expect.soft(r.words, `small controls at ${width}`).toBeGreaterThanOrEqual(128);
+  }
+});
+
 // What a row holds under its words starts where the words do.
 test('components-list--with-below-notice lines `below` up with the title', async ({ page }) => {
   await page.goto('/iframe.html?id=components-list--with-below-notice&viewMode=story');

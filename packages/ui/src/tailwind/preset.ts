@@ -275,6 +275,8 @@ export const axPreset: Config = {
         trigger: 'var(--radix-dropdown-menu-trigger-width)',
         'popover-trigger': 'var(--radix-popover-trigger-width)',
       },
+      // The room a ListRow's words keep beside its trailing controls; with less, the controls go under them.
+      flexBasis: { 'row-words': '128px' },
       maxHeight: {
         menu: 'min(50vh, var(--radix-dropdown-menu-content-available-height))',
         popover: 'min(50vh, var(--radix-popover-content-available-height))',
