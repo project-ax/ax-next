@@ -272,7 +272,9 @@ describe('withoutOldLists', () => {
       ['cannot-relink', 'lists in a circle', file(u1, l1, a1, list('l2', 'l3', [ALPHA], { isSidechain: true }), list('l3', 'l2', [ALPHA], { isSidechain: true }), reply('s1', 'l3', { isSidechain: true }))],
       ['too-long', 'more than the host takes at once', file(u1, l1, a1, big)],
     ])('%s: %s', (code, _what, before) => {
-      expect(withoutOldLists(before, [BETA])).toBe(code);
+      const after = withoutOldLists(before, [BETA]);
+      // Not the bytes themselves: one of these is too big to print.
+      expect(typeof after === 'string' ? after : 'a transcript').toBe(code);
     });
 
     it('but a big transcript with an up-to-date list is no doubt, nor is one with many lines', () => {

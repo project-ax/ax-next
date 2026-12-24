@@ -128,9 +128,9 @@ describe('createJsonlTranscriptSource', () => {
       const { state } = await c.resume();
       for (const text of ['{}\n{"n":3}\n', '{}\n{"n":3}\n{"n":4}\n']) {
         expect((await c.end('sess-1', text, state)).outcome).toBe('no-transcript');
+        expect(log.mock.calls).toEqual([['{"event":"transcript_not_sent","code":"stand-in-changed"}\n']]);
       }
       expect([c.stored(), c.sent]).toEqual([RECORD, []]);
-      expect(log.mock.calls).toEqual([['{"event":"transcript_not_sent","code":"stand-in-changed"}\n']]);
     });
 
     // The shell sends nothing at all then: "a conversation whose history could not be put

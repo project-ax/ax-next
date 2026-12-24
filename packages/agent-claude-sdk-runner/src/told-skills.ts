@@ -327,7 +327,7 @@ function entriesIn(list: unknown, skills: readonly GivenSkill[]): ListEntry[] | 
   const entries: ListEntry[] = [];
   for (let rest = list; rest !== ''; ) {
     const [start, name] =
-      ours.find(([entry]) => rest === entry || rest.startsWith(`${entry}\n`)) ?? /^- (\S+?)(?=: |\n|$)/.exec(rest) ?? [];
+      ours.find(([entry]) => rest.startsWith(entry)) ?? /^- (\S+?)(?=: |\n|$)/.exec(rest) ?? [];
     if (start === undefined || name === undefined) return undefined;
     // Today's description can be the first lines of the older one. Then more follows here.
     const length = start.length + REST_OF_ENTRY.exec(rest.slice(start.length))![0].length;
