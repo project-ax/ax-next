@@ -260,7 +260,7 @@ describe('skills return schemas', () => {
     expect(SkillsApprovedCapsRevokeOutputSchema.parse(v)).toEqual(v);
   });
 
-  it.each<SkillsProposeOutput>([{ status: 'offered', offerId: 'o1' }, { status: 'refused', reason: 'Give it a title.' }])(
+  it.each<SkillsProposeOutput>([{ status: 'offered', offerId: 'o1', next: 'Carry on.' }, { status: 'refused', reason: 'Give it a title.' }])(
     'skills:propose output round-trips (%o)',
     (v) => expect(SkillsProposeOutputSchema.parse(v)).toEqual(v),
   );

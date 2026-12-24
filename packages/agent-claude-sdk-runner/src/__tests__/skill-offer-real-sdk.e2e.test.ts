@@ -36,7 +36,8 @@ afterEach(async () => {
   await removeTree(tmp);
 });
 
-it.skipIf(!HAVE_BINARY)('an agent writes a draft and offers it, and reads that nothing is saved yet', async () => {
+it.skipIf(!HAVE_BINARY)('an agent writes a draft and offers it, and reads what the host says about it', async () => {
+  const next = 'Other people read this chat. Don’t name the skill here.';
   const sent: unknown[] = [];
   const dispatcher = createLocalDispatcher();
   dispatcher.register(
@@ -46,7 +47,7 @@ it.skipIf(!HAVE_BINARY)('an agent writes a draft and offers it, and reads that n
       client: {
         call: async (action: string, payload: unknown) => {
           sent.push([action, payload]);
-          return sent.length === 1 ? { status: 'refused', reason: 'Give it another title.' } : { status: 'offered' };
+          return sent.length === 1 ? { status: 'refused', reason: 'Give it another title.' } : { status: 'offered', next };
         },
       } as never,
     }),
@@ -99,7 +100,7 @@ it.skipIf(!HAVE_BINARY)('an agent writes a draft and offers it, and reads that n
   const [refused, offered] = toolResultsIn(calls.at(-1)!).slice(-2);
   expect(refused!.text).toContain('Give it another title.');
   expect(offered!.isError).toBe(false);
-  expect(offered!.text).toContain('Nothing is saved unless they say yes');
+  expect(offered!.text).toContain(next);
   // Refused, the draft stayed for the second call. Offered, it is gone.
   await expect(fs.stat(draft)).rejects.toMatchObject({ code: 'ENOENT' });
 }, 60_000);

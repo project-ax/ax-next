@@ -238,7 +238,7 @@ describe('skill-crystallization wiring canary (TASK-178)', () => {
 
     await fireReflection(fire);
 
-    expect(out).toEqual({ status: 'offered', offerId: expect.any(String) });
+    expect(out).toEqual({ status: 'offered', offerId: expect.any(String), next: expect.any(String) });
     const { offers } = await h.bus.call<unknown, SkillsOffersOutput>('skills:offers', h.ctx(), { ownerUserId: 'u1' });
     expect(offers).toMatchObject([
       { offerId: out!.offerId, ownerUserId: 'u1', agentId: fire.agentId, kind: 'suggested', title: 'Commit style' },
