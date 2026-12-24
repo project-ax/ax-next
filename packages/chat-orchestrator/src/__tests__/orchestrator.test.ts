@@ -7505,6 +7505,58 @@ describe('chat-orchestrator', () => {
     expect(openIn.allowlist).not.toContain('pypi.org');
   });
 
+  it('keeps a --- in a manifest from ending the frontmatter early', async () => {
+    const proxy = buildProxyHooks();
+    const busRef: { current: HookBus | null } = { current: null };
+    const mocks = buildMocks({
+      agentsResolve: async () => ({
+        agent: {
+          ...TEST_AGENT,
+          allowedHosts: ['api.anthropic.com'],
+          requiredCredentials: { ANTHROPIC_API_KEY: { ref: 'provider:anthropic', kind: 'api-key' } },
+          // No explicit skillAttachments.
+        },
+      }),
+      openSession: makeChatEndOpenSession(busRef),
+    });
+    Object.assign(mocks.services, proxy.services);
+    // No skills:list-defaults — only the builtin.
+    const h = await createTestHarness({
+      services: mocks.services,
+      plugins: [
+        createChatOrchestratorPlugin({
+          runnerBinaries: { 'claude-sdk': '/irrelevant' },
+          chatTimeoutMs: 5_000,
+          builtinSkills: [
+            {
+              id: 'ax-skill-creator',
+              manifestYaml: 'name: ax-skill-creator\ndescription: Short --- and clear.\nversion: 1\n',
+              bodyMd: '# body',
+              files: [],
+              capabilities: { allowedHosts: [], credentials: [], mcpServers: [], packages: { npm: [], pypi: [] } },
+            },
+          ],
+        }),
+      ],
+    });
+    busRef.current = h.bus;
+
+    await h.bus.call<unknown, AgentOutcome>(
+      'agent:invoke',
+      silentCtx('builtin-dashes-session'),
+      { message: { role: 'user', content: 'hi' } },
+    );
+
+    const sandboxIn = mocks.calls.lastSandboxInput as {
+      installedSkills?: Array<{ id: string; files: Array<{ path: string; contents: string }> }>;
+    };
+    const skillMd = sandboxIn.installedSkills![0]!.files.find((f) => f.path === 'SKILL.md')!.contents;
+    // The two fences and nothing else: the agent CLI stops at the first one.
+    expect(skillMd.match(/---/g)).toHaveLength(2);
+    expect(skillMd).toContain('Short -\\u002d- and clear.');
+    expect(skillMd.endsWith('---\n# body')).toBe(true);
+  });
+
   it('a default/explicit skill with the same id wins over the builtin (builtin dropped)', async () => {
     const proxy = buildProxyHooks();
     // A default-attached skill with the same id but different bodyMd.

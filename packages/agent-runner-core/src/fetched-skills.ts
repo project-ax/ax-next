@@ -22,7 +22,7 @@ import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { faultLogFields } from '@ax/core';
 import type { IpcClient, SkillListResponse, SkillOpenResponse } from '@ax/ipc-protocol';
-import { buildSkillManifestYaml } from '@ax/skills-parser';
+import { buildSkillManifestYaml, buildSkillMd } from '@ax/skills-parser';
 import {
   checkSkillFiles,
   lockDirsReadOnly,
@@ -138,12 +138,12 @@ async function addSkill(skillsDir: string, id: string, files: SkillFile[]): Prom
 
 /** What the agent finds where a skill should have been. */
 function noteInPlaceOf({ id, title, description }: ListedSkill): SkillFile {
-  const manifest = buildSkillManifestYaml({ id, title, description, version: 0 });
   return {
     path: 'SKILL.md',
-    contents:
-      `---\n${manifest}---\n` +
+    contents: buildSkillMd(
+      buildSkillManifestYaml({ id, title, description, version: 0 }),
       "We couldn't load this skill just now. Tell the person, and carry on without it.\n",
+    ),
   };
 }
 

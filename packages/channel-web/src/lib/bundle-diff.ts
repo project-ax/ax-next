@@ -1,5 +1,6 @@
-/** Reconstruct a skill's SKILL.md from its split storage (manifest + body).
- * Matches SkillEditor / orchestrator byte-for-byte. */
+/** A skill's stored manifest and body as one text, exactly as they are stored, for
+ * people to review. Agents get `buildSkillMd` (@ax/skills-parser), which rewrites a
+ * manifest that would end its own frontmatter early. */
 export function reconstructSkillMd(manifestYaml: string, bodyMd: string): string {
   return (
     '---\n' +

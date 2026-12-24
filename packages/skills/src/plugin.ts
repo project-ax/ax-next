@@ -6,7 +6,7 @@ import {
   type HookBus,
   type Plugin,
 } from '@ax/core';
-import { renameSkillManifest } from '@ax/skills-parser';
+import { buildSkillMd, renameSkillManifest } from '@ax/skills-parser';
 import type { Kysely } from 'kysely';
 import { collectBundleRefs } from './blob-refs-store.js';
 import { checkForUpdates } from './check-updates.js';
@@ -683,13 +683,15 @@ export function createSkillsPlugin(_config: SkillsPluginConfig = {}): Plugin {
               message: 'no such skill on this list',
             });
           }
-          const manifestYaml = renameSkillManifest(detail.manifestYaml, entry.skill.id);
           return {
             id: entry.skill.id,
             files: [
               {
                 path: 'SKILL.md',
-                contents: `---\n${manifestYaml}${manifestYaml.endsWith('\n') ? '' : '\n'}---\n${detail.bodyMd}`,
+                contents: buildSkillMd(
+                  renameSkillManifest(detail.manifestYaml, entry.skill.id),
+                  detail.bodyMd,
+                ),
               },
               ...detail.files,
             ],

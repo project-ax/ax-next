@@ -27,6 +27,7 @@ export {
   suffixedSkillId,
   titleOf,
 } from './skill-names.js';
+export { buildSkillMd } from './skill-md.js';
 export { splitSkillMd } from './split.js';
 export {
   translateComposeToServices,

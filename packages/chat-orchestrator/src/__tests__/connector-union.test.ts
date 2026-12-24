@@ -757,6 +757,18 @@ describe('foldConnectorCaps', () => {
     expect(skillMd.contents.length).toBeGreaterThan(10);
   });
 
+  it('a connector id with --- in it does not end the frontmatter early', () => {
+    const r = foldConnectorCaps(
+      [{ id: 'my---drive', usageNote: 'Use this.', capabilities: CAPS({}) }],
+      new Set(),
+      {},
+      new Map(),
+    );
+    const { contents } = r.installedEntries[0]!.files[0]!;
+    expect(contents.match(/---/g)).toHaveLength(2);
+    expect(contents.endsWith('---\nUse this.')).toBe(true);
+  });
+
   // --- TASK-153 dev services fold -------------------------------------------
 
   it('folds a connector dev service onto the result services list', () => {

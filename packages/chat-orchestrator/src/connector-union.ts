@@ -49,6 +49,7 @@ import type { HookBus, AgentContext } from '@ax/core';
 // We forward each connector's parsed `services` verbatim onto the
 // `sandbox:open-session` payload; the sandbox backends re-validate at the wire.
 import type { ServiceDescriptorParsed } from '@ax/sandbox-protocol';
+import { buildSkillMd } from '@ax/skills-parser';
 import { serviceAddressList, toServiceSetService, type ServiceSetService } from './service-addresses.js';
 
 // Structural mirror of @ax/skills-parser's McpServerSpec (I2). The orchestrator
@@ -1057,7 +1058,7 @@ export function foldConnectorCaps(
       files: [
         {
           path: 'SKILL.md',
-          contents: `---\n${synthManifest}\n---\n${body}`,
+          contents: buildSkillMd(synthManifest, body),
         },
       ],
       mcpServers,

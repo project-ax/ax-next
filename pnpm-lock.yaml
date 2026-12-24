@@ -868,6 +868,9 @@ importers:
       '@ax/sandbox-protocol':
         specifier: workspace:*
         version: link:../sandbox-protocol
+      '@ax/skills-parser':
+        specifier: workspace:*
+        version: link:../skills-parser
     devDependencies:
       '@ax/ipc-server':
         specifier: workspace:*

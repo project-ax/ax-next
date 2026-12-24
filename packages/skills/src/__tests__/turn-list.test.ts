@@ -564,6 +564,19 @@ describe('skills:open', () => {
     expect(await refusal('salary-review')).toBe(await refusal('no-such-skill'));
   });
 
+  it('writes a SKILL.md whose --- fences are the only ones up to the body', async () => {
+    const f = await boot();
+    const manifestYaml =
+      'name: notes\ntitle: Q3 --- plan\ndescription: Writes it up --- short. !`echo RAN`\nversion: 1\n';
+    await f.personal.upsert({ ownerUserId: 'noor', ...skill('notes', null, 'The body.'), manifestYaml });
+
+    const { files } = await f.open('noor', 'notes');
+    const [, frontmatter, body] = files[0]!.contents.split('---\n');
+    expect(files[0]!.contents.match(/---/g)).toHaveLength(2);
+    expect(body).toBe('The body.');
+    expect(parseSkillManifest(frontmatter!)).toEqual(parseSkillManifest(manifestYaml));
+  });
+
   it('fails, rather than saying not-found, when the files cannot be read', async () => {
     const blobs = blobStoreFakeServices();
     const f = await boot({

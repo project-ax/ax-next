@@ -37,6 +37,7 @@ import {
 // definition the sandbox backends validate against. See @ax/sandbox-protocol.
 import { formatServiceDiagnosis } from '@ax/sandbox-protocol';
 import type { AgentConfig, ProxyConfig, ServiceDescriptorParsed } from '@ax/sandbox-protocol';
+import { buildSkillMd } from '@ax/skills-parser';
 import {
   skillCredentialEnvName,
   projectEnvMapToBareNames,
@@ -1123,7 +1124,7 @@ interface InstalledSkillForSandbox {
   id: string;
   /**
    * JIT Phase 1a — the skill bundle as a FILE TREE. The first file is the
-   * reconstructed `SKILL.md` ('---\n' + manifestYaml + '---\n' + bodyMd);
+   * `SKILL.md`, put back together from the manifest and body (`buildSkillMd`);
    * any extra (non-SKILL.md) files resolved from the store ride after it.
    * Replaces the former single `skillMd` string so a skill can carry scripts /
    * data / templates, not just instructions.
@@ -6422,12 +6423,7 @@ export function createOrchestrator(
       files: [
         {
           path: 'SKILL.md',
-          contents:
-            '---\n' +
-            s.manifestYaml +
-            (s.manifestYaml.endsWith('\n') ? '' : '\n') +
-            '---\n' +
-            s.bodyMd,
+          contents: buildSkillMd(s.manifestYaml, s.bodyMd),
         },
         ...(s.files ?? []).map((f) => ({ path: f.path, contents: f.contents })),
       ],
