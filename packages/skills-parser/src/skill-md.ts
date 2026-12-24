@@ -42,8 +42,15 @@ function withoutFences(manifestYaml: string): string {
   }
   // `forceQuotes` also rules out the block styles, which can't hold an escape.
   // Aliases stay aliases (no `noRefs`): written out, a few nested ones are
-  // gigabytes.
-  const quoted = yamlDump(doc, { schema: QUOTE_DASHES, forceQuotes: true, quotingType: '"', lineWidth: -1 });
+  // gigabytes. `flowLevel` keeps everything under a top-level key on one line: a
+  // line per item, indented by its depth, can grow 12 times over.
+  const quoted = yamlDump(doc, {
+    schema: QUOTE_DASHES,
+    forceQuotes: true,
+    quotingType: '"',
+    lineWidth: -1,
+    flowLevel: 1,
+  });
   // Every `--` is now inside double quotes, where `\u002d` is a dash.
   return quoted.replace(/--/g, '-\\u002d');
 }

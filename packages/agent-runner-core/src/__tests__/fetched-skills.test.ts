@@ -244,24 +244,40 @@ describe('a skill that cannot be loaded', () => {
     expect(logs()).toEqual([{ event: 'skill_ids_refused', code: 'bad-skill-id', count: 3 }]);
   });
 
-  it('a skill whose folders cannot be locked is taken away again, and leaves the note', async () => {
-    const files: Files = [...textOnly('meeting-notes'), { path: 'references/style.md', contents: 'Short.' }];
-    const { client } = host([listed('meeting-notes')], (id) => ({ id, files }));
-    const chmod = fs.chmod.bind(fs);
-    const skillDir = path.join(root, 'skills', 'meeting-notes');
-    let failures = 1;
-    vi.spyOn(fs, 'chmod').mockImplementation(async (target, mode) => {
-      // The last step: the folder inside it is already locked by now.
-      if (target === skillDir && mode === 0o555 && failures-- > 0) {
-        throw Object.assign(new Error('no'), { code: 'EPERM' });
-      }
-      return chmod(target, mode);
-    });
-    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 0, failed: ['meeting-notes'] });
+  describe('a skill whose folder cannot be locked is taken away again', () => {
+    const skillDir = (): string => path.join(root, 'skills', 'meeting-notes');
 
-    await expectStub('meeting-notes');
-    expect(await modeOf(skillDir)).toBe(0o555);
-    expect(logs()).toEqual([expect.objectContaining({ event: 'skill_open_failed', code: 'EPERM' })]);
+    /** Refuses every chmod of the skill's folder, locking or unlocking, while `refuses` says so. */
+    async function fetchRefusing(refuses: () => Promise<boolean>): Promise<void> {
+      const files: Files = [...textOnly('meeting-notes'), { path: 'references/style.md', contents: 'Short.' }];
+      const { client } = host([listed('meeting-notes')], (id) => ({ id, files }));
+      const chmod = fs.chmod.bind(fs);
+      vi.spyOn(fs, 'chmod').mockImplementation(async (target, mode) => {
+        // The last step: the folder inside it is already locked by now.
+        if (target === skillDir() && (await refuses())) throw Object.assign(new Error('no'), { code: 'EPERM' });
+        return chmod(target, mode);
+      });
+      expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 0, failed: ['meeting-notes'] });
+    }
+
+    it('and leaves the note', async () => {
+      await fetchRefusing(async () => (await fs.readdir(skillDir())).includes('references'));
+
+      await expectStub('meeting-notes');
+      expect(await fs.readdir(skillDir())).toEqual(['SKILL.md']);
+      expect(await modeOf(skillDir())).toBe(0o555);
+      expect(logs()).toEqual([expect.objectContaining({ event: 'skill_open_failed', code: 'EPERM' })]);
+    });
+
+    it('and so is the note, if that cannot be locked either', async () => {
+      await fetchRefusing(async () => true);
+
+      expect(await fs.readdir(path.join(root, 'skills'))).toEqual([]);
+      expect(logs()).toEqual([
+        expect.objectContaining({ event: 'skill_open_failed', code: 'EPERM' }),
+        expect.objectContaining({ event: 'skill_note_failed', code: 'EPERM' }),
+      ]);
+    });
   });
 
   it('never replaces a folder that turned up while it was fetching, and still locks', async () => {

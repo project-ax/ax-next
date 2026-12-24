@@ -177,7 +177,8 @@ async function addSkill(skillsDir: string, id: string, files: SkillFile[]): Prom
     await writeSkillFiles(skillDir, files);
     await lockDirsReadOnly(skillDir);
   } catch (err) {
-    await unlockDirs(skillDir);
+    // Whatever refused the lock may refuse this too. Try to remove it anyway.
+    await unlockDirs(skillDir).catch(() => undefined);
     await fs.rm(skillDir, { recursive: true, force: true });
     throw err;
   }

@@ -72,6 +72,22 @@ describe('buildSkillMd', () => {
     expect(readBack(skillMd).cli).toMatchObject({ description: 'a --- b', l0: ['x'] });
   });
 
+  // A SKILL.md may be 32 KiB when it is stored, and 256 KiB when it reaches the
+  // sandbox. One line per item, indented by its depth, was 12 times the original.
+  it('does not outgrow the sandbox when a manifest holds a long, deep list', () => {
+    const manifest = `name: n\ndescription: a --- b\nmeta: ${'['.repeat(10)}${Array(16_000).fill('a').join(',')}${']'.repeat(10)}\n`;
+    expect(manifest.length).toBeGreaterThan(32_000);
+    const skillMd = buildSkillMd(manifest, BODY);
+    expect(skillMd.length).toBeLessThan(100_000);
+    expect(readBack(skillMd).cli).toEqual(yamlLoad(manifest));
+  });
+
+  // js-yaml reads at most 100 levels, and one item per line costs a level more.
+  it('reads back a list as deep as we can read', () => {
+    const manifest = `name: n\ndescription: a --- b\nmeta: ${'['.repeat(98)}a${']'.repeat(98)}\n`;
+    expect(readBack(buildSkillMd(manifest, BODY)).cli).toEqual(yamlLoad(manifest));
+  });
+
   // The host checks a manifest before it stores one, so this shouldn't happen.
   // If it does, the text must still not run into the body.
   it.each(['name: [unclosed --- \n', 'a: 1\na: ---- 2\n', 'just --- text\n', '- a --- b\n'])(
