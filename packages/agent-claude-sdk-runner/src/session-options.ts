@@ -397,7 +397,7 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
     // `<cwd>/.claude/**` (settings hooks, skills), `<cwd>/CLAUDE.md` and
     // `<cwd>/.mcp.json` from the agent's home, which the agent writes
     // freely — `.claude/skills/evil/SKILL.md` would be discovered directly,
-    // bypassing the host projection and the quarantine scan entirely.
+    // with no scan and no yes from a person.
     //
     // The `'user'` root (CLAUDE_CONFIG_DIR) is private to the session and
     // outside the agent's home, but the agent's shell (same user) can write

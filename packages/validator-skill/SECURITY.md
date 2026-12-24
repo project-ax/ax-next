@@ -1,7 +1,7 @@
 # Security — `@ax/validator-skill`
 
 This plugin is one service: `skills:scan`, the content scan `@ax/skills` runs on every
-skill an agent proposes. It reads text and returns a verdict. That's it — and we'd like
+skill an agent offers or a person writes. It reads text and returns a verdict. That's it — and we'd like
 to keep it that small.
 
 ## Capability budget
@@ -23,16 +23,18 @@ If a future change needs more than this, it goes in this file before it goes in 
 
 ## What the scan is (and isn't)
 
-The scan is **defense in depth and a signal for reviewers. It is not the security
-boundary.** A skill gets real reach only through capabilities a person approves: the
-egress proxy, credential injection, and the approval wall at capability use. So:
+The scan is **defense in depth. It is not the security boundary.** Two other things are:
+no skill is saved until its person has read the whole text and said yes, and a skill
+brings no reach of its own. It can name a connector, but the agent uses only the ones it
+was given, and its calls still go through the policy, the egress proxy and credential
+injection. So:
 
-- **Accept and annotate.** A hit never refuses the skill. `@ax/skills` stores it as
-  quarantined and keeps it out of the agent's sessions; the reason goes back to the agent
-  so it can tell the person what to fix.
+- **We report, `@ax/skills` decides.** When an agent's offer is a hit, nothing is kept, no
+  card is shown, and the agent is told what to reword. When a person's own text is a hit,
+  they are warned and can save it anyway.
 - **A missing or broken scanner degrades to `clean`** at `@ax/skills`. That's deliberate:
-  the scan never blocks authoring. The residual risk is bounded because anything with
-  reach is `pending` until a person approves it, whatever the scan said.
+  a scanner that is down must not stop people from writing skills. Their yes is still
+  needed, whatever the scan said.
 - **Regex first.** Layer 1 (pure `RegExp.test()`: instruction overrides, credential
   exfiltration signatures, hidden format characters, obfuscated blobs) runs before the
   model. A Layer-1 hit short-circuits, so text that talks the model into "clean" can
@@ -63,8 +65,8 @@ We depend on:
 - **One scanner.** The bus refuses a second registration of `skills:scan`
   (`duplicate-service`), so no other plugin can stand in a laxer one.
 
-A skill that slips past the scan is still a skill with no reach of its own: the
-capability approval is what stands between it and anything that matters.
+A skill that slips past the scan still has to be read and saved by a person, and still has
+no reach of its own.
 
 ## Retired: the settings-file veto (TASK-995)
 
@@ -99,8 +101,9 @@ test that watched it hold.
 
 - **Regex recall.** A novel phrasing that isn't in the Layer-1 set, and that the model
   calls clean, passes. That's why the scan isn't the boundary.
-- **The model can be wrong in both directions.** A false "hit" quarantines a fine skill
-  (a person can review it); a false "clean" is caught, if at all, by capability approval.
+- **The model can be wrong in both directions.** A false "hit" costs an agent a
+  reworded draft, and a person one more click. A false "clean" is caught, if at all, by
+  the person who reads the card.
 - **No model in the CLI preset.** Without `llm:call:anthropic`, only Layer 1 runs.
 
 ## Security contact

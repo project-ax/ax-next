@@ -24,12 +24,11 @@
 // `$CLAUDE_CONFIG_DIR/skills/` is the SOLE discovery path. We never read
 // `.claude/skills/` from the agent's home. That directory is AGENT-WRITABLE,
 // and nothing on the host checks what lands there — reading it would let an
-// agent write `.claude/skills/evil/SKILL.md` and have it discovered, walking straight past
-// the host projection, the quarantine scan, and the `approved_caps`
-// intersection. It is exactly why the claude-sdk runner dropped `'project'`
-// from `settingSources` in Phase 3, and this runner must not reintroduce the
-// hole by another door. `skills-index.test.ts` plants a decoy there and asserts
-// it never appears.
+// agent write `.claude/skills/evil/SKILL.md` and have it discovered, with no
+// scan and no yes from a person. It is exactly why the claude-sdk runner dropped
+// `'project'` from `settingSources` in Phase 3, and this runner must not
+// reintroduce the hole by another door. `skills-index.test.ts` plants a decoy
+// there and asserts it never appears.
 // ---------------------------------------------------------------------------
 
 import { promises as fs, type Dirent } from 'node:fs';

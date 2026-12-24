@@ -1,11 +1,10 @@
 // ---------------------------------------------------------------------------
-// Skill content safety scan (Phase 2). Two layers, defense-in-depth — NOT the
-// security boundary (capability-use is). Layer 1 is a small, high-signal,
-// PURE regex set; Layer 2 is a fast LLM consulted ONLY when Layer 1 is clean
-// (regex-first). The union is monotonic toward quarantine: a Layer-1 hit
-// short-circuits, so an injection that fools the LLM into "clean" can never
-// clear a regex hit. Any LLM error/timeout degrades to the (clean) Layer-1
-// verdict — the scan NEVER blocks a commit.
+// Skill content safety scan (Phase 2). Two layers, defense-in-depth, NOT the
+// security boundary (see SECURITY.md). Layer 1 is a small, high-signal, PURE
+// regex set; Layer 2 is a fast LLM consulted ONLY when Layer 1 is clean
+// (regex-first). Layer 2 can only add a hit: a Layer-1 hit short-circuits, so
+// an injection that fools the LLM into "clean" can never clear a regex hit. Any
+// LLM error/timeout degrades to the (clean) Layer-1 verdict.
 // ---------------------------------------------------------------------------
 
 import type { AgentContext, HookBus } from '@ax/core';

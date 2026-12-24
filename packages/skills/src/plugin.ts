@@ -421,8 +421,8 @@ export function createSkillsPlugin(config: SkillsPluginConfig = {}): Plugin {
           // JIT Phase 1a — validate the optional bundle extra files (path
           // safety + veto list + caps) BEFORE any write, but ONLY when the
           // caller provided `files`. `undefined` means "leave the current file
-          // set unchanged" (the existing metadata-only admin/settings/refresh
-          // routes send no `files`; treating that as an empty set would
+          // set unchanged" (the admin routes send none when only the text
+          // changed; treating that as an empty set would
           // silently wipe a multi-file bundle on a body edit — the §6D
           // data-loss bug). The validator throws a plain Error; re-wrap as a
           // PluginError so the host surfaces a typed code while preserving the

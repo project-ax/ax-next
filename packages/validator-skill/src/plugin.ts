@@ -1,10 +1,9 @@
 // ---------------------------------------------------------------------------
 // @ax/validator-skill — the `skills:scan` service: the skill content safety
 // scan (TASK-74). @ax/skills calls it with the whole text of a skill an agent
-// offers (`skills:propose`), and of one a person writes or changes. Accept-but-
-// annotate: it returns a verdict (clean | hit{reason, category}). On a hit an
-// agent's offer is refused, a person is warned and can save anyway, and the
-// validator NEVER refuses on content.
+// offers (`skills:propose`), and of one a person writes or changes. It returns a
+// verdict (clean | hit{reason, category}) and refuses nothing itself. On a hit
+// @ax/skills refuses an agent's offer, and warns a person, who can save anyway.
 //
 // Until TASK-995 it also had a veto on the git workspace's pre-apply event,
 // refusing agent writes to the Claude Agent SDK's setting-source paths
@@ -75,20 +74,19 @@ export function createValidatorSkillPlugin(cfg: ValidatorSkillConfig = {}): Plug
       subscribes: [],
     },
     init({ bus }) {
-      // Accept-but-annotate. Regex-first (Layer 1); LLM (Layer 2) only when
-      // regex is clean AND the soft-dep llm:call:anthropic is loaded. Scans the
-      // full bundle TEXT (SKILL.md frontmatter + body + extra-file contents) so
-      // an injection hidden in a helper file is caught too. NEVER throws on a
-      // hit — returns { verdict: 'hit', reason, category } and the gate quarantines. A
-      // scanner error/timeout degrades to the (clean) Layer-1 verdict; the scan
-      // never blocks authoring.
+      // Regex-first (Layer 1); LLM (Layer 2) only when regex is clean AND the
+      // soft-dep llm:call:anthropic is loaded. Scans the full bundle TEXT
+      // (SKILL.md frontmatter + body + extra-file contents) so an injection
+      // hidden in a helper file is caught too. NEVER throws on a hit: returns
+      // { verdict: 'hit', reason, category }, and the caller decides. A scanner
+      // error/timeout degrades to the (clean) Layer-1 verdict.
       bus.registerService<SkillsScanInput, SkillsScanOutput>(
         'skills:scan',
         PLUGIN_NAME,
         async (ctx, input) => {
           // Concatenate the scannable surfaces. The manifest + body are the
           // primary attack surface; extra files can hide payloads too. Bounded
-          // by the gate's validateBundleFiles caps (<=512 KiB total) so this is
+          // by the caller's validateBundleFiles caps (<=512 KiB total) so this is
           // never a runaway concat.
           const fileText = input.files.map((f) => f.contents).join('\n');
           const text = `${input.manifestYaml}\n${input.bodyMd}\n${fileText}`;
@@ -110,7 +108,7 @@ export function createValidatorSkillPlugin(cfg: ValidatorSkillConfig = {}): Plug
           }
 
           if (scanHit !== null) {
-            ctx.logger.warn('skill_quarantined', {
+            ctx.logger.warn('skill_scan_hit', {
               skillId: input.skillId,
               category: scanHit.category,
             });

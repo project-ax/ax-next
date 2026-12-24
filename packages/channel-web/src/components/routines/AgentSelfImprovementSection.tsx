@@ -192,7 +192,7 @@ export function AgentSelfImprovementSection({
     <Divider />
     <Stack gap="sm" align="start">
       <Text>Skills {agentName ?? 'this agent'} writes</Text>
-      <Text role="meta">They’re on the Skills page, with the rest of yours.</Text>
+      <Text role="meta">The ones you save are on the Skills page, with the rest of yours.</Text>
       {onViewSkills && <Button onClick={onViewSkills}>View skills</Button>}
     </Stack>
   </Stack>;

@@ -153,6 +153,12 @@ describe('AgentSelfImprovementSection', () => {
     expect(screen.getByRole('region', { name: 'Skill self-improvement' })).toBeInTheDocument();
   });
 
+  it('says which of an agent’s skills are on the Skills page: only the ones its person saved', () => {
+    listAgentDefaults.mockResolvedValue([]);
+    render(<AgentSelfImprovementSection agentId="a1" agentName="Research Bot" />);
+    expect(screen.getByText('The ones you save are on the Skills page, with the rest of yours.')).toBeInTheDocument();
+  });
+
   it('shows the empty state when the user has no agents', () => {
     seedAgents([]);
     render(<AgentSelfImprovementSection />);

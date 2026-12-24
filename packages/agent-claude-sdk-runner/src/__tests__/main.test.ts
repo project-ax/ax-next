@@ -651,8 +651,8 @@ describe('main()', () => {
     // Phase 3: 'user' is the SOLE source — $CLAUDE_CONFIG_DIR/skills/ (host-
     // controlled read-only projection, 0555). 'project' was dropped because it
     // would load `.claude/**`, `CLAUDE.md` and `.mcp.json` from the agent's
-    // home, which the agent writes freely — skills there would bypass the host
-    // projection and its quarantine gate.
+    // home, which the agent writes freely — skills there would be loaded with no
+    // scan and no yes from a person.
     expect(queryArg.options.settingSources).toEqual(['user']);
     // Opening a skill must not run a command in its text or a hook in its
     // frontmatter: the host would never see it. And the CLI gets the key's
@@ -1199,9 +1199,10 @@ describe('main()', () => {
   // discovery source. It's granted to the file TOOLS via `additionalDirectories`
   // (so the agent can read/write it), but `settingSources` stays `['user']` — the
   // sole skill-discovery path is the host's read-only `$CLAUDE_CONFIG_DIR/skills`
-  // projection. A draft on /files/.skill-draft/ stays inert until skill.propose
-  // promotes it. If a regression added /files as a skill source, a draft on
-  // durable SHARED NFS would be discovered + executed un-gated — this guards it.
+  // projection. A draft on /files/.skill-draft/ does nothing by itself: the agent
+  // offers it, and only its person's yes saves it. If a regression added /files as
+  // a skill source, a draft on durable SHARED NFS would be discovered + executed
+  // un-gated — this guards it.
   it('with AX_USERFILES_ROOT set, /files reaches the file tools but is NEVER a skill/setting source (HR1)', async () => {
     // The home must exist (the runner refuses to start otherwise), so this is
     // the suite's real home dir, which is named `files` like the k8s mount.

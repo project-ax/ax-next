@@ -1,10 +1,9 @@
 /**
  * @ax/skills approved-capabilities store (Phase 4; TASK-93 connector subjects).
  * Per-(owner_user_id, agent_id, SUBJECT, cap_kind, cap_value) record of what a
- * human approved at the wall for a model-authored draft. The SUBJECT is exactly
- * one of {skill, connector} — TASK-93 reuses this SAME wall for agent-authored
- * connectors rather than forking a parallel store (Invariant I4 — one source of
- * truth per concept). Every query is scoped to the full compound key — user A's
+ * person once approved for a skill or connector an agent had written. Nothing
+ * writes these any more, and a row gives an agent nothing: they can be listed and
+ * taken back. The SUBJECT is exactly one of {skill, connector}. Every query is scoped to the full compound key — user A's
  * rows MUST NEVER touch user B's, and a skill grant never collides with a
  * connector grant of the same id. Owns `skills_v1_approved_caps` only.
  */
@@ -23,9 +22,8 @@ export type ApprovedCapKind = 'host' | 'slot' | 'npm' | 'pypi' | 'mcp';
 export type ApprovedCapSubject = { skillId: string } | { connectorId: string };
 
 /**
- * One approved capability, storage-agnostic. The projection matches a draft's
- * proposal against (kind, value); `detail` (slot kind/account, MCP spec) is
- * audit/display metadata only and is NOT returned by list().
+ * One approved capability, storage-agnostic. The row's detail (slot kind/account,
+ * MCP spec) is NOT returned by list().
  */
 export interface ApprovedCapEntry {
   kind: ApprovedCapKind;

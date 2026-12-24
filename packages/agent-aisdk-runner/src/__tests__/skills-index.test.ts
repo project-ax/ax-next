@@ -107,10 +107,10 @@ describe('discoverInstalledSkills', () => {
   // `$CLAUDE_CONFIG_DIR/skills/` (0555, host-projected) is the SOLE discovery
   // path. `.claude/skills/` in the agent's home is AGENT-WRITABLE, and nothing
   // checks what lands there; reading it would let the agent write
-  // `.claude/skills/evil/SKILL.md` and have it discovered — bypassing the host
-  // projection, the quarantine scan, and the approved_caps intersection in one
-  // move. That is exactly why the claude-sdk runner dropped `'project'` from
-  // `settingSources` in Phase 3, and this runner must not reintroduce it.
+  // `.claude/skills/evil/SKILL.md` and have it discovered, with no scan and no
+  // yes from a person. That is exactly why the claude-sdk runner dropped
+  // `'project'` from `settingSources` in Phase 3, and this runner must not
+  // reintroduce it.
   //
   // The decoy is planted where every plausible wrong implementation would look:
   // the process cwd, $HOME and $AX_USERFILES_ROOT all point at the home.

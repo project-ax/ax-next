@@ -7,9 +7,9 @@
  * `agents:deleted` subscriber ever removes them:
  *
  *   - skills_v1_user_attachments — per-(user, agent) skill activation
- *   - skills_v1_quarantine       — per-(user, agent, skill) draft scan verdict
- *   - skills_v1_authored         — agent-authored skill drafts
- *   - skills_v1_approved_caps    — per-(user, agent, subject) capability grants
+ *   - skills_v1_quarantine       — old drafts the scan stopped
+ *   - skills_v1_authored         — old drafts, from before agents had to offer
+ *   - skills_v1_approved_caps    — old per-(user, agent, subject) grants
  *   - skills_v1_offers           — skills it offered people, answered or not. The
  *                                  ones they saved are theirs, and stay
  *

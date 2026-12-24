@@ -22,11 +22,10 @@ can save it anyway: it's their skill.
 
 ## What it doesn't do
 
-- It doesn't refuse anything. Accept-and-annotate: the verdict goes back to
-  `@ax/skills`, which decides what a hit means.
-- It isn't the security boundary. A skill only gets real reach through the capabilities
-  a person approves (the egress proxy, credential injection, the approval wall). The scan
-  is defense in depth and a signal for the people reviewing skills.
+- It doesn't refuse anything itself. The verdict goes back to `@ax/skills`, which decides
+  what a hit means.
+- It isn't the security boundary. A skill is saved only when its person has read it and
+  said yes, and it brings no reach of its own. The scan is defense in depth.
 - It doesn't read the filesystem, open sockets or spawn processes.
 
 It used to guard one more door: a veto on agent writes to Claude Agent SDK settings

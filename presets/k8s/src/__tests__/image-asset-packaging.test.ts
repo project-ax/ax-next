@@ -7,7 +7,7 @@ const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 const DOCKERFILE = `${REPO_ROOT}container/agent/Dockerfile`;
 
 /**
- * Regression guard for the agent-authored-skills boot-crash (kind walk
+ * Regression guard for the built-in-skills boot-crash (kind walk
  * 2026-05-28): the `ax-skill-creator` SKILL.md asset never reached the
  * production image, so enabling open mode (the chart default) crashed the
  * host at boot via loadBuiltinSkills() → ENOENT.

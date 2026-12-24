@@ -231,8 +231,8 @@ export async function main(opts: MainOptions): Promise<number> {
   plugins.push(auditLogPlugin());
 
   // validator-skill registers `skills:scan`, the content scan @ax/skills runs
-  // on every proposed skill. CLI/k8s parity — same plugin set so dev runs
-  // quarantine the same skills production would.
+  // on every skill an agent offers or a person writes. CLI/k8s parity: dev runs
+  // stop the same skills production would.
   plugins.push(createValidatorSkillPlugin());
 
   // validator-identity registers `identity:scan` (TASK-989): the pure,

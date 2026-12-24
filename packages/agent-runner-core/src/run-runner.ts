@@ -786,7 +786,7 @@ async function runRunnerInner(
   }
   // TASK-74 — skill_propose executor (sandbox-executed, like artifact_publish):
   // reads the agent's draft under `<home>/.skill-draft/<id>/`, validates it, and
-  // ships it to the host gate over the skill.propose IPC action. The draft root is
+  // offers it to the person over the skill.propose IPC action. The draft root is
   // the agent's home, so drafts persist across sessions (TASK-165 / §7); scope is
   // host-derived.
   if (tools.some((t) => t.name === SKILL_PROPOSE_TOOL_NAME && t.executesIn === 'sandbox')) {

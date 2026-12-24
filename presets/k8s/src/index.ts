@@ -848,9 +848,9 @@ export function createK8sPlugins(config: K8sPresetConfig): Plugin[] {
   plugins.push(auditLogPlugin());
 
   // validator-skill registers `skills:scan`, the content scan @ax/skills runs
-  // on every proposed skill (accept-but-annotate: a hit quarantines). Push
-  // order isn't load-bearing; we keep it next to audit-log because both are
-  // small plugins with no dependencies of their own.
+  // on every skill an agent offers (a hit is refused) or a person writes (a hit
+  // is a warning). Push order isn't load-bearing; we keep it next to audit-log
+  // because both are small plugins with no dependencies of their own.
   plugins.push(createValidatorSkillPlugin());
   // validator-identity registers `identity:scan` (TASK-989): the pure,
   // write-time injection check @ax/agents runs on every identity, soul and

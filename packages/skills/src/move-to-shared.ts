@@ -7,12 +7,12 @@
  *   - Which connectors each agent had only because a skill of its names them.
  *     A skill brings none any more, so the agent gets those as its own.
  *   - An agent's live draft becomes a skill of the person it was working for,
- *     and is marked `adopted`, as when that person takes a draft themselves.
+ *     and is marked `adopted`.
  *   - A stored skill whose id AX keeps for itself gets another one.
  *
  * Each write is one transaction with the person's skills locked, and changes
- * nothing when what it was planned for has changed. So nothing is lost between the two steps, and a run that died
- * halfway is finished by the next.
+ * nothing when what it was planned for has changed. So nothing is lost between
+ * the two steps, and a run that died halfway is finished by the next.
  */
 import { faultLogFields, PluginError, type Logger } from '@ax/core';
 import {

@@ -167,9 +167,9 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
       WHERE status = 'pending'
   `.execute(db);
 
-  // skills_v1_quarantine — per-(user, agent, skill) draft-skill safety status
-  // (Phase 2). Set by the @ax/validator-skill commit scan (accept-but-annotate),
-  // read by the host discovery projection (Phase 3) to OMIT a quarantined draft.
+  // skills_v1_quarantine: old rows only. Drafts the safety scan stopped, per
+  // (user, agent, skill). Nothing writes or reads it any more; deleting an agent
+  // clears its rows.
   // `agent_id` is an opaque scoping key — no FK to agents_v1_agents (cross-plugin
   // FKs are banned; `agents:deleted` deletes the agent's rows, TASK-718).
   // Additive-only.
@@ -184,12 +184,11 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
     )
   `.execute(db);
 
-  // skills_v1_approved_caps — per-(user, agent, SUBJECT, capability) approval
-  // metadata (Phase 4; TASK-93 extends SUBJECT to cover connectors). Each row
-  // records ONE capability a human approved at the wall for a model-authored
-  // draft. `approved = union of rows`; the host discovery projection grants
-  // `proposal ∩ approved`. The bundle/connector frontmatter is the proposal
-  // source of truth; this table is thin approval metadata (I4).
+  // skills_v1_approved_caps: old rows only, one per (user, agent, SUBJECT,
+  // capability). Each records ONE capability a person approved for something an
+  // agent had written (TASK-93 extended SUBJECT to cover connectors). Nothing
+  // writes it any more, and a row gives an agent nothing: they are listed among
+  // what the person granted, and can be taken back.
   //
   // The grant SUBJECT is exactly one of {skill, connector} — TASK-93 reuses the
   // SAME wall for agent-authored connectors instead of forking a parallel store
@@ -200,7 +199,7 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
   // grant is `(skill_id='', connector_id='c')` — they never collide even with the
   // same id, and existing skill-scoped `WHERE skill_id=…` queries still match.
   // `cap_detail` is optional display/audit JSON (slot kind + account, or an MCP
-  // spec); the projection matches on (cap_kind, cap_value) only. Additive-only.
+  // spec). Additive-only.
   await sql`
     CREATE TABLE IF NOT EXISTS skills_v1_approved_caps (
       owner_user_id TEXT NOT NULL,
@@ -243,26 +242,19 @@ export async function runSkillsMigration<DB>(db: Kysely<DB>): Promise<void> {
     END $$
   `.execute(db);
 
-  // skills_v1_authored — agent-authored skills, the single source of truth that
-  // REPLACES the `.ax/draft-skills/<id>/` git workspace projection (TASK-74,
-  // out-of-git Part D). Keyed `(owner_user_id, agent_id, skill_id)` — identical to
-  // the quarantine + approved_caps side-tables — because an authored skill is a
-  // per-(user, AGENT) concept (the agent composed it in its own draft scratch).
+  // skills_v1_authored: old rows only. The skills agents saved for themselves
+  // before they had to offer them (skills_v1_offers, below), per (user, agent,
+  // skill). No agent makes one any more. The one-time move to shared skills reads
+  // them (move-to-shared.ts), their files still count as in use
+  // (blob-refs-store.ts), and deleting an agent clears its rows.
   // `agent_id` is an opaque scoping key — no FK to agents_v1_agents (cross-plugin
-  // FKs are banned; `agents:deleted` deletes the agent's rows, TASK-718). `manifest_yaml` is the caps-PROPOSAL source of truth (the
-  // frontmatter the agent wrote); `bundle_tree_sha` is the content-addressed blob
-  // pointer to the EXTRA (non-SKILL.md) files (NULL = single-file). `origin` ∈
-  // 'authored' (the runner only ever proposes this) | 'imported' | 'attached'
-  // (reserved for future host-side provenance). `status` ∈ 'active' (materializes
-  // next spawn) | 'pending' (awaits the approval card) | 'quarantined' (scan hit,
-  // omitted from the projection) | 'adopted' (TASK-134: the user copied this draft
-  // into their own editable user-scoped skill, so it's no longer presented as a
-  // pending/approve-only item — also omitted from the projection; the one-time
-  // move to shared skills leaves a draft like that too, move-to-shared.ts). The
-  // column is a plain TEXT with no CHECK constraint, so the new 'adopted' value
-  // needs no schema change. `scan_verdict` is the validator's reason text,
-  // NULL when clean. The hybrid materialization gate (design §D3) writes exactly
-  // ONE of these per skill at propose time. Additive-only.
+  // FKs are banned; `agents:deleted` deletes the agent's rows, TASK-718).
+  // `manifest_yaml` is the frontmatter the agent wrote; `bundle_tree_sha` is the
+  // content-addressed blob pointer to the EXTRA (non-SKILL.md) files (NULL =
+  // single-file). `status` is 'active' (the agent had it), 'pending' (it waited
+  // for a yes), 'quarantined' (the scan stopped it) or 'adopted' (its person has
+  // it as their own, which is how the move leaves one). `scan_verdict` is the
+  // validator's reason text, NULL when clean. Additive-only.
   await sql`
     CREATE TABLE IF NOT EXISTS skills_v1_authored (
       owner_user_id   TEXT NOT NULL,
@@ -447,11 +439,7 @@ export interface CatalogRequestRow {
   decided_by_user_id: string | null;
 }
 
-/**
- * Per-(user, agent, skill) draft-skill quarantine status. `reason` is the
- * safety-scan verdict surfaced to the agent + a human. Storage detail only — the
- * hook surface carries ownerUserId/agentId/skillId/reason, not row vocabulary.
- */
+/** An old draft the safety scan stopped, and why. Only an agent's deletion touches these. */
 export interface QuarantineRow {
   owner_user_id: string;
   agent_id: string;
@@ -479,13 +467,7 @@ export interface ApprovedCapRow {
   created_at: Date;
 }
 
-/**
- * Per-(user, agent, skill) agent-authored skill row (TASK-74). The single
- * source of truth that replaces the `.ax/draft-skills` git workspace. `origin`
- * is a trust-provenance tag, `status` the hybrid-gate verdict, `scan_verdict`
- * the validator reason (NULL when clean). `bundle_tree_sha` is a content hash
- * (blob store) — storage detail, never surfaced in a hook payload.
- */
+/** An old draft, from when agents saved skills for themselves. The one-time move reads these. */
 export interface AuthoredSkillRow {
   owner_user_id: string;
   agent_id: string;

@@ -9,7 +9,7 @@
  *
  *   skills_v1_skills           admin-managed, system-wide   -> nobody in particular
  *   skills_v1_user_skills      a user's own editable copy   -> owner_user_id
- *   skills_v1_authored         an agent-authored draft      -> owner_user_id
+ *   skills_v1_authored         an agent's old draft         -> owner_user_id
  *   skills_v1_catalog_requests a share snapshot             -> source_owner_user_id
  *                                                              when set, else nobody
  *   skills_v1_offers           an offer still waiting       -> owner_user_id
