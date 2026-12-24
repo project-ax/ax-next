@@ -21,7 +21,7 @@
  *
  * Collapsing any of the others into the last would tell someone their agent has
  * produced nothing when we simply did not look. That is design rule H7, and it
- * is why the section takes an error object rather than an
+ * is why the list takes an error object rather than an
  * `entries.length === 0` shortcut.
  *
  * At the root the hook answers "the agent wrote nothing" and "this deployment
@@ -41,7 +41,7 @@ import {
   FileText,
   Folder,
 } from 'lucide-react';
-import { AsyncState, Button, Card, CodeBlock, CustomSection, EmptyState, Inline, Markdown, NavItem, NavSection, Notice, Section, Stack, Text, StatusBadge } from '@project-ax/ui';
+import { AsyncState, Button, Card, CodeBlock, CustomSection, EmptyState, Inline, Markdown, NavItem, NavSection, Notice, Stack, Text, StatusBadge } from '@project-ax/ui';
 import { FolderCrumb } from '@/composites/FolderCrumb';
 import { DOWNLOAD_STARTED_NOTE, useFileDownload } from '@/lib/file-download';
 import { useIsCompact } from '@/lib/use-compact';
@@ -251,8 +251,12 @@ export function AgentFiles({
         scrolls it too.
       */}
       {showList && (
-        /* ---- the agent's own working files ---- */
-        <Section title="Files">
+        /*
+          ---- the agent's own working files ----
+          No title here: the panel around this tab (the aside, or the sheet on a phone) is already titled "Files",
+          with the count beside it.
+        */
+        <Stack gap="md">
           {/*
             Hidden when the root read came back missing. `dirPath` is the last
             SUCCESSFUL listing, so a root read that 404s from inside a folder
@@ -362,7 +366,7 @@ export function AgentFiles({
               )}
             </Stack>
           )}
-        </Section>
+        </Stack>
       )}
 
       {showViewer && (
@@ -384,7 +388,7 @@ export function AgentFiles({
             would be wrong exactly when the reader is deepest and least sure
             where they are. "Back" is true at every depth, and it does not
             collide with the other things on this surface already called Files
-            (the tab, the section, the breadcrumb root).
+            (the tab, the panel, the breadcrumb root).
           */}
           {compact && (
             <Inline>

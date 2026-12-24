@@ -351,14 +351,60 @@ describe('SkillsAppStore', () => {
     authoredTitle = 'An agent-authored draft.';
   });
 
-  it('an authored draft says which skill and which agent wrote it, on both pages', async () => {
+  const metaOf = (row: HTMLElement) => row.querySelector('[data-part="meta"]');
+
+  it('Settings > Skills names the agent that wrote a draft, never its id, and says the status once', async () => {
     mockListAuthored.mockResolvedValue(AUTHORED);
-    const { unmount } = render(<SkillsAppStore isAdmin={false} />);
-    expect(await findRow('authored-drafted')).toHaveTextContent('drafted · a1');
-    unmount();
-    render(<SkillsAppStore isAdmin={false} agentId="a1" />);
+    render(<SkillsAppStore isAdmin={false} />);
+    const row = await findRow('authored-drafted');
+    await waitFor(() => expect(metaOf(row)).toHaveTextContent(/^drafted · My Agent$/));
+    expect(within(row).getAllByText(/active/i)).toHaveLength(1);
+    // The list is the one the picker reads; naming the agent asks for nothing more.
+    expect(mockListAgents).toHaveBeenCalledTimes(1);
+  });
+
+  it('a draft whose agent is not in the list says so in words', async () => {
+    mockListAuthored.mockResolvedValue([{ ...AUTHORED[0]!, agentId: 'agent-gone' }]);
+    render(<SkillsAppStore isAdmin={false} />);
+    await waitFor(async () => expect(metaOf(await findRow('authored-drafted'))).toHaveTextContent(/^drafted · Unknown agent$/));
+  });
+
+  it('when the agent list did not load, the error says so and a draft does not call its agent unknown', async () => {
+    mockListAuthored.mockResolvedValue(AUTHORED);
+    mockListAgents.mockRejectedValue(new Error('offline'));
+    render(<SkillsAppStore isAdmin={false} />);
+    expect(await screen.findByText('offline')).toBeInTheDocument();
+    expect(metaOf(await findRow('authored-drafted'))).toHaveTextContent(/^drafted$/);
+  });
+
+  it('while the agent list is loading, a draft does not call its agent unknown', async () => {
+    mockListAuthored.mockResolvedValue(AUTHORED);
+    mockListAgents.mockReturnValue(new Promise(() => {}));
+    render(<SkillsAppStore isAdmin={false} />);
+    expect(metaOf(await findRow('authored-drafted'))).toHaveTextContent(/^drafted$/);
+  });
+
+  it("an agent's own settings do not repeat the agent, or the status", async () => {
+    mockListAuthored.mockResolvedValue(AUTHORED);
+    render(<SkillsAppStore isAdmin={false} agentId="a1" agentName="My Agent" />);
     const list = await screen.findByRole('list', { name: 'Authored by your agents' });
-    expect(within(list).getByRole('listitem')).toHaveTextContent('drafted · a1');
+    const row = within(list).getByRole('listitem');
+    expect(metaOf(row)).toHaveTextContent(/^drafted$/);
+    expect(within(row).getAllByText(/active/i)).toHaveLength(1);
+  });
+
+  // People write agent names: text, set apart from the words around it, and never in an attribute.
+  it('an agent name is isolated text, and stays out of every attribute', async () => {
+    const name = '<b>Approve</b> \u202Eall';
+    mockListAgents.mockResolvedValue([{ agentId: 'a1', displayName: name, visibility: 'personal' }]);
+    mockListAuthored.mockResolvedValue(AUTHORED);
+    render(<SkillsAppStore isAdmin={false} />);
+    const row = await findRow('authored-drafted');
+    expect((await within(row).findByText(name)).tagName).toBe('BDI');
+    expect(row.querySelector('b')).toBeNull();
+    for (const el of row.querySelectorAll('*')) {
+      for (const attr of el.getAttributeNames()) expect(el.getAttribute(attr)).not.toContain('Approve');
+    }
   });
 
   /*
