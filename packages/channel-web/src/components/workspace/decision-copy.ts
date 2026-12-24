@@ -142,6 +142,9 @@ export const DECISION_PENDING_AGENT =
 export const DECISION_PENDING_AGENT_NOTE =
   'Nothing has happened yet. It can only do this during one of its own runs. If a later run makes exactly this request, it goes ahead without asking you again.';
 
+/** The same yes, to a question asked before we took its tool out (`Decision.toolRetired`): no run can ever make that call. */
+export const DECISION_TOOL_RETIRED = 'This kind of request is gone, so nothing changed.';
+
 /**
  * Approved, irreversible, and the grace period has not run out yet.
  *
@@ -423,6 +426,7 @@ export function decisionOutcome(
         ? { line: DECISION_GOING_OUT, note: DECISION_GOING_OUT_NOTE, tone: 'quiet' }
         : { line: d.approvedText, note: null, tone: 'done' };
     case 'approved-pending-agent':
+      if (d.toolRetired === true) return { line: DECISION_TOOL_RETIRED, note: null, tone: 'quiet' };
       return {
         line: DECISION_PENDING_AGENT,
         note: DECISION_PENDING_AGENT_NOTE,

@@ -200,6 +200,8 @@ export type RoutineDecisionOperation = (typeof ROUTINE_DECISION_OPERATIONS)[numb
 export interface Decision {
   /** Server-derived operation identity; carries no input or execution authority. */
   routineOperation?: RoutineDecisionOperation | null;
+  /** Server-derived: the call names a tool we no longer have, so a yes changes nothing. */
+  toolRetired?: boolean;
   approvalScopes: ('once' | 'agent-routines')[];
   approvalScope?: 'once' | 'agent-routines';
   consentDeliveryState?: 'none' | 'pending' | 'delivered' | 'failed';

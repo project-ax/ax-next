@@ -210,6 +210,15 @@ describe('one row, three renderers — the outcome line', () => {
     }
   });
 
+  it('a yes to a question whose tool is gone promises nothing', () => {
+    const old = resolvedFixture('approved-pending-agent', { toolRetired: true });
+    for (const text of [queueText(old), cardText(old)]) {
+      expect(text).toContain('This kind of request is gone, so nothing changed.');
+      expect(text).not.toContain(DECISION_PENDING_AGENT);
+      expect(text).not.toContain(DECISION_PENDING_AGENT_NOTE);
+    }
+  });
+
   it('an outcome-unknown failure never says nothing was completed (TASK-1046)', () => {
     const unknown = resolvedFixture('failed', { undoable: false, outcomeUnknown: true });
     for (const text of [queueText(unknown), cardText(unknown)]) {

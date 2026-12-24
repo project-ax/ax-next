@@ -2916,6 +2916,9 @@ function wireTask(stored: StoredDecision): DecisionTask | null {
   return { action: proposal.action, kind, name, instructions, goodWhen, checksIn };
 }
 
+/** Tools we took out, which a question asked before then may still name. Nothing can run them, so a yes changes nothing. */
+const RETIRED_TOOLS: ReadonlySet<string> = new Set(['request_capability', 'search_catalog']);
+
 export function toWireDecision(stored: StoredDecision, eligible = false, checkIn: CheckInSource | null = null): Decision {
   const freshnessLabel = fenceLine(stored.freshness?.label, DECISION_LABEL_MAX_CHARS);
   const previewBody = fenceLine(stored.preview?.body, DECISION_PREVIEW_BODY_MAX_CHARS);
@@ -2936,6 +2939,7 @@ export function toWireDecision(stored: StoredDecision, eligible = false, checkIn
     consentGranted: stored.consentGranted ?? null,
     routineOutcome: stored.routineOutcome ?? null,
     routineOperation: ROUTINE_DECISION_OPERATIONS.find(name => name === stored.call?.name) ?? null,
+    toolRetired: RETIRED_TOOLS.has(stored.call?.name ?? ''),
     // A predicate with no readable label is not a claim we can put in front of
     // anyone, so the whole predicate goes rather than half of it. `kind` and
     // `value` are opaque tokens the UI never parses or prints — see

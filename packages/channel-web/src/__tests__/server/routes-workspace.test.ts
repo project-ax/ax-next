@@ -3079,6 +3079,7 @@ describe('channel-web agent-workspace BFF', () => {
     /** Every key the browser is allowed to see, and no others. */
     const WIRE_KEYS = [
       'approvalScopes', 'approvalScope', 'consentDeliveryState', 'consentGranted', 'routineOperation', 'routineOutcome',
+      'toolRetired',
       'id',
       'agentId',
       'conversationId',
@@ -4370,6 +4371,11 @@ describe('channel-web agent-workspace BFF', () => {
     // --- the projection itself ---------------------------------------------
 
     describe('toWireDecision', () => {
+      it('says so when the call names a tool we no longer have', () => {
+        const retired = (name: string) => toWireDecision(stored(decision({ id: 'd1', call: { id: 'c1', name, input: {} } }))).toolRetired;
+        expect([retired('request_capability'), retired('search_catalog'), retired('gmail_send')]).toEqual([true, true, false]);
+      });
+
       it('is undoable for a freshly-approved row', () => {
         const out = toWireDecision(
           stored(decision({ id: 'd1', status: 'executed', resolvedAt: RESOLVED_AT })),
