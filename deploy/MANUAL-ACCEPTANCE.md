@@ -927,8 +927,11 @@ Settings → Skills for the company's (admins only).
 ### Walk
 
 1. **Add a company skill.** As the admin, open **Settings → Skills** (in the
-   Administration group) and press **Add skill**. Name it `standup-notes`, and in
-   the instructions ask for a reply that starts with the word `STANDUP`. Save.
+   Administration group) and press **Add skill**. Name it `standup-notes`, describe
+   it (`Write my standup notes.`), and in the instructions ask for a reply that
+   starts with the word `STANDUP`. Press **Create skill**. Then try to add another
+   `standup-notes`: the form says `There is already a skill called “Standup notes”.`
+   beside the name, and the first one is as it was.
 2. **Every agent has it.** As alice, start a new conversation and ask for her
    standup notes. The reply starts with `STANDUP`. Nobody turned anything on.
 3. **Alice sees it, and can't change it.** On alice's **Skills** page the skill is
@@ -943,7 +946,10 @@ Settings → Skills for the company's (admins only).
 
 - Steps 1 to 5 as written, light and dark, on a phone-sized window too.
 - `POST /settings/skills`, `PUT /settings/skills/<id>` and
-  `POST /admin/agents/<id>/authored-skills/promote` answer 404 for a signed-in person:
+  `POST /admin/agents/<id>/authored-skills/promote` answer 404 for a signed-in person.
+  `$COOKIE` is their session cookie; steps 1 and 2 of
+  [Headless authenticated chat](#headless-authenticated-chat-no-browser), further
+  down, make one:
 
   ```bash
   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'X-Requested-With: ax-admin' \

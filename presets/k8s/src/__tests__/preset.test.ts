@@ -1486,7 +1486,7 @@ describe('@ax/preset-k8s wiring', () => {
 
     const broker = plugins.find((p) => p.manifest.name === '@ax/skill-broker')!;
     const allRegisters = new Set(plugins.flatMap((p) => p.manifest.registers));
-    // tool:register, skills:search-catalog, skills:get
+    // tool:register, and no more: what request_connector reads is optional.
     for (const dep of broker.manifest.calls) {
       expect(allRegisters.has(dep)).toBe(true);
     }

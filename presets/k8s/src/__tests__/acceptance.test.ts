@@ -227,11 +227,9 @@ const PLUGINS_TO_DROP = new Set<string>([
   // soft-couples to `skills:for-turn` and keeps its warm sessions as they are
   // when @ax/skills is absent — exactly what we want.
   '@ax/skills',
-  // Skill broker (TASK-34): hard-declares calls:['skills:search-catalog',
-  // 'skills:get'] satisfied only by @ax/skills, which we just dropped. Drop
-  // it too or bootstrap's verifyCalls fails. Its always-on host tools aren't
-  // exercised by the chat-path canaries; the static wiring + reachability are
-  // pinned in preset.test.ts and the @ax/skills install canary.
+  // Skill broker (TASK-34): it would boot (it only needs `tool:register`; what
+  // request_connector reads is optional), but its one tool isn't exercised by
+  // the chat-path canaries. The static wiring is pinned in preset.test.ts.
   '@ax/skill-broker',
   // Host grants (TASK-44): postgres-backed (calls database:get-instance in
   // init). The chat-orchestrator soft-couples via bus.hasService('host-

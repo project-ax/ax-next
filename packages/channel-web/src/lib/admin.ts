@@ -16,9 +16,8 @@
  * SECURITY NOTE — access control sits on the server, never in this file.
  * The `/admin/agents` routes need a signed-in user, not an admin: every
  * person manages their OWN agents in Settings, and the agents hooks check
- * ownership. A few routes are admin-only (the model-impact count, an
- * agent's authored-skill drafts). Hiding an entry in the UI is a
- * convenience, not a control.
+ * ownership. Only the model-impact count is for admins alone. Hiding an
+ * entry in the UI is a convenience, not a control.
  *
  * CSRF — state-changing methods (POST/PATCH/DELETE) carry
  * `X-Requested-With: ax-admin` so they pass the http-server's CSRF guard

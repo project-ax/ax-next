@@ -283,7 +283,7 @@ describe('raise — a kind this build cannot draw', () => {
       trade a plain-looking row for a question that silently never gets asked.
 
       That is only true because the ROW holds up its end: a connector with no
-      name is asked about by its id (GrantRow.test.tsx pins it). A guard may
+      name is asked about by its id (ConnectorGrantRow.test.tsx pins it). A guard may
       leave a field out ONLY if the renderer is known to tolerate its absence,
       where TOLERATE means "renders something a person can act on", not "does
       not throw". Verify it; never infer it from the field sounding decorative.

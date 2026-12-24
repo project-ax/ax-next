@@ -14,8 +14,10 @@ import type { Transaction } from 'kysely';
  * bindings. `credentialBindings` maps each slot name declared by the skill
  * to the credential ref (opaque string) the agent uses to satisfy it.
  *
- * Kept from when a skill had to be attached. Every agent has every skill now;
- * the one-time move to shared skills is what still reads these.
+ * Kept from when a skill had to be attached. Every agent has every skill now,
+ * and no screen writes these. The one-time move to shared skills still reads
+ * them, `GET /admin/agents` still answers with them, and the workspace looks up
+ * what a person once approved for an agent by them.
  */
 export interface SkillAttachment {
   skillId: string;
