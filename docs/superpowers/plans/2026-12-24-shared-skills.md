@@ -254,7 +254,7 @@ for wording and flow, not for code or styling).
 
 ### Task 12b: The steps line counts skills and memories
 
-Vinay, 2026-12-24: skills and memories belong in the expandable line above a reply, each folded into one row that opens to its list. No icon under the reply, no separate memory line.
+Vinay, 2026-12-24: skills and memories belong in the expandable line above a reply, each skill on a row of its own and the memories folded into one row that opens to its list. No icon under the reply, no separate memory line.
 
 **Files:** Modify `packages/channel-web/src/lib/workspace-steps.ts`, `lib/reply-groups.ts`, `composites/ActivitySteps.tsx`, `components/workspace/{AgentConversation,MemoryUsedChip}.tsx`, `memory-copy.ts`, tests, stories.
 
@@ -262,12 +262,12 @@ Vinay, 2026-12-24: skills and memories belong in the expandable line above a rep
 
 - [ ] **Step 1: Failing tests:**
   - closed title: `Used 2 skills and 2 memories, ran 3 commands`; one of each reads `Used a skill and a memory`; skills, then memories, then the rest as today; a hold still adds `, 1 waiting for you`.
-  - opened: `Used 2 skills` and `Used 2 memories` are the first rows, both closed; the other rows keep their order and their folding. A row for one reads `Used a skill` and opens the same way.
-  - opened skills: each once, in the order used, as `Ticket triage, from Noor` (no author for your own), linking to its page. One the reader can't open, or that was deleted, is plain text.
-  - opened memories: today's list with `Fix`, its receipt, undo and focus returns, unchanged; closing and reopening either level loses no receipt that is still running.
+  - opened, skills: one row each, `Used Ticket triage, from Noor` (no author for your own), in the place it was first used, never folded into a run or into the agent's own summary row. The name links to its page; one the reader can't open, or that was deleted, is plain text.
+  - opened, memories: one closed row, `Used 2 memories` or `Used a memory`, in the place of the last `memory_use` step. Every other row keeps its order and its folding.
+  - the memories row, opened: today's list with `Fix`, its receipt, undo and focus returns, unchanged; closing and reopening either level loses no receipt that is still running.
   - live: `Using Friday client update…`; the agent's own words still win when it gives some.
   - a refused, failed or held skill call isn't counted as used and keeps its own marked row.
-  - a reply in several stretches: a skill counts in the stretch that opened it; memories go in the reply's last line; memories with no steps line get a line of their own.
+  - a reply in several stretches: a skill counts in the stretch that opened it; memories count in the stretch with the last `memory_use` step; memories with no steps line get a line of their own.
   - a finished reply with no steps has no line, and nor does one whose only steps were memory searches that led to nothing used; while it searches, the live line still says so.
   - `memory_use` never has a row; `memory_recall` keeps its row only when nothing was used and the reply did something else too. `PLUMBING_TOOL_NAMES` doesn't change (channel-slack has a twin).
   - live and after a reload read the same. A skill's name is a text child only, fenced like other step words.

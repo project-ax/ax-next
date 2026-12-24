@@ -26,8 +26,9 @@ The screens are the approved prototype: Storybook, "Simpler AX / 9 Lifted with o
 - **Use.** Just ask; the agent picks the skill. Or choose **+ › Use a skill**, as many as you like for one
   message: each shows as a tag you can take off again.
 - **See what was used.** The line above a reply that says what the agent did now counts skills and memories too:
-  "Used 2 skills and 2 memories, ran 3 commands". It starts closed. Open it for one row per count, and open a row for its
-  list: each skill opens its page, each memory keeps its **Fix**. While the agent works, the line says what it's doing,
+  "Used 2 skills and 2 memories, ran 3 commands". It starts closed. Opened, each skill has its own
+  row where it was used, "Used Ticket triage, from Noor", and its name opens its page. Memories stay folded in one row
+  that opens to the list, each with its **Fix**. While the agent works, the line says what it's doing,
   such as "Using Friday client update…". This replaces today's separate "Used 2 memories" line.
   A reply that used nothing has no line, and neither does one that only searched memory and used none of it.
 - **Share.** A skill you own has **Share**. An admin sees it on Today, steps included, and says yes or no.
@@ -301,8 +302,8 @@ Walked in a real browser, on both runners:
 9. After the move, every agent reaches the connectors it reached before.
 10. With "Always use the Brand voice skill" in its Instructions, an agent uses it in a new chat, a task and Slack, five
     times out of five in each.
-11. A reply that used two skills and two memories says so in its steps line. Each count opens to its list, a skill opens
-    its page, and Fix works on a memory. It reads the same after a reload.
+11. A reply that used two skills and two memories says so in its steps line. Opened, each skill has a row that opens its
+    page, the memories row opens to its list, and Fix works on a memory. It reads the same after a reload.
 
 ## Calls I made
 
