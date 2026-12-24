@@ -95,16 +95,22 @@ export async function writeSkillFiles(skillDir: string, files: readonly SkillFil
 }
 
 /**
- * Makes every folder in a skill read-only (0555), deepest first so the walk
- * still works. The model runs as the folders' owner, and in a writable folder it
- * could delete a read-only file and put its own in its place.
+ * Makes every folder in a skill read-only (0555). The model runs as the folders'
+ * owner, and in a writable folder it could delete a read-only file and put its
+ * own in its place.
  */
 export async function lockDirsReadOnly(dir: string): Promise<void> {
-  const entries = await fs.readdir(dir, { withFileTypes: true });
-  for (const ent of entries) {
-    if (ent.isDirectory()) {
-      await lockDirsReadOnly(path.join(dir, ent.name));
-    }
+  await chmodDirs(dir, 0o555);
+}
+
+/** So that a skill can be deleted: nothing can be removed from a locked folder. */
+export async function unlockDirs(dir: string): Promise<void> {
+  await chmodDirs(dir, 0o755);
+}
+
+async function chmodDirs(dir: string, mode: number): Promise<void> {
+  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) await chmodDirs(path.join(dir, entry.name), mode);
   }
-  await fs.chmod(dir, 0o555);
+  await fs.chmod(dir, mode);
 }

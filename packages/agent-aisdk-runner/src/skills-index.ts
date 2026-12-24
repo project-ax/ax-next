@@ -34,6 +34,7 @@
 
 import { promises as fs, type Dirent } from 'node:fs';
 import * as path from 'node:path';
+import { clampCodeUnits } from '@ax/core';
 import { parseSkillManifest, splitSkillMd } from '@ax/skills-parser';
 import type { ParsedManifest } from '@ax/skills-parser';
 
@@ -204,12 +205,23 @@ function errText(err: unknown): string {
 }
 
 /**
+ * The most the section below may take, in characters. The claude-sdk runner gives
+ * the CLI's own listing the same (`skill-listing-env.ts`): room for 100 skills at
+ * the longest name and description we allow.
+ */
+const SECTION_MAX_CHARS = 40_000;
+
+/**
  * The compact index appended to the composed system prompt.
  *
- * PROGRESSIVE DISCLOSURE — the whole design in one function: descriptions are
- * always present (cheap, ≤ 240 chars each), bodies are on demand via the
- * `Skill` tool. Putting bodies here would blow the prompt budget on skills the
- * turn never uses, which is precisely what the SDK's own `Skill` tool avoids.
+ * PROGRESSIVE DISCLOSURE — the whole design in one function: names and
+ * descriptions are always present, bodies are on demand via the `Skill` tool.
+ * Putting bodies here would blow the prompt budget on skills the turn never uses,
+ * which is precisely what the SDK's own `Skill` tool avoids.
+ *
+ * Descriptions are whole while they all fit. Past that the longest are shortened
+ * first. Every name stays, even when the names alone are over the limit: a skill
+ * that isn't listed is one the agent doesn't know it has.
  *
  * Returns `''` for an empty list — a header with nothing under it reads to the
  * model as "skills exist but are broken", which is worse than silence.
@@ -217,12 +229,36 @@ function errText(err: unknown): string {
 export function buildSkillsPromptSection(skills: DiscoveredSkill[]): string {
   if (skills.length === 0) return '';
 
-  const lines = skills.map((s) => `- ${s.name} — ${s.description}`);
-  return [
-    '## Available skills',
-    '',
-    ...lines,
-    '',
-    `Each line above is a summary. To load a skill's full instructions, call the \`Skill\` tool with that skill's name (for example: \`Skill({"name": "${skills[0]?.name ?? ''}"})\`). Do this before following a skill, not after.`,
-  ].join('\n');
+  const section = (describe: (s: DiscoveredSkill) => string): string =>
+    [
+      '## Available skills',
+      '',
+      ...skills.map((s) => `- ${s.name}${describe(s)}`),
+      '',
+      `Each line above is a summary. To load a skill's full instructions, call the \`Skill\` tool with that skill's name (for example: \`Skill({"name": "${skills[0]?.name ?? ''}"})\`). Do this before following a skill, not after.`,
+    ].join('\n');
+
+  const whole = section((s) => ` — ${s.description}`);
+  if (whole.length <= SECTION_MAX_CHARS) return whole;
+
+  const room = SECTION_MAX_CHARS - section(() => ' — ').length;
+  const max = longestThatFits(skills.map((s) => s.description.length), room);
+  // One character would be only the `…`.
+  if (max <= 1) return section(() => '');
+  return section(({ description }) =>
+    description.length <= max ? ` — ${description}` : ` — ${clampCodeUnits(description, max - 1)}…`,
+  );
+}
+
+/** How long a description may be so that all of them, cut to that, fit in `room`. They don't as they are. */
+function longestThatFits(lengths: number[], room: number): number {
+  let left = room;
+  let share = 0;
+  // Shortest first: what one doesn't need goes to the longer ones after it.
+  for (const [i, length] of lengths.sort((a, b) => a - b).entries()) {
+    share = Math.floor(left / (lengths.length - i));
+    if (length > share) break;
+    left -= length;
+  }
+  return share;
 }

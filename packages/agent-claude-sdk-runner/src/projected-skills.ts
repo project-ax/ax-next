@@ -2,12 +2,14 @@
 // Only AX's own skills can be invoked (TASK-1207).
 //
 // The `Skill` tool is on the `tools` allowlist (I-P0-1): it is how the model
-// opens a skill AX installed under $CLAUDE_CONFIG_DIR/skills/, the read-only
-// projection both sandbox providers write before the runner starts (k8s:
-// runner-core's materializer, from AX_INSTALLED_SKILLS_JSON; subprocess: the
-// host's open-session). But the same tool also opens the skills the CLI ships
-// inside its binary (update-config, simplify, init, …), and only two of those
-// can be switched off (bundled-skills-env.ts). `update-config`, for one, has
+// opens a skill AX put under $CLAUDE_CONFIG_DIR/skills/, the read-only
+// projection. Connectors and AX's built-in skills are written there from what the
+// session started with (k8s: runner-core's materializer, from
+// AX_INSTALLED_SKILLS_JSON; subprocess: the host's open-session). A person's and
+// the company's skills are fetched from the host while the runner starts
+// (runner-core's fetched-skills.ts). But the same tool also opens the skills the
+// CLI ships inside its binary (update-config, simplify, init, …), and only two of
+// those can be switched off (bundled-skills-env.ts). `update-config`, for one, has
 // the model set up hooks in a settings file nothing loads and then say done.
 //
 // So the PreToolUse hook (pre-tool-use.ts) refuses any `Skill` call whose name

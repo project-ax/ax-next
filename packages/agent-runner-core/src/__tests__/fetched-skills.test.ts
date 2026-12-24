@@ -228,7 +228,7 @@ describe('a skill that cannot be loaded', () => {
     expect(logs()).toEqual([expect.objectContaining({ event: 'skill_open_failed', skillId: 'odd' })]);
   });
 
-  it('ignores a list entry whose id is not a skill id, and a repeated one', async () => {
+  it('ignores a list entry whose id is not a skill id, and says how many, and ignores a repeated one', async () => {
     const { client, opened } = host([
       listed('../escaped'),
       listed('.mcp.json'),
@@ -240,6 +240,28 @@ describe('a skill that cannot be loaded', () => {
     expect(opened).toEqual(['meeting-notes']);
     expect(await fs.readdir(root)).toEqual(['skills']);
     expect(await fs.readdir(path.join(root, 'skills'))).toEqual(['meeting-notes']);
+    // Without the ids: one that isn't an id could be any text.
+    expect(logs()).toEqual([{ event: 'skill_ids_refused', code: 'bad-skill-id', count: 3 }]);
+  });
+
+  it('a skill whose folders cannot be locked is taken away again, and leaves the note', async () => {
+    const files: Files = [...textOnly('meeting-notes'), { path: 'references/style.md', contents: 'Short.' }];
+    const { client } = host([listed('meeting-notes')], (id) => ({ id, files }));
+    const chmod = fs.chmod.bind(fs);
+    const skillDir = path.join(root, 'skills', 'meeting-notes');
+    let failures = 1;
+    vi.spyOn(fs, 'chmod').mockImplementation(async (target, mode) => {
+      // The last step: the folder inside it is already locked by now.
+      if (target === skillDir && mode === 0o555 && failures-- > 0) {
+        throw Object.assign(new Error('no'), { code: 'EPERM' });
+      }
+      return chmod(target, mode);
+    });
+    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 0, failed: ['meeting-notes'] });
+
+    await expectStub('meeting-notes');
+    expect(await modeOf(skillDir)).toBe(0o555);
+    expect(logs()).toEqual([expect.objectContaining({ event: 'skill_open_failed', code: 'EPERM' })]);
   });
 
   it('never replaces a folder that turned up while it was fetching, and still locks', async () => {
@@ -283,8 +305,81 @@ describe('a skill that cannot be loaded', () => {
     await expectStub('huge');
     expect(await skillText('meeting-notes')).toBe(skillMd('meeting-notes'));
     expect(logs()).toEqual([
-      { event: 'skill_open_failed', skillId: 'huge', name: 'HostUnavailableError' },
+      { event: 'skill_open_failed', skillId: 'huge', code: 'response-too-large', name: 'HostUnavailableError' },
     ]);
+  });
+});
+
+// The folder is in the sandbox's memory, so enough big skills would use it all up.
+describe('more skills than there is room for', () => {
+  const ids = Array.from({ length: 30 }, (_, i) => `skill-${String(i).padStart(2, '0')}`);
+  /** 1,000 bytes for every skill, whatever its id. Two bytes for each é. */
+  const thousandBytes = (id: string): Files => {
+    const md = skillMd(id);
+    return [
+      { path: 'SKILL.md', contents: md },
+      { path: 'a.md', contents: 'é'.repeat(250) },
+      { path: 'b.md', contents: 'x'.repeat(500 - md.length) },
+    ];
+  };
+  const loadedIds = async (): Promise<string[]> => {
+    const texts = await Promise.all(ids.map(async (id) => [id, await skillText(id)] as const));
+    return texts.filter(([id, text]) => text === skillMd(id)).map(([id]) => id);
+  };
+
+  it('loads them in list order until the room is used up, and leaves the note for the rest', async () => {
+    // Later skills answer sooner, so the order they arrive in is not the list's.
+    const { client, opened } = host(ids.map((id) => listed(id)), async (id) => {
+      await new Promise((resolve) => setTimeout(resolve, 20 - (ids.indexOf(id) % 8) * 2));
+      return { id, files: thousandBytes(id) };
+    });
+    expect(await materializeFetchedSkills(client, root, 5_000)).toEqual({ loaded: 5, failed: ids.slice(5) });
+
+    expect(await loadedIds()).toEqual(ids.slice(0, 5));
+    for (const id of ids.slice(5)) await expectStub(id);
+    expect(logs()).toEqual(
+      ids.slice(5).map((skillId) => ({ event: 'skill_open_failed', skillId, code: 'no-room', name: 'NoRoomError' })),
+    );
+    // Nothing is fetched just to be thrown away, but for what was on its way.
+    expect(opened.length).toBeLessThanOrEqual(5 + 8);
+  });
+
+  it('stops at the first that does not fit, even if a later one would', async () => {
+    const { client } = host(ids.slice(0, 3).map((id) => listed(id)), (id) => ({
+      id,
+      files: id === 'skill-01' ? thousandBytes(id) : textOnly(id),
+    }));
+    expect(await materializeFetchedSkills(client, root, 500)).toEqual({ loaded: 1, failed: ['skill-01', 'skill-02'] });
+  });
+
+  it('a skill that never answers does not hold up the others, or use any room', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let allButOne = (): void => undefined;
+    const answered = new Promise<void>((resolve) => (allButOne = resolve));
+    let answers = 0;
+    const { client } = host(ids.map((id) => listed(id)), (id) => {
+      if (id === 'skill-00') return new Promise(() => undefined);
+      if ((answers += 1) === 29) allButOne();
+      return { id, files: thousandBytes(id) };
+    });
+    const done = materializeFetchedSkills(client, root, 29_000);
+    await answered;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await done).toEqual({ loaded: 29, failed: ['skill-00'] });
+  });
+
+  it('has room for 32 MiB', async () => {
+    const quarter = 'x'.repeat(256 * 1024);
+    const many = Array.from({ length: 70 }, (_, i) => `skill-${i}`);
+    const { client } = host(many.map((id) => listed(id)), (id) => ({
+      id,
+      // 512 KiB each, SKILL.md included: 64 of them are 32 MiB.
+      files: [
+        { path: 'SKILL.md', contents: skillMd(id).padEnd(256 * 1024, ' ') },
+        { path: 'a.md', contents: quarter },
+      ],
+    }));
+    expect(await materializeFetchedSkills(client, root)).toEqual({ loaded: 64, failed: many.slice(64) });
   });
 });
 

@@ -313,6 +313,54 @@ describe('buildSkillsPromptSection', () => {
     expect(section).not.toContain('the long body');
   });
 
+  /** `count` skills as big as AX allows: 64-character names, 240-character descriptions that all end differently. */
+  const biggest = (count: number, descriptionLength = 240): DiscoveredSkill[] =>
+    Array.from({ length: count }, (_, i) => ({
+      ...skills[0]!,
+      name: `skill-${i}-`.padEnd(64, 'x'),
+      description: `Use this for ${i}. `.padEnd(descriptionLength - 8, 'and more ').concat(` END-${String(i).padStart(3, '0')}`),
+    }));
+  const lineOf = (section: string, { name }: DiscoveredSkill): string | undefined =>
+    section.split('\n').find((line) => line.startsWith(`- ${name}`));
+
+  it('gives 100 skills their whole descriptions', () => {
+    const hundred = biggest(100);
+    const section = buildSkillsPromptSection(hundred);
+    expect(section.length).toBeLessThanOrEqual(40_000);
+    for (const s of hundred) expect(lineOf(section, s)).toBe(`- ${s.name} — ${s.description}`);
+  });
+
+  it('keeps every name of 300 skills within 40,000 characters, and shortens only the longest descriptions', () => {
+    const many = biggest(300).map((s, i) => (i % 2 === 0 ? s : { ...s, description: `Short ${i}.` }));
+    const section = buildSkillsPromptSection(many);
+    expect(section.length).toBeLessThanOrEqual(40_000);
+    // What the short ones don't need goes to the long ones: one more character
+    // for each of those would be too many.
+    expect(section.length).toBeGreaterThan(40_000 - 150);
+    for (const [i, s] of many.entries()) {
+      const [, description] = lineOf(section, s)!.split(' — ');
+      if (i % 2 === 1) {
+        expect(description).toBe(s.description);
+      } else {
+        expect(description!.endsWith('…')).toBe(true);
+        expect(s.description.startsWith(description!.slice(0, -1))).toBe(true);
+      }
+    }
+  });
+
+  it('keeps every name when the names alone are too many', () => {
+    const many = biggest(1_000);
+    const lines = buildSkillsPromptSection(many).split('\n');
+    for (const s of many) expect(lines).toContain(`- ${s.name}`);
+  });
+
+  it('never cuts an emoji in half', () => {
+    for (const extra of ['', 'x']) {
+      const many = biggest(300).map((s) => ({ ...s, description: extra + '😀'.repeat(119) }));
+      expect(buildSkillsPromptSection(many)).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
+    }
+  });
+
   it('returns the empty string for no skills — no dangling header', () => {
     expect(buildSkillsPromptSection([])).toBe('');
   });

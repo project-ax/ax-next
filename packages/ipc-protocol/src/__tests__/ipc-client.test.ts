@@ -611,6 +611,8 @@ describe('createIpcClient', () => {
       );
       expect(err).toBeInstanceOf(HostUnavailableError);
       expect((err as HostUnavailableError).message).toBe('response body exceeded cap');
+      // So that a log line about it doesn't read as an outage.
+      expect((err as HostUnavailableError).code).toBe('response-too-large');
       expect((err as HostUnavailableError).retryable).toBe(false);
       expect(server.callCount()).toBe(1);
     });
@@ -755,6 +757,7 @@ describe('createIpcClient', () => {
       );
       expect(err).toBeInstanceOf(HostUnavailableError);
       expect((err as HostUnavailableError).message).toContain('exceeded cap');
+      expect((err as HostUnavailableError).code).toBe('response-too-large');
       expect((err as HostUnavailableError).retryable).toBe(false);
     });
 

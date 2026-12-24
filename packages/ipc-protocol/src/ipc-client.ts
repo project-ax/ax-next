@@ -318,8 +318,8 @@ const MAX_5XX_RETRIES = 3;
  * reads as a dropped connection, and the client would download the answer again
  * until its budget ran out.
  */
-function responseOverCap(): HostUnavailableError {
-  return new HostUnavailableError('response body exceeded cap', undefined, { retryable: false });
+function responseOverCap(message = 'response body exceeded cap'): HostUnavailableError {
+  return new HostUnavailableError(message, undefined, { retryable: false, code: 'response-too-large' });
 }
 
 interface RawResponse {
@@ -509,13 +509,7 @@ function requestOnceBinaryToFile(opts: {
             // (destroying the socket races a req 'error' that could settle
             // first with the wrong classification — see the 2xx note below).
             res.destroy();
-            settle(() =>
-              reject(
-                new HostUnavailableError('error body exceeded cap', undefined, {
-                  retryable: false,
-                }),
-              ),
-            );
+            settle(() => reject(responseOverCap('error body exceeded cap')));
             return;
           }
           chunks.push(chunk);
@@ -558,13 +552,7 @@ function requestOnceBinaryToFile(opts: {
           // so we mark it non-retryable here and stop.
           ws?.destroy();
           res.destroy();
-          settle(() =>
-            reject(
-              new HostUnavailableError('response body exceeded cap', undefined, {
-                retryable: false,
-              }),
-            ),
-          );
+          settle(() => reject(responseOverCap()));
           return;
         }
         if (!ws!.write(chunk)) {
