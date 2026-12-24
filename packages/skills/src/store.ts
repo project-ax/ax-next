@@ -6,6 +6,7 @@ import {
 } from './blob-bundle-store.js';
 import {
   bodyDigest,
+  manifestColumns,
   rowsToStoredSkills,
   rowToGlobalDetail,
   rowToGlobalResolved,
@@ -159,9 +160,8 @@ export function createSkillsStore(
             description: input.description,
             manifest_yaml: input.manifestYaml,
             body_md: input.bodyMd,
-            version: input.version,
+            ...manifestColumns(input),
             default_attached: input.defaultAttached ?? false,
-            source_url: input.sourceUrl ?? null,
             // null when no files provided on create (single-file skill).
             bundle_tree_sha: treeSha,
             author_user_id: input.authorUserId ?? null,
@@ -176,9 +176,8 @@ export function createSkillsStore(
             description: input.description,
             manifest_yaml: input.manifestYaml,
             body_md: input.bodyMd,
-            version: input.version,
+            ...manifestColumns(input),
             default_attached: input.defaultAttached ?? false,
-            source_url: input.sourceUrl ?? null,
             // Only touch bundle_tree_sha when `files` was explicitly provided —
             // a metadata-only edit must NOT wipe the bundle (§6D).
             ...(filesProvided ? { bundle_tree_sha: treeSha } : {}),

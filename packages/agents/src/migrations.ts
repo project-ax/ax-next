@@ -322,14 +322,17 @@ export async function runAgentsMigration<DB>(db: Kysely<DB>): Promise<void> {
   // How far each one-time move of old data is (moves/store.ts). One row for the
   // move, there once its plan is saved. Until it is done, also a row for each
   // connector it is to give an agent. `done_at` is null until each is dealt with.
+  // `only_for_user_id`: it came from this person's own skills, so the agent may
+  // get it only while nobody else uses that agent.
   // `bootstrap:reset-cleanup` leaves this table alone: a move is for data older
   // than a release, and a reset doesn't make any.
   await sql`
     CREATE TABLE IF NOT EXISTS agents_v1_moves (
-      name         TEXT PRIMARY KEY,
-      agent_id     TEXT NULL,
-      connector_id TEXT NULL,
-      done_at      TIMESTAMPTZ NULL
+      name             TEXT PRIMARY KEY,
+      agent_id         TEXT NULL,
+      connector_id     TEXT NULL,
+      only_for_user_id TEXT NULL,
+      done_at          TIMESTAMPTZ NULL
     )
   `.execute(db);
 }
@@ -408,6 +411,7 @@ export interface AgentsMoveRow {
   name: string;
   agent_id: Generated<string | null>;
   connector_id: Generated<string | null>;
+  only_for_user_id: Generated<string | null>;
   done_at: Generated<Date | null>;
 }
 

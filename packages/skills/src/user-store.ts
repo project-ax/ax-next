@@ -16,6 +16,7 @@ import {
 } from './blob-bundle-store.js';
 import {
   bodyDigest,
+  manifestColumns,
   rowsToStoredSkills,
   rowToUserDetail,
   rowToUserResolved,
@@ -137,9 +138,8 @@ export function createUserSkillsStore(
             description: input.description,
             manifest_yaml: input.manifestYaml,
             body_md: input.bodyMd,
-            version: input.version,
+            ...manifestColumns(input),
             default_attached: input.defaultAttached ?? false,
-            source_url: input.sourceUrl ?? null,
             bundle_tree_sha: treeSha,
             created_at: now,
             updated_at: now,
@@ -152,9 +152,8 @@ export function createUserSkillsStore(
             description: input.description,
             manifest_yaml: input.manifestYaml,
             body_md: input.bodyMd,
-            version: input.version,
+            ...manifestColumns(input),
             default_attached: input.defaultAttached ?? false,
-            source_url: input.sourceUrl ?? null,
             // Only touch bundle_tree_sha when `files` was explicitly provided (§6D).
             ...(filesProvided ? { bundle_tree_sha: treeSha } : {}),
             updated_at: new Date(),

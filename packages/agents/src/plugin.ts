@@ -877,8 +877,19 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
         });
       }
 
-      // The one-time move to shared skills. After the conversion above, whose
-      // connectors the agents then have already. Never throws, and stops being
+      // Slice 2b — boot sweep for ids whose `connectors:deleted` was missed.
+      // After the conversion above (which may attach). Never throws.
+      await dropDanglingConnectorIds({
+        bus,
+        ctx: initCtx,
+        store: localStore,
+        logger: initCtx.logger,
+      });
+
+      // The one-time move to shared skills. After the conversion, whose connectors
+      // the agents then have already. After the sweep, which also drops what an
+      // unfinished move was still to add: once this goes on, it could add a new
+      // connector that has the id of a deleted one. Never throws, and stops being
       // waited for after a while.
       sharedSkillsMove = startSharedSkillsMove(
         {
@@ -891,15 +902,6 @@ export function createAgentsPlugin(config: AgentsConfig = {}): Plugin {
         config.sharedSkillsMove,
       );
       await sharedSkillsMove.started;
-
-      // Slice 2b — boot sweep for ids whose `connectors:deleted` was missed.
-      // After the two above (which may attach). Never throws.
-      await dropDanglingConnectorIds({
-        bus,
-        ctx: initCtx,
-        store: localStore,
-        logger: initCtx.logger,
-      });
     },
 
     async shutdown() {

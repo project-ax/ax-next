@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { faultLogFields, makeAgentContext, PluginError, type HookBus, type Logger } from '@ax/core';
-import type { MovePair, MoveStore } from './moves/store.js';
+import { isOnlyUsedBy, type MovePair, type MoveStore, type PlannedPair } from './moves/store.js';
 import type { SharingStore } from './sharing/store.js';
 import type { AgentStore } from './store.js';
 import type { Agent } from './types.js';
@@ -19,8 +19,10 @@ import type { Agent } from './types.js';
 //   3. Add the connectors, agent by agent, the way the agent's owner would: not
 //      one marked as removed there, not one that asks for a sign-in or a key
 //      first, and only after its per-tool settings are copied, so nothing that
-//      asked first stops asking. A pair is closed in the transaction that adds
-//      it, so one that a person removes afterwards stays removed.
+//      asked first stops asking. Nor one that came from the owner's own skills
+//      when others use the agent by now. A pair is closed in the transaction that
+//      adds it, so one that a person removes afterwards stays removed, and
+//      deleting a connector closes its pairs, so a new one with its id isn't added.
 //   4. Mark the move done, if nothing failed that could work the next time.
 //
 // It can stop anywhere, and the next try does what is left. A failed try is
@@ -54,7 +56,7 @@ interface MoveToSharedInput {
 }
 
 interface MoveToSharedOutput {
-  connectors: Array<MovePair & { onlyFromDraft: boolean }>;
+  connectors: Array<PlannedPair & { onlyFromDraft: boolean }>;
   leftOut: Array<MovePair & { reason: string }>;
   skillsMoved: number;
   skipped: number;
@@ -196,7 +198,7 @@ async function readAgents({
       facts: {
         agentId: agent.id,
         ownerUserId: agent.ownerType === 'user' ? agent.ownerId : null,
-        usedByOthers: agent.shared || itsOwners.length !== 1 || itsOwners[0] !== agent.ownerId,
+        usedByOthers: !isOnlyUsedBy(agent.ownerId, agent, itsOwners),
         displayName: agent.displayName,
         skillIds: agent.skillAttachments.map((a) => a.skillId),
       },
@@ -212,7 +214,7 @@ async function readAgents({
 async function planConnectors(
   { bus, logger }: SharedSkillsMoveDeps,
   agents: readonly ReadAgent[],
-): Promise<MovePair[]> {
+): Promise<PlannedPair[]> {
   const plan = await bus.call<MoveToSharedInput, MoveToSharedOutput>(
     'skills:move-to-shared',
     contextFor('system', logger),

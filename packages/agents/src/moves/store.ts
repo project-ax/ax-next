@@ -1,7 +1,9 @@
 import { PluginError } from '@ax/core';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { AgentsDatabase } from '../migrations.js';
+import { createSharingStore } from '../sharing/store.js';
 import { CONNECTOR_ATTACHMENTS_MAX, editConnectorLists } from '../store.js';
+import type { Agent } from '../types.js';
 
 // ---------------------------------------------------------------------------
 // The queries behind a one-time move of old data that gives agents connectors
@@ -11,7 +13,8 @@ import { CONNECTOR_ATTACHMENTS_MAX, editConnectorLists } from '../store.js';
 // then close them one agent at a time, and at last mark the move done. From the
 // save on only the saved pairs count, however often it is tried.
 //
-// Plain storage: it doesn't decide which connectors an agent may have.
+// It doesn't decide which connectors an agent should have. It does check, as it
+// adds one, that nothing has happened since that says no.
 // ---------------------------------------------------------------------------
 
 export interface MovePair {
@@ -19,14 +22,26 @@ export interface MovePair {
   connectorId: string;
 }
 
+export interface PlannedPair extends MovePair {
+  /** Whose own skills alone brought it. The agent gets it only while nobody else uses that agent. */
+  onlyForUserId: string | null;
+}
+
+/** Nobody but this person can use the agent, now that it has these owners. */
+export const isOnlyUsedBy = (userId: string, agent: Agent, owners: readonly string[]): boolean =>
+  !agent.shared && owners.length === 1 && owners[0] === userId;
+
 /** What became of a connector that was to be added. */
 export type AddOutcome =
   | 'attached'
   /** Someone added it by hand meanwhile. */
   | 'present'
-  /** Marked as removed on this agent, or removed by a person since the save. */
+  /** Marked as removed on this agent. */
   | 'excluded'
+  /** Its pair was closed since: a person removed it, or the connector was deleted. */
   | 'removed'
+  /** It is only for one person, and others can use the agent by now. */
+  | 'others-use-agent'
   | 'attachment-cap'
   /** Deleted since it was read. */
   | 'agent-gone';
@@ -40,13 +55,15 @@ export interface MoveStore {
   underLock(move: string, run: () => Promise<void>): Promise<boolean>;
   state(move: string): Promise<'new' | 'planned' | 'done'>;
   /** All or none, and only the first time. */
-  savePlan(move: string, pairs: readonly MovePair[]): Promise<void>;
+  savePlan(move: string, pairs: readonly PlannedPair[]): Promise<void>;
   /** The pairs still to do, by agent and connector. */
   openPairs(move: string): Promise<MovePair[]>;
   /**
    * Put connectors on one agent and close their pairs, in one transaction that
-   * holds the agent's row lock like every other change to its list. What people
-   * decided stays.
+   * holds the agent's row lock. Every other change to its list, its audience or
+   * its owners takes that lock too, and so does deleting it. Deleting one of the
+   * connectors closes its pairs, so it waits for this, or this for it. So what is
+   * checked here still holds when it is written, and what people decided stays.
    */
   addConnectors(
     move: string,
@@ -103,11 +120,12 @@ export function createMoveStore(db: Kysely<AgentsDatabase>): MoveStore {
           .executeTakeFirstOrThrow();
         if (numInsertedOrUpdatedRows !== 1n) return;
         await sql`
-          INSERT INTO agents_v1_moves (name, agent_id, connector_id)
+          INSERT INTO agents_v1_moves (name, agent_id, connector_id, only_for_user_id)
           SELECT * FROM unnest(
             ${pairs.map((p) => pairName(move, p.agentId, p.connectorId))}::text[],
             ${pairs.map((p) => p.agentId)}::text[],
-            ${pairs.map((p) => p.connectorId)}::text[]
+            ${pairs.map((p) => p.connectorId)}::text[],
+            ${pairs.map((p) => p.onlyForUserId)}::text[]
           )
         `.execute(trx);
       });
@@ -127,8 +145,11 @@ export function createMoveStore(db: Kysely<AgentsDatabase>): MoveStore {
     async addConnectors(move, agentId, connectorIds) {
       const outcomes = new Map<string, AddOutcome>();
       if (connectorIds.length === 0) return outcomes;
-      const edit = editConnectorLists(db, agentId, async (attachments, exclusions, trx) => {
+      const edit = editConnectorLists(db, agentId, async ({ agent, attachments, exclusions }, trx) => {
         const open = await close(trx, move, agentId, connectorIds);
+        const owners = await createSharingStore(trx).listOwners(agentId);
+        const mayHave = (onlyFor: string | null | undefined) =>
+          onlyFor == null || isOnlyUsedBy(onlyFor, agent, owners);
         const next = [...attachments];
         for (const id of connectorIds) {
           const outcome = next.includes(id)
@@ -137,9 +158,11 @@ export function createMoveStore(db: Kysely<AgentsDatabase>): MoveStore {
               ? 'excluded'
               : !open.has(id)
                 ? 'removed'
-                : next.length >= CONNECTOR_ATTACHMENTS_MAX
-                  ? 'attachment-cap'
-                  : 'attached';
+                : !mayHave(open.get(id))
+                  ? 'others-use-agent'
+                  : next.length >= CONNECTOR_ATTACHMENTS_MAX
+                    ? 'attachment-cap'
+                    : 'attached';
           if (outcome === 'attached') next.push(id);
           outcomes.set(id, outcome);
         }
@@ -168,20 +191,20 @@ export function createMoveStore(db: Kysely<AgentsDatabase>): MoveStore {
   };
 }
 
-/** Close pairs, and answer which of them were still open. */
+/** Close pairs, and answer which of them were still open, each with whom it is only for. */
 async function close(
   db: Kysely<AgentsDatabase> | Transaction<AgentsDatabase>,
   move: string,
   agentId: string,
   connectorIds: readonly string[],
-): Promise<Set<string>> {
+): Promise<Map<string, string | null>> {
   const names = connectorIds.map((id) => pairName(move, agentId, id));
   const rows = await db
     .updateTable('agents_v1_moves')
     .set({ done_at: new Date() })
     .where(sql<boolean>`name = ANY(${names}::text[])`)
     .where('done_at', 'is', null)
-    .returning('connector_id')
+    .returning(['connector_id', 'only_for_user_id'])
     .execute();
-  return new Set(rows.map((r) => r.connector_id!));
+  return new Map(rows.map((r) => [r.connector_id!, r.only_for_user_id]));
 }

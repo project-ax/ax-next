@@ -30,7 +30,9 @@ export async function checkForUpdates(
   detail: SkillDetail,
   deps: { fetch: FetchFn },
 ): Promise<SkillsCheckForUpdatesOutput> {
-  const currentVersion = detail.version;
+  // The manifest's own number: `detail.version` stops at what its column holds.
+  const stored = parseSkillManifest(detail.manifestYaml);
+  const currentVersion = stored.ok ? stored.value.version : detail.version;
   if (detail.sourceUrl === undefined) {
     return { available: false, currentVersion };
   }

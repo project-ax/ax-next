@@ -302,8 +302,32 @@ describe('connectors that came with a skill', () => {
     await draft('dana', 'fern', 'notes', { connectors: ['mail', 'crm'] });
     await draft('dana', 'fern', 'other', { connectors: ['crm'] });
     expect((await plan([agent('fern')])).connectors).toEqual([
-      { agentId: 'fern', connectorId: 'crm', onlyFromDraft: true },
-      { agentId: 'fern', connectorId: 'mail', onlyFromDraft: false },
+      { agentId: 'fern', connectorId: 'crm', onlyFromDraft: true, onlyForUserId: 'dana' },
+      { agentId: 'fern', connectorId: 'mail', onlyFromDraft: false, onlyForUserId: null },
+    ]);
+  });
+
+  it("say whose they are when none of the company's skills there name them too", async () => {
+    await company('triage', { connectors: ['mail'], onByDefault: true });
+    await company('notes', { connectors: ['wiki'], onByDefault: true });
+    await company('extra', { connectors: ['help-desk'] });
+    await personal('dana', 'mine', { connectors: ['mail', 'crm'], onByDefault: true });
+    // Hers hides the company's one from her, and from nobody else.
+    await personal('dana', 'notes', { connectors: ['wiki'], onByDefault: true });
+    await attachForPerson('dana', 'fern', 'extra');
+    await draft('dana', 'fern', 'draft', { connectors: ['bank'] });
+    const whose = async (one: Agent) =>
+      (await plan([one])).connectors.map((c) => [c.connectorId, c.onlyForUserId]);
+    expect(await whose(agent('fern'))).toEqual([
+      ['bank', 'dana'],
+      ['crm', 'dana'],
+      ['help-desk', 'dana'],
+      ['mail', null],
+      ['wiki', null],
+    ]);
+    expect(await whose(agent('fern', { usedByOthers: true }))).toEqual([
+      ['mail', null],
+      ['wiki', null],
     ]);
   });
 
@@ -437,6 +461,17 @@ describe('a live draft', () => {
     await move([agent('fern', { usedByOthers: true })]);
     expect((await skillsOf('noor')).map(([id]) => id)).toEqual(['hers']);
     expect((await skillsOf('dana')).map(([id]) => id)).toEqual(['mine']);
+  });
+
+  it.each([
+    ['version', '202612240530', { version: 2_147_483_647, source_url: null }],
+    ['sourceUrl', '"https://example.com/skill.md\\0"', { version: 0, source_url: 'https://example.com/skill.md' }],
+  ])("moves when the database can't hold its %s as it is", async (key, value, columns) => {
+    const text = `name: notes\ndescription: about notes\n${key}: ${value}\n`;
+    await draft('dana', 'fern', 'notes', { manifest: text });
+    expect(await move([agent('fern')])).toMatchObject({ skillsMoved: 1, skipped: 0, failed: 0 });
+    const [moved] = await db.selectFrom('skills_v1_user_skills').selectAll().execute();
+    expect(moved).toMatchObject({ manifest_yaml: text, ...columns });
   });
 
   it('stays where it is when it is waiting, was stopped by the scan, or was copied already', async () => {
@@ -811,7 +846,7 @@ it('can be planned without changing anything', async () => {
   await draft('dana', 'fern', 'notes', { body: 'two' });
   await draft('dana', 'fern', 'broken', { manifest: 'name: [' });
   const before = await everything();
-  const connectors = [{ agentId: 'fern', connectorId: 'help-desk', onlyFromDraft: false }];
+  const connectors = [{ agentId: 'fern', connectorId: 'help-desk', onlyFromDraft: false, onlyForUserId: null }];
   // The hook says how many would move, the function which ones.
   expect(await plan([agent('fern')])).toEqual({ connectors, leftOut: [], skillsMoved: 1, skipped: 1, failed: 0 });
   expect(await planMove(db, [agent('fern')])).toMatchObject({

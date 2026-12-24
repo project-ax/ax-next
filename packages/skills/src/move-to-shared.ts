@@ -23,7 +23,7 @@ import {
 } from '@ax/skills-parser';
 import { dump as yamlDump, load as yamlLoad } from 'js-yaml';
 import { sql, type Kysely } from 'kysely';
-import { bodyDigest } from './_row-mappers.js';
+import { bodyDigest, manifestColumns } from './_row-mappers.js';
 import { cleanName } from './author-names.js';
 import { parseSkillManifest } from './manifest.js';
 import type { SkillsDatabase } from './migrations.js';
@@ -67,7 +67,7 @@ export interface DraftMove {
   newSkillId: string;
   /** The skill it becomes, or the one its person has that says the same already. */
   becomes:
-    | { create: { manifestYaml: string; description: string; version: number; sourceUrl: string | null } }
+    | { create: { manifest_yaml: string; description: string; version: number; source_url: string | null } }
     | { twin: Content };
 }
 
@@ -183,9 +183,15 @@ function connectorsFromSkills(
   const plan: ConnectorPlan = { connectors: [], leftOut: [] };
   for (const agent of agents) {
     const { agentId, ownerUserId } = agent;
-    const gets = had(agent, agent.usedByOthers === false ? ownerUserId : null);
+    const everyoneHad = had(agent, null);
+    const gets = agent.usedByOthers === false ? had(agent, ownerUserId) : everyoneHad;
     plan.connectors.push(
-      ...byId(gets).map(([connectorId, onlyFromDraft]) => ({ agentId, connectorId, onlyFromDraft })),
+      ...byId(gets).map(([connectorId, onlyFromDraft]) => ({
+        agentId,
+        connectorId,
+        onlyFromDraft,
+        onlyForUserId: everyoneHad.has(connectorId) ? null : ownerUserId,
+      })),
     );
 
     const people = [...(drafts.get(agentId) ?? []), ...(attached.get(agentId) ?? [])].map((r) => r.owner_user_id);
@@ -309,8 +315,9 @@ function planDraft(plan: SkillPlan, draft: OldSkills['drafts'][number], has: Has
     titleKey: titleKey(title),
     content: { ...draft, manifest_yaml: manifestYaml },
   });
-  const { description, version, sourceUrl = null } = parsed.value;
-  plan.drafts.push({ ...step, newSkillId, becomes: { create: { manifestYaml, description, version, sourceUrl } } });
+  const { description } = parsed.value;
+  const create = { manifest_yaml: manifestYaml, description, ...manifestColumns(parsed.value) };
+  plan.drafts.push({ ...step, newSkillId, becomes: { create } });
 }
 
 /** `Meeting notes (Fern)`, after the agent it comes from, or a number when that won't do. */
@@ -433,8 +440,8 @@ async function applyDraft(db: Kysely<SkillsDatabase>, draft: DraftMove): Promise
             default_attached, renamed_from, body_md, bundle_tree_sha, created_at, updated_at
           )
           SELECT
-            ${ownerUserId}, ${newSkillId}, ${becomes.create.manifestYaml}, ${becomes.create.description},
-            ${becomes.create.version}::integer, ${becomes.create.sourceUrl}, false,
+            ${ownerUserId}, ${newSkillId}, ${becomes.create.manifest_yaml}, ${becomes.create.description},
+            ${becomes.create.version}::integer, ${becomes.create.source_url}, false,
             ${newSkillId === skillId ? null : skillId},
             body_md, bundle_tree_sha, created_at, updated_at
           FROM draft

@@ -7,7 +7,7 @@ function makeDetail(over: Partial<SkillDetail> = {}): SkillDetail {
     id: 'x',
     description: 'x',
     version: 1,
-    manifestYaml: 'name: x\ndescription: x\nversion: 1\n',
+    manifestYaml: `name: x\ndescription: x\nversion: ${over.version ?? 1}\n`,
     bodyMd: 'body',
     connectors: [],
     defaultAttached: false,
@@ -55,6 +55,16 @@ describe('checkForUpdates', () => {
     const r = await checkForUpdates(makeDetail({ version: 3 }), mockFetch(remote));
     expect(r.available).toBe(false);
     expect(r.latestVersion).toBe(1);
+  });
+
+  it('goes by the version the manifest says, not by the number the database could hold', async () => {
+    const stored = makeDetail({ version: 2_147_483_647, manifestYaml: 'name: x\ndescription: x\nversion: 202612240530\n' });
+    const remote = (version: number) => mockFetch(`---\nname: x\ndescription: x\nversion: ${version}\n---\nbody`);
+    expect(await checkForUpdates(stored, remote(202612240530))).toMatchObject({
+      available: false,
+      currentVersion: 202612240530,
+    });
+    expect(await checkForUpdates(stored, remote(202612250530))).toMatchObject({ available: true });
   });
 
   it('throws on fetch failure (non-2xx)', async () => {

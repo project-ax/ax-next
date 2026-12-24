@@ -73,6 +73,22 @@ export interface BaseSkillRow {
   updated_at: Date;
 }
 
+/**
+ * The columns that repeat what a manifest says, for every write of a skill. They
+ * can't hold all it may say: `version` is a 32-bit integer, and Postgres takes no
+ * NUL in a text. So they get the nearest thing they can. The manifest itself is
+ * stored in its own words.
+ */
+export function manifestColumns(manifest: {
+  version: number;
+  sourceUrl?: string | null | undefined;
+}): { version: number; source_url: string | null } {
+  return {
+    version: Math.min(manifest.version, 2_147_483_647),
+    source_url: manifest.sourceUrl?.replaceAll('\0', '') ?? null,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Turn-list mapper — the same for both scopes
 // ---------------------------------------------------------------------------

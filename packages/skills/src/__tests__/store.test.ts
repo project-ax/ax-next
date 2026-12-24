@@ -558,6 +558,28 @@ connectors:
     expect(resolved[1]?.files).toEqual([{ path: 'b.txt', contents: 'B' }]);
   });
 
+  it.each(['company', 'person'])("a %s's skill is saved when the database can't hold its version or source as it is", async (whose) => {
+    const db = makeKysely();
+    await runSkillsMigration(db);
+    const skill = {
+      id: 'demo',
+      description: 'd',
+      manifestYaml: `${SAMPLE_MANIFEST}# as it was\n`,
+      bodyMd: SAMPLE_BODY,
+      version: 202612240530,
+      sourceUrl: 'https://example.com/skill.md\0',
+    };
+    const saved = { version: 2_147_483_647, sourceUrl: 'https://example.com/skill.md', manifestYaml: skill.manifestYaml };
+    const company = createSkillsStore(db);
+    const person = createUserSkillsStore(db);
+    const save = () => (whose === 'company' ? company.upsert(skill) : person.upsert({ ...skill, ownerUserId: 'alice' }));
+    const read = () => (whose === 'company' ? company.get('demo') : person.get('alice', 'demo'));
+    expect(await save()).toEqual({ created: true });
+    expect(await read()).toMatchObject(saved);
+    expect(await save()).toEqual({ created: false });
+    expect(await read()).toMatchObject(saved);
+  });
+
   it('user store round-trips a bundle via bundle_tree_sha', async () => {
     const db = makeKysely();
     await runSkillsMigration(db);

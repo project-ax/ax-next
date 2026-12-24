@@ -30,6 +30,7 @@ interface Pair {
   agentId: string;
   connectorId: string;
   onlyFromDraft?: boolean;
+  onlyForUserId?: string | null;
 }
 
 interface World {
@@ -41,6 +42,8 @@ interface World {
   onPlan: () => Promise<void>;
   onMove: (signal: AbortSignal) => Promise<void>;
   registry: Record<string, Connector>;
+  /** What `connectors:live-ids` says is gone. */
+  dead: Set<string>;
   /** What looking up these connectors, or copying their settings, throws. */
   lookupThrows: Record<string, Error>;
   copyThrows: Set<string>;
@@ -75,6 +78,7 @@ beforeEach(() => {
     onPlan: async () => {},
     onMove: async () => {},
     registry: { mail: {}, crm: {}, wiki: {} },
+    dead: new Set(),
     lookupThrows: {},
     copyThrows: new Set(),
     onCopy: async () => {},
@@ -146,6 +150,9 @@ async function boot({ skills = true, ...timing }: Boot = {}): Promise<TestHarnes
         toolNamespaces: [{ server: connectorId, toolNamespace: `ns_${connectorId}` }],
       };
     },
+    'connectors:live-ids': async (_ctx, { connectorIds }: { connectorIds: string[] }) => ({
+      live: connectorIds.filter((id) => !world.dead.has(id)),
+    }),
     'tool-policy:snapshot-connector-for-agent': async (ctx, input: Record<string, string>) => {
       const now = (await lists(input['agentId']!)) as Awaited<ReturnType<typeof lists>> | undefined;
       const onAgentAlready = now?.attached.includes(input['connectorId']!) ?? false;
@@ -164,7 +171,7 @@ async function boot({ skills = true, ...timing }: Boot = {}): Promise<TestHarnes
       if (planOnly === true) {
         world.plans.push(agents);
         await world.onPlan();
-        const connectors = world.connectors.map((c) => ({ onlyFromDraft: false, ...c }));
+        const connectors = world.connectors.map((c) => ({ onlyFromDraft: false, onlyForUserId: null, ...c }));
         return { ...none, connectors, leftOut: world.leftOut };
       }
       world.moves.push(agents);
@@ -213,10 +220,10 @@ async function newAgent(
   return out.agent.id;
 }
 
-/** An agent of Dana's from before the release, whose skills name `connectorIds`. */
+/** An agent of Dana's from before the release, whose skills name `connectorIds`: only her own. */
 async function oldAgent(...connectorIds: string[]): Promise<string> {
   const id = await newAgent(await boot({ skills: false }));
-  world.connectors = connectorIds.map((connectorId) => ({ agentId: id, connectorId }));
+  world.connectors = connectorIds.map((connectorId) => ({ agentId: id, connectorId, onlyForUserId: 'dana' }));
   return id;
 }
 
@@ -260,6 +267,32 @@ const removeByHand = (h: TestHarness, agentId: string, connectorId: string) =>
     agentId,
     connectorId,
   });
+
+const deleteConnector = (h: TestHarness, connectorId: string) =>
+  h.bus.fire('connectors:deleted', h.ctx(), { connectorId, toolNamespaces: [], idStillLive: false });
+
+/** Do `change` in a transaction, and commit it once something waits for it, after `last`. */
+async function commitOnceWaitedFor(
+  change: (other: pg.Client) => Promise<unknown>,
+  meanwhile: () => void,
+  last: (other: pg.Client) => Promise<unknown> = async () => {},
+): Promise<void> {
+  const other = new pg.Client({ connectionString });
+  await other.connect();
+  try {
+    await other.query('BEGIN');
+    await change(other);
+    meanwhile();
+    await vi.waitFor(async () => {
+      const { rows } = await client.query('SELECT 1 FROM pg_locks WHERE NOT granted');
+      expect(rows).not.toEqual([]);
+    });
+    await last(other);
+    await other.query('COMMIT');
+  } finally {
+    await other.end();
+  }
+}
 
 const addByHand = (h: TestHarness, agentId: string, connectorId: string) =>
   h.bus.call('agents:attach-connector', h.ctx({ userId: 'dana' }), {
@@ -462,6 +495,54 @@ describe('a connector only a skill brought', () => {
     expect(await progress()).toBe('done');
   });
 
+  describe("is left out when it came from the owner's own skills and others use the agent by now", () => {
+    const lock = 'SELECT 1 FROM agents_v1_agents WHERE agent_id = $1 FOR UPDATE';
+    const shares: Array<[string, string]> = [
+      ['everyone can use it', `UPDATE agents_v1_agents SET audience = 'everyone' WHERE agent_id = $1`],
+      ['some people can use it', `UPDATE agents_v1_agents SET audience = 'list' WHERE agent_id = $1`],
+      ['it has a second owner', `INSERT INTO agents_v1_owners (agent_id, user_id) VALUES ($1, 'noor')`],
+      ['it has another owner', `UPDATE agents_v1_owners SET user_id = 'noor' WHERE agent_id = $1`],
+    ];
+
+    it.each(shares)('%s', async (_what, share) => {
+      const id = await oldAgent('mail');
+      world.connectors.push({ agentId: id, connectorId: 'crm', onlyForUserId: null });
+      world.onMove = async () => void (await client.query(share, [id]));
+      await reboot();
+      // The company's skills would have brought everyone this one.
+      expect((await lists(id)).attached).toEqual(['crm']);
+      expect(leftOut()).toEqual(['mail: others-use-agent']);
+      expect(logs('done')).toEqual([expect.objectContaining({ connectorsAdded: 1, connectorsLeftOut: 1 })]);
+    });
+
+    it.each(shares)('%s, from the very moment it is added', async (_what, share) => {
+      const id = await oldAgent('mail');
+      const move = gate();
+      world.onMove = () => move.opened;
+      await reboot({ waitMs: 20 });
+      // As the sharing store does it: the agent's row is locked first.
+      await commitOnceWaitedFor(async (other) => {
+        await other.query(lock, [id]);
+        await other.query(share, [id]);
+      }, move.open);
+      await vi.waitFor(async () => expect(await progress()).toBe('done'));
+      expect((await lists(id)).attached).toEqual([]);
+      expect(leftOut()).toEqual(['mail: others-use-agent']);
+    });
+
+    it('also when it was shared before a later start', async () => {
+      const id = await oldAgent('mail');
+      world.lookupThrows = { mail: new Error('Secret connectors down') };
+      await reboot();
+      expect(await progress()).toEqual(['mail']);
+      await client.query(shares[0]![1], [id]);
+      world.lookupThrows = {};
+      await reboot();
+      expect((await lists(id)).attached).toEqual([]);
+      expect(leftOut()).toEqual(['mail: others-use-agent']);
+    });
+  });
+
   it.each(['the agent', 'every agent'])('is left out when %s was deleted a moment before', async (which) => {
     const id = await oldAgent('mail');
     world.onMove = async () => {
@@ -588,6 +669,86 @@ describe('connectors are worked out once, before anything moves', () => {
     expect(leftOut()).toEqual(['mail: agent-corrupt']);
     expect(logs('agent_skipped')).toEqual([expect.objectContaining({ agentId: id })]);
     expect(await progress()).toBe('done');
+  });
+
+  describe('and one deleted since is left out, even when there is a new one with its id', () => {
+    it('after it was deleted while the move was unfinished', async () => {
+      const id = await oldAgent('crm', 'mail');
+      world.lookupThrows = { crm: new Error('Secret connectors down') };
+      const h = await reboot();
+      expect(await progress()).toEqual(['crm']);
+      await deleteConnector(h, 'crm');
+      expect(await progress()).toEqual([]);
+      world.lookupThrows = {};
+      await reboot();
+      expect((await lists(id)).attached).toEqual(['mail']);
+      expect(await progress()).toBe('done');
+    });
+
+    it('after a delete nobody heard of, which the next start finds before it adds anything', async () => {
+      const id = await oldAgent('crm', 'mail');
+      world.onMove = async () => {
+        throw new Error('Secret skills down');
+      };
+      await reboot();
+      expect(await progress()).toEqual(['crm', 'mail']);
+      world.onMove = async () => {};
+      // Gone when the start asks, and there again a moment later.
+      world.dead.add('crm');
+      await reboot();
+      expect(world.lookups.map((l) => l.connectorId)).toEqual(['mail']);
+      expect((await lists(id)).attached).toEqual(['mail']);
+      expect(await progress()).toBe('done');
+    });
+
+    it('from the agents it was added to, and the ones it was still to be added to', async () => {
+      const h0 = await boot({ skills: false });
+      const agents = [await newAgent(h0), await newAgent(h0), await newAgent(h0)];
+      world.connectors = agents.map((agentId) => ({ agentId, connectorId: 'crm' }));
+      const move = gate();
+      world.onMove = () => move.opened;
+      world.onCopy = async () => void (world.copies.length === 2 && (await deleteConnector(h, 'crm')));
+      const h: TestHarness = await reboot({ waitMs: 20 });
+      move.open();
+      await vi.waitFor(async () => expect(await progress()).toBe('done'));
+      for (const id of agents) expect((await lists(id)).attached).toEqual([]);
+      expect(world.lookups).toHaveLength(1);
+      expect(leftOut()).toEqual(['crm: removed', 'crm: removed']);
+    });
+
+    it('from an agent it is being added to at that moment', async () => {
+      const id = await oldAgent('crm');
+      world.lookupThrows = { crm: new Error('Secret connectors down') };
+      const h = await reboot();
+      let deleted: Promise<unknown> | undefined;
+      // As the move does it: the agent's row is locked first, then its list and the pair change.
+      await commitOnceWaitedFor(
+        async (other) => {
+          await other.query('SELECT 1 FROM agents_v1_agents WHERE agent_id = $1 FOR UPDATE', [id]);
+          await other.query(`UPDATE agents_v1_moves SET done_at = now() WHERE agent_id = $1`, [id]);
+          await other.query(`UPDATE agents_v1_agents SET connector_attachments = '["crm"]' WHERE agent_id = $1`, [id]);
+        },
+        () => void (deleted = deleteConnector(h, 'crm')),
+      );
+      await deleted;
+      expect((await lists(id)).attached).toEqual([]);
+    });
+
+    it('without getting in the way of a change to an agent that has it already', async () => {
+      const id = await oldAgent('crm');
+      world.lookupThrows = { crm: new Error('Secret connectors down') };
+      const h = await reboot();
+      await setList(id, 'exclusions', ['crm']);
+      let deleted: Promise<unknown> | undefined;
+      await commitOnceWaitedFor(
+        (other) => other.query('SELECT 1 FROM agents_v1_agents WHERE agent_id = $1 FOR UPDATE', [id]),
+        () => void (deleted = deleteConnector(h, 'crm')),
+        // Two that each wait for the other: Postgres would stop one of them.
+        (other) => other.query(`UPDATE agents_v1_moves SET done_at = now() WHERE agent_id = $1`, [id]),
+      );
+      await deleted;
+      expect(await lists(id)).toEqual({ attached: [], excluded: [] });
+    });
   });
 
   it("and a deleted agent's go with it", async () => {

@@ -760,6 +760,12 @@ export interface SkillsMoveToSharedOutput {
     connectorId: string;
     /** No person or admin wrote a skill that names it, only an agent. */
     onlyFromDraft: boolean;
+    /**
+     * The owner, when only what is theirs brought it: a skill of their own, or
+     * one they attached. The agent may get it only while nobody else uses it.
+     * Null when it came with a company skill, which works for everyone there.
+     */
+    onlyForUserId: string | null;
   }>;
   /**
    * With `planOnly`, the ones a person had there through skills of their own,
@@ -781,7 +787,12 @@ export interface SkillsMoveToSharedOutput {
 
 export const SkillsMoveToSharedOutputSchema = z.object({
   connectors: z.array(
-    z.object({ agentId: z.string(), connectorId: z.string(), onlyFromDraft: z.boolean() }),
+    z.object({
+      agentId: z.string(),
+      connectorId: z.string(),
+      onlyFromDraft: z.boolean(),
+      onlyForUserId: z.string().nullable(),
+    }),
   ),
   leftOut: z.array(
     z.object({
