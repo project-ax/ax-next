@@ -26,7 +26,8 @@ The screens are the approved prototype: Storybook, "Simpler AX / 9 Lifted with o
 - **Use.** Just ask; the agent picks the skill. Or choose **+ › Use a skill**, as many as you like for one
   message: each shows as a tag you can take off again.
 - **See which skills were used.** Open the grey line above a reply ("Ran 3 commands"): each skill has its own row where
-  it was used, "Used Ticket triage, from Noor", and its name opens its page. The closed line never mentions skills or
+  it was used, "Used Ticket triage, from Noor", and its name opens its page. More than three share one row, "Used 5 skills",
+  that opens to the list. The closed line never mentions skills or
   memories. If a reply only used skills, it says "1 step". While the agent works, it says what it's doing, such as
   "Using Friday client update…". A reply that did nothing has no line.
 - **Under a reply.** A quiet row of small icons once it's finished: **Copy**, and a brain when it used memories. The brain

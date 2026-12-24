@@ -263,6 +263,7 @@ Vinay, 2026-12-24: each skill has its own row in the opened steps. The closed li
 - [ ] **Step 1: Failing tests:**
   - closed title: as today for everything else, with no word about skills or memory: `Ran 3 commands`. Only skills: `1 step`, `2 steps`. A hold still adds `, 1 waiting for you`.
   - opened: one row per skill, `Used Ticket triage, from Noor` (no author for your own), in the place it was first used, never folded into a run or into the agent's own summary row. The name links to its page; one the reader can't open, or that was deleted, is plain text. Every other row keeps its order and its folding.
+  - more than three different skills in one line: one closed row, `Used 5 skills`, in the place of the first, opening to their names in the order used. Three stay separate. When skills are the only rows, they are never folded: one click shows the names.
   - live: `Using Friday client update…` and `Searching memory…`; the agent's own words still win when it gives some.
   - a refused, failed or held skill call isn't "used": it keeps its own marked row.
   - finished memory steps (`memory_recall`, `memory_use`) have no row and no count, unless one failed or is held. A reply whose only steps were those has no line. `PLUMBING_TOOL_NAMES` doesn't change (channel-slack has a twin).
