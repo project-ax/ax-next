@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { BundleFile, OfferFile } from '@ax/skills';
-import { Disclosure, Notice, Stack, Text } from '@project-ax/ui';
+import { BulletItem, BulletList, Disclosure, Notice, Stack, Text } from '@project-ax/ui';
 import { HTTP_SESSION_ENDED, logRequestFailure } from '@/lib/http';
 import { readNoticeTone, toReadOutcome, type ReadOutcome } from '@/lib/read-register';
 import { PlainText } from './PlainText';
@@ -41,37 +41,62 @@ export function SkillFiles({ files, read, onGone }: Props) {
     loading.current = false;
   }
 
-  const draw = ({ path, change }: Props['files'][number]) => (
-    <Disclosure
-      key={path}
-      summary={
-        // One run of plain text: the word keeps its place after a name that wraps, and a name with nowhere to break
-        // still wraps. `code` would keep it whole, and wider than a phone.
-        <Text role="meta" inline>
-          <bdi>{path}</bdi>
-          {(change === 'new' || change === 'changed') && ` ${change}`}
-        </Text>
-      }
-    >
-      <FileText path={path} contents={contents} load={load} />
-    </Disclosure>
-  );
+  const draw = (file: Props['files'][number]) => <OneFile key={file.path} file={file} contents={contents} load={load} />;
   const same = files.filter((f) => f.change === 'same');
+  const whatStays = same.length === 1 ? '1 file stays as it is' : `${same.length} files stay as they are`;
   return (
     <Stack gap="xs">
       {files.filter((f) => f.change !== 'same').map(draw)}
       {same.length > 0 && (
-        <Disclosure summary={same.length === 1 ? '1 file stays as it is' : `${same.length} files stay as they are`}>
-          <Stack gap="xs">{same.map(draw)}</Stack>
+        <Disclosure summary={whatStays}>
+          <BulletList label={whatStays}>
+            {same.map((f) => (
+              <BulletItem key={f.path}>{draw(f)}</BulletItem>
+            ))}
+          </BulletList>
         </Disclosure>
       )}
     </Stack>
   );
 }
 
-function FileText({ path, contents, load }: { path: string; contents: Contents | null; load: (again: boolean) => Promise<void> }) {
+interface OneFileProps {
+  file: Props['files'][number];
+  contents: Contents | null;
+  load: (again: boolean) => Promise<void>;
+}
+
+function OneFile({ file: { path, change }, contents, load }: OneFileProps) {
+  const name = useRef<HTMLButtonElement>(null);
+  return (
+    <Disclosure
+      summaryRef={name}
+      summary={
+        // One run of plain text: the word keeps its place after a name that wraps, and a name with nowhere to break
+        // still wraps. `code` would keep it whole, and wider than a phone.
+        <Text role="meta" inline>
+          <bdi>{path}</bdi>
+          {(change === 'new' || change === 'changed') && ` · ${change}`}
+        </Text>
+      }
+    >
+      <FileText
+        path={path}
+        contents={contents}
+        load={() => load(false)}
+        // The button that asks for it goes while it is read. The name stays, and what comes is next after it.
+        loadAgain={() => {
+          name.current?.focus();
+          void load(true);
+        }}
+      />
+    </Disclosure>
+  );
+}
+
+function FileText({ path, contents, load, loadAgain }: { path: string; contents: Contents | null; load: () => Promise<void>; loadAgain: () => void }) {
   const start = useRef(load);
-  useEffect(() => void start.current(false), []);
+  useEffect(() => void start.current(), []);
   if (contents === null || contents.kind === 'loading') return <Text role="meta">Opening it…</Text>;
   const text = contents.kind === 'ready' ? contents.byPath.get(path) : undefined;
   if (text === undefined) {
@@ -79,7 +104,7 @@ function FileText({ path, contents, load }: { path: string; contents: Contents |
     return (
       <Notice
         tone={readNoticeTone(how)}
-        {...(how === 'failed' ? { action: { label: 'Try again', onClick: () => void load(true) } } : {})}
+        {...(how === 'failed' ? { action: { label: 'Try again', onClick: loadAgain } } : {})}
       >
         {how === 'expired' ? HTTP_SESSION_ENDED : 'We couldn’t open this just now.'}
       </Notice>

@@ -18,15 +18,17 @@ import { focusAfterRemoval } from '@/lib/focus-after-removal';
 import { HttpError, HTTP_SESSION_ENDED, isSessionEnded, logRequestFailure } from '@/lib/http';
 import { leaveThen } from '@/lib/leave-guard';
 import { linkOf, routeLinkProps } from '@/lib/route-link';
-import { holdSkillOffer, letGoOfSkillOffer, settleSkillOffer } from '@/lib/skill-offers';
+import { holdSkillOffer, letGoOfSkillOffer, refreshSkillOffers, settleSkillOffer } from '@/lib/skill-offers';
 import { declineOffer, readOfferFiles, saveOffer, SkillRefused } from '@/lib/skills-api';
 import { workspaceRoutePath, type WorkspaceRoute } from '@/lib/workspace-route';
 import { PlainText } from './PlainText';
 import { COPY_IT, SkillEditDialog } from './SkillEditDialog';
 import { SkillFiles } from './SkillFiles';
 
+const SAVED = 'Saved. All your agents know it.';
 const ELSEWHERE = 'This was answered somewhere else.';
 const DELETED = 'This skill was deleted after your agent wrote this.';
+const CHANGED = 'This skill changed after your agent wrote this. Ask it to try again.';
 const CANT_ADD = 'You can’t add skills here any more.';
 
 interface Props {
@@ -37,8 +39,8 @@ interface Props {
   line?: string | undefined;
 }
 
-/** How it ended, for as long as the card is on screen. */
-type Outcome = { kind: 'saved'; skillId: string } | { kind: 'elsewhere' };
+/** How it ended, for as long as the card is on screen. A person can save it under another name than it was offered with. */
+type Outcome = { kind: 'saved'; skillId: string; title: string } | { kind: 'elsewhere' };
 
 /** An answer that didn't work, with the question still open. */
 interface Trouble {
@@ -46,7 +48,8 @@ interface Trouble {
   tone?: 'info';
 }
 
-function questionOf({ kind, title, replaces, replacesTitle }: Offer): string {
+/** What the card asks. In it are names, and never the steps. */
+export function questionOf({ kind, title, replaces, replacesTitle }: Offer): string {
   if (replaces !== null) return `Change “${replacesTitle ?? title}”?`;
   return kind === 'asked' ? `Save “${title}” as a skill?` : 'Do it this way every time?';
 }
@@ -56,14 +59,14 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
   const [doing, setDoing] = useState<'save' | 'no' | null>(null);
   const [editing, setEditing] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  /** The server's word that the skill it would change isn't the one the agent read any more. */
-  const [changed, setChanged] = useState<string | null>(null);
+  /** The skill it would change isn't the one the agent read any more. */
+  const [changed, setChanged] = useState(false);
   const [trouble, setTrouble] = useState<Trouble | null>(null);
   /** The server has no such offer any more. */
   const gone = useRef(false);
   const deleted = replaces !== null && replacesTitle === null;
   /** Why a yes can't work any more. */
-  const stale = deleted ? DELETED : changed;
+  const stale = deleted ? DELETED : changed ? CHANGED : null;
   const row = useRef<HTMLElement | null>(null);
   const landing = useRef<HTMLElement | null>(null);
   const { answerRef, armForResolution } = useResolutionFocus(outcome?.kind ?? stale ?? trouble?.message ?? null);
@@ -100,7 +103,7 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
   /** What a refusal says about the offer itself, whichever way it was answered. True when that is all there is to say. */
   function learnFrom(e: unknown): boolean {
     if (e instanceof SkillRefused && e.code === 'already-answered') end({ kind: 'elsewhere' });
-    else if (e instanceof SkillRefused && e.code === 'changed') setChanged(e.message);
+    else if (e instanceof SkillRefused && e.code === 'changed') setChanged(true);
     else if (e instanceof HttpError && e.status === 404) gone.current = true;
     else return false;
     return true;
@@ -111,7 +114,7 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
     setDoing(yes ? 'save' : 'no');
     setTrouble(null);
     try {
-      if (yes) end({ kind: 'saved', skillId: await saveOffer(offerId) });
+      if (yes) end({ kind: 'saved', skillId: await saveOffer(offerId), title: offer.title });
       else {
         await declineOffer(offerId);
         gone.current = true;
@@ -132,7 +135,12 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
     focusAfterRemoval(() => landing.current, () => region);
   }
 
-  const open = (route: WorkspaceRoute) => linkOf(routeLinkProps(route, (to) => leaveThen(() => pushPath(workspaceRoutePath(to)))));
+  const go = (to: WorkspaceRoute) => leaveThen(() => pushPath(workspaceRoutePath(to)));
+  const openIt = (id: string, intent: 'secondary' | 'quiet') => (
+    <Button intent={intent} size="sm" {...linkOf(routeLinkProps({ kind: 'skill', id }, go))}>
+      Open the skill
+    </Button>
+  );
   const yesLabel = replaces === null ? 'Save as a skill' : 'Save the change';
   // The question names it, unless it is about something else: a line that may be cut short, or an idea without a name.
   const named = line === undefined && (replaces !== null || offer.kind === 'asked');
@@ -148,12 +156,10 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
         )}
         {replacesTitle !== null && replacesTitle !== offer.title && (
           <Text role="meta" wrap="words">
-            {`It will be called “${offer.title}”.`}
+            It will be called “<bdi>{offer.title}</bdi>”.
           </Text>
         )}
-        <Text role="meta" wrap="words">
-          <bdi>{offer.description}</bdi>
-        </Text>
+        <PlainText role="meta" text={offer.description} />
       </Stack>
       <CustomSection reason="No package part holds text to read in a box that scrolls, that the keyboard can scroll, and that says when there is more.">
         <ReadingBox
@@ -163,11 +169,8 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
           <Stack gap="md">
             <PlainText text={offer.steps} />
             {files > 0 && (
-              <SkillFiles
-                files={offer.files}
-                read={() => readOfferFiles(offerId)}
-                onGone={leave}
-              />
+              // The list says whether the offer is gone. The card may be saying that it was saved, or be open in Edit.
+              <SkillFiles files={offer.files} read={() => readOfferFiles(offerId)} onGone={() => void refreshSkillOffers()} />
             )}
           </Stack>
         </ReadingBox>
@@ -193,14 +196,10 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
             </Button>
           </>
         )}
+        {changed && !deleted && replaces !== null && openIt(replaces, 'secondary')}
         <Button intent="quiet" size="sm" busy={doing === 'no'} disabled={doing === 'save'} onClick={() => void answer(false)}>
           No
         </Button>
-        {changed !== null && replaces !== null && !deleted && (
-          <Button intent="quiet" size="sm" {...open({ kind: 'skill', id: replaces })}>
-            Open the skill
-          </Button>
-        )}
       </Inline>
     </Stack>
   );
@@ -210,19 +209,16 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
   if (outcome !== null) {
     card = (
       <ListRow
-        title={offer.title}
+        title={outcome.kind === 'saved' ? outcome.title : offer.title}
         titleRef={row}
         meta={meta}
         below={
-          <Text role="meta" landing ref={land}>
-            {outcome.kind === 'elsewhere' ? (
-              ELSEWHERE
-            ) : (
-              <Button intent="quiet" size="sm" {...open({ kind: 'skill', id: outcome.skillId })}>
-                Saved. All your agents know it.
-              </Button>
-            )}
-          </Text>
+          <Inline gap="sm" wrap>
+            <Text role="meta" landing ref={land}>
+              {outcome.kind === 'saved' ? SAVED : ELSEWHERE}
+            </Text>
+            {outcome.kind === 'saved' && openIt(outcome.skillId, 'quiet')}
+          </Inline>
         }
       />
     );
@@ -241,7 +237,7 @@ export function SkillOfferCard({ offer, agentName, line }: Props) {
           submitLabel={yesLabel}
           save={async (edit, more) => {
             try {
-              end({ kind: 'saved', skillId: await saveOffer(offerId, { edit, ...more }) });
+              end({ kind: 'saved', skillId: await saveOffer(offerId, { edit, ...more }), title: edit.title.trim() });
             } catch (e) {
               learnFrom(e);
               throw e;

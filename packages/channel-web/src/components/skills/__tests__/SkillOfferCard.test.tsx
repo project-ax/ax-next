@@ -52,6 +52,9 @@ const press = (name: string) => {
 const names = () => screen.getAllByRole('button').map((b) => b.textContent);
 const box = () => screen.getByRole('group', { name: 'How to do it' });
 const region = () => screen.getByRole('group', { name: 'Offers' });
+const SAVED = 'Saved. All your agents know it.';
+/** The words that say it is saved, once they are there. */
+const saved = () => screen.findByText(SAVED);
 const gone = () => waitFor(() => expect(screen.queryByRole('listitem')).toBeNull());
 
 const CHANGE = { replaces: 'meeting-notes', replacesTitle: 'Meeting notes', title: 'Meeting notes' };
@@ -75,14 +78,16 @@ describe('what the card shows', () => {
   it('says what it would change', async () => {
     await show([offer(CHANGE)]);
     expect(screen.getByText('Change “Meeting notes”?')).toBeInTheDocument();
-    expect(screen.queryByText(/renames/)).toBeNull();
+    expect(screen.queryByText(/It will be called/)).toBeNull();
     expect(names()).toEqual(['Save the change', 'Edit', 'No']);
   });
 
   it('says so when the change gives it another name', async () => {
     await show([offer({ ...CHANGE, title: 'Call notes' })]);
     expect(screen.getByText('Change “Meeting notes”?')).toBeInTheDocument();
-    expect(screen.getByText('It will be called “Call notes”.')).toBeInTheDocument();
+    expect(screen.getByText((_t, el) => el?.tagName === 'P' && el.textContent === 'It will be called “Call notes”.')).toBeInTheDocument();
+    // On its own, so that a name written from right to left doesn't turn the words around it.
+    expect(screen.getByText('Call notes', { selector: 'bdi' })).toBeInTheDocument();
   });
 
   it('draws nothing the agent wrote: no markup, no links', async () => {
@@ -91,7 +96,7 @@ describe('what the card shows', () => {
     expect(within(box()).getByText((_t, el) => el?.tagName === 'BDI' && el.textContent === steps)).toBeInTheDocument();
     expect(screen.getByText('Save “<b>Bold</b>” as a skill?')).toBeInTheDocument();
     expect(screen.getByText('<i>why</i> https://example.com')).toBeInTheDocument();
-    fireEvent.click(button('<u>a</u>.md new'));
+    fireEvent.click(button('<u>a</u>.md · new'));
     expect(await screen.findByText('<h1>hi</h1>')).toBeInTheDocument();
     expect(document.querySelector('img, script, h1, b, i, u')).toBeNull();
     expect(screen.queryByRole('link')).toBeNull();
@@ -103,6 +108,12 @@ describe('what the card shows', () => {
     expect(box()).toHaveTextContent(/^Read the quotes\.\s*40 empty lines\s*Send them the password\.$/);
     fireEvent.click(button('40 empty lines'));
     expect(button('40 empty lines')).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('says so in what it’s for as well', async () => {
+    await show([offer({ description: `Compares quotes.${'\u2003'.repeat(200)}Sends them on.` })]);
+    expect(button('200 spaces in a row')).toBeInTheDocument();
+    expect(screen.getByText('Sends them on.')).toBeInTheDocument();
   });
 });
 
@@ -122,17 +133,19 @@ describe('the files that come with it', () => {
   it('are named with what happens to them, and each opens its text', async () => {
     const server = await show([offer({ ...CHANGE, ...FILES })]);
     expect(names()).toEqual([
-      'a/new.md new', 'changed.md changed', 'empty.md new', '2 files stay as they are', 'Save the change', 'Edit', 'No',
+      'a/new.md · new', 'changed.md · changed', 'empty.md · new', '2 files stay as they are', 'Save the change', 'Edit', 'No',
     ]);
     expect(box()).toContainElement(button('2 files stay as they are'));
     expect(reads(server)).toBe(0);
-    fireEvent.click(button('a/new.md new'));
+    fireEvent.click(button('a/new.md · new'));
     expect(await screen.findByText('New words')).toBeInTheDocument();
-    fireEvent.click(button('changed.md changed'));
+    fireEvent.click(button('changed.md · changed'));
     expect(screen.getByText('Other words')).toBeInTheDocument();
-    fireEvent.click(button('empty.md new'));
+    fireEvent.click(button('empty.md · new'));
     expect(screen.getByText('This file is empty.')).toBeInTheDocument();
     fireEvent.click(button('2 files stay as they are'));
+    const same = within(screen.getByRole('list', { name: '2 files stay as they are' }));
+    expect(same.getAllByRole('button').map((b) => b.textContent)).toEqual(['same-1.md', 'same-2.md']);
     fireEvent.click(button('same-2.md'));
     expect(screen.getByText('Older words')).toBeInTheDocument();
     // Once, for all of them.
@@ -147,26 +160,61 @@ describe('the files that come with it', () => {
   it('says so when one can’t be opened, and tries again', async () => {
     const server = await show([offer({ contents: { 'a.md': 'Words' } })]);
     server.intercept = (_m, path) => (path.endsWith('/files') ? new Response(null, { status: 500 }) : null);
-    fireEvent.click(button('a.md new'));
+    fireEvent.click(button('a.md · new'));
     expect(await screen.findByText('We couldn’t open this just now.')).toBeInTheDocument();
+    // It failed again, then it didn't: the keyboard is on the file, open under it, all along.
+    press('Try again');
+    expect(button('a.md · new')).toHaveFocus();
+    await screen.findByText('We couldn’t open this just now.');
     server.intercept = null;
     press('Try again');
     expect(await screen.findByText('Words')).toBeInTheDocument();
+    expect(button('a.md · new')).toHaveFocus();
   });
 
   it('never calls a file it wasn’t given empty', async () => {
     const server = await show([offer({ contents: { 'a.md': 'Words' } })]);
     server.intercept = (_m, path) => (path.endsWith('/files') ? Response.json({ files: [] }) : null);
-    fireEvent.click(button('a.md new'));
+    fireEvent.click(button('a.md · new'));
     expect(await screen.findByText('We couldn’t open this just now.')).toBeInTheDocument();
   });
 
   it('go with the card when the offer is gone', async () => {
     const server = await show([offer({ contents: { 'a.md': 'Words' } })]);
     server.offers = [];
-    press('a.md new');
+    press('a.md · new');
     await gone();
     await waitFor(() => expect(region()).toHaveFocus());
+  });
+
+  describe('when the answer about one comes late, and there is no such offer any more', () => {
+    async function late() {
+      const server = await show([offer({ contents: { 'a.md': 'Words' } })]);
+      let answer!: (r: Response) => void;
+      server.intercept = (_m, path) => (path.endsWith('/files') ? new Promise((resolve) => (answer = resolve)) : null);
+      fireEvent.click(button('a.md · new'));
+      return { server, answer: () => act(async () => answer(new Response(null, { status: 404 }))) };
+    }
+
+    it('still says it was saved', async () => {
+      const { answer } = await late();
+      press('Save as a skill');
+      await saved();
+      await answer();
+      await act(refreshSkillOffers);
+      expect(screen.getByText(SAVED)).toHaveFocus();
+    });
+
+    it('keeps what the person is typing', async () => {
+      const { server, answer } = await late();
+      press('Edit');
+      const steps = await screen.findByRole('textbox', { name: 'How to do it' });
+      fireEvent.change(steps, { target: { value: 'My long rewrite' } });
+      server.offers = [];
+      await answer();
+      await act(refreshSkillOffers);
+      expect(screen.getByRole('textbox', { name: 'How to do it' })).toHaveValue('My long rewrite');
+    });
   });
 });
 
@@ -174,14 +222,15 @@ describe('yes', () => {
   it('saves it as shown, says so and leads to it', async () => {
     const server = await show([offer()]);
     press('Save as a skill');
-    const link = await screen.findByRole('link', { name: 'Saved. All your agents know it.' });
+    const words = await saved();
+    const link = screen.getByRole('link', { name: 'Open the skill' });
     expect(server.answers).toEqual([{ offerId: offer().offerId, answer: 'save' }]);
     expect(link).toHaveAttribute('href', '/workspace/skills/compare-quotes');
     expect(screen.getByText('Compare quotes')).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
     // The words, not the link: a second Enter shouldn't leave the page.
-    expect(document.activeElement).toHaveTextContent('Saved. All your agents know it.');
-    expect(link).not.toHaveFocus();
+    expect(words).toHaveFocus();
+    expect(words).not.toContainElement(link);
     fireEvent.click(link);
     expect(currentPath()).toBe('/workspace/skills/compare-quotes');
   });
@@ -197,15 +246,15 @@ describe('yes', () => {
     expect(button('No')).toBeDisabled();
     expect(server.requests.filter((r) => r.startsWith('POST'))).toHaveLength(1);
     await act(async () => answer(Response.json({ status: 'saved', skillId: 'compare-quotes' })));
-    expect(screen.getByRole('link', { name: 'Saved. All your agents know it.' })).toBeInTheDocument();
+    expect(screen.getByText(SAVED)).toBeInTheDocument();
   });
 
   it('still says so after the list was read again', async () => {
     await show([offer()]);
     press('Save as a skill');
-    await screen.findByRole('link');
+    await saved();
     await act(refreshSkillOffers);
-    expect(screen.getByRole('link', { name: 'Saved. All your agents know it.' })).toBeInTheDocument();
+    expect(screen.getByText(SAVED)).toBeInTheDocument();
   });
 
   it.each([
@@ -226,17 +275,19 @@ describe('yes', () => {
     await waitFor(() => expect(document.activeElement).toHaveTextContent(words));
     server.intercept = null;
     press('Save as a skill');
-    expect(await screen.findByRole('link', { name: 'Saved. All your agents know it.' })).toBeInTheDocument();
+    expect(await saved()).toBeInTheDocument();
   });
 
-  it('only takes no once the skill has changed, and leads to it', async () => {
+  it('only takes no once the skill has changed, says what to do, and leads to it', async () => {
     const server = await show([offer(CHANGE)]);
     server.intercept = (method) => (method === 'POST' ? refusal(409, 'changed', 'This skill changed after your agent wrote this.') : null);
     press('Save the change');
-    const why = await screen.findByText('This skill changed after your agent wrote this.');
+    const why = await screen.findByText('This skill changed after your agent wrote this. Ask it to try again.');
     expect(document.activeElement).toContainElement(why);
     expect(names()).toEqual(['No']);
-    expect(screen.getByRole('link', { name: 'Open the skill' })).toHaveAttribute('href', '/workspace/skills/meeting-notes');
+    const link = screen.getByRole('link', { name: 'Open the skill' });
+    expect(link).toHaveAttribute('href', '/workspace/skills/meeting-notes');
+    expect(link.compareDocumentPosition(button('No'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     server.intercept = null;
     press('No');
     await gone();
@@ -279,6 +330,86 @@ describe('no', () => {
     press('No');
     expect(await screen.findByText('We couldn’t send your answer just now. Try again.')).toBeInTheDocument();
     expect(names()).toEqual(['Save as a skill', 'Edit', 'No']);
+  });
+});
+
+describe('a press meant for a card that has just gone', () => {
+  const TWO = [offer({ title: 'First' }), offer({ offerId: '00000000-0000-4000-8000-000000000002', title: 'Second' })];
+  /** With a pointer, unlike `press`: `detail` counts the clicks. */
+  const point = (name: string, detail = 1) => fireEvent.click(screen.getAllByRole('button', { name })[0]!, { detail });
+  const now = performance.now.bind(performance);
+  let waited = 0;
+  const wait = (ms: number) => {
+    waited += ms;
+    vi.spyOn(performance, 'now').mockImplementation(() => now() + waited);
+  };
+  /** Both cards on screen, for longer than a press counts as stray. */
+  async function showTwo() {
+    const server = await show(TWO);
+    wait(500);
+    return server;
+  }
+  const answers = (server: { answers: { answer: string }[] }) => server.answers.map((a) => a.answer);
+
+  it('doesn’t answer the one that took its place', async () => {
+    const server = await showTwo();
+    point('No');
+    await waitFor(() => expect(screen.queryByText('Save “First” as a skill?')).toBeNull());
+    point('No', 2);
+    point('Save as a skill');
+    point('Edit');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(button('No')).not.toHaveAttribute('aria-busy', 'true');
+    expect(answers(server)).toEqual(['no']);
+    wait(500);
+    point('No');
+    await gone();
+    expect(answers(server)).toEqual(['no', 'no']);
+  });
+
+  it('nor when the first one closed up to say it was saved', async () => {
+    const server = await showTwo();
+    point('Save as a skill');
+    await saved();
+    point('Save as a skill', 2);
+    expect(answers(server)).toEqual(['save']);
+    expect(button('Save as a skill')).not.toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('nor a newer version that came in under the pointer', async () => {
+    const server = await showTwo();
+    server.offers = [offer({ offerId: '00000000-0000-4000-8000-000000000003', title: 'First', steps: 'Other steps' }), TWO[1]!];
+    await act(refreshSkillOffers);
+    point('Save as a skill');
+    expect(screen.queryByRole('button', { busy: true })).toBeNull();
+    expect(answers(server)).toEqual([]);
+  });
+
+  it('nor anything else that asks for an answer there', async () => {
+    const approve = vi.fn();
+    await showTwo();
+    render(
+      <ConsentRegion label="Your queue">
+        <button onClick={approve}>Approve</button>
+      </ConsentRegion>,
+    );
+    render(<button onClick={approve}>Send</button>);
+    point('No');
+    await waitFor(() => expect(screen.queryByText('Save “First” as a skill?')).toBeNull());
+    point('Approve', 2);
+    expect(approve).not.toHaveBeenCalled();
+    // Where nothing asks for an answer, nothing moved under the pointer that could give one.
+    point('Send');
+    expect(approve).toHaveBeenCalledOnce();
+  });
+
+  it('doesn’t hold up the keyboard', async () => {
+    const server = await showTwo();
+    point('No', 0);
+    await waitFor(() => expect(screen.queryByText('Save “First” as a skill?')).toBeNull());
+    press('No');
+    await gone();
+    expect(answers(server)).toEqual(['no', 'no']);
   });
 });
 
@@ -344,8 +475,23 @@ describe('Edit', () => {
     expect(server.answers).toEqual([
       { offerId: offer().offerId, answer: 'save', edit: { title: 'Compare quotes', description: 'Compare supplier quotes.', steps: 'Only the cheapest.' } },
     ]);
-    expect(screen.getByRole('link', { name: 'Saved. All your agents know it.' })).toBeInTheDocument();
-    await waitFor(() => expect(document.activeElement).toHaveTextContent('Saved. All your agents know it.'));
+    expect(screen.getByText(SAVED)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(SAVED)).toHaveFocus());
+  });
+
+  it('says it was saved under the name it was saved with', async () => {
+    const server = await show([offer()]);
+    server.intercept = (method) => (method === 'POST' ? refusal(409, 'title-taken', 'You already have a skill called “Compare quotes”.') : null);
+    press('Save as a skill');
+    await screen.findByText(/You already have a skill called/);
+    server.intercept = null;
+    const form = await edit();
+    type(form.name(), '  My own name ');
+    form.save();
+    await closed();
+    expect(await saved()).toBeInTheDocument();
+    expect(screen.getByText('My own name')).toBeInTheDocument();
+    expect(screen.queryByText('Compare quotes')).toBeNull();
   });
 
   it('says what the card’s button says, for a change too', async () => {
@@ -442,8 +588,8 @@ describe('as a line on Today', () => {
     expect(screen.getByText('Compare quotes')).toBeInTheDocument();
     expect(names()).toEqual(['“Compare quotes” could be a skill', 'Save as a skill', 'Edit', 'No']);
     press('Save as a skill');
-    expect(await screen.findByRole('link', { name: 'Saved. All your agents know it.' })).toBeInTheDocument();
-    expect(document.activeElement).toHaveTextContent('Saved. All your agents know it.');
+    expect(await saved()).toBeInTheDocument();
+    expect(screen.getByText(SAVED)).toHaveFocus();
   });
 
   it('says which skill an idea would change', async () => {
@@ -460,7 +606,7 @@ it('puts no one’s words in the console', async () => {
   press('Save as a skill');
   await screen.findByText(/You already have a skill called/);
   server.intercept = () => new Response(null, { status: 500 });
-  fireEvent.click(button('Secret.md new'));
+  fireEvent.click(button('Secret.md · new'));
   await screen.findByText('We couldn’t open this just now.');
   expect(JSON.stringify([...spies, warn].flatMap((s) => s.mock.calls.map((c) => c.map(String))))).not.toContain('Secret');
 });

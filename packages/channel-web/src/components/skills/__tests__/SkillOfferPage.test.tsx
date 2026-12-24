@@ -76,9 +76,9 @@ describe('an offer’s page', () => {
     const { onNavigate } = open([offer()]);
     await act(refreshSkillOffers);
     fireEvent.click(screen.getByRole('button', { name: 'Save as a skill' }));
-    await screen.findByRole('link', { name: 'Saved. All your agents know it.' });
+    await screen.findByText('Saved. All your agents know it.');
     await act(refreshSkillOffers);
-    expect(screen.getByRole('link', { name: 'Saved. All your agents know it.' })).toBeInTheDocument();
+    expect(screen.getByText('Saved. All your agents know it.')).toBeInTheDocument();
     expect(onNavigate).not.toHaveBeenCalled();
   });
 });

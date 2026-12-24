@@ -5,7 +5,7 @@
 import { Disclosure, Stack, Text } from '@project-ax/ui';
 import { foldText } from '@/lib/fold-text';
 
-export function PlainText({ text, role = 'body' }: { text: string; role?: 'body' | 'code' }) {
+export function PlainText({ text, role = 'body' }: { text: string; role?: 'body' | 'meta' | 'code' }) {
   return (
     <Stack gap="xs">
       {foldText(text).map((part, i) => {
