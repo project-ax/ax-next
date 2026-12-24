@@ -42,9 +42,10 @@ export const SKILL_PROPOSE_DESCRIPTOR: ToolDescriptor = {
     '',
     'You get back:',
     '- offered: the card is there. Say so in one sentence and carry on. Never say that the skill is saved. If they say yes, it works from their next message.',
-    '- refused: nothing was offered. `reason` says what to change. Fix the draft, which is still there, and call again.',
+    '- refused: nothing was offered. `reason` says what to change, or to leave it. To offer it again, fix the draft, which is still there, and call again.',
   ].join('\n'),
-  activityPhrase: 'Offering a skill',
+  // Everyone who can use the agent sees this line, and the offer is for one person.
+  activityPhrase: 'Working',
   inputSchema: {
     type: 'object',
     properties: {

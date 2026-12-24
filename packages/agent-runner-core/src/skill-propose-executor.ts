@@ -4,7 +4,8 @@
 // draft and send it to the host, which checks it, scans it, and shows it to the
 // person on a card. Nothing is saved until they say yes there.
 //
-// The host decides everything. What this file has to get right is what it READS:
+// The host decides everything, and says what the agent should do next: it knows
+// who reads the chat, and a runner doesn't. What this file has to get right is what it READS:
 // the agent's own commands can put anything under its home, so a link is never
 // followed, only plain text files are sent, and sizes are checked before a file
 // is read. The limits are the host's (`skill.propose` in @ax/ipc-protocol,
@@ -34,25 +35,16 @@ const MAX_SKILL_MD_BYTES = 3 * (MAX_FRONTMATTER + MAX_STEPS);
 const PATH_RE = /^[a-z0-9._-]+(\/[a-z0-9._-]+)*$/;
 const RESERVED = ['.mcp.json', '.claude', '.git'];
 
-/** What the agent reads after an offer. It must not say, or think, that the skill is saved. */
-const OFFERED_NEXT =
-  'The person has a card with the skill in full. Nothing is saved unless they say yes there. Say in one sentence that the card is there, then carry on. Don’t wait for the answer, don’t offer it again unless they want it different, and don’t say the skill is saved.';
-
 export interface CreateSkillProposeExecutorOptions {
   /** The agent's home (`AX_USERFILES_ROOT`). Drafts are read from `.skill-draft/` in it, and from nowhere else. */
   userFilesRoot: string;
   client: Pick<IpcClient, 'call'>;
 }
 
-export type SkillProposeOutput = SkillProposeResponse & {
-  /** With `offered`: what to do now. */
-  next?: string;
-};
-
 const wrong = (what: string): Error => new Error(`skill_propose: ${what}`);
 
 export function createSkillProposeExecutor({ userFilesRoot, client }: CreateSkillProposeExecutorOptions) {
-  return async function execute(call: ToolCall): Promise<SkillProposeOutput> {
+  return async function execute(call: ToolCall): Promise<SkillProposeResponse> {
     const input = (call.input ?? {}) as Record<string, unknown>;
     // A call that was held for a yes before this release has no `asked`.
     const { path: draft, asked: said = false, replaces } = input;
@@ -87,11 +79,11 @@ export function createSkillProposeExecutor({ userFilesRoot, client }: CreateSkil
       ...(replaces === undefined ? {} : { replaces }),
     };
     const answer = (await client.call('skill.propose', request)) as SkillProposeResponse;
-    if (answer.status !== 'offered') return answer;
-
-    // Best effort: the offer is made, whatever happens to the draft.
-    await fs.rm(draftDir, { recursive: true, force: true }).catch(() => undefined);
-    return { ...answer, next: OFFERED_NEXT };
+    if (answer.status === 'offered') {
+      // Best effort: the offer is made, whatever happens to the draft.
+      await fs.rm(draftDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+    return answer;
   };
 }
 

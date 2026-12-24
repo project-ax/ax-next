@@ -104,13 +104,16 @@ async function boot(): Promise<HookBus> {
 const TOLD = 'Writes up the weekly call.';
 const STEPS = '1. Open with what the harbour crew agreed.';
 
-it.for([
+const RUNNERS = [
   { runner: 'claude-sdk', propose: 'mcp__ax-sandbox-tools__skill_propose', input: { skill: 'weekly-call' } },
   { runner: 'aisdk', propose: 'skill_propose', input: { name: 'weekly-call' } },
-])('a skill offered in a chat works in its next message, on $runner', { timeout: 120_000 }, async ({ runner, propose, input }, { skip }) => {
-  if (runner === 'claude-sdk' && !HAVE_BINARY) skip('the claude binary is not installed');
+];
+
+let danas = 0;
+/** Dana's agent on one of the runners, with a draft of a skill in its home. The tests share a database, so each has a Dana of its own. */
+async function danaOn(runner: string) {
   const bus = await boot();
-  const ownerUserId = `dana-${runner}`;
+  const ownerUserId = `dana-${(danas += 1)}`;
   const setup = makeAgentContext({ sessionId: 'setup', agentId: 'setup', userId: ownerUserId });
   const { agent } = await bus.call<unknown, { agent: { id: string } }>('agents:create', setup, {
     actor: { userId: ownerUserId, isAdmin: false },
@@ -120,23 +123,36 @@ it.for([
     (await bus.call<unknown, { conversationId: string }>('conversations:create', setup, { userId: ownerUserId, agentId: agent.id, origin: 'web' })).conversationId;
   let messages = 0;
   /** One message of Dana's. Gives back every request the agent then made of the model. */
-  const say = async (conversationId: string, content: string, script: Parameters<ScriptedServer['setScript']>[0]): Promise<string[]> => {
+  const say = async (
+    conversationId: string,
+    content: string,
+    script: Parameters<ScriptedServer['setScript']>[0],
+    audience: 'private' | 'shared' = 'private',
+  ): Promise<string[]> => {
     const before = model.agentCalls().length;
     model.setScript(script);
-    const ctx = makeAgentContext({ sessionId: `${runner}-${(messages += 1)}`, agentId: agent.id, userId: ownerUserId, conversationId, source: 'user' });
+    const ctx = makeAgentContext({ sessionId: `${ownerUserId}-${(messages += 1)}`, agentId: agent.id, userId: ownerUserId, conversationId, source: 'user', audience });
     const outcome = await bus.call<unknown, AgentOutcome>('agent:invoke', ctx, { message: { role: 'user', content } });
     expect(outcome).toMatchObject({ kind: 'complete' });
     return model.agentCalls().slice(before).map((call) => call.body);
   };
-  const useIt = [{ tool: 'Skill', input }, { text: 'Done.' }];
-
   const draft = path.join(tmp, 'homes', agent.id, '.skill-draft', 'weekly-call');
   await fs.mkdir(draft, { recursive: true });
   await fs.writeFile(path.join(draft, 'SKILL.md'), `---\ntitle: Weekly call\ndescription: ${TOLD}\n---\n${STEPS}\n`);
+  const offers = async () => (await bus.call<unknown, { offers: Offer[] }>('skills:offers', setup, { ownerUserId })).offers;
+  const save = ({ offerId }: Offer) =>
+    bus.call<unknown, SkillsAnswerOfferOutput>('skills:answer-offer', setup, { ownerUserId, offerId, answer: 'save' });
+  return { chat, say, draft, offers, save };
+}
+
+it.for(RUNNERS)('a skill offered in a chat works in its next message, on $runner', { timeout: 120_000 }, async ({ runner, propose, input }, { skip }) => {
+  if (runner === 'claude-sdk' && !HAVE_BINARY) skip('the claude binary is not installed');
+  const { chat, say, draft, offers, save } = await danaOn(runner);
+  const useIt = [{ tool: 'Skill', input }, { text: 'Done.' }];
   const open = await chat();
   await say(open, 'make that a skill', [{ tool: propose, input: { path: draft, asked: true } }, { text: 'The card is there.' }]);
-  const { offers } = await bus.call<unknown, { offers: Offer[] }>('skills:offers', setup, { ownerUserId });
-  expect(offers).toMatchObject([{ title: 'Weekly call', steps: `${STEPS}\n` }]);
+  const [offer] = await offers();
+  expect(offer).toMatchObject({ title: 'Weekly call', steps: `${STEPS}\n` });
 
   // Before the yes, asking for it by name gets the agent nothing.
   const early = await say(open, 'write up the call', useIt);
@@ -144,9 +160,7 @@ it.for([
   expect(early.join()).not.toContain(STEPS);
   expect(early.join()).not.toContain(TOLD);
 
-  expect(
-    await bus.call<unknown, SkillsAnswerOfferOutput>('skills:answer-offer', setup, { ownerUserId, offerId: offers[0]!.offerId, answer: 'save' }),
-  ).toEqual({ status: 'saved', skillId: 'weekly-call' });
+  expect(await save(offer!)).toEqual({ status: 'saved', skillId: 'weekly-call' });
 
   const next = await say(open, 'now write it up', useIt);
   expect(next[0]).toContain(TOLD);
@@ -160,4 +174,21 @@ it.for([
   expect(last!.split(TOLD)).toHaveLength(2);
 
   expect((await say(await chat(), 'hello', [{ text: 'Hi.' }]))[0]).toContain(TOLD);
+});
+
+// Who reads the chat is the host's to know, so a runner only passes on what it says.
+it.for(RUNNERS)('where other people read the chat, the agent offers only what was asked for, and is told to keep it to itself, on $runner', { timeout: 120_000 }, async ({ runner, propose }, { skip }) => {
+  if (runner === 'claude-sdk' && !HAVE_BINARY) skip('the claude binary is not installed');
+  const { chat, say, draft, offers } = await danaOn(runner);
+  const channel = await chat();
+  const offerIt = async (asked: boolean): Promise<string> =>
+    (await say(channel, asked ? 'make that a skill' : 'write up the call', [{ tool: propose, input: { path: draft, asked } }, { text: 'Done.' }], 'shared')).at(-1)!;
+
+  expect(await offerIt(false)).toContain('Offer a skill here only when the person asks for one.');
+  expect(await offers()).toEqual([]);
+  // The draft is still there, for when they do ask.
+  const told = await offerIt(true);
+  expect(told).toContain('Don’t name the skill here or say what its steps are');
+  expect(told).not.toContain('Say in one sentence that the card is there, then carry on.');
+  expect(await offers()).toMatchObject([{ title: 'Weekly call', kind: 'asked' }]);
 });

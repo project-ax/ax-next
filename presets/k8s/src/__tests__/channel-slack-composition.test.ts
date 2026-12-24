@@ -1624,17 +1624,18 @@ describe('@ax/preset-k8s channel-slack composition (TASK-1093)', () => {
     }
   });
 
-  it("a skill offered in a channel: the person who asked gets a link only they see, to an offer that is theirs; an outsider's turn can't offer one", async () => {
+  it("a skill offered in a channel: the person who asked gets a link only they see, to an offer that is theirs; the agent's own idea and an outsider's turn get none", async () => {
     const { botId, agentId } = await supportBot();
     invokes.length = 0;
-    const proposed: Array<{ status: string; offerId?: string }> = [];
+    const proposed: Array<{ status: string; offerId?: string; next?: string; reason?: string }> = [];
+    let asked = true;
     invokeScript = async (ctx) => {
       proposed.push(
         await theBus!.call('skills:propose', ctx, {
           manifestYaml: 'title: Compare quotes\ndescription: Puts supplier quotes side by side.',
           bodyMd: '1. Read each quote.\n2. Put the prices in one table.',
           files: [],
-          asked: true,
+          asked,
         }),
       );
       await turnFiring(() => [])(ctx);
@@ -1654,7 +1655,7 @@ describe('@ax/preset-k8s channel-slack composition (TASK-1093)', () => {
       await invokedTurn(1);
       const calls = await slackCallsUntil(mark, 'chat.stopStream', 'chat.postEphemeral', 'reactions.remove');
       const { offerId } = proposed[0]!;
-      expect(proposed[0]).toMatchObject({ status: 'offered' });
+      expect(proposed[0]).toMatchObject({ status: 'offered', next: expect.stringMatching(/other people read this chat/i) });
       const link = callOf(calls, 'chat.postEphemeral').body;
       expect(link).toMatchObject({ channel: SUPPORT_CHANNEL, thread_ts: melTs, user: MEL.slackId });
       expect(String(link['text'])).toContain(`${PUBLIC_ORIGIN}/workspace/skill-offers/${offerId}`);
@@ -1665,14 +1666,26 @@ describe('@ax/preset-k8s channel-slack composition (TASK-1093)', () => {
       const seen = calls.filter((c) => c.method !== 'chat.postEphemeral').map((c) => JSON.stringify(c.body)).join('');
       expect(seen).not.toMatch(/skill|Compare quotes/i);
 
+      // Nobody asked for this one: Mel gets no offer, no link, and the channel no word of it.
+      asked = false;
+      mark = slackCalls.length;
+      expect((await deliverToOwnBot(botId, botMention(MEL, nextTs(), 'compare these too'))).status).toBe(200);
+      await invokedTurn(2);
+      await channelTurnCalls(mark);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(proposed[1]).toMatchObject({ status: 'refused', reason: expect.stringMatching(/other people read this chat/i) });
+      expect(await offersOf('usr_mel')).toHaveLength(1);
+      expect(JSON.stringify(slackCalls.slice(mark).map((c) => c.body))).not.toMatch(/skill|Compare quotes/i);
+
       // Carol is no member: her turn runs as Ada, who gets no offer out of it, and nobody is told anything.
+      asked = true;
       mark = slackCalls.length;
       expect((await deliverToOwnBot(botId, botMention(CAROL, nextTs(), 'make that a skill'))).status).toBe(200);
-      const external = await invokedTurn(2);
+      const external = await invokedTurn(3);
       expect(external.ctx).toMatchObject({ userId: 'usr_ada', source: 'external' });
       await channelTurnCalls(mark);
       await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(proposed[1]).toMatchObject({ status: 'refused' });
+      expect(proposed[2]).toMatchObject({ status: 'refused' });
       expect(await offersOf('usr_ada')).toEqual([]);
       expect(JSON.stringify(slackCalls.slice(mark).map((c) => c.body))).not.toContain('skill-offers');
     } finally {

@@ -617,6 +617,7 @@ export interface SkillsProposeInput {
   manifestYaml: string;
   bodyMd: string;
   files: BundleFile[];
+  /** Whether the person asked for it, as the agent says. In a chat other people read, one nobody asked for is refused. */
   asked: boolean;
   /** The id, on this turn's own list, of the skill it changes. */
   replaces?: string;
@@ -624,8 +625,10 @@ export interface SkillsProposeInput {
 export interface SkillsProposeOutput {
   status: 'offered' | 'refused';
   offerId?: string;
-  /** For the agent: what to change before it offers this again. */
+  /** For the agent, with `refused`: what to change before it offers this again, or to leave it. */
   reason?: string;
+  /** For the agent, with `offered`: what to do and say now. It depends on who reads the chat. */
+  next?: string;
 }
 
 /** One extra file the skill will have, next to what the skill it changes has now. */
@@ -725,6 +728,7 @@ export const SkillsProposeOutputSchema = z.object({
   status: z.enum(['offered', 'refused']),
   offerId: z.string().optional(),
   reason: z.string().optional(),
+  next: z.string().optional(),
 }) as unknown as ZodType<SkillsProposeOutput>;
 
 export const SkillsOffersOutputSchema = z.object({

@@ -35,7 +35,7 @@ import { personSkills, type PersonSkills } from './_person-skills.js';
 // GET /api/skill-offers) and answers (`skills:answer-offer`, POST /api/skill-offers/:id).
 // This is what the skill-offers*.test.ts files share.
 
-export type Turn = Partial<Pick<AgentContext, 'userId' | 'agentId' | 'source'>> & { conversationId?: string | null };
+export type Turn = Partial<Pick<AgentContext, 'userId' | 'agentId' | 'source' | 'audience'>> & { conversationId?: string | null };
 export type Propose = Partial<SkillsProposeInput> & { title?: string; description?: string; steps?: string };
 
 export interface Fixture {
@@ -130,7 +130,7 @@ export function useOffers(): { boot(options?: BootOptions): Promise<Fixture>; co
       propose,
       offered: async (draft, turn) => {
         const out = await propose(draft, turn);
-        expect(out).toEqual({ status: 'offered', offerId: expect.any(String) });
+        expect(out).toEqual({ status: 'offered', offerId: expect.any(String), next: expect.any(String) });
         return out.offerId!;
       },
       offers: async (who = 'noor') =>

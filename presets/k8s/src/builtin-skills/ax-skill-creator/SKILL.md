@@ -97,8 +97,8 @@ idea.
 - **offered**: the card is there. Say so in one sentence, then carry on with what
   you were doing. Never say that the skill is saved. If they say yes, it works
   from their next message, for all their agents.
-- **refused**: nobody saw a card. `reason` says what to change. Fix the draft,
-  which is still there, and offer it again.
+- **refused**: nobody saw a card. `reason` says what to change, or to leave it. To
+  offer it again, fix the draft, which is still there.
 
 If they say no, or don't answer, leave it.
 

@@ -136,7 +136,8 @@ told to change an existing skill rather than add a near-copy, and it can see all
 colleague's skill; it can offer to save your own version under another name.
 
 **In Slack** the agent says the skill is ready and links to it in AX, because a channel is the wrong place to show a
-private skill's steps.
+private skill's steps. In a chat other people read, an agent offers a skill only when its person asks for one, and
+keeps its name and steps out of the reply.
 
 A turn with an outsider present can't save or offer a skill. That is already refused today and stays that way.
 

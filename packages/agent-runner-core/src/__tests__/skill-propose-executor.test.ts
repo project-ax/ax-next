@@ -41,15 +41,11 @@ function propose(input: Record<string, unknown> = {}, answer: unknown = { status
 const drafts = () => fs.readdir(path.join(home, '.skill-draft'));
 
 describe('skill_propose', () => {
-  it('sends the draft as it was written, and says the card is there but nothing is saved', async () => {
+  it('sends the draft as it was written, and tells the agent what the host says and nothing else', async () => {
     await write({ 'SKILL.md': SKILL_MD, 'scripts/helper.py': 'print("é")\n', 'a.md': '' });
-    const { call, out } = propose({ replaces: 'commit-style' });
-    const said = await out;
-    expect(said.status).toBe('offered');
-    expect(said.next).toMatch(/card/);
-    expect(said.next).toMatch(/[Nn]othing is saved/);
-    // The tool's description says how a card that is waiting is changed. This must not forbid it.
-    expect(said.next).toMatch(/don’t offer it again unless they want it different/i);
+    const answer = { status: 'offered', next: 'Other people read this chat. Don’t name the skill here.' };
+    const { call, out } = propose({ replaces: 'commit-style' }, answer);
+    expect(await out).toEqual(answer);
     expect(call.mock.calls).toEqual([
       [
         'skill.propose',

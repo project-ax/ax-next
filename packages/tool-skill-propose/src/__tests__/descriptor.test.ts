@@ -65,7 +65,8 @@ describe('the skill_propose descriptor', () => {
     expect(everyWord).not.toMatch(/\/(files|ephemeral|tmp)\b/);
   });
 
-  it('has a short line for the chat while it runs', () => {
-    expect(activityPhrase).toBe('Offering a skill');
+  // Everyone who can use the agent sees the line, and the offer is one person's.
+  it('says nothing of a skill while it runs', () => {
+    expect(activityPhrase).toBe('Working');
   });
 });

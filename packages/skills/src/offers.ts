@@ -7,7 +7,7 @@
  * exactly what the card showed.
  */
 import { randomUUID } from 'node:crypto';
-import { isOutsiderTurn, isOwnerlessId, PluginError, type AgentContext, type HookBus } from '@ax/core';
+import { audienceOf, isOutsiderTurn, isOwnerlessId, PluginError, type AgentContext, type HookBus } from '@ax/core';
 import { hiddenCharacters } from '@ax/core/surface-text';
 import {
   buildSkillManifestYaml,
@@ -70,6 +70,15 @@ const refused = (reason: string): SkillsProposeOutput => ({ status: 'refused', r
 
 const NOBODY = 'There is nobody here to offer a skill to. Carry on without it.';
 const CANT_TEACH = 'People can’t add skills here. Carry on without offering one.';
+/** An idea of the agent's own would tell everyone there something about one person. */
+const NOT_ASKED = 'Other people read this chat. Offer a skill here only when the person asks for one. Don’t mention this one, and carry on.';
+/** What the agent is told once the person has the offer. It must not say, or think, that the skill is saved. */
+const MEANWHILE =
+  'Don’t wait for the answer, don’t offer it again unless they want it different, and don’t say the skill is saved.';
+const NEXT = {
+  private: `The person has a card with the skill in full. Nothing is saved unless they say yes there. Say in one sentence that the card is there, then carry on. ${MEANWHILE}`,
+  shared: `Other people read this chat. Don’t name the skill here or say what its steps are: the person has it privately, and nothing is saved unless they say yes to it. Carry on. ${MEANWHILE}`,
+};
 const LIMITS: Record<OfferLimit, string> = {
   once: 'You already offered a skill in this chat.',
   full: 'Five skills are already waiting for an answer in this chat.',
@@ -120,6 +129,8 @@ export function createOffers(deps: OffersDeps): Offers {
     const ownerless = [ownerUserId, agentId].some((id) => id === '' || isOwnerlessId(id));
     if (ownerless || isOutsiderTurn(ctx)) return refused(NOBODY);
     if (!canTeach) return refused(CANT_TEACH);
+    const audience = audienceOf(ctx);
+    if (audience === 'shared' && !input.asked) return refused(NOT_ASKED);
 
     const text = readDraft(input);
     if (text === null) {
@@ -197,7 +208,7 @@ export function createOffers(deps: OffersDeps): Offers {
     const added = await offers.add({ ...place, ...text, offerId, files: compare(files, existing), filesRef });
     if (added.limit !== null) return refused(LIMITS[added.limit]);
     await bus.fire('skills:offered', ctx, { offerId, ownerUserId, agentId, conversationId, kind: added.kind } satisfies SkillsOfferedEvent);
-    return { status: 'offered', offerId };
+    return { status: 'offered', offerId, next: NEXT[audience] };
   }
 
   async function save(

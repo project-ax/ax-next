@@ -78,6 +78,17 @@ describe('skill.propose handler (TASK-74)', () => {
     expect(r).toEqual({ status: 200, body: refused });
   });
 
+  it('passes on what to do after an offer, which is the host’s to say', async () => {
+    const next = 'Other people read this chat. Don’t name the skill here.';
+    const say = (words: string) => skillProposeHandler(validPayload, boundCtx(), busWithPropose(async () => ({ ...OFFERED, next: words })));
+    expect(await say(next)).toEqual({ status: 200, body: { status: 'offered', next } });
+    // The offer is made by then, so words that are too long can't be an error.
+    expect(await say('x'.repeat(SKILL_PROPOSE_REASON_MAX + 1))).toEqual({
+      status: 200,
+      body: { status: 'offered', next: 'x'.repeat(SKILL_PROPOSE_REASON_MAX) },
+    });
+  });
+
   it('TASK-781: clamps an over-long reason to the wire ceiling instead of 500ing', async () => {
     // A reason can carry a file name of the agent's, so its length is not ours
     // to promise. Put an astral character straddling the cut: a plain slice

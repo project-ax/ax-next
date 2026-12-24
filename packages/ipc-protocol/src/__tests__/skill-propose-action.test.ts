@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { IPC_TIMEOUTS_MS, SkillProposeRequestSchema, SkillProposeResponseSchema } from '../index.js';
+import { IPC_TIMEOUTS_MS, SKILL_PROPOSE_REASON_MAX, SkillProposeRequestSchema, SkillProposeResponseSchema } from '../index.js';
 
 const draft = {
   manifestYaml: 'title: Commit style\ndescription: How we write commits.',
@@ -36,8 +36,12 @@ describe('skill.propose', () => {
     },
   );
 
-  it('answers whether it was offered, or what to change', () => {
+  it('answers whether it was offered and what to do next, or what to change', () => {
+    // Not every host says what to do next.
     expect(SkillProposeResponseSchema.parse({ status: 'offered' })).toEqual({ status: 'offered' });
+    const offered = { status: 'offered', next: 'Say in one sentence that the card is there, then carry on.' };
+    expect(SkillProposeResponseSchema.parse(offered)).toEqual(offered);
+    expect(SkillProposeResponseSchema.safeParse({ ...offered, next: 'x'.repeat(SKILL_PROPOSE_REASON_MAX + 1) }).success).toBe(false);
     const refused = { status: 'refused', reason: 'Give the skill another title, then offer it again.' };
     expect(SkillProposeResponseSchema.parse(refused)).toEqual(refused);
     expect(SkillProposeResponseSchema.safeParse({ status: 'active' }).success).toBe(false);

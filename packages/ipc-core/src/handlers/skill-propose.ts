@@ -31,6 +31,7 @@ import type { ActionHandler } from './types.js';
 interface SkillsProposeOutput {
   status: 'offered' | 'refused';
   reason?: string;
+  next?: string;
 }
 
 export const skillProposeHandler: ActionHandler = async (rawPayload, ctx, bus) => {
@@ -67,9 +68,10 @@ export const skillProposeHandler: ActionHandler = async (rawPayload, ctx, bus) =
 
   const answer = SkillProposeResponseSchema.safeParse({
     status: out.status,
-    // It can name a file of the draft's: clamp to the wire cap, so an over-long
-    // reason still arrives as this answer, not as a 500 (TASK-781).
+    // A reason can name a file of the draft's: clamp to the wire cap, so an
+    // over-long one still arrives as this answer, not as a 500 (TASK-781).
     ...(out.reason === undefined ? {} : { reason: clampCodeUnits(out.reason, SKILL_PROPOSE_REASON_MAX) }),
+    ...(out.next === undefined ? {} : { next: clampCodeUnits(out.next, SKILL_PROPOSE_REASON_MAX) }),
   });
   if (!answer.success) {
     logInternalError(ctx.logger, 'skill.propose', new Error(`response shape drift: ${zodSummary(answer.error)}`));

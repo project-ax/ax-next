@@ -718,7 +718,7 @@ export const SkillProposeRequestSchema = z
 export type SkillProposeRequest = z.infer<typeof SkillProposeRequestSchema>;
 
 /**
- * Ceiling on `skill.propose`'s `reason`, in UTF-16 code units. The host handler
+ * Ceiling on `skill.propose`'s `reason` and `next`, in UTF-16 code units. The host handler
  * clamps to this before it parses its response; the schema cap is the wire
  * boundary for anything that does not go through that handler.
  */
@@ -727,8 +727,10 @@ export const SKILL_PROPOSE_REASON_MAX = HOLD_NOTE_MAX;
 /** Without the offer's id: an agent can't answer an offer, so it has no use for one. */
 export const SkillProposeResponseSchema = z.object({
   status: z.enum(['offered', 'refused']),
-  /** With `refused`: what the agent should change before it offers this again. */
+  /** With `refused`: what the agent should change before it offers this again, or that it should leave it. */
   reason: z.string().max(SKILL_PROPOSE_REASON_MAX).optional(),
+  /** With `offered`: what the agent should do and say now. The host knows who reads the chat; a runner doesn't. */
+  next: z.string().max(SKILL_PROPOSE_REASON_MAX).optional(),
 });
 export type SkillProposeResponse = z.infer<typeof SkillProposeResponseSchema>;
 

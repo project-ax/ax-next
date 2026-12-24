@@ -351,6 +351,67 @@ describe('who started it', () => {
   });
 });
 
+describe('what the agent is told to do next', () => {
+  const SHARED = { audience: 'shared' } as const;
+  const about = (out: { next?: string }) => out.next ?? '';
+
+  it('in the person’s own chat: say that the card is there, and that nothing is saved', async () => {
+    const f = await boot();
+    const next = about(await f.propose());
+    expect(next).toMatch(/card/);
+    expect(next).toMatch(/say in one sentence/i);
+    expect(next).toMatch(/nothing is saved unless they say yes/i);
+    // The tool's description says how a card that is waiting is changed. This must not forbid it.
+    expect(next).toMatch(/don’t offer it again unless they want it different/i);
+    expect(next.length).toBeLessThanOrEqual(HOLD_NOTE_MAX);
+  });
+
+  it('in a chat other people read: to keep the skill out of it', async () => {
+    const f = await boot();
+    const out = await f.propose({ title: 'Compare quotes', asked: true }, SHARED);
+    expect(out).toMatchObject({ status: 'offered', offerId: expect.any(String) });
+    const next = about(out);
+    expect(next).toMatch(/other people read this chat/i);
+    expect(next).toMatch(/don’t name (it|the skill)/i);
+    expect(next).toMatch(/steps/);
+    expect(next).toMatch(/privately/);
+    expect(next).toMatch(/nothing is saved unless they say yes/i);
+    expect(next).not.toMatch(/say in one sentence|the card is there|Compare quotes/i);
+    expect(next.length).toBeLessThanOrEqual(HOLD_NOTE_MAX);
+    expect(await f.offers()).toMatchObject([{ kind: 'asked' }]);
+  });
+});
+
+// An idea of the agent's own would be news to everyone there, about one person.
+describe('a skill nobody asked for, where other people read the chat', () => {
+  it.each<[string, Turn]>([
+    ['a channel', { audience: 'shared' }],
+    ['an audience this build doesn’t know', { audience: 'everyone' as never }],
+    ['a routine that writes there', { audience: 'shared', source: 'routine' }],
+  ])('is not offered, stored or announced: %s', async (_name, turn) => {
+    const put = vi.fn(async () => ({ sha256: 'a'.repeat(64), size: 1 }));
+    const f = await boot({ services: { 'blob:put': put } });
+    const heard = vi.fn(async () => undefined);
+    f.h.bus.subscribe('skills:offered', 'test', heard);
+    const out = await f.propose({ asked: false, files: [{ path: 'a.md', contents: 'a' }] }, turn);
+    expect(out).toEqual({ status: 'refused', reason: expect.any(String) });
+    expect(out.reason).toMatch(/other people read this chat/i);
+    expect(out.reason).toMatch(/only when .*asks? for (one|it)/i);
+    expect(out.reason).toMatch(/don’t mention/i);
+    expect(heard).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+    expect(await f.db.selectFrom('skills_v1_offers').selectAll().execute()).toEqual([]);
+    // It isn't the one idea an agent gets in a chat either.
+    await f.offered({ asked: false });
+  });
+
+  it('is offered in a chat of the person’s own', async () => {
+    const f = await boot();
+    await f.offered({ asked: false }, { audience: 'private' });
+    expect(await f.offers()).toMatchObject([{ kind: 'offered' }]);
+  });
+});
+
 describe('the same skill offered again in the same chat', () => {
   it('takes the place of the one still waiting', async () => {
     const f = await boot();
