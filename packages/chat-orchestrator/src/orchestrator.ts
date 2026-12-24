@@ -1712,9 +1712,10 @@ const OUTSIDER_REFUSED_TOOLS: readonly string[] = [
 // - An agent made through the admin API can't be a wildcard
 //   (`rejectsWildcardScope` in packages/agents/src/admin-routes.ts refuses an
 //   empty-empty scope), so a team agent always carries an explicit list.
-// - `allowedTools` filters host tools at `tool:list` (@ax/mcp-client
-//   `filterByAgentScope`) and again in the runner (@ax/agent-runner-core's
-//   run-runner). Without this, a team agent's check-ins could never report.
+// - The agent's scope (`allowedTools` with `mcpConfigIds`) filters host tools
+//   at `tool:list` (@ax/mcp-client `filterByAgentScope`) and again, by the same
+//   rule, in the runner (@ax/agent-runner-core's run-runner). Without this, a
+//   team agent's check-ins could never report.
 // - Visibility isn't a grant. routine_report's host gate (TASK-907: @ax/routines
 //   `prepareReport`, checked again under locks by `routines:report`) refuses
 //   anywhere but a task's own check-in, so a repeat routine's run that calls
@@ -1760,9 +1761,10 @@ const ROUTINE_RUN_TOOLS = ['routine_report', 'routine_read_update'] as const;
  * site passes `isOutsiderTurn(ctx)` (external, or a source this build doesn't
  * know). It leaves PROPOSAL_TOOLS out of the union, which is all of today's
  * broker tools. An agent scoped by mcpConfigIds alone keeps an empty list
- * then, which the scope filter still reads as "no native tools", never as the
- * wildcard. A proposal tool the agent lists itself stays listed (removing it
- * could empty the list into the wildcard); outsiderToolScope hides it.
+ * then, which both scope filters (`tool:list`'s and the runner's) read as "no
+ * native tools", never as the wildcard. A proposal tool the agent lists itself
+ * stays listed (removing it could empty the list into the wildcard);
+ * outsiderToolScope hides it.
  */
 export function withBrokerDefaults(
   allowedTools: readonly string[],

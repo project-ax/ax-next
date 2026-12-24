@@ -296,12 +296,13 @@ export function buildSessionOptions(input: SessionOptionsInput): Options {
     // uses to invoke a skill it discovered under `settingSources`
     // (below). The SDK treats `allowedTools` as a set, not an ordered
     // list — position is irrelevant; we put Skill first for reader-
-    // facing emphasis only. The remaining names are the per-agent
-    // allow list the host wrote at session creation; an empty
-    // `agentConfig.allowedTools` means "no per-agent restriction"
-    // (orchestrator default) and the SDK falls back to its own
-    // defaults for everything other than the explicit deny list in
-    // `disallowedTools`.
+    // facing emphasis only. The remaining names are the agent's own
+    // list, frozen by the host at session creation. This option only
+    // says what runs without asking; it hides nothing. What the model is
+    // offered was settled before: runner-core filtered the host catalog
+    // by the agent's whole scope, and `tools` below limits the SDK's own.
+    // So an empty list doesn't mean an unlimited agent: one scoped by
+    // `mcpConfigIds` alone has an empty list too.
     allowedTools: ['Skill', ...agentConfig.allowedTools],
     // Plus the agent's per-tool DENY verdicts (frozen by the
     // orchestrator from @ax/tool-policy — catalog hygiene), mapped from canonical AX names to SDK

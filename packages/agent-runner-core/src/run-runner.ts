@@ -94,7 +94,7 @@ export interface RunnerDeps {
   env: RunnerEnv;
   /** The frozen per-session agent config the orchestrator wrote. */
   agentConfig: SessionGetConfigResponse['agentConfig'];
-  /** Host tool catalog, already filtered against `agentConfig.allowedTools`
+  /** Host tool catalog, already filtered by the agent's scope (`allowedTools`, `mcpConfigIds`)
    *  and with `agentConfig.disallowedTools` removed. */
   tools: ToolListResponse['tools'];
   /** Executors for tools marked `executesIn: 'sandbox'`. */
@@ -515,8 +515,8 @@ async function runRunnerInner(
 
   // Week 9.5: fetch the frozen agent config the orchestrator wrote when it
   // resolved this session's agent. We do this BEFORE tool.list so we can
-  // filter the catalog defensively against `allowedTools` even if the
-  // host's tool-dispatcher (Task 7) hasn't filtered yet.
+  // filter the catalog by the agent's scope even if the host's
+  // tool-dispatcher (Task 7) didn't.
   //
   // The bearer token in env.authToken is the SAME token the host used to
   // mint this session — the IPC server resolves it to ctx.sessionId, and
@@ -726,15 +726,15 @@ async function runRunnerInner(
     return 2;
   }
 
-  // Defensive client-side filter against agentConfig.allowedTools when it
-  // is non-empty. An empty allow-list means "no per-agent restriction"
-  // (orchestrator default); a non-empty list overrides what the host
-  // returned. This is belt-and-suspenders against the dispatcher filter
-  // (Task 7) — if either the host or runner mis-orders a refactor, the
-  // tool catalog the loop sees is still bounded.
-  if (agentConfig.allowedTools.length > 0) {
-    const allow = new Set(agentConfig.allowedTools);
-    tools = tools.filter((t) => allow.has(t.name));
+  // The agent's tool scope again, on what the host answered: if the host's own filter (`filterByAgentScope` in
+  // @ax/mcp-client) is ever skipped, the catalog the loop sees is still bounded. The rule is the same one. Only an agent
+  // with NEITHER list is unlimited; no tools listed but some `mcpConfigIds` means no host tools of its own. The
+  // orchestrator does write that: an outsider's turn gets none of the tools it adds for the agent's own people.
+  const { allowedTools, mcpConfigIds } = agentConfig;
+  if (allowedTools.length > 0 || mcpConfigIds.length > 0) {
+    tools = tools.filter(({ name }) =>
+      name.startsWith('mcp.') ? mcpConfigIds.some((id) => name.startsWith(`mcp.${id}.`)) : allowedTools.includes(name),
+    );
   }
 
   // Catalog hygiene: drop tools the agent's tool policy DENIES (frozen onto

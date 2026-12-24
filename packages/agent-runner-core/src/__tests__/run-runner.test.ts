@@ -2752,6 +2752,35 @@ describe('runRunner — disallowedTools catalog filter', () => {
 });
 
 
+describe('runRunner — the agent’s tool scope, checked again on what the host answered', () => {
+  const NATIVE = ['web_search', 'skill_propose', 'routine_create'];
+  const LINEAR = 'mcp.linear.create_issue';
+
+  it.each<[string, string[], string[], string[]]>([
+    ['neither list: no limit', [], [], [...NATIVE, LINEAR, 'mcp.other.x', 'mcp.linear']],
+    // An outsider's turn: the orchestrator leaves the broker tools out, so the list is empty.
+    ['only connections, no tools listed', [], ['linear'], [LINEAR]],
+    // The same agent's own people get those tools added.
+    ['only connections, with a tool the orchestrator added', ['skill_propose'], ['linear'], ['skill_propose', LINEAR]],
+    ['only tools', ['web_search'], [], ['web_search']],
+  ])('%s', async (_scope, allowedTools, mcpConfigIds, expected) => {
+    const original = fakeClient.call.getMockImplementation()!;
+    fakeClient.call.mockImplementation(async (action: string, ...args: unknown[]) => {
+      if (action === 'tool.list') {
+        // As if the host's own filter had been skipped.
+        const names = [...NATIVE, LINEAR, 'mcp.other.x', 'mcp.linear'];
+        return { tools: names.map((name) => ({ name, executesIn: 'host', inputSchema: {} })) };
+      }
+      const result = (await original(action, ...args)) as { agentConfig: object };
+      if (action !== 'session.get-config') return result;
+      return { ...result, agentConfig: { ...result.agentConfig, allowedTools, mcpConfigIds } };
+    });
+    const makeLoop = vi.fn((_deps: RunnerDeps) => ({ run: async () => 0 }));
+    expect(await runRunner(makeLoop, seams(fakeEnv))).toBe(0);
+    expect(makeLoop.mock.calls[0]?.[0].tools.map((t) => t.name)).toEqual(expected);
+  });
+});
+
 describe('routine prompt availability from filtered catalog', () => {
   it.each(['claude-sdk', 'aisdk'])('uses filtered tools for %s', async runner => {
     const original = fakeClient.call.getMockImplementation()!;
